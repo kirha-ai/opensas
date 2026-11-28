@@ -1,7 +1,11 @@
-/* S154 physical pp.8593–8595. Independent calculation in reg_restrict_tests:
-   X'X slopes=[[10,8],[8,10]], unrestricted beta=(10,3,-1).
-   z=0 implies beta=(10,11/5,0), SSE=38/5, df=2, MSE=19/5.
-   Covariance=diag(19/20,19/50,0). */
+/* S154 physical pp.8593–8595. Two RESTRICT statements after one MODEL in the
+   same RUN group BOTH apply (real SAS 9.4, 2026-11-28; the guide's "each
+   RESTRICT replaces any previous" holds only across RUN groups).
+   Independent calculation: x=z=0 leaves y=b0, b0=10, SSE=SST=56, df 3,
+   MSE 56/3, var(b0)=MSE/4=14/3. Slopes X'X=[[10,8],[8,10]], X'r=(22,14):
+   lambda=(22,14), var(lambda)=MSE*diag(10,10), SE=sqrt(560/3)=13.66260.
+   SAS prints roundoff for the fixed slopes (4.50257E-16, SE 0, Infty) and
+   model SS 1.42109E-14; the exact values are 0 with 0/0 t (see contracts). */
 ods graphics off;
 data sample;
 input x z y;
