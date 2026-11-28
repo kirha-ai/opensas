@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 71 verification at exact SHA `0da7225664e09fe919ebdc95cd6b6fc43b6ca3db` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2914/2914 unit tests**, **2924/2924 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-SASHELP-005 (JUNKMAIL, LEUTRAIN, LEUTEST; about 2.3 MB of public sample data, approved by the user), STAT-GLM-021.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001.
-- **Live slots (auto):** dev1 STAT-CAUSALTRT-003, dev2 STAT-BOXPLOT-001, dev3 STAT-PLAN-002, dev4 STAT-LOESS-001, dev5 STAT-RMSTREG-003, dev6 STAT-PSMATCH-001, dev7 STAT-SQL-001.
-- **Counts:** 81 DONE, 157 PARK, 7 DOING, 1181 TODO.
+- **Live slots (auto):** dev1 STAT-ACECLUS-001, dev2 STAT-BOXPLOT-001, dev3 STAT-PLAN-002, dev4 STAT-LOESS-001, dev5 STAT-RMSTREG-003, dev6 STAT-PSMATCH-001, dev7 STAT-SQL-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-CAUSALTRT-003 (PARK).
+- **Counts:** 81 DONE, 158 PARK, 7 DOING, 1180 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `0da7225664e09fe919ebdc95cd6b6fc43b6ca3db` (batch 71; batch 70 was `e4e01ab25bfdee91c0afe96c5efba9e8ab1d04d0`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -1828,7 +1829,7 @@ Source: S154, Chapter 27, `The ACECLUS Procedure`, PDF pp. 1015–1044. Tasks in
 
 <a id="stat-aceclus-001"></a>
 
-### [TODO] STAT-ACECLUS-001 — ACECLUS — Data input, variable roles, and basic options
+### [DOING @dev1] STAT-ACECLUS-001 — ACECLUS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 27 / `PROC ACECLUS Statement` (PDF pp. 1028–1033); S154 / Chapter 27 / `BY Statement` (PDF pp. 1033–1034); S154 / Chapter 27 / `FREQ Statement` (PDF p. 1034); S154 / Chapter 27 / `VAR Statement` (PDF p. 1034); S154 / Chapter 27 / `WEIGHT Statement` (PDF pp. 1034–1035); S154 / Chapter 27 / `Missing Values` (PDF p. 1035).
 - Scope: Integrate PROC ACECLUS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; VAR; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -3459,7 +3460,7 @@ Source: S154, Chapter 39, `The CAUSALTRT Procedure`, PDF pp. 2429–2488. Tasks 
 
 <a id="stat-causaltrt-003"></a>
 
-### [DOING @dev1] STAT-CAUSALTRT-003 — CAUSALTRT — CLASS / MODEL / PSMODEL
+### [PARK] STAT-CAUSALTRT-003 — CAUSALTRT — CLASS / MODEL / PSMODEL
 
 - Source: S154 / Chapter 39 / `CLASS Statement` (PDF pp. 2448–2450); S154 / Chapter 39 / `MODEL Statement` (PDF pp. 2450–2454); S154 / Chapter 39 / `PSMODEL Statement` (PDF pp. 2455–2459).
 - Scope: Implement CLASS; MODEL; PSMODEL. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
