@@ -233,6 +233,36 @@ pub fn birthwgt(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     }, try gunzip(a, @embedFile("sashelp_data/birthwgt.tsv.gz")));
 }
 
+// STAT-SASHELP-002: BMIMEN, BURROWS and BMT (SAS/STAT 15.4 Figures B.4-B.6,
+// physical PDF pp.10902-10906). Exported 2026-11-28 from SAS 9.4 (release
+// 9.0401M9) SASHELP the same way as the header above (every numeric HEX16.,
+// shortest round-trip decimal checked bit-equal per field; BMT.Group $CHAR.
+// with trailing blanks dropped). Only plain `.` missing values occur (BURROWS:
+// 104,642 of them). Descriptors from PROC CONTENTS OUT= of that session: no
+// formats or informats, no Data Set Type, not sorted; only BMT has variable
+// labels. Uncompressed sizes: bmimen.tsv 27,741 bytes, burrows.tsv 1,546,425
+// bytes (embedded as `gzip -9 -n`, 242,585 bytes), bmt.tsv 2,329 bytes.
+pub fn bmimen(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return build(a, "sashelp.bmimen", "Body Mass Index and Age for Men", &.{
+        .{ "Age", null }, .{ "BMI", null },
+    }, @embedFile("sashelp_data/bmimen.tsv"));
+}
+
+pub fn burrows(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return build(a, "sashelp.burrows", "Isopod Burrow Locations and Covariates from an Israeli Desert", &.{
+        .{ "ID", null },        .{ "X", null },           .{ "Y", null },            .{ "Z", null },
+        .{ "Status", null },    .{ "Watershed", null },   .{ "BurrowCount", null },  .{ "Elevation", null },
+        .{ "Aspect", null },    .{ "Slope", null },       .{ "Dew", null },          .{ "PercentRock", null },
+        .{ "PercentShrub", null }, .{ "Burrow", null },
+    }, try gunzip(a, @embedFile("sashelp_data/burrows.tsv.gz")));
+}
+
+pub fn bmt(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, "sashelp.bmt", "Bone Marrow Transplant Patients", &.{
+        .{ "Group", 13 }, .{ "T", null }, .{ "Status", null },
+    }, &.{ "Disease Group", "Disease-Free Survival Time", "Event Indictor: 1=Event 0=Censored" }, @embedFile("sashelp_data/bmt.tsv"));
+}
+
 test "STAT-CAUSALMED-001 SASHELP.BIRTHWGT counts against SAS 9.4 PROC FREQ / MEANS" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -542,4 +572,47 @@ test "STAT-SASHELP-005 JUNKMAIL LEUTRAIN LEUTEST match the SAS 9.4M9 export" {
         try std.testing.expectEqual(c.pos, pos);
         for (c.ds.columns.items) |col| try std.testing.expect(col.label == null and col.format == null);
     }
+}
+
+test "STAT-SASHELP-002 BMIMEN BURROWS BMT match the SAS 9.4M9 export" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // NMISS and sequential f64 sums (row order, missing skipped), HEX16. from
+    // a DATA step of the export session.
+    const m = try bmimen(a);
+    try check(m, .{ .n = 3264, .nmiss = &.{ 0, 0 }, .sums = &.{ 0x40F4A29E66666662, 0x40F19ED99999999B } });
+    const b = try burrows(a);
+    try check(b, .{ .n = 24591, .nmiss = &.{ 22501, 1, 1, 22501, 22501, 22501, 2091, 2091, 2091, 2091, 2090, 2091, 2091, 0 }, .sums = &.{
+        0x413DBEB900000000, 0x41E780210AE66290, 0x42179F2BAF83A0A7, 0x4130D3C52B851EBC,
+        0x407D700000000000, 0x40BD4D0000000000, 0x40A05C0000000000, 0x4166A2968051EC86,
+        0x415013A6D5C28FA8, 0x410C0C1A28F5C380, 0x4108D0BF1EB84F10, 0x41329ED000000000,
+        0x4117070000000000, 0x40A0560000000000,
+    } });
+    const t = try bmt(a);
+    try check(t, .{ .n = 137, .nmiss = &.{ 0, 0 }, .sums = &.{ 0x40FA282000000000, 0x4054C00000000000 } });
+    try std.testing.expectEqualStrings("Body Mass Index and Age for Men", m.label.?);
+    try std.testing.expectEqualStrings("Isopod Burrow Locations and Covariates from an Israeli Desert", b.label.?);
+    try std.testing.expectEqualStrings("Bone Marrow Transplant Patients", t.label.?);
+    for ([_]*Dataset{ m, b }) |ds| {
+        for (ds.columns.items) |col| try std.testing.expect(col.label == null and col.format == null and col.type == .num);
+    }
+    try std.testing.expectEqualStrings("PercentShrub", b.columns.items[12].name);
+    try std.testing.expectEqual(@as(usize, 14), b.columns.items.len);
+    try std.testing.expect(t.columns.items[0].type == .char);
+    try std.testing.expectEqual(@as(?usize, 13), t.columns.items[0].len);
+    try std.testing.expectEqualStrings("Event Indictor: 1=Event 0=Censored", t.columns.items[2].label.?);
+    // PROC FREQ levels of the export session (Figures B.5 and B.6).
+    try levels(t, 0, &.{ .{ "ALL", 38 }, .{ "AML-High Risk", 45 }, .{ "AML-Low Risk", 54 } });
+    var st = [_]usize{ 0, 0, 0 };
+    var ws = [_]usize{ 0, 0, 0 };
+    for (b.rows.items) |r| {
+        if (!std.math.isNan(r[4].num)) st[@intFromFloat(r[4].num + 1)] += 1;
+        if (!std.math.isNan(r[5].num)) ws[@intFromFloat(r[5].num - 3)] += 1;
+    }
+    try std.testing.expectEqual([_]usize{ 88, 1443, 559 }, st);
+    try std.testing.expectEqual([_]usize{ 1058, 833, 199 }, ws);
+    var ev: usize = 0;
+    for (t.rows.items) |r| ev += @intFromFloat(r[2].num);
+    try std.testing.expectEqual(@as(usize, 83), ev);
 }

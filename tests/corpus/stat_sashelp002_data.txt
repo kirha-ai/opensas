@@ -1,0 +1,62 @@
+NAME=Age TYPE=1 LENGTH=8 VARNUM=1 LABEL=
+NAME=BMI TYPE=1 LENGTH=8 VARNUM=2 LABEL=
+NAME=ID TYPE=1 LENGTH=8 VARNUM=1 LABEL=
+NAME=X TYPE=1 LENGTH=8 VARNUM=2 LABEL=
+NAME=Y TYPE=1 LENGTH=8 VARNUM=3 LABEL=
+NAME=Z TYPE=1 LENGTH=8 VARNUM=4 LABEL=
+NAME=Status TYPE=1 LENGTH=8 VARNUM=5 LABEL=
+NAME=Watershed TYPE=1 LENGTH=8 VARNUM=6 LABEL=
+NAME=BurrowCount TYPE=1 LENGTH=8 VARNUM=7 LABEL=
+NAME=Elevation TYPE=1 LENGTH=8 VARNUM=8 LABEL=
+NAME=Aspect TYPE=1 LENGTH=8 VARNUM=9 LABEL=
+NAME=Slope TYPE=1 LENGTH=8 VARNUM=10 LABEL=
+NAME=Dew TYPE=1 LENGTH=8 VARNUM=11 LABEL=
+NAME=PercentRock TYPE=1 LENGTH=8 VARNUM=12 LABEL=
+NAME=PercentShrub TYPE=1 LENGTH=8 VARNUM=13 LABEL=
+NAME=Burrow TYPE=1 LENGTH=8 VARNUM=14 LABEL=
+NAME=Group TYPE=2 LENGTH=13 VARNUM=1 LABEL=Disease Group
+NAME=T TYPE=1 LENGTH=8 VARNUM=2 LABEL=Disease-Free Survival Time
+NAME=Status TYPE=1 LENGTH=8 VARNUM=3 LABEL=Event Indictor: 1=Event 0=Censored
+N=3264 A=84521.9 MinA=2 MaxA=80 B=72173.6 MinB=12.1 MaxB=60.9 NMiss=0
+Status=. Watershed=. N=22501 IDs=. Z=.
+Status=-1 Watershed=3 N=42 IDs=43048 Z=22235.86
+Status=-1 Watershed=4 N=29 IDs=35161 Z=15285.25
+Status=-1 Watershed=5 N=17 IDs=15839 Z=9027.54
+Status=0 Watershed=3 N=838 IDs=602969 Z=442855.14
+Status=0 Watershed=4 N=502 IDs=600676 Z=263972.4
+Status=0 Watershed=5 N=103 IDs=95151 Z=54772.27
+Status=1 Watershed=3 N=178 IDs=133067 Z=94055.9
+Status=1 Watershed=4 N=302 IDs=351167 Z=158613.24
+Status=1 Watershed=5 N=79 IDs=72291 Z=41971.57
+Burrow=0 BurrowCount=0 N=20702 MissE=0 E=10918877.84 S=210638.38 R=1128278 Sh=339165 MaxDew=9.78 MissDew=0
+Burrow=0 BurrowCount=1 N=1552 MissE=0 E=818765.27 S=16434.81 R=79636 Sh=32709 MaxDew=9.78 MissDew=0
+Burrow=0 BurrowCount=2 N=205 MissE=0 E=108031.46 S=2241.93 R=10161 Sh=4530 MaxDew=9.76 MissDew=0
+Burrow=0 BurrowCount=3 N=34 MissE=0 E=17942.17 S=371.35 R=1851 Sh=704 MaxDew=9.76 MissDew=0
+Burrow=0 BurrowCount=4 N=6 MissE=0 E=3174.47 S=65.49 R=309 Sh=156 MaxDew=9.37 MissDew=0
+Burrow=0 BurrowCount=6 N=1 MissE=0 E=524.8 S=11.31 R=69 Sh=16 MaxDew=9.76 MissDew=0
+Burrow=1 BurrowCount=. N=2091 MissE=2091 E=. S=. R=. Sh=. MaxDew=0 MissDew=2090
+N=24591 MissX=1 MissY=1 MinX=128195.0859 MaxX=128344.9922 MinY=1031389.011 MaxY=1031539 MinAsp=-1 MaxAsp=359.99
+Group=ALL Status=0 N=14 T=17192 MinT=226 MaxT=2081
+Group=ALL Status=1 N=24 T=5966 MinT=1 MaxT=662
+Group=AML-High Risk Status=0 N=11 T=19814 MinT=845 MaxT=2640
+Group=AML-High Risk Status=1 N=34 T=6614 MinT=2 MaxT=677
+Group=AML-Low Risk Status=0 N=29 T=46291 MinT=847 MaxT=2569
+Group=AML-Low Risk Status=1 N=25 T=11261 MinT=10 MaxT=2204
+_N_=1 Age=2 BMI=18.6
+_N_=2 Age=2 BMI=17.1
+_N_=1000 Age=7.3 BMI=15.9
+_N_=3264 Age=80 BMI=42.7
+_N_=1 ID=448 X=128324.6641 Y=1031421 Z=531.75 Status=1 Watershed=5
+BurrowCount=. Elevation=. Aspect=. Slope=. Dew=. PercentRock=. PercentShrub=. Burrow=1
+_N_=2090 ID=2382 X=128241.1172 Y=1031535.438 Z=531.64 Status=0 Watershed=3
+BurrowCount=. Elevation=. Aspect=. Slope=. Dew=. PercentRock=. PercentShrub=. Burrow=1
+_N_=2091 ID=. X=128195.6203 Y=1031538.011 Z=. Status=. Watershed=.
+BurrowCount=0 Elevation=527.09 Aspect=243.43 Slope=6.37 Dew=9.22 PercentRock=42 PercentShrub=3 Burrow=0
+_N_=2092 ID=. X=128196.6203 Y=1031538.011 Z=. Status=. Watershed=.
+BurrowCount=0 Elevation=527.2 Aspect=248.19 Slope=7.66 Dew=9.25 PercentRock=51 PercentShrub=6 Burrow=0
+_N_=24591 ID=. X=. Y=. Z=. Status=. Watershed=.
+BurrowCount=. Elevation=. Aspect=. Slope=. Dew=0 PercentRock=. PercentShrub=. Burrow=1
+_N_=1 Group=ALL T=2081 Status=0
+_N_=38 Group=ALL T=332 Status=1
+_N_=39 Group=AML-Low Risk T=2569 Status=0
+_N_=137 Group=AML-High Risk T=363 Status=1

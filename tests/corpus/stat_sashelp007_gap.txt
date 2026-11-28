@@ -1,3 +1,3 @@
 # corpus assertions
 empty-listing
-stderr-count 1 File sashelp.bmt does not exist
+stderr-count 1 File sashelp.leukemia does not exist
