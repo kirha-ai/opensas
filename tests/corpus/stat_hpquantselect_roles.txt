@@ -1,0 +1,182 @@
+P1 by weight missing
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.D  
+Dependent Variable        y       
+Weight Variable           wt      
+Class Parameterization    GLM     
+Optimization Algorithm    Interior
+
+P1 by weight missing
+
+g=1
+
+The HPQUANTSELECT Procedure
+
+Number of Observations Read              11
+Number of Observations Used               5
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+c             2    a b   
+
+
+           Dimensions
+
+Number of Effects              3
+Number of Parameters           4
+P2 noclprint noclass noweight
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.D  
+Dependent Variable        y       
+Optimization Algorithm    Interior
+
+
+Number of Observations Read              17
+Number of Observations Used              15
+
+
+           Dimensions
+
+Number of Effects              2
+Number of Parameters           2
+P3 noclprint=2
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.D  
+Dependent Variable        y       
+Class Parameterization    GLM     
+Optimization Algorithm    Interior
+
+
+Number of Observations Read              17
+Number of Observations Used              14
+
+
+   Class Level Information
+ 
+Class    Levels    Values
+
+c             2    not printed
+
+
+           Dimensions
+
+Number of Effects              3
+Number of Parameters           4
+P11 repeated alpha
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.D  
+Dependent Variable        y       
+Optimization Algorithm    Interior
+
+
+Number of Observations Read              17
+Number of Observations Used              15
+
+
+           Dimensions
+
+Number of Effects              2
+Number of Parameters           2
+P12 two id statements char id
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.D  
+Dependent Variable        y       
+Optimization Algorithm    Interior
+
+
+Number of Observations Read              17
+Number of Observations Used              15
+
+
+           Dimensions
+
+Number of Effects              2
+Number of Parameters           2

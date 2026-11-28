@@ -1,0 +1,65 @@
+P8 all weights zero
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.Z    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.Z  
+Dependent Variable        y       
+Weight Variable           wt      
+Optimization Algorithm    Interior
+
+
+Number of Observations Read              17
+Number of Observations Used               0
+
+
+           Dimensions
+
+Number of Effects              2
+Number of Parameters           2
+P9 empty
+
+The HPQUANTSELECT Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.E    V9        Input    On Client
+
+
+        Model Information
+
+Data Source               WORK.E  
+Dependent Variable        y       
+Optimization Algorithm    Interior
+
+
+Number of Observations Read               0
+Number of Observations Used               0
+
+
+           Dimensions
+
+Number of Effects              2
+Number of Parameters           2
