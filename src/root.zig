@@ -31,6 +31,7 @@ pub const npar1way = @import("stat/npar1way.zig");
 pub const plm = @import("stat/plm.zig");
 pub const phreg = @import("stat/phreg.zig");
 pub const lifetest = @import("stat/lifetest.zig");
+pub const transreg = @import("stat/transreg.zig");
 pub const pls = @import("stat/pls.zig");
 pub const hpsplit = @import("stat/hpsplit.zig");
 pub const gam = @import("stat/gam.zig");
@@ -147,6 +148,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/transreg.zig");
     _ = @import("stat/pls_tests.zig");
     _ = @import("stat/pls.zig");
     _ = @import("stat/hpsplit.zig");
