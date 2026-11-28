@@ -1,0 +1,181 @@
+R1 prefix converge maxiter
+
+The ACECLUS Procedure
+ 
+Approximate Covariance Estimation for Cluster Analysis
+
+Observations         150    Proportion      0.0200
+Variables              4    Converge        0.0100
+
+
+              Means and Standard Deviations
+                            Standard
+Variable           Mean    Deviation    Label
+
+SepalLength     58.4333       8.2807    Sepal Length (mm)
+SepalWidth      30.5733       4.3587    Sepal Width (mm) 
+PetalLength     37.5800      17.6530    Petal Length (mm)
+PetalWidth      11.9933       7.6224    Petal Width (mm) 
+
+
+                           COV: Total Sample Covariances
+ 
+                  SepalLength        SepalWidth       PetalLength        PetalWidth
+
+SepalLength        68.5693512        -4.2434004       127.4315436        51.6270694
+SepalWidth         -4.2434004        18.9979418       -32.9656376       -12.1639374
+PetalLength       127.4315436       -32.9656376       311.6277852       129.5609396
+PetalWidth         51.6270694       -12.1639374       129.5609396        58.1006264
+
+Initial Within-Cluster Covariance Estimate = Full Covariance Matrix
+
+
+Threshold =    0.334211
+
+
+                      Iteration History
+ 
+                                        Pairs
+               RMS       Distance      Within    Convergence
+Iteration    Distance     Cutoff       Cutoff      Measure
+------------------------------------------------------------
+        1       2.828       0.945       408.0     0.465775  
+        2      11.905       3.979       559.0     0.013487  
+        3      13.152       4.396       940.0     0.029499  
+
+
+WARNING: Iteration limit exceeded.                              
+
+
+               ACE: Approximate Covariance Estimate Within Clusters
+ 
+                  SepalLength        SepalWidth       PetalLength        PetalWidth
+
+SepalLength       4.860638298       2.130319149       2.880319149       1.001595745
+SepalWidth        2.130319149       2.944680851       0.548404255       0.553191489
+PetalLength       2.880319149       0.548404255       4.847872340       1.835638298
+PetalWidth        1.001595745       0.553191489       1.835638298       1.262234043
+
+
+                Eigenvalues of Inv(ACE)*(COV-ACE)
+ 
+            Eigenvalue    Difference    Proportion    Cumulative
+
+       1       71.5906       65.1064        0.8296        0.8296
+       2        6.4842        2.0312        0.0751        0.9047
+       3        4.4530        0.6835        0.0516        0.9563
+       4        3.7695                      0.0437        1.0000
+
+
+                        Eigenvectors (Raw Canonical Coefficients)
+ 
+                                            abc1          abc2          abc3          abc4
+
+SepalLength      Sepal Length (mm)      -.012594       0.03993      -.632065      0.376173
+SepalWidth       Sepal Width (mm)       -.194180      -0.15092      0.725249      0.224467
+PetalLength      Petal Length (mm)      0.351399      -0.61277      0.470154      -.194227
+PetalWidth       Petal Width (mm)       0.272288       1.37193      -.312749      0.175934
+
+
+                           Standardized Canonical Coefficients
+ 
+                                            abc1          abc2          abc3          abc4
+
+SepalLength      Sepal Length (mm)      -0.10429        0.3307      -5.23391       3.11496
+SepalWidth       Sepal Width (mm)       -0.84636       -0.6578       3.16112       0.97837
+PetalLength      Petal Length (mm)       6.20324      -10.8172       8.29962      -3.42868
+PetalWidth       Petal Width (mm)        2.07548       10.4574      -2.38389       1.34103
+R2 nolabel full
+
+The ACECLUS Procedure
+ 
+Approximate Covariance Estimation for Cluster Analysis
+
+Observations         150    Proportion      0.0200
+Variables              4    Converge       0.00100
+
+
+   Means and Standard Deviations
+                            Standard
+Variable           Mean    Deviation
+
+SepalLength     58.4333       8.2807
+SepalWidth      30.5733       4.3587
+PetalLength     37.5800      17.6530
+PetalWidth      11.9933       7.6224
+
+
+                           COV: Total Sample Covariances
+ 
+                  SepalLength        SepalWidth       PetalLength        PetalWidth
+
+SepalLength        68.5693512        -4.2434004       127.4315436        51.6270694
+SepalWidth         -4.2434004        18.9979418       -32.9656376       -12.1639374
+PetalLength       127.4315436       -32.9656376       311.6277852       129.5609396
+PetalWidth         51.6270694       -12.1639374       129.5609396        58.1006264
+
+Initial Within-Cluster Covariance Estimate = Full Covariance Matrix
+
+
+Threshold =    0.334211
+
+
+                      Iteration History
+ 
+                                        Pairs
+               RMS       Distance      Within    Convergence
+Iteration    Distance     Cutoff       Cutoff      Measure
+------------------------------------------------------------
+        1       2.828       0.945       408.0     0.465775  
+        2      11.905       3.979       559.0     0.013487  
+        3      13.152       4.396       940.0     0.029499  
+        4      13.439       4.491      1506.0     0.046846  
+        5      13.271       4.435      2036.0     0.046859  
+        6      12.591       4.208      2285.0     0.025027  
+        7      12.199       4.077      2366.0     0.009559  
+        8      12.121       4.051      2402.0     0.003895  
+        9      12.064       4.032      2417.0     0.002051  
+       10      12.047       4.026      2429.0     0.000971  
+
+
+Algorithm converged.                                            
+
+
+               ACE: Approximate Covariance Estimate Within Clusters
+ 
+                  SepalLength        SepalWidth       PetalLength        PetalWidth
+
+SepalLength       11.73342939        5.47550432        4.95389049        2.02902429
+SepalWidth         5.47550432        6.91992590        2.42177851        1.74125154
+PetalLength        4.95389049        2.42177851        6.53746398        2.35302594
+PetalWidth         2.02902429        1.74125154        2.35302594        2.05166735
+
+
+                Eigenvalues of Inv(ACE)*(COV-ACE)
+ 
+            Eigenvalue    Difference    Proportion    Cumulative
+
+       1       63.7716       61.1593        0.9367        0.9367
+       2        2.6123        1.5561        0.0384        0.9751
+       3        1.0562        0.4167        0.0155        0.9906
+       4        0.6395                     0.00939        1.0000
+
+
+             Eigenvectors (Raw Canonical Coefficients)
+ 
+                     Can1          Can2          Can3          Can4
+
+SepalLength      -.012009      -.098074      -.059852      0.402352
+SepalWidth       -.211068      -.000072      0.402391      -.225993
+PetalLength      0.324705      -.328583      0.110383      -.321069
+PetalWidth       0.266239      0.870434      -.085215      0.320286
+
+
+                Standardized Canonical Coefficients
+ 
+                     Can1          Can2          Can3          Can4
+
+SepalLength      -0.09944      -0.81211      -0.49562       3.33174
+SepalWidth       -0.91998      -0.00031       1.75389      -0.98503
+PetalLength       5.73200      -5.80047       1.94859      -5.66782
+PetalWidth        2.02937       6.63478      -0.64954       2.44134
