@@ -35,6 +35,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lfit = @import("logistic_fit.zig");
 const levels = @import("class_levels.zig");
+const format = @import("../format.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -484,6 +485,10 @@ pub const Group = struct {
     total_diff: f64,
     short_controls: bool,
     caliper_unmatched: usize = 0,
+    /// Two available controls with different LPS tied (to rounding) for the
+    /// nearest one, or (`tie_same`) with bit-identical LPS.
+    tie: bool = false,
+    tie_same: bool = false,
     /// Formatted label of the control level.
     control_label: []const u8 = "",
 };
@@ -553,16 +558,30 @@ pub fn matchGreedyIn(a: A, ps: []f64, treated: []const bool, used: []const bool,
     @memset(matched, false);
     @memset(ids, 0);
     g.caliper_unmatched = 0;
+    g.tie = false;
+    g.tie_same = false;
     var sets: usize = 0;
     var total: f64 = 0;
     var short = false;
     for (order_rows.items) |tr| {
         var best: ?usize = null;
         var bd: f64 = std.math.inf(f64);
+        var tied = false;
+        var same = false;
         for (0..n) |c| {
             if (!in_region[c] or treated[c] or matched[c]) continue;
             const d = @abs(lps[tr] - lps[c]);
+            // Mathematically equal distances differ here only by rounding
+            // (~1e-16 for O(1) logits); 1e-12 is far above that and far
+            // below any real distance gap.
+            if (best != null and @abs(d - bd) <= 1e-12) {
+                if (lps[c] == lps[best.?]) same = true else tied = true;
+            }
             if (d < bd) {
+                if (bd - d > 1e-12) {
+                    tied = false;
+                    same = false;
+                }
                 bd = d;
                 best = c;
             }
@@ -571,6 +590,11 @@ pub fn matchGreedyIn(a: A, ps: []f64, treated: []const bool, used: []const bool,
             short = true;
             continue;
         };
+        if (tied and bd <= g.caliper) {
+            g.tie = true;
+            break;
+        }
+        if (same and bd <= g.caliper) g.tie_same = true;
         if (bd > g.caliper) {
             g.caliper_unmatched += 1;
             continue;
@@ -657,12 +681,12 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
         k += 1;
     };
     // ponytail: Newton-Raphson from the intercept-only start, stopped by the
-    // relative gradient criterion at 1e-12 (not LOGISTIC's 1e-8). Inferred
-    // from SAS 9.4 _PS_ printed in HEX16.: a 50-row BY group matches the
-    // second iterate bit for bit (criterion 4.2e-13 there), while the other
-    // group (5.0e-10) and the 100-row data (2.9e-11) took a third step.
-    // Any threshold in (4.2e-13, 2.9e-11) fits; 1e-12 is undocumented.
-    const f = lfit.fit(a, x, y, m, p, .{ .gconv = 1e-12, .max_iterations = 50 }) catch return error.Degenerate;
+    // relative gradient criterion g'H^-1 g / (|logL| + 1e-6) at 2e-12 (not
+    // LOGISTIC's 1e-8). Inferred from SAS 9.4 _PS_ printed in HEX16. on 14
+    // fits (tests/corpus/stat_psmatch001_by.sas, _conv.sas): SAS stopped at
+    // criteria 4.2e-13, 1.3e-12 and 1.8e-12 and took another step at 2.2e-12,
+    // 3.0e-12 ... 2.9e-11, so the cut lies in (1.78e-12, 2.21e-12).
+    const f = lfit.fit(a, x, y, m, p, .{ .gconv = 2e-12, .max_iterations = 50 }) catch return error.Degenerate;
     if (!f.converged) return error.NotConverged;
     const ps = try a.alloc(f64, n);
     k = 0;
@@ -694,11 +718,12 @@ fn fixed(a: A, v: f64, d: usize) ![]const u8 {
 }
 /// BEST8. for a nonnegative value below 1e6: as many decimals as eight
 /// characters allow (at most six), trailing zeros dropped (SAS prints 0.36401,
-/// 0.4, caliper 0.15212). ponytail: verified below 10 only.
-fn best8(a: A, v: f64) ![]const u8 {
+/// 0.4, caliper 0.15212, 15.57929, total 14.28315); verified below 100.
+fn best8(a: A, d: *diag.Diagnostics, v: f64) ![]const u8 {
     var int_digits: usize = 1;
     var m = @abs(v);
     while (m >= 10) : (m /= 10) int_digits += 1;
+    if (int_digits > 2 or v < 0) return proc.failGap(d, 0, "PROC PSMATCH: a Data/Matching Information value of this magnitude is not verified against SAS output", .{});
     var txt = try fixed(a, v, if (int_digits >= 6) 1 else @min(6, 7 - int_digits));
     while (txt.len > 1 and txt[txt.len - 1] == '0') txt = txt[0 .. txt.len - 1];
     if (txt.len > 1 and txt[txt.len - 1] == '.') txt = txt[0 .. txt.len - 1];
@@ -717,10 +742,15 @@ const D8 = struct {
         if (v < 0 and std.math.round(v * 1e6) != 0) self.neg = true;
         self.max = @max(self.max, @abs(v));
     }
-    fn decimals(self: D8) usize {
+    /// Null for a magnitude not seen in a SAS listing (caller gaps).
+    fn decimals(self: D8) ?usize {
         var int_digits: usize = 1;
         var m = self.max;
         while (m >= 10) : (m /= 10) int_digits += 1;
+        // Verified (SAS 9.4): integer digits 1-7 without a negative value
+        // except 6, and 1-4 and 6 with one (2 to 6 decimals, 0 at 8 chars).
+        const seen = if (self.neg) int_digits <= 4 or int_digits == 6 else int_digits <= 5 or int_digits == 7;
+        if (!seen) return null;
         const used = int_digits + 1 + @as(usize, if (self.neg) 1 else 0);
         return if (used >= 8) 0 else @min(6, 8 - used);
     }
@@ -828,8 +858,8 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
         .cs => if (extended) "Extended Common Support" else "Common Support",
         .treated => "Extended Treated Group",
     } });
-    try info.append(a, .{ "Lower PS Support", try best8(a, g.lower) });
-    try info.append(a, .{ "Upper PS Support", try best8(a, g.upper) });
+    try info.append(a, .{ "Lower PS Support", try best8(a, cx.diags, g.lower) });
+    try info.append(a, .{ "Upper PS Support", try best8(a, cx.diags, g.upper) });
     try info.append(a, .{ "Support Region Obs (Treated)", try std.fmt.allocPrint(a, "{d}", .{cnt(tr)}) });
     try info.append(a, .{ "Support Region Obs (Control)", try std.fmt.allocPrint(a, "{d}", .{cnt(cr)}) });
     try keyValue(a, out, "Data Information", info.items);
@@ -889,11 +919,11 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
     try mi.append(a, .{ "Method", "Greedy Matching" });
     try mi.append(a, .{ "Control/Treated Ratio", "1" });
     try mi.append(a, .{ "Order", if (s.order == .descending) "Descending" else "Ascending" });
-    try mi.append(a, .{ "Caliper (Logit PS)", try best8(a, g.caliper) });
+    try mi.append(a, .{ "Caliper (Logit PS)", try best8(a, cx.diags, g.caliper) });
     try mi.append(a, .{ "Matched Sets", try std.fmt.allocPrint(a, "{d}", .{g.n_sets}) });
     try mi.append(a, .{ "Matched Obs (Treated)", try std.fmt.allocPrint(a, "{d}", .{cnt(tm)}) });
     try mi.append(a, .{ "Matched Obs (Control)", try std.fmt.allocPrint(a, "{d}", .{cnt(cm)}) });
-    try mi.append(a, .{ "Total Absolute Difference", try best8(a, g.total_diff) });
+    try mi.append(a, .{ "Total Absolute Difference", try best8(a, cx.diags, g.total_diff) });
     // Drop the trailing blank pair: the next page header follows directly.
     try keyValue(a, out, "Matching Information", mi.items);
     out.items.len -= 1;
@@ -913,9 +943,8 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
         for (rows, 0..) |row, r| v[r] = row[ci].num;
         try vars.append(a, .{ ds.columns.items[ci].name, v });
     }
-    // Verified (SAS 9.4): each of the three columns keeps eight characters
-    // (D8.-like): 0.797270 / 3.450040 with no negative value and |x| < 10,
-    // five decimals once the column holds a negative value or |x| >= 10.
+    // Verified (SAS 9.4): each of the three columns, separately, keeps eight
+    // characters: 0.797270 next to 12.97146, -13.6692, 129.7146, -136692.
     var dec = [3]D8{ .{}, .{}, .{} };
     for (vars.items) |vv| {
         const st0 = stats(vv[1], ta);
@@ -928,6 +957,8 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
             dec[2].add(md / sd);
         }
     }
+    var dd: [3]usize = undefined;
+    for (dec, 0..) |c, k| dd[k] = c.decimals() orelse return proc.failGap(cx.diags, 0, "PROC PSMATCH: a standardized mean difference column of this magnitude is not verified against SAS output", .{});
     for (vars.items) |vv| {
         const st0 = stats(vv[1], ta);
         const sc0 = stats(vv[1], ca);
@@ -939,9 +970,9 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
             const d = (st.mean - sc.mean) / sd;
             try left(a, out, if (li == 0) vv[0] else "", 20);
             try left(a, out, lab, 16);
-            try right(a, out, try fixed(a, st.mean - sc.mean, dec[0].decimals()), 14);
-            try right(a, out, if (li == 0) try fixed(a, sd, dec[1].decimals()) else "", 13);
-            try right(a, out, try fixed(a, d, dec[2].decimals()), 16);
+            try right(a, out, try fixed(a, st.mean - sc.mean, dd[0]), 14);
+            try right(a, out, if (li == 0) try fixed(a, sd, dd[1]) else "", 13);
+            try right(a, out, try fixed(a, d, dd[2]), 16);
             try right(a, out, if (li == 0) "" else try fixed(a, @max(0, 100 * (1 - @abs(d) / @abs(d0))), 2), 13);
             try right(a, out, try fixed(a, st.variance / sc.variance, 4), 12);
             try out.append(a, '\n');
@@ -957,7 +988,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     const l0 = line(t, 0);
-    const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
+    // Order is checked group by group below (SAS names the offending pair).
+    const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, true, cx.diags);
     // Verified (SAS 9.4): an empty input prints nothing and only notes it.
     if (groups.len == 0 or ds.rows.items.len == 0) return cx.diags.note(l0, "No observations in data set {s}.", .{try upperName(a, s.data_name)});
     var o: ?*Dataset = null;
@@ -978,7 +1010,21 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // Verified (SAS 9.4): without a positive NMATCHMOST= (a gap) the ID
     // statement has no effect and SAS says so.
     if (s.id.len > 0) try cx.diags.warn(l0, "The ID statement is not applicable if a positive NMATCHMOST= value is not specified.", .{});
-    for (groups) |grp| {
+    for (groups, 0..) |grp, gi| {
+        // Verified (SAS 9.4): the group before an out-of-order boundary is not
+        // analysed; the message names the BY variable that breaks the order.
+        if (!s.notsorted and gi + 1 < groups.len) {
+            if (proc.byOrderViolation(groups[gi + 1].rep.?, grp.rep.?, s.by_cols, s.by_desc, ds.sortseq_linguistic orelse @import("../io.zig").global_sortseq_linguistic)) |k| {
+                const info = ds.columns.items[s.by_cols[k]];
+                const txt = struct {
+                    fn f(al: A, col: anytype, v: Value) ![]const u8 {
+                        const raw = if (col.format) |spec| try format.apply(al, v, spec) else try proc.cellText(al, v);
+                        return std.mem.trim(u8, raw, " ");
+                    }
+                }.f;
+                return cx.diags.fail(error.ParseError, l0, "Data set {s} is not sorted in {s} sequence. The current BY group has {s} = {s} and the next BY group has {s} = {s}.", .{ try upperName(a, s.data_name), if (s.by_desc[k]) @as([]const u8, "descending") else "ascending", info.name, try txt(a, info, grp.rep.?[s.by_cols[k]]), info.name, try txt(a, info, groups[gi + 1].rep.?[s.by_cols[k]]) });
+            }
+        }
         for (s.assess_vars) |ci| if (assessDropped(s, grp.rows, ci))
             try cx.diags.warn(l0, "The variable {s} in the ASSESS statement is not used because it is not listed in other statements and it also contains missing values.", .{ds.columns.items[ci].name});
         const g = analyze(a, ds, grp.rows, s) catch |err| switch (err) {
@@ -996,14 +1042,22 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.Degenerate => return gap(cx.diags, l0, "PROC PSMATCH: a degenerate propensity score fit (fewer than two treated or control observations) is not verified", .{}),
             error.Unmatched => return gap(cx.diags, l0, "PROC PSMATCH: treated units left unmatched by the caliper are not verified", .{}),
         };
+        // A SAS 9.4 run picked the later, lower-PS one of two exactly tied
+        // controls (one tie only: rule not established).
+        // Controls with identical LPS give the same listing whichever is taken
+        // (verified on a stacked copy of the data), but not the same OUT= rows.
+        if (g.tie) return gap(cx.diags, l0, "PROC PSMATCH: two available controls tied for the nearest match; the SAS tie rule is not verified", .{});
+        if (g.tie_same and s.out != null) return gap(cx.diags, l0, "PROC PSMATCH: OUTPUT with controls of identical propensity score tied for a match is not verified", .{});
         // Verified (SAS 9.4): the warning is issued whenever a treated unit in
         // the region stays unmatched, by the caliper or by exhausted controls.
         if (g.short_controls or g.caliper_unmatched > 0) {
             try cx.diags.warnStatus(l0, "Some treated units do not have matched controls because there are not enough available controls for these treated units.", .{});
             if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
         }
-        try pageHeader(cx, out, ds, s, grp.rows);
-        try render(cx, out, ds, s, g, grp.rows);
+        var page: Out = .empty;
+        try pageHeader(cx, &page, ds, s, grp.rows);
+        try render(cx, &page, ds, s, g, grp.rows);
+        try out.appendSlice(a, page.items);
         if (o) |d| for (grp.rows, 0..) |row, r| {
             if (!g.matched[r]) continue;
             const values = try a.alloc(Value, d.columns.items.len);

@@ -2,7 +2,7 @@
  * STAT-PSMATCH-001: missing values and observation selection, checked
  * against SAS 9.4 runs of these steps. A missing BY value forms its own BY
  * group (first after sorting); a missing value in any CLASS variable drops
- * the observation even when the variable is not a PSMODEL effect (93 of 100
+ * the observation even when the variable is not a PSMODEL effect (86 of 100
  * used); an ASSESS VAR= variable outside PSMODEL/CLASS that has missing
  * values is dropped with a WARNING; the ID statement takes several
  * variables and, without NMATCHMOST=, only draws a WARNING; unsorted BY
@@ -19,7 +19,7 @@ gender=mod(patientid,2);
 age=30+mod(patientid*7,45);
 bmi=20+mod(patientid,12);
 drug=input(substr(bits,patientid,1),1.);
-grp=(patientid>50); if mod(patientid,4)=0 then grp=.; cm=gender; if mod(patientid,13)=0 then cm=.; xa=age; if mod(patientid,11)=0 then xa=.;
+grp=(patientid>50); if mod(patientid,4)=0 then grp=.; cm=gender; if mod(patientid,7)=0 then cm=.; xa=age; if mod(patientid,11)=0 then xa=.;
 output;
 end;
 drop bits;

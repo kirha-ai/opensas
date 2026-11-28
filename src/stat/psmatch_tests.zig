@@ -32,14 +32,10 @@ test "STAT-PSMATCH-001 greedy descending matching, region and caliper by hand" {
     // two controls (up to rounding).
     try std.testing.expect(!g.in_region[0] and !g.in_region[4]);
     try std.testing.expect(g.in_region[1] and g.in_region[2] and g.in_region[3]);
-    try std.testing.expectEqual(@as(usize, 1), g.n_sets);
-    try std.testing.expectEqual(@as(usize, 1), g.match_id[2]);
-    // l(.55) - 0 and 0 - l(.45) agree only to rounding: exactly one of the
-    // two controls is taken.
-    try std.testing.expect(g.matched[1] != g.matched[3]);
-    try std.testing.expect(!g.matched[0]);
-    try std.testing.expect(!g.short_controls);
-    try std.testing.expectApproxEqAbs(@abs(logit(0.5) - logit(0.55)), g.total_diff, 1e-12);
+    // l(.55) - 0 and 0 - l(.45) agree only to rounding: a tie between two
+    // different controls, which PROC PSMATCH reports as a loud gap.
+    try std.testing.expect(g.tie);
+    try std.testing.expect(!g.tie_same);
 }
 
 test "STAT-PSMATCH-001 greedy ascending order and tie on data order" {
