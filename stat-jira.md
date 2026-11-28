@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 93 verification at exact SHA `3c29b952ab9b05ad281bada9e44b2f51d122cc2d` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3059/3059 unit tests**, **3055/3055 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-SPP-001 (new PROC SPP; SASHELP.BEI, 1.56 MB of public sample data, under the size limit).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-SIM2D-001, dev2 STAT-GAMPL-001, dev3 STAT-HPCANDISC-001, dev4 STAT-HPPLS-001, dev5 STAT-SASHELP-001, dev6 STAT-COMMON-013, dev7 STAT-BCHOICE-001.
-- **Counts:** 85 DONE, 183 PARK, 7 DOING, 1151 TODO.
+- **Live slots (auto):** dev1 STAT-SIM2D-001, dev2 STAT-GAMPL-001, dev3 STAT-HPCANDISC-001, dev4 STAT-SCORE-002, dev5 STAT-SASHELP-001, dev6 STAT-COMMON-013, dev7 STAT-LIFETEST-002.
+- **Integrated locally, awaiting batch verification (auto):** STAT-HPPLS-001 (PARK), STAT-BCHOICE-001 (PARK).
+- **Counts:** 85 DONE, 184 PARK, 7 DOING, 1150 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `3c29b952ab9b05ad281bada9e44b2f51d122cc2d` (batch 93; batch 92 was `d560bd2aaa3c60644239cd9c6e743d391aec2502`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -2210,7 +2211,7 @@ Source: S154, Chapter 30, `The BCHOICE Procedure`, PDF pp. 1163–1260. Tasks in
 
 <a id="stat-bchoice-001"></a>
 
-### [DOING @dev7] STAT-BCHOICE-001 — BCHOICE — Data input, variable roles, and basic options
+### [PARK] STAT-BCHOICE-001 — BCHOICE — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 30 / `PROC BCHOICE Statement` (PDF pp. 1178–1188); S154 / Chapter 30 / `BY Statement` (PDF pp. 1188–1189).
 - Scope: Integrate PROC BCHOICE declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -7328,7 +7329,7 @@ Source: S154, Chapter 64, `The HPPLS Procedure`, PDF pp. 4905–4942. Tasks in t
 
 <a id="stat-hppls-001"></a>
 
-### [DOING @dev4] STAT-HPPLS-001 — HPPLS — Data input, variable roles, and basic options
+### [PARK] STAT-HPPLS-001 — HPPLS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 64 / `PROC HPPLS Statement` (PDF pp. 4916–4919); S154 / Chapter 64 / `BY Statement` (PDF pp. 4919–4920); S154 / Chapter 64 / `ID Statement` (PDF p. 4920); S154 / Chapter 64 / `Missing Values` (PDF p. 4931).
 - Scope: Integrate PROC HPPLS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -7337,6 +7338,7 @@ Source: S154, Chapter 64, `The HPPLS Procedure`, PDF pp. 4905–4942. Tasks in t
 - Acceptance criteria: Create positive and negative parsing cases for the documented declarations and basic options; verify defaults, explicit settings, documented duplicate/conflicting declarations, and locations; valid but unimplemented features must not silently succeed. For BY / ID / Missing Values, construct valid, missing, empty, and multiple-group inputs; verify included observation counts, variable roles, BY boundaries, level ordering, and the frequency/weight rules relevant to this ticket; assert documented invalid-input behavior.
 
 - Status (dev4, 2026-11-28): **PARK**. Branch `stat-b7/hppls001-dev4`, base 60b6b0cf, code 295d4add. Implemented (src/stat/hppls.zig): PROC options DATA=, NFAC= (default min(15,p,N) + SAS NOTE; above min(p,N) extracts min(p,N) with "Too many factors" NOTE; NFAC=0 SAS error), NAMELEN= (SAS range 20..128), NOPRINT, METHOD=PLS; repeated option last wins; MODEL (one, numeric predictors, response-as-predictor and char-predictor SAS errors), BY (last wins, DESCENDING/NOTSORTED, order error after header), ID (validated; transfer is OUTPUT's), PERFORMANCE (hp_shared), WHERE; missing rule p.4931; NIPALS with SAS's stopping point (squared change of w < 1E-12, start = first response; matches 4 SAS listings incl. one where the exact fixed point differs in the 5th decimal); default listing (Performance/Data Access/Model Information/NObs/Dimensions/Percent Variation, threads truthful 1). Matrix: options/defaults/duplicates/errors/BY/ID/missing/empty/all-missing all SAS-verified (one batched run) + tested; gaps loud (rc 2): CVTEST, NOCVSTDIZE, PARTITION (HPPLS-005/007), CLASS/NOCLPRINT/effects/MODEL options (HPPLS-003), other METHOD= (HPPLS-004), NOCENTER/NOSCALE/CENSCALE (HPPLS-006), OUTPUT (HPPLS-008), DETAILS/VARSS/ODS OUTPUT (HPPLS-009), PERFORMANCE other than NTHREADS=1 (HPPLS-010/STAT-HP-002). Originals: documented_feature 0/744 tokens, rc 2 vs 0; statement_by 0/894, rc 2 vs 0 — blocked first by a Base DATA step bug (formatted `Role $5.` after list input starts on the delimiter, not past it, so the rows misread; src/io.zig, not touched), then by PARTITION/CVTEST/OUTPUT (other tickets). With the data read as `:$5.` the default and BY procs reproduce the reference listing exactly (thread count aside). Permanent tests: tests/corpus/stat_hppls001_spectra (original procs 1 + BY, reference text), _roles, _errors (rc 1), _gap (rc 2); src/stat/hppls_tests.zig (6 tests). Validation: `zig build install` exit 0; corpus runner each fixture exit 0 (4/4); `zig test src/root.zig -lc --test-filter STAT-HPPLS-001` exit 0 (100/100). Not run: gate, supplemental, oracle-absent (coordinator). Remaining: io.zig list→formatted pointer (Base, needs an owner), BY-order message lacks SAS's "The current BY group has ..." tail (shared by_groups.zig).
+- Coordinator note (2026-11-28): found while implementing this ticket's predecessor STAT-HPPLS-001 and reproduced by the coordinator: a Base DATA step silent error. List input followed by formatted input (`input x y role $5.;` on `1 2 TRAIN`) starts the formatted read on the blank delimiter (role becomes `TRAI`), rc 0; with `@@` the following records are misread. A Base ticket needs the user's approval; asked.
 
 <a id="stat-hppls-002"></a>
 
@@ -8993,7 +8995,7 @@ Source: S154, Chapter 77, `The LIFETEST Procedure`, PDF pp. 5639–5754. Tasks i
 
 <a id="stat-lifetest-002"></a>
 
-### [PARK] STAT-LIFETEST-002 — LIFETEST — Nonparametric survival distributions and group comparisons
+### [DOING @dev7] STAT-LIFETEST-002 — LIFETEST — Nonparametric survival distributions and group comparisons
 
 - Source: S154 / Chapter 77 / `Getting Started: LIFETEST Procedure` (PDF pp. 5641–5649); S154 / Chapter 77 / `Overview: LIFETEST Procedure` (PDF pp. 5640–5641).
 - Scope: Implement nonparametric survival distributions and group comparisons using the documented default path and establish the computational state needed by later extensions; implement specialized models, methods, and diagnostics outside that default example in their corresponding feature tickets.
@@ -13954,7 +13956,7 @@ Source: S154, Chapter 109, `The SCORE Procedure`, PDF pp. 8901–8922. Tasks in 
 
 <a id="stat-score-002"></a>
 
-### [TODO] STAT-SCORE-002 — SCORE — Observation scoring using coefficient data sets
+### [DOING @dev4] STAT-SCORE-002 — SCORE — Observation scoring using coefficient data sets
 
 - Source: S154 / Chapter 109 / `Getting Started: SCORE Procedure` (PDF pp. 8904–8907); S154 / Chapter 109 / `Overview: SCORE Procedure` (PDF pp. 8902–8904).
 - Scope: Implement observation scoring using coefficient data sets using the documented default path and establish the computational state needed by later extensions; implement specialized models, methods, and diagnostics outside that default example in their corresponding feature tickets.
