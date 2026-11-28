@@ -3627,6 +3627,14 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
             return e;
         };
         try out.appendSlice(a, body.items);
+    } else if (eqi(proc, "gampl")) {
+        var body: std.ArrayList(u8) = .empty;
+        try sas.gampl.run(pcx, &body, toks);
+        if (body.items.len > 0) {
+            try g.emitTitles(a, out);
+            try out.appendSlice(a, body.items);
+            try g.emitFootnotes(a, out);
+        }
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.lifetest.run(pcx, &body, toks);
