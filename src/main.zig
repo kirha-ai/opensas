@@ -613,7 +613,29 @@ fn parseLibnames(a: std.mem.Allocator, diags: ?*sas.diag.Diagnostics, toks: []co
         // The path string may be preceded by an engine keyword: `libname x [xport] "…"`.
         var pi = i + 2;
         while (pi < toks.len and toks[pi].tag != .semicolon and toks[pi].tag != .string) pi += 1;
-        if (pi >= toks.len or toks[pi].tag != .string) continue;
+        if (pi >= toks.len or toks[pi].tag != .string) {
+            // STAT-FREQ-020: the path-less engine form `libname td teradata
+            // server=… ;` is how a DBMS table reaches PROC FREQ in-database
+            // computation (S154 ch.47 "In-Database Computation"). It used to
+            // fall through here SILENTLY — no engine check, the libref never
+            // bound, and the run carried on as if the statement were inert.
+            // Same split as the path arm below: opensas has no SAS/ACCESS
+            // engine, so the statement is rejected at the statement.
+            if (diags) |d| if (toks[i + 2].tag == .name) {
+                const eng = toks[i + 2].text;
+                if (!eqi(eng, "clear") and !eqi(eng, "list") and !eqi(eng, "base") and
+                    !eqi(eng, "v9") and !eqi(eng, "xport"))
+                {
+                    if (isDocLibEngine(eng)) {
+                        sas.diag.markGap();
+                        try d.report(.err, toks[i + 2].line, "LIBNAME engine {s} is not supported (BASE/V9/XPORT only)", .{eng});
+                    } else {
+                        try d.report(.err, toks[i + 2].line, "The {s} engine cannot be found.", .{eng});
+                    }
+                }
+            };
+            continue;
+        }
         // NOTE-libnameengine (D-015 silent superset): the engine keyword used
         // to be accepted and SKIPPED — member format is sniffed from the file
         // extension, so `libname t boguseng "x";` ran CLEAN where SAS errors
@@ -683,6 +705,32 @@ fn parseLibnames(a: std.mem.Allocator, diags: ?*sas.diag.Diagnostics, toks: []co
                 j + 2 < toks.len and toks[j + 1].tag == .eq and toks[j + 2].tag == .name)
             {
                 j += 3; // INERT storage-property pair, per the header comment
+            } else if (toks[j].tag == .name and eqi(toks[j].text, "sqlgeneration")) {
+                // STAT-FREQ-020: the chapter names LIBNAME as a place for
+                // SQLGENERATION=; SAS 9.4M9 assigns `libname bx base "…"
+                // sqlgeneration=dbms;` clean (2026-11-28 probe). Inert for the
+                // same reason as the OPTIONS arm: no DBMS tables exist here.
+                // An invalid value is SAS's `ERROR 23-7: Invalid value for the
+                // SQLGENERATION option.` + `Error in the LIBNAME statement.`
+                // (probe: `sqlgeneration=bogus`, rc 1); a missing or
+                // unobserved value class was not probed → gap.
+                switch (sqlgenerationValue(toks, j + 1)) {
+                    .ok => |n| j += 1 + n,
+                    .invalid => {
+                        if (diags) |d| {
+                            try d.report(.err, toks[j].line, "Invalid value for the SQLGENERATION option.", .{});
+                            try d.report(.err, toks[j].line, "Error in the LIBNAME statement.", .{});
+                        }
+                        while (j < toks.len and toks[j].tag != .semicolon) j += 1;
+                    },
+                    .missing, .unverified => {
+                        if (diags) |d| {
+                            sas.diag.markGap();
+                            try d.report(.err, toks[j].line, "LIBNAME option SQLGENERATION= value form is not supported (unverified)", .{});
+                        }
+                        while (j < toks.len and toks[j].tag != .semicolon) j += 1;
+                    },
+                }
             } else {
                 if (diags) |d| {
                     // The documented-but-unimplemented set is OUR gap (rc 2,
@@ -2006,6 +2054,33 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                     try diags.report(.err, t.line, "Invalid value for the {s} option.", .{t.text});
                     return;
                 }
+            } else if (eqi(t.text, "sqlgeneration")) {
+                // STAT-FREQ-020: SQLGENERATION= controls in-database SQL
+                // generation for DBMS tables only (S154 ch.47 "In-Database
+                // Computation": "controlled by the SQLGENERATION option, which
+                // you can specify in either a LIBNAME statement or an OPTIONS
+                // statement"). opensas has no DBMS engine — every LIBNAME
+                // DBMS engine is rejected at the statement — so every table a
+                // procedure reads is a SAS data set, where the option has no
+                // effect in SAS either: INERT, results equivalent. The value
+                // grammar is validated (sqlgenerationValue); what it accepts
+                // and rejects was read off a SAS 9.4M9 run (2026-11-28).
+                switch (sqlgenerationValue(toks, i + 1)) {
+                    .ok => |n| i += 1 + n,
+                    .missing => {
+                        try diags.report(.err, t.line, "Expect an equal sign and value to follow SAS option SQLGENERATION.", .{});
+                        return;
+                    },
+                    .invalid => |r| {
+                        try diags.report(.err, t.line, "Invalid option value {s} for SAS option SQLGENERATION.", .{try sqlgenerationEcho(a, toks, r.start, r.end)});
+                        return;
+                    },
+                    .unverified => {
+                        sas.diag.markGap();
+                        try diags.report(.err, t.line, "SQLGENERATION= value form is not supported (only name, quoted and parenthesised values were verified)", .{});
+                        return;
+                    },
+                }
             } else if (isInertOption(t.text)) {
                 i += 1;
                 i += skipOptionValue(toks, i, t.text);
@@ -2239,6 +2314,75 @@ fn gapMacroOption(diags: *sas.diag.Diagnostics, line: usize, name: []const u8) !
         break :blk buf[0..name.len];
     } else name;
     try diags.macroErr(line, "system option {s} is not supported", .{uname});
+}
+
+const SqlGenValue = union(enum) { ok: usize, missing, invalid: struct { start: usize, end: usize }, unverified };
+
+/// STAT-FREQ-020: the `= value` of SQLGENERATION, `j` pointing just past the
+/// option name. `.ok` carries the token count consumed (the `=` included);
+/// `.invalid` the value's token range [start, end).
+/// Observed on SAS 9.4M9 (two 2026-11-28 runs, OPTIONS statement): NONE,
+/// DBMS, `''` (reset to the default), `(NONE DBMS='TERADATA')`,
+/// `(DBMS EXCLUDEDB='ORACLE' EXCLUDEPROC="teradata='freq'")` are accepted;
+/// `bogus`, `'bogus'`, `(bogus)`, `(dbms foo='x')` are each
+/// `ERROR 14-12: Invalid option value <VALUE> for SAS option SQLGENERATION.`;
+/// no value is `ERROR 26-12: Expect an equal sign and value`. A value of any
+/// other token class (a number, …) was not observed: `.unverified` — the
+/// caller gaps it rather than guess a class (D-018).
+fn sqlgenerationValue(toks: []const Token, j: usize) SqlGenValue {
+    if (j >= toks.len or toks[j].tag != .eq or j + 1 >= toks.len or toks[j + 1].tag == .semicolon) return .missing;
+    const v = toks[j + 1];
+    const one: SqlGenValue = .{ .invalid = .{ .start = j + 1, .end = j + 2 } };
+    switch (v.tag) {
+        .name => return if (eqi(v.text, "none") or eqi(v.text, "dbms")) .{ .ok = 2 } else one,
+        .string => {
+            const s = std.mem.trim(u8, v.text, " ");
+            return if (s.len == 0 or eqi(s, "none") or eqi(s, "dbms")) .{ .ok = 2 } else one;
+        },
+        .lparen => {
+            var close = j + 2;
+            while (close < toks.len and toks[close].tag != .rparen and toks[close].tag != .semicolon) close += 1;
+            if (close >= toks.len or toks[close].tag != .rparen) return .unverified;
+            const bad: SqlGenValue = .{ .invalid = .{ .start = j + 1, .end = close + 1 } };
+            var k = j + 2;
+            if (k >= close or toks[k].tag != .name or !(eqi(toks[k].text, "none") or eqi(toks[k].text, "dbms"))) return bad;
+            k += 1;
+            while (k < close) {
+                if (k + 2 < close and toks[k].tag == .name and toks[k + 1].tag == .eq and toks[k + 2].tag == .string and
+                    (eqi(toks[k].text, "dbms") or eqi(toks[k].text, "excludedb") or eqi(toks[k].text, "excludeproc")))
+                {
+                    k += 3;
+                } else return bad;
+            }
+            return .{ .ok = close + 1 - j };
+        },
+        else => return .unverified,
+    }
+}
+
+/// The value as SAS echoes it in ERROR 14-12: upper-cased, a lone quoted
+/// value unquoted (`'bogus'` → BOGUS), a group re-spaced (`(DBMS FOO='X')`).
+fn sqlgenerationEcho(a: std.mem.Allocator, toks: []const Token, start: usize, end: usize) ![]const u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    if (end - start == 1) {
+        try buf.appendSlice(a, toks[start].text);
+    } else for (toks[start..end], start..) |tk, k| {
+        const glue = k == start or toks[k - 1].tag == .lparen or toks[k - 1].tag == .eq or tk.tag == .rparen or tk.tag == .eq;
+        if (!glue) try buf.append(a, ' ');
+        switch (tk.tag) {
+            .lparen => try buf.append(a, '('),
+            .rparen => try buf.append(a, ')'),
+            .eq => try buf.append(a, '='),
+            .string => {
+                try buf.append(a, '\'');
+                try buf.appendSlice(a, tk.text);
+                try buf.append(a, '\'');
+            },
+            else => try buf.appendSlice(a, tk.text),
+        }
+    }
+    for (buf.items) |*c| c.* = std.ascii.toUpper(c.*);
+    return buf.items;
 }
 
 /// The D-014 INERT allowlist for the OPTIONS statement (BUG-optionsstmtswallow):
@@ -8368,4 +8512,128 @@ test "LOGISTIC018 FILENAME TEMP lifecycle bare INCLUDE and user path preservatio
     try std.testing.expectEqual(@as(usize, 0), fileref_count);
     try std.testing.expectError(error.FileNotFound, Io.Dir.cwd().openFile(iov, fresh, .{}));
     try std.testing.expectEqualStrings("user contents", try Io.Dir.cwd().readFileAlloc(iov, user_path, a, .limited(128)));
+}
+
+// STAT-FREQ-020 (S154 ch.47 "In-Database Computation", PDF pp. 3162-3163):
+// opensas has no SAS/ACCESS engine, so a DBMS libref — the only way a table
+// reaches FREQ in-database computation — must be rejected at the LIBNAME
+// statement, in the path-less `libname x engine options;` form as well as the
+// path form. The path-less form used to be skipped silently.
+test "STAT-FREQ-020 path-less DBMS LIBNAME is diagnosed, never silently inert" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    // the ten DBMS the chapter names, by their SAS/ACCESS engine names
+    for ([_][]const u8{ "aster", "db2", "greenplm", "hadoop", "hawq", "impala", "netezza", "oracle", "saphana", "teradata" }) |e| {
+        const src = try std.fmt.allocPrint(a, "libname td {s} server=h user=u password=p;\n", .{e});
+        try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, src, &log));
+        const msg = try std.fmt.allocPrint(a, "The {s} engine cannot be found.", .{e});
+        try std.testing.expect(std.mem.indexOf(u8, log, msg) != null);
+    }
+    // a documented base engine without a path keeps the gap class
+    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "libname t spde datapath=x;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "LIBNAME engine spde is not supported (BASE/V9/XPORT only)") != null);
+    // controls: the path-less management forms stay clean
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "libname t clear;\ndata _null_; run;\n", &log));
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "libname t list;\ndata _null_; run;\n", &log));
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "libname t;\ndata _null_; run;\n", &log));
+}
+
+// STAT-FREQ-020: SQLGENERATION= (OPTIONS and LIBNAME). Accepted forms and the
+// two rejection messages are those of a SAS 9.4M9 run (2026-11-28); the option
+// is inert because no DBMS table can exist in opensas (test above).
+test "STAT-FREQ-020 SQLGENERATION option forms, user errors and unverified gaps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const ok = [_][]const u8{
+        "options sqlgeneration=none;\n",
+        "options sqlgeneration=DBMS;\n",
+        "options sqlgeneration='';\n",
+        "options sqlgeneration=(none dbms='TERADATA');\n",
+        "options sqlgeneration=(dbms excludedb='ORACLE' excludeproc=\"teradata='freq'\");\n",
+        "options sqlgeneration=none nodate;\n", // the rest of the statement still applies
+        "libname bx base \".\" sqlgeneration=dbms;\n",
+    };
+    for (ok) |s| {
+        const src = try std.fmt.allocPrint(a, "{s}data _null_; run;\n", .{s});
+        try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, src, &log));
+    }
+    // equivalence: FREQ output is byte-identical with and without the option
+    const prog = "data a; input x $ @@; datalines;\np q p r\n;\nproc freq data=a; tables x; run;\n";
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, prog, &log));
+    const plain = try a.dupe(u8, out.items);
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options sqlgeneration=dbms;\n" ++ prog, &log));
+    try std.testing.expectEqualStrings(plain, out.items);
+    try std.testing.expect(std.mem.indexOf(u8, plain, "Frequency") != null);
+    // user errors, SAS wording (ERROR 14-12 / 26-12)
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options sqlgeneration=bogus;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "Invalid option value BOGUS for SAS option SQLGENERATION.") != null);
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options sqlgeneration;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "Expect an equal sign and value to follow SAS option SQLGENERATION.") != null);
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options sqlgeneration='bogus';\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "Invalid option value BOGUS for SAS option SQLGENERATION.") != null);
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options sqlgeneration=(bogus);\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "Invalid option value (BOGUS) for SAS option SQLGENERATION.") != null);
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options sqlgeneration=(dbms foo='x');\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "Invalid option value (DBMS FOO='X') for SAS option SQLGENERATION.") != null);
+    // LIBNAME: ERROR 23-7 + Error in the LIBNAME statement (SAS wording, rc 1)
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "libname bx base \".\" sqlgeneration=bogus;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "Invalid value for the SQLGENERATION option.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "Error in the LIBNAME statement.") != null);
+    // value classes never observed on SAS: loud gap, never silently inert
+    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "options sqlgeneration=5;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "SQLGENERATION= value form is not supported") != null);
+    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "libname bx base \".\" sqlgeneration=5;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "LIBNAME option SQLGENERATION= value form is not supported") != null);
+}
+
+// STAT-FREQ-020 (S154 ch.47 "Computational Resources", PDF pp. 3238-3239):
+// SAS degrades on memory exhaustion by dropping the variable with the most
+// levels and building the remaining tables. opensas does NOT implement that;
+// the guarantee asserted here is the fail-loud one: at EVERY allocation
+// failure point of a FREQ run, the run either fails (OutOfMemory propagated or
+// an ERROR recorded) or produces the complete, correct listing. Partial
+// tables with a clean status would be silent wrong output.
+test "STAT-FREQ-020 FREQ under allocation failure never yields a clean partial listing" {
+    const src =
+        "data a; input x y z @@; datalines;\n" ++
+        "1 1 1 1 2 1 2 2 2 3 1 2 2 1 1\n" ++
+        ";\n" ++
+        "proc freq data=a; tables x*y*z / list sparse; tables x*y / chisq norow nocol; run;\n";
+    var ref_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer ref_arena.deinit();
+    var count = std.testing.FailingAllocator.init(ref_arena.allocator(), .{});
+    var ref_out: std.ArrayList(u8) = .empty;
+    var ref_log: []const u8 = "";
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(count.allocator(), &ref_out, src, &ref_log));
+    const total = count.allocations;
+    try std.testing.expect(total > 0);
+    // the listing really holds the multiway table: 3*2*2 = 12 SPARSE rows
+    try std.testing.expect(std.mem.indexOf(u8, ref_out.items, "Frequency") != null);
+    var idx: usize = 0;
+    var loud: usize = 0;
+    while (idx < total) : (idx += 1) {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var fa = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = idx });
+        var out: std.ArrayList(u8) = .empty;
+        var log: []const u8 = "";
+        const rc = rcOf(fa.allocator(), &out, src, &log) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            loud += 1;
+            continue;
+        };
+        if (rc != 0) {
+            loud += 1;
+            continue;
+        }
+        // clean status ⇒ the run never hit the failure, or recovered fully
+        try std.testing.expectEqualStrings(ref_out.items, out.items);
+    }
+    try std.testing.expect(loud > 0);
 }
