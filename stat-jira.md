@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 74 verification at exact SHA `371520a38ccea665d6b0186bb422a8e178c246d8` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2924/2924 unit tests**, **2937/2937 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-BOXPLOT-001 (new PROC BOXPLOT).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001.
-- **Live slots (auto):** dev1 STAT-ACECLUS-001, dev2 STAT-CAUSALMED-001, dev3 STAT-PLAN-004, dev4 STAT-LOESS-001, dev5 STAT-RMSTREG-003, dev6 STAT-PSMATCH-001, dev7 STAT-MDS-001.
-- **Counts:** 82 DONE, 160 PARK, 7 DOING, 1177 TODO.
+- **Live slots (auto):** dev1 STAT-ACECLUS-001, dev2 STAT-CAUSALMED-001, dev3 STAT-PLAN-004, dev4 STAT-ICLIFETEST-001, dev5 STAT-RMSTREG-004, dev6 STAT-PSMATCH-001, dev7 STAT-MDS-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-LOESS-001 (PARK), STAT-RMSTREG-003 (PARK), STAT-PSMATCH-001 (DONE candidate).
+- **Counts:** 82 DONE, 162 PARK, 7 DOING, 1175 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `371520a38ccea665d6b0186bb422a8e178c246d8` (batch 74; batch 73 was `0cf1c21046e429264fea61fcb9db607e5868cf51`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -7940,7 +7941,7 @@ Source: S154, Chapter 69, `The ICLIFETEST Procedure`, PDF pp. 5149–5198. Tasks
 
 <a id="stat-iclifetest-001"></a>
 
-### [TODO] STAT-ICLIFETEST-001 — ICLIFETEST — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-ICLIFETEST-001 — ICLIFETEST — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 69 / `PROC ICLIFETEST Statement` (PDF pp. 5157–5164); S154 / Chapter 69 / `BY Statement` (PDF pp. 5164–5165); S154 / Chapter 69 / `FREQ Statement` (PDF p. 5165); S154 / Chapter 69 / `STRATA Statement` (PDF pp. 5165–5166); S154 / Chapter 69 / `Missing Values` (PDF p. 5184).
 - Scope: Integrate PROC ICLIFETEST declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; STRATA; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -9058,7 +9059,7 @@ Source: S154, Chapter 78, `The LOESS Procedure`, PDF pp. 5755–5822. Tasks in t
 
 <a id="stat-loess-001"></a>
 
-### [DOING @dev4] STAT-LOESS-001 — LOESS — Data input, variable roles, and basic options
+### [PARK] STAT-LOESS-001 — LOESS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 78 / `PROC LOESS Statement` (PDF pp. 5770–5775); S154 / Chapter 78 / `BY Statement` (PDF pp. 5775–5776); S154 / Chapter 78 / `ID Statement` (PDF p. 5776); S154 / Chapter 78 / `WEIGHT Statement` (PDF p. 5784); S154 / Chapter 78 / `Missing Values` (PDF pp. 5784–5785).
 - Scope: Integrate PROC LOESS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -13497,7 +13498,7 @@ Source: S154, Chapter 106, `The RMSTREG Procedure`, PDF pp. 8729–8770. Tasks i
 
 <a id="stat-rmstreg-003"></a>
 
-### [DOING @dev5] STAT-RMSTREG-003 — RMSTREG — CLASS / MODEL / Specification of Effects
+### [PARK] STAT-RMSTREG-003 — RMSTREG — CLASS / MODEL / Specification of Effects
 
 - Source: S154 / Chapter 106 / `CLASS Statement` (PDF pp. 8737–8741); S154 / Chapter 106 / `MODEL Statement` (PDF pp. 8745–8747); S154 / Chapter 106 / `Specification of Effects` (PDF pp. 8750–8751).
 - Scope: Implement CLASS; MODEL; Specification of Effects. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
@@ -13511,7 +13512,7 @@ Source: S154, Chapter 106, `The RMSTREG Procedure`, PDF pp. 8729–8770. Tasks i
 
 <a id="stat-rmstreg-004"></a>
 
-### [TODO] STAT-RMSTREG-004 — RMSTREG — Parameterization Used in PROC RMSTREG
+### [DOING @dev5] STAT-RMSTREG-004 — RMSTREG — Parameterization Used in PROC RMSTREG
 
 - Source: S154 / Chapter 106 / `Parameterization Used in PROC RMSTREG` (PDF p. 8751).
 - Scope: Implement Parameterization Used in PROC RMSTREG. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
