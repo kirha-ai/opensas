@@ -197,6 +197,8 @@ const builtins = [_]Builtin{
     .{ .member = "junkmail", .full = "sashelp.junkmail", .build = tsv.junkmail },
     .{ .member = "leutrain", .full = "sashelp.leutrain", .build = tsv.leutrain },
     .{ .member = "leutest", .full = "sashelp.leutest", .build = tsv.leutest },
+    // STAT-CAUSALMED-001
+    .{ .member = "birthwgt", .full = "sashelp.birthwgt", .build = tsv.birthwgt },
 };
 
 /// True when `member` names a built-in SASHELP sample table.

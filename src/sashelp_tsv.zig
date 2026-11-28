@@ -219,6 +219,50 @@ pub fn leutest(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     return leukemia(a, "sashelp.leutest", "Leukemia Data Set - Validation Data", @embedFile("sashelp_data/leutest.tsv.gz"));
 }
 
+/// SASHELP.BIRTHWGT (STAT-CAUSALMED-001; PROC CAUSALMED Getting Started data).
+/// Provenance: exported 2026-11-28 from SAS 9.4 (release 9.0401M9, Linux) by a
+/// DATA _NULL_ PUT of every observation with '|' delimiters (characters
+/// TRIMmed, AgeGroup as BEST32.), converted to tabs and gzipped. Descriptor
+/// from PROC CONTENTS VARNUM of the same session: 8 variables, no variable
+/// labels or formats. Level counts and the AgeGroup sum are pinned by the test
+/// below against PROC FREQ / PROC MEANS of that session.
+pub fn birthwgt(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return build(a, "sashelp.birthwgt", "Mediation Effect of Low Birth Weight on Infant Mortality", &.{
+        .{ "LowBirthWgt", 3 }, .{ "Married", 3 }, .{ "AgeGroup", null },    .{ "Race", 9 },
+        .{ "Drinking", 3 },    .{ "Death", 3 },   .{ "Smoking", 3 },        .{ "SomeCollege", 3 },
+    }, try gunzip(a, @embedFile("sashelp_data/birthwgt.tsv.gz")));
+}
+
+test "STAT-CAUSALMED-001 SASHELP.BIRTHWGT counts against SAS 9.4 PROC FREQ / MEANS" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ds = try birthwgt(arena.allocator());
+    try std.testing.expectEqual(@as(usize, 100000), ds.rows.items.len);
+    try std.testing.expectEqual(@as(usize, 8), ds.columns.items.len);
+    var age: f64 = 0;
+    for (ds.rows.items) |r| age += r[2].num;
+    try std.testing.expectEqual(@as(f64, 203877), age);
+    // {column, level, PROC FREQ count}; "" is the blank (missing) level.
+    const Lv = struct { usize, []const u8, usize };
+    const want = [_]Lv{
+        .{ 0, "No", 91859 },    .{ 0, "Yes", 8141 },     .{ 1, "No", 65830 },  .{ 1, "Yes", 34170 },
+        .{ 3, "Asian", 5224 },  .{ 3, "Black", 14133 },  .{ 3, "Hispanic", 22139 }, .{ 3, "Native", 942 },
+        .{ 3, "White", 57562 }, .{ 4, "", 5612 },        .{ 4, "No", 80914 },  .{ 4, "Yes", 13474 },
+        .{ 5, "No", 99411 },    .{ 5, "Yes", 589 },      .{ 6, "", 5612 },     .{ 6, "No", 73043 },
+        .{ 6, "Yes", 21345 },   .{ 7, "", 6708 },        .{ 7, "No", 48339 },  .{ 7, "Yes", 44953 },
+    };
+    for (want) |w| {
+        var n: usize = 0;
+        for (ds.rows.items) |r| {
+            if (std.mem.eql(u8, std.mem.trimEnd(u8, r[w[0]].str, " "), w[1])) n += 1;
+        }
+        try std.testing.expectEqual(w[2], n);
+    }
+    var ages = [_]usize{ 0, 0, 0 };
+    for (ds.rows.items) |r| ages[@as(usize, @intFromFloat(r[2].num)) - 1] += 1;
+    try std.testing.expectEqual([_]usize{ 10245, 75633, 14122 }, ages);
+}
+
 const Expect = struct { n: usize, nmiss: []const usize, sums: []const u64 = &.{} };
 
 fn check(ds: *const Dataset, e: Expect) !void {
