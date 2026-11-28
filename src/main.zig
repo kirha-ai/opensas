@@ -4113,6 +4113,8 @@ const PrintOpts = struct {
     // STAT-PRINT-001: SAS name-split header pieces per dataset column (index =
     // column index); null entry = the header is not auto-split.
     hdr_pieces: ?[]?[]const []const u8 = null,
+    // STAT-PRINT-001: the Obs heading is stacked one letter per line.
+    obs_vertical: bool = false,
 
     /// The rendered text of cell `v` in dataset column `cj`: the column's
     /// format, else its column-wide decimal format, else BEST12.
@@ -4161,7 +4163,10 @@ const PrintOpts = struct {
 };
 
 const Just = enum { left, right };
-const gutter = 3; // blank columns between fields
+// Blank columns between fields. ponytail: a module-level var so the
+// STAT-PRINT-001 fit step can narrow it for one flat listing (printTable
+// restores it); single-threaded interpreter.
+var gutter: usize = 3;
 
 /// PROC PRINT: `proc print [data=NAME] [noobs]; [var a b;] [sum x;] run;`.
 /// ponytail: only these options/statements; anything else on the line is skipped.
@@ -4528,12 +4533,17 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     var colw = try a.alloc(usize, sidx.len);
     for (sidx, 0..) |cj, k| colw[k] = if (autoSplitsHeader(cols[cj], opts)) 0 else headerWidth(cols[cj], opts); // label width when label mode is on
     var w_obs: usize = "Obs".len;
+    var w_obs_v: usize = 1; // widest Obs number alone
+    const vw = try a.alloc(usize, sidx.len); // widest value alone (STAT-PRINT-001 rule 3)
+    @memset(vw, 1);
     var r: usize = 0;
     while (r < nrows) : (r += 1) {
-        if (!opts.noobs) w_obs = @max(w_obs, (try std.fmt.allocPrint(a, "{d}", .{obsNum(srcobs, r)})).len);
+        if (!opts.noobs) w_obs_v = @max(w_obs_v, (try std.fmt.allocPrint(a, "{d}", .{obsNum(srcobs, r)})).len);
         const rv = ds.row(r);
-        for (sidx, 0..) |cj, k| colw[k] = @max(colw[k], (try opts.cellFor(a, rv[cj], cols, cj)).len);
+        for (sidx, 0..) |cj, k| vw[k] = @max(vw[k], (try opts.cellFor(a, rv[cj], cols, cj)).len);
     }
+    w_obs = @max(w_obs, w_obs_v);
+    for (colw, vw) |*cw, v| cw.* = @max(cw.*, v);
 
     // STAT-PRINT-001: an unformatted numeric name wider than its values breaks
     // at its lower-to-upper case changes (printHeader) instead of widening.
@@ -4569,7 +4579,8 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
                 .str => {},
             };
             totals[k] = acc;
-            colw[k] = @max(colw[k], (try opts.cellFor(a, .{ .num = acc }, cols, cj)).len);
+            vw[k] = @max(vw[k], (try opts.cellFor(a, .{ .num = acc }, cols, cj)).len);
+            colw[k] = @max(colw[k], vw[k]);
             break;
         };
     };
@@ -4649,6 +4660,46 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
             try printTotalsRow(a, out, totals, cols, sidx, colw, w_obs, opts);
         }
         return;
+    }
+
+    // STAT-PRINT-001 rule 3 (SAS 9.4 probes, scratchpad stat/p5stack, and the
+    // SASHELP-001 BEI/BASEBALL references): a flat name-headed listing that
+    // fits LINESIZE with 1-blank gaps stays on one panel, the gap narrowed only
+    // as needed; otherwise, when stacking needs fewer panels, every
+    // heading (Obs included; even `All` over `0.00`, SASHELP-005 JUNKMAIL) is
+    // stacked one letter per line at the value width (SASHELP-005 LEUTRAIN:
+    // `x1`.. over 8-wide values stay horizontal), and only then does
+    // the listing split into panels. ponytail: BY, ID, LABEL and SPLIT=
+    // listings keep the old 3-blank panel layout (unprobed).
+    const saved_gutter = gutter;
+    defer gutter = saved_gutter;
+    const ls = sas.io.global_linesize;
+    if (opts.id == null and !opts.label and opts.split == null and ls > 0 and sidx.len > 0) {
+        var g: usize = 3;
+        while (g >= 1) : (g -= 1) {
+            var total: usize = if (opts.noobs) 0 else w_obs + g;
+            for (colw) |cw| total += cw;
+            total += (sidx.len - 1) * g;
+            if (total <= ls) break;
+        }
+        gutter = @max(g, 1); // panels too are packed with 1-blank gaps (LEUTRAIN)
+        // Stack only when it saves panels: the REG OUTEST listing of
+        // STAT-COMMON-004 (BEST32. columns, 2 panels either way) stays horizontal.
+        const gains = g == 0 and printPanelCount(vw, ls, if (opts.noobs) 0 else w_obs_v + 1) <
+            printPanelCount(colw, ls, if (opts.noobs) 0 else w_obs + 1);
+        if (gains) {
+            for (sidx, 0..) |cj, k| {
+                const name = cols[cj].name;
+                const letters = try a.alloc([]const u8, name.len);
+                for (letters, 0..) |*l, i| l.* = name[i .. i + 1];
+                hp[cj] = letters;
+                colw[k] = vw[k];
+            }
+            if (!opts.noobs) {
+                opts.obs_vertical = true;
+                w_obs = w_obs_v;
+            }
+        }
     }
 
     // LISTING divides wide flat reports into contiguous column panels. Keep
@@ -5094,10 +5145,14 @@ fn printHeader(a: std.mem.Allocator, out: *std.ArrayList(u8), cols: []const Colu
         pieces[k] = list.items;
         rows = @max(rows, list.items.len);
     }
+    if (opts.obs_vertical) rows = @max(rows, 3);
     var r: usize = 0;
     while (r < rows) : (r += 1) {
         var line: std.ArrayList(u8) = .empty;
-        if (!opts.noobs) try cell(a, &line, if (r == rows - 1) "Obs" else "", w_obs, .right, true);
+        const obs_txt: []const u8 = if (opts.obs_vertical)
+            (if (r >= rows - 3) "Obs"[r - (rows - 3) ..][0..1] else "")
+        else if (r == rows - 1) "Obs" else "";
+        if (!opts.noobs) try cell(a, &line, obs_txt, w_obs, .right, true);
         for (sidx, 0..) |cj, k| {
             const j: Just = if (cols[cj].type == .char) .left else .right;
             const pk = pieces[k];
