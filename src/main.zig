@@ -3502,6 +3502,14 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         var body: std.ArrayList(u8) = .empty;
         try sas.mds.run(mds_context, &body, toks);
         try out.appendSlice(a, body.items);
+    } else if (eqi(proc, "iclifetest")) {
+        var body: std.ArrayList(u8) = .empty;
+        try sas.iclifetest.run(pcx, &body, toks);
+        if (body.items.len > 0) {
+            try g.emitTitles(a, out);
+            try out.appendSlice(a, body.items);
+            try g.emitFootnotes(a, out);
+        }
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.lifetest.run(pcx, &body, toks);
