@@ -1,0 +1,16 @@
+Species=Setosa SepalLength=50 SepalWidth=33 PetalLength=14 PetalWidth=2
+Species=Versicolor SepalLength=65 SepalWidth=28 PetalLength=46 PetalWidth=15
+Species=Virginica SepalLength=63 SepalWidth=33 PetalLength=60 PetalWidth=25
+IRIS nobs=150 ns=50 nv=50 ng=50 sl=8765 sw=4586 pl=5637 pw=1799 vl=Petal Width (mm)
+Test=1 Make=0 _3D=0 Free=0.32 Exclamation=0.778 CapAvg=3.756 CapLong=61 CapTotal=278 Class=1
+Test=0 Make=0 _3D=0 Free=0 Exclamation=0.125 CapAvg=1.25 CapLong=5 CapTotal=40 Class=0
+JUNKMAIL nobs=4601 junk=1813 tst=1536 junktrain=1218
+sfree=1144.95 sexcl=1237.995 scap=1303414 slong=240047 savg=23886.161
+vl=0 - Not Junk, 1 - Junk
+vl=1999
+y=1 x1=-1.4624 x2=-0.64514 x3000=1.2516 x7128=-0.47111 x7129=-0.95957
+y=-1 x1=0.35042 x2=0.19549 x3000=-0.48894 x7128=3.2737 x7129=0.37915
+leutrain nobs=38 pos=27 neg=11 s1=-8.347094 s3000=-5.220009 s7129=-9.063333 tot=-17961.14935
+y=1 x1=-1.3824 x2=0.062875 x3000=0.70053 x7128=-0.34886 x7129=0.084596
+y=1 x1=-0.45583 x2=-0.071517 x3000=0.60387 x7128=-0.33993 x7129=-0.068667
+leutest nobs=34 pos=20 neg=14 s1=8.346952 s3000=5.220059 s7129=9.063307 tot=17961.153879

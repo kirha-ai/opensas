@@ -147,6 +147,78 @@ pub fn vote1980(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     }, @embedFile("sashelp_data/vote1980.tsv"));
 }
 
+// STAT-SASHELP-005: JUNKMAIL, LEUTRAIN and LEUTEST (SAS/STAT 15.4 "Sashelp
+// Data Sets", physical PDF pp.10914–10918). Same export and conversion as
+// above (SAS 9.4M9, 2026-11-28; no special missings, formats or informats in
+// any of the three; no Data Set Type; not sorted). The two leukemia members
+// (y, x1–x7129, 38 and 34 rows: 2.2 MB and 2.0 MB of text) are embedded as
+// `gzip -9 -n` of the TSV and inflated on load; JUNKMAIL is plain TSV with its
+// 12 variable labels through the shared `buildLabeled` ("" = no label).
+pub fn junkmail(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, "sashelp.junkmail", "Classifying Email as Junk or Not", &.{
+        .{ "Test", null },       .{ "Make", null },        .{ "Address", null },    .{ "All", null },
+        .{ "_3D", null },        .{ "Our", null },         .{ "Over", null },       .{ "Remove", null },
+        .{ "Internet", null },   .{ "Order", null },       .{ "Mail", null },       .{ "Receive", null },
+        .{ "Will", null },       .{ "People", null },      .{ "Report", null },     .{ "Addresses", null },
+        .{ "Free", null },       .{ "Business", null },    .{ "Email", null },      .{ "You", null },
+        .{ "Credit", null },     .{ "Your", null },        .{ "Font", null },       .{ "_000", null },
+        .{ "Money", null },      .{ "HP", null },          .{ "HPL", null },        .{ "George", null },
+        .{ "_650", null },       .{ "Lab", null },         .{ "Labs", null },       .{ "Telnet", null },
+        .{ "_857", null },       .{ "Data", null },        .{ "_415", null },       .{ "_85", null },
+        .{ "Technology", null }, .{ "_1999", null },       .{ "Parts", null },      .{ "PM", null },
+        .{ "Direct", null },     .{ "CS", null },          .{ "Meeting", null },    .{ "Original", null },
+        .{ "Project", null },    .{ "RE", null },          .{ "Edu", null },        .{ "Table", null },
+        .{ "Conference", null }, .{ "Semicolon", null },   .{ "Paren", null },      .{ "Bracket", null },
+        .{ "Exclamation", null }, .{ "Dollar", null },     .{ "Pound", null },      .{ "CapAvg", null },
+        .{ "CapLong", null },    .{ "CapTotal", null },    .{ "Class", null },
+    }, &.{
+        "0 - Training, 1 - Test", "", "", "",
+        "3D",                     "", "", "",
+        "",                       "", "", "",
+        "",                       "", "", "",
+        "",                       "", "", "",
+        "",                       "", "", "000",
+        "",                       "", "", "",
+        "650",                    "", "", "",
+        "857",                    "", "415", "85",
+        "",                       "1999", "", "",
+        "",                       "", "", "",
+        "",                       "", "", "",
+        "",                       "", "", "",
+        "",                       "", "", "Capital Run Length Average",
+        "Capital Run Length Longest", "Capital Run Length Total", "0 - Not Junk, 1 - Junk",
+    }, @embedFile("sashelp_data/junkmail.tsv"));
+}
+
+/// Inflate an embedded gzip member. ponytail: as for a malformed TSV, a bad
+/// embedded archive is a build-time asset bug, so it panics.
+fn gunzip(a: std.mem.Allocator, gz: []const u8) error{OutOfMemory}![]const u8 {
+    var in: std.Io.Reader = .fixed(gz);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var dc: std.compress.flate.Decompress = .init(&in, .gzip, &window);
+    var out: std.Io.Writer.Allocating = .init(a);
+    _ = dc.reader.streamRemaining(&out.writer) catch |e| switch (e) {
+        error.WriteFailed => return error.OutOfMemory,
+        else => @panic("sashelp_data: bad gzip"),
+    };
+    return out.written();
+}
+
+fn leukemia(a: std.mem.Allocator, full: []const u8, label: []const u8, gz: []const u8) error{OutOfMemory}!*Dataset {
+    const cols = try a.alloc(Col, 7130);
+    cols[0] = .{ "y", null };
+    for (cols[1..], 1..) |*c, i| c.* = .{ try std.fmt.allocPrint(a, "x{d}", .{i}), null };
+    return build(a, full, label, cols, try gunzip(a, gz));
+}
+
+pub fn leutrain(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return leukemia(a, "sashelp.leutrain", "Leukemia Data Set - Training Data", @embedFile("sashelp_data/leutrain.tsv.gz"));
+}
+
+pub fn leutest(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return leukemia(a, "sashelp.leutest", "Leukemia Data Set - Validation Data", @embedFile("sashelp_data/leutest.tsv.gz"));
+}
+
 const Expect = struct { n: usize, nmiss: []const usize, sums: []const u64 = &.{} };
 
 fn check(ds: *const Dataset, e: Expect) !void {
@@ -350,4 +422,80 @@ test "STAT-SASHELP-007 THICK VOTE1980 SPRINGS match the SAS 9.4M9 export" {
     };
     try T.expectEqual(@as(f64, 65576), sc);
     try levels(s, 4, &.{.{ "Hotspring", 1587 }});
+}
+
+test "STAT-SASHELP-005 JUNKMAIL LEUTRAIN LEUTEST match the SAS 9.4M9 export" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Sequential f64 column sums in row order, HEX16. from the export session.
+    const j = try junkmail(a);
+    try check(j, .{ .n = 4601, .nmiss = &([_]usize{0} ** 59), .sums = &.{
+        0x4098000000000000, 0x407E10CCCCCCCCCB, 0x408EA0A3D70A3D6F, 0x40942D3333333324,
+        0x4072D051EB851EB8, 0x40967228F5C28F50, 0x407B93D70A3D70A5, 0x40806BC28F5C28F3,
+        0x407E475C28F5C289, 0x4079E66666666664, 0x40913628F5C28F60, 0x4071340000000000,
+        0x40A378BD70A3D70F, 0x407B02B851EB8519, 0x4070DBD70A3D70A2, 0x406C4C7AE147AE20,
+        0x4091E3CCCCCCCCD2, 0x40848051EB851EBA, 0x408A90147AE147B3, 0x40BDDF51EB851EB1,
+        0x40789BD70A3D709F, 0x40AD1B6B851EB859, 0x40816D3333333335, 0x407D3AB851EB8522,
+        0x407B1BAE147AE145, 0x40A3C08A3D70A3D7, 0x4093141EB851EB85, 0x40AB94BD70A3D70A,
+        0x4081F347AE147ADD, 0x407C71C28F5C28F3, 0x407D93851EB851E8, 0x40729EE147AE1477,
+        0x406B0F0A3D70A3D6, 0x407BF59999999996, 0x406B82E147AE1479, 0x407E500000000002,
+        0x407C07D70A3D70A5, 0x4083B0F5C28F5C29, 0x404E5EB851EB851F, 0x40769C51EB851EB7,
+        0x4072A4CCCCCCCCCD, 0x40691D1EB851EB87, 0x4083071EB851EB85, 0x406A833333333334,
+        0x4076C6147AE147B2, 0x4095A7B851EB851E, 0x4089DAF5C28F5C30, 0x40390CCCCCCCCCCE,
+        0x40625428F5C28F5A, 0x40662F6C8B43957C, 0x4083FD6E978D4FD6, 0x405386C8B4395816,
+        0x409357FAE147AE0E, 0x4075CCE147AE1481, 0x40697147AE147AE1, 0x40D7538A4DD2F1BB,
+        0x410D4D7800000000, 0x4133E37600000000, 0x409C540000000000,
+    } });
+    try std.testing.expectEqualStrings("Classifying Email as Junk or Not", j.label.?);
+    try std.testing.expectEqualStrings("0 - Training, 1 - Test", j.columns.items[0].label.?);
+    try std.testing.expectEqualStrings("Capital Run Length Longest", j.columns.items[56].label.?);
+    try std.testing.expect(j.columns.items[1].label == null);
+    var nlab: usize = 0;
+    for (j.columns.items) |col| {
+        if (col.label != null) nlab += 1;
+        try std.testing.expect(col.format == null);
+    }
+    try std.testing.expectEqual(@as(usize, 12), nlab);
+    try std.testing.expectEqualStrings("Capital Run Length Average", j.columns.items[55].label.?);
+    try std.testing.expectEqualStrings("1999", j.columns.items[37].label.?);
+    try std.testing.expectEqualStrings("0 - Not Junk, 1 - Junk", j.columns.items[58].label.?);
+    var class1: usize = 0;
+    var test1: usize = 0;
+    for (j.rows.items) |r| {
+        if (r[58].num == 1) class1 += 1;
+        if (r[0].num == 1) test1 += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1813), class1); // 2788 not junk
+    try std.testing.expectEqual(@as(usize, 1536), test1); // 3065 training
+    // Leukemia: all 7130 sums checked through the XOR of their bit patterns.
+    const cases = [_]struct { ds: *Dataset, n: usize, pos: usize, sums: [3]u64, xor: u64, label: []const u8 }{
+        .{ .ds = try leutrain(a), .n = 38, .pos = 27, .sums = .{ 0x4030000000000000, 0xC020B1B64E054691, 0xC022206D2ED783E0 }, .xor = 0xFFFD41F2E18D293E, .label = "Leukemia Data Set - Training Data" },
+        .{ .ds = try leutest(a), .n = 34, .pos = 20, .sums = .{ 0x4018000000000000, 0x4020B1A3B14A9047, 0x40222069C66D373B }, .xor = 0x0028FC2894F2C675, .label = "Leukemia Data Set - Validation Data" },
+    };
+    for (cases) |c| {
+        try std.testing.expectEqual(c.n, c.ds.rows.items.len);
+        try std.testing.expectEqual(@as(usize, 7130), c.ds.columns.items.len);
+        try std.testing.expectEqualStrings(c.label, c.ds.label.?);
+        try std.testing.expectEqualStrings("x7129", c.ds.columns.items[7129].name);
+        var x: u64 = 0;
+        var got: [3]u64 = undefined;
+        for (0..7130) |k| {
+            var t: f64 = 0;
+            for (c.ds.rows.items) |r| t += r[k].num;
+            const b: u64 = @bitCast(t);
+            x ^= b;
+            if (k == 0) got[0] = b;
+            if (k == 1) got[1] = b;
+            if (k == 7129) got[2] = b;
+        }
+        try std.testing.expectEqual(c.sums, got);
+        try std.testing.expectEqual(c.xor, x);
+        var pos: usize = 0;
+        for (c.ds.rows.items) |r| {
+            if (r[0].num == 1) pos += 1 else try std.testing.expectEqual(@as(f64, -1), r[0].num);
+        }
+        try std.testing.expectEqual(c.pos, pos);
+        for (c.ds.columns.items) |col| try std.testing.expect(col.label == null and col.format == null);
+    }
 }
