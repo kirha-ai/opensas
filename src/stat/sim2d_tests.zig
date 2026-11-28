@@ -46,6 +46,22 @@ const Env = struct {
             &.{ num(2), num(1), num(1), num(nan), num(8) },
             &.{ num(2), num(3), num(1), num(6), num(9) },
         });
+        // Close-out SAS 9.4 runs: "one" = pts group 1's first three rows;
+        // "p3" = invented groups in the order 2, 1, 3; "p3d" = p3 sorted
+        // BY DESCENDING g (stable).
+        try put(a, &self.lib, "one", &.{ "x", "y", "z" }, &.{
+            &.{ num(0), num(0), num(1) },
+            &.{ num(1), num(0), num(2) },
+            &.{ num(0), num(1), num(3) },
+        });
+        const p3 = [_][]const Value{
+            &.{ num(2), num(0), num(0), num(1) }, &.{ num(2), num(1), num(0), num(2) },
+            &.{ num(2), num(0), num(1), num(3) }, &.{ num(1), num(0), num(0), num(5) },
+            &.{ num(1), num(2), num(0), num(7) }, &.{ num(1), num(3), num(1), num(6) },
+            &.{ num(3), num(1), num(1), num(4) }, &.{ num(3), num(2), num(2), num(2) },
+        };
+        try put(a, &self.lib, "p3", &.{ "g", "x", "y", "z" }, &p3);
+        try put(a, &self.lib, "p3d", &.{ "g", "x", "y", "z" }, &.{ p3[6], p3[7], p3[0], p3[1], p3[2], p3[3], p3[4], p3[5] });
         try put(a, &self.lib, "mc", &.{ "x", "y", "z" }, &.{
             &.{ num(0), num(0), num(1) },
             &.{ num(nan), num(1), num(2) },
@@ -123,7 +139,9 @@ test "STAT-SIM2D-001 invalid input is a user error" {
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 form=gau; mean 3; grid x=0 y=0; run;", .msg = "requires SCALE=, RANGE=" },
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=bogus; mean 3; grid x=0 y=0; run;", .msg = "unknown FORM=" },
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=-2 range=1 form=gau; mean 3; grid x=0 y=0; run;", .msg = "must be positive" },
-        .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=0 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;", .msg = "positive integer" },
+        // SAS 9.4 runs: ERROR 22-322 / "No NUMREAL= value was given."
+        .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1.5 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;", .msg = "integer constant" },
+        .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;", .msg = "No NUMREAL= value was given." },
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=gau nugget=-1; mean 3; grid x=0 y=0; run;", .msg = "nonnegative" },
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0; run;", .msg = "both X= and Y=" },
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=gau; mean 3; run;", .msg = "GRID statement is required" },
@@ -148,13 +166,12 @@ test "STAT-SIM2D-001 valid but unimplemented features are loud gaps" {
         "proc sim2d data=pts plots=sim;" ++ base,
         "proc sim2d data=pts outsim=o(keep=svalue);" ++ base,
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate numreal=1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=-1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=2147483647 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=exp; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=gau angle=30; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 mdata=m; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=(1,2) range=(1,2) form=(gau,exp); mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 1 + 2*x; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean qdata=q; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3;" ++ sim ++ " mean 3; grid x=0 y=0; run;",
@@ -228,4 +245,95 @@ test "STAT-SIM2D-001 documented invalid data: missing coordinate, singular data,
         try e.init();
         try std.testing.expectError(error.ExecError, e.run("proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=5 scale=2 range=1 form=gauss; mean 1; grid x=0 y=0; by g; where g=3; run;"));
     }
+}
+
+/// SVALUE column (the last before any BY variable) of OUTSIM= `name`.
+fn svalues(e: *Env, name: []const u8) ![]f64 {
+    const o = e.lib.find(name).?;
+    const k = e.lib.find(name).?.indexOf("SVALUE").?;
+    const v = try e.arena.allocator().alloc(f64, o.rows.items.len);
+    for (o.rows.items, v) |row, *x| x.* = row[k].num;
+    return v;
+}
+
+fn expectRun(src: []const u8, name: []const u8, want: []const f64) !void {
+    return expectRunTol(src, name, want, 1e-12);
+}
+
+fn expectRunTol(src: []const u8, name: []const u8, want: []const f64, tol: f64) !void {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    _ = try e.run(src);
+    const got = try svalues(&e, name);
+    try expectEqual(want.len, got.len);
+    for (want, got) |w, g| try expect(@abs(w - g) <= tol * @max(1.0, @abs(w)));
+}
+
+const g1 = " coordinates xc=x yc=y; simulate var=z scale=2 range=1 form=gauss";
+
+test "STAT-SIM2D-001 close-out defaults against SAS: NUMREAL=, SEED=, omitted MEAN" {
+    // SAS 9.4 best16.: no MEAN statement == MEAN 0 (bit-identical runs).
+    try expectRun("proc sim2d data=one outsim=c noprint;" ++ g1 ++ " numreal=2 seed=123; grid x=0.5,2 y=0.5; run;", "c", &.{ 2.24770486787787, 2.67473411212284, 2.69532377232712, -0.1967386462525 });
+    try expectRun("proc sim2d data=one outsim=c noprint;" ++ g1 ++ " numreal=2 seed=123; mean 0; grid x=0.5,2 y=0.5; run;", "c", &.{ 2.24770486787787, 2.67473411212284, 2.69532377232712, -0.1967386462525 });
+    // NUMREAL=1.5 is one realization with SEED=5's stream; 0 and 0.5 none.
+    try expectRun("proc sim2d data=one outsim=c noprint;" ++ g1 ++ " numreal=1.5 seed=5; mean 3; grid x=0.5,2 y=0.5; run;", "c", &.{ 2.17432952257692, 2.85727002465761 });
+    try expectRun("proc sim2d data=one outsim=c noprint;" ++ g1 ++ " numreal=0.5 seed=5; mean 3; grid x=0.5,2 y=0.5; run;", "c", &.{});
+    {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        const out = try e.run("proc sim2d data=one outsim=c;" ++ g1 ++ " numreal=0 seed=5; mean 3; grid x=0.5,2 y=0.5; run;");
+        try expect(has(out, "Number of Realizations              0\n"));
+        try expectEqual(@as(usize, 0), e.lib.find("c").?.rows.items.len);
+    }
+    // No SEED=, SEED=0 and SEED=-5 take a clock seed (successive SAS runs
+    // differ); only its range is deterministic.
+    for ([_][]const u8{ "", " seed=0", " seed=-5" }) |sd| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        const src = try std.fmt.allocPrint(e.arena.allocator(), "proc sim2d data=one;{s} numreal=1{s}; mean 3; grid x=0.5 y=0.5; run;", .{ g1, sd });
+        const sp = try e.parse(src);
+        try expect(sp.seed >= 1 and sp.seed <= 2147483646);
+    }
+}
+
+test "STAT-SIM2D-001 close-out zero conditional variance and grid lists against SAS" {
+    // Grid points on data (0,0)=1 and (0,1)=3 keep the datum; the draws for
+    // them are still consumed (the other points match SAS bit for bit).
+    try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0,0.5 y=0,1; run;", "d", &.{ 1, 3, 1.41519270802284, 2.53149157872219, 1, 3, 1.28143602702738, 2.30343901767243 });
+    // Blank-separated list; 1e-7 from a datum is zero variance, 3e-6 is not.
+    try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0 0.5 y=0; run;", "d", &.{ 1, 2.02580653741137, 1, 1.02750092988304 });
+    try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.0000001 0.5 y=0; run;", "d", &.{ 0.99999997751526, 2.02580653741137, 0.99999997751526, 1.02750092988304 });
+    // Near a datum the conditional covariance is ill-conditioned: rounding
+    // grows like eps/h^2, so SAS and opensas (both exact in theory) agree to
+    // ~1e-8 at h=1e-4 and ~1e-5 at h=3e-6. What these SAS runs pin is that
+    // such points are NOT zeroed: their value differs between realizations.
+    try expectRunTol("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.0001 0.5 y=0; run;", "d", &.{ 0.99992339724378, 1.4500176222108, 1.00002046943491, 1.29636692876796 }, 1e-7);
+    try expectRunTol("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.000003 0.5 y=0; run;", "d", &.{ 0.99999770132894, 1.45007697834208, 1.00000061362343, 1.29634331459274 }, 1e-5);
+    {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        _ = try e.run("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.000003 0.5 y=0; run;");
+        const v = try svalues(&e, "d");
+        // SAS: 0.99999770132894 vs 1.00000061362343 (the near point varies).
+        try expect(@abs(0.99999770132894 - v[0]) < 1e-10);
+        try expect(@abs(1.00000061362343 - v[2]) < 1e-10);
+    }
+    // Repeated values are dropped; the given order is kept.
+    try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=0.5,0.5,2 y=0.5,0.5; run;", "d", &.{ 1.74638354319533, 4.99531953005914 });
+    try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=2,0.5 y=0.5; run;", "d", &.{ 2.45302623540681, 3.18819084676972 });
+}
+
+test "STAT-SIM2D-001 close-out BY DESCENDING and NOTSORTED against SAS" {
+    try expectRun("proc sim2d data=p3d outsim=e noprint;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=0.5 y=0.5; by descending g; run;", "e", &.{ 3.32289313226462, 3.17497228580178, 4.76412149272148 });
+    try expectRun("proc sim2d data=p3 outsim=e noprint;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=0.5 y=0.5; by g notsorted; run;", "e", &.{ 1.74638354319533, 6.20132488571238, 3.97867947636508 });
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    // SAS 9.4: "Data set WORK.PTS is not sorted in ascending sequence."
+    try std.testing.expectError(error.ParseError, e.run("proc sim2d data=p3 outsim=e;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=0.5 y=0.5; by g; run;"));
+    try expect(has(e.lastMsg(.err), "not sorted in ascending sequence"));
 }

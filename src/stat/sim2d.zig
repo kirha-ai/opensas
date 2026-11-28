@@ -13,12 +13,20 @@
 //! draws one N(0,1) per grid point from the classic RANUNI stream (two
 //! uniforms, cosine branch only, as PROC SIMNORMAL), and the stream
 //! continues across realizations and BY groups (no reseed).
+//! SAS 9.4 runs (close-out): an omitted NUMREAL= is the ERROR "No NUMREAL=
+//! value was given."; a fractional NUMREAL= is truncated (1.5 -> 1, 0.5 ->
+//! 0) and NUMREAL=0 lists 0 realizations; an omitted SEED= or SEED<=0 seeds
+//! from the clock (successive runs differ), a fractional SEED= is ERROR
+//! 22-322; an omitted MEAN statement is a zero mean (bit-identical to MEAN
+//! 0); a grid point with zero conditional variance (on a datum, no nugget)
+//! takes the kriging value and still consumes its N(0,1) draw; repeated GRID
+//! X= / Y= values are dropped (first occurrence kept, given order kept).
 //!
 //! Everything else the cited pages define is a loud D-009 gap: unconditional
 //! simulation (no VAR= / all VAR= missing), several or labelled SIMULATE
 //! statements, other forms / nested / anisotropic models, MDATA=,
-//! STORESELECT and RESTORE, SINGULAR=, quadratic or QDATA= MEAN, an omitted
-//! MEAN, NUMREAL= or SEED=, GRIDDATA= / NPTS= / LABEL=, PLOTS= requests.
+//! STORESELECT and RESTORE, SINGULAR=, quadratic or QDATA= MEAN, negative
+//! NUMREAL=, SEED= above 2147483646, GRIDDATA= / NPTS= / LABEL=, PLOTS=.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -29,6 +37,7 @@ const fns = @import("../functions.zig");
 const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
+const clock = @import("freq_exact_public.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -84,13 +93,6 @@ fn number(cx: proc.ProcCtx, t: []const Tok, i: *usize, what: []const u8) diag.Er
     return if (neg) -v else v;
 }
 
-fn count(cx: proc.ProcCtx, t: []const Tok, i: *usize, what: []const u8) diag.Error!usize {
-    const l = line(t, i.*);
-    const v = try number(cx, t, i, what);
-    if (v < 1 or v != @trunc(v) or v > 2147483646) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: {s} must be a positive integer", .{what});
-    return @intFromFloat(v);
-}
-
 /// XC=name or XC=(name); returns the numeric column.
 fn varRef(cx: proc.ProcCtx, ds: *Dataset, t: []const Tok, i: *usize, what: []const u8) diag.Error!usize {
     var j = i.*;
@@ -132,9 +134,17 @@ fn gridList(cx: proc.ProcCtx, t: []const Tok, i: *usize, end: usize, what: []con
             i.* += 1;
             continue;
         }
+        // SAS 9.4 run: blank-separated values (x=0 0.5) are a list too.
+        if (i.* < end and (at(t, i.*, .number) or (at(t, i.*, .minus) and at(t, i.* + 1, .number)))) continue;
         break;
     }
-    return vals.items;
+    // SAS 9.4 run: x=0.5,0.5,2 y=0.5,0.5 simulates 2 grid points with the
+    // stream of x=0.5,2 y=0.5; x=2,0.5 keeps the given order.
+    var uniq: std.ArrayList(f64) = .empty;
+    for (vals.items) |v| {
+        if (std.mem.indexOfScalar(f64, uniq.items, v) == null) try uniq.append(a, v);
+    }
+    return uniq.items;
 }
 
 fn dsName(cx: proc.ProcCtx, t: []const Tok, i: *usize) diag.Error![]const u8 {
@@ -290,10 +300,20 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                     s.var_col = try varRef(cx, ds, t, &j, "VAR=");
                     got_var = true;
                 } else if (eq(k, "numreal") or eq(k, "numr") or eq(k, "nr")) {
-                    s.numreal = try count(cx, t, &j, "NUMREAL=");
+                    // SAS 9.4 runs: 1.5 -> 1 realization, 0 and 0.5 -> 0.
+                    const v = try number(cx, t, &j, "NUMREAL=");
+                    if (v < 0) return gap(cx.diags, l, "PROC SIM2D: a negative NUMREAL= value is not verified", .{});
+                    if (v > 2147483646) return gap(cx.diags, l, "PROC SIM2D: NUMREAL= values above 2147483646 are not verified", .{});
+                    s.numreal = @intFromFloat(@trunc(v));
                     got_nr = true;
                 } else if (eq(k, "seed")) {
-                    s.seed = try count(cx, t, &j, "SEED=");
+                    const sl = line(t, j);
+                    const v = try number(cx, t, &j, "SEED=");
+                    // SAS 9.4 run: SEED=1.5 is ERROR 22-322 for the step.
+                    if (v != @trunc(v)) return cx.diags.fail(error.ParseError, sl, "PROC SIM2D: SEED= expects an integer constant", .{});
+                    if (v > 2147483646) return gap(cx.diags, sl, "PROC SIM2D: SEED= values above 2147483646 are not verified", .{});
+                    // SAS 9.4 runs: SEED=0 and SEED=-5 take the clock.
+                    s.seed = if (v <= 0) clock.clockSeed() else @intFromFloat(v);
                     got_seed = true;
                 } else if (eq(k, "scale")) {
                     scale = try number(cx, t, &j, "SCALE=");
@@ -318,8 +338,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                 } else return invalid(cx, t, j - 2);
             }
             if (!got_var) return gap(cx.diags, l, "PROC SIM2D: unconditional simulation (SIMULATE without VAR=) is not implemented (STAT-SIM2D-002)", .{});
-            if (!got_nr) return gap(cx.diags, l, "PROC SIM2D: the NUMREAL= default is not verified; specify NUMREAL=", .{});
-            if (!got_seed) return gap(cx.diags, l, "PROC SIM2D: the clock seed (no SEED=) is not implemented; specify SEED=", .{});
+            // SAS 9.4 run: no default; the step stops with this ERROR.
+            if (!got_nr) return cx.diags.fail(error.ParseError, l, "No NUMREAL= value was given.", .{});
+            // SAS 9.4 runs: without SEED= successive runs differ (clock).
+            if (!got_seed) s.seed = clock.clockSeed();
             if (!gau or scale == null or range == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the SIMULATE statement requires SCALE=, RANGE= and FORM= (or MDATA= / STORESELECT)", .{});
             if (!(scale.? > 0) or !(range.? > 0)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: SCALE= and RANGE= must be positive", .{});
             s.model.scale = scale.?;
@@ -352,7 +374,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
     if (!have_coord) return gap(cx.diags, line(t, 0), "PROC SIM2D: unconditional simulation (no COORDINATES statement) is not implemented (STAT-SIM2D-002)", .{});
     if (!have_grid) return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: a GRID statement is required", .{});
     if (sims == 0) return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: a SIMULATE statement is required", .{});
-    if (!have_mean) return gap(cx.diags, line(t, 0), "PROC SIM2D: an omitted MEAN statement is not verified; specify MEAN", .{});
+    // SAS 9.4 run: no MEAN statement is bit-identical to MEAN 0 (s.mean).
     const pb = try bys.resolve(a, ds, cx.diags);
     const bcols = try a.alloc(usize, pb.names.len);
     for (pb.names, bcols) |n, *c| c.* = ds.indexOf(n).?;
@@ -431,10 +453,16 @@ pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2
     for (0..g) |j| {
         var d = cg[j * g + j];
         for (0..j) |k| d -= l[j * g + k] * l[j * g + k];
-        // ponytail: a zero conditional variance (grid point on a datum,
-        // no nugget) leaves a zero column; SAS's handling is not verified,
-        // so the caller fails loud on it.
-        if (!(d > 64 * std.math.floatEps(f64) * cov(m, 0))) return error.SingularGrid;
+        // SAS 9.4 runs: a grid point on a datum (or 1e-7 from it) without
+        // nugget repeats the kriging value in every realization, a point
+        // 3e-6 away (variance ~1e-11 of the sill) varies; the draw is still
+        // consumed. ponytail: SAS's exact cut between those two verified
+        // cases is unknown; 1e-12 of C(0) sits between them, and a
+        // duplicate grid point cannot occur (GRID values are de-duplicated).
+        if (!(d > 1e-12 * cov(m, 0))) {
+            for (j..g) |r| l[r * g + j] = 0;
+            continue;
+        }
         const ljj = @sqrt(d);
         l[j * g + j] = ljj;
         for (j + 1..g) |r| {
@@ -583,10 +611,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
                 .{ "Number of Observations Used", try std.fmt.allocPrint(a, "{d}", .{pts.items.len}) },
             });
         }
-        const cond = (conditional(a, s.model, s.mean, pts.items, grid) catch |e| switch (e) {
-            error.SingularGrid => return proc.failGap(cx.diags, 0, "PROC SIM2D: a grid point with zero conditional variance (on a data location without nugget) is not verified", .{}),
-            else => return error.OutOfMemory,
-        }) orelse {
+        const cond = (conditional(a, s.model, s.mean, pts.items, grid) catch return error.OutOfMemory) orelse {
             if (rep) |r| try by.reportNote(a, cx.diags, ds, r, s.by_cols);
             return cx.diags.fail(error.ExecError, 0, "For SIM1, simulation is not possible due to singular (Data-Data) covariance matrix. Respecify model or change singularity criteria.", .{});
         };
