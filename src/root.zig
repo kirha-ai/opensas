@@ -31,6 +31,7 @@ pub const npar1way = @import("stat/npar1way.zig");
 pub const plm = @import("stat/plm.zig");
 pub const phreg = @import("stat/phreg.zig");
 pub const lifetest = @import("stat/lifetest.zig");
+pub const bayes_posterior = @import("stat/bayes_posterior.zig");
 pub const gampl = @import("stat/gampl.zig");
 pub const hpcandisc = @import("stat/hpcandisc.zig");
 pub const bchoice = @import("stat/bchoice.zig");
@@ -157,6 +158,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/bayes_posterior.zig");
     _ = @import("stat/gampl.zig");
     _ = @import("stat/hpcandisc.zig");
     _ = @import("stat/bchoice.zig");
