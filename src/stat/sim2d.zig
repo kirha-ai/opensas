@@ -19,7 +19,9 @@
 //! from the clock (successive runs differ), a fractional SEED= is ERROR
 //! 22-322; an omitted MEAN statement is a zero mean (bit-identical to MEAN
 //! 0); a grid point with zero conditional variance (on a datum, no nugget)
-//! takes the kriging value and still consumes its N(0,1) draw; repeated GRID
+//! takes the kriging value and still consumes its N(0,1) draw (absolute cut,
+//! verified edges 9.962E-13 held / 1.006E-12 varies, between them a gap);
+//! repeated GRID
 //! X= / Y= values are dropped (first occurrence kept, given order kept).
 //!
 //! Everything else the cited pages define is a loud D-009 gap: unconditional
@@ -395,7 +397,14 @@ pub const Conditional = struct {
     mean: []f64,
     /// Lower Cholesky factor of the conditional covariance, m x m row-major.
     chol: []f64,
+    /// Cholesky pivot (conditional variance given the data and the earlier
+    /// grid points) per grid point, as computed.
+    pivot: []f64,
 };
+
+/// Verified held / varying edges of the conditional variance (see below).
+pub const zero_max = 9.962e-13;
+pub const vary_min = 1.006e-12;
 
 /// The conditional distribution of the grid given the data (simple kriging
 /// with known mean, p.9328), or null when C_dd is singular.
@@ -450,19 +459,24 @@ pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2
     }
     const l = try a.alloc(f64, g * g);
     @memset(l, 0);
+    const piv = try a.alloc(f64, g);
     for (0..g) |j| {
         var d = cg[j * g + j];
         for (0..j) |k| d -= l[j * g + k] * l[j * g + k];
-        // SAS 9.4 runs: a grid point on a datum (or 1e-7 from it) without
-        // nugget repeats the kriging value in every realization, a point
-        // 3e-6 away (variance ~1e-11 of the sill) varies; the draw is still
-        // consumed. ponytail: SAS's exact cut between those two verified
-        // cases is unknown; 1e-12 of C(0) sits between them, and a
-        // duplicate grid point cannot occur (GRID values are de-duplicated).
-        if (!(d > 1e-12 * cov(m, 0))) {
+        piv[j] = d;
+        // SAS 9.4 runs (Gaussian, data "one" of the tests, grid (h,0)):
+        // a pivot is held at the kriging value (draw still consumed) when
+        // its conditional variance d is small. The cut is ABSOLUTE, not
+        // relative to the sill: with SCALE=2, h=6.02e-7 (d=9.9617e-13 as
+        // computed here) is held and h=6.05e-7 (d=1.00607e-12) varies; with
+        // SCALE=200, h=1e-7 (d=2.755e-12) varies and h=4e-8 (d=4.25e-13) is
+        // held. ponytail: only those two edges are verified, so a d strictly
+        // between them is a loud gap (error.UnverifiedVariance), not a guess.
+        if (!(d > zero_max)) {
             for (j..g) |r| l[r * g + j] = 0;
             continue;
         }
+        if (d < vary_min) return error.UnverifiedVariance;
         const ljj = @sqrt(d);
         l[j * g + j] = ljj;
         for (j + 1..g) |r| {
@@ -471,7 +485,7 @@ pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2
             l[r * g + j] = sm / ljj;
         }
     }
-    return .{ .mean = mean, .chol = l };
+    return .{ .mean = mean, .chol = l, .pivot = piv };
 }
 
 /// One N(0,1) from the classic stream (two uniforms, cosine branch).
@@ -611,7 +625,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
                 .{ "Number of Observations Used", try std.fmt.allocPrint(a, "{d}", .{pts.items.len}) },
             });
         }
-        const cond = (conditional(a, s.model, s.mean, pts.items, grid) catch return error.OutOfMemory) orelse {
+        const cond = (conditional(a, s.model, s.mean, pts.items, grid) catch |e| switch (e) {
+            error.UnverifiedVariance => return proc.failGap(cx.diags, 0, "PROC SIM2D: a grid point has a conditional variance between 9.962E-13 and 1.006E-12, where whether SAS holds it at the kriging value is not verified", .{}),
+            else => return error.OutOfMemory,
+        }) orelse {
             if (rep) |r| try by.reportNote(a, cx.diags, ds, r, s.by_cols);
             return cx.diags.fail(error.ExecError, 0, "For SIM1, simulation is not possible due to singular (Data-Data) covariance matrix. Respecify model or change singularity criteria.", .{});
         };

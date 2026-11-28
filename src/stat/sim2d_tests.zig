@@ -306,21 +306,35 @@ test "STAT-SIM2D-001 close-out zero conditional variance and grid lists against 
     // Blank-separated list; 1e-7 from a datum is zero variance, 3e-6 is not.
     try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0 0.5 y=0; run;", "d", &.{ 1, 2.02580653741137, 1, 1.02750092988304 });
     try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.0000001 0.5 y=0; run;", "d", &.{ 0.99999997751526, 2.02580653741137, 0.99999997751526, 1.02750092988304 });
-    // Near a datum the conditional covariance is ill-conditioned: rounding
-    // grows like eps/h^2, so SAS and opensas (both exact in theory) agree to
-    // ~1e-8 at h=1e-4 and ~1e-5 at h=3e-6. What these SAS runs pin is that
-    // such points are NOT zeroed: their value differs between realizations.
-    try expectRunTol("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.0001 0.5 y=0; run;", "d", &.{ 0.99992339724378, 1.4500176222108, 1.00002046943491, 1.29636692876796 }, 1e-7);
-    try expectRunTol("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.000003 0.5 y=0; run;", "d", &.{ 0.99999770132894, 1.45007697834208, 1.00000061362343, 1.29634331459274 }, 1e-5);
+    // Near (not on) a datum strict equality with SAS is FALSE: the
+    // conditional variance is ill-conditioned, see nearDatum below.
+    try nearDatum(0.0001, &.{ 0.99992339724378, 1.4500176222108, 1.00002046943491, 1.29636692876796 });
+    try nearDatum(0.00001, &.{ 0.99999233790537, 1.45007247849115, 1.00000204552142, 1.29634510482372 });
+    try nearDatum(0.000003, &.{ 0.99999770132894, 1.45007697834208, 1.00000061362343, 1.29634331459274 });
+    try nearDatum(0.000001, &.{ 0.99999923377762, 1.45006200810151, 1.00000020453374, 1.29634927037767 });
+    try nearDatum(0.00000065, &.{ 0.99999950193612, 1.45015002596115, 1.00000013296154, 1.29631425280642 });
+    // The unverified band between the held and varying edges is loud: with
+    // data "one", h = 6.03e-7 gives d ~ 9.995e-13 (d grows like h^2).
     {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
         defer e.arena.deinit();
         try e.init();
-        _ = try e.run("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.000003 0.5 y=0; run;");
+        diag.resetGap();
+        try std.testing.expectError(error.ParseError, e.run("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.000000603 0.5 y=0; run;"));
+        try expect(diag.gapHit());
+    }
+    // Verified edges (SAS 9.4 runs): SCALE=2 h=6.02e-7 held (both
+    // realizations equal), SCALE=200 h=4e-8 held, SCALE=200 h=1e-7 varies.
+    try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=2 seed=123; mean 3; grid x=0.000000602 0.5 y=0; run;", "d", &.{ 0.99999986464241, 2.02580653741137, 0.99999986464241, 1.02750092988304 });
+    try expectRun("proc sim2d data=one outsim=d noprint; coordinates xc=x yc=y; simulate var=z scale=200 range=1 form=gauss numreal=2 seed=123; mean 3; grid x=0.00000004 0.5 y=0; run;", "d", &.{ 0.9999999910061, 8.63048819883279, 0.9999999910061, -1.3525678764505 });
+    {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        _ = try e.run("proc sim2d data=one outsim=d noprint; coordinates xc=x yc=y; simulate var=z scale=200 range=1 form=gauss numreal=2 seed=123; mean 3; grid x=0.0000001 0.5 y=0; run;");
         const v = try svalues(&e, "d");
-        // SAS: 0.99999770132894 vs 1.00000061362343 (the near point varies).
-        try expect(@abs(0.99999770132894 - v[0]) < 1e-10);
-        try expect(@abs(1.00000061362343 - v[2]) < 1e-10);
+        // SAS: 0.9999994436941 / 1.00000040090237 (the point varies).
+        try expect(v[0] != v[2]);
     }
     // Repeated values are dropped; the given order is kept.
     try expectRun("proc sim2d data=one outsim=d noprint;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=0.5,0.5,2 y=0.5,0.5; run;", "d", &.{ 1.74638354319533, 4.99531953005914 });
@@ -336,4 +350,87 @@ test "STAT-SIM2D-001 close-out BY DESCENDING and NOTSORTED against SAS" {
     // SAS 9.4: "Data set WORK.PTS is not sorted in ascending sequence."
     try std.testing.expectError(error.ParseError, e.run("proc sim2d data=p3 outsim=e;" ++ g1 ++ " numreal=1 seed=123; mean 3; grid x=0.5 y=0.5; by g; run;"));
     try expect(has(e.lastMsg(.err), "not sorted in ascending sequence"));
+}
+
+
+/// First-order forward-error bound (u = 2^-53) for the data "one", model
+/// scale 2 / range 1, mean 3, seed 123, grid (h,0),(0.5,0), 2 realizations,
+/// compared with SAS best16. values `want`. Strict equality is FALSE here.
+/// Derivation: with n = 3 data, L the Cholesky factor of C_dd and
+/// kappa = |L|_F |L^-1|_F, each conditional covariance entry
+/// c_ij = C(h_ij) - sum_k v_ki v_kj (v = L^-1 c, |v|^2 <= C0) carries an
+/// absolute error <= delta = u C0 (4 + 3n + 4 n kappa) (exp rounding, the
+/// backward-stable triangular solve, the dot product). It propagates through
+/// the 2 x 2 Cholesky l00 = sqrt(d0), l10 = c10 / l00, l11 = sqrt(c11 -
+/// l10^2): dl00 = delta / (2 l00), dl10 = delta / l00 + |l10| delta /
+/// (2 d0), dl11 = (delta + 2 |l10| dl10) / (2 l11); the kriging mean
+/// mu + v.w (w = L^-1 (z - mu)) errs by <= u (4 + 3n + 4 n kappa) (|mu| +
+/// sqrt(C0) |L^-1|_F |z - mu|). Value k of realization r errs by <= dm +
+/// sum_j dl_kj |e_j|. SAS (assumed backward stable too) and opensas each
+/// err by at most that, so the bound is twice it, plus 1e-14 |want| for the
+/// best16. display. The near point's d0 grows like h^2, so the bound grows
+/// like u / h^2: about 1e-8 at h = 1e-4 and 1e-5 at h = 6.5e-7.
+fn nearDatum(h: f64, want: []const f64) !void {
+    var ar = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const m: s2.Model = .{ .scale = 2, .range = 1 };
+    const pts = [_]s2.Point{ .{ .x = 0, .y = 0, .z = 1 }, .{ .x = 1, .y = 0, .z = 2 }, .{ .x = 0, .y = 1, .z = 3 } };
+    const n = pts.len;
+    const c = (try s2.conditional(a, m, 3, &pts, &.{ .{ h, 0 }, .{ 0.5, 0 } })).?;
+    // L of C_dd and its inverse (3 x 3, independent of the code under test).
+    var l: [3][3]f64 = std.mem.zeroes([3][3]f64);
+    for (0..n) |j| {
+        var d = s2.cov(m, 0);
+        for (0..j) |k| d -= l[j][k] * l[j][k];
+        l[j][j] = @sqrt(d);
+        for (j + 1..n) |r| {
+            var sm = s2.cov(m, std.math.hypot(pts[r].x - pts[j].x, pts[r].y - pts[j].y));
+            for (0..j) |k| sm -= l[r][k] * l[j][k];
+            l[r][j] = sm / l[j][j];
+        }
+    }
+    var li: [3][3]f64 = std.mem.zeroes([3][3]f64);
+    for (0..n) |j| {
+        li[j][j] = 1 / l[j][j];
+        for (j + 1..n) |r| {
+            var sm: f64 = 0;
+            for (j..r) |k| sm -= l[r][k] * li[k][j];
+            li[r][j] = sm / l[r][r];
+        }
+    }
+    var fl: f64 = 0;
+    var fi: f64 = 0;
+    var zr: f64 = 0;
+    for (0..n) |r| {
+        zr += (pts[r].z - 3) * (pts[r].z - 3);
+        for (0..n) |k| {
+            fl += l[r][k] * l[r][k];
+            fi += li[r][k] * li[r][k];
+        }
+    }
+    const u = std.math.floatEps(f64) / 2;
+    const c0 = s2.cov(m, 0);
+    const kfac = 4 + 3 * @as(f64, n) + 4 * @as(f64, n) * @sqrt(fl) * @sqrt(fi);
+    const delta = u * c0 * kfac;
+    const dm = u * kfac * (3 + @sqrt(c0) * @sqrt(fi) * @sqrt(zr));
+    const d0 = c.pivot[0];
+    const l00 = c.chol[0];
+    const l10 = c.chol[2];
+    const l11 = c.chol[3];
+    try expect(l00 > 0); // not zeroed: SAS's two realizations differ here
+    const dl00 = delta / (2 * l00);
+    const dl10 = delta / l00 + @abs(l10) * delta / (2 * d0);
+    const dl11 = (delta + 2 * @abs(l10) * dl10) / (2 * l11);
+    var st: u64 = 123;
+    var sr: u64 = 123;
+    for (0..2) |r| {
+        const e0 = s2.normal(&st);
+        const e1 = s2.normal(&st);
+        const v = try s2.realize(a, c, &sr);
+        const b0 = 2 * (dm + dl00 * @abs(e0)) + 1e-14 * @abs(want[2 * r]);
+        const b1 = 2 * (dm + dl10 * @abs(e0) + dl11 * @abs(e1)) + 1e-14 * @abs(want[2 * r + 1]);
+        try expect(@abs(v[0] - want[2 * r]) <= b0);
+        try expect(@abs(v[1] - want[2 * r + 1]) <= b1);
+    }
 }
