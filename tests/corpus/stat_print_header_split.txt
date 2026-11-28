@@ -1,0 +1,52 @@
+G0
+           Mom    Mom
+  Cigs      Ed     Wt      Abc     Abc     Abcd
+PerDay   Level   Gain   DefGhi   DefGh   EfGhij
+
+     1       1      1        1       1        1
+G6
+                                Aaa
+Per   Cigs     Abc      Ab      Bbb     AaBb
+Day    Per   DefGh   Fghij   CccDdd   CcDdEe
+
+  1      1       1       1        1        1
+G12
+                                      Root
+                                      Mean
+    Aaaa   Aaaaa    AaBb    AbCde   Square   Square
+BbbbCccc    BbCc   Ccccc   FghIjk     Time     Time
+
+       1       1       1        1        1        1
+G18
+  Mean                          d    Long
+Square   Root         d   Nearest   Mixed   Aaaa
+  Time   Mean   Nearest   Station    Name     Bb
+
+     1      1         1         1       1      1
+G24
+                                  x_
+    Aa   Abcdef   Abcdefghijkl   Sum   Big_Value_
+Bbbbbb   Ghijkl             Mn   Wgt         Name   a_bc
+
+     1        1              1     1            1      1
+G30
+                              _oracle_   oracle_   aa_bbb_
+abc_def   abc_def   abc_def         by        by      cccc
+
+      1         1         1          1         1         1
+G36
+ abcd_   abcdefgh_
+efghij          ij   AbCd
+
+     1           1      1
+C
+First   First_   Char                   Last
+Name    Name     LongName   ab_cdefgh   NameX
+
+a       a        a          a           a
+W
+           Mom     Mom      Aaa                  d                        x_
+  Cigs      Ed      Wt      Bbb      Abc   Nearest   First      First_   Sum   Big_Value_
+PerDay   Level    Gain   CccDdd   DefGhi   Station   Name       Name     Wgt         Name
+
+123456      12   12345      123     1234      1234   abcdefgh   abc       12       123456

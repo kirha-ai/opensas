@@ -3942,6 +3942,9 @@ const PrintOpts = struct {
     // STAT-PRINT-001: per-dataset-column decimal count for unformatted numeric
     // columns (index = column index); null entry = per-cell BEST12. (old path).
     auto_dec: ?[]const ?u8 = null,
+    // STAT-PRINT-001: SAS name-split header pieces per dataset column (index =
+    // column index); null entry = the header is not auto-split.
+    hdr_pieces: ?[]?[]const []const u8 = null,
 
     /// The rendered text of cell `v` in dataset column `cj`: the column's
     /// format, else its column-wide decimal format, else BEST12.
@@ -4359,9 +4362,17 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
 
     // STAT-PRINT-001: an unformatted numeric name wider than its values breaks
     // at its lower-to-upper case changes (printHeader) instead of widening.
+    const hp = try a.alloc(?[]const []const u8, cols.len);
+    @memset(hp, null);
     for (sidx, 0..) |cj, k| if (autoSplitsHeader(cols[cj], opts)) {
-        colw[k] = @max(colw[k], capitalHeaderWordWidth(cols[cj].name));
+        const name = cols[cj].name;
+        if (colw[k] >= name.len) { colw[k] = @max(colw[k], headerWidth(cols[cj], opts)); continue; }
+        var list: std.ArrayList([]const u8) = .empty;
+        try appendSasNamePieces(a, &list, name, 0, name.len, colw[k]);
+        for (list.items) |p| colw[k] = @max(colw[k], p.len);
+        hp[cj] = list.items;
     };
+    opts.hdr_pieces = hp;
 
     // per-column totals for the `sum` list, widened to fit the rendered total.
     var totals = try a.alloc(?f64, sidx.len);
@@ -4660,32 +4671,111 @@ fn appendCapitalHeader(a: std.mem.Allocator, pieces: *std.ArrayList([]const u8),
     try pieces.append(a, text[start..]);
 }
 
-/// STAT-PRINT-001: SAS 9.4 listings split an unformatted numeric column's NAME
-/// at lower-to-upper case changes when the values are narrower (`RunTime` over
-/// `11.37` → `Run`/`Time`; `LosAngeles`, `SalesQ1Total` → `Sales`/`Q1Total`),
-/// but not `aB` (one-letter piece), `HTTPServer`, `ABC_DEF` or `AGE_WGT`.
-/// ponytail: underscore breaks (`Big_Value_`/`Name`, `First_`/`Name`) and
-/// character columns are not modelled — those headers keep widening the column.
+/// STAT-PRINT-001: SAS 9.4 PROC PRINT splits an unformatted column's NAME
+/// (numeric or character) when its values are narrower than the name. The
+/// rule below reproduces 47 of 47 names probed in real SAS 9.4 runs on invented
+/// data plus the SASHELP/SCORE/DISTANCE references: `CigsPerDay` → `Cigs`/
+/// `PerDay`, `MomEdLevel` → `Mom`/`Ed`/`Level`, `AaaBbbCccDdd` → `Aaa`/`Bbb`/
+/// `CccDdd`, `x_SumWgt` → `x_`/`Sum`/`Wgt`, `Big_Value_Name` → `Big_Value_`/
+/// `Name`, `_oracle_by` → `_oracle_`/`by`; `AbCd`, `abc_def`, `ab_cdefgh`,
+/// `AGE_WGT`, `HTTPServer` stay whole.
 fn autoSplitsHeader(c: Column, opts: PrintOpts) bool {
-    if (opts.label or opts.split != null or c.type != .num or opts.fmtFor(c) != null) return false;
-    const t = c.name;
-    if (std.mem.indexOfScalar(u8, t, '_') != null) return false; // `x_SumWgt`: SAS splits `x_`/`Sum`/`Wgt`; unmodelled
-    var start: usize = 0;
-    var any = false;
-    for (1..t.len + 1) |i| if (i == t.len or capitalHeaderBreak(t, i)) {
-        if (i - start < 2) return false;
-        if (i < t.len) any = true;
-        start = i;
-    };
-    return any;
+    if (opts.label or opts.split != null or opts.fmtFor(c) != null) return false;
+    return c.name.len > 4 and sasNameBreak(c.name, 0, c.name.len) != null;
 }
 
-test "STAT-PRINT-001 numeric names split only at lower-to-upper breaks" {
-    const yes = [_][]const u8{ "RunTime", "RestPulse", "LongMixedName", "SalesQ1Total", "WashingtonDC", "LosAngeles" };
-    const no = [_][]const u8{ "aB", "HTTPServer", "ABC_DEF", "AGE_WGT", "Big_Value_Name", "Oxygen", "TOTAL" };
+fn hasCaseBreak(t: []const u8) bool {
+    for (1..t.len) |i| if (std.ascii.isLower(t[i - 1]) and std.ascii.isUpper(t[i])) return true;
+    return false;
+}
+
+/// Break inside `t[lo..hi]` nearest its middle. Names with a lower-to-upper
+/// case change break there (ties: leftmost) and after an underscore whose left
+/// piece is 1-2 characters (`x_SumWgt`). Names without one break only after an
+/// underscore, only when 9+ characters long, with a left piece of 4+ that is
+/// not only underscores (ties: rightmost; `mean_of_means` → `mean_of_`/`means`,
+/// `max_of_max` → `max_`/`of_max`; `mean_sq`, `n_rows`, `ab_cdefgh` stay whole).
+/// ponytail: the length thresholds are fitted to SAS 9.4 probes, not documented.
+fn sasNameBreak(t: []const u8, lo: usize, hi: usize) ?usize {
+    const cased = hasCaseBreak(t);
+    if (!cased and (lo != 0 or hi != t.len or t.len < 9)) return null; // underscore names split once
+    var best: ?usize = null;
+    var best_d: usize = 0;
+    var i = lo + 1;
+    while (i < hi) : (i += 1) {
+        const left = i - lo;
+        const us = t[i - 1] == '_' and t[i] != '_' and std.mem.trim(u8, t[lo..i], "_").len > 0;
+        const ok = if (cased)
+            (std.ascii.isLower(t[i - 1]) and std.ascii.isUpper(t[i])) or (us and left <= 2)
+        else
+            us and left >= 4;
+        if (!ok) continue;
+        const d = if (2 * i > lo + hi) 2 * i - (lo + hi) else (lo + hi) - 2 * i;
+        if (best == null or d < best_d or (!cased and d == best_d)) {
+            best = i;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+/// Split `t[lo..hi]` at its middle break; the lower part is split again when
+/// longer than 8, the upper part when at least as long as both the line below
+/// it and the values (`vw`, widest rendered cell: `LogVoteRate` over 8-wide
+/// values stays `LogVote`/`Rate`, `MomWtGain` over `12345` is `Mom`/`Wt`/`Gain`).
+/// ponytail: whether `vw` also guards the lower part is unprobed.
+fn appendSasNamePieces(a: std.mem.Allocator, out: *std.ArrayList([]const u8), t: []const u8, lo: usize, hi: usize, vw: usize) !void {
+    const k = sasNameBreak(t, lo, hi) orelse return out.append(a, t[lo..hi]);
+    var lower: std.ArrayList([]const u8) = .empty;
+    if (hi - k > 8) try appendSasNamePieces(a, &lower, t, k, hi, vw) else try lower.append(a, t[k..hi]);
+    if (k - lo >= @max(lower.items[0].len, vw)) try appendSasNamePieces(a, out, t, lo, k, vw) else try out.append(a, t[lo..k]);
+    try out.appendSlice(a, lower.items);
+}
+
+test "STAT-PRINT-001 name splits follow the SAS 9.4 probes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_][2][]const u8{
+        .{ "CigsPerDay", "Cigs/PerDay" },           .{ "MomEdLevel", "Mom/Ed/Level" },        .{ "MomWtGain", "Mom/Wt/Gain" },
+        .{ "AbcDefGhi", "Abc/DefGhi" },             .{ "AbcdEfGhij", "Abcd/EfGhij" },         .{ "PerDay", "Per/Day" },
+        .{ "AaaBbbCccDdd", "Aaa/Bbb/CccDdd" },      .{ "AaBbCcDdEe", "AaBb/CcDdEe" },         .{ "AaaaBbbbCccc", "Aaaa/BbbbCccc" },
+        .{ "AaaaaBbCc", "Aaaaa/BbCc" },             .{ "AaBbCcccc", "AaBb/Ccccc" },           .{ "AbCdeFghIjk", "AbCde/FghIjk" },
+        .{ "RootMeanSquareTime", "Root/Mean/Square/Time" }, .{ "MeanSquareTime", "Mean/Square/Time" }, .{ "dNearestStation", "d/Nearest/Station" },
+        .{ "LongMixedName", "Long/Mixed/Name" },    .{ "AbcdefghijklMn", "Abcdefghijkl/Mn" }, .{ "x_SumWgt", "x_/Sum/Wgt" },
+        .{ "Big_Value_Name", "Big_Value_/Name" },   .{ "_oracle_by", "_oracle_/by" },         .{ "aa_bbb_cccc", "aa_bbb_/cccc" },
+        .{ "abcd_efghij", "abcd_/efghij" },         .{ "abcdefgh_ij", "abcdefgh_/ij" },       .{ "First_Name", "First_/Name" },
+        .{ "CharLongName", "Char/LongName" },       .{ "LastNameX", "Last/NameX" },           .{ "abc_def", "abc_def" },
+        .{ "ab_cdefgh", "ab_cdefgh" },              .{ "AGE_WGT", "AGE_WGT" },                .{ "HTTPServer", "HTTPServer" },
+        .{ "mean_of_means", "mean_of_/means" },     .{ "max_of_max", "max_/of_max" },         .{ "mean_sq", "mean_sq" },
+        .{ "n_rows", "n_rows" },                    .{ "x_Mean", "x_Mean" },                  .{ "oracle_by", "oracle_/by" },
+    };
+    for (cases) |cs| {
+        var list: std.ArrayList([]const u8) = .empty;
+        try appendSasNamePieces(a, &list, cs[0], 0, cs[0].len, 1);
+        const got = try std.mem.join(a, "/", list.items);
+        try std.testing.expectEqualStrings(cs[1], got);
+    }
+    // value width guards the upper part (SASHELP.VOTE1980 and a SAS probe)
+    const vcases = [_]struct { n: []const u8, vw: usize, want: []const u8 }{
+        .{ .n = "LogVoteRate", .vw = 8, .want = "LogVote/Rate" },
+        .{ .n = "MomWtGain", .vw = 5, .want = "Mom/Wt/Gain" },
+        .{ .n = "AaaBbbCccDdd", .vw = 3, .want = "Aaa/Bbb/CccDdd" },
+        .{ .n = "dNearestStation", .vw = 7, .want = "d/Nearest/Station" },
+    };
+    for (vcases) |cs| {
+        var list: std.ArrayList([]const u8) = .empty;
+        try appendSasNamePieces(a, &list, cs.n, 0, cs.n.len, cs.vw);
+        try std.testing.expectEqualStrings(cs.want, try std.mem.join(a, "/", list.items));
+    }
+}
+
+test "STAT-PRINT-001 which names split at all" {
+    const yes = [_][]const u8{ "RunTime", "RestPulse", "SalesQ1Total", "Big_Value_Name", "_oracle_by" };
+    const no = [_][]const u8{ "aB", "AbCd", "a_bc", "HTTPServer", "ABC_DEF", "AGE_WGT", "abc_def", "Oxygen", "TOTAL", "n_val", "mx_v", "x_Max" };
     for (yes) |n| try std.testing.expect(autoSplitsHeader(.{ .name = n, .type = .num }, .{}));
     for (no) |n| try std.testing.expect(!autoSplitsHeader(.{ .name = n, .type = .num }, .{}));
-    try std.testing.expect(!autoSplitsHeader(.{ .name = "RunTime", .type = .char }, .{}));
+    try std.testing.expect(autoSplitsHeader(.{ .name = "FirstName", .type = .char }, .{}));
     try std.testing.expect(!autoSplitsHeader(.{ .name = "RunTime", .type = .num }, .{ .label = true }));
 }
 
@@ -4718,6 +4808,8 @@ fn printHeader(a: std.mem.Allocator, out: *std.ArrayList(u8), cols: []const Colu
         if (opts.split) |sc| {
             var it = std.mem.splitScalar(u8, opts.header(cols[cj]), sc);
             while (it.next()) |p| try list.append(a, p);
+        } else if (if (opts.hdr_pieces) |hp| hp[cj] != null else false) {
+            try list.appendSlice(a, opts.hdr_pieces.?[cj].?);
         } else if (!opts.label) {
             try appendCapitalHeader(a, &list, opts.header(cols[cj]), colw[k]);
         } else try list.append(a, opts.header(cols[cj]));
