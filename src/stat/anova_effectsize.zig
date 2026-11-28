@@ -50,8 +50,11 @@ fn interval(cx: proc.ProcCtx, f: f64, df: f64, dfe: f64) diag.Error![2]f64 {
 
 /// The shared kernel validates NC <= 1000; beyond it (an INT intercept test
 /// reaches 2395 in a SAS reference run) the same Poisson mixture is summed
-/// outward from its mode in log space, up to NC = 1E6. Larger is a gap
-/// (SAS itself prints `.` for an F of 3E10).
+/// outward from its mode in log space, up to NC = 1E6. Larger is a gap:
+/// SAS 9.4 runs (2026-11-28) show the ANOVA limits equal FNONCT's, which
+/// returns `.` once its Newton search fails; finite limits were seen up to
+/// 4.62E6 and `.` from 2.37E6 (df 1/20 lower) depending on DF and side, so
+/// the cutoff has no pinned rule.
 fn limit(cx: proc.ProcCtx, f: f64, df: f64, dfe: f64, p: f64) diag.Error!f64 {
     if (kernel.noncentrality(f, df, dfe, p)) |nc| return nc else |_| {}
     if (!std.math.isFinite(f) or f < 0) return gap(cx, "with a noncentrality beyond the validated range");

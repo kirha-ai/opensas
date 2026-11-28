@@ -1,0 +1,1048 @@
+
+                                      grp=1
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=1
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      77.12938901                      38.56469450                            61.70 <.0001
+
+Error 9                       5.62500000                       0.62500000
+
+Corrected Total 11                      82.75438901
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.932028                         10.91762                         0.790569                         7.241222
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      77.12938901                      38.56469450                            61.70 <.0001
+
+                                      grp=2
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=2
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      790.2916667                      395.1458333                           632.23 <.0001
+
+Error 9                        5.6250000                        0.6250000
+
+Corrected Total 11                      795.9166667
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.992933                         3.779615                         0.790569                         20.91667
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      790.2916667                      395.1458333                           632.23 <.0001
+
+                                      grp=3
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=3
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      7968.668890                      3984.334445                          6374.94 <.0001
+
+Error 9                         5.625000                         0.625000
+
+Corrected Total 11                      7974.293890
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999295                         1.232142                         0.790569                         64.16222
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      7968.668890                      3984.334445                          6374.94 <.0001
+
+                                      grp=4
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=4
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      79900.29167                      39950.14583                          63920.2 <.0001
+
+Error 9                          5.62500                          0.62500
+
+Corrected Total 11                      79905.91667
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999930                         0.393481                         0.790569                         200.9167
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      79900.29167                      39950.14583                          63920.2 <.0001
+
+                                      grp=5
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=5
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      799684.0639                      399842.0320                           639747 <.0001
+
+Error 9                           5.6250                           0.6250
+
+Corrected Total 11                      799689.6889
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999993                         0.124819                         0.790569                         633.3722
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      799684.0639                      399842.0320                           639747 <.0001
+
+                                      grp=6
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=6
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      7999000.292                      3999500.146                          6399200 <.0001
+
+Error 9                            5.625                            0.625
+
+Corrected Total 11                      7999005.917
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999999                         0.039510                         0.790569                         2000.917
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      7999000.292                      3999500.146                          6399200 <.0001
+
+                                      grp=7
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=7
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      79996838.01                      39998419.01                            6.4E7 <.0001
+
+Error 9                             5.63                             0.63
+
+Corrected Total 11                      79996843.64
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.012498                         0.790569                         6325.472
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      79996838.01                      39998419.01                            6.4E7 <.0001
+
+                                      grp=8
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=8
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      799990000.3                      399995000.1                            6.4E8 <.0001
+
+Error 9                              5.6                              0.6
+
+Corrected Total 11                      799990005.9
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.003953                         0.790569                         20000.92
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      799990000.3                      399995000.1                            6.4E8 <.0001
+
+                                      grp=9
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=9
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                       7999968378                       3999984189                            6.4E9 <.0001
+
+Error 9                                6                                1
+
+Corrected Total 11                       7999968383
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.001250                         0.790570                         63246.47
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                       7999968378                       3999984189                            6.4E9 <.0001
+
+                                     grp=10
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                     grp=10
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      79999900000                      39999950000                           6.4E10 <.0001
+
+Error 9                                6                                1
+
+Corrected Total 11                      79999900006
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.000395                         0.790569                         200000.9
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      79999900000                      39999950000                           6.4E10 <.0001
+
+                                     grp=11
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                     grp=11
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2 799999683773 399999841886                           6.4E11 <.0001
+
+Error 9        5.625        0.625
+
+Corrected Total 11 799999683778
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.000125                         0.790569                         632456.4
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2 799999683773 399999841886                           6.4E11 <.0001
+
+                                     grp=12
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                     grp=12
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2  7.999999E12 3.9999995E12                           6.4E12 <.0001
+
+Error 9        5.625        0.625
+
+Corrected Total 11  7.999999E12
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.000040                         0.790569                          2000001
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2  7.999999E12 3.9999995E12                           6.4E12 <.0001
+
+                                      grp=1
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=1
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      98999929149                      49499964575                          7.92E10 <.0001
+
+Error 9                                6                                1
+
+Corrected Total 11                      98999929155
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.000355                         0.790569                         222486.9
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      98999929149                      49499964575                          7.92E10 <.0001
+
+                                      grp=2
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=2
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                      99900812284                      49950406142                          7.99E10 <.0001
+
+Error 9                                6                                1
+
+Corrected Total 11                      99900812290
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.000354                         0.790569                         223496.9
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                      99900812284                      49950406142                          7.99E10 <.0001
+
+                                      grp=3
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=3
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2 100100628013  50050314007                          8.01E10 <.0001
+
+Error 9        5.625        0.625
+
+Corrected Total 11 100100628019
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.000353                         0.790569                         223720.3
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2 100100628013  50050314007                          8.01E10 <.0001
+
+                                      grp=5
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 3 1 2 3
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+                                      grp=5
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 2                       9999942550                       4999971275                              8E9 <.0001
+
+Error 9                                6                                1
+
+Corrected Total 11                       9999942555
+
+R-Square Coeff Var Root MSE y Mean
+
+                        1.000000                         0.001118                         0.790570                         70711.52
+
+Source DF Anova SS Mean Square F Value Pr > F
+
+g 2                       9999942550                       4999971275                              8E9 <.0001
+
+                                       k=0
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=0
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      55150.10227                      55150.10227                          99045.1 <.0001
+
+Error 20                         11.13636                          0.55682
+
+Corrected Total 21                      55161.23864
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999798                         0.494248                         0.746203                         150.9773
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 89140
+Low MSE Estimate 79235
+95% Confidence Limits (47487,169232)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      55150.10227                      55150.10227                          99045.1 <.0001 89140 79235 47487 169232
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9998 0.9998 0.9995 0.9999 0.9998 0.9998 0.9995 0.9999
+
+                                       k=1
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=1
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      69409.30269                      69409.30269                           124653 <.0001
+
+Error 20                         11.13636                          0.55682
+
+Corrected Total 21                      69420.43905
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999840                         0.440810                         0.746203                         169.2800
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 112187
+Low MSE Estimate 99722
+95% Confidence Limits (59767,212983)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      69409.30269                      69409.30269                           124653 <.0001 112187 99722 59767 212983
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9998 0.9998 0.9996 0.9999 0.9998 0.9998 0.9996 0.9999
+
+                                       k=2
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=2
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      87358.06667                      87358.06667                           156888 <.0001
+
+Error 20                         11.13636                          0.55682
+
+Corrected Total 21                      87369.20303
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999873                         0.393119                         0.746203                         189.8161
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 141198
+Low MSE Estimate 125509
+95% Confidence Limits (75224,268055)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      87358.06667                      87358.06667                           156888 <.0001 141198 125509 75224 268055
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9999 0.9999 0.9997 0.9999 0.9999 0.9999 0.9997 0.9999
+
+                                       k=3
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=3
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      109951.4102                      109951.4102                           197464 <.0001
+
+Error 20                          11.1364                           0.5568
+
+Corrected Total 21                      109962.5466
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999899                         0.350564                         0.746203                         212.8579
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 177716
+Low MSE Estimate 157970
+95% Confidence Limits (94682,337378)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      109951.4102                      109951.4102                           197464 <.0001 177716 157970 94682 337378
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9999 0.9999 0.9998 0.9999 0.9999 0.9999 0.9998 0.9999
+
+                                       k=4
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=4
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      138391.5900                      138391.5900                           248540 <.0001
+
+Error 20                          11.1364                           0.5568
+
+Corrected Total 21                      138402.7263
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999920                         0.312596                         0.746203                         238.7113
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 223685
+Low MSE Estimate 198831
+95% Confidence Limits (119175,424641)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      138391.5900                      138391.5900                           248540 <.0001 223685 198831 119175 424641
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9999 0.9999 0.9998 0.9999 0.9999 0.9999 0.9998 0.9999
+
+                                       k=5
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=5
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      174192.1155                      174192.1155                           312835 <.0001
+
+Error 20                          11.1364                           0.5568
+
+Corrected Total 21                      174203.2519
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999936                         0.278726                         0.746203                         267.7192
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 281550
+Low MSE Estimate 250267
+95% Confidence Limits (150007,534487)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      174192.1155                      174192.1155                           312835 <.0001 281550 250267 150007 534487
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9999 0.9999 0.9999 1.0000 0.9999 0.9999 0.9999 1.0000
+
+                                       k=6
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=6
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      219258.3354                      219258.3354                           393770 <.0001
+
+Error 20                          11.1364                           0.5568
+
+Corrected Total 21                      219269.4718
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999949                         0.248513                         0.746203                         300.2666
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 354392
+Low MSE Estimate 315015
+95% Confidence Limits (188819,672764)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      219258.3354                      219258.3354                           393770 <.0001 354392 315015 188819 672764
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 0.9999 0.9999 0.9999 1.0000 0.9999 0.9999 0.9999 1.0000
+
+                                       k=7
+
+The ANOVA Procedure
+
+Class Level Information
+
+Class Levels Values
+
+g 2 1 2
+
+Number of Observations Read 22
+Number of Observations Used 22
+
+                                       k=7
+
+The ANOVA Procedure
+
+Dependent Variable: y
+
+Sum of
+Source DF Squares Mean Square F Value Pr > F
+
+Model 1                      275988.8889                      275988.8889                           495654 <.0001
+
+Error 20                          11.1364                           0.5568
+
+Corrected Total 21                      276000.0253
+
+R-Square Coeff Var Root MSE y Mean
+
+                        0.999960                         0.221566                         0.746203                         336.7854
+
+Overall Noncentrality
+
+Min Var Unbiased Estimate 446087
+Low MSE Estimate 396522
+95% Confidence Limits (237676,846829)
+
+
+Proportion of Variation Accounted for
+
+Eta-Square 1.00
+Omega-Square 1.00
+95% Confidence Limits (1.00,1.00)
+
+Noncentrality Parameter
+Min Var
+Unbiased Low MSE
+Source DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits
+
+g 1                      275988.8889                      275988.8889                           495654 <.0001 446087 396522 237676 846829
+
+Total Variation Accounted For Partial Variation Accounted For
+Semipartial Conservative Partial
+Semipartial Omega- 95% Confidence Partial Omega-
+Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
+
+g 1.0000 1.0000 0.9999 1.0000 1.0000 1.0000 0.9999 1.0000

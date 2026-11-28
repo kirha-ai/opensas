@@ -920,11 +920,30 @@ fn fTest(cx: proc.ProcCtx, ms: f64, df: f64, t: Table) diag.Error!FTest {
         return proc.failGap(cx.diags, 0, "PROC ANOVA: an F test with zero numerator and zero error mean square is not implemented", .{});
     }
     const value = ms / mse;
-    // ponytail: SAS prints F in 7 columns (6374.94, then 63920.2, 639747,
-    // 6.4E7); the overflow shapes are not pinned, so they are loud.
-    if (value >= 1e4) return proc.failGap(cx.diags, 0, "PROC ANOVA: F values of 1E4 or more (overflow display) are not implemented", .{});
     const p = @import("reg_fit.zig").fProbability(value, @intFromFloat(df), @intFromFloat(t.error_df));
-    return .{ .value = value, .p = p, .f_text = try number(a, value, 2), .p_text = try probability(a, p) };
+    return .{ .value = value, .p = p, .f_text = try fText(a, value), .p_text = try probability(a, p) };
+}
+
+/// SAS 9.4 reference runs (2026-11-28): the F column is the 7.2 format with
+/// its usual overflow (63920.2, 639747, 6399200, 6.4E7, 6.36E13; PUT of
+/// 9999.996 with 7.2 gives 10000.0 and the listings agree token for token).
+fn fText(a: A, value: f64) ![]const u8 {
+    // Right-aligned in the same 32-character cell as `number`.
+    const text = std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = value }, "7.2"), " ");
+    return std.fmt.allocPrint(a, "{s: >32}", .{text});
+}
+
+test "STAT-ANOVA-003 F column is 7.2 with overflow (SAS 9.4 PUT and listings)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Expected texts: SAS 9.4 PUT(x, 7.2) and ANOVA listings, 2026-11-28.
+    const cases = [_]struct { f64, []const u8 }{
+        .{ 6374.94, "6374.94" },  .{ 9999.994, "9999.99" },   .{ 9999.996, "10000.0" },
+        .{ 63920.24, "63920.2" }, .{ 639747.3, "639747" },   .{ 6399200.23, "6399200" },
+        .{ 63997366, "6.4E7" },   .{ 995543109, "9.955E8" }, .{ 6.36e13, "6.36E13" },
+    };
+    for (cases) |c| try std.testing.expectEqualStrings(c[1], std.mem.trim(u8, try fText(a, c[0]), " "));
 }
 
 fn anovaPage(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, options: Options, group: selection.View, d: Design, t: Table) diag.Error!void {
@@ -951,7 +970,31 @@ fn anovaPage(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, options: Opt
     // SAS 9.4 reference (40 random BY groups): below 1E-5 the SS and MS
     // columns switch to BEST12. E notation (5.6E-5 still prints 0.00005637,
     // 9.98E-6 prints 9.9768518E-6). The 8-decimal cap otherwise holds.
-    const decimals: usize = if (largest > 0 and largest < 1e-5) e_notation else @min(8, places(largest, 9));
+    // The same runs: from 1E11 up (12 integer digits; 79999900000 still
+    // prints whole, 799999683773 and 7.999999E12 in BEST12.) they switch too.
+    const decimals: usize = if (largest > 0 and (largest < 1e-5 or largest >= 1e11)) e_notation else @min(8, places(largest, 9));
+    // EFFECTSIZE rows: the intercept (when shown) and each effect. Computed
+    // before the Model rows so a loud gap stops the page before any number.
+    const count = t.effects.len + @as(usize, if (with_intercept) 1 else 0);
+    const sizes = try a.alloc(es.Sizes, count);
+    var overall: es.Sizes = .{};
+    if (options.effectsize) {
+        const intercept_only = spec.effects.len == 0;
+        // Overall: the corrected model (or the intercept alone).
+        overall = if (intercept_only) try es.row(cx, t, t.cf, 1, .intercept_only) else try es.row(cx, t, t.model_ss, t.model_df, .overall);
+        var k: usize = 0;
+        if (with_intercept) {
+            sizes[0] = try es.row(cx, t, t.cf, 1, if (intercept_only) .intercept_only else .intercept);
+            k = 1;
+        }
+        for (t.effects) |row| {
+            sizes[k] = try es.row(cx, t, @max(0, row.ss), row.df, .effect);
+            k += 1;
+        }
+    }
+    const columns = if (options.effectsize) try es.ncColumns(cx, sizes) else undefined;
+    var overall_text: std.ArrayList(u8) = .empty;
+    if (options.effectsize) try es.renderOverall(cx, &overall_text, overall);
     const mse: f64 = if (t.error_df > 0) t.sse / t.error_df else std.math.nan(f64);
     try out.print(a, "\nModel {d} {s} {s} {s} {s}\n\nError {d} {s} {s}\n\n{s} Total {d} {s}\n", .{
         model_df,                          try number(a, model_ss, decimals), try number(a, model_ms, decimals), model_f.f_text,                                     model_f.p_text,
@@ -969,26 +1012,8 @@ fn anovaPage(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, options: Opt
     });
     var maximum: f64 = if (with_intercept) t.cf else 0;
     for (t.effects) |effect| maximum = @max(maximum, effect.ss);
-    const effect_decimals: usize = if (maximum > 0 and maximum < 1e-5) e_notation else @min(8, places(maximum, 9));
-    // EFFECTSIZE rows: the intercept (when shown) and each effect.
-    const count = t.effects.len + @as(usize, if (with_intercept) 1 else 0);
-    const sizes = try a.alloc(es.Sizes, count);
-    if (options.effectsize) {
-        const intercept_only = spec.effects.len == 0;
-        // Overall: the corrected model (or the intercept alone).
-        const overall = if (intercept_only) try es.row(cx, t, t.cf, 1, .intercept_only) else try es.row(cx, t, t.model_ss, t.model_df, .overall);
-        try es.renderOverall(cx, out, overall);
-        var k: usize = 0;
-        if (with_intercept) {
-            sizes[0] = try es.row(cx, t, t.cf, 1, if (intercept_only) .intercept_only else .intercept);
-            k = 1;
-        }
-        for (t.effects) |row| {
-            sizes[k] = try es.row(cx, t, @max(0, row.ss), row.df, .effect);
-            k += 1;
-        }
-    }
-    const columns = if (options.effectsize) try es.ncColumns(cx, sizes) else undefined;
+    const effect_decimals: usize = if (maximum > 0 and (maximum < 1e-5 or maximum >= 1e11)) e_notation else @min(8, places(maximum, 9));
+    try out.appendSlice(a, overall_text.items);
     if (options.effectsize) {
         try out.appendSlice(a, "\nNoncentrality Parameter\nMin Var\nUnbiased Low MSE\nSource DF Anova SS Mean Square F Value Pr > F Estimate Estimate 95% Confidence Limits\n\n");
     } else try out.appendSlice(a, "\nSource DF Anova SS Mean Square F Value Pr > F\n\n");
