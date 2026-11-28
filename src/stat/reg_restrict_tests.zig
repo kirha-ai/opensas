@@ -201,7 +201,6 @@ test "REG007 malformed restrictions and unsupported singular systems fail visibl
         try std.testing.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
     for ([_][]const u8{
-        "proc reg data=sample outest=bad; model y=x z; restrict x=50; run;",
         "proc reg data=sample outest=bad; model y=x z / noint; restrict x=0; restrict z=0; run;",
     }) |source| {
         var d = diag.Diagnostics.init(a);

@@ -98,9 +98,10 @@ fn fitModel(cx: proc.ProcCtx, spec: Spec, model: Model, rows: []const []const Va
     // The NOINT listing note ("No intercept in model. R-Square is redefined.")
     // is not rendered yet, so a fully constrained NOINT system stays a gap.
     if (restrictions.len > 0 and !model.intercept and fitted.fit.rank == 0) return proc.failGap(cx.diags, 0, "PROC REG: fully constrained NOINT RESTRICT systems are not implemented", .{});
-    // Corrected-total negative model SS (e.g. a free intercept with x=5) is
-    // not SAS-verified; the uncorrected form is (probe C9).
-    if (restrictions.len > 0 and !intercept_restricted and fitted.fit.sse > (if (model.intercept) fitted.fit.sst else fitted.fit.sst_uncorrected)) return proc.failGap(cx.diags, 0, "PROC REG: restrictions yielding a negative model sum of squares are not implemented", .{});
+    // A negative model SS prints `.` (probe C9/E1). Only the corrected-total
+    // form also warns in SAS 9.4 (E1: restrict x=50); C9 logs no warning.
+    if (restrictions.len > 0 and model.intercept and !intercept_restricted and fitted.fit.sse > fitted.fit.sst)
+        try cx.diags.warnStatus(0, "Negative model sum of squares occurs. Either the residual sum of squares becomes extremely large when the RESTRICT statement is included or the input SSCP matrix is not positive or semi-positive definite.", .{});
     return .{ .model = model, .input = input, .weights = w, .count = count, .diagnostics = fitted, .restrictions = restrictions, .intercept_restricted = intercept_restricted };
 }
 
@@ -207,7 +208,7 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
             try @import("code_reg.zig").publish(cx, out, spec, model, fit);
             const corrected = model.intercept and !computed.intercept_restricted;
             var stats = fit.modelStats(corrected);
-            if (computed.intercept_restricted and fit.sse > fit.sst_uncorrected) {
+            if (computed.restrictions.len > 0 and fit.sse > (if (corrected) fit.sst else fit.sst_uncorrected)) {
                 const nan = std.math.nan(f64);
                 stats.ss_model = nan;
                 stats.ms_model = nan;
@@ -597,10 +598,10 @@ pub const Session = struct {
 
     /// Interactive RESTRICT (SAS 9.4 probe C3/D3): it replaces the current
     /// MODEL's restrictions from earlier RUN groups, takes effect at the next
-    /// PRINT/refit, and RUN alone prints nothing. A second RESTRICT in the
-    /// same interactive group is not SAS-verified and fails loudly.
+    /// PRINT/refit, and RUN alone prints nothing. Several RESTRICT statements
+    /// in one interactive group accumulate in order (probe E2).
     fn restrictStatement(self: *Session, cx: proc.ProcCtx, tokens: []const @import("../lexer.zig").Token, seen: *bool) diag.Error!void {
-        if (seen.*) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: several interactive RESTRICT statements in one RUN group are not implemented", .{});
+        const accumulate = seen.*;
         seen.* = true;
         _ = try self.current(cx);
         if (self.spec.ridge.len > 0 or self.spec.pcomit.len > 0) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: interactive RESTRICT with RIDGE or PCOMIT is not implemented", .{});
@@ -611,8 +612,9 @@ pub const Session = struct {
         for (last.regressors, 0..) |ci, j| names[j + offset] = self.spec.ds.columns.items[ci].name;
         const restrictions = try @import("reg_restrict.zig").parse(cx, tokens[1..], names);
         const models = try cx.arena.dupe(Model, self.spec.models);
+        const combined = if (accumulate) try std.mem.concat(cx.arena, @import("reg_restrict.zig").Constraint, &.{ last.restrictions, restrictions }) else restrictions;
         for (models) |*model| if (model.statement_index == last.statement_index) {
-            model.restrictions = restrictions;
+            model.restrictions = combined;
         };
         self.spec.models = models;
     }
