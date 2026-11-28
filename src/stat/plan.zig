@@ -11,8 +11,10 @@
 //! position. Nested factors draw depth first: position i of an outer factor
 //! is drawn just before the whole subtree under it (seed=12345 a=3 b=2 gives
 //! 2 1 3 with b = 2 1 / 1 2 / 2 1, which an all-outer-first order does not).
-//! Everything else (PERM, COMB, random TREATMENTS, value settings,
-//! interactive RUN groups) is a D-009 gap raised before any output.
+//! PERM and COMB (STAT-PLAN-003) cycle deterministically through the
+//! lexicographic arrangements / combinations and draw nothing. Everything else
+//! (random TREATMENTS, value settings, interactive RUN groups) is a D-009 gap
+//! raised before any output.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -24,7 +26,7 @@ const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
 
-pub const Kind = enum { random, ordered, cyclic };
+pub const Kind = enum { random, ordered, cyclic, perm, comb };
 
 pub const Factor = struct {
     name: []const u8,
@@ -36,6 +38,8 @@ pub const Factor = struct {
     inc: usize = 1,
     /// CYCLIC: how many selections have been generated so far.
     count: usize = 0,
+    /// PERM / COMB: the last selection generated (null before the first).
+    state: ?[]usize = null,
 };
 
 pub const Spec = struct {
@@ -53,6 +57,9 @@ pub const Spec = struct {
     out: ?[]const u8 = null,
     data: ?[]const u8 = null,
     line: usize = 0,
+    /// FACTORS/TREATMENTS warnings, listed after the start-seed NOTE as SAS
+    /// 9.4 logs them.
+    warnings: []const []const u8 = &.{},
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -75,6 +82,16 @@ fn endOf(t: []const lex.Token, i: usize) usize {
     while (j < t.len and !at(t, j, .semicolon) and !at(t, j, .eof)) j += 1;
     return j;
 }
+/// A possibly negative number at `i`: its value, text and token count.
+const Num = struct { v: f64, text: []const u8, len: usize };
+fn number(a: A, t: []const lex.Token, i: usize) !?Num {
+    const neg = at(t, i, .minus);
+    const k = if (neg) i + 1 else i;
+    if (!at(t, k, .number)) return null;
+    const v = std.fmt.parseFloat(f64, t[k].text) catch return null;
+    if (!std.math.isFinite(v) or @abs(v) > 1e9) return null;
+    return .{ .v = if (neg) -v else v, .text = if (neg) try std.fmt.allocPrint(a, "-{s}", .{t[k].text}) else t[k].text, .len = k + 1 - i };
+}
 fn positiveInt(t: []const lex.Token, i: usize) ?usize {
     if (!at(t, i, .number)) return null;
     const v = std.fmt.parseFloat(f64, t[i].text) catch return null;
@@ -83,7 +100,7 @@ fn positiveInt(t: []const lex.Token, i: usize) ?usize {
 }
 
 /// `name = m <OF n> <selection-type> ...` up to `end` (p.7577).
-fn parseSelections(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: usize, default_ordered: bool) diag.Error![]Factor {
+fn parseSelections(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: usize, default_ordered: bool, warns: *std.ArrayList([]const u8)) diag.Error![]Factor {
     const a = cx.arena;
     var list: std.ArrayList(Factor) = .empty;
     var i = start;
@@ -91,27 +108,40 @@ fn parseSelections(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: us
         if (!at(t, i, .name) or !at(t, i + 1, .eq)) return invalid(cx, t, i);
         const l = t[i].line;
         const name = t[i].text;
-        const m = positiveInt(t, i + 2) orelse return invalid(cx, t, i + 2);
-        // Verified (SAS 9.4): "ERROR: The parameter value 0 is less than the
-        // minimum allowed value of 1."
-        if (m == 0) return cx.diags.fail(error.ParseError, l, "The parameter value 0 is less than the minimum allowed value of 1.", .{});
+        const mv = try number(a, t, i + 2) orelse return invalid(cx, t, i + 2);
+        var m = try countValue(cx, l, mv);
         var f: Factor = .{ .name = name, .m = m, .n = m, .kind = if (default_ordered) .ordered else .random };
-        var j = i + 3;
+        var j = i + 2 + mv.len;
+        var nv: ?Num = null;
         if (kw(t, j, "of")) {
-            f.n = positiveInt(t, j + 1) orelse return invalid(cx, t, j + 1);
-            // SAS 9.4 warns "m < n for a: setting m = n." and continues; the
-            // resulting table is not verified.
-            if (f.n < m) return gap(cx, l, "{s}={d} OF {d} (m greater than n) is not verified", .{ name, m, f.n });
-            j += 2;
+            nv = try number(a, t, j + 1) orelse return invalid(cx, t, j + 1);
+            f.n = try countValue(cx, l, nv.?);
+            j += 1 + nv.?.len;
         }
+        // Verified (SAS 9.4): a non-integer m or n is truncated with these
+        // warnings, m's first; SAS's texts name the other letter.
+        if (mv.v != @floor(mv.v)) try warns.append(a, try std.fmt.allocPrint(a, "Truncating non-integer n value for {s}.", .{name}));
+        if (nv) |x| if (x.v != @floor(x.v)) try warns.append(a, try std.fmt.allocPrint(a, "Truncating non-integer m value for {s}.", .{name}));
+        if (f.n < m) {
+            // Verified (SAS 9.4): "WARNING: m < n for a: setting m = n." and
+            // the plan then uses n = m (Select = Levels = m), for every
+            // selection type and for treatments.
+            try warns.append(a, try std.fmt.allocPrint(a, "m < n for {s}: setting m = n.", .{name}));
+            f.n = m;
+        }
+        m = f.m;
         if (kw(t, j, "random")) {
             f.kind = .random;
             j += 1;
         } else if (kw(t, j, "ordered")) {
             f.kind = .ordered;
             j += 1;
-        } else if (kw(t, j, "perm") or kw(t, j, "comb")) {
-            return gap(cx, l, "the {s} selection type is not implemented (STAT-PLAN-003)", .{t[j].text});
+        } else if (kw(t, j, "perm")) {
+            f.kind = .perm;
+            j += 1;
+        } else if (kw(t, j, "comb")) {
+            f.kind = .comb;
+            j += 1;
         } else if (kw(t, j, "cyclic")) {
             f.kind = .cyclic;
             j += 1;
@@ -119,19 +149,26 @@ fn parseSelections(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: us
                 var block: std.ArrayList(usize) = .empty;
                 j += 1;
                 while (!at(t, j, .rparen)) {
-                    const v = positiveInt(t, j) orelse return invalid(cx, t, j);
-                    if (v < 1 or v > f.n) return gap(cx, l, "a CYCLIC initial-block value outside 1..{d} is not verified", .{f.n});
-                    try block.append(a, v);
-                    j += 1;
+                    const x = try number(a, t, j) orelse return invalid(cx, t, j);
+                    // Verified (SAS 9.4): block values are truncated silently;
+                    // one outside 1..n is "ERROR: Value 6 out of range for
+                    // initial block of factor b".
+                    const v = @trunc(x.v);
+                    if (v < 1 or v > @as(f64, @floatFromInt(f.n))) return cx.diags.fail(error.ParseError, l, "Value {d} out of range for initial block of factor {s}", .{ v, name });
+                    try block.append(a, @intFromFloat(v));
+                    j += x.len;
                 }
                 j += 1;
                 if (block.items.len != m) return cx.diags.fail(error.ParseError, l, "PROC PLAN: the CYCLIC initial block for {s} must have {d} values", .{ name, m });
                 f.block = block.items;
             }
-            if (at(t, j, .number)) {
-                f.inc = positiveInt(t, j) orelse return invalid(cx, t, j);
-                if (f.inc == 0) return gap(cx, l, "a CYCLIC increment of 0 is not verified", .{});
-                j += 1;
+            if (at(t, j, .number) or (at(t, j, .minus) and at(t, j + 1, .number))) {
+                const x = try number(a, t, j) orelse return invalid(cx, t, j);
+                // Verified (SAS 9.4): the increment is truncated silently and
+                // taken modulo n (7 of 5 lists "/ 2", 5 of 5 lists "/ 0" and
+                // repeats the block; -1 of 3 lists "/ 2").
+                f.inc = @intCast(@mod(@as(i64, @intFromFloat(@trunc(x.v))), @as(i64, @intCast(f.n))));
+                j += x.len;
             }
             if (f.block.len == 0) {
                 const b = try a.alloc(usize, m);
@@ -184,6 +221,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var noprint: std.ArrayList(bool) = .empty;
     var seen_run = false;
     var trts: std.ArrayList([]Factor) = .empty;
+    var warns: std.ArrayList([]const u8) = .empty;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
             i += 1;
@@ -204,14 +242,15 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var k = i + 1;
             while (k < end) : (k += 1) if (at(t, k, .slash)) {
                 stop = k;
-                if (k + 1 == end) return invalid(cx, t, k + 1);
+                // Verified (SAS 9.4): an empty option list after the slash
+                // is accepted.
                 for (k + 1..end) |q| {
                     if (kw(t, q, "noprint")) np = true else return invalid(cx, t, q);
                 }
                 break;
             };
             if (s.out != null) return gap(cx, l, "a FACTORS statement after OUTPUT is not implemented (STAT-PLAN-006)", .{});
-            const fs = try parseSelections(cx, t, i + 1, stop, s.ordered);
+            const fs = try parseSelections(cx, t, i + 1, stop, s.ordered, &warns);
             if (fs.len == 0) return invalid(cx, t, i + 1);
             try plans.append(a, fs);
             try noprint.append(a, np);
@@ -219,7 +258,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "treatments")) {
             if (plans.items.len == 0) return gap(cx, l, "TREATMENTS without a preceding FACTORS statement is not implemented (STAT-PLAN-004)", .{});
             if (s.out != null) return gap(cx, l, "TREATMENTS after OUTPUT is not implemented (STAT-PLAN-006)", .{});
-            const ts = try parseSelections(cx, t, i + 1, end, s.ordered);
+            const ts = try parseSelections(cx, t, i + 1, end, s.ordered, &warns);
             if (ts.len == 0) return invalid(cx, t, i + 1);
             const plot = plans.items[plans.items.len - 1];
             const low = plot[plot.len - 1].m;
@@ -227,6 +266,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 for (plot) |pf| if (eq(pf.name, tf.name)) return cx.diags.fail(error.ParseError, l, "Duplicate factor names.", .{});
                 // Verified (SAS 9.4) message text.
                 if (tf.m < low) return cx.diags.fail(error.ParseError, l, "The m values for all treatments must be greater than or equal to {d}, the m value for the lowest plot factor.", .{low});
+                // Verified (SAS 9.4): a PERM/COMB treatment with m above the
+                // lowest plot factor's m does not restart per row (3 of 4
+                // perm under b=2 lists 1 2 / 3 1 / 2 4 / 1 3); that stream
+                // is not implemented.
+                if ((tf.kind == .perm or tf.kind == .comb) and tf.m > low) return gap(cx, l, "a PERM or COMB treatment with m greater than {d} (the lowest plot factor's m) is not implemented (STAT-PLAN-004)", .{low});
                 if (tf.kind == .random) return gap(cx, l, "a RANDOM treatment selection is not implemented (its stream order is not established; STAT-PLAN-004)", .{});
             }
             // Verified (SAS 9.4): a repeated TREATMENTS statement replaces
@@ -264,8 +308,17 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (ts.len > 0) any_trt = true else if (any_trt) return gap(cx, s.line, "a FACTORS statement after a plan with TREATMENTS is verified only when it has its own TREATMENTS; a plan without one is not implemented (STAT-PLAN-004)", .{});
     }
     s.plan_treatments = trts.items;
+    s.warnings = warns.items;
     if (trts.items.len > 0) s.treatments = trts.items[trts.items.len - 1];
     return s;
+}
+
+/// m or n of a selection: truncated toward zero; below 1 is the verified
+/// SAS 9.4 "ERROR: The parameter value -2 is less than the minimum allowed
+/// value of 1." (also for 0, 0.5 and for n).
+fn countValue(cx: proc.ProcCtx, l: usize, x: Num) diag.Error!usize {
+    if (x.v < 1) return cx.diags.fail(error.ParseError, l, "The parameter value {s} is less than the minimum allowed value of 1.", .{x.text});
+    return @intFromFloat(@trunc(x.v));
 }
 
 fn clockSeed() i64 {
@@ -289,6 +342,55 @@ const Rng = struct {
     }
 };
 
+fn ident(a: A, m: usize) ![]usize {
+    const v = try a.alloc(usize, m);
+    for (v, 0..) |*x, k| x.* = k + 1;
+    return v;
+}
+
+/// The lexicographic successor of an m-arrangement of 1..n (distinct values);
+/// the last one (n, n-1, ...) wraps to 1..m.
+fn nextArrangement(v: []usize, n: usize) void {
+    const m = v.len;
+    var i = m;
+    while (i > 0) {
+        i -= 1;
+        // Smallest value above v[i] not used in v[0..i].
+        var c = v[i] + 1;
+        while (c <= n) : (c += 1) {
+            if (std.mem.indexOfScalar(usize, v[0..i], c) == null) break;
+        }
+        if (c <= n) {
+            v[i] = c;
+            // Fill the tail with the smallest unused values in order.
+            var next: usize = 1;
+            for (i + 1..m) |k| {
+                while (std.mem.indexOfScalar(usize, v[0..k], next) != null) next += 1;
+                v[k] = next;
+                next += 1;
+            }
+            return;
+        }
+    }
+    for (v, 0..) |*x, k| x.* = k + 1;
+}
+
+/// The lexicographic successor of an increasing m-subset of 1..n; the last
+/// one (n-m+1..n) wraps to 1..m.
+fn nextCombination(v: []usize, n: usize) void {
+    const m = v.len;
+    var i = m;
+    while (i > 0) {
+        i -= 1;
+        if (v[i] < n - (m - 1 - i)) {
+            v[i] += 1;
+            for (i + 1..m) |k| v[k] = v[k - 1] + 1;
+            return;
+        }
+    }
+    for (v, 0..) |*x, k| x.* = k + 1;
+}
+
 /// One generated row of the displayed plan: the outer factor values, then the
 /// lowest factor's selection, then each treatment's first `m_low` values.
 const Row = struct { outer: []const usize, fields: []const []const usize };
@@ -309,6 +411,18 @@ const Gen = struct {
             .cyclic => {
                 for (v, f.block) |*x, b| x.* = (b - 1 + f.count * f.inc) % f.n + 1;
                 f.count += 1;
+            },
+            .perm => {
+                // p.7578 / Example 93.6, verified (SAS 9.4): all n!/(n-m)!
+                // arrangements of m of 1..n in lexicographic order, cycling.
+                if (f.state) |st| nextArrangement(st, f.n) else f.state = try ident(g.a, f.m);
+                @memcpy(v, f.state.?);
+            },
+            .comb => {
+                // Verified (SAS 9.4): the combinations of m of 1..n in
+                // lexicographic order, cycling after the last.
+                if (f.state) |st| nextCombination(st, f.n) else f.state = try ident(g.a, f.m);
+                @memcpy(v, f.state.?);
             },
             .random => unreachable,
         }
@@ -396,17 +510,14 @@ fn infoTable(a: A, out: *Out, fs: []const Factor, title: ?[]const u8) !void {
     }
     var head_lines: std.ArrayList([]const u8) = .empty;
     if (any_cyclic) {
-        const words = [_][]const u8{ "Initial", "Block", "/", "Increment" };
-        var cur: Out = .empty;
-        for (words) |w| {
-            if (cur.items.len > 0 and cur.items.len + 1 + w.len > cw) {
-                try head_lines.append(a, cur.items);
-                cur = .empty;
-            }
-            if (cur.items.len > 0) try cur.append(a, ' ');
-            try cur.appendSlice(a, w);
-        }
-        try head_lines.append(a, cur.items);
+        // Verified (SAS 9.4): the fewest lines, then the narrowest widest
+        // line: widths 9-12 give three lines, 13 and 15 both give "Initial
+        // Block" / "/ Increment" (not a greedy "Initial Block /").
+        if (cw >= 25) {
+            try head_lines.append(a, "Initial Block / Increment");
+        } else if (cw >= 13) {
+            try head_lines.appendSlice(a, &.{ "Initial Block", "/ Increment" });
+        } else try head_lines.appendSlice(a, &.{ "Initial", "Block /", "Increment" });
         for (head_lines.items[0 .. head_lines.items.len - 1]) |h| {
             try spaces(a, out, fw + 39);
             try out.print(a, "{s}\n", .{h});
@@ -430,6 +541,8 @@ fn infoTable(a: A, out: *Out, fs: []const Factor, title: ?[]const u8) !void {
             .random => "    Random ",
             .ordered => "    Ordered",
             .cyclic => "    Cyclic ",
+            .perm => "    Perm   ",
+            .comb => "    Comb   ",
         });
         if (any_cyclic) {
             try out.print(a, "    {s}", .{tx});
@@ -619,6 +732,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     // Verified (SAS 9.4) log order: start seed, data set note, end seed.
     try cx.diags.note(s.line, "At the start of processing, random number seed={d}.", .{s.seed});
+    for (s.warnings) |w| try cx.diags.warnStatus(s.line, "{s}", .{w});
     if (s.out != null) try writeOutput(cx, s, s.plans[s.plans.len - 1], last_rows);
     try cx.diags.note(s.line, "At the  end  of processing, random number seed={d}.", .{rng.state});
     try out.appendSlice(a, body.items);
@@ -655,4 +769,39 @@ test "STAT-PLAN-001 RANUNI stream and forward Fisher-Yates selection (SAS 9.4 re
     try g.level(0, &.{});
     try std.testing.expectEqualSlices(usize, &.{ 10, 6, 1, 4, 7 }, g.rows.items[0].fields[0]);
     try std.testing.expectEqual(@as(u64, 395477940), rng.state);
+}
+
+test "STAT-PLAN-003 PERM and COMB lexicographic cycling (SAS 9.4 reference)" {
+    // PERM 3 of 4 (SAS 9.4): 123 124 132 134 142 143 213 214 ...
+    var v = [_]usize{ 1, 2, 3 };
+    const want = [_][3]usize{ .{ 1, 2, 4 }, .{ 1, 3, 2 }, .{ 1, 3, 4 }, .{ 1, 4, 2 }, .{ 1, 4, 3 }, .{ 2, 1, 3 }, .{ 2, 1, 4 } };
+    for (want) |w| {
+        nextArrangement(&v, 4);
+        try std.testing.expectEqualSlices(usize, &w, &v);
+    }
+    // The last of 4!/(1!) arrangements (4 3 2) wraps to 1 2 3.
+    v = .{ 4, 3, 2 };
+    nextArrangement(&v, 4);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2, 3 }, &v);
+    // COMB 3 of 5: 123 124 125 134 135 145 234 235 245 345, then 123.
+    var c = [_]usize{ 1, 2, 3 };
+    const wc = [_][3]usize{ .{ 1, 2, 4 }, .{ 1, 2, 5 }, .{ 1, 3, 4 }, .{ 1, 3, 5 }, .{ 1, 4, 5 }, .{ 2, 3, 4 }, .{ 2, 3, 5 }, .{ 2, 4, 5 }, .{ 3, 4, 5 }, .{ 1, 2, 3 } };
+    for (wc) |w| {
+        nextCombination(&c, 5);
+        try std.testing.expectEqualSlices(usize, &w, &c);
+    }
+    // Example 93.6 (seed=60359): Subject RANDOM over a PERM treatment; the
+    // PERM draws nothing, so Subject lists 4 15 24 1 5 ... and the stream
+    // ends at 1397232026 (SAS 9.4 log).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var rng: Rng = .{ .state = 60359 };
+    var f = [_]Factor{ .{ .name = "Subject", .m = 24, .n = 24, .kind = .random }, .{ .name = "Order", .m = 4, .n = 4, .kind = .ordered } };
+    var tr = [_]Factor{.{ .name = "Stimulus", .m = 4, .n = 4, .kind = .perm }};
+    var g: Gen = .{ .a = arena.allocator(), .rng = &rng, .factors = &f, .treatments = &tr };
+    try g.level(0, &.{});
+    const subj = [_]usize{ 4, 15, 24, 1, 5, 17 };
+    for (subj, g.rows.items[0..6]) |s, r| try std.testing.expectEqual(s, r.outer[0]);
+    try std.testing.expectEqualSlices(usize, &.{ 4, 3, 2, 1 }, g.rows.items[23].fields[1]);
+    try std.testing.expectEqual(@as(u64, 1397232026), rng.state);
 }
