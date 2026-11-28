@@ -203,6 +203,8 @@ const builtins = [_]Builtin{
     .{ .member = "bmimen", .full = "sashelp.bmimen", .build = tsv.bmimen },
     .{ .member = "burrows", .full = "sashelp.burrows", .build = tsv.burrows },
     .{ .member = "bmt", .full = "sashelp.bmt", .build = tsv.bmt },
+    // STAT-SPP-001
+    .{ .member = "bei", .full = "sashelp.bei", .build = tsv.bei },
 };
 
 /// True when `member` names a built-in SASHELP sample table.

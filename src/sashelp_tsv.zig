@@ -263,6 +263,44 @@ pub fn bmt(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     }, &.{ "Disease Group", "Disease-Free Survival Time", "Event Indictor: 1=Event 0=Censored" }, @embedFile("sashelp_data/bmt.tsv"));
 }
 
+// STAT-SPP-001: BEI (SAS/STAT 15.4 ch.114 Getting Started, physical PDF
+// p.9384: 3,604 tree locations and 20,301 covariate grid locations; public
+// sample data). Exported 2026-11-28 from SAS 9.4 (release 9.0401M9, Linux)
+// SASHELP by a DATA _NULL_ PUT of every observation with each numeric as
+// BEST12.; SAS checked in the same session that INPUT of that text returns
+// the identical value for every non-missing field (0 mismatches), and that
+// no special missing value occurs. Descriptors from PROC CONTENTS VARNUM of
+// that session: 24 numeric variables of length 8, member label "Tropical
+// Rainforest Trees and Covariates", no variable labels or formats, not
+// sorted. Uncompressed bei.tsv is 1,558,782 bytes (embedded as
+// `gzip -9 -n`, 229,818 bytes).
+pub fn bei(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return build(a, "sashelp.bei", "Tropical Rainforest Trees and Covariates", &.{
+        .{ "X", null },          .{ "Y", null },          .{ "Elevation", null },  .{ "Gradient", null },
+        .{ "Aluminum", null },   .{ "Boron", null },      .{ "Calcium", null },    .{ "Copper", null },
+        .{ "Iron", null },       .{ "Potassium", null },  .{ "Magnesium", null },  .{ "Manganese", null },
+        .{ "Sodium", null },     .{ "Phosphorus", null }, .{ "Sulphur", null },    .{ "Zinc", null },
+        .{ "Ammonia", null },    .{ "Nitrate", null },    .{ "TotalNitro", null }, .{ "MinAmmonia", null },
+        .{ "MinNitrate", null }, .{ "MinNitrogen", null }, .{ "pH", null },        .{ "Trees", null },
+    }, try gunzip(a, @embedFile("sashelp_data/bei.tsv.gz")));
+}
+
+test "STAT-SPP-001 SASHELP.BEI matches the SAS 9.4M9 export" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    // NMISS and sequential f64 sums (SAS sum of non-missing values in row
+    // order, printed HEX16. in the export session).
+    const ds = try bei(arena.allocator());
+    try check(ds, .{ .n = 24205, .nmiss = &([_]usize{ 0, 0, 3904, 3904 } ++ [_]usize{23905} ** 19 ++ [_]usize{0}), .sums = &.{
+        0x4166A0EE56666666, 0x41574501ECCCCCC8, 0x414657B3D5C28F79, 0x409A0D82A8C4DE12,
+        0x41128BF89999999B, 0x40721B851EB851EE, 0x411FE37100000005, 0x40A2E14CCCCCCCCD,
+        0x40EA734851EB851B, 0x40EA029428F5C28D, 0x40F6384C7AE147AD, 0x40FB7E7A147AE144,
+        0x40DBE95851EB8522, 0x408D183D70A3D710, 0x4092AA0000000001, 0x4099EF3333333336,
+        0x40B3CF999999999B, 0x40A7CCDC28F5C28E, 0x40BFB62147AE147C, 0x40977D0000000000,
+        0x40B14EB0A3D70A3C, 0x40B72DEE147AE144, 0x409A9547AE147AE1, 0x40AC280000000000,
+    } });
+}
+
 test "STAT-CAUSALMED-001 SASHELP.BIRTHWGT counts against SAS 9.4 PROC FREQ / MEANS" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
