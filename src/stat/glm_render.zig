@@ -26,6 +26,23 @@ fn heading(cx: proc.ProcCtx, out: *std.ArrayList(u8)) !void {
     try out.appendSlice(cx.arena, "\nThe GLM Procedure\n");
 }
 
+/// Heading, Class Level Information and observation counts. `values=false`
+/// drops the Values column, as SAS 9.4 does in the level-limit error listing
+/// (S154 p.4162) when a CLASS variable itself exceeds 32,767 levels.
+pub fn preamble(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spec, classes: []const design.Class, read: usize, used: usize, values: bool) !void {
+    const a = cx.arena;
+    try heading(cx, out);
+    if (classes.len > 0) {
+        try out.appendSlice(a, if (values) "\nClass Level Information\n\nClass Levels Values\n" else "\nClass Level Information\n\nClass Levels\n");
+        for (classes) |class| {
+            try out.print(a, "\n{s} {d}", .{ spec.input.ds.columns.items[class.column].name, class.levels.len });
+            if (values) for (class.levels) |level| try out.print(a, " {s}", .{level.label});
+            try out.append(a, '\n');
+        }
+    }
+    try out.print(a, "\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ read, used });
+}
+
 pub fn render(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spec, d: design.Design, result: math.Result) !void {
     const tables = try @import("glm_estimate.zig").computeAll(cx, spec, d, result.model.fit.mse, result.model.fit.df_error);
     try renderPrepared(cx, out, spec, d, result, tables);
@@ -39,16 +56,7 @@ pub fn renderPrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spe
     // Computed before any output so an unsupported SOLUTION leaves no partial listing.
     var solution_text: std.ArrayList(u8) = .empty;
     if (spec.solution and spec.classes.len > 0) try solution(cx, &solution_text, spec, d, result);
-    try heading(cx, out);
-    if (d.classes.len > 0) {
-        try out.appendSlice(a, "\nClass Level Information\n\nClass Levels Values\n");
-        for (d.classes) |class| {
-            try out.print(a, "\n{s} {d}", .{ spec.input.ds.columns.items[class.column].name, class.levels.len });
-            for (class.levels) |level| try out.print(a, " {s}", .{level.label});
-            try out.append(a, '\n');
-        }
-    }
-    try out.print(a, "\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ d.read, d.n });
+    try preamble(cx, out, spec, d.classes, d.read, d.n, true);
     if (spec.freq != null) try out.print(a, "Sum of Frequencies Used {d}\n", .{fitted.n_used});
     if (spec.weight) |ci| try out.print(a, "Weight: {s}\n", .{spec.input.ds.columns.items[ci].name});
     try @import("glm_estimate.zig").renderCoefficients(cx, out, estimates);

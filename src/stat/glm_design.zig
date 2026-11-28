@@ -42,16 +42,38 @@ fn mainEffect(spec: parse.Spec, column: usize) bool {
     return false;
 }
 
-pub fn build(cx: proc.ProcCtx, spec: parse.Spec, group: selection.View, response: usize) diag.Error!Design {
-    const a = cx.arena;
-    var required: std.ArrayList(usize) = .empty;
-    try appendUnique(a, &required, response);
-    for (spec.absorb) |ci| try appendUnique(a, &required, ci);
-    if (spec.manova or spec.repeated != null) for (spec.responses) |ci| try appendUnique(a, &required, ci);
+/// S154 p.4162: GLM indexes effect levels with signed 16-bit integers.
+pub const max_effect_levels: usize = 32767;
+
+/// Levels of one effect as SAS counts them for the 32,767 limit: the CLASS
+/// level combinations that occur in the data (1 for a continuous-only effect).
+pub fn effectLevels(a: A, spec: parse.Spec, infos: []const Class, effect: parse.Effect, n: usize) diag.Error!usize {
+    var class_count: usize = 0;
+    var single: usize = 1;
+    for (effect.variables) |ci| if (classIndex(spec, ci)) |k| {
+        class_count += 1;
+        single = infos[k].levels.len;
+    };
+    if (class_count <= 1) return single;
+    var seen: std.AutoHashMapUnmanaged(u128, void) = .empty;
+    for (0..n) |i| {
+        var key: u128 = 0;
+        for (effect.variables) |ci| if (classIndex(spec, ci)) |k| {
+            const radix: u128 = infos[k].levels.len;
+            const level = infos[k].row_levels[i] orelse return error.ExecError;
+            key = (std.math.mul(u128, key, radix) catch return error.OutOfMemory) + level;
+        };
+        try seen.put(a, key, {});
+    }
+    return seen.count();
+}
+
+/// Parameterizations this full-rank design does not implement (D-009 gaps);
+/// checked after the SAS level limit so that ERROR keeps SAS precedence.
+fn checkSupported(cx: proc.ProcCtx, spec: parse.Spec) diag.Error!void {
     for (spec.effects) |effect| {
         var categorical = false;
         for (effect.variables) |ci| {
-            try appendUnique(a, &required, ci);
             if (classIndex(spec, ci) != null) categorical = true;
         }
         if (categorical and !spec.intercept) return proc.failGap(cx.diags, 0, "PROC GLM: categorical NOINT parameterization is not implemented", .{});
@@ -61,6 +83,21 @@ pub fn build(cx: proc.ProcCtx, spec: parse.Spec, group: selection.View, response
             for (effect.variables) |ci| if (!mainEffect(spec, ci)) return proc.failGap(cx.diags, 0, "PROC GLM: nonhierarchical categorical effect tests are not implemented", .{});
         }
     }
+}
+
+pub fn build(cx: proc.ProcCtx, spec: parse.Spec, group: selection.View, response: usize) diag.Error!Design {
+    return buildListing(cx, null, spec, group, response);
+}
+
+/// As `build`; on a level-limit violation the preamble SAS prints before the
+/// ERROR (heading, Class Level Information, counts) is appended to `listing`.
+pub fn buildListing(cx: proc.ProcCtx, listing: ?*std.ArrayList(u8), spec: parse.Spec, group: selection.View, response: usize) diag.Error!Design {
+    const a = cx.arena;
+    var required: std.ArrayList(usize) = .empty;
+    try appendUnique(a, &required, response);
+    for (spec.absorb) |ci| try appendUnique(a, &required, ci);
+    if (spec.manova or spec.repeated != null) for (spec.responses) |ci| try appendUnique(a, &required, ci);
+    for (spec.effects) |effect| for (effect.variables) |ci| try appendUnique(a, &required, ci);
     for (group.observations) |row| {
         for (required.items) |ci| if (row.cells[ci] == .num and !row.cells[ci].isMissing() and !std.math.isFinite(row.cells[ci].num)) return cx.diags.fail(error.ExecError, 0, "PROC GLM: nonfinite analysis value at observation {d}", .{row.source_number});
         for ([_]Value{ row.frequency, row.weight }) |v| if (!v.isMissing() and !std.math.isFinite(v.num)) return cx.diags.fail(error.ExecError, 0, "PROC GLM: nonfinite FREQ or WEIGHT at observation {d}", .{row.source_number});
@@ -80,6 +117,20 @@ pub fn build(cx: proc.ProcCtx, spec: parse.Spec, group: selection.View, response
         const formed = try levelizer.build(a, spec.input.ds, rows, ci, .{ .order = spec.order, .frequencies = counts, .missing = .exclude });
         infos[k] = .{ .column = ci, .levels = formed.levels, .row_levels = formed.row_to_level };
     }
+    // Checked before the dense design is allocated (S154 p.4162; message and
+    // preceding listing verified against SAS 9.4 for 32,768 one-way levels
+    // and a 182x182 interaction).
+    for (spec.effects) |effect| if (try effectLevels(a, spec, infos, effect, n) > max_effect_levels) {
+        if (listing) |out| {
+            var values = true;
+            for (infos) |info| if (info.levels.len > max_effect_levels) {
+                values = false;
+            };
+            try @import("glm_render.zig").preamble(cx, out, spec, infos, group.observations.len, n, values);
+        }
+        return cx.diags.fail(error.ExecError, 0, "Number of levels for some effects > 32767.", .{});
+    };
+    try checkSupported(cx, spec);
     const effects = try a.alloc(Effect, spec.effects.len);
     var p: usize = if (spec.intercept) 1 else 0;
     for (spec.effects, 0..) |effect, j| {

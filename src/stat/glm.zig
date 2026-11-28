@@ -63,7 +63,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
             continue;
         }
         for (spec.responses) |response| {
-            const d = try design.build(cx, spec, group, response);
+            const d = try design.buildListing(cx, if (spec.noprint) null else out, spec, group, response);
             if (spec.absorb.len > 0) {
                 if (spec.contrasts.len > 0) return proc.failGap(cx.diags, 0, "PROC GLM: CONTRAST with ABSORB is not implemented", .{});
                 if (spec.test_requests.len > 0) return proc.failGap(cx.diags, 0, "PROC GLM: TEST with ABSORB is not implemented", .{});
@@ -112,6 +112,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
 test {
     _ = @import("store_tests.zig");
     _ = @import("glm_computational_tests.zig");
+    _ = @import("glm_resources_tests.zig");
     _ = @import("glm_repeated.zig");
     _ = @import("glm_effectsize.zig");
     _ = @import("glm_tests.zig");
