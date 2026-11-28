@@ -39,8 +39,15 @@
 //! order (missing rows skipped with a WARNING, repeats dropped); GRID
 //! LABEL= only tags plots; PLOT= is an alias of PLOTS=.
 //!
-//! Everything else the cited pages define is a loud D-009 gap: other forms / nested / anisotropic models, MDATA=,
-//! STORESELECT and RESTORE, SINGULAR=, quadratic or QDATA= MEAN, negative
+//! STAT-SIM2D-004 (SAS 9.4 runs, hex16. dumps): FORM= EXP / SPH / CUB /
+//! PEN / SHE besides GAU, nested lists, ANGLE= / RATIO= geometric
+//! anisotropy (one ANGLE= for all nestings), MDATA=, SINGULAR= (inert above
+//! the pivots), quadratic MEAN and QDATA= (first row; named coefficients
+//! only once any name is given), the nested Covariance Model Information.
+//!
+//! Everything else the cited pages define is a loud D-009 gap: MATERN
+//! simulation, STORESELECT and RESTORE, RATIO= above 1, coefficient-less
+//! MEAN terms, SINGULAR= at or above a Data-Data pivot, negative
 //! NUMREAL=, SEED= above 2147483646, the unverified NPTS= corners, PLOTS=.
 const std = @import("std");
 const proc = @import("../proc.zig");
@@ -58,10 +65,29 @@ const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
 const Tok = lex.Token;
 
+/// STAT-SIM2D-004 (p.9317): the supported structure forms. MATERN parses
+/// (and its SMOOTH= rules are checked) but simulating with it is a loud gap.
+pub const Form = enum { gau, exp, sph, cub, pen, she, mat };
+
+/// One structure of a (possibly nested, anisotropic) model, p.9317-9320.
+pub const Struct = struct {
+    form: Form,
+    scale: f64,
+    range: f64,
+    angle: f64 = 0,
+    ratio: f64 = 1,
+    smooth: f64 = std.math.nan(f64),
+};
+
+/// `scale`/`range` alone = the 001 Gaussian; `nest` (STAT-SIM2D-004), when
+/// non-empty, replaces them with the listed structures.
 pub const Model = struct {
     scale: f64,
     range: f64,
     nugget: f64 = 0,
+    nest: []const Struct = &.{},
+    /// SINGULAR= (p.9320); null = the default 1E-8.
+    singular: ?f64 = null,
 };
 
 /// One SIMULATE statement with its MEAN (p.9302: MEAN refers to the
@@ -72,6 +98,9 @@ pub const Sim = struct {
     numreal: usize = 0,
     seed: u64 = 0,
     mean: f64 = 0,
+    /// Quadratic MEAN (p.9325): b0 + b1 x + b2 y + b3 x^2 + b4 y^2 + b5 xy;
+    /// null = the constant `mean`.
+    quad: ?[6]f64 = null,
     have_mean: bool = false,
     model: Model = .{ .scale = 0, .range = 0 },
 };
@@ -275,6 +304,217 @@ fn needsData(t: []const Tok, start: usize) bool {
         head = false;
     }
     return false;
+}
+
+fn formOf(f: []const u8) ?Form {
+    const names = [_]struct { []const u8, []const u8, Form }{
+        .{ "gaussian", "gau", .gau },        .{ "exponential", "exp", .exp },    .{ "spherical", "sph", .sph },
+        .{ "cubic", "cub", .cub },           .{ "pentaspherical", "pen", .pen }, .{ "sineholeeffect", "she", .she },
+        .{ "matern", "mat", .mat },
+    };
+    for (names) |n| if (eq(f, n[0]) or eq(f, n[1])) return n[2];
+    // SAS 9.4 runs (STAT-SIM2D-001): FORM=GAUSS is accepted.
+    if (eq(f, "gauss")) return .gau;
+    return null;
+}
+
+/// `v` or `(v1, ..., vk)` (commas or blanks), p.9317.
+fn numList(cx: proc.ProcCtx, t: []const Tok, i: *usize, what: []const u8) diag.Error![]const f64 {
+    var out: std.ArrayList(f64) = .empty;
+    if (!at(t, i.*, .lparen)) {
+        try out.append(cx.arena, try number(cx, t, i, what));
+        return out.items;
+    }
+    i.* += 1;
+    while (!at(t, i.*, .rparen)) {
+        if (i.* >= t.len or at(t, i.*, .semicolon)) return invalid(cx, t, i.*);
+        if (at(t, i.*, .comma)) {
+            i.* += 1;
+            continue;
+        }
+        try out.append(cx.arena, try number(cx, t, i, what));
+    }
+    i.* += 1;
+    if (out.items.len == 0) return invalid(cx, t, i.* - 1);
+    return out.items;
+}
+
+/// Explicit model parameters -> Model, with the SAS 9.4 ERROR texts
+/// (STAT-SIM2D-004 runs; `label` is the SIMULATE label).
+fn buildModel(cx: proc.ProcCtx, l: usize, label: []const u8, scales: ?[]const f64, ranges: ?[]const f64, forms: ?[]const Form, angles: ?[]const f64, ratios: ?[]const f64, smooths: ?[]const f64, nugget: f64, singular: ?f64) diag.Error!Model {
+    const a = cx.arena;
+    if (scales == null or ranges == null or forms == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the SIMULATE statement requires SCALE=, RANGE= and FORM= (or MDATA= / STORESELECT)", .{});
+    const k = forms.?.len;
+    if (scales.?.len != k or ranges.?.len != k)
+        return cx.diags.fail(error.ParseError, l, "For the SIMULATE statement {s}, the nesting level for SCALE is {d}, for RANGE= is {d} and for FORM is {d}. The nesting levels must be equal.", .{ label, scales.?.len, ranges.?.len, k });
+    if ((angles == null) != (ratios == null))
+        return cx.diags.fail(error.ParseError, l, "If ANGLE= or RATIO= is given, they both must be given. For SIMULATE statement {s}, only one is given.", .{label});
+    if (ratios) |r| {
+        if (r.len != k) return cx.diags.fail(error.ParseError, l, "For SIMULATE statement {s}, the number of nested RATIO values do not agree with the number of nested RANGE, SCALE and FORM value.", .{label});
+        for (r) |v| if (!(v > 0)) return cx.diags.fail(error.ParseError, l, "For one or more SIMULATE statements, a zero or negative RATIO= value was specified. RATIO values must be strictly positive.", .{});
+        // p.9320 says 0 < RATIO <= 1; SAS 9.4 runs RATIO=1.5 without a
+        // message, but its values are not verified.
+        for (r) |v| if (v > 1) return proc.failGap(cx.diags, l, "PROC SIM2D: RATIO= values above 1 are not verified", .{});
+        // SAS 9.4 run: one ANGLE= applies to every nesting (p.9317).
+        if (angles.?.len != 1 and angles.?.len != k) return proc.failGap(cx.diags, l, "PROC SIM2D: an ANGLE= list whose length is neither 1 nor the nesting level is not verified", .{});
+    }
+    var nmat: usize = 0;
+    for (forms.?) |f| if (f == .mat) {
+        nmat += 1;
+    };
+    if (nmat > 0 and smooths == null) return cx.diags.fail(error.ParseError, l, "For SIMULATE statement {s}, you have specified no SMOOTH parameters for the Matern structures in the FORM option.", .{label});
+    const nest = try a.alloc(Struct, k);
+    var mi: usize = 0;
+    for (nest, 0..) |*st, q| {
+        if (!(scales.?[q] > 0) or !(ranges.?[q] > 0)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: SCALE= and RANGE= must be positive", .{});
+        st.* = .{ .form = forms.?[q], .scale = scales.?[q], .range = ranges.?[q] };
+        if (ratios) |r| {
+            st.ratio = r[q];
+            st.angle = if (angles.?.len == 1) angles.?[0] else angles.?[q];
+        }
+        if (st.form == .mat) {
+            // p.9321: SMOOTH= values go to the MATERN nestings in order.
+            if (mi >= smooths.?.len) return proc.failGap(cx.diags, l, "PROC SIM2D: fewer SMOOTH= values than MATERN structures is not verified", .{});
+            st.smooth = smooths.?[mi];
+            mi += 1;
+            if (!(st.smooth > 0)) return cx.diags.fail(error.ParseError, l, "For SIMULATE statement {s}, you specified a missing or nonpositive value for the SMOOTH variable of a Matern form. The smoothness parameter must be positive.", .{label});
+        }
+    }
+    // The 001 single isotropic Gaussian path stays as it was (bit-exact).
+    if (k == 1 and nest[0].form == .gau and nest[0].ratio == 1)
+        return .{ .scale = nest[0].scale, .range = nest[0].range, .nugget = nugget, .singular = singular };
+    return .{ .scale = nest[0].scale, .range = nest[0].range, .nugget = nugget, .nest = nest, .singular = singular };
+}
+
+/// MDATA= (p.9318-9319): one row per nesting; SCALE, RANGE, FORM required,
+/// NUGGET / ANGLE / RATIO / SMOOTH optional (one NUGGET for all rows).
+fn readMdata(cx: proc.ProcCtx, l: usize, name: []const u8, label: []const u8, singular: ?f64) diag.Error!Model {
+    const a = cx.arena;
+    const md = cx.lib.find(name) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: MDATA= data set {s} not found", .{name});
+    const want = [_][]const u8{ "scale", "range", "form", "nugget", "angle", "ratio", "smooth" };
+    var col: [7]?usize = undefined;
+    for (want, &col) |w, *c| {
+        c.* = md.indexOf(w);
+        if (c.*) |ci| if ((md.columns.items[ci].type == .char) != std.mem.eql(u8, w, "form"))
+            return cx.diags.fail(error.ParseError, l, "PROC SIM2D: MDATA= variable {s} has the wrong type (FORM is character, the others numeric)", .{w});
+    }
+    if (col[0] == null or col[1] == null or col[2] == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the MDATA= data set must contain SCALE, RANGE and FORM", .{});
+    const n = md.rows.items.len;
+    if (n == 0) return proc.failGap(cx.diags, l, "PROC SIM2D: an empty MDATA= data set is not verified", .{});
+    if ((col[4] == null) != (col[5] == null)) return proc.failGap(cx.diags, l, "PROC SIM2D: an MDATA= data set with only one of ANGLE and RATIO is not verified", .{});
+    const sc = try a.alloc(f64, n);
+    const rg = try a.alloc(f64, n);
+    const fm = try a.alloc(Form, n);
+    const an: ?[]f64 = if (col[4] != null) try a.alloc(f64, n) else null;
+    const ra: ?[]f64 = if (col[5] != null) try a.alloc(f64, n) else null;
+    const smv: ?[]f64 = if (col[6] != null) try a.alloc(f64, n) else null;
+    var smooth_n: usize = 0;
+    for (md.rows.items, 0..) |row, q| {
+        sc[q] = row[col[0].?].num;
+        rg[q] = row[col[1].?].num;
+        const ftxt = std.mem.trim(u8, row[col[2].?].str, " ");
+        fm[q] = formOf(ftxt) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: unknown FORM value {s} in the MDATA= data set", .{ftxt});
+        if (an) |v| v[q] = row[col[4].?].num;
+        if (ra) |v| v[q] = row[col[5].?].num;
+        if (fm[q] == .mat) if (smv) |v| {
+            v[smooth_n] = row[col[6].?].num;
+            smooth_n += 1;
+        };
+        if (std.math.isNan(sc[q]) or std.math.isNan(rg[q]) or (an != null and (std.math.isNan(an.?[q]) or std.math.isNan(ra.?[q]))))
+            return proc.failGap(cx.diags, l, "PROC SIM2D: missing parameter values in the MDATA= data set are not verified", .{});
+    }
+    var nug: f64 = 0;
+    if (col[3]) |ci| {
+        nug = md.rows.items[0][ci].num;
+        for (md.rows.items) |row| if (row[ci].num != nug) return proc.failGap(cx.diags, l, "PROC SIM2D: differing NUGGET values across MDATA= rows are not verified", .{});
+        if (!(nug >= 0)) return proc.failGap(cx.diags, l, "PROC SIM2D: a missing or negative MDATA= NUGGET is not verified", .{});
+    }
+    const sm_list: ?[]const f64 = if (smv) |v| v[0..smooth_n] else null;
+    return buildModel(cx, l, label, sc, rg, fm, an, ra, sm_list, nug, singular);
+}
+
+/// Explicit MEAN (p.9325): `c0 +- c1*x +- c2*y +- c3*x*x +- c4*y*y +- c5*x*y`
+/// in any order (SAS 9.4 run: `y*x` accepted). SAS 9.4 run: a name other
+/// than X / Y is ERROR 22-322 (rc 1); a bare `x` term (no coefficient) runs
+/// in SAS but its value is not verified (loud gap).
+fn quadratic(cx: proc.ProcCtx, l: usize, t: []const Tok, start: usize, end: usize) diag.Error![6]f64 {
+    var b = [6]f64{ 0, 0, 0, 0, 0, 0 };
+    var seen = [6]bool{ false, false, false, false, false, false };
+    var j = start;
+    if (j >= end) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the MEAN statement needs a quadratic form or QDATA=", .{});
+    var first = true;
+    while (j < end) {
+        var neg = false;
+        if (at(t, j, .plus) or at(t, j, .minus)) {
+            neg = at(t, j, .minus);
+            j += 1;
+        } else if (!first) return invalid(cx, t, j);
+        first = false;
+        if (at(t, j, .name)) {
+            if (eq(t[j].text, "x") or eq(t[j].text, "y")) return proc.failGap(cx.diags, l, "PROC SIM2D: a MEAN term without a numeric coefficient is not verified", .{});
+            return cx.diags.fail(error.ParseError, l, "Syntax error, expecting one of the following: a numeric constant, a datetime constant, +, -, X, Y.", .{});
+        }
+        if (!at(t, j, .number)) return invalid(cx, t, j);
+        var v = std.fmt.parseFloat(f64, t[j].text) catch return invalid(cx, t, j);
+        if (neg) v = -v;
+        j += 1;
+        var nx: usize = 0;
+        var ny: usize = 0;
+        while (at(t, j, .star)) {
+            if (!at(t, j + 1, .name)) return invalid(cx, t, j + 1);
+            const nm = t[j + 1].text;
+            if (eq(nm, "x")) nx += 1 else if (eq(nm, "y")) ny += 1 else return cx.diags.fail(error.ParseError, l, "Syntax error, expecting one of the following: X, Y.", .{});
+            j += 2;
+        }
+        const slot: usize = if (nx == 0 and ny == 0) 0 else if (nx == 1 and ny == 0) 1 else if (nx == 0 and ny == 1) 2 else if (nx == 2 and ny == 0) 3 else if (nx == 0 and ny == 2) 4 else if (nx == 1 and ny == 1) 5 else return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the MEAN statement allows terms up to second order", .{});
+        if (seen[slot]) return proc.failGap(cx.diags, l, "PROC SIM2D: a repeated MEAN term is not verified", .{});
+        seen[slot] = true;
+        b[slot] = v;
+    }
+    return b;
+}
+
+/// MEAN QDATA= <CONST= CX= CY= CXX= CYY= CXY=> (p.9325-9326): named
+/// variables, else the default names, else 0.
+fn readQdata(cx: proc.ProcCtx, l: usize, t: []const Tok, start: usize, end: usize) diag.Error![6]f64 {
+    var j = start;
+    const name = try dsName(cx, t, &j);
+    if (at(t, j, .lparen)) return proc.failGap(cx.diags, l, "PROC SIM2D: data set options on QDATA= are not implemented", .{});
+    const qd = cx.lib.find(name) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: QDATA= data set {s} not found", .{name});
+    const keys = [_][]const u8{ "const", "cx", "cy", "cxx", "cyy", "cxy" };
+    var names: [6]?[]const u8 = .{ keys[0], keys[1], keys[2], keys[3], keys[4], keys[5] };
+    var named: [6]bool = .{ false, false, false, false, false, false };
+    var any = false;
+    while (j < end) {
+        if (!at(t, j, .name) or !at(t, j + 1, .eq) or !at(t, j + 2, .name)) return invalid(cx, t, j);
+        const k = t[j].text;
+        const slot = for (keys, 0..) |kk, q| {
+            if (eq(k, kk)) break q;
+        } else return invalid(cx, t, j);
+        names[slot] = t[j + 2].text;
+        named[slot] = true;
+        any = true;
+        j += 3;
+    }
+    // SAS 9.4 run: QDATA= alone gives this NOTE (text as SAS prints it).
+    if (!any) try cx.diags.note(l, "For one or more MEAN statements, the a QDATA= specification was given, but no variables names were given. Default variables names of CONST, CX, CY, etc. are assumed.", .{});
+    // SAS 9.4 run, unlike p.9325's text: once any CONST=..CXY= name is
+    // given, the unnamed coefficients are 0 even when a default-named
+    // variable exists (QDATA=(const cx cy) with CONST=CY = MEAN 0.2).
+    if (any) for (&names, named) |*n, k| {
+        if (!k) n.* = null;
+    };
+    if (qd.rows.items.len == 0) return proc.failGap(cx.diags, l, "PROC SIM2D: an empty QDATA= data set is not verified", .{});
+    // SAS 9.4 run: with two observations the first one is used, silently.
+    var b = [6]f64{ 0, 0, 0, 0, 0, 0 };
+    for (names, 0..) |nn, q| {
+        const n = nn orelse continue;
+        const ci = qd.indexOf(n) orelse continue;
+        if (qd.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: QDATA= variable {s} must be numeric", .{n});
+        b[q] = qd.rows.items[0][ci].num;
+        if (std.math.isNan(b[q])) return proc.failGap(cx.diags, l, "PROC SIM2D: a missing QDATA= coefficient is not verified", .{});
+    }
+    return b;
 }
 
 pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
@@ -499,17 +739,21 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             var sm: Sim = .{ .label = label orelse try std.fmt.allocPrint(a, "SIM{d}", .{sims.items.len + 1}) };
             var got_nr = false;
             var got_seed = false;
-            var scale: ?f64 = null;
-            var range: ?f64 = null;
-            var gau = false;
+            var scales: ?[]const f64 = null;
+            var ranges: ?[]const f64 = null;
+            var forms: ?[]const Form = null;
+            var angles: ?[]const f64 = null;
+            var ratios: ?[]const f64 = null;
+            var smooths: ?[]const f64 = null;
+            var nugget: ?f64 = null;
+            var mdata: ?[]const u8 = null;
             var j = i + 1;
             while (j < end) {
                 if (!at(t, j, .name)) return invalid(cx, t, j);
                 const k = t[j].text;
-                if (eq(k, "storeselect") or eq(k, "storesel")) return gap(cx.diags, l, "PROC SIM2D: SIMULATE STORESELECT is not implemented (STAT-SIM2D-005)", .{});
+                if (eq(k, "storeselect") or eq(k, "ssel")) return gap(cx.diags, l, "PROC SIM2D: SIMULATE STORESELECT is not implemented (it needs the RESTORE item store, STAT-VARIOGRAM-013)", .{});
                 if (!at(t, j + 1, .eq)) return invalid(cx, t, j);
                 j += 2;
-                if (at(t, j, .lparen) and !eq(k, "var")) return gap(cx.diags, l, "PROC SIM2D: nested models (SIMULATE {s}=(...)) are not implemented (STAT-SIM2D-004)", .{k});
                 if (eq(k, "var")) {
                     sm.var_col = try varRef(cx, ds, t, &j, "VAR=");
                 } else if (eq(k, "numreal") or eq(k, "numr") or eq(k, "nr")) {
@@ -528,26 +772,39 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                     // SAS 9.4 runs: SEED=0 and SEED=-5 take the clock.
                     sm.seed = if (v <= 0) clock.clockSeed() else @intFromFloat(v);
                     got_seed = true;
-                } else if (eq(k, "scale")) {
-                    scale = try number(cx, t, &j, "SCALE=");
-                } else if (eq(k, "range")) {
-                    range = try number(cx, t, &j, "RANGE=");
+                } else if (eq(k, "scale") or eq(k, "range") or eq(k, "angle") or eq(k, "ratio") or eq(k, "smooth")) {
+                    // p.9317-9321: one value or a parenthesised nested list.
+                    // ponytail: a repeated option is not verified (SAS 9.4
+                    // run: SCALE= twice gave an inconsistent nesting count).
+                    const slot: *?[]const f64 = if (eq(k, "scale")) &scales else if (eq(k, "range")) &ranges else if (eq(k, "angle")) &angles else if (eq(k, "ratio")) &ratios else &smooths;
+                    if (slot.* != null) return gap(cx.diags, l, "PROC SIM2D: a repeated SIMULATE {s}= option is not verified", .{k});
+                    slot.* = try numList(cx, t, &j, k);
                 } else if (eq(k, "nugget")) {
-                    sm.model.nugget = try number(cx, t, &j, "NUGGET=");
-                    if (sm.model.nugget < 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: NUGGET= must be nonnegative", .{});
+                    nugget = try number(cx, t, &j, "NUGGET=");
+                    if (nugget.? < 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: NUGGET= must be nonnegative", .{});
                 } else if (eq(k, "form")) {
-                    if (!at(t, j, .name)) return invalid(cx, t, j);
-                    const f = t[j].text;
-                    j += 1;
-                    if (eq(f, "gaussian") or eq(f, "gau") or eq(f, "gauss")) {
-                        gau = true;
-                    } else if (eq(f, "cubic") or eq(f, "cub") or eq(f, "exponential") or eq(f, "exp") or eq(f, "matern") or eq(f, "mat") or eq(f, "pentaspherical") or eq(f, "pen") or eq(f, "sineholeeffect") or eq(f, "she") or eq(f, "spherical") or eq(f, "sph")) {
-                        return gap(cx.diags, l, "PROC SIM2D: FORM={s} is not implemented (STAT-SIM2D-004)", .{f});
-                    } else return cx.diags.fail(error.ParseError, l, "PROC SIM2D: unknown FORM= value {s}", .{f});
-                } else if (eq(k, "angle") or eq(k, "ratio")) {
-                    return gap(cx.diags, l, "PROC SIM2D: anisotropic models (SIMULATE {s}=) are not implemented (STAT-SIM2D-004)", .{k});
-                } else if (eq(k, "smooth") or eq(k, "mdata") or eq(k, "singular")) {
-                    return gap(cx.diags, l, "PROC SIM2D: SIMULATE {s}= is not implemented (STAT-SIM2D-004)", .{k});
+                    var fl: std.ArrayList(Form) = .empty;
+                    const paren = at(t, j, .lparen);
+                    if (paren) j += 1;
+                    while (true) {
+                        if (!at(t, j, .name)) return invalid(cx, t, j);
+                        try fl.append(a, formOf(t[j].text) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: unknown FORM= value {s}", .{t[j].text}));
+                        j += 1;
+                        if (!paren) break;
+                        if (at(t, j, .comma)) j += 1;
+                        if (at(t, j, .rparen)) {
+                            j += 1;
+                            break;
+                        }
+                    }
+                    forms = fl.items;
+                } else if (eq(k, "singular")) {
+                    const v = try number(cx, t, &j, "SINGULAR=");
+                    if (!(v > 0)) return gap(cx.diags, l, "PROC SIM2D: a nonpositive SINGULAR= value is not verified", .{});
+                    sm.model.singular = v;
+                } else if (eq(k, "mdata")) {
+                    mdata = try dsName(cx, t, &j);
+                    if (at(t, j, .lparen)) return gap(cx.diags, l, "PROC SIM2D: data set options on MDATA= are not implemented", .{});
                 } else return invalid(cx, t, j - 2);
             }
             // SAS 9.4 run: no default; the step stops with this ERROR.
@@ -556,20 +813,31 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             // SAS 9.4 run: each SIMULATE has its own stream from its SEED=;
             // a second SIMULATE without SEED= differs between runs.
             if (!got_seed) sm.seed = clock.clockSeed();
-            if (!gau or scale == null or range == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the SIMULATE statement requires SCALE=, RANGE= and FORM= (or MDATA= / STORESELECT)", .{});
-            if (!(scale.? > 0) or !(range.? > 0)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: SCALE= and RANGE= must be positive", .{});
-            sm.model.scale = scale.?;
-            sm.model.range = range.?;
+            if (mdata) |mn| {
+                // SAS 9.4 run: MDATA= plus explicit parameters is this ERROR.
+                if (scales != null or ranges != null or forms != null or angles != null or ratios != null or smooths != null or nugget != null)
+                    return cx.diags.fail(error.ParseError, l, "For SIMULATE statement {s}, an MDATA= specification and an explicit covariance model parameter(s) (was)  were given. Only one type of specification is allowed.", .{sm.label});
+                sm.model = try readMdata(cx, l, mn, sm.label, sm.model.singular);
+            } else {
+                sm.model = try buildModel(cx, l, sm.label, scales, ranges, forms, angles, ratios, smooths, nugget orelse 0, sm.model.singular);
+            }
             try sims.append(a, sm);
         } else if (eq(word, "mean")) {
             if (sims.items.len == 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: a MEAN statement must follow a SIMULATE statement", .{});
             const cur = &sims.items[sims.items.len - 1];
             if (cur.have_mean) return gap(cx.diags, l, "PROC SIM2D: more than one MEAN statement for one SIMULATE statement is not verified", .{});
             cur.have_mean = true;
-            var j = i + 1;
-            const v = number(cx, t, &j, "MEAN") catch return gap(cx.diags, l, "PROC SIM2D: only a constant MEAN statement is implemented (quadratic / QDATA= in STAT-SIM2D-004)", .{});
-            if (j != end) return gap(cx.diags, l, "PROC SIM2D: only a constant MEAN statement is implemented (quadratic / QDATA= in STAT-SIM2D-004)", .{});
-            cur.mean = v;
+            if (at(t, i + 1, .name) and eq(t[i + 1].text, "qdata") and at(t, i + 2, .eq)) {
+                cur.quad = try readQdata(cx, l, t, i + 3, end);
+            } else {
+                cur.quad = try quadratic(cx, l, t, i + 1, end);
+                // A constant-only MEAN keeps the 001 constant path bit-exact.
+                const q = cur.quad.?;
+                if (q[1] == 0 and q[2] == 0 and q[3] == 0 and q[4] == 0 and q[5] == 0) {
+                    cur.mean = q[0];
+                    cur.quad = null;
+                }
+            }
         } else if (eq(word, "id")) {
             // p.9314: only one ID variable; it only labels plots.
             if (have_id) return gap(cx.diags, l, "PROC SIM2D: more than one ID statement is not verified", .{});
@@ -606,7 +874,50 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
 
 /// Gaussian covariance (p.9330 / ch.131) with the nugget at h = 0.
 pub fn cov(m: Model, h: f64) f64 {
+    if (m.nest.len > 0) return covXY(m, h, 0);
     return m.scale * @exp(-(h * h) / (m.range * m.range)) + (if (h == 0) m.nugget else 0);
+}
+
+/// Correlation of one structure at scaled distance h (ch.74 pp.5453-5460,
+/// covariance = sill - semivariance).
+fn rho(f: Form, h: f64, a: f64) f64 {
+    const s = h / a;
+    return switch (f) {
+        .gau => @exp(-(h * h) / (a * a)),
+        .exp => @exp(-s),
+        .sph => if (s < 1) 1 - 1.5 * s + 0.5 * s * s * s else 0,
+        .cub => if (s < 1) 1 - 7 * s * s + 8.75 * s * s * s - 3.5 * std.math.pow(f64, s, 5) + 0.75 * std.math.pow(f64, s, 7) else 0,
+        .pen => if (s < 1) 1 - 1.875 * s + 1.25 * s * s * s - 0.375 * std.math.pow(f64, s, 5) else 0,
+        .she => if (s == 0) 1 else @sin(std.math.pi * s) / (std.math.pi * s),
+        // ponytail: never reached; Matern simulation is a gap before any run.
+        .mat => unreachable,
+    };
+}
+
+/// Covariance between two locations separated by (dx, dy), STAT-SIM2D-004:
+/// nested structures add up, the nugget adds at zero separation; a
+/// structure with RATIO= < 1 measures the separation along its major axis
+/// (ANGLE= degrees clockwise from north) and scales the minor-axis part by
+/// 1/RATIO (ch.74 "Anisotropic Models").
+pub fn covXY(m: Model, dx: f64, dy: f64) f64 {
+    if (m.nest.len == 0) return cov(m, std.math.hypot(dx, dy));
+    var c: f64 = 0;
+    for (m.nest) |st| {
+        var h = std.math.hypot(dx, dy);
+        if (st.ratio != 1) {
+            const th = st.angle * std.math.pi / 180.0;
+            const major = dx * @sin(th) + dy * @cos(th);
+            const minor = (dx * @cos(th) - dy * @sin(th)) / st.ratio;
+            h = std.math.hypot(major, minor);
+        }
+        c += st.scale * rho(st.form, h, st.range);
+    }
+    return c + (if (dx == 0 and dy == 0) m.nugget else 0);
+}
+
+/// The quadratic mean at (x, y), p.9325.
+pub fn meanAt(b: [6]f64, x: f64, y: f64) f64 {
+    return b[0] + b[1] * x + b[2] * y + b[3] * x * x + b[4] * y * y + b[5] * x * y;
 }
 
 pub const Point = struct { x: f64, y: f64, z: f64 };
@@ -627,11 +938,17 @@ pub const vary_min = 1.006e-12;
 /// The conditional distribution of the grid given the data (simple kriging
 /// with known mean, p.9328), or null when C_dd is singular.
 pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2]f64) !?Conditional {
+    return conditionalQ(a, m, mu, null, pts, grid);
+}
+
+/// `conditional` with an optional quadratic mean (STAT-SIM2D-004): simple
+/// kriging of the residuals z - mu(s), added back to mu(grid).
+pub fn conditionalQ(a: A, m: Model, mu0: f64, quad: ?[6]f64, pts: []const Point, grid: []const [2]f64) !?Conditional {
     const n = pts.len;
     const g = grid.len;
     const cdd = try a.alloc(f64, n * n);
     for (pts, 0..) |p, r| for (pts, 0..) |q, c| {
-        cdd[r * n + c] = cov(m, std.math.hypot(p.x - q.x, p.y - q.y));
+        cdd[r * n + c] = covXY(m, p.x - q.x, p.y - q.y);
     };
     // Cholesky of C_dd (symmetric positive definite unless singular).
     const ld = try a.alloc(f64, n * n);
@@ -642,6 +959,10 @@ pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2
         // ponytail: an exactly or rounding-level singular C_dd is SAS's
         // singular (Data-Data) ERROR; SAS's SINGULAR= default is not used.
         if (!(d > 64 * std.math.floatEps(f64) * cdd[j * n + j])) return null;
+        // STAT-SIM2D-004: an explicit SINGULAR= is honoured only where it
+        // cannot matter (every relative pivot above it); SAS's exact
+        // criterion near it is not verified, so that band is a loud gap.
+        if (m.singular) |sg| if (!(d > sg * cdd[j * n + j])) return error.UnverifiedSingular;
         const ljj = @sqrt(d);
         ld[j * n + j] = ljj;
         for (j + 1..n) |r| {
@@ -655,22 +976,22 @@ pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2
     const w = try a.alloc(f64, n);
     for (0..n) |r| {
         for (grid, 0..) |q, c| {
-            var sm = cov(m, std.math.hypot(pts[r].x - q[0], pts[r].y - q[1]));
+            var sm = covXY(m, pts[r].x - q[0], pts[r].y - q[1]);
             for (0..r) |k| sm -= ld[r * n + k] * v[k * g + c];
             v[r * g + c] = sm / ld[r * n + r];
         }
-        var sm = pts[r].z - mu;
+        var sm = pts[r].z - (if (quad) |b| meanAt(b, pts[r].x, pts[r].y) else mu0);
         for (0..r) |k| sm -= ld[r * n + k] * w[k];
         w[r] = sm / ld[r * n + r];
     }
     const mean = try a.alloc(f64, g);
     const cg = try a.alloc(f64, g * g);
     for (0..g) |c| {
-        var sm = mu;
+        var sm = if (quad) |b| meanAt(b, grid[c][0], grid[c][1]) else mu0;
         for (0..n) |k| sm += v[k * g + c] * w[k];
         mean[c] = sm;
         for (0..g) |e| {
-            var x = cov(m, std.math.hypot(grid[c][0] - grid[e][0], grid[c][1] - grid[e][1]));
+            var x = covXY(m, grid[c][0] - grid[e][0], grid[c][1] - grid[e][1]);
             for (0..n) |k| x -= v[k * g + c] * v[k * g + e];
             cg[c * g + e] = x;
         }
@@ -750,6 +1071,82 @@ fn table(a: A, out: *Out, title: ?[]const u8, center: bool, rows: []const [2][]c
     for (rows) |r| {
         try out.appendSlice(a, r[0]);
         try pad(a, out, lw - r[0].len + 4 + vw - r[1].len);
+        try out.print(a, "{s}\n", .{r[1]});
+    }
+}
+
+fn formName(f: Form) []const u8 {
+    return switch (f) {
+        .gau => "Gaussian",
+        .exp => "Exponential",
+        .sph => "Spherical",
+        .cub => "Cubic",
+        .pen => "Pentaspherical",
+        .she => "Sine Hole Effect",
+        .mat => "Matern",
+    };
+}
+
+/// Effective range (ch.74): sqrt(3)a Gaussian, 3a exponential; none listed
+/// for the bounded and sine hole forms (SAS 9.4 runs).
+fn effRange(f: Form, r: f64) ?f64 {
+    return switch (f) {
+        .gau => @sqrt(3.0) * r,
+        .exp => 3 * r,
+        else => null,
+    };
+}
+
+/// "Covariance Model Information" (SAS 9.4 runs, STAT-SIM2D-004): one
+/// structure = Type / Sill / Range / <Effective Range | Smoothness> /
+/// Nugget Effect; nested = "Nested Structure k " rows, Type values padded
+/// to the longest type, value column max(12, longest type + 3) wide (fits
+/// the four nested SAS layouts observed), title centered; ANGLE= / RATIO=
+/// are not listed.
+fn modelTable(a: A, out: *Out, title: []const u8, m: Model) !void {
+    var rows: std.ArrayList([2][]const u8) = .empty;
+    const one = [1]Struct{.{ .form = .gau, .scale = m.scale, .range = m.range }};
+    const nest: []const Struct = if (m.nest.len > 0) m.nest else &one;
+    if (nest.len == 1) {
+        const st = nest[0];
+        try rows.append(a, .{ "Type", formName(st.form) });
+        try rows.append(a, .{ "Sill", try best(a, st.scale) });
+        try rows.append(a, .{ "Range", try best(a, st.range) });
+        if (effRange(st.form, st.range)) |e| try rows.append(a, .{ "Effective Range", try best(a, e) });
+        if (st.form == .mat) try rows.append(a, .{ "Smoothness", try best(a, st.smooth) });
+        try rows.append(a, .{ "Nugget Effect", try best(a, m.nugget) });
+        // SAS 9.4 runs: the value column is at least 9 wide (Cubic: 9).
+        return modelRows(a, out, title, rows.items, 9);
+    }
+    var tw: usize = 0;
+    for (nest) |st| tw = @max(tw, formName(st.form).len);
+    for (nest, 1..) |st, k| {
+        const p = try std.fmt.allocPrint(a, "Nested Structure {d} ", .{k});
+        const ty = try a.alloc(u8, tw);
+        @memset(ty, ' ');
+        @memcpy(ty[0..formName(st.form).len], formName(st.form));
+        try rows.append(a, .{ try std.mem.concat(a, u8, &.{ p, "Type" }), ty });
+        try rows.append(a, .{ try std.mem.concat(a, u8, &.{ p, "Sill" }), try best(a, st.scale) });
+        try rows.append(a, .{ try std.mem.concat(a, u8, &.{ p, "Range" }), try best(a, st.range) });
+        if (effRange(st.form, st.range)) |e| try rows.append(a, .{ try std.mem.concat(a, u8, &.{ p, "Effective Range" }), try best(a, e) });
+    }
+    try rows.append(a, .{ "Nugget Effect", try best(a, m.nugget) });
+    return modelRows(a, out, title, rows.items, @max(12, tw + 3));
+}
+
+fn modelRows(a: A, out: *Out, title: []const u8, rows: []const [2][]const u8, min_vw: usize) !void {
+    var lw: usize = 0;
+    var vw: usize = min_vw;
+    for (rows) |r| {
+        lw = @max(lw, r[0].len);
+        vw = @max(vw, r[1].len);
+    }
+    const total = lw + 4 + vw;
+    if (total > title.len) try pad(a, out, (total - title.len) / 2);
+    try out.print(a, "{s}\n\n", .{title});
+    for (rows) |r| {
+        try out.appendSlice(a, r[0]);
+        try pad(a, out, total - r[0].len - r[1].len);
         try out.print(a, "{s}\n", .{r[1]});
     }
 }
@@ -836,6 +1233,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
             if (!std.math.isNan(row[vc].num)) break;
         } else return proc.failGap(cx.diags, 0, "PROC SIM2D: a BY group whose VAR= values are all missing is not verified", .{});
     };
+    // ponytail: Matern needs K_nu (not in the tree) and a SAS 9.4 run
+    // segfaulted on a 6-point conditional Matern case; loud gap.
+    for (s.sims) |sm| for (sm.model.nest) |st| if (st.form == .mat)
+        return proc.failGap(cx.diags, 0, "PROC SIM2D: simulation with a MATERN structure is not implemented", .{});
     var first = true;
     for (groups) |g| {
         const rep = if (s.input != null and s.by_cols.len > 0) g.rep else null;
@@ -894,7 +1295,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
                 } else try out.appendSlice(a, "\n\n");
             }
             // Unconditional = the same factorisation with no data (C_gg).
-            const cond = (conditional(a, sm.model, sm.mean, pts.items, grid) catch |e| switch (e) {
+            const cond = (conditionalQ(a, sm.model, sm.mean, sm.quad, pts.items, grid) catch |e| switch (e) {
+                error.UnverifiedSingular => return proc.failGap(cx.diags, 0, "PROC SIM2D: for {s}, a Data-Data pivot falls below the SINGULAR= value, where SAS's singularity decision is not verified", .{sm.label}),
                 error.UnverifiedVariance => return proc.failGap(cx.diags, 0, "PROC SIM2D: a grid point has a conditional variance between 9.962E-13 and 1.006E-12, where whether SAS holds it at the kriging value is not verified", .{}),
                 else => return error.OutOfMemory,
             }) orelse {
@@ -932,13 +1334,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
                 .{ "Number of Realizations", try std.fmt.allocPrint(a, "{d}", .{sm.numreal}) },
             });
             try out.appendSlice(a, "\n\n");
-            try table(a, out, try std.fmt.allocPrint(a, "Covariance Model Information{s}", .{sfx}), false, &.{
-                .{ "Type", "Gaussian" },
-                .{ "Sill", try best(a, sm.model.scale) },
-                .{ "Range", try best(a, sm.model.range) },
-                .{ "Effective Range", try best(a, @sqrt(3.0) * sm.model.range) },
-                .{ "Nugget Effect", try best(a, sm.model.nugget) },
-            });
+            try modelTable(a, out, try std.fmt.allocPrint(a, "Covariance Model Information{s}", .{sfx}), sm.model);
         }
     }
     if (!first) try out.append(a, '\n');
@@ -952,4 +1348,5 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
 
 test {
     _ = @import("sim2d_tests.zig");
+    _ = @import("sim2d004_tests.zig");
 }

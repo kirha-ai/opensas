@@ -1,0 +1,515 @@
+
+The SIM2D Procedure
+Simulation: e1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for e1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for e1
+
+Type               Exponential
+Sill                         2
+Range                        3
+Effective Range              9
+Nugget Effect                0
+
+The SIM2D Procedure
+Simulation: s1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for s1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for s1
+
+Type             Spherical
+Sill                     2
+Range                    3
+Nugget Effect            0
+
+The SIM2D Procedure
+Simulation: c1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for c1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for c1
+
+Type                 Cubic
+Sill                     2
+Range                    3
+Nugget Effect            0
+
+The SIM2D Procedure
+Simulation: p1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for p1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for p1
+
+Type             Pentaspherical
+Sill                          2
+Range                         3
+Nugget Effect                 0
+
+The SIM2D Procedure
+Simulation: h1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for h1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for h1
+
+Type             Sine Hole Effect
+Sill                            2
+Range                           3
+Nugget Effect                   0
+
+The SIM2D Procedure
+Simulation: n1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for n1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+        Covariance Model Information for n1
+
+Nested Structure 1 Type                  Exponential
+Nested Structure 1 Sill                            2
+Nested Structure 1 Range                           3
+Nested Structure 1 Effective Range                 9
+Nested Structure 2 Type                  Spherical  
+Nested Structure 2 Sill                            1
+Nested Structure 2 Range                           5
+Nugget Effect                                    0.1
+
+The SIM2D Procedure
+Simulation: n2, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for n2
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+        Covariance Model Information for n2
+
+Nested Structure 1 Type                  Exponential
+Nested Structure 1 Sill                            2
+Nested Structure 1 Range                           3
+Nested Structure 1 Effective Range                 9
+Nested Structure 2 Type                  Spherical  
+Nested Structure 2 Sill                            1
+Nested Structure 2 Range                           5
+Nugget Effect                                    0.1
+
+The SIM2D Procedure
+Simulation: a1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for a1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for a1
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: a2, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for a2
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+        Covariance Model Information for a2
+
+Nested Structure 1 Type                  Gaussian   
+Nested Structure 1 Sill                            2
+Nested Structure 1 Range                           3
+Nested Structure 1 Effective Range         5.1961524
+Nested Structure 2 Type                  Exponential
+Nested Structure 2 Sill                            1
+Nested Structure 2 Range                           5
+Nested Structure 2 Effective Range                15
+Nugget Effect                                      0
+
+The SIM2D Procedure
+Simulation: q1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for q1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for q1
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: q2, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for q2
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for q2
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: q3, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for q3
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for q3
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: q4, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for q4
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for q4
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: g1, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for g1
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for g1
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: u1
+
+     Simulation Information for u1
+
+Simulation Grid Points                6
+Type                      Unconditional
+Number of Realizations                1
+
+
+Covariance Model Information for u1
+
+Type             Sine Hole Effect
+Sill                            2
+Range                           3
+Nugget Effect                 0.2
+
+The SIM2D Procedure
+Simulation: gg, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for gg
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+       Covariance Model Information for gg
+
+Nested Structure 1 Type                   Gaussian
+Nested Structure 1 Sill                          2
+Nested Structure 1 Range                         3
+Nested Structure 1 Effective Range       5.1961524
+Nested Structure 2 Type                   Gaussian
+Nested Structure 2 Sill                          1
+Nested Structure 2 Range                         5
+Nested Structure 2 Effective Range        8.660254
+Nugget Effect                                    0
+
+The SIM2D Procedure
+Simulation: sc, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for sc
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+  Covariance Model Information for sc
+
+Nested Structure 1 Type        Spherical
+Nested Structure 1 Sill                2
+Nested Structure 1 Range               3
+Nested Structure 2 Type        Cubic    
+Nested Structure 2 Sill                1
+Nested Structure 2 Range               5
+Nugget Effect                          0
+
+The SIM2D Procedure
+Simulation: se, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for se
+
+Simulation Grid Points              6
+Type                      Conditional
+Number of Realizations              1
+
+
+           Covariance Model Information for se
+
+Nested Structure 1 Type                  Sine Hole Effect
+Nested Structure 1 Sill                                 2
+Nested Structure 1 Range                                3
+Nested Structure 2 Type                  Exponential     
+Nested Structure 2 Sill                                 1
+Nested Structure 2 Range                                5
+Nested Structure 2 Effective Range                     15
+Nugget Effect                                        12.5
+
+e1  0.0 0.0   0.75099909
+e1  0.0 1.2   2.22568670
+e1  1.5 0.0   0.55486722
+e1  1.5 1.2   0.11965771
+e1  3.0 0.0   0.60319509
+e1  3.0 1.2  -0.68080872
+s1  0.0 0.0   0.58287264
+s1  0.0 1.2   2.53946013
+s1  1.5 0.0   0.43750970
+s1  1.5 1.2   0.03197157
+s1  3.0 0.0   0.81523654
+s1  3.0 1.2  -0.90889980
+c1  0.0 0.0   0.74311186
+c1  0.0 1.2   2.55975698
+c1  1.5 0.0   0.15175588
+c1  1.5 1.2  -0.14821064
+c1  3.0 0.0   0.92551978
+c1  3.0 1.2  -0.79377097
+p1  0.0 0.0   0.48208282
+p1  0.0 1.2   2.57313031
+p1  1.5 0.0   0.42676986
+p1  1.5 1.2  -0.11788402
+p1  3.0 0.0   0.93068687
+p1  3.0 1.2  -0.89927766
+h1  0.0 0.0   1.10087278
+h1  0.0 1.2   2.00409786
+h1  1.5 0.0  -0.16141468
+h1  1.5 1.2   0.24611399
+h1  3.0 0.0  -0.07912180
+h1  3.0 1.2  -0.55927168
+n1  0.0 0.0   0.64553537
+n1  0.0 1.2   2.69412214
+n1  1.5 0.0   0.37850723
+n1  1.5 1.2  -0.17446465
+n1  3.0 0.0   1.01491500
+n1  3.0 1.2  -0.77061217
+n2  0.0 0.0   0.64553537
+n2  0.0 1.2   2.69412214
+n2  1.5 0.0   0.37850723
+n2  1.5 1.2  -0.17446465
+n2  3.0 0.0   1.01491500
+n2  3.0 1.2  -0.77061217
+a1  0.0 0.0   1.12296892
+a1  0.0 1.2   2.07002190
+a1  1.5 0.0   0.00201134
+a1  1.5 1.2  -0.11789679
+a1  3.0 0.0   0.67882491
+a1  3.0 1.2  -0.49621118
+a2  0.0 0.0   0.97932175
+a2  0.0 1.2   2.36643193
+a2  1.5 0.0   0.04816279
+a2  1.5 1.2  -0.24806257
+a2  3.0 0.0   0.92332567
+a2  3.0 1.2  -0.59318732
+q1  0.0 0.0   1.33402132
+q1  0.0 1.2   1.84846511
+q1  1.5 0.0  -0.02141839
+q1  1.5 1.2  -0.09298485
+q1  3.0 0.0   0.43035248
+q1  3.0 1.2  -0.17348959
+q2  0.0 0.0   1.33402132
+q2  0.0 1.2   1.84846511
+q2  1.5 0.0  -0.02141839
+q2  1.5 1.2  -0.09298485
+q2  3.0 0.0   0.43035248
+q2  3.0 1.2  -0.17348959
+q3  0.0 0.0   1.29155385
+q3  0.0 1.2   1.97432663
+q3  1.5 0.0  -0.08588396
+q3  1.5 1.2  -0.01750653
+q3  3.0 0.0   0.07262811
+q3  3.0 1.2  -0.34809269
+q4  0.0 0.0   1.54232750
+q4  0.0 1.2   1.67450553
+q4  1.5 0.0  -0.11559032
+q4  1.5 1.2  -0.03619241
+q4  3.0 0.0  -0.01335652
+q4  3.0 1.2  -0.15121790
+g1  0.0 0.0   1.17556869
+g1  0.0 1.2   1.87835234
+g1  1.5 0.0   0.04199405
+g1  1.5 1.2   0.20708824
+g1  3.0 0.0  -0.05932502
+g1  3.0 1.2  -0.60275887
+u1  0.0 0.0  -0.48441558
+u1  0.0 1.2   1.32694112
+u1  1.5 0.0   0.06612467
+u1  1.5 1.2   0.45097912
+u1  3.0 0.0   0.79153165
+u1  3.0 1.2  -0.12727912
+gg  0.0 0.0   1.19283302
+gg  0.0 1.2   1.92001072
+gg  1.5 0.0   0.02619021
+gg  1.5 1.2   0.18520219
+gg  3.0 0.0  -0.02985736
+gg  3.0 1.2  -0.60130583
+sc  0.0 0.0   0.64238304
+sc  0.0 1.2   2.81207990
+sc  1.5 0.0   0.42569983
+sc  1.5 1.2   0.03078964
+sc  3.0 0.0   0.93082179
+sc  3.0 1.2  -0.98446501
+se  0.0 0.0  -1.03539191
+se  0.0 1.2   6.00235120
+se  1.5 0.0   1.35009909
+se  1.5 1.2  -1.43390373
+se  3.0 0.0   2.96999055
+se  3.0 1.2  -2.21496079

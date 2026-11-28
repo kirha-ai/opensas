@@ -169,12 +169,9 @@ test "STAT-SIM2D-001 valid but unimplemented features are loud gaps" {
         "proc sim2d data=pts outsim=o(keep=svalue);" ++ base,
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=-1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=2147483647 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=exp; mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=gau angle=30; mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 mdata=m; mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=(1,2) range=(1,2) form=(gau,exp); mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 1 + 2*x; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean qdata=q; grid x=0 y=0; run;",
+        // STAT-SIM2D-004 remaining parse-time gaps (more in sim2d004_tests.zig).
+        "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=gau angle=30 ratio=1.5; mean 3; grid x=0 y=0; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 1 + x; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid x=0,1,1 y=0,1,1 npts=3; run;",
         // STAT-SIM2D-002 remaining gaps: two MEANs for one SIMULATE, labels
         // on other statements or longer than 32 characters, all-missing
