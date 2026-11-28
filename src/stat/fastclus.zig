@@ -302,6 +302,26 @@ fn nearest(seeds: []const []f64, x: []const f64) struct { k: usize, d2: f64 } {
     return .{ .k = best, .d2 = bd };
 }
 
+/// True when another seed is at a distance that differs from the nearest one
+/// only by floating-point rounding (relative 1e-10: far above the ~p*2^-52
+/// relative error of a p-term sum of squares, far below printed precision)
+/// without being exactly equal. SAS resolves such near-ties with its own
+/// rounding (verified: an iteration-1 relative change differing in the
+/// third digit), so the assignment cannot be reproduced; exact ties go to the
+/// lowest cluster number, as in the verified listings.
+fn roundTie(x: f64, y: f64) bool {
+    return x != y and @abs(x - y) <= 1e-10 * @max(@abs(x), @abs(y));
+}
+
+fn nearTie(seeds: []const []f64, x: []const f64, k: usize, d2: f64) bool {
+    for (seeds, 0..) |sd, j| {
+        if (j == k) continue;
+        const d = dist2(sd, x);
+        if (roundTie(d, d2)) return true;
+    }
+    return false;
+}
+
 /// Minimum distance from seed `k` to every other seed, the seed at index
 /// `swap` being replaced by `x` (swap == null: no replacement).
 fn minOther(seeds: []const []f64, k: usize, swap: ?usize, x: []const f64) f64 {
@@ -315,7 +335,7 @@ fn minOther(seeds: []const []f64, k: usize, swap: ?usize, x: []const f64) f64 {
 }
 
 /// Initial seed selection (pp.2884-2885). Returns the seeds in slot order.
-pub fn selectSeeds(a: A, obs: []const Obs, p: usize, maxc: usize, radius: f64, replace: Replace) ![][]f64 {
+pub fn selectSeeds(a: A, obs: []const Obs, p: usize, maxc: usize, radius: f64, replace: Replace) Fail![][]f64 {
     var seeds: std.ArrayList([]f64) = .empty;
     const r2 = radius * radius;
     for (obs) |o| {
@@ -390,7 +410,7 @@ pub const Group = struct {
     n: f64,
 };
 
-pub const Fail = error{ OutOfMemory, EmptyCluster, OneCluster, Degenerate };
+pub const Fail = error{ OutOfMemory, EmptyCluster, OneCluster, Degenerate, NearTie };
 
 pub fn analyze(a: A, obs: []const Obs, p: usize, s: Spec) Fail!Group {
     const maxc = s.maxc orelse 100;
@@ -427,6 +447,7 @@ pub fn analyze(a: A, obs: []const Obs, p: usize, s: Spec) Fail!Group {
         var sse: f64 = 0;
         for (obs) |o| {
             const nr = nearest(seeds, o.x);
+            if (nearTie(seeds, o.x, nr.k, nr.d2)) return error.NearTie;
             sse += o.w * raw2(o.x, seeds[nr.k]);
             for (o.x, 0..) |v, j| if (!std.math.isNan(v)) {
                 sums[nr.k * p + j] += o.w * v;
@@ -467,6 +488,7 @@ pub fn analyze(a: A, obs: []const Obs, p: usize, s: Spec) Fail!Group {
     @memset(g.maxdist, 0);
     for (obs, 0..) |o, r| {
         const nr = nearest(seeds, o.x);
+        if (nearTie(seeds, o.x, nr.k, nr.d2)) return error.NearTie;
         g.assign[r] = nr.k;
         g.dist[r] = @sqrt(nr.d2);
         sse += o.w * raw2(o.x, seeds[nr.k]);
@@ -572,20 +594,10 @@ pub fn analyze(a: A, obs: []const Obs, p: usize, s: Spec) Fail!Group {
     if (cf <= nf / 5) {
         const sv = try a.dupe(f64, g.total_std);
         std.mem.sort(f64, sv, {}, std.sort.desc(f64));
-        var lv: f64 = 0;
-        for (sv) |x| lv += @log(x);
-        var cs = @exp((lv - @log(cf)) / pf);
-        var p1: usize = 0;
-        for (sv) |x| if (x / cs >= 1) {
-            p1 += 1;
-        };
-        p1 = @min(p1, c - 1);
-        if (p1 == 0) return error.Degenerate;
-        if (p1 < p) {
-            var l1: f64 = 0;
-            for (sv[0..p1]) |x| l1 += @log(x);
-            cs = @exp((l1 - @log(cf)) / @as(f64, @floatFromInt(p1)));
-        }
+        const p1 = sarleDims(sv, c);
+        var l1: f64 = 0;
+        for (sv[0..p1]) |x| l1 += @log(x);
+        const cs = @exp((l1 - @log(cf)) / @as(f64, @floatFromInt(p1)));
         var num: f64 = 0;
         var den: f64 = 0;
         for (sv, 0..) |x, j| {
@@ -598,6 +610,32 @@ pub fn analyze(a: A, obs: []const Obs, p: usize, s: Spec) Fail!Group {
         g.ccc = @log((1 - e) / (1 - r2)) * @sqrt(nf * @as(f64, @floatFromInt(p1)) / 2) / std.math.pow(f64, 0.001 + e, 1.2);
     }
     return g;
+}
+
+/// Sarle (1983) p*: the largest k <= min(p, c-1) whose k-dimensional cube
+/// edge c* = (s_1...s_k / c)^(1/k) still has u_k = s_k / c* >= 1 (s sorted
+/// descending; the condition is monotone in k and always holds for k = 1).
+/// Verified against SAS 9.4: the ACECLUS canonical variables (s = 8.05, 1.90,
+/// 1.43, 1.28, c = 3) give p* = 1, not the 2 dimensions with u >= 1 under the
+/// p-dimensional cube edge.
+fn sarleDims(sv: []const f64, c: usize) usize {
+    const lq = @log(@as(f64, @floatFromInt(c)));
+    var best: usize = 1;
+    var sum: f64 = 0;
+    for (sv, 0..) |x, j| {
+        if (j + 1 > c - 1) break;
+        sum += @log(x);
+        const k: f64 = @floatFromInt(j + 1);
+        if (k * @log(x) + lq >= sum) best = j + 1 else break;
+    }
+    return best;
+}
+
+test "STAT-FASTCLUS-001 Sarle p* dimension count" {
+    try std.testing.expectEqual(@as(usize, 1), sarleDims(&.{ 8.04808, 1.90061, 1.43395, 1.28044 }, 3));
+    // Equal scales: every dimension qualifies up to c - 1.
+    try std.testing.expectEqual(@as(usize, 2), sarleDims(&.{ 1, 1, 1 }, 3));
+    try std.testing.expectEqual(@as(usize, 3), sarleDims(&.{ 1, 1, 1 }, 10));
 }
 
 fn pad(a: A, out: *Out, text: []const u8, w: usize) !void {
@@ -655,8 +693,34 @@ fn matrix(a: A, out: *Out, ds: *const Dataset, s: Spec, title: []const u8, m: []
     try out.appendSlice(a, "\n\n");
 }
 
+/// Relative change column. Verified against SAS 9.4 listings: 0 prints "0";
+/// 0.01 <= x < 100 prints 4 decimals (0.0102, 0.4206, 1.5207, 99.5992);
+/// 0.001 <= x < 0.01 prints 5 decimals (0.00489, 0.00842, 0.00995).
+/// Other magnitudes are rejected beforehand by `changeVerified` (loud gap).
 fn change(a: A, x: f64) ![]const u8 {
-    return if (x == 0) "0" else fixed(a, x, 4);
+    if (x == 0) return "0";
+    if (x < 0.01 and @round(x * 1e5) < 1000) return fixed(a, x, 5);
+    return fixed(a, x, 4);
+}
+
+fn changeVerified(x: f64) bool {
+    return x == 0 or (@round(x * 1e5) >= 100 and @round(x * 1e4) < 1_000_000);
+}
+
+test "STAT-FASTCLUS-001 relative change column format" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    try std.testing.expectEqualStrings("0", try change(aa, 0));
+    try std.testing.expectEqualStrings("0.4206", try change(aa, 0.42061));
+    try std.testing.expectEqualStrings("0.0102", try change(aa, 0.010201));
+    try std.testing.expectEqualStrings("0.00842", try change(aa, 0.0084234));
+    try std.testing.expectEqualStrings("0.00995", try change(aa, 0.0099519));
+    try std.testing.expectEqualStrings("99.5992", try change(aa, 99.59921));
+    try std.testing.expect(!changeVerified(0.0009));
+    try std.testing.expect(!changeVerified(387.1));
+    try std.testing.expect(changeVerified(0.00489));
 }
 
 fn render(a: A, out: *Out, ds: *const Dataset, s: Spec, g: Group, omitted: usize) !void {
@@ -715,8 +779,11 @@ fn render(a: A, out: *Out, ds: *const Dataset, s: Spec, g: Group, omitted: usize
     try out.appendNTimes(a, '-', 98);
     try out.append(a, '\n');
     for (0..c) |k| {
-        try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{k + 1}), 4);
-        try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{g.freq[k]}), 17);
+        // Verified: the Cluster column widens by one for MAXCLUSTERS= 10..100
+        // (maxc 10, 20, 40, 41, 100), taken from the Frequency column.
+        const cw: usize = if ((s.maxc orelse 100) >= 10) 5 else 4;
+        try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{k + 1}), cw);
+        try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{g.freq[k]}), 21 - cw);
         try pad(a, out, try fixed(a, g.rms[k], 4), 13);
         try pad(a, out, try fixed(a, g.maxdist[k], 4), 20);
         try out.appendNTimes(a, ' ', 12);
@@ -775,6 +842,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const l0 = line(t, 0);
     const p = s.vars.len;
     if (s.weight != null and !s.noprint) return gap(cx.diags, l0, "PROC FASTCLUS: the Weight column of the listing with a WEIGHT statement is not verified; use NOPRINT", .{});
+    const maxc_listed = s.maxc orelse 100;
+    if (!s.noprint and maxc_listed > 100) return gap(cx.diags, l0, "PROC FASTCLUS: the listing for MAXCLUSTERS= above 100 is not verified", .{});
+    if (!s.noprint and !s.short and maxc_listed >= 10) return gap(cx.diags, l0, "PROC FASTCLUS: the seed, mean and iteration tables for MAXCLUSTERS= 10 or more are not verified; use SHORT", .{});
     if (s.maxiter == 0) return gap(cx.diags, l0, "PROC FASTCLUS: MAXITER=0 (final assignment to the initial seeds) is not verified (STAT-FASTCLUS-002)", .{});
     if (s.radius != null and s.radius.? > 0 and !s.noprint) return gap(cx.diags, l0, "PROC FASTCLUS: the Radius Exceeded column for RADIUS= > 0 is not verified", .{});
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
@@ -831,10 +901,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const g = analyze(a, obs.items, p, s) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.OneCluster => return gap(cx.diags, l0, "PROC FASTCLUS: a single-cluster solution is not verified against SAS output", .{}),
+            error.NearTie => return gap(cx.diags, l0, "PROC FASTCLUS: an observation equidistant from two seeds up to rounding cannot be assigned as SAS does (floating-point near-tie)", .{}),
             error.EmptyCluster => return gap(cx.diags, l0, "PROC FASTCLUS: a cluster losing all observations during iteration is not verified", .{}),
             error.Degenerate => return gap(cx.diags, l0, "PROC FASTCLUS: a degenerate solution (cluster of one, constant variable, too few observations) is not verified", .{}),
         };
         if (!g.converged and s.maxiter > 1) try cx.diags.report(.warning, l0, "Iteration limit reached without convergence.", .{});
+        if (!s.noprint and !s.short and s.maxiter > 1) for (g.history) |row| for (row[1..]) |v| if (!changeVerified(v))
+            return gap(cx.diags, l0, "PROC FASTCLUS: the listing of a relative seed change of {d} (outside 0.001 to 100) is not verified", .{v});
         if (!s.noprint) {
             if (s.by_cols.len > 0) try by.appendLine(a, out, @constCast(ds), grp.rows[0], s.by_cols);
             try render(a, out, ds, s, g, omitted);

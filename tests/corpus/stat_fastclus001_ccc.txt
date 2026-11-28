@@ -1,0 +1,577 @@
+B1 c2
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=2 Maxiter=1
+
+Criterion Based on Final Seeds =   7.8080
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1              101       7.8694             29.3293                      2              50.3691
+   2               99       7.8178             29.1530                      1              50.3691
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162      14.59214      0.750528        3.008459
+x2             9.32377       9.34666      0.000134        0.000134
+x3             2.57206       2.57854      0.000008        0.000008
+x4             0.79859       0.80008      0.001327        0.001328
+x5             0.22854       0.22908      0.000283        0.000283
+OVER-ALL      13.73661       7.84388      0.675575        2.082374
+
+
+Pseudo F Statistic =   412.31
+
+
+Approximate Expected Over-All R-Squared =   0.67771
+
+
+Cubic Clustering Criterion =   -0.105
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B1 c3
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=3 Maxiter=1
+
+Criterion Based on Final Seeds =   6.3046
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               74       6.5231             23.6418                      3              34.3273
+   2               63       5.9234             23.6422                      1              34.6846
+   3               63       6.0426             22.2085                      1              34.3273
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       9.82707      0.887427        7.883135
+x2             9.32377       9.35767      0.002840        0.002848
+x3             2.57206       2.58402      0.000826        0.000827
+x4             0.79859       0.80098      0.004125        0.004142
+x5             0.22854       0.22941      0.002492        0.002498
+OVER-ALL      13.73661       6.18884      0.799057        3.976544
+
+
+Pseudo F Statistic =   391.69
+
+
+Approximate Expected Over-All R-Squared =   0.80408
+
+
+Cubic Clustering Criterion =   -0.329
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B1 c4
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=4 Maxiter=1
+
+Criterion Based on Final Seeds =   5.5451
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               57       5.7997             19.3371                      4              26.0912
+   2               52       5.4776             20.9638                      3              24.7502
+   3               46       5.4337             23.2838                      2              24.7502
+   4               45       5.0799             18.0544                      1              26.0912
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       7.92802      0.927104       12.718111
+x2             9.32377       8.92747      0.097023        0.107448
+x3             2.57206       2.58751      0.003207        0.003217
+x4             0.79859       0.80352      0.002899        0.002907
+x5             0.22854       0.22989      0.003338        0.003349
+OVER-ALL      13.73661       5.47626      0.843465        5.388341
+
+
+Pseudo F Statistic =   352.04
+
+
+Approximate Expected Over-All R-Squared =   0.85299
+
+
+Cubic Clustering Criterion =   -1.073
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B1 c6
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=6 Maxiter=1
+
+Criterion Based on Final Seeds =   4.7515
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               28       4.1748             14.7614                      4              16.6657
+   2               32       4.6923             20.6472                      6              18.7859
+   3               37       5.0750             17.4217                      4              22.8842
+   4               28       4.6613             17.8876                      1              16.6657
+   5               38       4.7524             17.1859                      2              21.7867
+   6               37       5.0838             18.4724                      2              18.7859
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       7.23090      0.939979       15.660734
+x2             9.32377       7.38378      0.388603        0.635599
+x3             2.57206       2.59660      0.006436        0.006477
+x4             0.79859       0.80770      0.002780        0.002788
+x5             0.22854       0.22966      0.015545        0.015790
+OVER-ALL      13.73661       4.78024      0.881944        7.470530
+
+
+Pseudo F Statistic =   289.86
+
+
+Approximate Expected Over-All R-Squared =   0.90175
+
+
+Cubic Clustering Criterion =   -2.936
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B1 c10
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=10 Maxiter=1
+
+Criterion Based on Final Seeds =   3.5570
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+    1              26       3.9723             14.9322                      9              17.5419
+    2              22       3.5432             11.4934                      7              17.9331
+    3              14       3.1557              9.3579                     10              17.2429
+    4              19       3.4386             13.0802                      1              18.4053
+    5              22       3.6289             12.2166                      8              15.1543
+    6              21       3.6376             15.1332                      9              16.3759
+    7              22       3.7868             12.7046                      2              17.9331
+    8              17       3.2425             11.0908                      5              15.1543
+    9              20       3.6861             11.6932                      6              16.3759
+   10              17       3.3725             11.1831                      3              17.2429
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       5.57173      0.965098       27.651407
+x2             9.32377       5.08678      0.715814        2.518822
+x3             2.57206       2.62165      0.008057        0.008122
+x4             0.79859       0.81080      0.015820        0.016074
+x5             0.22854       0.23001      0.032906        0.034025
+OVER-ALL      13.73661       3.59174      0.934724       14.319671
+
+
+Pseudo F Statistic =   302.30
+
+
+Approximate Expected Over-All R-Squared =   0.94082
+
+
+Cubic Clustering Criterion =   -1.490
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B2 c2
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=2 Maxiter=1
+
+Criterion Based on Final Seeds =  24.1193
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1              103      24.4727             68.0731                      2              46.6310
+   2               97      23.9884             69.3995                      1              46.6310
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162      24.68203      0.286249        0.401050
+x6            29.42418      23.78792      0.349696        0.537743
+OVER-ALL      29.28324      24.23910      0.318279        0.466876
+
+
+Pseudo F Statistic =    92.44
+
+
+Approximate Expected Over-All R-Squared =   0.38491
+
+
+Cubic Clustering Criterion =   -3.224
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B3 c3
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=3 Maxiter=1
+
+Criterion Based on Final Seeds =  10.1148
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               73      10.6961             18.1386                      3              34.0622
+   2               64       9.3061             19.0000                      1              34.6918
+   3               63       9.1686             18.7551                      1              34.0622
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       9.79621      0.888133        7.939184
+OVER-ALL      29.14162       9.79621      0.888133        7.939184
+
+
+Pseudo F Statistic =   782.01
+
+
+Approximate Expected Over-All R-Squared =   0.89167
+
+
+Cubic Clustering Criterion =   -0.368
+
+
+B4 c8
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=8 Maxiter=1
+
+Criterion Based on Final Seeds =   7.3688
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               22       7.4005             28.4144                      4              34.8955
+   2               20       6.4263             20.7550                      4              34.1620
+   3               29       7.6030             27.9803                      7              34.1187
+   4               29       7.6450             25.2042                      2              34.1620
+   5               23       6.9834             23.8536                      6              35.5027
+   6               26       7.5566             25.7629                      7              34.0087
+   7               22       7.0817             26.9029                      6              34.0087
+   8               29       7.8251             30.7347                      5              35.6036
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162      10.96279      0.863459        6.323803
+x2             9.32377       9.43052      0.012957        0.013128
+x3             2.57206       2.01280      0.409137        0.692441
+x4             0.79859       0.80575      0.017798        0.018121
+x5             0.22854       0.23046      0.018862        0.019225
+x6            29.42418      10.62724      0.874142        6.945467
+OVER-ALL      17.36498       7.38026      0.825722        4.737951
+
+
+Pseudo F Statistic =   129.96
+
+
+Approximate Expected Over-All R-Squared =   0.84142
+
+
+Cubic Clustering Criterion =   -1.640
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B4 c20
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=20 Maxiter=1
+
+Criterion Based on Final Seeds =   5.5943
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+    1              12       5.3791             17.9824                      7              19.6704
+    2               7       5.4857             17.6398                     14              21.1484
+    3              10       5.4350             20.3234                      9              19.0565
+    4              11       5.7382             17.9016                     19              22.2661
+    5               9       6.1623             24.3921                     19              19.5231
+    6              12       5.9522             19.8607                     20              23.6169
+    7               7       4.8584             19.0652                      1              19.6704
+    8               9       5.4519             18.8794                     15              23.3566
+    9              10       5.5709             19.5800                      3              19.0565
+   10              10       5.8762             18.9300                     16              23.4394
+   11              12       5.6655             17.4568                      5              27.4947
+   12              10       6.0261             19.8141                     16              25.1656
+   13              13       5.6896             17.1579                      7              21.5999
+   14               7       5.7609             20.8424                      2              21.1484
+   15              11       5.5620             18.1846                      8              23.3566
+   16              11       6.3760             20.8607                     10              23.4394
+   17               7       5.6175             19.0477                     18              20.8607
+   18               9       5.9428             18.9968                     17              20.8607
+   19               9       5.8357             18.9952                      5              19.5231
+   20              14       6.1392             20.5162                      6              23.6169
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       8.09913      0.930134       13.313026
+x2             9.32377       7.12947      0.471128        0.890818
+x3             2.57206       2.22147      0.325259        0.482051
+x4             0.79859       0.82896      0.025383        0.026044
+x5             0.22854       0.22410      0.130267        0.149778
+x6            29.42418       8.77817      0.919496       11.421696
+OVER-ALL      17.36498       5.76128      0.900435        9.043650
+
+
+Pseudo F Statistic =    85.68
+
+
+Approximate Expected Over-All R-Squared =   0.92345
+
+
+Cubic Clustering Criterion =   -5.003
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B5 c3
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=3 Maxiter=1
+
+Criterion Based on Final Seeds =  10.5639
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               78      11.3509             27.4893                      3              49.8407
+   2               61       9.6950             27.3114                      1              49.8582
+   3               61       9.3435             26.8647                      1              49.8407
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162      10.15463      0.879797        7.319277
+y             29.71884      10.39407      0.878906        7.258074
+OVER-ALL      29.43164      10.27505      0.879343        7.287962
+
+
+Pseudo F Statistic =   717.86
+
+
+Approximate Expected Over-All R-Squared =   0.67302
+
+
+Cubic Clustering Criterion =   22.635
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+B7 c3 it
+
+The FASTCLUS Procedure
+Replace=FULL  Radius=0  Maxclusters=3 Maxiter=20  Converge=0.02
+
+Convergence criterion is satisfied.                             
+
+
+Criterion Based on Final Seeds =   2.3711
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               65       2.3906              6.8605                      3              10.6920
+   2               67       2.3507              6.1587                      3              10.8903
+   3               68       2.4248              6.8038                      1              10.6920
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x2             9.32377       3.13095      0.888370        7.958132
+x3             2.57206       2.58475      0.000258        0.000258
+x4             0.79859       0.79932      0.008260        0.008329
+OVER-ALL       5.60315       2.38905      0.820030        4.556491
+
+
+Pseudo F Statistic =   448.81
+
+
+Approximate Expected Over-All R-Squared =   0.82409
+
+
+Cubic Clustering Criterion =   -0.288
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+D2 small
+
+The FASTCLUS Procedure
+Replace=NONE  Radius=0  Maxclusters=4 Maxiter=30  Converge=0
+
+                        Initial Seeds
+ 
+Cluster                x1                x2                x3
+-------------------------------------------------------------
+   1          37.00000000       17.66666667        7.10000000
+   2          74.00000000        3.00000000        5.30000000
+   3          10.00000000       20.66666667        3.50000000
+   4          47.00000000        6.00000000        1.70000000
+
+
+Minimum Distance Between Initial Seeds = 16.28715
+
+                           Iteration History
+ 
+                                Relative Change in Cluster Seeds
+Iteration    Criterion           1           2           3           4
+----------------------------------------------------------------------
+        1       9.5186      0.2118      0.8888      0.3590      0.4309
+        2       7.2715      0.0660      0.1368      0.0784      0.2524
+        3       7.0628     0.00953      0.0927      0.0232      0.1296
+        4       6.9969      0.0396      0.0926           0      0.1413
+        5       6.9467           0      0.0202           0      0.0225
+        6       6.9449           0      0.0151           0      0.0165
+        7       6.9413      0.0228      0.0386           0      0.0536
+        8       6.9275      0.0549      0.0180      0.0208      0.0482
+        9       6.9148      0.0211      0.0228           0      0.0413
+       10       6.9105           0           0           0           0
+
+
+Convergence criterion is satisfied.                             
+
+
+Criterion Based on Final Seeds =   6.9105
+
+
+                                         Cluster Summary
+ 
+                                      Maximum Distance
+                           RMS Std           from Seed     Radius     Nearest     Distance Between
+Cluster     Frequency    Deviation      to Observation    Exceeded    Cluster    Cluster Centroids
+--------------------------------------------------------------------------------------------------
+   1               48       6.8179             18.9276                      3              25.1069
+   2               51       6.9556             18.1511                      4              25.8134
+   3               51       7.1402             21.1870                      1              25.1069
+   4               50       6.9958             17.6420                      1              25.1755
+
+
+                     Statistics for Variables
+ 
+Variable     Total STD    Within STD      R-Square     RSQ/(1-RSQ)
+------------------------------------------------------------------
+x1            29.14162       7.45409      0.935559       14.517962
+x2             9.32377       9.16109      0.049146        0.051686
+x3             2.57206       2.58847      0.002467        0.002473
+OVER-ALL      17.72740       6.98067      0.847276        5.547762
+
+
+Pseudo F Statistic =   362.45
+
+
+Approximate Expected Over-All R-Squared =   0.85360
+
+
+Cubic Clustering Criterion =   -0.722
+
+WARNING: The two values above are invalid for correlated variables.
+
+
+                        Cluster Means
+ 
+Cluster                x1                x2                x3
+-------------------------------------------------------------
+   1          37.50000000       18.75694444        4.60833333
+   2          87.74509804       17.11111111        4.61960784
+   3          12.80392157       14.24183007        4.33529412
+   4          62.16000000       13.69333333        4.39000000
+
+
+                 Cluster Standard Deviations
+ 
+Cluster                x1                x2                x3
+-------------------------------------------------------------
+   1          7.208151414       8.990338808       2.582085034
+   2          7.437319779       9.104496244       2.633706104
+   3          7.541935051       9.465980828       2.542425891
+   4          7.611377091       9.064105280       2.594597999
+
+
