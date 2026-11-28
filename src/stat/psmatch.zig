@@ -7,9 +7,10 @@
 //! Information, Standardized Mean Differences) plus OUT(OBS=MATCH)=.
 //!
 //! Formulas (pp.8203-8204, 8213-8218, verified against the SAS listing):
-//! - PS = fitted P(treated) of the main-effects logit model (CLASS covariates
-//!   as indicators of their formatted levels; the fitted probabilities do not
-//!   depend on the coding), Newton-Raphson stopped at relative gradient 1e-12.
+//! - PS = fitted P(treated) of the PSMODEL logit model (STAT-PSMATCH-003:
+//!   crossed, nested, bar and polynomial effects; CLASS effects EFFECT-coded,
+//!   nesting variables as indicators; / WEIGHT=; TREATED='v'|FIRST|LAST),
+//!   Newton-Raphson stopped at relative gradient 2e-12 (see `analyze`).
 //! - Observations with a missing treatment, PSMODEL or CLASS value are not
 //!   used; each BY group (missing BY values included) is its own analysis.
 //! - Pooled SD = sqrt((var_treated + var_control) / 2), n-1 divisors, over all
@@ -60,13 +61,25 @@ pub const Region = struct {
     bounded: bool = false,
 };
 
+pub const Pick = enum { label, first, last };
+/// One PSMODEL effect `a*b*x(c d)`: continuous factors (repeats kept, `x*x`),
+/// crossed and nesting CLASS variables.
+pub const Term = struct { cont: []const usize = &.{}, crossed: []const usize = &.{}, nested: []const usize = &.{} };
+
 pub const Spec = struct {
     input: proc.ProcInput,
     data_name: []const u8 = "",
     class_cols: []const usize = &.{},
     treat: ?usize = null,
     treated_text: []const u8 = "",
+    /// PSMODEL treatvar(TREATED='level'|FIRST|LAST) (p.8221); default FIRST.
+    treated_pick: Pick = .first,
+    /// Every variable named in a PSMODEL effect (complete-case selection).
     covs: []const usize = &.{},
+    /// PSMODEL effects (STAT-PSMATCH-003), coded in `design`.
+    terms: []const Term = &.{},
+    /// PSMODEL / WEIGHT= (p.8221): weights the logistic fit only.
+    weight: ?usize = null,
     match: bool = false,
     k: usize = 1,
     order: Order = .descending,
@@ -201,6 +214,95 @@ fn parseRegion(cx: proc.ProcCtx, t: []const lex.Token, start: usize, r: *Region)
     return i + 1;
 }
 
+fn appendDistinct(a: A, list: *std.ArrayList(usize), v: usize) !void {
+    if (!has(list.items, v)) try list.append(a, v);
+}
+/// One crossed/nested effect `a*b*x(c d)` (p.8220: variables, main effects,
+/// interactions and nested effects).
+fn oneTerm(cx: proc.ProcCtx, ds: *const Dataset, class: []const usize, t: []const lex.Token, i: *usize, end: usize) diag.Error!Term {
+    const a = cx.arena;
+    var cont: std.ArrayList(usize) = .empty;
+    var crossed: std.ArrayList(usize) = .empty;
+    var nested: std.ArrayList(usize) = .empty;
+    while (true) {
+        if (i.* >= end or !at(t, i.*, .name)) return invalid(cx, t, i.*);
+        const ci = try column(cx, ds, t[i.*], "PSMODEL");
+        if (has(class, ci)) {
+            if (has(crossed.items, ci)) return proc.failGap(cx.diags, t[i.*].line, "PROC PSMATCH: a CLASS variable repeated within one PSMODEL effect is not verified", .{});
+            try crossed.append(a, ci);
+        } else {
+            // Verified (SAS 9.4; SAS adds "Either the PSMODEL or PSDATA statement must be specified.").
+            if (ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, t[i.*].line, "Variable {s} should be either numeric or specified in the CLASS statement.", .{t[i.*].text});
+            try cont.append(a, ci);
+        }
+        i.* += 1;
+        if (at(t, i.*, .lparen)) {
+            i.* += 1;
+            while (i.* < end and at(t, i.*, .name)) : (i.* += 1) {
+                const ni = try column(cx, ds, t[i.*], "PSMODEL");
+                if (!has(class, ni)) return proc.failGap(cx.diags, t[i.*].line, "PROC PSMATCH: a nesting variable outside the CLASS statement is not verified", .{});
+                try appendDistinct(a, &nested, ni);
+            }
+            if (nested.items.len == 0 or !at(t, i.*, .rparen)) return invalid(cx, t, i.*);
+            i.* += 1;
+            if (at(t, i.*, .star)) return proc.failGap(cx.diags, t[i.*].line, "PROC PSMATCH: crossing after a nested PSMODEL effect is not implemented", .{});
+            // The coding of a CLASS effect within CLASS levels is unverified.
+            if (crossed.items.len > 0) return proc.failGap(cx.diags, t[i.*].line, "PROC PSMATCH: a CLASS variable nested within CLASS variables is not verified", .{});
+            break;
+        }
+        if (!at(t, i.*, .star)) break;
+        i.* += 1;
+    }
+    for (nested.items) |ni| if (has(crossed.items, ni)) return proc.failGap(cx.diags, line(t, i.*), "PROC PSMATCH: a variable nested within itself is not verified", .{});
+    return .{ .cont = cont.items, .crossed = crossed.items, .nested = nested.items };
+}
+fn cross(a: A, x: Term, y: Term) !Term {
+    var cont: std.ArrayList(usize) = .empty;
+    try cont.appendSlice(a, x.cont);
+    try cont.appendSlice(a, y.cont);
+    var crossed: std.ArrayList(usize) = .empty;
+    try crossed.appendSlice(a, x.crossed);
+    for (y.crossed) |c| try appendDistinct(a, &crossed, c);
+    return .{ .cont = cont.items, .crossed = crossed.items, .nested = x.nested };
+}
+/// PSMODEL effects up to `/` or the end of the statement. The bar operator
+/// `a|b` (a b a*b) is accepted by SAS 9.4 (verified listing); `@n` and nested
+/// effects inside a bar are loud gaps. An empty list is intercept-only.
+fn effects(cx: proc.ProcCtx, ds: *const Dataset, class: []const usize, t: []const lex.Token, i: *usize, end: usize, vars: *std.ArrayList(usize)) diag.Error![]const Term {
+    const a = cx.arena;
+    var list: std.ArrayList(Term) = .empty;
+    while (i.* < end and !at(t, i.*, .slash)) {
+        if (!at(t, i.*, .name)) {
+            if (at(t, i.*, .minus) or at(t, i.*, .colon)) return proc.failGap(cx.diags, t[i.*].line, "PROC PSMATCH: variable lists in the PSMODEL statement are not implemented", .{});
+            return invalid(cx, t, i.*);
+        }
+        const first = try oneTerm(cx, ds, class, t, i, end);
+        if (!at(t, i.*, .pipe)) {
+            try list.append(a, first);
+            continue;
+        }
+        if (first.nested.len > 0) return proc.failGap(cx.diags, line(t, i.*), "PROC PSMATCH: nested effects in a PSMODEL bar expression are not implemented", .{});
+        var bar: std.ArrayList(Term) = .empty;
+        try bar.append(a, first);
+        while (at(t, i.*, .pipe)) {
+            i.* += 1;
+            const next = try oneTerm(cx, ds, class, t, i, end);
+            if (next.nested.len > 0) return proc.failGap(cx.diags, line(t, i.*), "PROC PSMATCH: nested effects in a PSMODEL bar expression are not implemented", .{});
+            const prior = bar.items.len;
+            try bar.append(a, next);
+            for (0..prior) |k| try bar.append(a, try cross(a, bar.items[k], next));
+        }
+        if (at(t, i.*, .at)) return proc.failGap(cx.diags, t[i.*].line, "PROC PSMATCH: the @n bar modifier in PSMODEL is not verified", .{});
+        try list.appendSlice(a, bar.items);
+    }
+    for (list.items) |term| {
+        for (term.cont) |c| try appendDistinct(a, vars, c);
+        for (term.crossed) |c| try appendDistinct(a, vars, c);
+        for (term.nested) |c| try appendDistinct(a, vars, c);
+    }
+    return list.items;
+}
+
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const a = cx.arena;
     const gap = proc.failGap;
@@ -279,26 +381,31 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var j = i + 1;
             if (!at(t, j, .name)) return invalid(cx, t, j);
             const tci = try column(cx, ds, t[j], "PSMODEL");
-            if (!has(classes.items, tci)) return cx.diags.fail(error.ParseError, l, "PROC PSMATCH: the treatment variable {s} must be specified in the CLASS statement", .{t[j].text});
+            // Verified (SAS 9.4, STAT-PSMATCH-003 batch).
+            if (!has(classes.items, tci)) return cx.diags.fail(error.ParseError, l, "The response variable is not in the CLASS statement.", .{});
             s.treat = tci;
             j += 1;
-            if (!at(t, j, .lparen) or !kw(t, j + 1, "treated") or !at(t, j + 2, .eq) or !at(t, j + 4, .rparen))
-                return gap(cx.diags, l, "PROC PSMATCH: a PSMODEL treatment variable without the (TREATED='value') option is not implemented", .{});
-            if (!at(t, j + 3, .string) and !at(t, j + 3, .number)) return invalid(cx, t, j + 3);
-            s.treated_text = t[j + 3].text;
-            j += 5;
+            if (at(t, j, .lparen)) {
+                if (!kw(t, j + 1, "treated") or !at(t, j + 2, .eq) or !at(t, j + 4, .rparen)) return invalid(cx, t, j + 1);
+                if (at(t, j + 3, .string) or at(t, j + 3, .number)) {
+                    s.treated_pick = .label;
+                    s.treated_text = t[j + 3].text;
+                } else if (kw(t, j + 3, "first")) s.treated_pick = .first else if (kw(t, j + 3, "last")) s.treated_pick = .last else return invalid(cx, t, j + 3);
+                j += 5;
+            }
             if (!at(t, j, .eq)) return invalid(cx, t, j);
             j += 1;
-            while (j < end) : (j += 1) {
-                if (at(t, j, .slash)) return gap(cx.diags, l, "PROC PSMATCH: PSMODEL options after / are not implemented (STAT-PSMATCH-003)", .{});
-                if (!at(t, j, .name) or (j + 1 < end and !at(t, j + 1, .name) and !at(t, j + 1, .slash)))
-                    return gap(cx.diags, l, "PROC PSMATCH: PSMODEL effects other than main effects are not implemented (STAT-PSMATCH-003)", .{});
-                const ci = try column(cx, ds, t[j], "PSMODEL");
-                if (ci == tci) return cx.diags.fail(error.ParseError, l, "PROC PSMATCH: the treatment variable cannot be an effect in the PSMODEL statement", .{});
-                if (has(covs.items, ci)) return gap(cx.diags, l, "PROC PSMATCH: a repeated PSMODEL effect is not verified", .{});
-                if (!has(classes.items, ci) and ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, l, "PROC PSMATCH: variable {s} must be numeric or a CLASS variable", .{t[j].text});
-                try covs.append(a, ci);
+            s.terms = try effects(cx, ds, classes.items, t, &j, end, &covs);
+            if (at(t, j, .slash)) {
+                j += 1;
+                if (!kw(t, j, "weight") or !at(t, j + 1, .eq) or !at(t, j + 2, .name) or j + 3 != end) return invalid(cx, t, j);
+                const wi = try column(cx, ds, t[j + 2], "PSMODEL WEIGHT=");
+                // Verified (SAS 9.4): a character WEIGHT= variable.
+                if (ds.columns.items[wi].type != .num) return cx.diags.fail(error.ParseError, l, "Variable {s} in list does not match type prescribed for this list.", .{t[j + 2].text});
+                s.weight = wi;
+                j = end;
             }
+            if (j != end) return invalid(cx, t, j);
         } else if (eq(word, "match")) {
             if (match_seen) return gap(cx.diags, l, "PROC PSMATCH: more than one MATCH statement is not verified", .{});
             match_seen = true;
@@ -425,7 +532,6 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (!s.match) return gap(cx.diags, line(t, 0), "PROC PSMATCH: analysis without a MATCH statement (weighting, stratification) is not implemented (STAT-PSMATCH-002/007)", .{});
     if (!s.assess) return gap(cx.diags, line(t, 0), "PROC PSMATCH: a MATCH analysis without an ASSESS statement is not verified", .{});
     if (s.out != null and s.out_obs != .match) return gap(cx.diags, line(t, 0), "PROC PSMATCH: OUTPUT OUT(OBS=ALL|REGION)= with MATCH is not verified (STAT-PSMATCH-006)", .{});
-    if (covs.items.len == 0) return gap(cx.diags, line(t, 0), "PROC PSMATCH: an intercept-only PSMODEL is not verified", .{});
     const pb = try bys.resolve(a, ds, cx.diags);
     const cols = try a.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
@@ -491,6 +597,8 @@ pub const Group = struct {
     tie_same: bool = false,
     /// Formatted label of the control level.
     control_label: []const u8 = "",
+    /// Formatted label of the treated level (TREATED=FIRST|LAST resolved).
+    treated_label: []const u8 = "",
 };
 
 
@@ -613,7 +721,100 @@ pub fn matchGreedyIn(a: A, ps: []f64, treated: []const bool, used: []const bool,
     g.short_controls = short;
 }
 
-pub const Fail = error{ OutOfMemory, NotConverged, Unmatched, Degenerate, NotBinary, BadTreated };
+pub const Fail = error{ OutOfMemory, NotConverged, Unmatched, Degenerate, NotBinary, BadTreated, NoMle, Indistinguishable, AllAliased };
+
+/// Design of the PSMODEL effects. Verified (SAS 9.4, STAT-PSMATCH-003): a
+/// crossed CLASS variable is EFFECT-coded (L-1 columns, the last sorted
+/// formatted level -1), as PROC LOGISTIC's default PARAM=EFFECT: the
+/// non-hierarchical `gender*bmi age` reproduces SAS only that way (GLM and
+/// reference coding give other scores). Nesting variables are GLM indicators
+/// (age(gender), bmi(grp) verified). Columns that are linear combinations of
+/// earlier ones are dropped (modified Gram-Schmidt): fitted scores depend only
+/// on the column space.
+const Built = struct { x: []f64, p: usize };
+/// Design value of level `li` (of `nlev`) in column `col` of one CLASS
+/// factor: EFFECT coding (last level -1) or a GLM indicator.
+pub fn codeValue(effect: bool, li: usize, col: usize, nlev: usize) f64 {
+    if (li == col) return 1;
+    if (effect and li == nlev - 1) return -1;
+    return 0;
+}
+fn design(a: A, s: Spec, rows: []const []const Value, used: []const bool, n: usize, class_lv: []const levels.Levels) !Built {
+    var cols: std.ArrayList([]f64) = .empty;
+    const one = try a.alloc(f64, n);
+    @memset(one, 1);
+    try cols.append(a, one);
+    for (s.terms) |term| {
+        // Per factor: number of columns, and the level index of the row.
+        var radix: std.ArrayList(usize) = .empty;
+        var lvs: std.ArrayList(levels.Levels) = .empty;
+        var effect: std.ArrayList(bool) = .empty;
+        for (term.nested) |ci| {
+            const lv = class_lv[std.mem.indexOfScalar(usize, s.class_cols, ci).?];
+            try lvs.append(a, lv);
+            try radix.append(a, lv.levels.len);
+            try effect.append(a, false);
+        }
+        for (term.crossed) |ci| {
+            const lv = class_lv[std.mem.indexOfScalar(usize, s.class_cols, ci).?];
+            try lvs.append(a, lv);
+            try radix.append(a, lv.levels.len - 1);
+            try effect.append(a, true);
+        }
+        var dim: usize = 1;
+        for (radix.items) |r| dim *= r;
+        if (dim > 100000) return error.OutOfMemory;
+        const digits = try a.alloc(usize, radix.items.len);
+        for (0..dim) |c| {
+            var rest = c;
+            var f = radix.items.len;
+            while (f > 0) {
+                f -= 1;
+                digits[f] = rest % radix.items[f];
+                rest /= radix.items[f];
+            }
+            const col = try a.alloc(f64, n);
+            var r_used: usize = 0;
+            for (rows, 0..) |row, r| {
+                if (!used[r]) continue;
+                var v: f64 = 1;
+                for (term.cont) |ci| v *= row[ci].num;
+                for (lvs.items, 0..) |lv, k| {
+                    v *= codeValue(effect.items[k], lv.row_to_level[r].?, digits[k], lv.levels.len);
+                }
+                col[r_used] = v;
+                r_used += 1;
+            }
+            try cols.append(a, col);
+        }
+    }
+    var kept: std.ArrayList([]f64) = .empty;
+    var basis: std.ArrayList([]f64) = .empty;
+    for (cols.items) |c| {
+        var norm0: f64 = 0;
+        for (c) |v| norm0 += v * v;
+        if (norm0 == 0) continue;
+        const qv = try a.dupe(f64, c);
+        for (basis.items) |b| {
+            var dd: f64 = 0;
+            for (qv, b) |u, w| dd += u * w;
+            for (qv, b) |*u, w| u.* -= dd * w;
+        }
+        var norm: f64 = 0;
+        for (qv) |v| norm += v * v;
+        if (norm <= 1e-18 * norm0) continue;
+        const inv = 1 / @sqrt(norm);
+        for (qv) |*v| v.* *= inv;
+        try basis.append(a, qv);
+        try kept.append(a, c);
+    }
+    const p = kept.items.len;
+    const x = try a.alloc(f64, n * p);
+    for (kept.items, 0..) |c, j| for (0..n) |r| {
+        x[r * p + j] = c[r];
+    };
+    return .{ .x = x, .p = p };
+}
 
 fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!Group {
     const n = rows.len;
@@ -638,47 +839,53 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
     // formatted 0/1 variable is the ERROR below).
     const tl = levels.build(a, ds, rows, treat, .{ .include_rows = used }) catch return error.Degenerate;
     if (tl.levels.len != 2) return error.NotBinary;
-    const tref = tl.reference(.{ .label = s.treated_text }) orelse return error.BadTreated;
+    // Verified (SAS 9.4): FIRST/LAST follow the sorted formatted levels.
+    const choice: levels.Reference = switch (s.treated_pick) {
+        .label => .{ .label = s.treated_text },
+        .first => .first,
+        .last => .last,
+    };
+    const tref = tl.reference(choice) orelse return error.BadTreated;
     for (0..n) |r| treated[r] = used[r] and tl.row_to_level[r].? == tref;
     const control_label = tl.levels[1 - tref].label;
-    // Design: intercept, one column per continuous covariate, indicators for
-    // all but the last sorted formatted level of a CLASS covariate.
-    var lvls: std.ArrayList(?levels.Levels) = .empty;
-    var p: usize = 1;
-    for (s.covs) |ci| {
-        if (!has(s.class_cols, ci)) {
-            try lvls.append(a, null);
-            p += 1;
-            continue;
-        }
+    var class_lv: std.ArrayList(levels.Levels) = .empty;
+    for (s.class_cols) |ci| {
         const lv = levels.build(a, ds, rows, ci, .{ .include_rows = used }) catch return error.Degenerate;
-        try lvls.append(a, lv);
-        if (lv.levels.len > 1) p += lv.levels.len - 1;
+        try class_lv.append(a, lv);
     }
     var m: usize = 0;
     for (used) |u| if (u) {
         m += 1;
     };
-    const x = try a.alloc(f64, m * p);
+    const d = try design(a, s, rows, used, m, class_lv.items);
+    const p = d.p;
     const y = try a.alloc(f64, m);
+    const wts = try a.alloc(f64, m);
     var k: usize = 0;
+    var fit_rows: usize = 0;
     for (rows, 0..) |row, r| if (used[r]) {
-        const xr = x[k * p ..][0..p];
-        xr[0] = 1;
-        var c: usize = 1;
-        for (s.covs, 0..) |ci, e| {
-            if (lvls.items[e]) |lv| {
-                if (lv.levels.len > 1) for (0..lv.levels.len - 1) |li| {
-                    xr[c] = if (lv.row_to_level[r].? == li) 1 else 0;
-                    c += 1;
-                };
-            } else {
-                xr[c] = row[ci].num;
-                c += 1;
-            }
-        }
         y[k] = if (treated[r]) 1 else 0;
+        // Verified (SAS 9.4): a missing, zero or negative WEIGHT= value
+        // leaves the observation in the analysis (it gets a propensity score)
+        // but out of the fit.
+        wts[k] = if (s.weight) |wi| (if (row[wi].isMissing() or !(row[wi].num > 0)) 0 else row[wi].num) else 1;
+        if (wts[k] > 0) fit_rows += 1;
         k += 1;
+    };
+    // Verified (SAS 9.4): an intercept-only PSMODEL is this ERROR.
+    if (p == 1 and s.terms.len > 0) return error.AllAliased;
+    if (p == 1) return error.Indistinguishable;
+    // The fit runs on the rows with a positive weight; the scores of the
+    // others come from the fitted coefficients.
+    const fx = try a.alloc(f64, fit_rows * p);
+    const fy = try a.alloc(f64, fit_rows);
+    const fw = try a.alloc(f64, fit_rows);
+    var q: usize = 0;
+    for (0..m) |r| if (wts[r] > 0) {
+        @memcpy(fx[q * p ..][0..p], d.x[r * p ..][0..p]);
+        fy[q] = y[r];
+        fw[q] = wts[r];
+        q += 1;
     };
     // ponytail: Newton-Raphson from the intercept-only start, stopped by the
     // relative gradient criterion g'H^-1 g / (|logL| + 1e-6) at 2e-12 (not
@@ -686,18 +893,30 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
     // fits (tests/corpus/stat_psmatch001_by.sas, _conv.sas): SAS stopped at
     // criteria 4.2e-13, 1.3e-12 and 1.8e-12 and took another step at 2.2e-12,
     // 3.0e-12 ... 2.9e-11, so the cut lies in (1.78e-12, 2.21e-12).
-    const f = lfit.fit(a, x, y, m, p, .{ .gconv = 2e-12, .max_iterations = 50 }) catch return error.Degenerate;
+    // The shared kernel refuses separated data (no finite MLE): SAS then
+    // WARNs and continues from its last iteration (STAT-PSMATCH-003 gap).
+    const f = lfit.fitWeighted(a, fx, fy, fit_rows, p, null, if (s.weight != null) fw else null, .{ .gconv = 2e-12, .max_iterations = 50 }) catch return error.NoMle;
     if (!f.converged) return error.NotConverged;
+    const probs = try a.alloc(f64, m);
+    for (0..m) |r| {
+        var eta: f64 = 0;
+        for (0..p) |c| eta += d.x[r * p + c] * f.coefficients[c];
+        probs[r] = lfit.probability(eta);
+    }
+    // Unweighted fits keep the kernel's own probabilities (bit-identical to
+    // the STAT-PSMATCH-001 references).
+    if (s.weight == null) @memcpy(probs, f.probabilities);
     const ps = try a.alloc(f64, n);
     k = 0;
     for (0..n) |r| {
         if (used[r]) {
-            ps[r] = f.probabilities[k];
+            ps[r] = probs[k];
             k += 1;
         } else ps[r] = nan;
     }
     g.ps = ps;
     g.control_label = control_label;
+    g.treated_label = tl.levels[tref].label;
     g.treated = treated;
     g.used = used;
     try matchGreedyIn(a, ps, treated, used, s.caliper, s.order, s.region, &g);
@@ -848,7 +1067,7 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
     try info.append(a, .{ "Data Set", try upperName(a, s.data_name) });
     if (s.out) |o| try info.append(a, .{ "Output Data Set", try upperName(a, o) });
     try info.append(a, .{ "Treatment Variable", tname });
-    try info.append(a, .{ "Treated Group", s.treated_text });
+    try info.append(a, .{ "Treated Group", g.treated_label });
     try info.append(a, .{ "All Obs (Treated)", try std.fmt.allocPrint(a, "{d}", .{cnt(ta)}) });
     try info.append(a, .{ "All Obs (Control)", try std.fmt.allocPrint(a, "{d}", .{cnt(ca)}) });
     const reg = s.region;
@@ -865,7 +1084,7 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
     try keyValue(a, out, "Data Information", info.items);
 
     // Propensity Score Information (fixed 151-column layout).
-    const tlabel = try std.fmt.allocPrint(a, "Treated ({s} = {s})", .{ tname, s.treated_text });
+    const tlabel = try std.fmt.allocPrint(a, "Treated ({s} = {s})", .{ tname, g.treated_label });
     const clabel = try std.fmt.allocPrint(a, "Control ({s} = {s})", .{ tname, control_text });
     try centered(a, out, "Propensity Score Information", 151);
     try out.appendSlice(a, " \n");
@@ -1038,6 +1257,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 continue;
             },
             error.BadTreated => return cx.diags.fail(error.ExecError, l0, "TREATED={s} is not a valid response level for the response variable.", .{s.treated_text}),
+            // Verified (SAS 9.4).
+            error.Indistinguishable => return cx.diags.fail(error.ExecError, l0, "The propensity scores are indistinguishable for observations in the support region.", .{}),
+            // Verified (SAS 9.4) WARNING text; what follows depends on SAS's
+            // last iteration ("The support region does not exist." when the
+            // groups separate completely, last-iterate scores otherwise).
+            error.NoMle => {
+                try cx.diags.warn(l0, "The maximum likelihood estimates for the logistic regression model might not exist. The maximum likelihood estimates are based on the last maximum likelihood iteration.", .{});
+                return gap(cx.diags, l0, "PROC PSMATCH: continuing after a propensity score fit without maximum likelihood estimates (separation) is not implemented (STAT-PSMATCH-003)", .{});
+            },
+            error.AllAliased => return gap(cx.diags, l0, "PROC PSMATCH: a PSMODEL whose effects all vanish (one-level CLASS covariates) is not verified", .{}),
             error.NotConverged => return gap(cx.diags, l0, "PROC PSMATCH: a propensity score model that does not converge is not verified", .{}),
             error.Degenerate => return gap(cx.diags, l0, "PROC PSMATCH: a degenerate propensity score fit (fewer than two treated or control observations) is not verified", .{}),
             error.Unmatched => return gap(cx.diags, l0, "PROC PSMATCH: treated units left unmatched by the caliper are not verified", .{}),

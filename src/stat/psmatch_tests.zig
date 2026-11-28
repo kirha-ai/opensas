@@ -83,3 +83,17 @@ test "STAT-PSMATCH-001 caliper leaves a distant treated unit unmatched" {
     try std.testing.expect(!g.matched[1] and !g.matched[5]);
     try std.testing.expectApproxEqAbs(@as(f64, 0), g.total_diff, 1e-15);
 }
+
+test "STAT-PSMATCH-003 PSMODEL CLASS coding: EFFECT for crossed, indicators for nesting" {
+    // Three levels a < b < c: EFFECT columns (a, b) are a=(1,0) b=(0,1)
+    // c=(-1,-1); the nesting (GLM) columns are the three indicators.
+    const want = [3][2]f64{ .{ 1, 0 }, .{ 0, 1 }, .{ -1, -1 } };
+    for (0..3) |li| for (0..2) |col| {
+        try std.testing.expectEqual(want[li][col], ps.codeValue(true, li, col, 3));
+    };
+    for (0..3) |li| for (0..3) |col| {
+        try std.testing.expectEqual(@as(f64, if (li == col) 1 else 0), ps.codeValue(false, li, col, 3));
+    };
+    // The product of two EFFECT factors (2 x 3 levels) at the last levels.
+    try std.testing.expectEqual(@as(f64, 1), ps.codeValue(true, 1, 0, 2) * ps.codeValue(true, 2, 1, 3));
+}
