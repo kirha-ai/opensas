@@ -32,6 +32,7 @@ const students = [_]Student{
 pub fn class(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, "sashelp.class");
+    ds.label = "Student Data";
     _ = try ds.addColumn("Name", .char);
     ds.setLen("Name", 8);
     _ = try ds.addColumn("Sex", .char);
@@ -172,7 +173,7 @@ pub fn gas(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     return ds;
 }
 
-/// SASHELP.MARGARIN/MILEAGES/QUAKES/SPRINGS (provenance in sashelp_tsv.zig).
+/// SASHELP.MARGARIN/MILEAGES/QUAKES/SPRINGS/BWEIGHT/COMET (provenance in sashelp_tsv.zig).
 const tsv = @import("sashelp_tsv.zig");
 
 const Builtin = struct { member: []const u8, full: []const u8, build: *const fn (std.mem.Allocator) error{OutOfMemory}!*Dataset };
@@ -187,6 +188,8 @@ const builtins = [_]Builtin{
     .{ .member = "mileages", .full = "sashelp.mileages", .build = tsv.mileages },
     .{ .member = "quakes", .full = "sashelp.quakes", .build = tsv.quakes },
     .{ .member = "springs", .full = "sashelp.springs", .build = tsv.springs },
+    .{ .member = "bweight", .full = "sashelp.bweight", .build = tsv.bweight },
+    .{ .member = "comet", .full = "sashelp.comet", .build = tsv.comet },
 };
 
 /// True when `member` names a built-in SASHELP sample table.
@@ -290,6 +293,8 @@ test "SASHELP CLASS input descriptor and independent regression totals" {
     try loadReferenced(a, &lib, tokens);
     try std.testing.expectEqual(@as(usize, 19), lib.find("SASHELP.CLASS").?.rows.items.len);
     try std.testing.expect(lib.macroVar("syslast") == null);
+    // STAT-SASHELP-003: member label per PROC CONTENTS of SAS 9.4M9.
+    try std.testing.expectEqualStrings("Student Data", ds.label.?);
 }
 
 test "STAT-SASHELP-004 ENSO, FISH and GAS descriptors, counts and sums from the SAS 9.4 export" {

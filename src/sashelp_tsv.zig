@@ -27,12 +27,19 @@ pub const Col = struct { []const u8, ?usize };
 /// ponytail: a malformed embedded file is a build-time asset bug, so it panics
 /// rather than threading a new error through every SASHELP builder.
 pub fn build(a: std.mem.Allocator, full: []const u8, label: []const u8, cols: []const Col, text: []const u8) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, full, label, cols, &.{}, text);
+}
+
+/// `build` with variable labels: `var_labels[k]` labels `cols[k]` (a shorter
+/// slice leaves the remaining columns unlabeled).
+pub fn buildLabeled(a: std.mem.Allocator, full: []const u8, label: []const u8, cols: []const Col, var_labels: []const []const u8, text: []const u8) error{OutOfMemory}!*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, full);
     ds.label = label;
-    for (cols) |c| {
+    for (cols, 0..) |c, k| {
         _ = try ds.addColumn(c[0], if (c[1] == null) .num else .char);
         ds.setLen(c[0], c[1] orelse 8);
+        if (k < var_labels.len) ds.setLabel(c[0], var_labels[k]);
     }
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
@@ -84,6 +91,35 @@ pub fn springs(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
         .{ "Latitude", null }, .{ "Longitude", null }, .{ "Name", 34 }, .{ "Area", 14 },
         .{ "Type", 9 },        .{ "Farenheit", null }, .{ "Celsius", null },
     }, @embedFile("sashelp_data/springs.tsv"));
+}
+
+/// SASHELP.BWEIGHT and SASHELP.COMET (STAT-SASHELP-003; SAS/STAT 15.4
+/// Figures B.7 and B.9, physical PDF pp.10906–10909). Same export method and
+/// session as the header above (SAS 9.4 9.0401M9, 2026-11-28): every field
+/// HEX16., shortest round-trip decimal checked per field; neither member has
+/// missing values, formats, a Data Set Type or a sort indicator. Variable
+/// labels and member labels from PROC CONTENTS of that session (they match
+/// Figures B.7 and B.9). Uncompressed sizes: bweight.tsv 1,233,136 bytes,
+/// comet.tsv 88,131 bytes.
+pub fn bweight(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, "sashelp.bweight", "Infant Birth Weight", &.{
+        .{ "Weight", null },   .{ "Black", null },      .{ "Married", null },   .{ "Boy", null },
+        .{ "MomAge", null },   .{ "MomSmoke", null },   .{ "CigsPerDay", null }, .{ "MomWtGain", null },
+        .{ "Visit", null },    .{ "MomEdLevel", null },
+    }, &.{
+        "Infant Birth Weight", "Black Mother",       "Married Mother",                 "Baby Boy",
+        "Mother's Age",        "Smoking Mother",     "Cigarettes Per Day",             "Mother's Pregnancy Weight Gain",
+        "Prenatal Visit",      "Mother's Education Level",
+    }, @embedFile("sashelp_data/bweight.tsv"));
+}
+
+pub fn comet(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, "sashelp.comet", "Comet Assay Data", &.{
+        .{ "Dose", null }, .{ "Rat", null }, .{ "Sample", null }, .{ "Length", null },
+    }, &.{
+        "1,2 Dimethylhydrazine dihydrochloride Dose Level", "Rat Index",
+        "Slide Index of Grouped Cells from a Rat",          "Tail Length of the Comet",
+    }, @embedFile("sashelp_data/comet.tsv"));
 }
 
 const Expect = struct { n: usize, nmiss: []const usize, sums: []const u64 = &.{} };
@@ -177,4 +213,73 @@ test "STAT-SASHELP-006 MARGARIN MILEAGES QUAKES SPRINGS match the SAS 9.4M9 expo
     try std.testing.expectEqualStrings("RootMeanSquareTime", q.columns.items[5].name);
     try std.testing.expectEqual(@as(?usize, 34), s.columns.items[2].len);
     for ([_]*const Dataset{ m, d, q, s }) |x| for (x.columns.items) |c| try std.testing.expect(c.label == null and c.format == null);
+}
+
+fn numLevels(ds: *const Dataset, col: usize, want: []const struct { f64, usize }) !void {
+    var total: usize = 0;
+    for (want) |w| {
+        var n: usize = 0;
+        for (ds.rows.items) |row| {
+            if (row[col].num == w[0]) n += 1;
+        }
+        try std.testing.expectEqual(w[1], n);
+        total += n;
+    }
+    // The listed levels are all the levels.
+    try std.testing.expectEqual(ds.rows.items.len, total);
+}
+
+test "STAT-SASHELP-003 BWEIGHT and COMET match the SAS 9.4M9 export" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Sums: SAS `s[i] = sum(s[i],0) + x` in row order, printed HEX16. in the
+    // export session; levels: PROC FREQ of that session.
+    const b = try bweight(a);
+    try check(b, .{ .n = 50000, .nmiss = &.{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, .sums = &.{
+        0x41A4175DD0000000, 0x40BFCE0000000000, 0x40E165E000000000, 0x40D9300000000000, 0x40D451C000000000,
+        0x40B9850000000000, 0x40F2067000000000, 0x40E150A000000000, 0x41007AB800000000, 0x40EDC24000000000,
+    } });
+    try numLevels(b, 1, &.{ .{ 0, 41858 }, .{ 1, 8142 } });
+    try numLevels(b, 2, &.{ .{ 0, 14369 }, .{ 1, 35631 } });
+    try numLevels(b, 3, &.{ .{ 0, 24208 }, .{ 1, 25792 } });
+    try numLevels(b, 5, &.{ .{ 0, 43467 }, .{ 1, 6533 } });
+    try numLevels(b, 8, &.{ .{ 0, 403 }, .{ 1, 6339 }, .{ 2, 1114 }, .{ 3, 42144 } });
+    try numLevels(b, 9, &.{ .{ 0, 17449 }, .{ 1, 12129 }, .{ 2, 12449 }, .{ 3, 7973 } });
+    // PROC MEANS min/max of Weight, MomAge, MomWtGain.
+    var lo = [_]f64{std.math.inf(f64)} ** 10;
+    var hi = [_]f64{-std.math.inf(f64)} ** 10;
+    for (b.rows.items) |row| for (row, 0..) |v, j| {
+        lo[j] = @min(lo[j], v.num);
+        hi[j] = @max(hi[j], v.num);
+    };
+    try std.testing.expectEqual(@as(f64, 240), lo[0]);
+    try std.testing.expectEqual(@as(f64, 6350), hi[0]);
+    try std.testing.expectEqual(@as(f64, -9), lo[4]);
+    try std.testing.expectEqual(@as(f64, 18), hi[4]);
+    try std.testing.expectEqual(@as(f64, -30), lo[7]);
+    try std.testing.expectEqual(@as(f64, 68), hi[7]);
+    try std.testing.expectEqual(@as(f64, 60), hi[6]);
+    const first = [_]f64{ 4111, 0, 1, 1, -3, 0, 0, -16, 1, 0 };
+    for (first, 0..) |want, j| try std.testing.expectEqual(want, b.rows.items[0][j].num);
+    const c = try comet(a);
+    try check(c, .{ .n = 4050, .nmiss = &.{ 0, 0, 0, 0 }, .sums = &.{
+        0x40F7E53000000000, 0x40EBAF8000000000, 0x4104451000000000, 0x410776D8B274C478,
+    } });
+    try numLevels(c, 0, &.{ .{ 0, 900 }, .{ 1.25, 900 }, .{ 2.5, 900 }, .{ 5, 900 }, .{ 200, 450 } });
+    var rats = [_]usize{0} ** 28;
+    var samples = [_]usize{0} ** 82;
+    for (c.rows.items) |row| {
+        rats[@intFromFloat(row[1].num)] += 1;
+        samples[@intFromFloat(row[2].num)] += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 0), rats[0]);
+    for (rats[1..]) |n| try std.testing.expectEqual(@as(usize, 150), n);
+    for (samples[1..]) |n| try std.testing.expectEqual(@as(usize, 50), n);
+    try std.testing.expectEqual(@as(u64, 0x402EB494B6B0D6A2), @as(u64, @bitCast(c.rows.items[0][3].num)));
+    try std.testing.expectEqualStrings("Infant Birth Weight", b.label.?);
+    try std.testing.expectEqualStrings("Comet Assay Data", c.label.?);
+    try std.testing.expectEqualStrings("Mother's Pregnancy Weight Gain", b.columns.items[7].label.?);
+    try std.testing.expectEqualStrings("1,2 Dimethylhydrazine dihydrochloride Dose Level", c.columns.items[0].label.?);
+    for ([_]*const Dataset{ b, c }) |x| for (x.columns.items) |col| try std.testing.expect(col.format == null and col.len.? == 8 and col.type == .num);
 }
