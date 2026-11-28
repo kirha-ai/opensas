@@ -135,11 +135,8 @@ test "STAT-RMSTREG-001 invalid input is a user error" {
 test "STAT-RMSTREG-001 valid but unimplemented features are loud gaps" {
     try expectFail("proc rmstreg data=s ithistory; model t*status(0)=age; run;", true, "ITHISTORY");
     try expectFail("proc rmstreg data=s outpv=o; model t*status(0)=age; run;", true, "OUTPV=");
-    try expectFail("proc rmstreg data=s; class g; model t*status(0)=age; run;", true, "class statement");
+    // CLASS, COVB and crossed effects are implemented by STAT-RMSTREG-003.
     try expectFail("proc rmstreg data=s; model t*status(0)=age / method=ipcw; run;", true, "IPCW");
-    try expectFail("proc rmstreg data=s; model t*status(0)=age / covb; run;", true, "covb");
-    try expectFail("proc rmstreg data=s; model t*status(0)=age*g; run;", true, "interactions");
-    try expectFail("proc rmstreg data=s; model t*status(0)=c; run;", true, "CLASS");
     try expectFail("proc rmstreg data=s; model (t g)*status(0)=age; run;", true, "counting-process");
     try expectFail("proc rmstreg data=s tau=2; model t*status(0)=age / link=log maxiter=0; run;", true, "did not converge");
     try expectFail("proc rmstreg data=s tau=2; model t*status(0)= / noint; run;", true, "without parameters");
@@ -244,4 +241,76 @@ test "STAT-RMSTREG-001 duplicate FREQ, ALPHA endpoints and the ALPHA=0 critical 
     const sg = try env.parse("proc rmstreg data=s singular=0; model t*status(0)=age; run;");
     try expectEqual(@as(f64, 0), sg.singular);
     try approx(@as(f64, 1.959964), rmstreg.zCritical(0.05), 1e-6);
+}
+
+test "STAT-RMSTREG-003 CLASS option resolution and effect expansion" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    // p.8740: no individual PARAM= -> GLM for all, REF=LAST, ORDER=FORMATTED.
+    const d = try env.parse("proc rmstreg data=s; class g c; model t*status(0)=g c; run;");
+    try expectEqual(@as(usize, 2), d.classes.len);
+    try expectEqual(rmstreg.Param.glm, d.classes[0].param);
+    try expect(d.classes[1].ref == .last and d.classes[1].order == .formatted and !d.classes[1].desc);
+    // An individual PARAM= makes the others EFFECT unless a global full-rank one is given.
+    const e = try env.parse("proc rmstreg data=s; class g(param=ref ref='1') c(desc order=data); model t*status(0)=g c; run;");
+    try expectEqual(rmstreg.Param.ref, e.classes[0].param);
+    try expectEqual(rmstreg.Param.effect, e.classes[1].param);
+    try expectEqualStrings("1", e.classes[0].ref.label);
+    try expect(e.classes[1].desc and e.classes[1].order == .data);
+    const f = try env.parse("proc rmstreg data=s; class g(param=effect) c / param=ref ref=first; model t*status(0)=g c; run;");
+    try expectEqual(rmstreg.Param.effect, f.classes[0].param);
+    try expectEqual(rmstreg.Param.ref, f.classes[1].param);
+    try expect(f.classes[1].ref == .first);
+    // p.8740: a global PARAM=GLM forces GLM for every variable.
+    const g = try env.parse("proc rmstreg data=s; class g(param=ref) / param=glm; model t*status(0)=g; run;");
+    try expectEqual(rmstreg.Param.glm, g.classes[0].param);
+    // p.8750 bar operator: A|B|C = A B A*B C A*C B*C A*B*C; @2 drops A*B*C.
+    const b = try env.parse("proc rmstreg data=s; model t*status(0)=age|f|g @2; run;");
+    const want = [_][]const u8{ "age", "f", "age*f", "g", "age*g", "f*g" };
+    try expectEqual(want.len, b.terms.len);
+    for (want, b.terms) |w, term| try expectEqualStrings(w, term.name);
+    const full = try env.parse("proc rmstreg data=s; model t*status(0)=age|f|g; run;");
+    try expectEqual(@as(usize, 7), full.terms.len);
+    try expectEqualStrings("age*f*g", full.terms[6].name);
+    // Polynomial effect and nesting names.
+    const n = try env.parse("proc rmstreg data=s; class g; model t*status(0)=age*age g age(g); run;");
+    try expectEqualStrings("age*age", n.terms[0].name);
+    try expectEqualStrings("age(g)", n.terms[2].name);
+    try expectEqual(@as(usize, 1), n.covariates.len);
+    try expect(!n.covb and !n.corrb and !n.nofit and n.convh == 1e-4);
+    const o = try env.parse("proc rmstreg data=s; model t*status(0)=age / covb corrb nofit convh=0.5; run;");
+    try expect(o.covb and o.corrb and o.nofit and o.convh == 0.5);
+}
+
+test "STAT-RMSTREG-003 singleton CLASS levels give a degenerate sandwich and stay a loud gap" {
+    // Used rows (f is a CLASS variable, age is not in the model): f = 1 for
+    // t = 1..5, and the single rows f = 0.5 (t = 5) and f = 2.7 (t = 6).
+    // A one-observation level fits its pseudovalue exactly, so its sandwich
+    // variance is 0 and the effect covariance is singular: SAS prints a
+    // degenerate fit (owned by STAT-RMSTREG-005); opensas must not.
+    try expectFail("proc rmstreg data=s tau=3.5; class f / param=ref ref=first; model t*status(0)=f / link=linear; run;", true, "singular effect covariance");
+    try expectFail("proc rmstreg data=s tau=3.5; class f(ref='1'); model t*status(0)=f / link=linear; run;", true, "singular");
+}
+
+test "STAT-RMSTREG-003 CLASS user errors and loud gaps" {
+    try expectFail("proc rmstreg data=s; class g(param=glm); model t*status(0)=g; run;", false, "invalid statement or token glm");
+    try expectFail("proc rmstreg data=s; class g / ref='1'; model t*status(0)=g; run;", false, "invalid statement or token");
+    try expectFail("proc rmstreg data=s; class g(ref='9'); model t*status(0)=g; run;", false, "REF='9' is not a level of g");
+    try expectFail("proc rmstreg data=s; model t*status(0)=age(g); run;", false, "must be a CLASS variable");
+    try expectFail("proc rmstreg data=s; model t*status(0)=c; run;", false, "must be declared in the CLASS statement");
+    try expectFail("proc rmstreg data=s; class g / param=poly; model t*status(0)=g; run;", true, "PARAM=poly");
+    try expectFail("proc rmstreg data=s; class g / missing; model t*status(0)=g; run;", true, "missing");
+    try expectFail("proc rmstreg data=s; class g / truncate; model t*status(0)=g; run;", true, "truncate");
+    try expectFail("proc rmstreg data=s; class f c; model t*status(0)=f|c age; run;", true, "contained in other effects");
+    try expectFail("proc rmstreg data=s; class f / param=ref; model t*status(0)=age(f); run;", true, "nested effects under full-rank");
+    try expectFail("proc rmstreg data=s; class f; model t*status(0)=age*f; run;", true, "crossing continuous and CLASS");
+    try expectFail("proc rmstreg data=s; class f c; model t*status(0)=c*f; run;", true, "out of CLASS statement order");
+    try expectFail("proc rmstreg data=s; class f g; model t*status(0)=f; run;", true, "no MODEL effect uses");
+    try expectFail("proc rmstreg data=s; model t*status(0)=age; class f; run;", true, "after the MODEL statement");
+    try expectFail("proc rmstreg data=s; class f; model t*status(0)=f / nofit; run;", true, "NOFIT with a CLASS");
+    try expectFail("proc rmstreg data=s; class f; model t*status(0)=f / covb; run;", true, "COVB/CORRB with CLASS");
+    try expectFail("proc rmstreg data=s; model t*status(0)=age|age; run;", true, "crosses a variable with itself");
+    try expectFail("proc rmstreg data=s; model t*status(0)=age age; run;", true, "repeated MODEL effect");
+    try expectFail("proc rmstreg data=s; model t*status(0)=age / convh=2; run;", false, "The parameter value 2 is not within the required range of 0 and 1.");
 }

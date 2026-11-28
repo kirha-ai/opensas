@@ -19,11 +19,31 @@ const Value = @import("../value.zig").Value;
 const fns = @import("../functions.zig");
 const by = @import("by_groups.zig");
 const selection = @import("data_selection.zig");
+const levels = @import("class_levels.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
 
 pub const Link = enum { log, linear };
+/// One MODEL effect: the product of its (continuous) variables, in written
+/// order; a repeated variable gives a power (age*age).
+pub const Term = struct {
+    vars: []const usize,
+    name: []const u8,
+    /// CLASS factors crossed in the effect (indices into Spec.classes).
+    classes: []const usize = &.{},
+    /// CLASS factors the effect is nested within (indices into Spec.classes).
+    nested: []const usize = &.{},
+};
+pub const Param = enum { glm, ref, effect };
+/// One CLASS variable with its resolved options (p.8738-8740).
+pub const ClassVar = struct {
+    column: usize,
+    param: Param = .glm,
+    ref: levels.Reference = .last,
+    order: levels.Order = .formatted,
+    desc: bool = false,
+};
 
 pub const Spec = struct {
     input: proc.ProcInput,
@@ -36,8 +56,16 @@ pub const Spec = struct {
     time: usize = 0,
     censor: ?usize = null,
     censor_values: []const f64 = &.{},
+    /// Distinct explanatory variables of the MODEL effects (missing-value rule).
     covariates: []const usize = &.{},
+    /// MODEL effects: continuous regressors and their crossings (p.8750).
+    terms: []const Term = &.{},
+    classes: []const ClassVar = &.{},
     noint: bool = false,
+    covb: bool = false,
+    corrb: bool = false,
+    nofit: bool = false,
+    convh: f64 = 1e-4,
     link: Link = .log,
     converge: f64 = 1e-4,
     maxiter: usize = 50,
@@ -104,7 +132,7 @@ fn numericColumn(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: 
 }
 
 /// Statements owned by later RMSTREG tickets.
-const later_statements = [_][]const u8{ "class", "estimate", "lsmeans", "lsmestimate", "slice", "store", "test", "effectplot", "output" };
+const later_statements = [_][]const u8{ "estimate", "lsmeans", "lsmestimate", "slice", "store", "test", "effectplot", "output" };
 
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var s: Spec = .{ .input = undefined };
@@ -179,6 +207,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const ds = s.input.ds;
     var bys: by.Statements = .{};
     var model_seen = false;
+    var class_list: ClassList = .{};
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -191,8 +220,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (kw(t, i, "model")) {
             // The SAS 9.4 reference (two MODEL statements, no log message)
             // fits the first one.
-            if (!model_seen) try model(cx, ds, t, i + 1, end, &s);
+            if (!model_seen) try model(cx, ds, t, i + 1, end, &s, class_list);
             model_seen = true;
+        } else if (kw(t, i, "class")) {
+            // p.8737: the CLASS statement must precede the MODEL statement.
+            if (model_seen) return gap(cx, t[i].line, "a CLASS statement after the MODEL statement is not verified", .{});
+            try classStatement(cx, ds, t, i + 1, end, &class_list);
         } else if (kw(t, i, "freq") or kw(t, i, "frequency")) {
             if (end != i + 2) return invalid(cx, t, i + 2);
             // SAS 9.4 reference: of two FREQ statements the first is used,
@@ -215,6 +248,16 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         i = end + 1;
     }
     if (!model_seen) return cx.diags.fail(error.ParseError, 0, "PROC RMSTREG: MODEL statement required", .{});
+    for (s.classes) |c| {
+        var used = false;
+        for (s.terms) |term| for (term.classes) |k| {
+            if (s.classes[k].column == c.column) used = true;
+        };
+        for (s.terms) |term| for (term.nested) |k| {
+            if (s.classes[k].column == c.column) used = true;
+        };
+        if (!used) return gap(cx, 0, "a CLASS variable that no MODEL effect uses is not verified", .{});
+    }
     const pb = try bys.resolve(cx.arena, ds, cx.diags);
     const cols = try cx.arena.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
@@ -224,8 +267,102 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     return s;
 }
 
+const ClassOpts = struct { param: ?Param = null, ref: ?levels.Reference = null, order: ?levels.Order = null, desc: bool = false };
+const ClassList = struct {
+    vars: std.ArrayList(usize) = .empty,
+    own: std.ArrayList(ClassOpts) = .empty,
+    global: ClassOpts = .{},
+};
+
+fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, o: *ClassOpts, global: bool) diag.Error!void {
+    const word = t[i.*].text;
+    const valued = at(t, i.* + 1, .eq);
+    if (eq(word, "desc") or eq(word, "descending")) {
+        o.desc = true;
+        i.* += 1;
+    } else if (eq(word, "param") and valued) {
+        if (!at(t, i.* + 2, .name)) return invalid(cx, t, i.* + 2);
+        const v = t[i.* + 2].text;
+        o.param = if (eq(v, "glm")) .glm else if (eq(v, "ref") or eq(v, "reference")) .ref else if (eq(v, "effect")) .effect else if (oneOf(v, &.{ "ordinal", "thermometer", "polynomial", "poly", "ortheffect", "orthordinal", "orthotherm", "orthpoly", "orthref" }))
+            return gap(cx, t[i.*].line, "CLASS PARAM={s} is not implemented", .{v})
+        else
+            return invalid(cx, t, i.* + 2);
+        // p.8739: GLM "can be used only in a global option".
+        if (o.param.? == .glm and !global) return invalid(cx, t, i.* + 2);
+        i.* += 3;
+    } else if (eq(word, "ref") and valued) {
+        if (at(t, i.* + 2, .string)) {
+            // p.8739: a level only for an individual variable REF= option.
+            if (global) return invalid(cx, t, i.* + 2);
+            o.ref = .{ .label = t[i.* + 2].text };
+        } else if (kw(t, i.* + 2, "first")) o.ref = .first else if (kw(t, i.* + 2, "last")) o.ref = .last else return invalid(cx, t, i.* + 2);
+        i.* += 3;
+    } else if (eq(word, "order") and valued) {
+        if (!at(t, i.* + 2, .name)) return invalid(cx, t, i.* + 2);
+        const v = t[i.* + 2].text;
+        o.order = if (eq(v, "data")) .data else if (eq(v, "formatted")) .formatted else if (eq(v, "freq")) .freq else if (eq(v, "internal")) .internal else return invalid(cx, t, i.* + 2);
+        i.* += 3;
+    } else if (oneOf(word, &.{ "missing", "truncate", "cprefix", "lprefix" })) {
+        return gap(cx, t[i.*].line, "CLASS option {s} is not implemented", .{word});
+    } else return invalid(cx, t, i.*);
+}
+
+/// `CLASS variable <(options)> ... </ global-options>` (pp.8737-8740). The
+/// global options of every CLASS statement apply to all of them; individual
+/// options override them.
+fn classStatement(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, list: *ClassList) diag.Error!void {
+    const a = cx.arena;
+    var i = start;
+    while (i < end and !at(t, i, .slash)) {
+        const c = try column(cx, ds, t, i);
+        if (at(t, i + 1, .minus) or at(t, i + 1, .dollar)) return gap(cx, t[i].line, "CLASS variable lists are not implemented", .{});
+        i += 1;
+        var o: ClassOpts = .{};
+        if (at(t, i, .lparen)) {
+            i += 1;
+            while (i < end and !at(t, i, .rparen)) {
+                if (!at(t, i, .name)) return invalid(cx, t, i);
+                try classOption(cx, t, &i, &o, false);
+            }
+            if (!at(t, i, .rparen)) return invalid(cx, t, i);
+            i += 1;
+        }
+        if (std.mem.indexOfScalar(usize, list.vars.items, c)) |k| {
+            _ = k;
+            return gap(cx, t[i - 1].line, "a repeated CLASS variable is not verified", .{});
+        }
+        try list.vars.append(a, c);
+        try list.own.append(a, o);
+    }
+    if (at(t, i, .slash)) {
+        i += 1;
+        while (i < end) {
+            if (!at(t, i, .name)) return invalid(cx, t, i);
+            try classOption(cx, t, &i, &list.global, true);
+        }
+    }
+}
+
+/// Resolution of the CLASS options (p.8739-8740): without any individual
+/// PARAM= the default is GLM; with one, unspecified variables use the
+/// global full-rank PARAM= or EFFECT, and a global GLM forces GLM for all.
+fn resolveClasses(a: A, list: ClassList) ![]ClassVar {
+    var individual = false;
+    for (list.own.items) |o| if (o.param != null) {
+        individual = true;
+    };
+    const out = try a.alloc(ClassVar, list.vars.items.len);
+    for (list.vars.items, list.own.items, 0..) |c, o, k| {
+        const g = list.global;
+        const param: Param = if (g.param != null and g.param.? == .glm) .glm else if (o.param) |pp| pp else if (g.param) |pp| pp else if (individual) .effect else .glm;
+        out[k] = .{ .column = c, .param = param, .ref = o.ref orelse g.ref orelse .last, .order = o.order orelse g.order orelse .formatted, .desc = o.desc or g.desc };
+    }
+    return out;
+}
+
 /// `MODEL time <*censor(list)> = <effects> </ options>` (p.8733).
-fn model(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *Spec) diag.Error!void {
+fn model(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *Spec, class_list: ClassList) diag.Error!void {
+    s.classes = try resolveClasses(cx.arena, class_list);
     var i = start;
     if (at(t, i, .lparen)) return gap(cx, t[i].line, "counting-process or interval MODEL responses are not implemented", .{});
     s.time = try numericColumn(cx, ds, t, i, "time");
@@ -250,16 +387,13 @@ fn model(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usiz
     }
     if (!at(t, i, .eq)) return invalid(cx, t, i);
     i += 1;
-    var covs: std.ArrayList(usize) = .empty;
-    while (i < end and !at(t, i, .slash)) : (i += 1) {
-        if (!at(t, i, .name)) return gap(cx, lineOf(t, i), "MODEL effect syntax {s} (interactions, nesting, lists) is not implemented", .{t[i].text});
-        if (at(t, i + 1, .star) or at(t, i + 1, .lparen) or at(t, i + 1, .pipe) or at(t, i + 1, .minus) or at(t, i + 1, .at) or at(t, i + 1, .dollar)) return gap(cx, t[i].line, "MODEL effect syntax after {s} (interactions, nesting, lists) is not implemented", .{t[i].text});
-        const c = try column(cx, ds, t, i);
-        if (ds.columns.items[c].type != .num) return gap(cx, t[i].line, "character explanatory variable {s} needs the CLASS statement, which is not implemented", .{t[i].text});
-        if (std.mem.indexOfScalar(usize, covs.items, c) != null) return gap(cx, t[i].line, "repeated MODEL effect policy is not verified", .{});
-        try covs.append(cx.arena, c);
-    }
-    s.covariates = covs.items;
+    const effects_end = blk: {
+        var j = i;
+        while (j < end and !at(t, j, .slash)) j += 1;
+        break :blk j;
+    };
+    try effectList(cx, ds, t, i, effects_end, s);
+    i = effects_end;
     if (at(t, i, .slash)) i += 1;
     while (i < end) {
         if (!at(t, i, .name)) return invalid(cx, t, i);
@@ -293,14 +427,160 @@ fn model(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usiz
             const x = try number(cx, t, &i);
             if (!(x >= 0 and x == @trunc(x) and x < 1e6)) return cx.diags.fail(error.ParseError, t[i - 1].line, "PROC RMSTREG: MAXITER= must be a nonnegative integer", .{});
             s.maxiter = @intFromFloat(x);
-        } else if (oneOf(word, &.{ "convh", "corrb", "covb", "nofit" })) {
-            return gap(cx, t[i].line, "MODEL option {s} is not implemented", .{word});
+        } else if (eq(word, "covb")) {
+            s.covb = true;
+            i += 1;
+        } else if (eq(word, "corrb")) {
+            s.corrb = true;
+            i += 1;
+        } else if (eq(word, "nofit")) {
+            s.nofit = true;
+            i += 1;
+        } else if (eq(word, "convh") and valued) {
+            i += 2;
+            const x = try number(cx, t, &i);
+            // p.8734: "The value of number must be between 0 and 1."
+            if (!(x >= 0 and x <= 1)) return rangeError(cx, t[i - 1].line, x, 0, 1);
+            s.convh = x;
         } else return invalid(cx, t, i);
     }
 }
 
+fn termLess(_: void, x: usize, y: usize) bool {
+    return x < y;
+}
+fn sameVars(a: A, x: []const usize, y: []const usize) !bool {
+    if (x.len != y.len) return false;
+    const p = try a.dupe(usize, x);
+    const q = try a.dupe(usize, y);
+    std.mem.sort(usize, p, {}, termLess);
+    std.mem.sort(usize, q, {}, termLess);
+    return std.mem.eql(usize, p, q);
+}
+
+/// MODEL effects (Specification of Effects, p.8750): regressors X1, crossed
+/// continuous variables X1*X2 (polynomial effects), and the bar operator
+/// A|B|C with an optional @n bound. Bar expansion follows GLM: each new
+/// operand is appended, then crossed with every effect generated before it
+/// (A B A*B C A*C B*C A*B*C), and effects with more than n variables are
+/// dropped. CLASS variables, nesting and variable lists are loud gaps.
+fn classIndex(s: *const Spec, c: usize) ?usize {
+    for (s.classes, 0..) |cv, k| if (cv.column == c) return k;
+    return null;
+}
+const Operand = struct { vars: []const usize, classes: []const usize, nested: []const usize };
+
+fn effectList(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *Spec) diag.Error!void {
+    const a = cx.arena;
+    var terms: std.ArrayList(Operand) = .empty;
+    var i = start;
+    while (i < end) {
+        var operands: std.ArrayList(Operand) = .empty;
+        while (true) {
+            var vars: std.ArrayList(usize) = .empty;
+            var cls: std.ArrayList(usize) = .empty;
+            var nested: std.ArrayList(usize) = .empty;
+            while (true) {
+                if (!at(t, i, .name)) return gap(cx, lineOf(t, i), "MODEL effect syntax {s} is not implemented", .{if (i < t.len) t[i].text else ""});
+                if (at(t, i + 1, .minus) or at(t, i + 1, .dollar)) return gap(cx, t[i].line, "MODEL variable lists are not implemented", .{});
+                const c = try column(cx, ds, t, i);
+                if (classIndex(s, c)) |k| {
+                    if (std.mem.indexOfScalar(usize, cls.items, k) != null) return gap(cx, t[i].line, "a CLASS variable crossed with itself is not verified", .{});
+                    try cls.append(a, k);
+                } else {
+                    if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "PROC RMSTREG: character variable {s} must be declared in the CLASS statement", .{t[i].text});
+                    try vars.append(a, c);
+                }
+                i += 1;
+                if (i < end and at(t, i, .star)) {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            if (i < end and at(t, i, .lparen)) {
+                i += 1;
+                while (i < end and !at(t, i, .rparen)) {
+                    const c = try column(cx, ds, t, i);
+                    const k = classIndex(s, c) orelse return cx.diags.fail(error.ParseError, t[i].line, "PROC RMSTREG: nesting variable {s} must be a CLASS variable", .{t[i].text});
+                    if (std.mem.indexOfScalar(usize, cls.items, k) != null or std.mem.indexOfScalar(usize, nested.items, k) != null) return invalid(cx, t, i);
+                    try nested.append(a, k);
+                    i += 1;
+                }
+                if (!at(t, i, .rparen) or nested.items.len == 0) return invalid(cx, t, i);
+                i += 1;
+            }
+            try operands.append(a, .{ .vars = vars.items, .classes = cls.items, .nested = nested.items });
+            if (i < end and at(t, i, .pipe)) {
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        var bound: ?usize = null;
+        if (i < end and at(t, i, .at)) {
+            if (operands.items.len < 2) return invalid(cx, t, i);
+            i += 1;
+            const x = try number(cx, t, &i);
+            if (!(x >= 1 and x == @trunc(x) and x < 1e6)) return invalid(cx, t, i - 1);
+            bound = @intFromFloat(x);
+        }
+        if (operands.items.len == 1) {
+            try terms.append(a, operands.items[0]);
+        } else {
+            var generated: std.ArrayList(Operand) = .empty;
+            for (operands.items) |op| {
+                if (op.nested.len > 0) return gap(cx, lineOf(t, start), "the bar operator with nested effects is not verified", .{});
+                const before = generated.items.len;
+                try generated.append(a, op);
+                for (generated.items[0..before]) |old| {
+                    for (op.vars) |v| if (std.mem.indexOfScalar(usize, old.vars, v) != null)
+                        return gap(cx, lineOf(t, start), "a bar expansion that crosses a variable with itself is not verified", .{});
+                    for (op.classes) |v| if (std.mem.indexOfScalar(usize, old.classes, v) != null)
+                        return gap(cx, lineOf(t, start), "a bar expansion that crosses a variable with itself is not verified", .{});
+                    try generated.append(a, .{ .vars = try std.mem.concat(a, usize, &.{ old.vars, op.vars }), .classes = try std.mem.concat(a, usize, &.{ old.classes, op.classes }), .nested = &.{} });
+                }
+            }
+            for (generated.items) |g| if (bound == null or g.vars.len + g.classes.len <= bound.?) try terms.append(a, g);
+        }
+    }
+    var out: std.ArrayList(Term) = .empty;
+    var covs: std.ArrayList(usize) = .empty;
+    for (terms.items) |op| {
+        if (op.vars.len > 0 and op.classes.len > 0) return gap(cx, lineOf(t, start), "effects crossing continuous and CLASS variables are not verified", .{});
+        if (op.nested.len > 0 and op.classes.len > 0) return gap(cx, lineOf(t, start), "nested CLASS-by-CLASS effects are not verified", .{});
+        for (1..@max(op.classes.len, 1)) |j| if (op.classes[j] < op.classes[j - 1])
+            return gap(cx, lineOf(t, start), "a crossed effect written out of CLASS statement order is not verified", .{});
+        for (1..@max(op.nested.len, 1)) |j| if (op.nested[j] < op.nested[j - 1])
+            return gap(cx, lineOf(t, start), "a nesting list out of CLASS statement order is not verified", .{});
+        for (out.items) |old| if (try sameVars(a, old.vars, op.vars) and std.mem.eql(usize, old.classes, op.classes) and std.mem.eql(usize, old.nested, op.nested))
+            return gap(cx, lineOf(t, start), "repeated MODEL effect policy is not verified", .{});
+        var name: std.ArrayList(u8) = .empty;
+        for (op.vars) |v| {
+            if (name.items.len > 0) try name.append(a, '*');
+            try name.appendSlice(a, ds.columns.items[v].name);
+            if (std.mem.indexOfScalar(usize, covs.items, v) == null) try covs.append(a, v);
+        }
+        for (op.classes) |k| {
+            if (name.items.len > 0) try name.append(a, '*');
+            try name.appendSlice(a, ds.columns.items[s.classes[k].column].name);
+        }
+        if (op.nested.len > 0) {
+            try name.append(a, '(');
+            for (op.nested, 0..) |k, j| {
+                if (j > 0) try name.append(a, ' ');
+                try name.appendSlice(a, ds.columns.items[s.classes[k].column].name);
+            }
+            try name.append(a, ')');
+        }
+        try out.append(a, .{ .vars = op.vars, .classes = op.classes, .nested = op.nested, .name = name.items });
+    }
+    s.terms = out.items;
+    s.covariates = covs.items;
+}
+
 /// One used observation: FREQ count (truncated) and the design row.
-pub const Unit = struct { time: f64, event: bool, freq: f64, x: []const f64 };
+pub const Unit = struct { time: f64, event: bool, freq: f64, x: []const f64, row: []const Value = &.{} };
 
 pub const Selected = struct {
     units: []Unit,
@@ -315,7 +595,7 @@ pub const Selected = struct {
 /// frequency and explanatory variables are valid (a missing response still
 /// counts as read).
 pub fn select(a: A, s: Spec, rows: []const []const Value) !Selected {
-    const p = s.covariates.len + @intFromBool(!s.noint);
+    const p = s.terms.len + @intFromBool(!s.noint);
     var units: std.ArrayList(Unit) = .empty;
     var freq_read: f64 = 0;
     row_loop: for (rows) |row| {
@@ -326,6 +606,9 @@ pub fn select(a: A, s: Spec, rows: []const []const Value) !Selected {
             if (!(f >= 1)) continue;
         }
         for (s.covariates) |c| if (selection.missing(row[c])) continue :row_loop;
+        // p.8757: a missing CLASS value drops the observation (SAS 9.4
+        // reference: 16 read, 15 used for one blank CLASS value).
+        for (s.classes) |cv| if (selection.missing(row[cv.column])) continue :row_loop;
         freq_read += f;
         if (selection.missing(row[s.time]) or row[s.time].num < 0) continue;
         var event = true;
@@ -339,11 +622,13 @@ pub fn select(a: A, s: Spec, rows: []const []const Value) !Selected {
             x[0] = 1;
             k = 1;
         }
-        for (s.covariates) |c| {
-            x[k] = row[c].num;
+        for (s.terms) |term| {
+            var v: f64 = 1;
+            for (term.vars) |c| v *= row[c].num;
+            x[k] = v;
             k += 1;
         }
-        try units.append(a, .{ .time = row[s.time].num, .event = event, .freq = f, .x = x });
+        try units.append(a, .{ .time = row[s.time].num, .event = event, .freq = f, .x = x, .row = row });
     }
     return .{ .units = units.items, .read = rows.len, .freq_read = freq_read };
 }
@@ -400,6 +685,8 @@ pub const Fit = struct {
     cov: []f64,
     converged: bool,
     iterations: usize,
+    /// Relative Hessian criterion g' H^-1 g at the final estimate (CONVH=).
+    tc: f64 = 0,
 };
 pub const FitError = error{ OutOfMemory, Singular, Nonpositive };
 
@@ -491,11 +778,13 @@ pub fn fit(a: A, units: []const Unit, y: []const f64, p: usize, intercept: bool,
     @memset(h, 0);
     const meat = try a.alloc(f64, p * p);
     @memset(meat, 0);
+    @memset(g, 0);
     for (units, y) |u, v| {
         var eta: f64 = 0;
         for (u.x, beta) |xj, bj| eta += xj * bj;
         const mu = if (link == .log) @exp(eta) else eta;
         const w = if (link == .log) mu else 1;
+        for (0..p) |j| g[j] += u.freq * u.x[j] * (v - mu);
         for (0..p) |j| for (0..p) |k| {
             h[j * p + k] += u.freq * w * u.x[j] * u.x[k];
             meat[j * p + k] += u.freq * (u.x[j] * (v - mu)) * (u.x[k] * (v - mu));
@@ -510,7 +799,11 @@ pub fn fit(a: A, units: []const Unit, y: []const f64, p: usize, intercept: bool,
         };
         cov[r * p + c] = sum;
     };
-    return .{ .beta = beta, .cov = cov, .converged = converged, .iterations = iterations };
+    var tc: f64 = 0;
+    for (0..p) |j| for (0..p) |k| {
+        tc += g[j] * inv[j * p + k] * g[k];
+    };
+    return .{ .beta = beta, .cov = cov, .converged = converged, .iterations = iterations, .tc = @abs(tc) };
 }
 
 /// Upper-tail chi-square probability.
@@ -532,8 +825,9 @@ pub fn zCritical(alpha: f64) f64 {
 
 fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
     const text = try std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
-    // SAS never prints a negative zero.
-    if (text[0] == '-') {
+    // SAS never prints a negative zero, but a small negative value keeps its
+    // sign (SAS 9.4 reference: an age*age estimate of -0.0000).
+    if (text[0] == '-' and x == 0) {
         for (text[1..]) |ch| if (ch != '0' and ch != '.') return text;
         return text[1..];
     }
@@ -601,6 +895,303 @@ fn byOrderError(cx: proc.ProcCtx, ds: *const Dataset, s: Spec, cur: []const Valu
     return cx.diags.fail(error.ParseError, 0, "Data set {s} is not sorted in {s} sequence. The current BY group has {s} = {s} and the next BY group has {s} = {s}.", .{ s.data_name, dir, info.name, try fmtd.text(a, info, cur[c]), info.name, try fmtd.text(a, info, next[c]) });
 }
 
+/// Model information, observation counts and the event/censored summary.
+fn header(a: A, cx: proc.ProcCtx, body: *Out, s: Spec, ds: anytype, slice: anytype, sel: Selected, tau: f64, used: f64, events: f64) !void {
+    // Model information.
+    // Titles open every page (the CLI passes them; tests do not).
+    if (cx.listing_titles) |titles| try titles.emitTitles(a, body);
+    try body.append(a, '\n');
+    if (s.by_cols.len > 0) {
+        var tmp: Out = .empty;
+        try by.appendLine(a, &tmp, ds, slice.rows[0], s.by_cols);
+        try body.print(a, "{s}\n\n", .{std.mem.trim(u8, tmp.items, " \n")});
+    }
+    try body.appendSlice(a, "The RMSTREG Procedure\n\n");
+    var info: std.ArrayList([2][]const u8) = .empty;
+    try info.append(a, .{ "Data Set", s.data_name });
+    try info.append(a, .{ "Time Variable", ds.columns.items[s.time].name });
+    if (s.censor) |c| {
+        try info.append(a, .{ "Censoring Variable", ds.columns.items[c].name });
+        var values: Out = .empty;
+        for (s.censor_values, 0..) |v, k| {
+            if (k > 0) try values.appendSlice(a, "  ");
+            try values.appendSlice(a, try format.bestNum(a, v));
+        }
+        try info.append(a, .{ "Censoring Value(s)", values.items });
+    }
+    if (s.frequency) |c| try info.append(a, .{ "Frequency Variable", ds.columns.items[c].name });
+    try info.append(a, .{ "Link Function", if (s.link == .log) "Log" else "Linear" });
+    try info.append(a, .{ "Estimation Method", "Pseudo Value" });
+    try info.append(a, .{ "Tau Value", try format.bestNum(a, tau) });
+    try infoTable(a, body, "Model Information", info.items);
+    try body.appendSlice(a, "\n\n");
+    var nobs: std.ArrayList([2][]const u8) = .empty;
+    try nobs.append(a, .{ "Number of Observations Read", try count(a, @floatFromInt(sel.read)) });
+    try nobs.append(a, .{ "Number of Observations Used", try count(a, @floatFromInt(sel.units.len)) });
+    if (s.frequency != null) {
+        try nobs.append(a, .{ "Sum of Frequencies Read", try count(a, sel.freq_read) });
+        try nobs.append(a, .{ "Sum of Frequencies Used", try count(a, used) });
+    }
+    // ponytail: the count column is BEST8 wide in the reference.
+    for (nobs.items) |*r| if (r[1].len < 8) {
+        r[1] = try std.fmt.allocPrint(a, "{s: >8}", .{r[1]});
+    };
+    for (nobs.items) |r| try body.print(a, "{s: <27}    {s}\n", .{ r[0], r[1] });
+    try body.appendSlice(a, "\n\nSummary of the Number of Event and Censored Values\n \n   Total       Event    Censored\n\n");
+    try body.print(a, "{s: >8}    {s: >8}    {s: >8}\n", .{ try count(a, used), try count(a, events), try count(a, used - events) });
+}
+
+/// COVB / CORRB: row labels in a column two wider than the longest parameter
+/// name ("Parameter" at least), then one 13-column right-aligned column per
+/// parameter, 4 decimals, title centred over the table (SAS 9.4 reference).
+fn matrixTable(a: A, cx: proc.ProcCtx, body: *Out, title: []const u8, names: []const []const u8, cov: []const f64, p: usize, corr: bool) diag.Error!void {
+    var nw: usize = 9;
+    for (names) |n| nw = @max(nw, n.len);
+    nw += 2;
+    for (names) |n| if (n.len > 12) return gap(cx, 0, "COVB/CORRB columns for names wider than 12 characters are not verified", .{});
+    const width = nw + 13 * p;
+    try body.appendSlice(a, "\n\n");
+    try body.appendNTimes(a, ' ', (width - title.len) / 2);
+    try body.print(a, "{s}\n \n", .{title});
+    try padLeft(a, body, "Parameter", nw);
+    for (names) |n| try padRight(a, body, n, 13);
+    try body.appendSlice(a, "\n\n");
+    for (0..p) |r| {
+        try padLeft(a, body, names[r], nw);
+        for (0..p) |c| {
+            const v = if (corr) cov[r * p + c] / @sqrt(cov[r * p + r] * cov[c * p + c]) else cov[r * p + c];
+            const text = try fixed(a, v, 4);
+            if (text.len > 12) return gap(cx, 0, "COVB/CORRB values wider than the 13-column reference layout are not verified", .{});
+            try padRight(a, body, text, 13);
+        }
+        try body.append(a, '\n');
+    }
+}
+
+pub const Col = struct { term: ?usize, lv: []const ?usize };
+pub const Dz = struct {
+    cols: []const Col,
+    aliased: []const bool,
+    /// Per CLASS variable: level labels in their final order.
+    labels: []const []const []const u8,
+    /// Per CLASS variable: the reference position (full-rank coding).
+    refs: []const usize,
+};
+
+fn code(cv: ClassVar, level: usize, col_level: usize, ref: usize) f64 {
+    if (level == col_level) return 1;
+    if (cv.param == .effect and level == ref) return -1;
+    return 0;
+}
+
+/// The design matrix (pp.8738-8740, 8750-8751) written into every unit's
+/// x: intercept, then per effect its columns. GLM coding keeps a column per
+/// level (combination); nested factors vary slowest, the rightmost crossed
+/// factor fastest. REF/EFFECT coding drops the reference level. Columns that
+/// depend linearly on earlier columns (GLM) are flagged as aliased.
+fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Error!Dz {
+    const a = cx.arena;
+    const rank = try a.alloc([]usize, s.classes.len);
+    const unit_level = try a.alloc([]usize, s.classes.len);
+    const labels = try a.alloc([]const []const u8, s.classes.len);
+    const refs = try a.alloc(usize, s.classes.len);
+    if (s.classes.len > 0) {
+        const rows = try a.alloc([]const Value, units.len);
+        for (units, rows) |u, *r| r.* = u.row;
+        for (s.classes, 0..) |cv, k| {
+            const map = levels.build(a, ds, rows, cv.column, .{ .order = cv.order }) catch return gap(cx, 0, "CLASS level construction failed", .{});
+            const n = map.levels.len;
+            const order = try a.alloc(usize, n); // final position -> sorted index
+            for (order, 0..) |*o, j| o.* = if (cv.desc) n - 1 - j else j;
+            const lab = try a.alloc([]const u8, n);
+            for (order, 0..) |o, j| lab[j] = map.levels[o].label;
+            var ref: usize = switch (cv.ref) {
+                .first => 0,
+                .last => n - 1,
+                .label => |l| blk: {
+                    for (lab, 0..) |x, j| if (std.mem.eql(u8, std.mem.trimEnd(u8, x, " "), std.mem.trimEnd(u8, l, " "))) break :blk j;
+                    return cx.diags.fail(error.ParseError, 0, "PROC RMSTREG: REF='{s}' is not a level of {s}", .{ l, ds.columns.items[cv.column].name });
+                },
+            };
+            if (cv.param == .glm and ref != n - 1) {
+                // p.8739: under GLM the REF= level is put at the end.
+                const o2 = try a.alloc(usize, n);
+                var m: usize = 0;
+                for (order, 0..) |o, j| if (j != ref) {
+                    o2[m] = o;
+                    m += 1;
+                };
+                o2[n - 1] = order[ref];
+                @memcpy(order, o2);
+                for (order, 0..) |o, j| lab[j] = map.levels[o].label;
+                ref = n - 1;
+            }
+            if (n < 2 and cv.param != .glm) return gap(cx, 0, "a full-rank CLASS variable with one level is not verified", .{});
+            const inv = try a.alloc(usize, n);
+            for (order, 0..) |o, j| inv[o] = j;
+            rank[k] = inv;
+            labels[k] = lab;
+            refs[k] = ref;
+            const ul = try a.alloc(usize, units.len);
+            for (ul, 0..) |*x, i| x.* = inv[map.row_to_level[i].?];
+            unit_level[k] = ul;
+        }
+    }
+    var cols: std.ArrayList(Col) = .empty;
+    const none = try a.alloc(?usize, s.classes.len);
+    @memset(none, null);
+    if (!s.noint) try cols.append(a, .{ .term = null, .lv = none });
+    for (s.terms, 0..) |te, ti| {
+        const factors = try std.mem.concat(a, usize, &.{ te.nested, te.classes });
+        if (factors.len == 0) {
+            try cols.append(a, .{ .term = ti, .lv = none });
+            continue;
+        }
+        var glm = true;
+        for (factors) |k| if (s.classes[k].param != .glm) {
+            glm = false;
+        };
+        if (!glm and te.nested.len > 0) return gap(cx, 0, "nested effects under full-rank CLASS coding are not verified", .{});
+        // Positions each factor contributes, then the radix product.
+        const choices = try a.alloc([]const usize, factors.len);
+        for (factors, choices) |k, *ch| {
+            var list: std.ArrayList(usize) = .empty;
+            for (0..labels[k].len) |j| if (s.classes[k].param == .glm or j != refs[k]) try list.append(a, j);
+            ch.* = list.items;
+        }
+        var total: usize = 1;
+        for (choices) |ch| total *= ch.len;
+        for (0..total) |combo| {
+            const lv = try a.alloc(?usize, s.classes.len);
+            @memset(lv, null);
+            var rem = combo;
+            var f = factors.len;
+            while (f > 0) {
+                f -= 1;
+                lv[factors[f]] = choices[f][rem % choices[f].len];
+                rem /= choices[f].len;
+            }
+            if (glm) {
+                var seen = false;
+                for (0..units.len) |i| {
+                    var match = true;
+                    for (factors) |k| if (unit_level[k][i] != lv[k].?) {
+                        match = false;
+                    };
+                    if (match) {
+                        seen = true;
+                        break;
+                    }
+                }
+                // p.8751 "Missing Level Combinations": no parameter; the
+                // listing of such designs is not verified.
+                if (!seen) return gap(cx, 0, "effects with unobserved CLASS level combinations are not verified", .{});
+            }
+            try cols.append(a, .{ .term = ti, .lv = lv });
+        }
+    }
+    const p = cols.items.len;
+    for (units, 0..) |*u, i| {
+        const x = try a.alloc(f64, p);
+        for (cols.items, 0..) |col, j| {
+            var v: f64 = 1;
+            if (col.term) |ti| {
+                for (s.terms[ti].vars) |c| v *= u.row[c].num;
+                for (col.lv, 0..) |l, k| if (l) |li| {
+                    v *= code(s.classes[k], unit_level[k][i], li, refs[k]);
+                };
+            }
+            x[j] = v;
+        }
+        u.x = x;
+    }
+    // Sequential dependency check on X'X (FREQ-weighted).
+    const aliased = try a.alloc(bool, p);
+    @memset(aliased, false);
+    var any_glm = false;
+    for (s.classes) |cv| if (cv.param == .glm) {
+        any_glm = true;
+    };
+    if (any_glm) {
+        const g = try a.alloc(f64, p * p);
+        @memset(g, 0);
+        for (units) |u| for (0..p) |j| for (0..p) |k| {
+            g[j * p + k] += u.freq * u.x[j] * u.x[k];
+        };
+        var kept: std.ArrayList(usize) = .empty;
+        for (0..p) |j| {
+            const m = kept.items.len;
+            var r = g[j * p + j];
+            if (m > 0) {
+                const sub = try a.alloc(f64, m * m);
+                for (kept.items, 0..) |x, xi| for (kept.items, 0..) |y, yi| {
+                    sub[xi * m + yi] = g[x * p + y];
+                };
+                const inv = invert(a, sub, m, 1e-12) catch return gap(cx, 0, "a singular design is not verified", .{});
+                for (kept.items, 0..) |x, xi| for (kept.items, 0..) |y, yi| {
+                    r -= g[j * p + x] * inv[xi * m + yi] * g[y * p + j];
+                };
+            }
+            if (!(r > 1e-9 * @max(g[j * p + j], 1e-300))) aliased[j] = true else try kept.append(a, j);
+        }
+    }
+    return .{ .cols = cols.items, .aliased = aliased, .labels = labels, .refs = refs };
+}
+
+/// "Class Level Information" (SAS 9.4 references): Class and Value columns
+/// as wide as their longest entry (at least 5) plus 5 blanks; design values
+/// in 7-column fields, right-justified in an area at least 9 wide; the
+/// "Design Variables" header is one line when the area is 16 wide and two
+/// lines ("Design" centred over "Variables") when it is 9 wide.
+fn classTable(a: A, cx: proc.ProcCtx, body: *Out, s: Spec, ds: *const Dataset, dz: Dz) diag.Error!void {
+    var nw: usize = 5;
+    var vw: usize = 5;
+    var k_max: usize = 0;
+    for (s.classes, 0..) |cv, k| {
+        nw = @max(nw, ds.columns.items[cv.column].name.len);
+        for (dz.labels[k]) |l| vw = @max(vw, l.len);
+        const kc = if (cv.param == .glm) dz.labels[k].len else dz.labels[k].len - 1;
+        k_max = @max(k_max, kc);
+    }
+    nw += 5;
+    vw += 5;
+    const fields = 7 * k_max - 5;
+    if (fields != 2 and fields != 9 and fields != 16) return gap(cx, 0, "a Class Level Information table with {d} design columns is not verified", .{k_max});
+    const area = @max(fields, 9);
+    const width = nw + vw + area;
+    const title = "Class Level Information";
+    try body.appendSlice(a, "\n\n");
+    try body.appendNTimes(a, ' ', (width - title.len) / 2);
+    try body.print(a, "{s}\n \n", .{title});
+    if (area == 16) {
+        try padLeft(a, body, "Class", nw);
+        try padLeft(a, body, "Value", vw);
+        try body.appendSlice(a, "Design Variables\n\n");
+    } else {
+        try body.appendNTimes(a, ' ', nw + vw + (area - 6 + 1) / 2);
+        try body.appendSlice(a, "Design\n");
+        try padLeft(a, body, "Class", nw);
+        try padLeft(a, body, "Value", vw);
+        try body.appendSlice(a, "Variables\n\n");
+    }
+    for (s.classes, 0..) |cv, k| {
+        for (dz.labels[k], 0..) |l, j| {
+            try padLeft(a, body, if (j == 0) ds.columns.items[cv.column].name else "", nw);
+            try padLeft(a, body, l, vw);
+            try body.appendNTimes(a, ' ', area - fields);
+            var first = true;
+            for (0..dz.labels[k].len) |c| {
+                if (cv.param != .glm and c == dz.refs[k]) continue;
+                const v = code(cv, j, c, dz.refs[k]);
+                const text = try std.fmt.allocPrint(a, "{d}", .{@as(i64, @intFromFloat(v))});
+                try padRight(a, body, text, if (first) 2 else 7);
+                first = false;
+            }
+            try body.append(a, '\n');
+        }
+    }
+}
+
 const Group = struct { sel: Selected, rep: ?[]const Value };
 
 /// z with upper-tail probability q (tiny q): bisection on the asymptotic
@@ -637,8 +1228,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (s.input.srcobs != null) return cx.diags.note(0, "No observations were selected from data set {s}.", .{s.data_name});
         return cx.diags.note(0, "No observations in data set {s}.", .{s.data_name});
     }
-    const p = s.covariates.len + @intFromBool(!s.noint);
-    if (p == 0) return gap(cx, 0, "a model without parameters (NOINT and no effects) is not verified", .{});
+    const p0 = s.terms.len + @intFromBool(!s.noint);
+    if (p0 == 0 and !s.nofit) return gap(cx, 0, "a model without parameters (NOINT and no effects) is not verified", .{});
     const z = zCritical(s.alpha);
     var body: Out = .empty;
     for (slices, 0..) |slice, gi| {
@@ -681,103 +1272,148 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         // SAS 9.4 reference log (the fit that follows is degenerate, which
         // the estimation stage below reports as a gap).
         if (s.tau != null and first_event != null and tau < first_event.?) try cx.diags.warn(0, "The specified TAU= value is less than the smallest event time.", .{});
+        if (s.nofit and s.classes.len > 0) return gap(cx, 0, "NOFIT with a CLASS statement is not verified", .{});
+        if (s.classes.len > 0 and s.by_cols.len > 0) return gap(cx, 0, "CLASS levels across BY groups are not verified", .{});
+        if (s.classes.len > 0 and (s.covb or s.corrb)) return gap(cx, 0, "COVB/CORRB with CLASS parameters are not verified", .{});
+        const dz = try design(cx, s, ds, sel.units);
+        const p = dz.cols.len;
+        if (s.nofit) {
+            // p.8735: NOFIT suppresses model fitting; the SAS 9.4 reference
+            // stops after the event/censored summary (no convergence note).
+            if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
+            if (s.noprint) continue;
+            try header(a, cx, &body, s, ds, slice, sel, tau, used, events);
+            continue;
+        }
         const y = try pseudovalues(a, sel.units, tau);
-        const result = fit(a, sel.units, y, p, !s.noint, s.link, s.converge, s.maxiter, s.singular) catch |e| switch (e) {
+        // Columns linearly dependent on preceding ones (GLM coding) are
+        // fitted as zero with DF 0 (p.8751); the rest are fitted.
+        var kept: std.ArrayList(usize) = .empty;
+        for (0..p) |j| if (!dz.aliased[j]) try kept.append(a, j);
+        const q = kept.items.len;
+        const reduced = try a.alloc(Unit, sel.units.len);
+        for (sel.units, reduced) |u, *r| {
+            const x = try a.alloc(f64, q);
+            for (kept.items, 0..) |j, m| x[m] = u.x[j];
+            r.* = u;
+            r.x = x;
+        }
+        const small = fit(a, reduced, y, q, !s.noint, s.link, s.converge, s.maxiter, s.singular) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Singular => return gap(cx, 0, "a singular design or Hessian is not verified", .{}),
             error.Nonpositive => return gap(cx, 0, "LINK=LOG with a nonpositive mean pseudovalue is not verified", .{}),
         };
+        var result = small;
+        result.beta = try a.alloc(f64, p);
+        result.cov = try a.alloc(f64, p * p);
+        @memset(result.beta, 0);
+        @memset(result.cov, 0);
+        for (kept.items, 0..) |j, m| {
+            result.beta[j] = small.beta[m];
+            for (kept.items, 0..) |k2, m2| result.cov[j * p + k2] = small.cov[m * q + m2];
+        }
         if (!result.converged) return gap(cx, 0, "the listing for estimates that did not converge (MAXITER= exceeded) is not verified", .{});
+        // p.8734 CONVH=: tc = g' H^-1 g at the converged estimate.
+        if (result.tc > s.convh) return gap(cx, 0, "the relative Hessian convergence warning (tc = {d} > CONVH=) is not verified", .{result.tc});
+        // Effect tests: Wald chi-square of the fitted parameters of each
+        // effect. Under GLM coding this is the Type 3 test only when no
+        // other effect contains the effect's CLASS factors; under full-rank
+        // coding such models print "Joint Tests" (SAS 9.4 references).
+        var full_rank = false;
+        for (s.classes) |cv| if (cv.param != .glm) {
+            full_rank = true;
+        };
+        var contained = false;
+        for (s.terms, 0..) |te, ti| {
+            if (te.classes.len + te.nested.len == 0) continue;
+            for (s.terms, 0..) |other, oi| {
+                if (oi == ti) continue;
+                var all = true;
+                for (te.classes) |k| if (std.mem.indexOfScalar(usize, other.classes, k) == null and std.mem.indexOfScalar(usize, other.nested, k) == null) {
+                    all = false;
+                };
+                for (te.nested) |k| if (std.mem.indexOfScalar(usize, other.classes, k) == null and std.mem.indexOfScalar(usize, other.nested, k) == null) {
+                    all = false;
+                };
+                if (all and other.classes.len + other.nested.len > te.classes.len + te.nested.len) contained = true;
+            }
+            if (te.nested.len > 0) contained = contained or false;
+        }
+        if (contained and !full_rank) return gap(cx, 0, "Type 3 tests of CLASS effects contained in other effects under PARAM=GLM are not implemented", .{});
+        const tests = try a.alloc([3]f64, s.terms.len);
+        for (s.terms, 0..) |_, ti| {
+            var idx: std.ArrayList(usize) = .empty;
+            for (dz.cols, 0..) |col, j| if (col.term != null and col.term.? == ti and !dz.aliased[j]) try idx.append(a, j);
+            const m = idx.items.len;
+            if (m == 0) return gap(cx, 0, "an effect without estimable parameters is not verified", .{});
+            const v = try a.alloc(f64, m * m);
+            for (idx.items, 0..) |r, ri| for (idx.items, 0..) |c, ci| {
+                v[ri * m + ci] = result.cov[r * p + c];
+            };
+            const vi = invert(a, v, m, 1e-12) catch return gap(cx, 0, "a singular effect covariance is not verified", .{});
+            var chi: f64 = 0;
+            for (idx.items, 0..) |r, ri| for (idx.items, 0..) |c, ci| {
+                chi += result.beta[r] * vi[ri * m + ci] * result.beta[c];
+            };
+            tests[ti] = .{ @floatFromInt(m), chi, chiProbability(chi, @floatFromInt(m)) };
+        }
         try cx.diags.note(0, "Algorithm converged.", .{});
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
         if (s.noprint) continue;
 
-        // Model information.
-        // Titles open every page (the CLI passes them; tests do not).
-        if (cx.listing_titles) |titles| try titles.emitTitles(a, &body);
-        try body.append(a, '\n');
-        if (s.by_cols.len > 0) {
-            var tmp: Out = .empty;
-            try by.appendLine(a, &tmp, ds, slice.rows[0], s.by_cols);
-            try body.print(a, "{s}\n\n", .{std.mem.trim(u8, tmp.items, " \n")});
-        }
-        try body.appendSlice(a, "The RMSTREG Procedure\n\n");
-        var info: std.ArrayList([2][]const u8) = .empty;
-        try info.append(a, .{ "Data Set", s.data_name });
-        try info.append(a, .{ "Time Variable", ds.columns.items[s.time].name });
-        if (s.censor) |c| {
-            try info.append(a, .{ "Censoring Variable", ds.columns.items[c].name });
-            var values: Out = .empty;
-            for (s.censor_values, 0..) |v, k| {
-                if (k > 0) try values.appendSlice(a, "  ");
-                try values.appendSlice(a, try format.bestNum(a, v));
-            }
-            try info.append(a, .{ "Censoring Value(s)", values.items });
-        }
-        if (s.frequency) |c| try info.append(a, .{ "Frequency Variable", ds.columns.items[c].name });
-        try info.append(a, .{ "Link Function", if (s.link == .log) "Log" else "Linear" });
-        try info.append(a, .{ "Estimation Method", "Pseudo Value" });
-        try info.append(a, .{ "Tau Value", try format.bestNum(a, tau) });
-        try infoTable(a, &body, "Model Information", info.items);
-        try body.appendSlice(a, "\n\n");
-        var nobs: std.ArrayList([2][]const u8) = .empty;
-        try nobs.append(a, .{ "Number of Observations Read", try count(a, @floatFromInt(sel.read)) });
-        try nobs.append(a, .{ "Number of Observations Used", try count(a, @floatFromInt(sel.units.len)) });
-        if (s.frequency != null) {
-            try nobs.append(a, .{ "Sum of Frequencies Read", try count(a, sel.freq_read) });
-            try nobs.append(a, .{ "Sum of Frequencies Used", try count(a, used) });
-        }
-        // ponytail: the count column is BEST8 wide in the reference.
-        for (nobs.items) |*r| if (r[1].len < 8) {
-            r[1] = try std.fmt.allocPrint(a, "{s: >8}", .{r[1]});
-        };
-        for (nobs.items) |r| try body.print(a, "{s: <27}    {s}\n", .{ r[0], r[1] });
-        try body.appendSlice(a, "\n\nSummary of the Number of Event and Censored Values\n \n   Total       Event    Censored\n\n");
-        try body.print(a, "{s: >8}    {s: >8}    {s: >8}\n", .{ try count(a, used), try count(a, events), try count(a, used - events) });
+        try header(a, cx, &body, s, ds, slice, sel, tau, used, events);
+        if (s.classes.len > 0) try classTable(a, cx, &body, s, ds, dz);
         try body.appendSlice(a, "\n\n                       Convergence Status\n\n                      Algorithm converged.                      \n\n\n");
 
         // Effect and parameter names, truncated to NAMELEN=.
         const names = try a.alloc([]const u8, p);
-        var k: usize = 0;
-        if (!s.noint) {
-            names[0] = "Intercept";
-            k = 1;
-        }
-        for (s.covariates) |c| {
-            const n = ds.columns.items[c].name;
-            names[k] = n[0..@min(n.len, s.namelen)];
-            k += 1;
+        for (dz.cols, 0..) |col, j| {
+            const n = if (col.term) |ti| s.terms[ti].name else "Intercept";
+            names[j] = n[0..@min(n.len, s.namelen)];
         }
         const se = try a.alloc(f64, p);
         for (se, 0..) |*e, j| e.* = @sqrt(result.cov[j * p + j]);
-        const first_effect: usize = @intFromBool(!s.noint);
-        if (s.covariates.len > 0) {
+        if (s.terms.len > 0) {
             var ew: usize = 6;
-            for (names[first_effect..]) |n| ew = @max(ew, n.len);
+            for (s.terms) |te| ew = @max(ew, @min(te.name.len, s.namelen));
             const width = ew + 36;
-            const title = "Type 3 Analysis of Effects";
+            const joint = full_rank and contained;
+            const title = if (joint) "Joint Tests" else "Type 3 Analysis of Effects";
             try body.appendNTimes(a, ' ', (width - title.len) / 2);
             try body.print(a, "{s}\n \n", .{title});
             try padLeft(a, &body, "Effect", ew);
             try body.appendSlice(a, "      DF    Chi-Square    Pr > ChiSq\n\n");
-            for (first_effect..p) |j| {
-                const chi = result.beta[j] * result.beta[j] / result.cov[j * p + j];
-                try padLeft(a, &body, names[j], ew);
-                try body.appendSlice(a, "       1");
-                try padRight(a, &body, try fixed(a, chi, 4), 14);
-                try padRight(a, &body, try pvalue(a, chiProbability(chi, 1)), 14);
+            for (s.terms, tests) |te, tst| {
+                try padLeft(a, &body, te.name[0..@min(te.name.len, s.namelen)], ew);
+                try padRight(a, &body, try std.fmt.allocPrint(a, "{d}", .{@as(usize, @intFromFloat(tst[0]))}), 8);
+                const chi_text = try fixed(a, tst[1], 4);
+                if (chi_text.len > 13) return gap(cx, 0, "effect chi-square wider than the reference layout is not verified", .{});
+                try padRight(a, &body, chi_text, 14);
+                try padRight(a, &body, try pvalue(a, tst[2]), 14);
                 try body.append(a, '\n');
             }
+            // SAS 9.4 reference listing (LINESIZE=160).
+            if (joint) try body.appendSlice(a, "\nNOTE: Under full-rank parameterizations, Type 3 effect tests are replaced by joint tests.  The joint test for an effect is a test that all of the parameters \n      associated with that effect are zero.  Such joint tests might not be equivalent to Type 3 effect tests under GLM parameterization.\n");
         }
         try body.appendSlice(a, "\n\n");
         var pw: usize = 9;
         for (names) |n| pw = @max(pw, n.len);
-        const width = pw + 79;
+        // One column per CLASS variable: the widest level label shown, after
+        // four blanks (SAS 9.4 references).
+        const lw = try a.alloc(usize, s.classes.len);
+        @memset(lw, 0);
+        for (dz.cols) |col| for (col.lv, 0..) |l, k| if (l) |li2| {
+            lw[k] = @max(lw[k], dz.labels[k][li2].len);
+        };
+        var cw: usize = 0;
+        for (lw) |w| cw += 4 + w;
+        const lead = pw + cw;
+        const width = lead + 79;
         const title = "Analysis of Parameter Estimates";
         try body.appendNTimes(a, ' ', (width - title.len) / 2);
         try body.print(a, "{s}\n \n", .{title});
         const level = try format.bestNum(a, 100 * (1 - s.alpha));
-        try body.appendNTimes(a, ' ', pw + 22);
+        try body.appendNTimes(a, ' ', lead + 22);
         try body.appendSlice(a, "Standard");
         // SAS 9.4 references (ALPHA= 0.05, 0, 1, 1e-12, 0.00001234): the
         // label "<level>% Confidence Limits" is word-wrapped greedily at 20
@@ -797,24 +1433,36 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const head = if (li == 0) [2][]const u8{ "", lines[0].items } else [2][]const u8{ lines[0].items, lines[1].items };
         try headerField(a, &body, head[0], 31);
         try body.appendSlice(a, "Chi-\n");
-        try padLeft(a, &body, "Parameter", pw);
+        try padLeft(a, &body, "Parameter", lead);
         try body.appendSlice(a, "    DF    Estimate       Error");
         try headerField(a, &body, head[1], 29);
         try body.appendSlice(a, "Square    Pr > ChiSq\n\n");
         for (0..p) |j| {
+            try padLeft(a, &body, names[j], pw);
+            for (dz.cols[j].lv, 0..) |l, k| {
+                try body.appendSlice(a, "    ");
+                try padLeft(a, &body, if (l) |li2| dz.labels[k][li2] else "", lw[k]);
+            }
+            if (dz.aliased[j]) {
+                try body.appendSlice(a, "     0      0.0000\n");
+                continue;
+            }
             const b = result.beta[j];
             const chi = b * b / result.cov[j * p + j];
             const cells = [_][]const u8{ try fixed(a, b, 4), try fixed(a, se[j], 4), try fixed(a, b - z * se[j], 4), try fixed(a, b + z * se[j], 4) };
             for (cells) |cell| if (cell.len > 8) return gap(cx, 0, "parameter display wider than the 8-column reference layout is not verified", .{});
             const chi_text = try fixed(a, chi, 2);
             if (chi_text.len > 7) return gap(cx, 0, "chi-square display wider than the reference layout is not verified", .{});
-            try padLeft(a, &body, names[j], pw);
             try body.appendSlice(a, "     1");
             for (cells) |cell| try padRight(a, &body, cell, 12);
             try padRight(a, &body, chi_text, 11);
             try padRight(a, &body, try pvalue(a, chiProbability(chi, 1)), 14);
             try body.append(a, '\n');
         }
+        // COVB then CORRB (SAS 9.4 reference with both options), after the
+        // parameter estimates regardless of the option order.
+        if (s.covb) try matrixTable(a, cx, &body, "Estimated Covariance Matrix", names, result.cov, p, false);
+        if (s.corrb) try matrixTable(a, cx, &body, "Estimated Correlation Matrix", names, result.cov, p, true);
     }
     try out.appendSlice(a, body.items);
 }
