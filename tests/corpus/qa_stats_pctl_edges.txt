@@ -24,9 +24,9 @@
      -------------------------------------------------------------------------------------------------------
                                          x_
                                         Sum
-Obs   _TYPE_   _FREQ_   x_P20   x_P80   Wgt        x_Probt
+Obs   _TYPE_   _FREQ_   x_P20   x_P80   Wgt      x_Probt
 
-  1        0        5       3       7     5   0.0092616968
+  1        0        5       3       7     5   .009261697
                                        The MEANS Procedure
 
                               Analysis Variable : x
