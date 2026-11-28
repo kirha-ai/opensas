@@ -8,9 +8,10 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 68 verification at exact SHA `9d456682339984d563151e3a1c71a8b4eaf02d43` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2902/2902 unit tests**, **2900/2900 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-REG-007 (multiple RESTRICT statements now all apply, as real SAS does), STAT-SASHELP-007 (THICK, VOTE1980; 361 KB of public sample data).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001.
-- **Live slots (auto):** dev1 STAT-CAUSALTRT-003, dev2 STAT-GLMPOWER-001, dev3 STAT-PLAN-003, dev4 STAT-GLM-021, dev5 STAT-FREQ-020, dev6 STAT-PSMATCH-001, dev7 STAT-SURVEYSELECT-001.
+- **Live slots (auto):** dev1 STAT-CAUSALTRT-003, dev2 STAT-GLMPOWER-001, dev3 STAT-SASHELP-005, dev3 STAT-PLAN-003, dev4 STAT-GLM-021, dev5 STAT-FREQ-020, dev6 STAT-PSMATCH-001, dev7 STAT-SURVEYSELECT-001.
 - **Approved, awaiting integration (user, 2026-11-28):** the user reversed the earlier refusal; the STAT-SASHELP-005 data (about 2.3 MB) may be committed. Branch `stat-b7/sashelp005-dev4` conflicts with STAT-SASHELP-003/007 and is redone by the next free dev slot.
-- **Counts:** 80 DONE, 153 PARK, 7 DOING, 1186 TODO.
+- **Integrated locally, awaiting batch verification (auto):** STAT-PLAN-003 (DONE candidate).
+- **Counts:** 80 DONE, 152 PARK, 8 DOING, 1186 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `9d456682339984d563151e3a1c71a8b4eaf02d43` (batch 68; batch 67 was `13bf7f30111e23652c0173fd4ee2a0257d0c009c`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -1769,7 +1770,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-sashelp-005"></a>
 
-### [PARK] STAT-SASHELP-005 — SASHELP example data — Fisher (1936) Iris Data / Junk Email Data / Leukemia Data Sets
+### [DOING @dev3] STAT-SASHELP-005 — SASHELP example data — Fisher (1936) Iris Data / Junk Email Data / Leukemia Data Sets
 
 - Source: S154 / Sashelp Data Sets / `Fisher (1936) Iris Data` (PDF pp. 10912–10914); S154 / Sashelp Data Sets / `Junk Email Data` (PDF pp. 10914–10916); S154 / Sashelp Data Sets / `Leukemia Data Sets` (PDF pp. 10916–10918).
 - Scope: For Fisher (1936) Iris Data; Junk Email Data; Leukemia Data Sets provide reproducible public example data or the compatible loading method explicitly documented in the source; use public or synthetic data only.
