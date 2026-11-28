@@ -44,6 +44,8 @@ fn mainEffect(spec: parse.Spec, column: usize) bool {
 
 /// S154 p.4162: GLM indexes effect levels with signed 16-bit integers.
 pub const max_effect_levels: usize = 32767;
+/// Largest dense X or X'X opensas allocates (bytes); see `buildListing`.
+pub const dense_limit: usize = 1 << 30;
 
 /// Levels of one effect as SAS counts them for the 32,767 limit: the CLASS
 /// level combinations that occur in the data (1 for a continuous-only effect).
@@ -118,15 +120,22 @@ pub fn buildListing(cx: proc.ProcCtx, listing: ?*std.ArrayList(u8), spec: parse.
         infos[k] = .{ .column = ci, .levels = formed.levels, .row_levels = formed.row_to_level };
     }
     // Checked before the dense design is allocated (S154 p.4162; message and
-    // preceding listing verified against SAS 9.4 for 32,768 one-way levels
-    // and a 182x182 interaction).
+    // preceding listing verified against SAS 9.4: 32,768 one-way levels,
+    // 182x182 with and without FREQ, 20000x2; a sparse 200x200 with 400
+    // observed cells runs, so observed combinations are what count).
     for (spec.effects) |effect| if (try effectLevels(a, spec, infos, effect, n) > max_effect_levels) {
         if (listing) |out| {
-            var values = true;
-            for (infos) |info| if (info.levels.len > max_effect_levels) {
-                values = false;
-            };
-            try @import("glm_render.zig").preamble(cx, out, spec, infos, group.observations.len, n, values);
+            var sums: ?[2]f64 = null;
+            if (spec.freq != null) {
+                var read: f64 = 0;
+                for (group.observations) |row| if (!row.frequency.isMissing() and row.frequency.num >= 1) {
+                    read += @trunc(row.frequency.num);
+                };
+                var used: f64 = 0;
+                for (counts) |count| used += count;
+                sums = .{ read, used };
+            }
+            try @import("glm_render.zig").preamble(cx, out, spec, infos, group.observations.len, n, sums);
         }
         return cx.diags.fail(error.ExecError, 0, "Number of levels for some effects > 32767.", .{});
     };
@@ -142,6 +151,11 @@ pub fn buildListing(cx: proc.ProcCtx, listing: ?*std.ArrayList(u8), spec: parse.
         p = std.math.add(usize, p, len) catch return error.OutOfMemory;
     }
     const np = std.math.mul(usize, n, p) catch return error.OutOfMemory;
+    // ponytail: S154 p.4162 sizes X'X at 8m^2 bytes; SAS grows into the
+    // memory it has, opensas refuses dense X/X'X above 1 GiB loudly instead
+    // of thrashing (a sparse 200x200 interaction is 40,000 columns here).
+    if (@max(np, std.math.mul(usize, p, p) catch std.math.maxInt(usize)) > dense_limit / 8)
+        return proc.failGap(cx.diags, 0, "PROC GLM: a design with {d} columns and {d} observations exceeds the opensas dense-matrix memory limit (1 GiB)", .{ p, n });
     const x = try a.alloc(f64, np);
     const y = try a.alloc(f64, n);
     const weights = try a.alloc(f64, n);

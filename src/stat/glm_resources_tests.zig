@@ -113,3 +113,23 @@ test "STAT-GLM-021 effect over 32767 levels fails with the SAS ERROR after the p
         }
     }
 }
+
+test "STAT-GLM-021 dense design above the 1 GiB limit is a loud gap before allocation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = Dataset.init(a, "sp");
+    _ = try ds.addColumn("a", .num);
+    _ = try ds.addColumn("b", .num);
+    _ = try ds.addColumn("y", .num);
+    for (0..400) |i| try ds.appendRow(&.{ .{ .num = @floatFromInt(i % 200) }, .{ .num = @floatFromInt((i % 200 + i / 200) % 200) }, .{ .num = @floatFromInt(i % 13) } });
+    var lib = Library.init(a);
+    try lib.put("sp", &ds);
+    var diagnostics = diag.Diagnostics.init(a);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &diagnostics };
+    var out: std.ArrayList(u8) = .empty;
+    try t.expectError(error.ParseError, glm.run(cx, &out, try @import("../lexer.zig").tokenize(a, "proc glm data=sp; class a b; model y=a b a*b; run;", &diagnostics)));
+    const last = diagnostics.list.items[diagnostics.list.items.len - 1];
+    try t.expect(std.mem.indexOf(u8, last.message, "40000 columns and 400 observations") != null);
+    try t.expectEqual(@as(usize, 0), out.items.len);
+}

@@ -26,13 +26,27 @@ fn heading(cx: proc.ProcCtx, out: *std.ArrayList(u8)) !void {
     try out.appendSlice(cx.arena, "\nThe GLM Procedure\n");
 }
 
-/// Heading, Class Level Information and observation counts. `values=false`
-/// drops the Values column, as SAS 9.4 does in the level-limit error listing
-/// (S154 p.4162) when a CLASS variable itself exceeds 32,767 levels.
-pub fn preamble(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spec, classes: []const design.Class, read: usize, used: usize, values: bool) !void {
+/// SAS 9.4 drops the whole Values column once one CLASS variable's values,
+/// joined by blanks, are too long: observed kept at 28,892 characters and
+/// dropped at 37,999 (8,000 numeric levels; 1,000 37-character levels), so
+/// the 32,767 bound used here is bracketed, not pinned (STAT-GLM-021 runs).
+pub const max_values_text: usize = 32767;
+fn valuesFit(classes: []const design.Class) bool {
+    for (classes) |class| {
+        var length: usize = 0;
+        for (class.levels, 0..) |level, i| length += level.label.len + @intFromBool(i > 0);
+        if (length > max_values_text) return false;
+    }
+    return true;
+}
+
+/// Heading, Class Level Information and observation counts; `frequencies`
+/// (Read, Used) adds the FREQ sums SAS prints in the level-limit listing.
+pub fn preamble(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spec, classes: []const design.Class, read: usize, used: usize, frequencies: ?[2]f64) !void {
     const a = cx.arena;
     try heading(cx, out);
     if (classes.len > 0) {
+        const values = valuesFit(classes);
         try out.appendSlice(a, if (values) "\nClass Level Information\n\nClass Levels Values\n" else "\nClass Level Information\n\nClass Levels\n");
         for (classes) |class| {
             try out.print(a, "\n{s} {d}", .{ spec.input.ds.columns.items[class.column].name, class.levels.len });
@@ -41,6 +55,7 @@ pub fn preamble(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spec, cla
         }
     }
     try out.print(a, "\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ read, used });
+    if (frequencies) |sums| try out.print(a, "Sum of Frequencies Read {d}\nSum of Frequencies Used {d}\n", .{ sums[0], sums[1] });
 }
 
 pub fn render(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spec, d: design.Design, result: math.Result) !void {
@@ -56,7 +71,7 @@ pub fn renderPrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: parse.Spe
     // Computed before any output so an unsupported SOLUTION leaves no partial listing.
     var solution_text: std.ArrayList(u8) = .empty;
     if (spec.solution and spec.classes.len > 0) try solution(cx, &solution_text, spec, d, result);
-    try preamble(cx, out, spec, d.classes, d.read, d.n, true);
+    try preamble(cx, out, spec, d.classes, d.read, d.n, null);
     if (spec.freq != null) try out.print(a, "Sum of Frequencies Used {d}\n", .{fitted.n_used});
     if (spec.weight) |ci| try out.print(a, "Weight: {s}\n", .{spec.input.ds.columns.items[ci].name});
     try @import("glm_estimate.zig").renderCoefficients(cx, out, estimates);

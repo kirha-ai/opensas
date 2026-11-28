@@ -2,7 +2,8 @@
  * section names take effect and leave results equivalent.
  * - SS4 (p.4163): requests only the Type IV table instead of Type III; with
  *   no missing cells (this unbalanced 2x2 has all four) Type IV equals the
- *   Type III values of the SAS reference listing (A 67.6, B 10.0, A*B 0.4).
+ *   Type III values of the SAS reference listing (A 67.6, B 10.0, A*B 0.4);
+ *   the SS4-only listing was confirmed by a SAS 9.4 run.
  * - THREADS / CPUCOUNT= / NOTHREADS system options (pp.4162-4163): parallel
  *   execution only changes speed; opensas always runs single-threaded (the
  *   mode SAS itself falls back to), so listings are identical.
