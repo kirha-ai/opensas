@@ -31,6 +31,7 @@ pub const npar1way = @import("stat/npar1way.zig");
 pub const plm = @import("stat/plm.zig");
 pub const phreg = @import("stat/phreg.zig");
 pub const lifetest = @import("stat/lifetest.zig");
+pub const quantlife = @import("stat/quantlife.zig");
 pub const variogram = @import("stat/variogram.zig");
 pub const fmm = @import("stat/fmm.zig");
 pub const seqdesign = @import("stat/seqdesign.zig");
@@ -140,6 +141,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/quantlife.zig");
     _ = @import("stat/variogram.zig");
     _ = @import("stat/fmm.zig");
     _ = @import("stat/seqdesign.zig");
