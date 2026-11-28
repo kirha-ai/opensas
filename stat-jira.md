@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 82 verification at exact SHA `72b4c3e94076cb24d23fba603e40e9a742ce052f` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2970/2970 unit tests**, **2984/2984 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-FMM-001 (new PROC FMM data roles).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-FASTCLUS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-ANOVA-003, dev6 STAT-REG-007, dev7 STAT-SURVEYPHREG-001.
-- **Counts:** 83 DONE, 167 PARK, 7 DOING, 1169 TODO.
+- **Live slots (auto):** dev1 STAT-QUANTLIFE-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-ANOVA-003, dev6 STAT-REG-007, dev7 STAT-SURVEYPHREG-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-FASTCLUS-001 (PARK).
+- **Counts:** 83 DONE, 168 PARK, 7 DOING, 1168 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `72b4c3e94076cb24d23fba603e40e9a742ce052f` (batch 82; batch 81 was `8935aa93f1707b24bf02a2dbdd015d5f99a3aad5`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -4115,7 +4116,7 @@ Source: S154, Chapter 45, `The FASTCLUS Procedure`, PDF pp. 2893–2942. Tasks i
 
 <a id="stat-fastclus-001"></a>
 
-### [DOING @dev1] STAT-FASTCLUS-001 — FASTCLUS — Data input, variable roles, and basic options
+### [PARK] STAT-FASTCLUS-001 — FASTCLUS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 45 / `PROC FASTCLUS Statement` (PDF pp. 2903–2910); S154 / Chapter 45 / `BY Statement` (PDF pp. 2910–2911); S154 / Chapter 45 / `FREQ Statement` (PDF pp. 2911–2912); S154 / Chapter 45 / `ID Statement` (PDF p. 2912); S154 / Chapter 45 / `VAR Statement` (PDF p. 2912); S154 / Chapter 45 / `WEIGHT Statement` (PDF p. 2912); S154 / Chapter 45 / `Missing Values` (PDF p. 2913).
 - Scope: Integrate PROC FASTCLUS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; VAR; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -12806,7 +12807,7 @@ Source: S154, Chapter 102, `The QUANTLIFE Procedure`, PDF pp. 8325–8356. Tasks
 
 <a id="stat-quantlife-001"></a>
 
-### [TODO] STAT-QUANTLIFE-001 — QUANTLIFE — Data input, variable roles, and basic options
+### [DOING @dev1] STAT-QUANTLIFE-001 — QUANTLIFE — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 102 / `PROC QUANTLIFE Statement` (PDF pp. 8332–8335); S154 / Chapter 102 / `BY Statement` (PDF pp. 8335–8336); S154 / Chapter 102 / `WEIGHT Statement` (PDF p. 8339).
 - Scope: Integrate PROC QUANTLIFE declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
