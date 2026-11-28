@@ -790,6 +790,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             created.columns.items[ci].len = len;
         }
         for (s.vars) |c| _ = try created.addColumnLike(ds.columns.items[c].name, ds.columns.items[c]);
+        created.ds_type = "COV"; // STAT-DATASET-001: S154 Table A.2 — EM OUTEM= is TYPE=COV
         outem = created;
     };
     for (slices, groups) |slice, group| {

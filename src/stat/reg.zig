@@ -342,6 +342,8 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
     // Publish only after every BY/model fit and output row has succeeded.
     if (estimates) |builder| {
         try builder.ridgeFormats(cx.arena);
+        // STAT-DATASET-001: S154 Table A.2 — PROC REG OUTEST= is TYPE=EST.
+        if (builder.ds.ds_type == null) builder.ds.ds_type = "EST";
         try cx.lib.put(spec.outest.?, builder.ds);
     }
 }
