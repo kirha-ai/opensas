@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 88 verification at exact SHA `e9d9f50dfa9df87eaa0af04582fb89c97c54a40e` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3016/3016 unit tests**, **3023/3023 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-GAM-001 (new PROC GAM data roles).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-CALIS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-TRANSREG-001, dev5 STAT-IRT-001, dev6 STAT-PLS-001, dev7 STAT-HPSPLIT-001.
-- **Counts:** 84 DONE, 176 PARK, 7 DOING, 1159 TODO.
+- **Live slots (auto):** dev1 STAT-CALIS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-TRANSREG-001, dev5 STAT-IRT-001, dev6 STAT-SPP-001, dev7 STAT-HPFMM-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-HPSPLIT-001 (PARK), STAT-PLS-001 (PARK).
+- **Counts:** 84 DONE, 178 PARK, 7 DOING, 1157 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `e9d9f50dfa9df87eaa0af04582fb89c97c54a40e` (batch 88; batch 87 was `c21ef83d7815df40c031ae5967103e1f53756c94`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -6500,7 +6501,7 @@ Source: S154, Chapter 58, `The HPFMM Procedure`, PDF pp. 4503–4620. Tasks in t
 
 <a id="stat-hpfmm-001"></a>
 
-### [TODO] STAT-HPFMM-001 — HPFMM — Data input, variable roles, and basic options
+### [DOING @dev7] STAT-HPFMM-001 — HPFMM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 58 / `PROC HPFMM Statement` (PDF pp. 4532–4544); S154 / Chapter 58 / `BY Statement` (PDF pp. 4553–4554); S154 / Chapter 58 / `FREQ Statement` (PDF p. 4554); S154 / Chapter 58 / `ID Statement` (PDF pp. 4554–4555); S154 / Chapter 58 / `WEIGHT Statement` (PDF p. 4570).
 - Scope: Integrate PROC HPFMM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -7819,7 +7820,7 @@ Source: S154, Chapter 68, `The HPSPLIT Procedure`, PDF pp. 5069–5148. Tasks in
 
 <a id="stat-hpsplit-001"></a>
 
-### [DOING @dev7] STAT-HPSPLIT-001 — HPSPLIT — Data input, variable roles, and basic options
+### [PARK] STAT-HPSPLIT-001 — HPSPLIT — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 68 / `PROC HPSPLIT Statement` (PDF pp. 5079–5088); S154 / Chapter 68 / `ID Statement` (PDF p. 5092); S154 / Chapter 68 / `WEIGHT Statement` (PDF p. 5097); S154 / Chapter 68 / `Handling Missing Values` (PDF pp. 5109–5110).
 - Scope: Integrate PROC HPSPLIT declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement ID; WEIGHT; Handling Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -12002,7 +12003,7 @@ Source: S154, Chapter 95, `The PLS Procedure`, PDF pp. 7675–7732. Tasks in thi
 
 <a id="stat-pls-001"></a>
 
-### [DOING @dev6] STAT-PLS-001 — PLS — Data input, variable roles, and basic options
+### [PARK] STAT-PLS-001 — PLS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 95 / `PROC PLS Statement` (PDF pp. 7686–7693); S154 / Chapter 95 / `BY Statement` (PDF p. 7693); S154 / Chapter 95 / `ID Statement` (PDF p. 7696); S154 / Chapter 95 / `Missing Values` (PDF p. 7704).
 - Scope: Integrate PROC PLS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -14402,7 +14403,7 @@ Source: S154, Chapter 114, `The SPP Procedure`, PDF pp. 9381–9446. Tasks in th
 
 <a id="stat-spp-001"></a>
 
-### [TODO] STAT-SPP-001 — SPP — Data input, variable roles, and basic options
+### [DOING @dev6] STAT-SPP-001 — SPP — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 114 / `PROC SPP Statement` (PDF pp. 9391–9398); S154 / Chapter 114 / `BY Statement` (PDF p. 9398).
 - Scope: Integrate PROC SPP declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; apply this procedure's rules for missing values, variable roles, and observation selection.
