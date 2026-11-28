@@ -3600,6 +3600,14 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         var hpquantselect_context = pcx;
         hpquantselect_context.listing_titles = g; // titles repeat before the BY page
         try sas.hpquantselect.run(hpquantselect_context, &body, toks);
+    } else if (eqi(proc, "spp")) {
+        var body: std.ArrayList(u8) = .empty;
+        try sas.spp.run(pcx, &body, toks);
+        if (body.items.len > 0) {
+            try g.emitTitles(a, out);
+            try out.appendSlice(a, body.items);
+            try g.emitFootnotes(a, out);
+        }
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.lifetest.run(pcx, &body, toks);
