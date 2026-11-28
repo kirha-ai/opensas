@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 98 verification at exact SHA `6904b8b835bb05d5b101dbfd54802c834adacdf7` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3096/3096 unit tests**, **3088/3088 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK pending dependency:** STAT-LIFETEST-002.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-SIM2D-002, dev2 STAT-COMMON-024, dev3 STAT-BGLIMM-001, dev4 STAT-SCORE-003, dev5 STAT-PRINT-001, dev6 STAT-MCMC-001, dev7 STAT-LIFETEST-001.
-- **Counts:** 87 DONE, 187 PARK, 7 DOING, 1145 TODO.
+- **Live slots (auto):** dev1 STAT-SIM2D-002, dev3 STAT-SCORE-005, dev4 STAT-SCORE-003, dev5 STAT-PRINT-001, dev7 STAT-LIFETEST-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-BGLIMM-001 (PARK), STAT-MCMC-001 (PARK), STAT-COMMON-024 (PARK).
+- **Counts:** 87 DONE, 190 PARK, 5 DOING, 1144 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `6904b8b835bb05d5b101dbfd54802c834adacdf7` (batch 98; batch 97 was `e9981d7299fb6ad11ae4a9999b62cd397931a560`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -1025,7 +1026,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-common-024"></a>
 
-### [DOING @dev2] STAT-COMMON-024 — EFFECTPLOT Statement
+### [PARK] STAT-COMMON-024 — EFFECTPLOT Statement
 
 - Source: S154 / Chapter 20 / `EFFECTPLOT Statement` (PDF pp. 444–472).
 - Scope: Implement shared semantics, defaults, and applicability checks for EFFECTPLOT Statement; procedure-specific options and result integration belong to the corresponding PROC tickets.
@@ -2355,7 +2356,7 @@ Source: S154, Chapter 31, `The BGLIMM Procedure`, PDF pp. 1261–1364. Tasks in 
 
 <a id="stat-bglimm-001"></a>
 
-### [DOING @dev3] STAT-BGLIMM-001 — BGLIMM — Data input, variable roles, and basic options
+### [PARK] STAT-BGLIMM-001 — BGLIMM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 31 / `PROC BGLIMM Statement` (PDF pp. 1275–1283); S154 / Chapter 31 / `BY Statement` (PDF pp. 1283–1284); S154 / Chapter 31 / `Models with Missing Values` (PDF p. 1315); S154 / Chapter 31 / `Missing Data` (PDF p. 1323).
 - Scope: Integrate PROC BGLIMM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; Models with Missing Values; Missing Data; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -9649,7 +9650,7 @@ Source: S154, Chapter 80, `The MCMC Procedure`, PDF pp. 6081–6376. Tasks in th
 
 <a id="stat-mcmc-001"></a>
 
-### [DOING @dev6] STAT-MCMC-001 — MCMC — Data input, variable roles, and basic options
+### [PARK] STAT-MCMC-001 — MCMC — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 80 / `PROC MCMC Statement` (PDF pp. 6099–6117); S154 / Chapter 80 / `BY Statement` (PDF pp. 6119–6120); S154 / Chapter 80 / `Handling of Missing Data` (PDF pp. 6221–6224).
 - Scope: Integrate PROC MCMC declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; Handling of Missing Data; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -14023,7 +14024,7 @@ Source: S154, Chapter 109, `The SCORE Procedure`, PDF pp. 8901–8922. Tasks in 
 
 <a id="stat-score-005"></a>
 
-### [TODO] STAT-SCORE-005 — SCORE — Computational Resources
+### [DOING @dev3] STAT-SCORE-005 — SCORE — Computational Resources
 
 - Source: S154 / Chapter 109 / `Computational Resources` (PDF p. 8912).
 - Scope: Implement Computational Resources. Cover the source suboptions, defaults, and applicability restrictions; implement only this feature group, without extending to languages or runtime environments outside the cited scope.
