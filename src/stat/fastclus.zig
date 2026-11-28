@@ -310,7 +310,7 @@ fn nearest(seeds: []const []f64, x: []const f64) struct { k: usize, d2: f64 } {
 /// third digit), so the assignment cannot be reproduced; exact ties go to the
 /// lowest cluster number, as in the verified listings.
 fn roundTie(x: f64, y: f64) bool {
-    return x != y and @abs(x - y) <= 1e-10 * @max(@abs(x), @abs(y));
+    return x != y and std.math.isFinite(x) and std.math.isFinite(y) and @abs(x - y) <= 1e-10 * @max(@abs(x), @abs(y));
 }
 
 fn nearTie(seeds: []const []f64, x: []const f64, k: usize, d2: f64) bool {
@@ -354,15 +354,22 @@ pub fn selectSeeds(a: A, obs: []const Obs, p: usize, maxc: usize, radius: f64, r
         var pi: usize = 0;
         var pj: usize = 1;
         var pd: f64 = std.math.inf(f64);
+        var pair_tie = false;
         for (seeds.items, 0..) |si, ii| for (seeds.items[ii + 1 ..], ii + 1..) |sj, jj| {
             const d = dist2(si, sj);
+            if (d == pd or roundTie(d, pd)) pair_tie = true;
             if (d < pd) {
+                pair_tie = roundTie(d, pd);
                 pd = d;
                 pi = ii;
                 pj = jj;
             }
         };
         if (nr.d2 > pd) {
+            // Several seed pairs at the minimum distance (exactly or up to
+            // rounding): which pair SAS replaces is not established (verified
+            // mismatch: 40 clusters on lattice data numbered differently).
+            if (pair_tie) return error.SeedTie;
             // Replace the one of the pair closer to the remaining seeds when the
             // other is replaced by the observation.
             const di = minOther(seeds.items, pi, pj, o.x);
@@ -410,7 +417,7 @@ pub const Group = struct {
     n: f64,
 };
 
-pub const Fail = error{ OutOfMemory, EmptyCluster, OneCluster, Degenerate, NearTie };
+pub const Fail = error{ OutOfMemory, EmptyCluster, OneCluster, Degenerate, NearTie, SeedTie };
 
 pub fn analyze(a: A, obs: []const Obs, p: usize, s: Spec) Fail!Group {
     const maxc = s.maxc orelse 100;
@@ -901,6 +908,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const g = analyze(a, obs.items, p, s) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.OneCluster => return gap(cx.diags, l0, "PROC FASTCLUS: a single-cluster solution is not verified against SAS output", .{}),
+            error.SeedTie => return gap(cx.diags, l0, "PROC FASTCLUS: seed replacement with two or more equally close seed pairs is not verified (SAS cluster numbering may differ)", .{}),
             error.NearTie => return gap(cx.diags, l0, "PROC FASTCLUS: an observation equidistant from two seeds up to rounding cannot be assigned as SAS does (floating-point near-tie)", .{}),
             error.EmptyCluster => return gap(cx.diags, l0, "PROC FASTCLUS: a cluster losing all observations during iteration is not verified", .{}),
             error.Degenerate => return gap(cx.diags, l0, "PROC FASTCLUS: a degenerate solution (cluster of one, constant variable, too few observations) is not verified", .{}),
