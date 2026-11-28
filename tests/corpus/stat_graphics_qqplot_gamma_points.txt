@@ -3,7 +3,7 @@ svg-count 1
 svg-has 1 xmlns="http://www.w3.org/2000/svg"
 svg-has 1 data-kind="qq"
 svg-has 1 class="point"
-row VarName QQPlot Quantile Data
+row Name QQPlot Quantile Data
 next x 1 0.30681 0.12
 next x 1 0.53181 0.23
 next x 1 0.71644 0.31

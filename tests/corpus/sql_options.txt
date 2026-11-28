@@ -5,6 +5,7 @@ i   x
 n
 -
 2
-Obs   gone_exists   made_exists
+       gone_    made_
+Obs   exists   exists
 
-  1             0             1
+  1        0        1

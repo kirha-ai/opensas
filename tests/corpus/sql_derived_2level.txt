@@ -1,6 +1,7 @@
-mean_of_means
+mean_of_
+   means
 
-      36.6667
+ 36.6667
 trt   n_subj
 
 A          4

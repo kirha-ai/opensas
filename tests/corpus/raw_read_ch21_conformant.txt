@@ -9,14 +9,16 @@ tag=negative x=-23
 comma2341=2341  paren23=-23  hexC4A2=50338
 implied=12.34  explicit=12.5
 charw=[  ab ] plainw=[ab ]
-Obs   PatientID   Week1   Week8   Week16   loss
+      Patient
+Obs   ID        Week1   Week8   Week16   loss
 
-  1   2477          195     177      163     32
-  2   2431          220     213      198     22
-Obs   PatientID   Week1   Week8   Week16   loss
+  1   2477        195     177      163     32
+  2   2431        220     213      198     22
+      Patient
+Obs   ID        Week1   Week8   Week16   loss
 
-  1   24;77         195     177      163     32
-  2   24;31         220     213      198     22
+  1   24;77       195     177      163     32
+  2   24;31       220     213      198     22
 Obs   name        score1   score2
 
   1   Riley         1132     1187
