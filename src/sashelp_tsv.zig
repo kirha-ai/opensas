@@ -654,3 +654,45 @@ test "STAT-SASHELP-002 BMIMEN BURROWS BMT match the SAS 9.4M9 export" {
     for (t.rows.items) |r| ev += @intFromFloat(r[2].num);
     try std.testing.expectEqual(@as(usize, 83), ev);
 }
+
+test "STAT-SASHELP-001 BEI and BIRTHWGT match Figures B.2 and B.3" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Figure B.2 (physical PDF pp.10899-10901): member label from PROC
+    // CONTENTS, Trees 0 = 20,601 / 1 = 3,604, 20,301 Elevation grid points,
+    // first five (X, Y).
+    const b = try bei(a);
+    try std.testing.expectEqualStrings("Tropical Rainforest Trees and Covariates", b.label.?);
+    var trees = [_]usize{ 0, 0 };
+    var grid: usize = 0;
+    for (b.rows.items) |r| {
+        trees[@as(usize, @intFromFloat(r[23].num))] += 1;
+        if (!std.math.isNan(r[2].num)) grid += 1;
+    }
+    try std.testing.expectEqual([_]usize{ 20601, 3604 }, trees);
+    try std.testing.expectEqual(@as(usize, 20301), grid);
+    const xy = [_][2]f64{ .{ 11.7, 151.1 }, .{ 998.9, 430.5 }, .{ 980.1, 433.5 }, .{ 986.5, 425.8 }, .{ 944.1, 415.1 } };
+    for (xy, 0..) |p, i| {
+        try std.testing.expectEqual(p[0], b.rows.items[i][0].num);
+        try std.testing.expectEqual(p[1], b.rows.items[i][1].num);
+    }
+    // Figure B.3 (physical PDF pp.10901-10902): descriptor and first five rows.
+    const w = try birthwgt(a);
+    const names = [_][]const u8{ "LowBirthWgt", "Married", "AgeGroup", "Race", "Drinking", "Death", "Smoking", "SomeCollege" };
+    const lens = [_]usize{ 3, 3, 8, 9, 3, 3, 3, 3 };
+    for (w.columns.items, 0..) |c, k| {
+        try std.testing.expectEqualStrings(names[k], c.name);
+        try std.testing.expectEqual(k == 2, c.type == .num);
+        try std.testing.expectEqual(@as(?usize, lens[k]), c.len);
+    }
+    const first = [_][8][]const u8{
+        .{ "No", "No", "3", "Asian", "No", "No", "No", "Yes" },   .{ "No", "No", "2", "White", "No", "No", "No", "No" },
+        .{ "Yes", "Yes", "2", "Native", "No", "Yes", "No", "No" }, .{ "No", "No", "2", "White", "No", "No", "No", "No" },
+        .{ "No", "No", "2", "White", "No", "No", "No", "Yes" },
+    };
+    for (first, 0..) |row, i| for (row, 0..) |f, k| {
+        const v = w.rows.items[i][k];
+        if (k == 2) try std.testing.expectEqual(try std.fmt.parseFloat(f64, f), v.num) else try std.testing.expectEqualStrings(f, std.mem.trimEnd(u8, v.str, " "));
+    };
+}
