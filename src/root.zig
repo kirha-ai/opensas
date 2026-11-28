@@ -133,6 +133,7 @@ test {
     _ = @import("stat/tree.zig");
     _ = @import("stat/simnormal.zig");
     _ = @import("stat/hp_shared.zig");
+    _ = @import("stat/effect_spline.zig");
     _ = @import("stat/surveyimpute.zig");
     _ = @import("stat/stepdisc.zig");
     _ = @import("stat/hpmixed.zig");

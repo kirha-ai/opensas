@@ -3462,7 +3462,11 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         }
     } else if (eqi(proc, "glmselect")) {
         var body: std.ArrayList(u8) = .empty;
-        try sas.glmselect.run(pcx, &body, toks);
+        sas.glmselect.run(pcx, &body, toks) catch |e| {
+            // STAT-COMMON-023: SAS prints Model Information before some EFFECT errors.
+            if (body.items.len > 0) try out.appendSlice(a, body.items);
+            return e;
+        };
         if (body.items.len > 0) {
             try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);

@@ -15,6 +15,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const reg_fit = @import("reg_fit.zig");
 const ecol = @import("effect_collection.zig");
+const spline_none = @import("glmselect_spline.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
@@ -833,6 +834,8 @@ fn summaryKey(a: A, out: *Out, names: Names, st: Step, k: usize) !void {
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
+    // STAT-COMMON-023: EFFECT SPLINE with SELECTION=NONE has its own narrow path.
+    if (spline_none.wants(t)) return spline_none.run(cx, out, t);
     const a = cx.arena;
     const s = try parse(cx, t);
     // Execution boundary of this ticket.
@@ -1039,4 +1042,5 @@ fn pvalue(a: A, p: f64) ![]const u8 {
 
 test {
     _ = @import("glmselect_tests.zig");
+    _ = @import("glmselect_spline.zig");
 }

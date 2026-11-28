@@ -1,0 +1,499 @@
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    8
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    sp                  2           7       11.9849*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   6      597.27113       99.54519      65.10    0.0001
+Error                   5        7.64554        1.52911                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.23657
+Dependent Mean       14.91667
+R-Square               0.9874
+Adj R-Sq               0.9722
+AIC                  22.59059
+AICC                 70.59059
+SBC                  11.98493
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1        7.313648       18.139111       0.40      0.7035
+sp        1     1       -8.587762       23.530146      -0.36      0.7301
+sp        2     1       -2.942744       19.440278      -0.15      0.8856
+sp        3     1        0.880657       17.624993       0.05      0.9621
+sp        4     1        8.103376       19.122349       0.42      0.6893
+sp        5     1       13.406279       16.629931       0.81      0.4568
+sp        6     1       21.764264       22.081306       0.99      0.3696
+sp        7     0               0               .        .         .    
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    6
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    sp                  2           5       11.0675*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   4      594.19977      148.54994      97.03    <.0001
+Error                   7       10.71690        1.53099                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.23733
+Dependent Mean       14.91667
+R-Square               0.9823
+Adj R-Sq               0.9722
+AIC                  22.64298
+AICC                 39.44298
+SBC                  11.06752
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1       25.040845        1.023614      24.46      <.0001
+sp        1     1      -20.885915        1.518622     -13.75      <.0001
+sp        2     1      -17.815493        1.447673     -12.31      <.0001
+sp        3     1      -12.442254        1.347381      -9.23      <.0001
+sp        4     1       -3.933803        1.507220      -2.61      0.0349
+sp        5     0               0               .        .         .    
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    5
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    tp                  2           5        8.9995*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   4      595.89627      148.97407     115.61    <.0001
+Error                   7        9.02040        1.28863                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.13518
+Dependent Mean       14.91667
+R-Square               0.9851
+Adj R-Sq               0.9766
+AIC                  20.57498
+AICC                 37.37498
+SBC                   8.99951
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1        2.692730        2.153622       1.25      0.2514
+tp        1     1        1.299889        1.460234       0.89      0.4029
+tp        2     1        0.091282        0.210104       0.43      0.6770
+tp        3     1       -0.027107        0.337958      -0.08      0.9383
+tp        4     1       -0.408451        0.337958      -1.21      0.2661
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    4
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    nc                  2           4        8.8158*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   3      593.98945      197.99648     144.96    <.0001
+Error                   8       10.92722        1.36590                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.16872
+Dependent Mean       14.91667
+R-Square               0.9819
+Adj R-Sq               0.9752
+AIC                  20.87620
+AICC                 30.87620
+SBC                   8.81583
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1        2.306131        1.248558       1.85      0.1019
+nc        1     1        1.721161        0.382598       4.50      0.0020
+nc        2     1        0.342189        0.246415       1.39      0.2024
+nc        3     1       -0.601873        0.402675      -1.49      0.1734
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    6
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    db                  2           5        9.5541*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   4      595.46960      148.86740     110.31    <.0001
+Error                   7        9.44707        1.34958                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.16171
+Dependent Mean       14.91667
+R-Square               0.9844
+Adj R-Sq               0.9755
+AIC                  21.12958
+AICC                 37.92958
+SBC                   9.55411
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1       24.733151        1.002809      24.66      <.0001
+db        1     1      -20.653389        1.486687     -13.89      <.0001
+db        2     1      -18.436382        1.840285     -10.02      <.0001
+db        3     1      -13.522990        1.332881     -10.15      <.0001
+db        4     1       -1.844938        2.022866      -0.91      0.3921
+db        5     0               0               .        .         .    
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    4
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    nc                  2           3        9.5662*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   2      590.60808      295.30404     185.74    <.0001
+Error                   9       14.30859        1.58984                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.26089
+Dependent Mean       14.91667
+R-Square               0.9763
+Adj R-Sq               0.9711
+AIC                  22.11144
+AICC                 27.82572
+SBC                   9.56616
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1        1.286964        1.103757       1.17      0.2736
+nc        1     0               0               .        .         .    
+nc        2     1        2.156446        0.253678       8.50      <.0001
+nc        3     1       -0.030298        0.055934      -0.54      0.6012
+
+The GLMSELECT Procedure
+
+Data Set              WORK.WITHMISS
+Dependent Variable                y
+Selection Method               None
+
+
+Number of Observations Read          14
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    4
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    sp                  2           3        9.2606*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   2      590.96781      295.48390     190.65    <.0001
+Error                   9       13.94886        1.54987                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.24494
+Dependent Mean       14.91667
+R-Square               0.9769
+Adj R-Sq               0.9718
+AIC                  21.80589
+AICC                 27.52018
+SBC                   9.26061
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1       27.540639        1.104253      24.94      <.0001
+sp        1     1      -24.147945        1.288281     -18.74      <.0001
+sp        2     1      -11.161644        1.539284      -7.25      <.0001
+sp        3     0               0               .        .         .    
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+       Dimensions
+
+Number of Effects       2
+Number of Parameters    6
+
+The GLMSELECT Procedure
+
+                  Least Squares Summary
+ 
+         Effect         Number      Number
+ Step    Entered    Effects In    Parms In           SBC 
+
+    0    Intercept           1           1       49.5271 
+---------------------------------------------------------
+    1    sp                  2           5        9.0760*
+
+               * Optimal Value of Criterion
+
+The GLMSELECT Procedure
+Least Squares Model (No Selection)
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   4      595.83860      148.95965     114.86    <.0001
+Error                   7        9.07806        1.29687                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE              1.13880
+Dependent Mean       14.91667
+R-Square               0.9850
+Adj R-Sq               0.9764
+AIC                  20.65145
+AICC                 37.45145
+SBC                   9.07598
+
+
+                          Parameter Estimates
+ 
+                                         Standard
+Parameter      DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept       1       24.126432        3.271230       7.38      0.0002
+sp        1     1      -22.579351        4.884149      -4.62      0.0024
+sp        2     1      -18.882952        3.979819      -4.74      0.0021
+sp        3     1      -10.708920        2.951413      -3.63      0.0084
+sp        4     1        1.249334        4.540267       0.28      0.7911
+sp        5     0               0               .        .         .    
