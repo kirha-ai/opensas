@@ -3226,6 +3226,13 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
             return diags.fail(error.ParseError, 0, "PROC TRANSPOSE: ID variable {s} not found in the input data set.", .{idv});
         try idIdx.append(arena, iix);
     }
+    // Verified (SAS 9.4, STAT-PLAN-005; the PROC PLAN Examples 93.3/93.4
+    // technique `data=x(rename=(Plot=_NAME_))`): with no ID statement, an
+    // input variable named _NAME_ (not a BY variable) names the columns as an
+    // ID variable would (char 'p1','p2' -> p1 p2; numeric 3, 4 -> 3 4 under
+    // VALIDVARNAME=ANY, _1.._8 under V7 in Output 93.3.2).
+    if (ids.items.len == 0) if (ds.indexOf("_NAME_")) |nix| if (!idxIn(byIdx.items, nix))
+        try idIdx.append(arena, nix);
     const has_id = idIdx.items.len > 0;
     // IDLABEL without ID is a SAS no-op (no ID-named columns to label); with ID,
     // an unknown var fails loud like ID/BY/COPY above.

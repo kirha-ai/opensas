@@ -17,8 +17,9 @@
 //! see `Gen.level`. STAT-PLAN-004 adds interactive RUN groups (`Session`,
 //! `continuation`), TREATMENTS attachment (`parseGroup`), the SEED= restart
 //! of plans with treatments (`runGroup`) and PERM/COMB treatments wider than
-//! the lowest plot factor. Everything else (value settings, ...) is a D-009
-//! gap raised before any output.
+//! the lowest plot factor. STAT-PLAN-005 (Randomizing Designs) adds the
+//! OUTPUT association type `name RANDOM|ORDERED` (`drawAssoc`). Everything
+//! else (value settings, ...) is a D-009 gap raised before any output.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -73,7 +74,12 @@ pub const Spec = struct {
     plan_lines: []const usize = &.{},
     out_line: usize = 0,
     next: usize = 0,
+    /// STAT-PLAN-005: OUTPUT factor-value-settings `name RANDOM|ORDERED`
+    /// (association type, p.7580) without NVALS=/CVALS=; `random` per entry.
+    assoc: []const Assoc = &.{},
 };
+
+pub const Assoc = struct { name: []const u8, random: bool };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -272,6 +278,7 @@ fn parseGroup(cx: proc.ProcCtx, t: []const lex.Token, start: usize, sess: *Sessi
     // t; factors b -> b has none); with no plan to attach to it stays
     // pending for the next FACTORS statement only.
     var unassigned: std.ArrayList(usize) = .empty;
+    var assoc: std.ArrayList(Assoc) = .empty;
     var last_block: []const usize = &.{};
     var prev_trt = false;
     var closed = false;
@@ -354,6 +361,13 @@ fn parseGroup(cx: proc.ProcCtx, t: []const lex.Token, start: usize, sess: *Sessi
                     if (at(t, q, .lparen)) return gap(cx, l, "data set options in the OUTPUT statement are not implemented (STAT-PLAN-006)", .{});
                     if (kw(t, k, "out")) s.out = name else s.data = name;
                     k = q;
+                } else if (at(t, k, .name) and (kw(t, k + 1, "random") or kw(t, k + 1, "ordered")) and !kw(t, k, "nvals") and !kw(t, k, "cvals")) {
+                    // STAT-PLAN-005 (Randomizing Designs, p.7587): an
+                    // association type alone; NVALS=/CVALS= stay STAT-PLAN-006.
+                    for (assoc.items) |x| if (eq(x.name, t[k].text))
+                        return gap(cx, l, "factor {s} named twice in OUTPUT is not verified (STAT-PLAN-006)", .{t[k].text});
+                    try assoc.append(a, .{ .name = t[k].text, .random = kw(t, k + 1, "random") });
+                    k += 2;
                 } else if (at(t, k, .name)) {
                     return gap(cx, l, "OUTPUT factor-value-settings ({s}) are not implemented (STAT-PLAN-006)", .{t[k].text});
                 } else return invalid(cx, t, k);
@@ -370,6 +384,7 @@ fn parseGroup(cx: proc.ProcCtx, t: []const lex.Token, start: usize, sess: *Sessi
     s.plan_treatments = trts.items;
     s.plan_lines = lines.items;
     s.warnings = warns.items;
+    s.assoc = assoc.items;
     if (trts.items.len > 0) s.treatments = trts.items[trts.items.len - 1];
     return .{ .spec = s, .next = i, .closed = closed, .quit = quit };
 }
@@ -757,7 +772,67 @@ fn noteDataset(cx: proc.ProcCtx, member: []const u8, o: *const Dataset) !void {
     try cx.diags.note(0, "The data set {s}{s} has {d} observations and {d} variables.", .{ prefix, upper, o.rows.items.len, o.columns.items.len });
 }
 
-fn writeOutput(cx: proc.ProcCtx, s: Spec, factors: []const Factor, rows: []const Row) diag.Error!void {
+/// STAT-PLAN-005: the RANDOM association of OUTPUT values with factor levels
+/// (p.7580, "Randomizing Designs" p.7587: one random reassignment of each
+/// crossed factor's values for the whole design). Verified (SAS 9.4, batched
+/// runs): one map per named factor, in FACTORS-then-TREATMENTS order whatever
+/// the OUTPUT order; each is a backward Fisher-Yates pass over all n values
+/// (i = n-1 .. 0, j = floor(u (i+1)), swap), n draws; the maps are drawn
+/// BEFORE the plan (seed=12345 a=3 b=2 with `b random` lists the plan of the
+/// stream two draws later and ends at seed 1047443282 after 11 draws).
+/// Result: per factor (then treatment) of the plan, the level -> value map.
+fn drawAssoc(cx: proc.ProcCtx, sess: *Session, s: Spec) diag.Error![]const ?[]const usize {
+    const a = cx.arena;
+    if (s.plans.len == 0) return &.{};
+    const l = s.out_line;
+    var any_random = false;
+    for (s.assoc) |x| any_random = any_random or x.random;
+    const factors = s.plans[s.plans.len - 1];
+    const trts = s.plan_treatments[s.plan_treatments.len - 1];
+    const all = try a.alloc(Factor, factors.len + trts.len);
+    @memcpy(all[0..factors.len], factors);
+    @memcpy(all[factors.len..], trts);
+    for (s.assoc) |x| {
+        var found = false;
+        for (all) |f| found = found or eq(f.name, x.name);
+        if (!found) return cx.diags.fail(error.ParseError, l, "PROC PLAN: OUTPUT names {s}, which is not a factor of the last plan.", .{x.name});
+    }
+    const maps = try a.alloc(?[]const usize, all.len);
+    @memset(maps, null);
+    if (!any_random) return maps;
+    if (s.plans.len != 1) return gap(cx, l, "an OUTPUT RANDOM association in a RUN group with several plans is not verified", .{});
+    if (sess.noted) return gap(cx, l, "an OUTPUT RANDOM association after an earlier RUN group is not verified", .{});
+    if (trts.len > 0) for (all) |f| if (f.kind == .random)
+        return gap(cx, l, "an OUTPUT RANDOM association with TREATMENTS and a RANDOM selection is not verified", .{});
+    for (all, maps) |f, *mp| {
+        var random = false;
+        for (s.assoc) |x| if (eq(x.name, f.name)) {
+            random = x.random;
+        };
+        if (!random) continue;
+        mp.* = try assocPerm(a, &sess.rng, f.n);
+    }
+    return maps;
+}
+
+/// One RANDOM association map over 1..n (backward Fisher-Yates, n draws).
+fn assocPerm(a: A, rng: *Rng, n: usize) ![]usize {
+    const v = try ident(a, n);
+    var i = n;
+    while (i > 0) {
+        i -= 1;
+        const j: usize = @intFromFloat(@floor(rng.next() * @as(f64, @floatFromInt(i + 1))));
+        std.mem.swap(usize, &v[i], &v[j]);
+    }
+    return v;
+}
+
+fn mapped(maps: []const ?[]const usize, k: usize, level: usize) f64 {
+    if (k < maps.len) if (maps[k]) |m| return @floatFromInt(m[level - 1]);
+    return @floatFromInt(level);
+}
+
+fn writeOutput(cx: proc.ProcCtx, s: Spec, factors: []const Factor, rows: []const Row, maps: []const ?[]const usize) diag.Error!void {
     const a = cx.arena;
     const member = s.out.?;
     const o = try a.create(Dataset);
@@ -788,8 +863,8 @@ fn writeOutput(cx: proc.ProcCtx, s: Spec, factors: []const Factor, rows: []const
             }
             if (pos) |p| {
                 const r = rows[p / low.m];
-                for (factors[0 .. factors.len - 1], 0..) |_, k| vals[cols[k]] = .{ .num = @floatFromInt(r.outer[k]) };
-                vals[cols[factors.len - 1]] = .{ .num = @floatFromInt(r.fields[0][p % low.m]) };
+                for (factors[0 .. factors.len - 1], 0..) |_, k| vals[cols[k]] = .{ .num = mapped(maps, k, r.outer[k]) };
+                vals[cols[factors.len - 1]] = .{ .num = mapped(maps, factors.len - 1, r.fields[0][p % low.m]) };
             }
             try o.appendRow(vals);
         }
@@ -798,8 +873,8 @@ fn writeOutput(cx: proc.ProcCtx, s: Spec, factors: []const Factor, rows: []const
         for (s.treatments) |f| _ = try o.addColumn(f.name, .num);
         for (rows) |r| for (0..low.m) |i| {
             const vals = try a.alloc(Value, o.columns.items.len);
-            for (r.outer, 0..) |v, k| vals[k] = .{ .num = @floatFromInt(v) };
-            for (r.fields, 0..) |fv, k| vals[r.outer.len + k] = .{ .num = @floatFromInt(fv[i]) };
+            for (r.outer, 0..) |v, k| vals[k] = .{ .num = mapped(maps, k, v) };
+            for (r.fields, 0..) |fv, k| vals[r.outer.len + k] = .{ .num = mapped(maps, r.outer.len + k, fv[i]) };
             try o.appendRow(vals);
         };
     }
@@ -814,6 +889,9 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
     var last_factors: []const Factor = &.{};
     var last_trts: []Factor = &.{};
     for (s.warnings) |w| try cx.diags.warnStatus(s.line, "{s}", .{w});
+    const maps = try drawAssoc(cx, sess, s);
+    var drew_assoc = false;
+    for (maps) |m| drew_assoc = drew_assoc or m != null;
     // Every plan is generated and rendered before anything is listed or
     // written, so a gap never leaves a partial listing behind.
     var page: Out = .empty;
@@ -837,7 +915,11 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
             // group lists the one-group plan and ends at seed 1400568975
             // after 24 draws); a plan without treatments continues the
             // stream where the last plan left it.
-            sess.rng.state = @intCast(sess.seed);
+            // STAT-PLAN-005: verified (SAS 9.4) the RANDOM association draws
+            // are kept (a 4x4 cyclic Latin square with three RANDOM maps ends
+            // at seed 1017088164, 12 draws after SEED=37430); drawAssoc only
+            // allows this in a first group whose plan draws nothing.
+            if (!drew_assoc) sess.rng.state = @intCast(sess.seed);
         }
         // Each plan restarts its treatments' CYCLIC/PERM/COMB state.
         const treatments = try a.dupe(Factor, treatments0);
@@ -867,7 +949,7 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
         } else if (last_factors.len > 0) {
             var so = s;
             so.treatments = last_trts;
-            try writeOutput(cx, so, last_factors, last_rows);
+            try writeOutput(cx, so, last_factors, last_rows, maps);
         }
     }
     try body.appendSlice(a, page.items);
@@ -1197,4 +1279,62 @@ test "STAT-PLAN-004 enumeration and Monte Carlo checks of the selection designs"
         const p = 1.0 / 24.0;
         try std.testing.expect(@abs(@as(f64, @floatFromInt(c.*)) - nf * p) <= 5 * @sqrt(nf * p * (1 - p)));
     }
+}
+
+test "STAT-PLAN-005 RANDOM association maps: SAS streams, enumeration, Monte Carlo" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4 OUT= listings and log end seeds (tests/corpus/stat_plan005_randomizing).
+    var rng: Rng = .{ .state = 37430 };
+    try std.testing.expectEqualSlices(usize, &.{ 3, 4, 2, 1 }, try assocPerm(a, &rng, 4));
+    try std.testing.expectEqualSlices(usize, &.{ 4, 2, 1, 3 }, try assocPerm(a, &rng, 4));
+    try std.testing.expectEqualSlices(usize, &.{ 3, 1, 2, 4 }, try assocPerm(a, &rng, 4));
+    try std.testing.expectEqual(@as(u64, 1017088164), rng.state);
+    rng = .{ .state = 27371 };
+    try std.testing.expectEqualSlices(usize, &.{ 4, 2, 1, 3 }, try assocPerm(a, &rng, 4));
+    try std.testing.expectEqual(@as(u64, 692779), rng.state);
+    rng = .{ .state = 12345 };
+    const h = try assocPerm(a, &rng, 5);
+    try std.testing.expectEqualSlices(usize, &.{ 5, 1 }, h[0..2]);
+    try std.testing.expectEqual(@as(u64, 394758506), rng.state);
+    // Enumeration: the n! draw sequences (j_i in 0..i) map one-to-one onto
+    // the n! permutations, so every map has probability exactly 1/n!.
+    var seen = std.AutoHashMap([4]usize, void).init(a);
+    for (0..24) |code| {
+        var v = [4]usize{ 1, 2, 3, 4 };
+        var c = code;
+        var i: usize = 4;
+        while (i > 0) {
+            i -= 1;
+            const j = c % (i + 1);
+            c /= i + 1;
+            std.mem.swap(usize, &v[i], &v[j]);
+        }
+        try seen.put(v, {});
+    }
+    try std.testing.expectEqual(@as(usize, 24), seen.count());
+    // Monte Carlo, N = 24000 maps of n = 4: each permutation count ~ Bin(N,
+    // 1/24): mean 1000, sd sqrt(N p (1-p)) = 30.96, bound 5 sd = 155; map(1)
+    // is uniform on 1..4: mean 2.5, variance (n^2-1)/12 = 1.25, sd of the
+    // mean sqrt(1.25/N) = 0.00722, bound 5 sd = 0.0361; P(map(1)=k) = 1/4
+    // with sd sqrt(p(1-p)/N) = 0.0028, bound 5 sd = 0.014.
+    var counts = std.AutoHashMap([4]usize, usize).init(a);
+    var first = [4]usize{ 0, 0, 0, 0 };
+    var sum: f64 = 0;
+    rng = .{ .state = 20261128 };
+    const N = 24000;
+    for (0..N) |_| {
+        const v = try assocPerm(a, &rng, 4);
+        const g = try counts.getOrPut(v[0..4].*);
+        if (!g.found_existing) g.value_ptr.* = 0;
+        g.value_ptr.* += 1;
+        first[v[0] - 1] += 1;
+        sum += @floatFromInt(v[0]);
+    }
+    try std.testing.expectEqual(@as(usize, 24), counts.count());
+    var it = counts.valueIterator();
+    while (it.next()) |c| try std.testing.expect(@abs(@as(f64, @floatFromInt(c.*)) - 1000.0) <= 155.0);
+    try std.testing.expect(@abs(sum / N - 2.5) <= 0.0361);
+    for (first) |c| try std.testing.expect(@abs(@as(f64, @floatFromInt(c)) / N - 0.25) <= 0.014);
 }
