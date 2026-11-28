@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 89 verification at exact SHA `41962fb840dbdc445f73e387bc3d2741c2d86061` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3029/3029 unit tests**, **3028/3028 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-HPSPLIT-001, STAT-PLS-001 (new PROC PLS default fit).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-CALIS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-TRANSREG-001, dev5 STAT-IRT-001, dev6 STAT-SPP-001, dev7 STAT-HPFMM-001.
-- **Counts:** 84 DONE, 178 PARK, 7 DOING, 1157 TODO.
+- **Live slots (auto):** dev1 STAT-CALIS-001, dev2 STAT-PRINT-001, dev3 STAT-HPCANDISC-001, dev3 STAT-PLAN-005, dev4 STAT-HPPLS-001, dev5 STAT-HPQUANTSELECT-001, dev6 STAT-SPP-001, dev7 STAT-HPFMM-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-PLAN-005 (DONE candidate), STAT-TRANSREG-001 (PARK), STAT-IRT-001 (PARK).
+- **Counts:** 84 DONE, 180 PARK, 8 DOING, 1154 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `41962fb840dbdc445f73e387bc3d2741c2d86061` (batch 89; batch 88 was `e9d9f50dfa9df87eaa0af04582fb89c97c54a40e`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -6425,7 +6426,7 @@ Source: S154, Chapter 57, `The HPCANDISC Procedure`, PDF pp. 4475–4502. Tasks 
 
 <a id="stat-hpcandisc-001"></a>
 
-### [TODO] STAT-HPCANDISC-001 — HPCANDISC — Data input, variable roles, and basic options
+### [DOING @dev3] STAT-HPCANDISC-001 — HPCANDISC — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 57 / `PROC HPCANDISC Statement` (PDF pp. 4483–4487); S154 / Chapter 57 / `BY Statement` (PDF p. 4487); S154 / Chapter 57 / `CLASS Statement` (PDF p. 4487); S154 / Chapter 57 / `FREQ Statement` (PDF pp. 4487–4488); S154 / Chapter 57 / `ID Statement` (PDF p. 4488); S154 / Chapter 57 / `VAR Statement` (PDF p. 4488); S154 / Chapter 57 / `WEIGHT Statement` (PDF pp. 4488–4489); S154 / Chapter 57 / `Missing Values` (PDF p. 4489).
 - Scope: Integrate PROC HPCANDISC declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLASS; FREQ; ID; VAR; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -7316,7 +7317,7 @@ Source: S154, Chapter 64, `The HPPLS Procedure`, PDF pp. 4905–4942. Tasks in t
 
 <a id="stat-hppls-001"></a>
 
-### [TODO] STAT-HPPLS-001 — HPPLS — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-HPPLS-001 — HPPLS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 64 / `PROC HPPLS Statement` (PDF pp. 4916–4919); S154 / Chapter 64 / `BY Statement` (PDF pp. 4919–4920); S154 / Chapter 64 / `ID Statement` (PDF p. 4920); S154 / Chapter 64 / `Missing Values` (PDF p. 4931).
 - Scope: Integrate PROC HPPLS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -7533,7 +7534,7 @@ Source: S154, Chapter 66, `The HPQUANTSELECT Procedure`, PDF pp. 4971–5018. Ta
 
 <a id="stat-hpquantselect-001"></a>
 
-### [TODO] STAT-HPQUANTSELECT-001 — HPQUANTSELECT — Data input, variable roles, and basic options
+### [DOING @dev5] STAT-HPQUANTSELECT-001 — HPQUANTSELECT — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 66 / `PROC HPQUANTSELECT Statement` (PDF pp. 4985–4987); S154 / Chapter 66 / `BY Statement` (PDF p. 4987); S154 / Chapter 66 / `ID Statement` (PDF pp. 4988–4989); S154 / Chapter 66 / `WEIGHT Statement` (PDF p. 4995).
 - Scope: Integrate PROC HPQUANTSELECT declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -8285,7 +8286,7 @@ Source: S154, Chapter 72, `The IRT Procedure`, PDF pp. 5295–5388. Tasks in thi
 
 <a id="stat-irt-001"></a>
 
-### [DOING @dev5] STAT-IRT-001 — IRT — Data input, variable roles, and basic options
+### [PARK] STAT-IRT-001 — IRT — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 72 / `PROC IRT Statement` (PDF pp. 5302–5313); S154 / Chapter 72 / `BY Statement` (PDF pp. 5313–5314); S154 / Chapter 72 / `FREQ Statement` (PDF p. 5332); S154 / Chapter 72 / `VAR Statement` (PDF pp. 5336–5337); S154 / Chapter 72 / `WEIGHT Statement` (PDF pp. 5339–5340); S154 / Chapter 72 / `Missing Values` (PDF p. 5351).
 - Scope: Integrate PROC IRT declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; VAR; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -16266,7 +16267,7 @@ Source: S154, Chapter 126, `The TRANSREG Procedure`, PDF pp. 10341–10568. Task
 
 <a id="stat-transreg-001"></a>
 
-### [DOING @dev4] STAT-TRANSREG-001 — TRANSREG — Data input, variable roles, and basic options
+### [PARK] STAT-TRANSREG-001 — TRANSREG — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 126 / `PROC TRANSREG Statement` (PDF pp. 10363–10370); S154 / Chapter 126 / `BY Statement` (PDF p. 10370); S154 / Chapter 126 / `FREQ Statement` (PDF pp. 10370–10371); S154 / Chapter 126 / `ID Statement` (PDF p. 10371); S154 / Chapter 126 / `WEIGHT Statement` (PDF p. 10409); S154 / Chapter 126 / `Missing Values` (PDF pp. 10474–10475); S154 / Chapter 126 / `Missing Values, UNTIE, and Hypothesis Tests` (PDF pp. 10475–10476).
 - Scope: Integrate PROC TRANSREG declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; WEIGHT; Missing Values; Missing Values, UNTIE, and Hypothesis Tests; apply this procedure's rules for missing values, variable roles, and observation selection.
