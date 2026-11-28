@@ -35,7 +35,14 @@ pub const Term = struct {
     /// CLASS factors the effect is nested within (indices into Spec.classes).
     nested: []const usize = &.{},
 };
-pub const Param = enum { glm, ref, effect };
+/// p.8739 PARAM= values; the last six are the "Other Parameterizations" of
+/// Chapter 20 (PDF pp.418-420), coded per level in `design`.
+pub const Param = enum { glm, ref, effect, ordinal, poly, orth_effect, orth_ordinal, orth_poly, orth_ref };
+/// Parameterizations whose design values are tabulated per level (decimal
+/// Class Level Information, generated parameter names).
+fn tabulated(p: Param) bool {
+    return @intFromEnum(p) >= @intFromEnum(Param.ordinal);
+}
 /// One CLASS variable with its resolved options (p.8738-8740).
 pub const ClassVar = struct {
     column: usize,
@@ -43,6 +50,9 @@ pub const ClassVar = struct {
     ref: levels.Reference = .last,
     order: levels.Order = .formatted,
     desc: bool = false,
+    /// REF= / ORDER= / DESC written for this variable (directly or globally).
+    explicit_ref: bool = false,
+    explicit_order: bool = false,
 };
 
 pub const Spec = struct {
@@ -283,9 +293,7 @@ fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, o: *ClassOpts,
     } else if (eq(word, "param") and valued) {
         if (!at(t, i.* + 2, .name)) return invalid(cx, t, i.* + 2);
         const v = t[i.* + 2].text;
-        o.param = if (eq(v, "glm")) .glm else if (eq(v, "ref") or eq(v, "reference")) .ref else if (eq(v, "effect")) .effect else if (oneOf(v, &.{ "ordinal", "thermometer", "polynomial", "poly", "ortheffect", "orthordinal", "orthotherm", "orthpoly", "orthref" }))
-            return gap(cx, t[i.*].line, "CLASS PARAM={s} is not implemented", .{v})
-        else
+        o.param = if (eq(v, "glm")) .glm else if (eq(v, "ref") or eq(v, "reference")) .ref else if (eq(v, "effect")) .effect else if (eq(v, "ordinal") or eq(v, "thermometer")) .ordinal else if (eq(v, "polynomial") or eq(v, "poly")) .poly else if (eq(v, "ortheffect")) .orth_effect else if (eq(v, "orthordinal") or eq(v, "orthotherm")) .orth_ordinal else if (eq(v, "orthpoly")) .orth_poly else if (eq(v, "orthref")) .orth_ref else
             return invalid(cx, t, i.* + 2);
         // p.8739: GLM "can be used only in a global option".
         if (o.param.? == .glm and !global) return invalid(cx, t, i.* + 2);
@@ -355,7 +363,7 @@ fn resolveClasses(a: A, list: ClassList) ![]ClassVar {
     for (list.vars.items, list.own.items, 0..) |c, o, k| {
         const g = list.global;
         const param: Param = if (g.param != null and g.param.? == .glm) .glm else if (o.param) |pp| pp else if (g.param) |pp| pp else if (individual) .effect else .glm;
-        out[k] = .{ .column = c, .param = param, .ref = o.ref orelse g.ref orelse .last, .order = o.order orelse g.order orelse .formatted, .desc = o.desc or g.desc };
+        out[k] = .{ .column = c, .param = param, .ref = o.ref orelse g.ref orelse .last, .order = o.order orelse g.order orelse .formatted, .desc = o.desc or g.desc, .explicit_ref = o.ref != null or g.ref != null, .explicit_order = o.order != null or g.order != null or o.desc or g.desc };
     }
     return out;
 }
@@ -824,7 +832,13 @@ pub fn zCritical(alpha: f64) f64 {
 }
 
 fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
-    const text = try std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
+    // A decimal tie computed a few ulps low rounds away from zero like SAS
+    // (SAS 9.4 reference: a GLM cell-mean intercept of 67/32 prints 2.0938).
+    const scale = std.math.pow(f64, 10, @floatFromInt(decimals));
+    const scaled = x * scale;
+    const frac = @abs(scaled - @trunc(scaled));
+    const y = if (@abs(frac - 0.5) < 1e-9 * @max(1, @abs(scaled))) (@trunc(scaled) + std.math.sign(x)) / scale else x;
+    const text = try std.fmt.allocPrint(a, "{d:.[1]}", .{ y, decimals });
     // SAS never prints a negative zero, but a small negative value keeps its
     // sign (SAS 9.4 reference: an age*age estimate of -0.0000).
     if (text[0] == '-' and x == 0) {
@@ -976,7 +990,43 @@ pub const Dz = struct {
     labels: []const []const []const u8,
     /// Per CLASS variable: the reference position (full-rank coding).
     refs: []const usize,
+    /// Per CLASS variable: design value of level i in column c, row-major
+    /// over `width[k]` columns; columns index levels for GLM/REF/EFFECT.
+    coding: []const []const f64,
+    width: []const usize,
+    /// Per CLASS variable: the name shown for column c in the parameter
+    /// estimates (the level label, or POLY1, OPOLY1, ... p.8740).
+    names: []const []const []const u8,
 };
+
+/// Gram-Schmidt orthogonalization (Chapter 20 PDF p.420) of the per-level
+/// columns `base` (n levels x m) against the intercept and each other; each
+/// result column is scaled to a sum of squares of n.
+pub fn orthogonalize(a: A, base: []f64, n: usize, m: usize) ![]f64 {
+    const q = try a.alloc(f64, n * (m + 1));
+    for (0..n) |i| q[i * (m + 1)] = 1;
+    for (0..m) |c| {
+        for (0..n) |i| q[i * (m + 1) + c + 1] = base[i * m + c];
+        for (0..c + 1) |d| {
+            var num: f64 = 0;
+            var den: f64 = 0;
+            for (0..n) |i| {
+                num += q[i * (m + 1) + c + 1] * q[i * (m + 1) + d];
+                den += q[i * (m + 1) + d] * q[i * (m + 1) + d];
+            }
+            for (0..n) |i| q[i * (m + 1) + c + 1] -= num / den * q[i * (m + 1) + d];
+        }
+        var ss: f64 = 0;
+        for (0..n) |i| ss += q[i * (m + 1) + c + 1] * q[i * (m + 1) + c + 1];
+        const scale = @sqrt(@as(f64, @floatFromInt(n)) / ss);
+        for (0..n) |i| q[i * (m + 1) + c + 1] *= scale;
+    }
+    const out = try a.alloc(f64, n * m);
+    for (0..n) |i| for (0..m) |c| {
+        out[i * m + c] = q[i * (m + 1) + c + 1];
+    };
+    return out;
+}
 
 fn code(cv: ClassVar, level: usize, col_level: usize, ref: usize) f64 {
     if (level == col_level) return 1;
@@ -995,6 +1045,9 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
     const unit_level = try a.alloc([]usize, s.classes.len);
     const labels = try a.alloc([]const []const u8, s.classes.len);
     const refs = try a.alloc(usize, s.classes.len);
+    const coding = try a.alloc([]const f64, s.classes.len);
+    const width = try a.alloc(usize, s.classes.len);
+    const cnames = try a.alloc([]const []const u8, s.classes.len);
     if (s.classes.len > 0) {
         const rows = try a.alloc([]const Value, units.len);
         for (units, rows) |u, *r| r.* = u.row;
@@ -1003,6 +1056,21 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
             const n = map.levels.len;
             const order = try a.alloc(usize, n); // final position -> sorted index
             for (order, 0..) |*o, j| o.* = if (cv.desc) n - 1 - j else j;
+            if (tabulated(cv.param)) {
+                // ponytail: only the default level order and reference are
+                // verified for the tabulated codings (p.8739 ORDER= note).
+                if (cv.explicit_order or cv.explicit_ref) return gap(cx, 0, "REF=, ORDER= or DESC with CLASS PARAM={s} are not verified", .{@tagName(cv.param)});
+                // p.8739: POLY/ORTHPOLY order numeric levels by internal value.
+                if ((cv.param == .poly or cv.param == .orth_poly) and ds.columns.items[cv.column].type == .num) {
+                    const Ctx = struct {
+                        lv: []const levels.Level,
+                        fn lt(c: @This(), x: usize, y: usize) bool {
+                            return c.lv[x].value.num < c.lv[y].value.num;
+                        }
+                    };
+                    std.mem.sort(usize, order, Ctx{ .lv = map.levels }, Ctx.lt);
+                }
+            }
             const lab = try a.alloc([]const u8, n);
             for (order, 0..) |o, j| lab[j] = map.levels[o].label;
             var ref: usize = switch (cv.ref) {
@@ -1032,6 +1100,51 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
             rank[k] = inv;
             labels[k] = lab;
             refs[k] = ref;
+            const w = if (tabulated(cv.param)) n - 1 else n;
+            const cm = try a.alloc(f64, n * w);
+            const nm = try a.alloc([]const u8, w);
+            if (!tabulated(cv.param)) {
+                for (0..n) |i| for (0..n) |c| {
+                    cm[i * n + c] = code(cv, i, c, ref);
+                };
+                @memcpy(nm, lab);
+            } else {
+                // Chapter 20 PDF pp.418-420, reference level last for the
+                // EFFECT/REF bases, first level the baseline for ORDINAL.
+                const base = try a.alloc(f64, n * w);
+                for (0..n) |i| for (0..w) |c| {
+                    base[i * w + c] = switch (cv.param) {
+                        .ordinal, .orth_ordinal => if (i >= c + 1) 1 else 0,
+                        .poly, .orth_poly => blk: {
+                            const x: f64 = if (ds.columns.items[cv.column].type == .num) map.levels[order[i]].value.num else @floatFromInt(i + 1);
+                            break :blk std.math.pow(f64, x, @floatFromInt(c + 1));
+                        },
+                        .orth_effect => if (i == c) 1 else if (i == n - 1) -1 else 0,
+                        else => if (i == c) 1 else 0, // orth_ref
+                    };
+                };
+                @memcpy(cm, if (cv.param == .ordinal or cv.param == .poly) base else try orthogonalize(a, base, n, w));
+                // Gram-Schmidt residues of exact zeros: SAS 9.4 prints 0 for
+                // ORTHEFFECT/ORTHORDINAL but a residue (29E-17) for the
+                // theoretical zero of every ORTHREF design (level 1, column
+                // 2), which this arithmetic does not reproduce.
+                if (cv.param == .orth_ref) return gap(cx, 0, "CLASS PARAM=ORTHREF is not implemented: the Gram-Schmidt residue SAS prints in Class Level Information is not reproduced", .{});
+                for (cm) |*x| if (@abs(x.*) < 1e-12) {
+                    x.* = 0;
+                };
+                const prefix = switch (cv.param) {
+                    .poly => "POLY",
+                    .orth_effect => "OEFF",
+                    .orth_ordinal => "OORD",
+                    .orth_poly => "OPOLY",
+                    .orth_ref => "OREF",
+                    else => "",
+                };
+                for (nm, 0..) |*x, c| x.* = if (cv.param == .ordinal) lab[c + 1] else try std.fmt.allocPrint(a, "{s}{d}", .{ prefix, c + 1 });
+            }
+            coding[k] = cm;
+            width[k] = w;
+            cnames[k] = nm;
             const ul = try a.alloc(usize, units.len);
             for (ul, 0..) |*x, i| x.* = inv[map.row_to_level[i].?];
             unit_level[k] = ul;
@@ -1052,11 +1165,14 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
             glm = false;
         };
         if (!glm and te.nested.len > 0) return gap(cx, 0, "nested effects under full-rank CLASS coding are not verified", .{});
+        if (factors.len > 1) for (factors) |k| if (tabulated(s.classes[k].param)) return gap(cx, 0, "interactions with CLASS PARAM={s} are not verified", .{@tagName(s.classes[k].param)});
         // Positions each factor contributes, then the radix product.
         const choices = try a.alloc([]const usize, factors.len);
         for (factors, choices) |k, *ch| {
             var list: std.ArrayList(usize) = .empty;
-            for (0..labels[k].len) |j| if (s.classes[k].param == .glm or j != refs[k]) try list.append(a, j);
+            if (tabulated(s.classes[k].param)) {
+                for (0..width[k]) |j| try list.append(a, j);
+            } else for (0..labels[k].len) |j| if (s.classes[k].param == .glm or j != refs[k]) try list.append(a, j);
             ch.* = list.items;
         }
         var total: usize = 1;
@@ -1083,9 +1199,10 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
                         break;
                     }
                 }
-                // p.8751 "Missing Level Combinations": no parameter; the
-                // listing of such designs is not verified.
-                if (!seen) return gap(cx, 0, "effects with unobserved CLASS level combinations are not verified", .{});
+                // p.8751 "Missing Level Combinations": no parameter for the
+                // unobserved combination (SAS 9.4 reference: the row is
+                // absent from the parameter estimates).
+                if (!seen) continue;
             }
             try cols.append(a, .{ .term = ti, .lv = lv });
         }
@@ -1098,7 +1215,7 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
             if (col.term) |ti| {
                 for (s.terms[ti].vars) |c| v *= u.row[c].num;
                 for (col.lv, 0..) |l, k| if (l) |li| {
-                    v *= code(s.classes[k], unit_level[k][i], li, refs[k]);
+                    v *= coding[k][unit_level[k][i] * width[k] + li];
                 };
             }
             x[j] = v;
@@ -1108,11 +1225,10 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
     // Sequential dependency check on X'X (FREQ-weighted).
     const aliased = try a.alloc(bool, p);
     @memset(aliased, false);
-    var any_glm = false;
-    for (s.classes) |cv| if (cv.param == .glm) {
-        any_glm = true;
-    };
-    if (any_glm) {
+    // The check also runs for full-rank coding: unobserved level
+    // combinations make interaction columns dependent (SAS 9.4 reference:
+    // PARAM=REF g|h with an empty cell prints the dependent column DF 0).
+    if (s.classes.len > 0) {
         const g = try a.alloc(f64, p * p);
         @memset(g, 0);
         for (units) |u| for (0..p) |j| for (0..p) |k| {
@@ -1135,7 +1251,7 @@ fn design(cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []Unit) diag.Err
             if (!(r > 1e-9 * @max(g[j * p + j], 1e-300))) aliased[j] = true else try kept.append(a, j);
         }
     }
-    return .{ .cols = cols.items, .aliased = aliased, .labels = labels, .refs = refs };
+    return .{ .cols = cols.items, .aliased = aliased, .labels = labels, .refs = refs, .coding = coding, .width = width, .names = cnames };
 }
 
 /// "Class Level Information" (SAS 9.4 references): Class and Value columns
@@ -1147,6 +1263,11 @@ fn classTable(a: A, cx: proc.ProcCtx, body: *Out, s: Spec, ds: *const Dataset, d
     var nw: usize = 5;
     var vw: usize = 5;
     var k_max: usize = 0;
+    var n_tab: usize = 0;
+    for (s.classes) |cv| {
+        if (tabulated(cv.param)) n_tab += 1;
+    }
+    if (n_tab > 0) return decimalClassTable(a, cx, body, s, ds, dz, n_tab);
     for (s.classes, 0..) |cv, k| {
         nw = @max(nw, ds.columns.items[cv.column].name.len);
         for (dz.labels[k]) |l| vw = @max(vw, l.len);
@@ -1190,6 +1311,133 @@ fn classTable(a: A, cx: proc.ProcCtx, body: *Out, s: Spec, ds: *const Dataset, d
             try body.append(a, '\n');
         }
     }
+}
+
+/// Design value cell of the tabulated codings (SAS 9.4 references): an
+/// exact 0 prints "0", otherwise four significant digits in at most five
+/// characters plus the sign (1.000, 25.00, -0.981).
+fn decimalCell(a: A, cx: proc.ProcCtx, v: f64) diag.Error![]const u8 {
+    if (v == 0) return "0";
+    const m = @abs(v);
+    // ponytail: E-notation noise (SAS prints e.g. 29E-17 for a Gram-Schmidt
+    // residue) and values of 100 or more are not reproduced.
+    if (m < 0.0005 or m >= 99.995) return gap(cx, 0, "a CLASS design value of {d} is not verified in Class Level Information", .{v});
+    return fixed(a, v, if (m < 9.9995) 3 else 2);
+}
+
+/// "Class Level Information" when a CLASS variable uses a tabulated coding
+/// (SAS 9.4 references, PARAM=ORDINAL/THERMOMETER/POLY/ORTH*): Class and
+/// Value as wide as their longest entry (at least 5) plus 5 blanks,
+/// then 6-column first and 11-column further design fields under a
+/// one-line "Design Variables" header; only 2-column designs are verified.
+fn decimalClassTable(a: A, cx: proc.ProcCtx, body: *Out, s: Spec, ds: *const Dataset, dz: Dz, n_tab: usize) diag.Error!void {
+    if (n_tab != s.classes.len) return gap(cx, 0, "Class Level Information mixing PARAM=GLM/REF/EFFECT with tabulated codings is not verified", .{});
+    var nw: usize = 5;
+    var vw: usize = 5;
+    var k_max: usize = 0;
+    for (s.classes, 0..) |cv, k| {
+        nw = @max(nw, ds.columns.items[cv.column].name.len);
+        for (dz.labels[k]) |l| vw = @max(vw, l.len);
+        k_max = @max(k_max, dz.width[k]);
+    }
+    if (k_max != 2) return gap(cx, 0, "a Class Level Information table with {d} tabulated design columns is not verified", .{k_max});
+    nw += 5;
+    vw += 5;
+    const area: usize = 6 + 11 * (k_max - 1);
+    const total = nw + vw + area;
+    const title = "Class Level Information";
+    try body.appendSlice(a, "\n\n");
+    try body.appendNTimes(a, ' ', (total - title.len) / 2);
+    try body.print(a, "{s}\n \n", .{title});
+    try padLeft(a, body, "Class", nw);
+    try padLeft(a, body, "Value", vw);
+    try body.appendNTimes(a, ' ', (area - 16 + 1) / 2);
+    try body.appendSlice(a, "Design Variables\n\n");
+    for (s.classes, 0..) |cv, k| {
+        for (dz.labels[k], 0..) |l, j| {
+            try padLeft(a, body, if (j == 0) ds.columns.items[cv.column].name else "", nw);
+            try padLeft(a, body, l, vw);
+            for (0..k_max) |c| {
+                const text = if (c < dz.width[k]) try decimalCell(a, cx, dz.coding[k][j * dz.width[k] + c]) else "";
+                try padRight(a, body, text, if (c == 0) 6 else 11);
+            }
+            try body.append(a, '\n');
+        }
+    }
+}
+
+/// Wald chi-square of the fitted (non-aliased) parameters of each effect.
+fn waldTests(a: A, cx: proc.ProcCtx, s: Spec, dz: Dz, beta: []const f64, cov: []const f64) diag.Error![]const [3]f64 {
+    const p = dz.cols.len;
+    const tests = try a.alloc([3]f64, s.terms.len);
+    for (s.terms, 0..) |_, ti| {
+        var idx: std.ArrayList(usize) = .empty;
+        for (dz.cols, 0..) |col, j| if (col.term != null and col.term.? == ti and !dz.aliased[j]) try idx.append(a, j);
+        const m = idx.items.len;
+        if (m == 0) return gap(cx, 0, "an effect without estimable parameters is not verified", .{});
+        const v = try a.alloc(f64, m * m);
+        for (idx.items, 0..) |r, ri| for (idx.items, 0..) |c, ci| {
+            v[ri * m + ci] = cov[r * p + c];
+        };
+        const vi = invert(a, v, m, 1e-12) catch return gap(cx, 0, "a singular effect covariance is not verified", .{});
+        var chi: f64 = 0;
+        for (idx.items, 0..) |r, ri| for (idx.items, 0..) |c, ci| {
+            chi += beta[r] * vi[ri * m + ci] * beta[c];
+        };
+        tests[ti] = .{ @floatFromInt(m), chi, chiProbability(chi, @floatFromInt(m)) };
+    }
+    return tests;
+}
+
+/// Type 3 tests under PARAM=GLM when CLASS effects are contained in others
+/// (p.8751, STAT-RMSTREG-003 remainder). With no missing cells and a
+/// hierarchical model of CLASS crossings, the Type III hypothesis of an
+/// effect is equal marginal means, i.e. the joint test of the same model in
+/// EFFECT coding (p.8751 "Type 3 Tests and Joint Tests"); the Wald test is
+/// invariant to that reparameterization of the same column space, so the
+/// model is refitted in EFFECT coding (SAS 9.4 reference: GLM g|h Type 3 =
+/// EFFECT g|h joint tests to 4 decimals). Missing cells, nesting and other
+/// designs need the general Type III estimable functions and stay a gap.
+fn glmType3(a: A, cx: proc.ProcCtx, s: Spec, ds: *const Dataset, units: []const Unit, dz: Dz, y: []const f64) diag.Error![]const [3]f64 {
+    const why = "Type 3 tests of CLASS effects contained in other effects under PARAM=GLM are not implemented for this design (nesting, missing cells, continuous-by-CLASS or non-hierarchical effects need Type III estimable functions)";
+    for (s.terms) |te| {
+        if (te.nested.len > 0 or (te.classes.len > 0 and te.vars.len > 0)) return gap(cx, 0, why, .{});
+        if (te.classes.len < 2) continue;
+        // Hierarchy: every sub-crossing of the effect is in the model.
+        const n_sub = (@as(usize, 1) << @intCast(te.classes.len)) - 1;
+        for (1..n_sub) |mask| {
+            var found = false;
+            for (s.terms) |o| {
+                if (o.vars.len > 0 or o.nested.len > 0 or o.classes.len != @popCount(mask)) continue;
+                var all = true;
+                for (te.classes, 0..) |k, bit| if (mask >> @intCast(bit) & 1 == 1 and std.mem.indexOfScalar(usize, o.classes, k) == null) {
+                    all = false;
+                };
+                if (all) found = true;
+            }
+            if (!found) return gap(cx, 0, why, .{});
+        }
+    }
+    // No missing cells: every term has a GLM column per level combination.
+    for (s.terms, 0..) |te, ti| {
+        var want: usize = 1;
+        for (te.classes) |k| want *= dz.labels[k].len;
+        var got: usize = 0;
+        for (dz.cols) |col| if (col.term != null and col.term.? == ti) {
+            got += 1;
+        };
+        if (got != want) return gap(cx, 0, why, .{});
+    }
+    var s2 = s;
+    const classes = try a.dupe(ClassVar, s.classes);
+    for (classes) |*cv| cv.param = .effect;
+    s2.classes = classes;
+    const copy = try a.dupe(Unit, units);
+    const dz2 = try design(cx, s2, ds, copy);
+    for (dz2.aliased) |al| if (al) return gap(cx, 0, why, .{});
+    const r = fit(a, copy, y, dz2.cols.len, !s.noint, s.link, s.converge, s.maxiter, s.singular) catch return gap(cx, 0, why, .{});
+    if (!r.converged) return gap(cx, 0, why, .{});
+    return waldTests(a, cx, s2, dz2, r.beta, r.cov);
 }
 
 const Group = struct { sel: Selected, rep: ?[]const Value };
@@ -1339,24 +1587,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             }
             if (te.nested.len > 0) contained = contained or false;
         }
-        if (contained and !full_rank) return gap(cx, 0, "Type 3 tests of CLASS effects contained in other effects under PARAM=GLM are not implemented", .{});
-        const tests = try a.alloc([3]f64, s.terms.len);
-        for (s.terms, 0..) |_, ti| {
-            var idx: std.ArrayList(usize) = .empty;
-            for (dz.cols, 0..) |col, j| if (col.term != null and col.term.? == ti and !dz.aliased[j]) try idx.append(a, j);
-            const m = idx.items.len;
-            if (m == 0) return gap(cx, 0, "an effect without estimable parameters is not verified", .{});
-            const v = try a.alloc(f64, m * m);
-            for (idx.items, 0..) |r, ri| for (idx.items, 0..) |c, ci| {
-                v[ri * m + ci] = result.cov[r * p + c];
-            };
-            const vi = invert(a, v, m, 1e-12) catch return gap(cx, 0, "a singular effect covariance is not verified", .{});
-            var chi: f64 = 0;
-            for (idx.items, 0..) |r, ri| for (idx.items, 0..) |c, ci| {
-                chi += result.beta[r] * vi[ri * m + ci] * result.beta[c];
-            };
-            tests[ti] = .{ @floatFromInt(m), chi, chiProbability(chi, @floatFromInt(m)) };
-        }
+        const tests = if (contained and !full_rank)
+            try glmType3(a, cx, s, ds, sel.units, dz, y)
+        else
+            try waldTests(a, cx, s, dz, result.beta, result.cov);
         try cx.diags.note(0, "Algorithm converged.", .{});
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
         if (s.noprint) continue;
@@ -1403,7 +1637,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const lw = try a.alloc(usize, s.classes.len);
         @memset(lw, 0);
         for (dz.cols) |col| for (col.lv, 0..) |l, k| if (l) |li2| {
-            lw[k] = @max(lw[k], dz.labels[k][li2].len);
+            lw[k] = @max(lw[k], dz.names[k][li2].len);
         };
         var cw: usize = 0;
         for (lw) |w| cw += 4 + w;
@@ -1441,7 +1675,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try padLeft(a, &body, names[j], pw);
             for (dz.cols[j].lv, 0..) |l, k| {
                 try body.appendSlice(a, "    ");
-                try padLeft(a, &body, if (l) |li2| dz.labels[k][li2] else "", lw[k]);
+                try padLeft(a, &body, if (l) |li2| dz.names[k][li2] else "", lw[k]);
             }
             if (dz.aliased[j]) {
                 try body.appendSlice(a, "     0      0.0000\n");

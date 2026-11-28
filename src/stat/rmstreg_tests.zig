@@ -299,10 +299,8 @@ test "STAT-RMSTREG-003 CLASS user errors and loud gaps" {
     try expectFail("proc rmstreg data=s; class g(ref='9'); model t*status(0)=g; run;", false, "REF='9' is not a level of g");
     try expectFail("proc rmstreg data=s; model t*status(0)=age(g); run;", false, "must be a CLASS variable");
     try expectFail("proc rmstreg data=s; model t*status(0)=c; run;", false, "must be declared in the CLASS statement");
-    try expectFail("proc rmstreg data=s; class g / param=poly; model t*status(0)=g; run;", true, "PARAM=poly");
     try expectFail("proc rmstreg data=s; class g / missing; model t*status(0)=g; run;", true, "missing");
     try expectFail("proc rmstreg data=s; class g / truncate; model t*status(0)=g; run;", true, "truncate");
-    try expectFail("proc rmstreg data=s; class f c; model t*status(0)=f|c age; run;", true, "contained in other effects");
     try expectFail("proc rmstreg data=s; class f / param=ref; model t*status(0)=age(f); run;", true, "nested effects under full-rank");
     try expectFail("proc rmstreg data=s; class f; model t*status(0)=age*f; run;", true, "crossing continuous and CLASS");
     try expectFail("proc rmstreg data=s; class f c; model t*status(0)=c*f; run;", true, "out of CLASS statement order");
@@ -313,4 +311,49 @@ test "STAT-RMSTREG-003 CLASS user errors and loud gaps" {
     try expectFail("proc rmstreg data=s; model t*status(0)=age|age; run;", true, "crosses a variable with itself");
     try expectFail("proc rmstreg data=s; model t*status(0)=age age; run;", true, "repeated MODEL effect");
     try expectFail("proc rmstreg data=s; model t*status(0)=age / convh=2; run;", false, "The parameter value 2 is not within the required range of 0 and 1.");
+}
+
+test "STAT-RMSTREG-004 Gram-Schmidt codings reproduce the Chapter 20 design tables" {
+    // S154 Chapter 20 "Other Parameterizations" (PDF pp.418-420): CLASS A
+    // with levels 1, 2, 5, 7 (rows) and three columns each.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { base: [12]f64, want: [12]f64 };
+    const cases = [_]Case{
+        // ORTHEFFECT from EFFECT coding with REF=7.
+        .{ .base = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1, -1, -1, -1 }, .want = .{ 1.41421, -0.81650, -0.57735, 0, 1.63299, -0.57735, 0, 0, 1.73205, -1.41421, -0.81649, -0.57735 } },
+        // ORTHORDINAL from ORDINAL (thermometer) coding.
+        .{ .base = .{ 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1 }, .want = .{ -1.73205, 0, 0, 0.57735, -1.63299, 0, 0.57735, 0.81650, -1.41421, 0.57735, 0.81650, 1.41421 } },
+        // ORTHPOLY from POLY coding x, x^2, x^3 of the level values.
+        .{ .base = .{ 1, 1, 1, 2, 4, 8, 5, 25, 125, 7, 49, 343 }, .want = .{ -1.15311, 0.90712, -0.92058, -0.73380, -0.54041, 1.47292, 0.52414, -1.37034, -0.92058, 1.36277, 1.00363, 0.36823 } },
+    };
+    for (cases) |c| {
+        var base = c.base;
+        const got = try rmstreg.orthogonalize(a, &base, 4, 3);
+        for (got, c.want) |g, w| try approx(w, g, 0.000011);
+    }
+}
+
+test "STAT-RMSTREG-004 parameterization options, missing cells and loud gaps" {
+    var env = Env{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    const spec = try env.parse("proc rmstreg data=s; class f(param=thermometer) g(param=orthpoly) age(param=orthotherm) / param=polynomial; model t*status(0)=f g age; run;");
+    try expectEqual(rmstreg.Param.ordinal, spec.classes[0].param);
+    try expectEqual(rmstreg.Param.orth_poly, spec.classes[1].param);
+    try expectEqual(rmstreg.Param.orth_ordinal, spec.classes[2].param);
+    const spec2 = try env.parse("proc rmstreg data=s; class f g(param=ortheffect) / param=poly; model t*status(0)=f g; run;");
+    try expectEqual(rmstreg.Param.poly, spec2.classes[0].param);
+    try expectEqual(rmstreg.Param.orth_effect, spec2.classes[1].param);
+    try expectFail("proc rmstreg data=s; class f / param=orthref; model t*status(0)=f / link=linear; run;", true, "PARAM=ORTHREF");
+    try expectFail("proc rmstreg data=s; class f / param=orththerm; model t*status(0)=f; run;", false, "invalid statement or token");
+    try expectFail("proc rmstreg data=s; class f(ref=first) / param=ordinal; model t*status(0)=f / link=linear; run;", true, "REF=, ORDER= or DESC");
+    try expectFail("proc rmstreg data=s; class f / param=poly order=data; model t*status(0)=f / link=linear; run;", true, "REF=, ORDER= or DESC");
+    try expectFail("proc rmstreg data=s; class f / param=poly desc; model t*status(0)=f / link=linear; run;", true, "REF=, ORDER= or DESC");
+    try expectFail("proc rmstreg data=s; class f age / param=poly; model t*status(0)=f|age; run;", true, "interactions with CLASS PARAM=poly");
+    // GLM Type 3 of contained effects: only hierarchical, nesting-free,
+    // complete-cell designs are produced (equal marginal means).
+    try expectFail("proc rmstreg data=s; class f c; model t*status(0)=f f*c / link=linear; run;", true, "Type III estimable functions");
+    try expectFail("proc rmstreg data=s; class f c; model t*status(0)=f c f*c age(f) / link=linear; run;", true, "Type III estimable functions");
 }
