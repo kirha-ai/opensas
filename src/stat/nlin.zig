@@ -24,6 +24,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const reg_fit = @import("reg_fit.zig");
+const prog_stmts = @import("prog_stmts.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -50,10 +51,14 @@ pub const Spec = struct {
     model: *const ast.Expr = undefined,
     /// Numeric data set columns the model expression references.
     model_cols: []const usize = &.{},
+    /// model_cols[0..model_cols_direct] are read by MODEL itself.
+    model_cols_direct: usize = 0,
     id_cols: []const usize = &.{},
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
+    /// Programming and DER. statements (STAT-COMMON-032 shared contract).
+    program: prog_stmts.Program = .{},
 };
 
 pub const Fit = struct {
@@ -73,6 +78,10 @@ pub const Fit = struct {
     rpc_i: usize,
     object: f64,
     total_ss: f64, // uncorrected
+    /// The Jacobian spans a constant: corrected-total ANOVA (reference listing
+    /// of the STAT-COMMON-032 original).
+    corrected: bool = false,
+    corrected_ss: f64 = 0,
     mse: f64,
     se: []const f64,
     lower: []const f64,
@@ -85,7 +94,9 @@ pub const Fit = struct {
 const valued_gap_options = [_][]const u8{ "best", "convergeobj", "convergeparm", "delta", "fd", "fdhessian", "maxsubit", "outest", "plots", "plot", "rho", "sigsq", "singular", "smethod", "tau", "nlinmeasures", "bias", "save" };
 const flag_gap_options = [_][]const u8{ "bias", "ecorr", "ecov", "eformat", "flow", "g4", "list", "listall", "listcode", "listdep", "listder", "nlinmeasures", "nohalve", "noitprint", "noprint", "noxref", "plots", "plot", "print", "save", "stats", "totalss", "trace", "uncorrecteddf", "xref" };
 const later_statements = [_][]const u8{ "bounds", "bootstrap", "contrast", "control", "estimate", "output", "profile", "retain" };
-const programming_words = [_][]const u8{ "if", "else", "do", "end", "array", "call", "goto", "link", "return", "select", "when", "otherwise", "put", "stop", "file", "length", "label", "attrib", "drop", "keep" };
+const programming_words = [_][]const u8{ "file", "length", "label", "attrib", "drop", "keep" };
+/// Programming statements routed to the shared STAT-COMMON-032 contract.
+const shared_words = [_][]const u8{ "if", "else", "do", "end", "array", "call", "goto", "link", "return", "select", "when", "otherwise", "put", "stop", "abort", "delete", "substr" };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -197,6 +208,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var ids: std.ArrayList(usize) = .empty;
     var model_tokens: ?[]const lex.Token = null;
     var model_at: usize = 0;
+    var prog_list: std.ArrayList([]const lex.Token) = .empty;
+    var model_pos: ?usize = null; // programming statements before MODEL
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -207,9 +220,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         while (end < t.len and !at(t, end, .semicolon) and !at(t, end, .eof)) end += 1;
         if (!at(t, i, .name)) return invalid(cx, t, i);
         const word = t[i].text;
-        if (at(t, i + 1, .eq) or (eq(word, "der") and at(t, i + 1, .dot))) {
-            // `name = expression;` and `DER.parm = expression;`
-            return proc.failGap(cx.diags, t[i].line, "PROC NLIN: programming statements and DER. statements are not implemented (STAT-NLIN-015)", .{});
+        if (at(t, i + 1, .eq) or (eq(word, "der") and at(t, i + 1, .dot)) or at(t, i + 1, .plus) or oneOf(word, &shared_words)) {
+            // `name = expression;`, `DER.parm = expression;` and the other
+            // chapter-20 programming statements: shared contract.
+            try prog_list.append(a, t[i..end]);
         } else if (eq(word, "run") or eq(word, "quit")) {
             if (end != i + 1) return invalid(cx, t, i + 1);
         } else if (eq(word, "by")) {
@@ -251,6 +265,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (ds.columns.items[s.dependent].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "PROC NLIN: dependent variable {s} must be numeric", .{t[i + 1].text});
             model_tokens = t[i + 3 .. end];
             model_at = i;
+            model_pos = prog_list.items.len;
         } else if (eq(word, "id")) {
             // p.7003: ID variables only label the OUTPUT data set.
             if (end == i + 1) return invalid(cx, t, end);
@@ -278,6 +293,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.gap_options = gaps.items;
     s.later = later.items;
     s.id_cols = ids.items;
+    const pnames = try a.alloc([]const u8, s.params.len);
+    for (s.params, pnames) |q, *n| n.* = q.name;
+    s.program = try prog_stmts.parse(cx, .{ .proc_name = "PROC NLIN", .ds = ds, .params = pnames, .der = true }, prog_list.items);
+    // Statements after MODEL run after the model in SAS; this file evaluates
+    // the model after the whole program, which is the same only when no later
+    // statement assigns a program variable.
+    for (prog_list.items[model_pos.?..]) |st| if (!(st.len > 1 and eq(st[0].text, "der") and st[1].tag == .dot))
+        return proc.failGap(cx.diags, st[0].line, "PROC NLIN: a programming statement other than DER. after the MODEL statement is not implemented (STAT-COMMON-032)", .{});
 
     // The model expression: shared expression parser, then a whitelist of the
     // node kinds this file can differentiate.
@@ -289,6 +312,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (ep.pos != body.len) return invalid(cx, body, ep.pos);
     var cols: std.ArrayList(usize) = .empty;
     try check(cx, s, s.model, &cols, line(t, model_at));
+    // ponytail: data set variables the program reads count as model
+    // variables for missing-value selection; that equals SAS only for
+    // straight-line programs, so fit() gaps a missing value under IF/DO.
+    s.model_cols_direct = cols.items.len;
+    try prog_stmts.columns(a, s.program, ds, &cols);
     s.model_cols = cols.items;
 
     const pb = try bys.resolve(a, ds, cx.diags);
@@ -306,6 +334,7 @@ fn check(cx: proc.ProcCtx, s: Spec, e: *const ast.Expr, cols: *std.ArrayList(usi
         .num => {},
         .variable => |v| {
             for (s.params) |q| if (eq(q.name, v)) return;
+            if (s.program.isTarget(v)) return;
             const ci = s.input.ds.indexOf(v) orelse return cx.diags.fail(error.ParseError, l, "PROC NLIN: {s} in the MODEL expression is neither a parameter nor a variable in the input data set", .{v});
             if (s.input.ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, l, "PROC NLIN: character variable {s} cannot be used in the MODEL expression", .{v});
             if (std.mem.indexOfScalar(usize, cols.items, ci) == null) try cols.append(cx.arena, ci);
@@ -419,6 +448,7 @@ const Model = struct {
     ds: *const Dataset,
     rows: []const []const Value,
     params: []const Param,
+    program: prog_stmts.Program,
 
     /// out[m * exprs.len + k] = exprs[k] at observation m (null expression = 0).
     fn at(self: *Model, theta: []const f64, exprs: []const ?E, out: []f64) diag.Error!void {
@@ -426,6 +456,7 @@ const Model = struct {
         for (self.rows, 0..) |row, m| {
             for (cols, row) |col, v| if (col.type == .num) try self.pdv.set(col.name, v);
             for (self.params, theta) |q, v| try self.pdv.set(q.name, .{ .num = v });
+            if (self.program.stmts.len > 0) try prog_stmts.exec(&self.ev, self.pdv, self.program);
             for (exprs, 0..) |e, k| out[m * exprs.len + k] = if (e) |x| switch (try self.ev.eval(x)) {
                 .num => |v| v,
                 else => nan,
@@ -471,7 +502,8 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
     const a = cx.arena;
     const gap = proc.failGap;
     const p = s.params.len;
-    if (s.method != .marquardt) return gap(cx.diags, 0, "PROC NLIN: only METHOD=MARQUARDT is verified against SAS output; METHOD={s} (GAUSS is the default) is not implemented (STAT-NLIN-002/006)", .{@tagName(s.method)});
+    if (s.method != .marquardt and s.method != .gauss) return gap(cx.diags, 0, "PROC NLIN: only METHOD=MARQUARDT and METHOD=GAUSS are verified against SAS output; METHOD={s} is not implemented (STAT-NLIN-002/006)", .{@tagName(s.method)});
+    if (s.hougaard and s.program.stmts.len > 0) return gap(cx.diags, 0, "PROC NLIN: HOUGAARD with programming statements is not implemented (STAT-NLIN-011/015)", .{});
 
     // Missing Values (p.7024): an observation with a missing dependent or
     // model variable is not used.
@@ -479,6 +511,11 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
     for (rows) |row| {
         var ok = !std.math.isNan(row[s.dependent].num);
         for (s.model_cols) |ci| ok = ok and !std.math.isNan(row[ci].num);
+        if (!ok and !s.program.straight and !std.math.isNan(row[s.dependent].num)) {
+            var direct = true;
+            for (s.model_cols[0..s.model_cols_direct]) |ci| direct = direct and !std.math.isNan(row[ci].num);
+            if (direct) return gap(cx.diags, 0, "PROC NLIN: a missing value read by conditional programming statements is not implemented (STAT-COMMON-032)", .{});
+        }
         if (ok) try kept.append(a, row);
     }
     const n = kept.items.len;
@@ -492,13 +529,23 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
 
     const pdv = try a.create(Pdv);
     pdv.* = Pdv.init(a);
-    var model: Model = .{ .ev = .{ .arena = a, .pdv = pdv, .diags = cx.diags, .call_fn = &functions.dispatch }, .pdv = pdv, .ds = s.input.ds, .rows = kept.items, .params = s.params };
+    var model: Model = .{ .ev = .{ .arena = a, .pdv = pdv, .diags = cx.diags, .call_fn = &functions.dispatch }, .pdv = pdv, .ds = s.input.ds, .rows = kept.items, .params = s.params, .program = s.program };
     const exprs = try a.alloc(?E, p + 1);
     exprs[0] = s.model;
-    for (s.params, 1..) |q, k| exprs[k] = deriv(a, s.model, q.name) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.Unsupported => return gap(cx.diags, 0, "PROC NLIN: the MODEL expression cannot be differentiated (STAT-NLIN-005)", .{}),
-    };
+    for (s.params, 1..) |q, k| {
+        // DER.parm supplied by the program: its value is the derivative.
+        if (s.program.der[k - 1]) |slot| {
+            exprs[k] = try node(a, .{ .variable = slot });
+            continue;
+        }
+        // Automatic derivative through straight-line program variables.
+        if (s.program.targets.len > 0 and !s.program.straight) return gap(cx.diags, 0, "PROC NLIN: automatic derivatives through conditional or repeated programming statements are not implemented; supply DER.{s} (STAT-NLIN-005/015)", .{q.name});
+        const body = if (s.program.targets.len > 0) try prog_stmts.inline_(a, s.program, s.model) else s.model;
+        exprs[k] = deriv(a, body, q.name) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Unsupported => return gap(cx.diags, 0, "PROC NLIN: the MODEL expression cannot be differentiated (STAT-NLIN-005)", .{}),
+        };
+    }
     const only_f = exprs[0..1];
     const vals = try a.alloc(f64, n * (p + 1));
     const fv = try a.alloc(f64, n);
@@ -567,7 +614,18 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
         if (r < s.converge) break;
         if (iterations >= s.maxiter) return gap(cx.diags, 0, "PROC NLIN: the fit did not converge in {d} iterations; nonconvergence reporting is not implemented (STAT-NLIN-006)", .{s.maxiter});
         var tries: usize = 0;
-        const new_sse = while (true) : (tries += 1) {
+        const new_sse = if (s.method == .gauss) gauss: {
+            // Gauss-Newton with step halving (p.7029): the full step first,
+            // halved until the sum of squares decreases (MAXSUBIT=30).
+            var step: f64 = 1;
+            while (tries <= 30) : (tries += 1) {
+                for (trial, theta, gn) |*tv, b, dv| tv.* = b + step * dv;
+                const t = try State.sse(&model, trial, only_f, fv, y);
+                if (t < sse) break :gauss t;
+                step /= 2;
+            }
+            return gap(cx.diags, 0, "PROC NLIN: no Gauss-Newton step reduces the sum of squares; this is not implemented (STAT-NLIN-006)", .{});
+        } else while (true) : (tries += 1) {
             if (tries > 60) return gap(cx.diags, 0, "PROC NLIN: no Marquardt step reduces the sum of squares; this is not implemented (STAT-NLIN-006)", .{});
             @memcpy(damped, xtx);
             for (0..p) |i| damped[i * p + i] *= 1 + lambda;
@@ -590,6 +648,10 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
         try history.append(a, sse);
     }
     if (iterations == 0) return gap(cx.diags, 0, "PROC NLIN: convergence at the starting values (no iteration) is not verified (STAT-NLIN-006)", .{});
+    // ponytail: the only Gauss-Newton reference is a model linear in its
+    // parameters (one full step to the exact least-squares point); SAS step
+    // halving and multi-step histories are not verified.
+    if (s.method == .gauss and (iterations != 1 or noise(r) != 0)) return gap(cx.diags, 0, "PROC NLIN: METHOD=GAUSS beyond a one-step fit of a model linear in its parameters is not verified (STAT-NLIN-002/006)", .{});
 
     var f: Fit = .{ .read = rows.len, .used = n, .missing = rows.len - n, .p = p, .grid = grid, .history = history.items, .iterations = iterations, .theta = theta, .sse = sse, .r = r, .ppc = 0, .ppc_i = 0, .rpc = 0, .rpc_i = 0, .object = @abs(prev_sse - sse) / (prev_sse + 1e-6), .total_ss = total, .mse = sse / @as(f64, @floatFromInt(n - p)), .se = &.{}, .lower = &.{}, .upper = &.{}, .skew = &.{}, .corr = &.{} };
     // PPC: prospective relative parameter change of the next Gauss-Newton
@@ -618,7 +680,16 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
     var fitted: f64 = 0;
     for (ones, c1) |u, v| fitted += u * v;
     const nf: f64 = @floatFromInt(n);
-    if (nf - fitted < 1e-8 * nf) return gap(cx.diags, 0, "PROC NLIN: the corrected-total listing of a model with an intercept is not verified (STAT-NLIN-013)", .{});
+    if (nf - fitted < 1e-8 * nf) {
+        if (s.hougaard or s.method != .gauss) return gap(cx.diags, 0, "PROC NLIN: the corrected-total listing of a model with an intercept is verified only for METHOD=GAUSS without HOUGAARD (STAT-NLIN-013)", .{});
+        var mean: f64 = 0;
+        for (y) |v| mean += v;
+        mean /= nf;
+        var css: f64 = 0;
+        for (y) |v| css += (v - mean) * (v - mean);
+        f.corrected = true;
+        f.corrected_ss = css;
+    } else if (s.method == .gauss) return gap(cx.diags, 0, "PROC NLIN: METHOD=GAUSS is verified only for a model with an intercept (corrected-total listing); this model has none (STAT-NLIN-002/006/013)", .{});
 
     // (X'X)^-1
     const inv = try a.alloc(f64, p * p);
@@ -701,15 +772,29 @@ fn best8(a: A, x: f64) ![]const u8 {
     if (@abs(x) >= 1e-5 and @abs(x) < 1 and std.mem.indexOfScalar(u8, text, 'E') != null) return std.fmt.allocPrint(a, "{d:.6}", .{x});
     return text;
 }
-fn summary(a: A, out: *Out, label: []const u8, value: []const u8) !void {
+fn summary(a: A, out: *Out, label: []const u8, value: []const u8, width: usize) !void {
     try out.appendSlice(a, label);
-    try padLeft(a, out, value, @max(33, label.len + 2 + value.len) - label.len);
+    try padLeft(a, out, value, width - label.len);
     try out.append(a, '\n');
 }
 fn heading(a: A, out: *Out, s: Spec, method: bool) !void {
     try out.print(a, "\nThe NLIN Procedure\nDependent Variable {s}\n", .{s.input.ds.columns.items[s.dependent].name});
-    if (method) try out.appendSlice(a, "Method: Marquardt\n");
+    if (method) try out.print(a, "Method: {s}\n", .{methodName(s)});
     try out.append(a, '\n');
+}
+
+fn colWidth(name: []const u8) usize {
+    return @max(12, name.len + 4);
+}
+/// ponytail: a convergence measure below 64 machine epsilons is the rounding
+/// noise of the normal-equation solve at an exact least-squares point (a
+/// linear model after one Gauss-Newton step); the SAS reference prints 0
+/// there. Larger values print as computed.
+fn noise(x: f64) f64 {
+    return if (@abs(x) < 64 * std.math.floatEps(f64)) 0 else x;
+}
+fn methodName(s: Spec) []const u8 {
+    return if (s.method == .gauss) "Gauss-Newton" else "Marquardt";
 }
 
 fn render(a: A, out: *Out, s: Spec, f: Fit) !void {
@@ -731,40 +816,55 @@ fn render(a: A, out: *Out, s: Spec, f: Fit) !void {
         }
     }
     try heading(a, out, s, true);
-    const width = 17 + 12 * p;
-    try out.appendNTimes(a, ' ', (width - @min(width, 15)) / 2);
+    // Parameter columns widen for long names: 12 for theta1 (STAT-NLIN-001
+    // reference), 13 for intercept (STAT-COMMON-032 reference).
+    var width: usize = 17;
+    for (s.params) |q| width += colWidth(q.name);
+    try out.appendNTimes(a, ' ', (width - @min(width, 14)) / 2);
     try out.appendSlice(a, "Iterative Phase\n");
     try padLeft(a, out, "Sum of", width);
     try out.appendSlice(a, "\n Iter");
-    for (s.params) |q| try padLeft(a, out, q.name, 12);
+    for (s.params) |q| try padLeft(a, out, q.name, colWidth(q.name));
     try padLeft(a, out, "Squares", 12);
     try out.appendSlice(a, "\n\n");
     var it: usize = 0;
     while (it * (p + 1) < f.history.len) : (it += 1) {
         try out.print(a, "{d:>5}", .{it});
-        for (f.history[it * (p + 1) ..][0 .. p + 1]) |v| try padLeft(a, out, try cell(a, v), 12);
+        for (f.history[it * (p + 1) ..][0 .. p + 1], 0..) |v, k| try padLeft(a, out, try cell(a, v), if (k < p) colWidth(s.params[k].name) else 12);
         try out.append(a, '\n');
     }
-    try out.appendSlice(a, "\n\nNOTE: Convergence criterion met." ++ " " ** 32 ++ "\n\n\n       Estimation Summary\n\n");
-    try summary(a, out, "Method", "Marquardt");
-    try summary(a, out, "Iterations", try std.fmt.allocPrint(a, "{d}", .{f.iterations}));
-    try summary(a, out, "R", try best8(a, f.r));
-    try summary(a, out, try std.fmt.allocPrint(a, "PPC({s})", .{s.params[f.ppc_i].name}), try best8(a, f.ppc));
-    try summary(a, out, try std.fmt.allocPrint(a, "RPC({s})", .{s.params[f.rpc_i].name}), try best8(a, f.rpc));
-    try summary(a, out, "Object", try best8(a, f.object));
-    try summary(a, out, "Objective", try best8(a, f.sse));
-    try summary(a, out, "Observations Read", try std.fmt.allocPrint(a, "{d}", .{f.read}));
-    try summary(a, out, "Observations Used", try std.fmt.allocPrint(a, "{d}", .{f.used}));
-    try summary(a, out, "Observations Missing", try std.fmt.allocPrint(a, "{d}", .{f.missing}));
+    // Estimation Summary: values right-aligned at 24 + the longest value
+    // (33 with Marquardt, 36 with Gauss-Newton in the references); R and PPC
+    // at rounding-noise level print as 0 (see `noise`).
+    const rows = [_][2][]const u8{
+        .{ "Method", methodName(s) },
+        .{ "Iterations", try std.fmt.allocPrint(a, "{d}", .{f.iterations}) },
+        .{ "R", try best8(a, noise(f.r)) },
+        // A zero PPC carries no parameter name (STAT-COMMON-032 reference).
+        .{ if (noise(f.ppc) == 0) "PPC" else try std.fmt.allocPrint(a, "PPC({s})", .{s.params[f.ppc_i].name}), try best8(a, noise(f.ppc)) },
+        .{ try std.fmt.allocPrint(a, "RPC({s})", .{s.params[f.rpc_i].name}), try best8(a, f.rpc) },
+        .{ "Object", try best8(a, f.object) },
+        .{ "Objective", try best8(a, f.sse) },
+        .{ "Observations Read", try std.fmt.allocPrint(a, "{d}", .{f.read}) },
+        .{ "Observations Used", try std.fmt.allocPrint(a, "{d}", .{f.used}) },
+        .{ "Observations Missing", try std.fmt.allocPrint(a, "{d}", .{f.missing}) },
+    };
+    var sw: usize = 0;
+    for (rows) |r| sw = @max(sw, @max(24 + r[1].len, r[0].len + 2 + r[1].len));
+    try out.appendSlice(a, "\n\nNOTE: Convergence criterion met." ++ " " ** 32 ++ "\n\n\n");
+    try out.appendNTimes(a, ' ', (sw - @min(sw, 18)) / 2);
+    try out.appendSlice(a, "Estimation Summary\n\n");
+    for (rows) |r| try summary(a, out, r[0], r[1], sw);
 
-    try out.appendSlice(a, "\n\nNOTE: An intercept was not specified for this model.\n\n");
+    if (f.corrected) try out.appendSlice(a, "\n\n") else try out.appendSlice(a, "\n\nNOTE: An intercept was not specified for this model.\n\n");
     try out.appendSlice(a, "                                  Sum of        Mean               Approx\n");
     try out.appendSlice(a, "Source                    DF     Squares      Square    F Value    Pr > F\n\n");
-    const model_ss = f.total_ss - f.sse;
-    const ms = model_ss / @as(f64, @floatFromInt(p));
+    const model_df = if (f.corrected) p - 1 else p;
+    const model_ss = (if (f.corrected) f.corrected_ss else f.total_ss) - f.sse;
+    const ms = model_ss / @as(f64, @floatFromInt(model_df));
     const fvalue = ms / f.mse;
-    const prob = reg_fit.fProbability(fvalue, p, f.used - p);
-    try out.print(a, "{s:<18}{d:>10}", .{ "Model", p });
+    const prob = reg_fit.fProbability(fvalue, model_df, f.used - p);
+    try out.print(a, "{s:<18}{d:>10}", .{ "Model", model_df });
     try padLeft(a, out, try cell(a, model_ss), 12);
     try padLeft(a, out, try cell(a, ms), 12);
     var ftext = try std.fmt.allocPrint(a, "{d:.2}", .{fvalue});
@@ -776,15 +876,25 @@ fn render(a: A, out: *Out, s: Spec, f: Fit) !void {
     try padLeft(a, out, try cell(a, f.sse), 12);
     try padLeft(a, out, try cell(a, f.mse), 12);
     try out.appendNTimes(a, ' ', 21);
-    try out.print(a, "\n{s:<18}{d:>10}", .{ "Uncorrected Total", f.used });
-    try padLeft(a, out, try cell(a, f.total_ss), 12);
+    if (f.corrected) {
+        try out.print(a, "\n{s:<18}{d:>10}", .{ "Corrected Total", f.used - 1 });
+        try padLeft(a, out, try cell(a, f.corrected_ss), 12);
+    } else {
+        try out.print(a, "\n{s:<18}{d:>10}", .{ "Uncorrected Total", f.used });
+        try padLeft(a, out, try cell(a, f.total_ss), 12);
+    }
     try out.appendNTimes(a, ' ', 33);
 
     const level = (1 - s.alpha) * 100;
     const level_text = if (@abs(level - @round(level)) < 1e-9) try std.fmt.allocPrint(a, "{d:.0}", .{level}) else try std.fmt.allocPrint(a, "{d}", .{level});
-    try out.print(a, "\n\n\n                              Approx       Approximate {s}%\n", .{level_text});
-    try out.appendSlice(a, "Parameter      Estimate    Std Error      Confidence Limits");
-    if (s.hougaard) try out.appendSlice(a, "     Skewness");
+    if (s.hougaard) {
+        try out.print(a, "\n\n\n                              Approx       Approximate {s}%\n", .{level_text});
+        try out.appendSlice(a, "Parameter      Estimate    Std Error      Confidence Limits");
+        try out.appendSlice(a, "     Skewness");
+    } else {
+        // Without the Skewness column the label fits on one line (reference).
+        try out.print(a, "\n\n\n                              Approx\nParameter      Estimate    Std Error    Approximate {s}% Confidence Limits", .{level_text});
+    }
     try out.appendSlice(a, "\n\n");
     var name_width: usize = 6;
     for (s.params) |q| name_width = @max(name_width, q.name.len);
@@ -831,7 +941,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try render(a, &body, s, f);
     }
     for (groups) |group| {
-        for (s.params) |q| try cx.diags.note(0, "DER.{s} not initialized or missing. It will be computed automatically.", .{q.name});
+        for (s.params, 0..) |q, k| if (s.program.der[k] == null) try cx.diags.note(0, "DER.{s} not initialized or missing. It will be computed automatically.", .{q.name});
         try cx.diags.note(0, "Convergence criterion met.", .{});
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, group.rows[0], s.by_cols);
     }

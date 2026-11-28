@@ -204,8 +204,8 @@ test "STAT-NLIN-001 user errors are rc 1 and unimplemented documented features a
         .{ .src = "proc nlin data=sample method=marquardt hougaard hougaard; parms b=1; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt; parms b=1; model y = b*x; output out=o p=p; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt; parms b=1; bounds b>0; model y = b*x; run;", .rc = 2 },
-        .{ .src = "proc nlin data=sample method=marquardt; parms b=1; z = b*x; model y = z; run;", .rc = 2 }, // programming statement
-        .{ .src = "proc nlin data=sample method=marquardt; parms b=1; model y = b*x; der.b = x; run;", .rc = 2 },
+        .{ .src = "proc nlin data=sample method=marquardt; parms b=1; if x > 2 then z = b*x; else z = b; model y = z; run;", .rc = 2 }, // auto derivative through IF (STAT-COMMON-032)
+        .{ .src = "proc nlin data=sample method=marquardt; parms b=1; model y = b*x; z = x; run;", .rc = 2 }, // assignment after MODEL
         .{ .src = "proc nlin data=sample method=marquardt; parms b=1,2; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt; parms b=1 / pdata=p; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt; parms a=0 to 1 b=0 to 1; model y = a + b*x; run;", .rc = 2 }, // two-parameter grid
@@ -234,4 +234,123 @@ test "STAT-NLIN-001 user errors are rc 1 and unimplemented documented features a
         try expectEqual(@as(usize, 0), out.items.len);
     }
     diag.resetGap();
+}
+
+// ── STAT-COMMON-032: shared programming-statement contract (prog_stmts.zig) ──
+// Data invented (sample above); expected values are hand least squares.
+
+fn runCase(src: []const u8) !struct { rc: u8, out: []const u8, ok: bool, notes: usize } {
+    const e = try std.testing.allocator.create(Env);
+    defer std.testing.allocator.destroy(e);
+    e.* = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    var out: std.ArrayList(u8) = .empty;
+    const ok = if (nlin.run(e.cx(), &out, try e.tokens(src))) |_| true else |_| false;
+    const rc = diag.exitCode(diag.gapHit(), e.diags.hasErrors());
+    diag.resetGap();
+    var notes: usize = 0;
+    for (e.diags.list.items) |d| {
+        if (std.mem.indexOf(u8, d.message, "not initialized or missing") != null) notes += 1;
+    }
+    return .{ .rc = rc, .out = if (out.items.len == 0) "" else "x", .ok = ok, .notes = notes };
+}
+
+test "STAT-COMMON-032 straight-line program variables feed MODEL and automatic derivatives" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    // z = b*x is substituted into MODEL; data set variable x read through the
+    // program still drives missing-value selection (group 1 keeps 3 rows).
+    const s = try e.parse("proc nlin data=sample method=marquardt; parms b=1; z = b*x; model y = z; by g; run;");
+    try expectEqual(@as(usize, 1), s.program.targets.len);
+    try expect(s.program.straight);
+    const f = try nlin.fit(e.cx(), s, s.input.ds.rows.items[0..5]);
+    try expectEqual(@as(usize, 3), f.used);
+    try approx(@as(f64, 29.0 / 14.0), f.theta[0], 1e-6);
+    try approx(@as(f64, 62.0 - 841.0 / 14.0), f.sse, 1e-6);
+}
+
+test "STAT-COMMON-032 IF-THEN/ELSE runs in source order per observation with DER. derivatives" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    // Group 2 rows (1,1) (2,5) (3,6): w = 1,1,2 so u = x*w = 1,2,6;
+    // b = Suy/Suu = 47/41, SSE = Syy - Suy^2/Suu = 62 - 2209/41.
+    const src = "proc nlin data=sample method=marquardt; parms b=1; if x > 2 then w = 2; else w = 1; u = x*w; model y = b*u; der.b = u; by g; run;";
+    const s = try e.parse(src);
+    try expect(!s.program.straight);
+    try expect(s.program.der[0] != null);
+    const f = try nlin.fit(e.cx(), s, s.input.ds.rows.items[5..8]);
+    try approx(@as(f64, 47.0 / 41.0), f.theta[0], 1e-6);
+    try approx(@as(f64, 62.0 - 2209.0 / 41.0), f.sse, 1e-6);
+    // A missing x read only through conditional statements (group 1) is a gap.
+    try std.testing.expectError(error.ParseError, nlin.fit(e.cx(), s, s.input.ds.rows.items[0..5]));
+    diag.resetGap();
+    // A supplied DER. suppresses the automatic-derivative NOTE; DO groups work.
+    const r = try runCase("proc nlin data=sample method=marquardt; parms b=1; if x > 2 then do; w = 2; end; else do; w = 1; end; model y = b*x*w; der.b = x*w; where g = 2; run;");
+    try expect(r.ok);
+    try expectEqual(@as(u8, 0), r.rc);
+    try expectEqual(@as(usize, 0), r.notes);
+    const auto = try runCase("proc nlin data=sample method=marquardt; parms b=1; model y = b*x; by g; run;");
+    try expectEqual(@as(usize, 2), auto.notes);
+}
+
+test "STAT-COMMON-032 program variables are not retained across observations" {
+    // w is assigned only when x > 2: on the other rows it is missing again
+    // (no DATA step retention is assumed), so the model cannot be evaluated
+    // and the step fails loudly instead of reusing w = 2.
+    const r = try runCase("proc nlin data=sample method=marquardt; parms b=1; if x > 2 then w = 2; model y = b*x*w; der.b = x*w; by g; run;");
+    try expect(!r.ok);
+    try expectEqual(@as(u8, 2), r.rc);
+    try std.testing.expectEqualStrings("", r.out);
+}
+
+test "STAT-COMMON-032 scope, applicability and documented restrictions fail loudly" {
+    const Case = struct { src: []const u8, rc: u8 };
+    const pre = "proc nlin data=sample method=marquardt; parms b=1; ";
+    const cases = [_]Case{
+        // Documented restrictions (p.535-536) and DATA-step-only statements: user errors.
+        .{ .src = pre ++ "abort 3; model y = b*x; run;", .rc = 1 },
+        .{ .src = pre ++ "do i = 'A','B'; end; model y = b*x; run;", .rc = 1 },
+        .{ .src = pre ++ "set sample; model y = b*x; run;", .rc = 1 },
+        .{ .src = pre ++ "input x; model y = b*x; run;", .rc = 1 },
+        .{ .src = pre ++ "else z = 1; model y = b*x; run;", .rc = 1 },
+        .{ .src = pre ++ "do; z = 1; model y = b*x; run;", .rc = 1 }, // DO without END
+        .{ .src = pre ++ "model y = b*x; der.q = x; run;", .rc = 1 }, // DER. of a non-parameter
+        // Scope: parameters and data set variables are read-only; reads must follow an assignment.
+        .{ .src = pre ++ "b = 2; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "x = 2*x; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "z = w + 1; w = 1; model y = b*x*z; run;", .rc = 2 },
+        .{ .src = pre ++ "_z = x; model y = b*_z; run;", .rc = 2 },
+        .{ .src = pre ++ "z = c; model y = b*x; run;", .rc = 2 }, // character operand
+        // Documented statements not implemented by the shared contract: gaps.
+        .{ .src = pre ++ "abort; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "z + x; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "if x > 1; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "do i = 1 to 3; end; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "put x; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "array a[2] a1 a2; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "select; when (x > 1) z = 1; end; model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "call streaminit(1); model y = b*x; run;", .rc = 2 },
+        .{ .src = pre ++ "delete; model y = b*x; run;", .rc = 2 },
+    };
+    for (cases) |case| {
+        const r = try runCase(case.src);
+        expectEqual(case.rc, r.rc) catch |err| {
+            std.debug.print("wrong rc for: {s}\n", .{case.src});
+            return err;
+        };
+        try expect(!r.ok);
+        try std.testing.expectEqualStrings("", r.out);
+    }
+    // HOUGAARD second derivatives through programming statements: gap.
+    const h = try runCase("proc nlin data=sample method=marquardt hougaard; parms b=1; z = b*x; model y = z; by g; run;");
+    try expectEqual(@as(u8, 2), h.rc);
+    // Gauss-Newton beyond the verified one-step linear fit: gap.
+    const nl = try runCase("proc nlin data=sample; parms a=1 b=0.1; model y = a + exp(b*x); where g = 2; run;");
+    try expectEqual(@as(u8, 2), nl.rc);
+    // Gauss-Newton is verified only with the corrected-total (intercept) listing.
+    const g = try runCase("proc nlin data=sample; parms b=1; z = b*x; model y = z; by g; run;");
+    try expectEqual(@as(u8, 2), g.rc);
 }
