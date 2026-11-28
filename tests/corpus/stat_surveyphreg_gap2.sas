@@ -1,8 +1,10 @@
 /* expect-rc: 2
-   STAT-SURVEYPHREG-001 boundary, second set: NOMCAR, ATRISK, DATA= data set
-   options, a MODEL without covariates, FREQ with an observation excluded by
-   its WEIGHT, an all-excluded input by missing covariates, and an empty BY
-   input must fail visibly (D-009 gap) and print no table. Data: invented. */
+   STAT-SURVEYPHREG-001 boundary, second set: combinations whose SAS listing
+   is not verified must fail visibly (D-009 gap) and print no table: a MODEL
+   without covariates inside BY groups or with ATRISK, a BY group whose every
+   observation is excluded, NOMCAR with every MODEL value missing, and an
+   ATRISK table for a time variable name wider than the verified column.
+   Data: invented. */
 options nosyntaxcheck nodate nonumber nocenter linesize=160;
 title;
 data s;
@@ -18,11 +20,10 @@ datalines;
 2 2 2 6.8 1 0.9 1
 ;
 data mx; set s; x=.; run;
-data e; set s; stop; run;
-proc surveyphreg data=s nomcar; strata st; cluster psu; weight w; model t*c(0)=x; run;
-proc surveyphreg data=s atrisk; strata st; cluster psu; weight w; model t*c(0)=x; run;
-proc surveyphreg data=s(where=(x>0)); strata st; cluster psu; weight w; model t*c(0)=x; run;
-proc surveyphreg data=s; strata st; cluster psu; weight w; model t*c(0)=; run;
-proc surveyphreg data=s; strata st; cluster psu; weight w; freq f; model t*c(0)=x; run;
-proc surveyphreg data=mx; strata st; cluster psu; weight w; model t*c(0)=x; run;
-proc surveyphreg data=e; by st; strata st; cluster psu; weight w; model t*c(0)=x; run;
+data bx; set s; if st=2 then x=.; run;
+data lt; set s; survival_time=t; run;
+proc surveyphreg data=s; by st; cluster psu; weight w; model t*c(0)=; run;
+proc surveyphreg data=s atrisk; strata st; cluster psu; weight w; model t*c(0)=; run;
+proc surveyphreg data=bx; by st; cluster psu; weight w; model t*c(0)=x; run;
+proc surveyphreg data=mx nomcar; strata st; cluster psu; weight w; model t*c(0)=x; run;
+proc surveyphreg data=lt atrisk; strata st; cluster psu; weight w; model survival_time*c(0)=x; run;

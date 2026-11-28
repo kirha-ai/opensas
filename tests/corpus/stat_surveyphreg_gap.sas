@@ -1,7 +1,7 @@
 /* expect-rc: 2
    STAT-SURVEYPHREG-001 boundary: features owned by later SURVEYPHREG tickets
    (CLASS, DOMAIN, replication methods and REPWEIGHTS, TIES=EFRON, several
-   covariates, counting process input, NOMCAR, RATE=, DF=, CLPARM, a second FREQ statement) must fail visibly
+   covariates, counting process input, RATE=, DF=, CLPARM, a second FREQ statement) must fail visibly
    (D-009 gap) and print no table at all. Data: invented. */
 options nosyntaxcheck nodate nonumber nocenter linesize=160;
 title;
@@ -24,7 +24,6 @@ proc surveyphreg data=s; weight w; repweights z; model t*c(0)=x; run;
 proc surveyphreg data=s; strata st; cluster psu; weight w; model t*c(0)=x / ties=efron; run;
 proc surveyphreg data=s; strata st; cluster psu; weight w; model t*c(0)=x z; run;
 proc surveyphreg data=s; strata st; cluster psu; weight w; model (z, t)*c(0)=x; run;
-proc surveyphreg data=s nomcar; strata st; cluster psu; weight w; model t*c(0)=x; run;
 proc surveyphreg data=s rate=0.1; strata st; cluster psu; weight w; model t*c(0)=x; run;
 proc surveyphreg data=s; strata st; cluster psu; weight w; model t*c(0)=x / df=design; run;
 proc surveyphreg data=s; strata st; cluster psu; weight w; freq z; freq z; model t*c(0)=x; run;

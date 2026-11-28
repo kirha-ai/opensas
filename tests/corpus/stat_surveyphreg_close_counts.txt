@@ -1,0 +1,278 @@
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.MX 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Stratum Variable        stratum 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               47
+Sum of Weights Read                      144
+Sum of Weights Used                   141.75
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      47          36          11       23.40
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+  141.75         108       33.75       23.81
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values         Excluded
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         876.818        869.575
+AIC              876.818        871.575
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         7.2436         1     Infty      0.0071
+Likelihood Ratio (Adj.)           2.3597         1     Infty      0.1245
+Wald                              2.3784         1        45      0.1300
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age             45       -0.027696        0.017959      -1.54      0.1300       0.973
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.MX 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               47
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      47          36          11       23.40
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values         Excluded
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         211.233        209.656
+AIC              211.233        211.656
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         1.5770         1     Infty      0.2092
+Likelihood Ratio (Adj.)           1.4336         1     Infty      0.2312
+Wald                              1.4413         1        46      0.2361
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age             46       -0.022242        0.018527      -1.20      0.2361       0.978
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.MX 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Frequency Variable      fq      
+Stratum Variable        stratum 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               47
+Sum of Weights Read                      144
+Sum of Weights Used                   141.75
+Sum of Frequencies Read                  102
+Sum of Frequencies Used                  101
+Sum of Weighted Frequencies Read         306
+Sum of Weighted Frequencies Used      303.75
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     101          90          11       10.89
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+  303.75         270       33.75       11.11
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values         Excluded
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L        2595.989       2591.364
+AIC             2595.989       2593.364
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         4.6255         1     Infty      0.0315
+Likelihood Ratio (Adj.)           1.5778         1     Infty      0.2091
+Wald                              1.5775         1        99      0.2121
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age             99       -0.014063        0.011197      -1.26      0.2121       0.986
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.MSS
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Stratum Variable        stratum 
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               24
+Sum of Weights Read                      144
+Sum of Weights Used                       60
+
+
+         Design Summary
+
+Number of Strata               1
+Number of Clusters             3
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      24          18           6       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      60          45          15       25.00
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values         Excluded
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         279.842        279.774
+AIC              279.842        281.774
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.0676         1     Infty      0.7948
+Likelihood Ratio (Adj.)           0.0093         1     Infty      0.9233
+Wald                              0.0092         1         2      0.9322
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2        0.004564        0.047506       0.10      0.9322       1.005

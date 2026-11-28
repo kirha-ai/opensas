@@ -47,6 +47,11 @@ pub const Spec = struct {
     by_notsorted: bool = false,
     /// NOPRINT suppresses every displayed table (p.10014); the fit still runs.
     noprint: bool = false,
+    /// NOMCAR: rows with missing MODEL values stay in the design as a
+    /// nonmissing-domain complement (p.10043); ATRISK prints the Risk Set
+    /// Sum of Weights table (p.10012). SAS 9.4 runs fix both listings.
+    nomcar: bool = false,
+    atrisk: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -203,7 +208,20 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 i += 2;
                 qualified = first;
             }
-            if (at(t, i, .lparen)) return gap(cx, t[i].line, "data set options on DATA= are not implemented", .{});
+            // Data set options are applied by procInputObs (SAS 9.4 run:
+            // WHERE=, FIRSTOBS=/OBS=, KEEP= give the subset's listing).
+            if (at(t, i, .lparen)) {
+                var depth: usize = 0;
+                while (i < t.len and !at(t, i, .eof)) : (i += 1) {
+                    if (at(t, i, .lparen)) depth += 1;
+                    if (at(t, i, .rparen)) {
+                        depth -= 1;
+                        if (depth == 0) break;
+                    }
+                }
+                if (!at(t, i, .rparen)) return invalid(cx, t, i);
+                i += 1;
+            }
         } else if (eq(word, "missing") and !valued) {
             s.roles.missing = true;
             i += 1;
@@ -217,6 +235,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             i += 2;
             const v = try number(cx, t, &i);
             if (!(v >= 20 and v <= 200)) return cx.diags.fail(error.ParseError, t[i - 1].line, "The parameter value {d} is not within the required range of 20 and 200.", .{v});
+        } else if (eq(word, "nomcar") and !valued) {
+            s.nomcar = true;
+            i += 1;
+        } else if (eq(word, "atrisk") and !valued) {
+            s.atrisk = true;
+            i += 1;
         } else if (oneOf(word, &.{ "atrisk", "nomcar", "noprint", "namelen", "plots", "plot" })) {
             return gap(cx, t[i].line, "option {s} is not implemented", .{word});
         } else if (eq(word, "order") and valued) {
@@ -502,6 +526,38 @@ pub fn meatMatrix(a: A, d: design.Design, res: []const f64, p: usize, units: f64
     return g;
 }
 
+/// meatMatrix with each row repeated f times as separate PSUs; `res` holds
+/// f L, so one copy's total is w L = w res / f.
+fn meatExpanded(a: A, d: design.Design, res: []const f64, freq: []const f64, p: usize, units: f64) ![]f64 {
+    const nh = try a.alloc(f64, d.strata());
+    @memset(nh, 0);
+    const mean = try a.alloc(f64, d.strata() * p);
+    @memset(mean, 0);
+    for (0..d.kept.len) |k| {
+        const h = d.psu_stratum[d.psu[k]];
+        nh[h] += freq[k];
+        for (0..p) |j| mean[h * p + j] += d.weight[k] * res[k * p + j];
+    }
+    for (0..d.strata()) |h| for (0..p) |j| {
+        mean[h * p + j] /= nh[h];
+    };
+    const g = try a.alloc(f64, p * p);
+    @memset(g, 0);
+    for (0..d.kept.len) |k| {
+        const h = d.psu_stratum[d.psu[k]];
+        if (nh[h] <= 1) continue;
+        const factor = freq[k] * nh[h] * d.stratum_fpc[h] / (nh[h] - 1);
+        for (0..p) |r| for (0..p) |c| {
+            const er = d.weight[k] * res[k * p + r] / freq[k] - mean[h * p + r];
+            const ec = d.weight[k] * res[k * p + c] / freq[k] - mean[h * p + c];
+            g[r * p + c] += factor * er * ec;
+        };
+    }
+    const pf: f64 = @floatFromInt(p);
+    for (g) |*v| v.* *= (units - 1) / (units - pf);
+    return g;
+}
+
 fn sandwich(a: A, bread: []const f64, meat: []const f64, p: usize) ![]f64 {
     const tmp = try a.alloc(f64, p * p);
     const v = try a.alloc(f64, p * p);
@@ -544,6 +600,13 @@ pub const Result = struct {
     lr: f64,
     lr_adj: f64,
     wald: f64,
+    /// Sum of the sampling weights of the rows in the fit (NOMCAR rows out).
+    sum_weights_used: f64 = 0,
+    /// Design Summary counts (see plan).
+    n_strata: usize = 0,
+    n_clusters: usize = 0,
+    /// ATRISK rows: event time, weighted risk set, weighted events.
+    risk: []const [3]f64 = &.{},
 };
 
 fn isCensored(s: Spec, v: f64) bool {
@@ -553,9 +616,13 @@ fn isCensored(s: Spec, v: f64) bool {
 
 /// Fit and inference for one validated design. `rows` are the rows given to
 /// `design.build`; `freq` holds the truncated frequency of every kept row.
-pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design.Design, freq: []const f64) diag.Error!Result {
+/// `ok[k]` is false for a design row kept only for NOMCAR (a missing MODEL
+/// value): it is outside the fit, its residual is zero, and it still counts
+/// in the strata, clusters and the (n-1)/(n-p) factor (p.10043, SAS 9.4 run).
+pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design.Design, freq: []const f64, ok: []const bool) diag.Error!Result {
     const a = cx.arena;
-    const n = d.kept.len;
+    var n: usize = 0;
+    for (ok) |o| n += @intFromBool(o);
     const p = s.covariates.len;
     const x = try a.alloc(f64, n * p);
     const time = try a.alloc(f64, n);
@@ -567,18 +634,27 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design
     var wevents: f64 = 0;
     var units: f64 = 0;
     var wunits: f64 = 0;
-    for (d.kept, 0..) |r, k| {
+    var design_units: f64 = 0;
+    var sum_used: f64 = 0;
+    var k: usize = 0;
+    for (d.kept, 0..) |r, dk| {
+        design_units += freq[dk];
+        if (!ok[dk]) continue;
         for (s.covariates, 0..) |c, j| x[k * p + j] = rows[r][c].num;
         time[k] = rows[r][s.time.?].num;
         event[k] = if (s.censor) |c| !isCensored(s, rows[r][c].num) else true;
-        wf[k] = d.weight[k] * freq[k];
-        units += freq[k];
+        wf[k] = d.weight[dk] * freq[dk];
+        sum_used += d.weight[dk];
+        units += freq[dk];
         wunits += wf[k];
         if (event[k]) {
-            events += freq[k];
+            events += freq[dk];
             wevents += wf[k];
         }
+        k += 1;
     }
+    const risk = if (s.atrisk) try riskSet(a, time, event, wf) else &.{};
+    if (p == 0) return .{ .d = d, .read = 0, .sum_weights_read = 0, .sum_weights_used = sum_used, .n = n, .units = units, .weighted_units = wunits, .excluded = false, .events = events, .weighted_events = wevents, .beta = &.{}, .covariance = &.{}, .neg2ll = 0, .neg2ll_null = 0, .df = 0, .lr = 0, .lr_adj = 0, .wald = 0, .risk = risk };
     if (events == 0) return gap(cx, s.model_line, "the listing for data without events is not implemented", .{});
     const cox: Cox = .{ .n = n, .p = p, .x = x, .time = time, .event = event, .weight = wf };
     const f = fit(a, cox) catch |e| switch (e) {
@@ -587,14 +663,23 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design
     };
     if (!f.converged) return gap(cx, s.model_line, "the listing for a model without convergence is not implemented", .{});
     const bread = invert(a, f.info, p) catch return gap(cx, s.model_line, "the listing for a model with a singular information matrix is not implemented", .{});
-    const res = try cox.scoreResiduals(a, f.beta);
+    const fitted = try cox.scoreResiduals(a, f.beta);
     // e_hij = w_hij f_hij L_hij: fold the frequency into the residual and
-    // let meatMatrix apply the sampling weight.
-    for (0..n) |k| for (0..p) |j| {
-        res[k * p + j] *= freq[k];
-    };
-    const cov = try sandwich(a, bread, try meatMatrix(a, d, res, p, units), p);
-    const df = d.clusters() - d.strata();
+    // let meatMatrix apply the sampling weight; NOMCAR rows stay zero.
+    const res = try a.alloc(f64, d.kept.len * p);
+    @memset(res, 0);
+    k = 0;
+    for (0..d.kept.len) |dk| {
+        if (!ok[dk]) continue;
+        for (0..p) |j| res[dk * p + j] = fitted[k * p + j] * freq[dk];
+        k += 1;
+    }
+    // Without CLUSTER every frequency copy is its own PSU: n_h and the
+    // design df count frequencies (SAS 9.4 runs: df = sum(f) - strata).
+    const expand = s.freq != null and s.roles.clusters.len == 0;
+    const meat = if (expand) try meatExpanded(a, d, res, freq, p, design_units) else try meatMatrix(a, d, res, p, design_units);
+    const cov = try sandwich(a, bread, meat, p);
+    const df: usize = if (expand) @as(usize, @intFromFloat(design_units)) - d.strata() else d.clusters() - d.strata();
     const lr = 2 * (f.ll - f.ll0);
     // Generalized design effect (p.10055): V_srswr = I^-1 sum(w)/n; with one
     // parameter its single eigenvalue is V / V_srswr and a^2 = 0 (p.10057).
@@ -618,36 +703,83 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design
         .lr_adj = (units / wunits) * lr / deff,
         // DF=PARMADJ, p = 1: F = (d-p+1) Q/(p d) = Q with d-p+1 = d.
         .wald = f.beta[0] * f.beta[0] / cov[0],
+        .sum_weights_used = sum_used,
+        .risk = risk,
     };
+}
+
+/// Risk Set Sum of Weights (ATRISK): every distinct event time in ascending
+/// order with the weighted size of its risk set (time >= t) and its weighted
+/// events; FREQ multiplies the weight (SAS 9.4 runs).
+fn riskSet(a: A, time: []const f64, event: []const bool, wf: []const f64) ![]const [3]f64 {
+    var times: std.ArrayList(f64) = .empty;
+    for (time, event) |t, e| if (e) try times.append(a, t);
+    std.mem.sort(f64, times.items, {}, std.sort.asc(f64));
+    var out: std.ArrayList([3]f64) = .empty;
+    for (times.items, 0..) |t, i| {
+        if (i > 0 and times.items[i - 1] == t) continue;
+        var at_risk: f64 = 0;
+        var ev: f64 = 0;
+        for (time, event, wf) |u, e, w| {
+            if (u >= t) at_risk += w;
+            if (e and u == t) ev += w;
+        }
+        try out.append(a, .{ t, at_risk, ev });
+    }
+    return out.items;
 }
 
 /// Statement-level restrictions of the verified listing, raised before any
 /// group is analyzed so a BY request never reports a group data error first.
 fn checkSupported(cx: proc.ProcCtx, s: Spec) diag.Error!void {
-    if (s.covariates.len == 0) return gap(cx, s.model_line, "the model without covariates is not implemented", .{});
+    // Without covariates SAS 9.4 prints the tables up to the event summaries,
+    // then ERROR "No nonsingular parameters to estimate." (see run); with
+    // BY groups that sequence is not verified.
+    if (s.covariates.len == 0 and s.by_cols.len > 0) return gap(cx, s.model_line, "the model without covariates in BY groups is not verified", .{});
+    if (s.covariates.len == 0 and s.atrisk) return gap(cx, s.model_line, "ATRISK with a model without covariates is not verified", .{});
     if (s.covariates.len > 1) return gap(cx, s.model_line, "models with more than one parameter (eigenvalue adjusted likelihood ratio and PARMADJ Wald tests) are not implemented", .{});
     // Without WEIGHT every weight is 1; without STRATA one stratum; without
     // CLUSTER every observation is its own PSU (p.10052). FREQ is verified
     // only with both WEIGHT and CLUSTER (its copies stay inside one PSU).
-    if (s.freq != null and (s.roles.weight == null or s.roles.clusters.len == 0)) return gap(cx, 0, "FREQ without both WEIGHT and CLUSTER statements is not verified", .{});
 }
 
 /// A stratum with one cluster contributes no variance (meatMatrix) and SAS
 /// warns per stratum, numbering the levels in sorted order (SAS 9.4 runs).
 fn warnSinglePsu(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design.Design) diag.Error!void {
-    if (s.roles.strata.len != 1 or std.meta.activeTag(rows[0][s.roles.strata[0]]) != .num) return gap(cx, 0, "the single-cluster stratum warning for character or several STRATA variables is not implemented", .{});
-    const c = s.roles.strata[0];
+    // Levels are numbered in the sorted order of the STRATA values, the
+    // first variable major; a missing value sorts first (SAS 9.4 runs with
+    // numeric, character and two STRATA variables).
+    var levels: std.ArrayList(usize) = .empty;
     for (d.stratum_psus, 0..) |n, h| {
         if (n != 1) continue;
-        const v = rows[d.stratum_rep[h]][c].num;
+        const v = rows[d.stratum_rep[h]];
         var level: usize = 1;
         for (d.stratum_rep) |o| {
-            const u = rows[o][c].num;
-            if (std.math.isNan(v)) break;
-            if (std.math.isNan(u) or u < v) level += 1;
+            if (strataLess(s, rows[o], v)) level += 1;
         }
+        try levels.append(cx.arena, level);
+    }
+    std.mem.sort(usize, levels.items, {}, std.sort.asc(usize));
+    for (levels.items) |level| {
         try cx.diags.warn(0, "Stratum level {d} contains only a single cluster. Single-cluster strata are not included in the variance estimates.", .{level});
     }
+}
+
+fn strataLess(s: Spec, x: []const Value, y: []const Value) bool {
+    for (s.roles.strata) |c| {
+        const order: std.math.Order = switch (x[c]) {
+            .num => |u| blk: {
+                const v = y[c].num;
+                if (std.math.isNan(u) and std.math.isNan(v)) break :blk .eq;
+                if (std.math.isNan(u)) break :blk .lt;
+                if (std.math.isNan(v)) break :blk .gt;
+                break :blk std.math.order(u, v);
+            },
+            .str => |u| std.mem.order(u8, std.mem.trimEnd(u8, u, " "), std.mem.trimEnd(u8, y[c].str, " ")),
+        };
+        if (order != .eq) return order == .lt;
+    }
+    return false;
 }
 
 /// One analysis group (the whole input, or one BY group).
@@ -656,6 +788,8 @@ pub fn plan(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!R
     var sum_read: f64 = 0;
     var kept: std.ArrayList([]const Value) = .empty;
     var freq_of: std.ArrayList(f64) = .empty;
+    var ok_of: std.ArrayList(bool) = .empty;
+    var with_missing: std.ArrayList([]const Value) = .empty;
     var model_missing: usize = 0;
     var freq_bad: usize = 0;
     var freq_read: f64 = 0;
@@ -679,35 +813,73 @@ pub fn plan(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!R
                 continue;
             }
             freq_read += f;
-            wfreq_read += w * f;
+            // Like Sum of Weights Read: valid weights only (SAS 9.4 run).
+            if (w > 0) wfreq_read += w * f;
         }
-        if (bad) {
-            model_missing += 1;
-            continue;
-        }
+        if (bad) model_missing += 1;
+        try with_missing.append(a, obs);
+        // NOMCAR keeps the row in the design (p.10043); it stays out of
+        // the fit and of every count of used observations (SAS 9.4 run).
+        if (bad and !s.nomcar) continue;
         try kept.append(a, obs);
         try freq_of.append(a, f);
+        try ok_of.append(a, !bad);
     }
     const d = try design.build(a, kept.items, s.roles);
-    // Every observation excluded by its WEIGHT: SAS 9.4 writes this ERROR
-    // and no listing; other all-excluded inputs are not verified.
-    if (d.kept.len == 0 and d.bad_weight == rows.len and s.by_cols.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: No nonmissing observations.", .{});
-    if (d.kept.len == 0) return gap(cx, 0, "the result for an input without valid observations is not verified", .{});
+    // Every observation excluded by its WEIGHT: "No nonmissing
+    // observations."; excluded by MODEL, STRATA or CLUSTER values: "No
+    // valid observations present." (SAS 9.4 runs; no listing either way).
+    // Inside BY groups the sequence is not verified.
+    if (d.kept.len == 0 and s.by_cols.len == 0) {
+        if (d.bad_weight == rows.len) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: No nonmissing observations.", .{});
+        if (!s.nomcar) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: No valid observations present.", .{});
+    }
+    if (d.kept.len == 0) return gap(cx, 0, "the result for a BY group without valid observations is not verified", .{});
+    const freq = try a.alloc(f64, d.kept.len);
+    const ok = try a.alloc(bool, d.kept.len);
+    var used: usize = 0;
+    for (d.kept, 0..) |r, k| {
+        freq[k] = freq_of.items[r];
+        ok[k] = ok_of.items[r];
+        used += @intFromBool(ok[k]);
+    }
+    if (used == 0) return gap(cx, 0, "NOMCAR with every observation missing a MODEL value is not verified", .{});
     const excluded = model_missing + d.bad_weight + d.bad_design + freq_bad;
     // Every exclusion (MODEL, WEIGHT, STRATA, CLUSTER, FREQ) gives the
-    // "Missing Values Excluded" row (SAS 9.4 runs). With FREQ, exclusions by
-    // FREQ and MODEL values are verified; by WEIGHT or design values not.
-    if (s.freq != null and d.bad_weight + d.bad_design > 0) return gap(cx, 0, "the FREQ listing with observations excluded by WEIGHT, STRATA or CLUSTER values is not verified", .{});
+    // "Missing Values Excluded" row (SAS 9.4 runs), NOMCAR its own row.
     if (d.singlePsuStratum()) try warnSinglePsu(cx, s, kept.items, d);
-    if (d.clusters() == d.strata()) return gap(cx, 0, "inference with zero design degrees of freedom is not implemented", .{});
-    const freq = try a.alloc(f64, d.kept.len);
-    for (d.kept, 0..) |r, k| freq[k] = freq_of.items[r];
-    var r = try analyze(cx, s, kept.items, d, freq);
+    // The Design Summary and the design df still count a CLUSTER whose every
+    // row lacks a MODEL value when its stratum has used rows, while the
+    // variance sums only the used rows. A stratum without used rows is not
+    // counted, nor are its clusters; without CLUSTER only used rows count
+    // (SAS 9.4 runs: "Number of Clusters 6", df 4 and the 5-cluster standard
+    // error; an empty stratum gives 1 stratum, 3 clusters).
+    var n_clusters = d.clusters();
+    if (!s.nomcar and model_missing > 0 and s.roles.clusters.len > 0) {
+        const all = try design.build(a, with_missing.items, s.roles);
+        n_clusters = 0;
+        for (all.stratum_rep, 0..) |o, h2| {
+            for (d.stratum_rep) |u| {
+                const x = with_missing.items[o];
+                const y = kept.items[u];
+                if (!strataLess(s, x, y) and !strataLess(s, y, x)) {
+                    n_clusters += all.stratum_psus[h2];
+                    break;
+                }
+            }
+        }
+    }
+    if (d.clusters() == d.strata() and s.covariates.len > 0) return gap(cx, 0, "inference with zero design degrees of freedom is not implemented", .{});
+    var r = try analyze(cx, s, kept.items, d, freq, ok);
+    r.n_strata = d.strata();
+    r.n_clusters = n_clusters;
+    if (s.covariates.len > 0 and !(s.freq != null and s.roles.clusters.len == 0)) r.df = n_clusters - d.strata();
     r.read = rows.len;
     r.sum_weights_read = sum_read;
     r.freq_read = freq_read;
     r.wfreq_read = wfreq_read;
     r.excluded = excluded > 0;
+    r.n = used;
     return r;
 }
 
@@ -796,7 +968,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     for (s.roles.clusters, 0..) |c, k| try pair(cx, &b, if (k > 0) "" else if (s.roles.clusters.len > 1) "Cluster Variables" else "Cluster Variable", cols[c].name, 24, width);
     try pair(cx, &b, "Ties Handling", names[5], 24, width);
     try b.appendSlice(a, "\n\n");
-    const sw = try format.bestNum(a, r.d.sum_weights);
+    const sw = try format.bestNum(a, r.sum_weights_used);
     try row(cx, &b, 44, "Number of Observations Read", &.{try count(a, r.read)}, &.{44});
     try row(cx, &b, 44, "Number of Observations Used", &.{try count(a, r.n)}, &.{44});
     if (s.roles.weight != null) {
@@ -808,8 +980,11 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         const wu = try format.bestNum(a, r.weighted_units);
         try row(cx, &b, 44, "Sum of Frequencies Read", &.{try format.bestNum(a, r.freq_read)}, &.{44});
         try row(cx, &b, 44, "Sum of Frequencies Used", &.{fu}, &.{44});
-        try row(cx, &b, 44, "Sum of Weighted Frequencies Read", &.{try format.bestNum(a, r.wfreq_read)}, &.{44});
-        try row(cx, &b, 44, "Sum of Weighted Frequencies Used", &.{wu}, &.{44});
+        // Without WEIGHT both weighted rows are omitted (SAS 9.4 run).
+        if (s.roles.weight != null) {
+            try row(cx, &b, 44, "Sum of Weighted Frequencies Read", &.{try format.bestNum(a, r.wfreq_read)}, &.{44});
+            try row(cx, &b, 44, "Sum of Weighted Frequencies Used", &.{wu}, &.{44});
+        }
     }
     // Design Summary (SAS 9.4 runs): both rows in 32 columns; a single row
     // is label + 14 columns wide; without STRATA and CLUSTER no table.
@@ -817,21 +992,38 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     const has_c = s.roles.clusters.len > 0;
     if (has_s and has_c) {
         try b.appendSlice(a, "\n\n         Design Summary\n\n");
-        try row(cx, &b, 32, "Number of Strata", &.{try count(a, r.d.strata())}, &.{32});
-        try row(cx, &b, 32, "Number of Clusters", &.{try count(a, r.d.clusters())}, &.{32});
+        try row(cx, &b, 32, "Number of Strata", &.{try count(a, r.n_strata)}, &.{32});
+        try row(cx, &b, 32, "Number of Clusters", &.{try count(a, r.n_clusters)}, &.{32});
     } else if (has_s) {
         try b.appendSlice(a, "\n\n        Design Summary\n\n");
-        try row(cx, &b, 30, "Number of Strata", &.{try count(a, r.d.strata())}, &.{30});
+        try row(cx, &b, 30, "Number of Strata", &.{try count(a, r.n_strata)}, &.{30});
     } else if (has_c) {
         try b.appendSlice(a, "\n\n         Design Summary\n\n");
-        try row(cx, &b, 32, "Number of Clusters", &.{try count(a, r.d.clusters())}, &.{32});
+        try row(cx, &b, 32, "Number of Clusters", &.{try count(a, r.n_clusters)}, &.{32});
     }
     try b.appendSlice(a, "\n\nSummary of the Number of Event and Censored Values\n \n                                     Percent\n   Total       Event    Censored    Censored\n\n");
     try row(cx, &b, 44, "", &.{ try format.bestNum(a, r.units), try format.bestNum(a, r.events), try format.bestNum(a, r.units - r.events), try fixed(a, 100 * (r.units - r.events) / r.units, 2) }, &.{ 8, 20, 32, 44 });
     const sumw = r.weighted_units;
     if (s.roles.weight != null) try b.appendSlice(a, "\n\nSummary of the Weighted Number of Event and Censored Values\n \n                                     Percent\n   Total       Event    Censored    Censored\n\n");
     if (s.roles.weight != null) try row(cx, &b, 44, "", &.{ try format.bestNum(a, sumw), try format.bestNum(a, r.weighted_events), try format.bestNum(a, sumw - r.weighted_events), try fixed(a, 100 * (sumw - r.weighted_events) / sumw, 2) }, &.{ 8, 20, 32, 44 });
-    if (r.excluded) {
+    if (s.atrisk) {
+        // Verified layout: the time name right-aligned in 9 columns, then
+        // 14-column fields (SAS 9.4 runs).
+        const tname = cols[s.time.?].name;
+        if (tname.len > 8) return gap(cx, 0, "the Risk Set Sum of Weights table for a time variable name longer than 8 is not implemented", .{});
+        try b.appendSlice(a, "\n\n       Risk Set Sum of Weights\n \n");
+        try b.appendNTimes(a, ' ', 9 - tname.len);
+        try b.appendSlice(a, tname);
+        try b.appendSlice(a, "       At Risk         Event\n\n");
+        for (r.risk) |rs| try row(cx, &b, 37, "", &.{ try format.bestNum(a, rs[0]), try format.bestNum(a, rs[1]), try format.bestNum(a, rs[2]) }, &.{ 9, 23, 37 });
+    }
+    if (s.covariates.len == 0) {
+        try out.appendSlice(a, b.items);
+        return;
+    }
+    if (s.nomcar) {
+        try b.appendSlice(a, "\n\n      Variance Estimation\n\nMethod            Taylor Series\nMissing Values           NOMCAR\n\n\n");
+    } else if (r.excluded) {
         try b.appendSlice(a, "\n\n      Variance Estimation\n\nMethod            Taylor Series\nMissing Values         Excluded\n\n\n");
     } else try b.appendSlice(a, "\n\n  Variance Estimation\n\nMethod    Taylor Series\n\n\n");
     try b.appendSlice(a, "         Model Fit Statistics\n \n                 Without           With\nCriterion     Covariates     Covariates\n\n");
@@ -863,7 +1055,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // An empty input without BY is a data error (SAS 9.4 run: ERROR, no
     // listing); empty BY input is not verified.
     if ((slices.len == 0 or slices[0].rows.len == 0) and s.by_cols.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: No valid observations present.", .{});
-    if (slices.len == 0 or slices[0].rows.len == 0) return gap(cx, 0, "the result for an empty BY input data set is not verified", .{});
+    // An empty BY input prints nothing and is no error (SAS 9.4 run).
+    if (slices.len == 0 or slices[0].rows.len == 0) return;
     // Every group is computed before any text exists.
     const results = try cx.arena.alloc(Result, slices.len);
     for (slices, results) |slice, *r| r.* = try plan(cx, s, slice.rows);
@@ -872,6 +1065,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (s.by_cols.len > 0) try by.appendLine(cx.arena, out, ds, slice.rep.?, s.by_cols);
         try render(cx, out, s, r);
     }
+    // No covariates: the tables above, then this ERROR (SAS 9.4 runs).
+    if (s.covariates.len == 0) return cx.diags.report(.err, s.model_line, "No nonsingular parameters to estimate.", .{});
     try cx.diags.note(s.model_line, "Convergence criterion (GCONV=1E-8) satisfied.", .{});
 }
 
@@ -911,4 +1106,15 @@ test "STAT-SURVEYPHREG-001 fit reaches a zero score" {
     _ = try c.evaluate(a, f.beta, &u, &info);
     try std.testing.expectApproxEqAbs(@as(f64, 0), u[0], 1e-6);
     try std.testing.expect(f.ll >= f.ll0);
+}
+
+test "STAT-SURVEYPHREG-001 ATRISK risk set sums by hand" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    // Times 3, 1, 3, 2 (the 2 censored), weights 1, 2, 4, 8: event times 1
+    // and 3; risk sets 15 and 5; weighted events 2 and 5.
+    const r = try riskSet(arena.allocator(), &.{ 3, 1, 3, 2 }, &.{ true, true, true, false }, &.{ 1, 2, 4, 8 });
+    try std.testing.expectEqual(@as(usize, 2), r.len);
+    try std.testing.expectEqualSlices(f64, &.{ 1, 15, 2 }, &r[0]);
+    try std.testing.expectEqualSlices(f64, &.{ 3, 5, 5 }, &r[1]);
 }
