@@ -276,7 +276,10 @@ fn parseGroup(cx: proc.ProcCtx, t: []const lex.Token, start: usize, sess: *Sessi
     // (factors a; factors b; treatments t; treatments u -> both get u); a
     // plan defined after the last TREATMENTS has none (factors a; treatments
     // t; factors b -> b has none); with no plan to attach to it stays
-    // pending for the next FACTORS statement only.
+    // pending for the next FACTORS statement only. STAT-PLAN-005: verified
+    // (SAS 9.4, 3 and 4 plans before one TREATMENTS) only the FIRST and the
+    // LAST of those plans get the treatments, the plans between have none
+    // (factors a; factors b; factors c; treatments t -> a and c).
     var unassigned: std.ArrayList(usize) = .empty;
     var assoc: std.ArrayList(Assoc) = .empty;
     var last_block: []const usize = &.{};
@@ -331,7 +334,8 @@ fn parseGroup(cx: proc.ProcCtx, t: []const lex.Token, start: usize, sess: *Sessi
             if (ts.len == 0) return invalid(cx, t, i + 1);
             var targets: []const usize = undefined;
             if (prev_trt) targets = last_block else {
-                targets = try a.dupe(usize, unassigned.items);
+                const u = unassigned.items;
+                targets = if (u.len > 2) try a.dupe(usize, &.{ u[0], u[u.len - 1] }) else try a.dupe(usize, u);
                 last_block = targets;
                 unassigned.clearRetainingCapacity();
             }
@@ -796,7 +800,8 @@ fn checkAssoc(cx: proc.ProcCtx, s: Spec) diag.Error![]const bool {
     for (s.assoc) |x| {
         var found = false;
         for (all) |f| found = found or eq(f.name, x.name);
-        if (!found) return cx.diags.fail(error.ParseError, l, "PROC PLAN: OUTPUT names {s}, which is not a factor of the last plan.", .{x.name});
+        // Verified (SAS 9.4): a WARNING, the name is ignored (draws nothing).
+        if (!found) try cx.diags.warn(l, "Non-existent factor {s} named in OUTPUT statement: factor will be ignored.", .{x.name});
     }
     const random = try a.alloc(bool, all.len);
     for (all, random) |f, *r| {
@@ -893,6 +898,7 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
     var last_rows: []const Row = &.{};
     var last_factors: []const Factor = &.{};
     var last_trts: []Factor = &.{};
+    var last_skipped = false;
     for (s.warnings) |w| try cx.diags.warnStatus(s.line, "{s}", .{w});
     const random = try checkAssoc(cx, s);
     var maps: []const ?[]const usize = &.{};
@@ -902,6 +908,14 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
     for (s.plans, s.noprint, s.plan_treatments, 0..) |factors, np, treatments0, pi| {
         const pl = if (pi < s.plan_lines.len) s.plan_lines[pi] else s.line;
         if (treatments0.len > 0) {
+            // Verified (SAS 9.4): a plan with treatments is generated from
+            // the SEED= value again (Figure 93.2 as printed: the second RUN
+            // group lists the one-group plan and ends at seed 1400568975
+            // after 24 draws); a plan without treatments continues the
+            // stream where the last plan left it. STAT-PLAN-005: verified
+            // the restart happens even for a plan skipped by the width error
+            // below (b=3 with t=2 after other draws ends at SEED=).
+            sess.rng.state = @intCast(sess.seed);
             const low = factors[factors.len - 1].m;
             var bad = false;
             for (treatments0) |tf| {
@@ -912,14 +926,16 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
                 // group are still produced.
                 try cx.diags.report(.err, pl, "The m values for all treatments must be greater than or equal to {d}, the m value for the lowest plot factor.", .{low});
                 try cx.diags.warn(pl, "Plan not produced because of errors.", .{});
+                // STAT-PLAN-005: verified (SAS 9.4) a skipped last plan still
+                // draws its RANDOM association maps (over n, after the
+                // restart) and its OUT= data set has its factor and
+                // treatment variables and no observations.
+                if (pi + 1 == s.plans.len) {
+                    maps = try drawMaps(a, &sess.rng, s, random);
+                    last_skipped = true;
+                }
                 continue;
             }
-            // Verified (SAS 9.4): a plan with treatments is generated from
-            // the SEED= value again (Figure 93.2 as printed: the second RUN
-            // group lists the one-group plan and ends at seed 1400568975
-            // after 24 draws); a plan without treatments continues the
-            // stream where the last plan left it.
-            sess.rng.state = @intCast(sess.seed);
         }
         // STAT-PLAN-005: verified (SAS 9.4, seeds 1/12345/777) the RANDOM
         // association maps come from the stream after the last plan's SEED=
@@ -943,12 +959,6 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
         } else try infoTable(a, &page, factors, null);
         try planTable(cx, &page, factors, treatments, g.rows.items);
     }
-    // The last plan was skipped (treatments too narrow): which plan SAS would
-    // map, and from where in the stream, is not verified.
-    var any_random = false;
-    for (random) |r| any_random = any_random or r;
-    if (any_random and maps.len == 0)
-        return gap(cx, s.out_line, "an OUTPUT RANDOM association whose last plan is not produced is not verified", .{});
     if (s.out) |member| {
         if (s.plans.len == 0) {
             // Verified (SAS 9.4): an OUTPUT statement in a RUN group with no
@@ -957,6 +967,14 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
             try cx.diags.warn(s.out_line, "Statement ignored because of errors.", .{});
             const o = try a.create(Dataset);
             o.* = Dataset.init(a, member);
+            try cx.lib.put(member, o);
+            try noteDataset(cx, member, o);
+        } else if (last_skipped) {
+            if (s.data != null) return gap(cx, s.line, "OUTPUT DATA= with TREATMENTS is not implemented (STAT-PLAN-006)", .{});
+            const o = try a.create(Dataset);
+            o.* = Dataset.init(a, member);
+            for (s.plans[s.plans.len - 1]) |f| _ = try o.addColumn(f.name, .num);
+            for (s.plan_treatments[s.plan_treatments.len - 1]) |f| _ = try o.addColumn(f.name, .num);
             try cx.lib.put(member, o);
             try noteDataset(cx, member, o);
         } else if (last_factors.len > 0) {

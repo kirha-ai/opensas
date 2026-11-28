@@ -1,6 +1,4 @@
 # corpus assertions
 stderr-count 1 OUTPUT factor-value-settings (Row) are not implemented (STAT-PLAN-006)
-stderr-count 1 OUTPUT names zz, which is not a factor of the last plan.
-stderr-count 1 an OUTPUT RANDOM association whose last plan is not produced is not verified
 stderr-count 0 The data set WORK.G
 stdout-count 0 The PLAN Procedure
