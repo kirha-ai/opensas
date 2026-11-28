@@ -8,7 +8,8 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 80 verification at exact SHA `51783e8d7251385cedc9083214a2d720aae198d2` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2956/2956 unit tests**, **2975/2975 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-SASHELP-002 (BMIMEN, BURROWS, BMT; 1.58 MB of public sample data).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-FASTCLUS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-FMM-001, dev6 STAT-PSMATCH-003, dev7 STAT-SEQDESIGN-001.
+- **Live slots (auto):** dev1 STAT-FASTCLUS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-FMM-001, dev6 STAT-REG-007, dev7 STAT-SURVEYPHREG-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-SEQDESIGN-001 (PARK), STAT-PSMATCH-003 (PARK).
 - **Counts:** 83 DONE, 167 PARK, 7 DOING, 1169 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `51783e8d7251385cedc9083214a2d720aae198d2` (batch 80; batch 79 was `61d54b18b1cdba1121ca0772a7dd03e04a7d2af5`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
@@ -12675,7 +12676,7 @@ Source: S154, Chapter 101, `The PSMATCH Procedure`, PDF pp. 8199–8324. Tasks i
 
 <a id="stat-psmatch-003"></a>
 
-### [DOING @dev6] STAT-PSMATCH-003 — PSMATCH — PSMODEL
+### [PARK] STAT-PSMATCH-003 — PSMATCH — PSMODEL
 
 - Source: S154 / Chapter 101 / `PSMODEL Statement` (PDF pp. 8232–8233).
 - Scope: Implement PSMODEL. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
@@ -13288,7 +13289,7 @@ Source: S154, Chapter 105, `The REG Procedure`, PDF pp. 8539–8728. Tasks in th
 <a id="stat-reg-007"></a>
 
 
-### [PARK] STAT-REG-007 — REG — RESTRICT
+### [DOING @dev6] STAT-REG-007 — REG — RESTRICT
 
 - Source: S154 / Chapter 105 / `RESTRICT Statement` (PDF pp. 8593–8595).
 - Scope: Implement RESTRICT. Cover the source suboptions, defaults, and applicability restrictions; implement only this feature group, without extending to languages or runtime environments outside the cited scope.
@@ -13955,7 +13956,7 @@ Source: S154, Chapter 110, `The SEQDESIGN Procedure`, PDF pp. 8923–9136. Tasks
 
 <a id="stat-seqdesign-001"></a>
 
-### [DOING @dev7] STAT-SEQDESIGN-001 — SEQDESIGN — Data input, variable roles, and basic options
+### [PARK] STAT-SEQDESIGN-001 — SEQDESIGN — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 110 / `PROC SEQDESIGN Statement` (PDF pp. 8939–8943).
 - Scope: Integrate PROC SEQDESIGN declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement the default input data contract for this procedure; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -15501,7 +15502,7 @@ Source: S154, Chapter 122, `The SURVEYPHREG Procedure`, PDF pp. 10003–10102. T
 
 <a id="stat-surveyphreg-001"></a>
 
-### [PARK] STAT-SURVEYPHREG-001 — SURVEYPHREG — Data input, variable roles, and basic options
+### [DOING @dev7] STAT-SURVEYPHREG-001 — SURVEYPHREG — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 122 / `PROC SURVEYPHREG Statement` (PDF pp. 10010–10018); S154 / Chapter 122 / `BY Statement` (PDF pp. 10018–10019); S154 / Chapter 122 / `CLUSTER Statement` (PDF pp. 10021–10022); S154 / Chapter 122 / `FREQ Statement` (PDF pp. 10024–10025); S154 / Chapter 122 / `REPWEIGHTS Statement` (PDF pp. 10038–10040); S154 / Chapter 122 / `STRATA Statement` (PDF pp. 10040–10041); S154 / Chapter 122 / `WEIGHT Statement` (PDF pp. 10041–10042); S154 / Chapter 122 / `Missing Values` (PDF pp. 10054–10057).
 - Scope: Integrate PROC SURVEYPHREG declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLUSTER; FREQ; REPWEIGHTS; STRATA; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
