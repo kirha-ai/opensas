@@ -1,0 +1,6 @@
+# corpus assertions
+empty-listing
+stderr-count 1 CLASS statement must precede the MODEL statement.
+stderr-count 1 File WORK.NOSUCH.DATA does not exist.
+stderr-count 1 is not sorted in ascending sequence
+stderr-count 1 Variable Z not found.
