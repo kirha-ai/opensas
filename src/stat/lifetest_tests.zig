@@ -559,6 +559,27 @@ test "STAT-LIFETEST-002 tied event rows in the listing and still-unsupported sha
     }
 }
 
+test "STAT-LIFETEST-002 time column decimals follow six significant digits of the largest time" {
+    // SAS listings (corpus stat_lifetest_getting_started, _exposed_sex,
+    // _display_magnitudes): largest time below 10 -> 5 decimals, [10, 100)
+    // -> 4, [100, 1000) -> 3, [1000, 10000) -> 2; larger or negative times
+    // have no listing and stay gaps.
+    const cases = [_]struct { times: []const f64, want: ?usize }{
+        .{ .times = &.{ 0, 1, 7 }, .want = 5 },
+        .{ .times = &.{ 11, 76 }, .want = 4 },
+        .{ .times = &.{ 156, 378 }, .want = 3 },
+        .{ .times = &.{ 0, 99.5, 100 }, .want = 3 },
+        .{ .times = &.{ 1100, 6100 }, .want = 2 },
+        .{ .times = &.{12000}, .want = null },
+        .{ .times = &.{ -1, 3 }, .want = null },
+    };
+    for (cases) |c| {
+        var obs: [3]lifetest.Obs = undefined;
+        for (c.times, 0..) |t, i| obs[i] = .{ .time = t, .event = true, .stratum = 0, .row = i };
+        try expectEqual(c.want, lifetest.timeDecimals(obs[0..c.times.len]));
+    }
+}
+
 // ---- STAT-LIFETEST-003: life table, Breslow and Fleming-Harrington ----
 const lt = @import("lifetest_lt.zig");
 const survival_data = @import("survival_data.zig");

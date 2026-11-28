@@ -1,0 +1,528 @@
+
+P1
+
+g=1
+
+The LIFETEST Procedure
+ 
+Stratum 1: group = A
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+ 0.00000       1.0000           0           0      0         4   
+ 1.00000       0.7500      0.2500      0.2165      1         3   
+ 2.00000*           .           .           .      1         2   
+ 3.00000       0.3750      0.6250      0.2864      2         1   
+ 4.00000            0      1.0000           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     4.00000    LOGLOG        1.00000      .     
+     50     3.00000    LOGLOG        1.00000      .     
+     25     2.00000    LOGLOG        1.00000      .     
+
+
+            Standard
+    Mean       Error
+
+ 2.87500     0.73819
+
+P1
+
+g=1
+
+The LIFETEST Procedure
+ 
+Stratum 2: group = B
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+ 0.00000       1.0000           0           0      0         4   
+ 2.00000       0.7500      0.2500      0.2165      1         3   
+ 5.00000       0.5000      0.5000      0.2500      2         2   
+ 6.00000*           .           .           .      2         1   
+ 7.00000            0      1.0000           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        2.00000      .     
+     50     6.00000    LOGLOG        2.00000      .     
+     25     3.50000    LOGLOG        2.00000      .     
+
+
+            Standard
+    Mean       Error
+
+ 5.25000     1.25312
+
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    group          Total  Failed    Censored    Censored
+
+      1    A                  4       3           1       25.00
+      2    B                  4       3           1       25.00
+---------------------------------------------------------------
+  Total                       8       6           2       25.00
+
+P1
+
+g=1
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+group       Log-Rank    Wilcoxon
+
+A             1.4214      7.0000
+B            -1.4214     -7.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+group             A             B
+
+A          0.922398      -.922398
+B          -.922398      0.922398
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+group             A             B
+
+A           37.0000      -37.0000
+B          -37.0000       37.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      2.1904       1      0.1389  
+Wilcoxon      1.3243       1      0.2498  
+-2Log(LR)     0.7067       1      0.4005  
+
+P1
+
+g=2
+
+The LIFETEST Procedure
+ 
+Stratum 1: group = A
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+   0.000       1.0000           0           0      0         4   
+ 110.000       0.7500      0.2500      0.2165      1         3   
+ 230.000       0.5000      0.5000      0.2500      2         2   
+ 340.000*           .           .           .      2         1   
+ 450.000            0      1.0000           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     450.000    LOGLOG        110.000        .   
+     50     340.000    LOGLOG        110.000        .   
+     25     170.000    LOGLOG        110.000        .   
+
+
+            Standard
+    Mean       Error
+
+ 310.000      89.582
+
+P1
+
+g=2
+
+The LIFETEST Procedure
+ 
+Stratum 2: group = B
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+   0.000       1.0000           0           0      0         4   
+ 120.000       0.7500      0.2500      0.2165      1         3   
+ 260.000       0.5000      0.5000      0.2500      2         2   
+ 380.000       0.2500      0.7500      0.2165      3         1   
+ 590.000*           .           .           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75        .       LOGLOG        120.000        .   
+     50     320.000    LOGLOG        120.000        .   
+     25     190.000    LOGLOG        120.000     380.000
+
+
+            Standard
+    Mean       Error
+
+ 285.000      65.598
+
+NOTE: The mean survival time and its standard error were underestimated because the largest observation was censored and the estimation was restricted to the 
+      largest event time.
+
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    group          Total  Failed    Censored    Censored
+
+      1    A                  4       3           1       25.00
+      2    B                  4       3           1       25.00
+---------------------------------------------------------------
+  Total                       8       6           2       25.00
+
+P1
+
+g=2
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+group       Log-Rank    Wilcoxon
+
+A            0.33810      2.0000
+B           -0.33810     -2.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+group             A             B
+
+A           1.45712      -1.45712
+B          -1.45712       1.45712
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+group             A             B
+
+A           46.0000      -46.0000
+B          -46.0000       46.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.0784       1      0.7794  
+Wilcoxon      0.0870       1      0.7681  
+-2Log(LR)     0.0474       1      0.8276  
+
+P2
+
+The LIFETEST Procedure
+ 
+Stratum 1: arm = Drug
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+  0.0000       1.0000           0           0      0         5   
+ 14.0000       0.8000      0.2000      0.1789      1         4   
+ 29.0000       0.6000      0.4000      0.2191      2         3   
+ 38.0000       0.4000      0.6000      0.2191      3         2   
+ 61.0000*           .           .           .      3         1   
+ 76.0000            0      1.0000           .      4         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     76.0000    LOGLOG        14.0000       .    
+     50     38.0000    LOGLOG        14.0000       .    
+     25     29.0000    LOGLOG        14.0000       .    
+
+
+            Standard
+    Mean       Error
+
+ 46.6000     13.0132
+
+P2
+
+The LIFETEST Procedure
+ 
+Stratum 2: arm = Placebo
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+  0.0000       1.0000           0           0      0         5   
+ 11.0000       0.8000      0.2000      0.1789      1         4   
+ 23.0000       0.6000      0.4000      0.2191      2         3   
+ 35.0000*           .           .           .      2         2   
+ 47.0000       0.3000      0.7000      0.2387      3         1   
+ 52.0000            0      1.0000           .      4         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     52.0000    LOGLOG        11.0000       .    
+     50     47.0000    LOGLOG        11.0000       .    
+     25     23.0000    LOGLOG        11.0000     47.0000
+
+
+            Standard
+    Mean       Error
+
+ 36.5000      8.5405
+
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    arm            Total  Failed    Censored    Censored
+
+      1    Drug               5       4           1       20.00
+      2    Placebo            5       4           1       20.00
+---------------------------------------------------------------
+  Total                      10       8           2       20.00
+
+P2
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+arm         Log-Rank    Wilcoxon
+
+Drug        -0.89365     -4.0000
+Placebo      0.89365      4.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+arm              Drug       Placebo
+
+Drug          1.70403      -1.70403
+Placebo      -1.70403       1.70403
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+arm              Drug       Placebo
+
+Drug          85.0000      -85.0000
+Placebo      -85.0000       85.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.4687       1      0.4936  
+Wilcoxon      0.1882       1      0.6644  
+-2Log(LR)     0.1354       1      0.7129  
+
+P3
+
+The LIFETEST Procedure
+ 
+Stratum 1: trt = Drug X
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+    0.00       1.0000           0           0      0         4   
+ 1100.00       0.7500      0.2500      0.2165      1         3   
+ 2300.00       0.5000      0.5000      0.2500      2         2   
+ 3500.00*           .           .           .      2         1   
+ 4700.00            0      1.0000           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     4700.00    LOGLOG        1100.00         .  
+     50     3500.00    LOGLOG        1100.00         .  
+     25     1700.00    LOGLOG        1100.00         .  
+
+
+            Standard
+    Mean       Error
+
+ 3200.00      954.59
+
+P3
+
+The LIFETEST Procedure
+ 
+Stratum 2: trt = Placebo
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+    0.00       1.0000           0           0      0         4   
+ 1400.00       0.7500      0.2500      0.2165      1         3   
+ 2900.00       0.5000      0.5000      0.2500      2         2   
+ 3800.00       0.2500      0.7500      0.2165      3         1   
+ 6100.00*           .           .           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75         .      LOGLOG        1400.00         .  
+     50     3350.00    LOGLOG        1400.00         .  
+     25     2150.00    LOGLOG        1400.00     3800.00
+
+
+            Standard
+    Mean       Error
+
+ 2975.00      600.59
+
+NOTE: The mean survival time and its standard error were underestimated because the largest observation was censored and the estimation was restricted to the 
+      largest event time.
+
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                       Percent
+Stratum    trt           Total  Failed    Censored    Censored
+
+      1    Drug X            4       3           1       25.00
+      2    Placebo           4       3           1       25.00
+--------------------------------------------------------------
+  Total                      8       6           2       25.00
+
+P3
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+trt         Log-Rank    Wilcoxon
+
+Drug X       0.33810      2.0000
+Placebo     -0.33810     -2.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+trt            Drug X       Placebo
+
+Drug X        1.45712      -1.45712
+Placebo      -1.45712       1.45712
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+trt            Drug X       Placebo
+
+Drug X        46.0000      -46.0000
+Placebo      -46.0000       46.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.0784       1      0.7794  
+Wilcoxon      0.0870       1      0.7681  
+-2Log(LR)     0.0612       1      0.8045  

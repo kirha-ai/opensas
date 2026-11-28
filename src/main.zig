@@ -3637,9 +3637,10 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         }
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
-        try sas.lifetest.run(pcx, &body, toks);
+        var lifetest_context = pcx;
+        lifetest_context.listing_titles = g; // titles repeat on every page
+        try sas.lifetest.run(lifetest_context, &body, toks);
         if (body.items.len > 0) {
-            try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);
             try g.emitFootnotes(a, out);
         }
