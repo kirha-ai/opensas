@@ -82,9 +82,14 @@ fn fitModel(cx: proc.ProcCtx, spec: Spec, model: Model, rows: []const []const Va
 
     var fitted = diagnostics;
     rescaleFrequencyInference(&fitted.fit, @intFromFloat(count));
+    // SAS switches to an Uncorrected Total ANOVA with "NOTE: Restrictions on
+    // intercept. R-Square is redefined." (REG-007 probe); not yet rendered.
+    if (model.intercept) for (model.restrictions) |restriction| {
+        if (restriction.coefficients[0] != 0) return proc.failGap(cx.diags, 0, "PROC REG: RESTRICT equations involving INTERCEPT are not implemented", .{});
+    };
     const restrictions = @import("reg_restrict.zig").apply(cx.arena, &fitted.fit, input.x, input.y, w, model.restrictions) catch |err| {
         if (err == error.OutOfMemory) return err;
-        return proc.failGap(cx.diags, 0, "PROC REG: aliased, redundant, inconsistent, or fully constrained RESTRICT systems are not implemented", .{});
+        return proc.failGap(cx.diags, 0, "PROC REG: aliased or fully constrained RESTRICT systems are not implemented", .{});
     };
     if (restrictions.len > 0 and fitted.fit.sse > (if (model.intercept) fitted.fit.sst else fitted.fit.sst_uncorrected)) return proc.failGap(cx.diags, 0, "PROC REG: restrictions yielding a negative model sum of squares are not implemented", .{});
     return .{ .model = model, .input = input, .weights = w, .count = count, .diagnostics = fitted, .restrictions = restrictions };

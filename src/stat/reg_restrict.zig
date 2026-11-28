@@ -9,7 +9,9 @@ const lex = @import("../lexer.zig");
 const Fit = @import("reg_fit.zig").Fit;
 const A = std.mem.Allocator;
 pub const Constraint = struct { coefficients: []const f64, rhs: f64 };
-pub const Multiplier = struct { estimate: f64, se: f64, t: f64, probability: f64 };
+/// applied=false: SAS listed the equation with DF 0 and zero estimate/SE
+/// because it is redundant with, or inconsistent with, earlier equations.
+pub const Multiplier = struct { estimate: f64, se: f64, t: f64, probability: f64, applied: bool = true };
 const Expression = struct { coefficients: []f64, constant: f64 };
 
 fn expression(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, names: []const []const u8, statement: []const u8) diag.Error!Expression {
@@ -82,13 +84,72 @@ pub fn parseFor(cx: proc.ProcCtx, tokens: []const lex.Token, names: []const []co
     return result.items;
 }
 
+/// SAS 9.4 (REG-007 probe: `x=0, 2*x=0` and `x=0, x=1`) scans equations in
+/// order; one whose R G R' row is dependent on earlier applied equations is
+/// not applied and is listed with DF 0, estimate 0, SE 0 and missing t/p,
+/// whether it is merely redundant or inconsistent. Earlier equations win.
 pub fn apply(a: A, fit: *Fit, x: []const f64, y: []const f64, weights: []const f64, constraints: []const Constraint) diag.Error![]const Multiplier {
     const p = fit.coefficients.len;
+    if (constraints.len == 0) return &.{};
+    // Aliased designs need SAS's generalized-inverse restriction handling.
+    if (fit.rank != p or x.len != y.len * p or weights.len != y.len) return error.ExecError;
+    for (constraints) |restriction| if (restriction.coefficients.len != p) return error.ExecError;
+    const keep = try a.alloc(bool, constraints.len);
+    const gr = try a.alloc(f128, constraints.len * p);
+    @memset(gr, 0);
+    var largest: f128 = 0;
+    for (constraints, 0..) |restriction, i| {
+        for (0..p) |j| for (0..p) |k| {
+            gr[i * p + j] += fit.covariance_unscaled[j * p + k] * @as(f128, restriction.coefficients[k]);
+        };
+        var hii: f128 = 0;
+        for (0..p) |j| hii += @as(f128, restriction.coefficients[j]) * gr[i * p + j];
+        largest = @max(largest, hii);
+    }
+    if (!(largest > 0)) return error.ExecError;
+    // Incremental Cholesky of H=R G R' in statement order.
+    const l = try a.alloc(f128, constraints.len * constraints.len);
+    @memset(l, 0);
+    const chosen = try a.alloc(usize, constraints.len);
+    var applied: usize = 0;
+    for (constraints, 0..) |restriction, i| {
+        var hii: f128 = 0;
+        for (0..p) |j| hii += @as(f128, restriction.coefficients[j]) * gr[i * p + j];
+        const row = l[applied * constraints.len ..][0..constraints.len];
+        for (0..applied) |m| {
+            var him: f128 = 0;
+            for (0..p) |j| him += @as(f128, restriction.coefficients[j]) * gr[chosen[m] * p + j];
+            for (0..m) |k| him -= row[k] * l[m * constraints.len + k];
+            row[m] = him / l[m * constraints.len + m];
+        }
+        var pivot = hii;
+        for (0..applied) |m| pivot -= row[m] * row[m];
+        keep[i] = hii > largest * 0x1p-44 and pivot > hii * 0x1p-40;
+        if (keep[i]) {
+            row[applied] = @sqrt(pivot);
+            chosen[applied] = i;
+            applied += 1;
+        } else @memset(row, 0);
+    }
+    // A fully constrained system needs SAS's zero-rank ANOVA; not yet built.
+    if (applied >= p) return error.ExecError;
+    const subset = try a.alloc(Constraint, applied);
+    for (chosen[0..applied], subset) |index, *v| v.* = constraints[index];
+    const independent = try applyIndependent(a, fit, x, y, weights, subset);
+    const result = try a.alloc(Multiplier, constraints.len);
+    var next: usize = 0;
+    for (result, keep) |*v, kept| {
+        if (kept) {
+            v.* = independent[next];
+            next += 1;
+        } else v.* = .{ .estimate = 0, .se = 0, .t = std.math.nan(f64), .probability = std.math.nan(f64), .applied = false };
+    }
+    return result;
+}
+
+fn applyIndependent(a: A, fit: *Fit, x: []const f64, y: []const f64, weights: []const f64, constraints: []const Constraint) diag.Error![]const Multiplier {
+    const p = fit.coefficients.len;
     const q = constraints.len;
-    if (q == 0) return &.{};
-    // Redundant/inconsistent and aliased systems require SAS's ordered
-    // zero-DF restriction handling; don't silently drop a supplied equation.
-    if (fit.rank != p or q >= p or x.len != y.len * p or weights.len != y.len) return error.ExecError;
     const rg = try a.alloc(f128, q * p);
     const h = try a.alloc(f128, q * q);
     const inv = try a.alloc(f128, q * q);

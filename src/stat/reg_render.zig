@@ -96,6 +96,13 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
         try out.append(a, '\n');
     }
     for (r.restrictions) |restriction| {
+        if (!restriction.applied) {
+            try out.print(a, "RESTRICT{s} 0 0 0 . .", .{if (labels) @as([]const u8, " ") else ""});
+            if (model.tol) try out.appendSlice(a, " .");
+            if (model.vif) try out.appendSlice(a, " .");
+            try out.append(a, '\n');
+            continue;
+        }
         try out.print(a, "RESTRICT{s} -1 {s} {s} {s} {s}*", .{ if (labels) @as([]const u8, " ") else "", try statistic(a, restriction.estimate), try statistic(a, restriction.se), try number(a, restriction.t, 2), try probability(a, restriction.probability) });
         if (model.tol) try out.appendSlice(a, " .");
         if (model.vif) try out.appendSlice(a, " .");

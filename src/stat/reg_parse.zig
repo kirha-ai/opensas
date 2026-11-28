@@ -400,8 +400,14 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
                 if (last.intercept) names[0] = "Intercept";
                 for (last.regressors, 0..) |ci, j| names[j + @as(usize, if (last.intercept) 1 else 0)] = ds.columns.items[ci].name;
                 const restrictions = try @import("reg_restrict.zig").parse(cx, t[i + 1 .. end], names);
+                // The guide says each RESTRICT replaces the previous one, but
+                // SAS 9.4 (verified, REG-007 probe) accumulates every RESTRICT
+                // after one MODEL within a RUN group: x=0; z=0; applies both.
+                // Replacement happens only across RUN groups (interactive
+                // RESTRICT, still a loud gap); a new MODEL starts empty.
+                const combined = try std.mem.concat(cx.arena, @import("reg_restrict.zig").Constraint, &.{ last.restrictions, restrictions });
                 for (models.items) |*model| if (model.statement_index == last.statement_index) {
-                    model.restrictions = restrictions;
+                    model.restrictions = combined;
                 };
             }
         } else if (kw(t, i, "var")) {

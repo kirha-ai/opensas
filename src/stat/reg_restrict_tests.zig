@@ -31,7 +31,7 @@ fn number(ds: *Dataset, row: usize, name: []const u8) f64 {
     return ds.rows.items[row][ds.indexOf(name).?].num;
 }
 
-test "REG007 restriction parser linear equations chains replacement and model scope" {
+test "REG007 restriction parser linear equations chains accumulation and model scope" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -47,10 +47,15 @@ test "REG007 restriction parser linear equations chains replacement and model sc
     try std.testing.expectEqual(@as(f64, 3), first[0].rhs);
     try std.testing.expectEqualSlices(f64, &.{ 0, 1, -1 }, first[1].coefficients);
     try std.testing.expectEqualSlices(f64, &.{ 0, 0, 1 }, first[2].coefficients);
+    // SAS 9.4 accumulates RESTRICT statements after one MODEL within a RUN
+    // group (verified against real SAS; the guide's "replaces" wording is
+    // not what the product does): x=0 then z=1 are both active.
     const second = spec.models[1].restrictions;
-    try std.testing.expectEqual(@as(usize, 1), second.len);
-    try std.testing.expectEqualSlices(f64, &.{ 0, 0, 1 }, second[0].coefficients);
-    try std.testing.expectEqual(@as(f64, 1), second[0].rhs);
+    try std.testing.expectEqual(@as(usize, 2), second.len);
+    try std.testing.expectEqualSlices(f64, &.{ 0, 1, 0 }, second[0].coefficients);
+    try std.testing.expectEqual(@as(f64, 0), second[0].rhs);
+    try std.testing.expectEqualSlices(f64, &.{ 0, 0, 1 }, second[1].coefficients);
+    try std.testing.expectEqual(@as(f64, 1), second[1].rhs);
     try std.testing.expectEqual(@as(usize, 0), spec.models[2].restrictions.len);
     try std.testing.expect(!d.hasErrors());
 }
@@ -196,9 +201,9 @@ test "REG007 malformed restrictions and unsupported singular systems fail visibl
         try std.testing.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
     for ([_][]const u8{
-        "proc reg data=sample outest=bad; model y=x z; restrict x=0,x=0; run;",
-        "proc reg data=sample outest=bad; model y=x z; restrict x=0,x=1; run;",
         "proc reg data=sample outest=bad; model y=x z; restrict intercept=0,x=0,z=0; run;",
+        "proc reg data=sample outest=bad; model y=x z; restrict intercept=10; run;",
+        "proc reg data=sample outest=bad; model y=x z / noint; restrict x=0; restrict z=0; run;",
         "proc reg data=sample outest=bad; model y=x z; restrict intercept=100; run;",
     }) |source| {
         var d = diag.Diagnostics.init(a);
@@ -240,4 +245,65 @@ test "REG007 precision weights and replicated frequencies rescale restricted cov
         try std.testing.expectApproxEqAbs(expected / 3, number(freq, i + 1, name), 1e-13);
     }
     try std.testing.expect(!d.hasErrors());
+}
+
+// Real SAS 9.4 listings for the 4-row fixture (REG-007 probe, 2026-11-28).
+// Hand check: x=z=0 leaves the mean model, SSE=SST=56, df 3, MSE 56/3; the
+// multipliers solve X'(y-Xb)=R'lambda: X'r=(0,22,14), so lambda=(22,14),
+// var(lambda)=MSE*(R G R')^-1 = (56/3)*diag(10,10) -> SE sqrt(560/3)=13.66260.
+test "REG007 two RESTRICT statements after one MODEL both apply" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    var d = diag.Diagnostics.init(a);
+    try fixture(a, &lib);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    const listing = try run(cx, "proc reg data=sample outest=est; model y=x z; restrict x=0; restrict z=0; run;");
+    const est = lib.find("est").?;
+    for ([_][]const u8{ "Intercept", "x", "z" }, [_]f64{ 10, 0, 0 }) |name, expected| try std.testing.expectApproxEqAbs(expected, number(est, 0, name), 1e-13);
+    try std.testing.expectApproxEqAbs(@sqrt(@as(f64, 56) / 3), number(est, 0, "_RMSE_"), 1e-12);
+    for ([_][]const u8{ "RESTRICT -1 22.00000 13.66260 1.61 0.0703*", "RESTRICT -1 14.00000 13.66260 1.02 0.4084*", "Error 3 56.00000 18.66667" }) |row| {
+        try std.testing.expect(std.mem.indexOf(u8, try normalized(a, listing), row) != null);
+    }
+    try std.testing.expect(!d.hasErrors());
+}
+
+// SAS lists a redundant (x=0, 2*x=0) or inconsistent (x=0, x=1) later
+// equation as `RESTRICT 0 0 0 . .` and fits with the first one only:
+// z=7/5 from X'X slopes [[10,8],[8,10]], X'y slopes (22,14) -> 14/10.
+test "REG007 redundant and inconsistent equations are listed unapplied with zero DF" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    try fixture(a, &lib);
+    for ([_][]const u8{ "x=0, 2*x=0", "x=0, x=1", "x=0; restrict x=1" }) |equations| {
+        var d = diag.Diagnostics.init(a);
+        const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+        const source = try std.fmt.allocPrint(a, "proc reg data=sample outest=est; model y=x z; restrict {s}; run;", .{equations});
+        const listing = try normalized(a, try run(cx, source));
+        const est = lib.find("est").?;
+        for ([_][]const u8{ "Intercept", "x", "z" }, [_]f64{ 10, 0, 1.4 }) |name, expected| try std.testing.expectApproxEqAbs(expected, number(est, 0, name), 1e-13);
+        for ([_][]const u8{ "Model 1 19.60000 19.60000 1.08 0.4084", "RESTRICT -1 10.80000 8.09444 1.33 0.2151*\nRESTRICT 0 0 0 . .\n" }) |row| {
+            try std.testing.expect(std.mem.indexOf(u8, listing, row) != null);
+        }
+        try std.testing.expect(!d.hasErrors());
+    }
+}
+
+fn normalized(a: A, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        var first = true;
+        while (words.next()) |word| {
+            if (!first) try out.append(a, ' ');
+            try out.appendSlice(a, word);
+            first = false;
+        }
+        try out.append(a, '\n');
+    }
+    return out.items;
 }
