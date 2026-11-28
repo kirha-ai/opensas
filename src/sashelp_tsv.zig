@@ -31,7 +31,7 @@ pub fn build(a: std.mem.Allocator, full: []const u8, label: []const u8, cols: []
 }
 
 /// `build` with variable labels: `var_labels[k]` labels `cols[k]` (a shorter
-/// slice leaves the remaining columns unlabeled).
+/// slice, or an empty string, leaves that column unlabeled).
 pub fn buildLabeled(a: std.mem.Allocator, full: []const u8, label: []const u8, cols: []const Col, var_labels: []const []const u8, text: []const u8) error{OutOfMemory}!*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, full);
@@ -39,7 +39,7 @@ pub fn buildLabeled(a: std.mem.Allocator, full: []const u8, label: []const u8, c
     for (cols, 0..) |c, k| {
         _ = try ds.addColumn(c[0], if (c[1] == null) .num else .char);
         ds.setLen(c[0], c[1] orelse 8);
-        if (k < var_labels.len) ds.setLabel(c[0], var_labels[k]);
+        if (k < var_labels.len and var_labels[k].len > 0) ds.setLabel(c[0], var_labels[k]);
     }
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
@@ -120,6 +120,31 @@ pub fn comet(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
         "1,2 Dimethylhydrazine dihydrochloride Dose Level", "Rat Index",
         "Slide Index of Grouped Cells from a Rat",          "Tail Length of the Comet",
     }, @embedFile("sashelp_data/comet.tsv"));
+}
+
+// STAT-SASHELP-007: THICK and VOTE1980, exported 2026-11-28 the same way as
+// the members above (SAS 9.4M9 SASHELP, HEX16. -> shortest round-trip decimal,
+// every field checked; no missing values in either member). Descriptors from
+// PROC CONTENTS OUT= of that session: all numeric length 8, no formats; these
+// two members carry variable labels, set below in creation order (shared
+// `buildLabeled`; "" = no label). SPRINGS
+// (also STAT-SASHELP-007 scope) is the builder above.
+
+pub fn thick(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, "sashelp.thick", "Coal Seam Thickness", &.{
+        .{ "East", null }, .{ "North", null }, .{ "Thick", null },
+    }, &.{ "", "", "Coal Seam Thickness" }, @embedFile("sashelp_data/thick.tsv"));
+}
+
+pub fn vote1980(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
+    return buildLabeled(a, "sashelp.vote1980", "US 1980 Presidential Election Data", &.{
+        .{ "LogVoteRate", null }, .{ "Pop", null },       .{ "Edu", null },      .{ "Houses", null },
+        .{ "Income", null },      .{ "Longitude", null }, .{ "Latitude", null },
+    }, &.{
+        "Log Votes Cast per County",     "Population of 18 Years and Older", "Population with 12th Grade and Higher",
+        "Number of Owned Housing Units", "Aggregate Income",                 "Scaled Longitude",
+        "Scaled Latitude",
+    }, @embedFile("sashelp_data/vote1980.tsv"));
 }
 
 const Expect = struct { n: usize, nmiss: []const usize, sums: []const u64 = &.{} };
@@ -282,4 +307,47 @@ test "STAT-SASHELP-003 BWEIGHT and COMET match the SAS 9.4M9 export" {
     try std.testing.expectEqualStrings("Mother's Pregnancy Weight Gain", b.columns.items[7].label.?);
     try std.testing.expectEqualStrings("1,2 Dimethylhydrazine dihydrochloride Dose Level", c.columns.items[0].label.?);
     for ([_]*const Dataset{ b, c }) |x| for (x.columns.items) |col| try std.testing.expect(col.format == null and col.len.? == 8 and col.type == .num);
+}
+
+test "STAT-SASHELP-007 THICK VOTE1980 SPRINGS match the SAS 9.4M9 export" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const T = std.testing;
+    // Sequential f64 sums in row order printed HEX16. by SAS in the export session.
+    const t = try thick(a);
+    try check(t, .{ .n = 75, .nmiss = &.{ 0, 0, 0 }, .sums = &.{ 0x40AD553333333333, 0x40ABE06666666664, 0x40A7819999999998 } });
+    const v = try vote1980(a);
+    try check(v, .{ .n = 3107, .nmiss = &.{ 0, 0, 0, 0, 0, 0, 0 }, .sums = &.{
+        0xC09BF9701443B777, 0x40DD9A6C0AA655A5, 0x40DB5EDDE80CF190, 0x40DA837A453F7AF9,
+        0x40E207E6375722F5, 0xC0A63E701E430C19, 0x40929592F605555B,
+    } });
+    // Figure B.21 / B.22 first observations (print-rounded) and SAS row 75.
+    try T.expectEqual(@as(f64, 0.7), t.rows.items[0][0].num);
+    try T.expectEqual(@as(f64, 37.0), t.rows.items[4][2].num);
+    try T.expectEqual(@as(f64, 98.2), t.rows.items[74][0].num);
+    try T.expectApproxEqAbs(@as(f64, -0.66156), v.rows.items[0][0].num, 5e-6);
+    try T.expectApproxEqAbs(@as(f64, 0.33980), v.rows.items[4][6].num, 5e-6);
+    try T.expectEqual(@as(u64, 0xBFE52B7D726CF3C0), @as(u64, @bitCast(v.rows.items[0][0].num)));
+    // Descriptors per PROC CONTENTS (Figures B.21, B.22).
+    try T.expectEqualStrings("Coal Seam Thickness", t.label.?);
+    try T.expectEqualStrings("US 1980 Presidential Election Data", v.label.?);
+    try T.expect(t.columns.items[0].label == null and t.columns.items[1].label == null);
+    try T.expectEqualStrings("Coal Seam Thickness", t.columns.items[2].label.?);
+    const names = [_][]const u8{ "LogVoteRate", "Pop", "Edu", "Houses", "Income", "Longitude", "Latitude" };
+    for (names, v.columns.items) |n, c| {
+        try T.expectEqualStrings(n, c.name);
+        try T.expect(c.type == .num and c.format == null and c.label != null);
+    }
+    try T.expectEqualStrings("Population with 12th Grade and Higher", v.columns.items[2].label.?);
+    try T.expectEqualStrings("Scaled Latitude", v.columns.items[6].label.?);
+    // SPRINGS: last row and Celsius total from the SAS fixture run.
+    const s = try springs(a);
+    try T.expectEqualStrings("Emerald Pool", s.rows.items[1586][2].str);
+    var sc: f64 = 0;
+    for (s.rows.items) |row| if (!std.math.isNan(row[6].num)) {
+        sc += row[6].num;
+    };
+    try T.expectEqual(@as(f64, 65576), sc);
+    try levels(s, 4, &.{.{ "Hotspring", 1587 }});
 }

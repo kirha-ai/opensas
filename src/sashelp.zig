@@ -173,7 +173,7 @@ pub fn gas(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     return ds;
 }
 
-/// SASHELP.MARGARIN/MILEAGES/QUAKES/SPRINGS/BWEIGHT/COMET (provenance in sashelp_tsv.zig).
+/// SASHELP.MARGARIN/MILEAGES/QUAKES/SPRINGS/BWEIGHT/COMET/THICK/VOTE1980 (provenance in sashelp_tsv.zig).
 const tsv = @import("sashelp_tsv.zig");
 
 const Builtin = struct { member: []const u8, full: []const u8, build: *const fn (std.mem.Allocator) error{OutOfMemory}!*Dataset };
@@ -190,6 +190,9 @@ const builtins = [_]Builtin{
     .{ .member = "springs", .full = "sashelp.springs", .build = tsv.springs },
     .{ .member = "bweight", .full = "sashelp.bweight", .build = tsv.bweight },
     .{ .member = "comet", .full = "sashelp.comet", .build = tsv.comet },
+    // STAT-SASHELP-007
+    .{ .member = "thick", .full = "sashelp.thick", .build = tsv.thick },
+    .{ .member = "vote1980", .full = "sashelp.vote1980", .build = tsv.vote1980 },
 };
 
 /// True when `member` names a built-in SASHELP sample table.
