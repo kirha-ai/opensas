@@ -212,8 +212,20 @@ statistic is undefined. The producer enforces that mathematical identity rather
 than computing a spurious finite statistic from cancellation remnants. Uniform
 precision weights and FREQ replication have distinct residual degrees of
 freedom; durable tests verify both rescalings. The CLI fixture
-`stat_reg_restrict_linear.sas` asserts the complete coefficient/covariance output
+`stat_reg_restrict_single.sas` asserts the complete coefficient/covariance output
 at five decimal places from these hand-calculated values.
+
+Real SAS 9.4 (probe 2026-11-28) contradicts the guide's "each RESTRICT replaces
+any previous RESTRICT" within one RUN group: `restrict x=0; restrict z=0;`
+applies both, exactly as `restrict x=0, z=0;`. Replacement is only observed
+across RUN groups (interactive RESTRICT, still a loud gap). With x=z=0 the model
+is y=b0: b0=10, SSE=SST=56, DF 3, MSE=56/3, var(b0)=14/3; X'r slopes=(22,14)
+give lambda=(22,14) with SE sqrt(560/3) (`stat_reg_restrict_linear.sas`). SAS
+scans equations in order; a later equation dependent on earlier ones (redundant
+`x=0, 2*x=0` or inconsistent `x=0, x=1`) is listed `RESTRICT 0 0 0 . .` and not
+applied (`stat_reg_restrict_redundant.sas`). Where SAS prints roundoff for a
+fixed parameter (4.50257E-16, SE 0, Infty, <.0001) or a zero model SS
+(1.42109E-14), the fixtures assert the exact zeros.
 
 ## Model selection on finite candidate sets
 
