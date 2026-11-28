@@ -1,7 +1,9 @@
 //! PROC SCORE (SAS/STAT 15.4 ch.109): PROC statement options (DATA=, SCORE=,
 //! OUT=, TYPE=, PREDICT, RESIDUAL, NOSTD), the VAR / BY / ID roles, the
 //! documented missing-value rules and the closed-form linear scores written
-//! to the OUT= data set (STAT-SCORE-001). PROC SCORE displays no output
+//! to the OUT= data set (STAT-SCORE-001), including PROC REG OUTEST=
+//! coefficients with TYPE=PARMS and the Intercept roles (STAT-SCORE-003,
+//! p.8911). PROC SCORE displays no output
 //! (p.8911). Everything the cited pages define but this file does not
 //! compute, or whose SAS behaviour is not verified, is a loud D-009 gap; no
 //! data set is created for a step that hits one.
@@ -208,7 +210,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 const names = try lists.next(a, score, body, &j, cx.diags);
                 for (names) |n| {
                     const si = score.indexOf(n) orelse return cx.diags.fail(error.ParseError, l, "PROC SCORE: VAR variable {s} is not on the SCORE= data set", .{n});
-                    const di = ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, l, "PROC SCORE: VAR variable {s} is not on the DATA= data set", .{n});
+                    // Verified (SAS 9.4) message.
+                    const di = ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, l, "In the DATA= data set, cannot find the variable {s} from the SCORE= data set.", .{n});
                     if (score.columns.items[si].type != .num or ds.columns.items[di].type != .num) return cx.diags.fail(error.ParseError, l, "PROC SCORE: VAR variable {s} must be numeric", .{n});
                     var dup = false;
                     for (vars.items) |v| dup = dup or eq(v, n);
@@ -335,7 +338,7 @@ fn buildGroup(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, rep: ?[]co
             try cx.diags.warn(l0, "The name for the {d}(st/nd/rd/th) score variable is blank.", .{ordinal});
             continue;
         }
-        for (names.items) |o| if (eq(o, nm)) return cx.diags.fail(error.ParseError, l0, "The score name {s} occurs more than once in the {s} variable in the SCORE= data set.", .{ nm, try std.ascii.allocUpperString(a, s.score.columns.items[name_col].name) });
+        for (names.items) |o| if (eq(o, nm)) return cx.diags.fail(error.ParseError, l0, "The score name {s} occurs more than once in the _NAME_ variable in the SCORE= data set.", .{nm});
         try names.append(a, nm);
         for (vcols) |ci| {
             const c = row[ci].num;
@@ -390,8 +393,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const type_col = sc.indexOf("_TYPE_") orelse return cx.diags.fail(error.ParseError, l0, "PROC SCORE: the SCORE= data set has no _TYPE_ variable", .{});
     const nm_col = sc.indexOf("_NAME_");
     const md_col = sc.indexOf("_MODEL_");
-    if (nm_col != null and md_col != null) return gap(cx.diags, l0, "PROC SCORE: a SCORE= data set with both _NAME_ and _MODEL_ is not verified (STAT-SCORE-003)", .{});
-    const name_col = nm_col orelse md_col orelse return cx.diags.fail(error.ParseError, l0, "PROC SCORE: the SCORE= data set has no _NAME_ or _MODEL_ variable", .{});
+    // Verified (SAS 9.4, STAT-SCORE-003): with both, _MODEL_ names the scores.
+    if (nm_col != null and md_col != null) try cx.diags.warn(l0, "Both _NAME_ and _MODEL_ variables are found in the SCORE= data set.  The _MODEL_ variable will be used to name the score variables.", .{});
+    const name_col = md_col orelse nm_col orelse return cx.diags.fail(error.ParseError, l0, "PROC SCORE: the SCORE= data set has no _NAME_ or _MODEL_ variable", .{});
     if (sc.columns.items[type_col].type != .char or sc.columns.items[name_col].type != .char) return cx.diags.fail(error.ParseError, l0, "PROC SCORE: _TYPE_ and _NAME_/_MODEL_ must be character variables", .{});
 
     // BY columns in both data sets (p.8910).
@@ -416,16 +420,29 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     };
 
     // VAR columns (p.8910): default = all numeric SCORE= variables.
+    // Verified (SAS 9.4, STAT-SCORE-003): the default list includes
+    // Intercept (and OUTEST= _RMSE_), so each must be on DATA=; every missing
+    // variable is reported before the step stops.
     var names: std.ArrayList([]const u8) = .empty;
     if (s.var_given) {
         try names.appendSlice(a, s.vars);
     } else {
+        try cx.diags.note(l0, "No VAR statement is given.  All numeric variables in the SCORE= data set will be used to compute the scores.", .{});
+        var absent: std.ArrayList([]const u8) = .empty;
         for (sc.columns.items, 0..) |c, ci| {
-            if (c.type != .num or has(sby, ci) or eq(c.name, "Intercept")) continue;
-            // Verified (SAS 9.4) message.
-            if (ds.indexOf(c.name) == null) return cx.diags.fail(error.ParseError, l0, "In the DATA= data set, cannot find the variable {s} from the SCORE= data set.", .{c.name});
+            if (c.type != .num or has(sby, ci)) continue;
+            if (ds.indexOf(c.name) == null) {
+                try absent.append(a, c.name);
+                continue;
+            }
             if (ds.columns.items[ds.indexOf(c.name).?].type != .num) return cx.diags.fail(error.ParseError, l0, "PROC SCORE: variable {s} must be numeric in the DATA= data set", .{c.name});
             try names.append(a, c.name);
+        }
+        // Verified (SAS 9.4) message, once per absent variable.
+        const missing_msg = "In the DATA= data set, cannot find the variable {s} from the SCORE= data set.";
+        if (absent.items.len > 0) {
+            for (absent.items[0 .. absent.items.len - 1]) |n| try cx.diags.recoverableErr(l0, missing_msg, .{n});
+            return cx.diags.fail(error.ParseError, l0, missing_msg, .{absent.items[absent.items.len - 1]});
         }
     }
     const p = names.items.len;
@@ -436,14 +453,17 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         x.* = sc.indexOf(n).?;
         y.* = ds.indexOf(n).?;
     }
-    // p.8911: the OUTEST= Intercept enters the scores. Only as a SCORE=
-    // variable absent from DATA= and not listed in VAR.
+    // p.8911: the OUTEST= Intercept enters the scores as a constant
+    // (never standardized). Verified (SAS 9.4, STAT-SCORE-003): an Intercept
+    // in the VAR list (explicit or default) is an ordinary variable instead,
+    // coefficient times its DATA= value (standardized like any other), and
+    // no constant is added; an Intercept on DATA= that is not in the VAR list
+    // is only carried to the output.
     var icpt: ?usize = null;
     if (sc.indexOf("Intercept")) |ci| if (sc.columns.items[ci].type == .num) {
         var listed = false;
         for (names.items) |n| listed = listed or eq(n, "Intercept");
-        if (listed or ds.indexOf("Intercept") != null) return gap(cx.diags, l0, "PROC SCORE: an Intercept variable on the DATA= data set or in the VAR list is not verified (STAT-SCORE-003)", .{});
-        icpt = ci;
+        if (!listed) icpt = ci;
     };
 
     // Coefficient groups of the SCORE= data set.

@@ -1,4 +1,4 @@
-//! STAT-SCORE-001 permanent tests: PROC SCORE statement options, VAR / BY /
+//! STAT-SCORE-001/002/003 permanent tests: PROC SCORE statement options, VAR / BY /
 //! ID roles, the missing-value rules (p.8911), BY matching (pp.8909-8910)
 //! and loud execution boundaries. All data are invented (D-011). Expected
 //! values are hand mathematics stated next to each check, never opensas
@@ -486,4 +486,112 @@ test "STAT-SCORE-002 PROC FACTOR OUTSTAT= SCORE rows feed PROC SCORE (hand mathe
     const want = [_]f64{ -r15, 0, 0, r15 };
     for (want, 0..) |w, r| try approx(w, cell(o, r, "Factor1"), 1e-12);
     try expect(!e.diags.hasErrors());
+}
+
+fn hasMessage(d: *const diag.Diagnostics, text: []const u8) bool {
+    for (d.list.items) |m| if (std.mem.indexOf(u8, m.message, text) != null) return true;
+    return false;
+}
+
+test "STAT-SCORE-003 PROC REG OUTEST= TYPE=PARMS: predictions, residuals, Intercept roles, _NAME_ with _MODEL_" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    const a = e.arena.allocator();
+    // x = 1 2 3 (4), y = 2 4 5 (.): least squares on the 3 complete rows,
+    // Sxy = 3, Sxx = 2 -> slope 1.5, intercept 11/3 - 3 = 2/3. All values below
+    // were also confirmed by a SAS 9.4 run of the same data.
+    const h = try a.create(Dataset);
+    h.* = Dataset.init(a, "h");
+    _ = try h.addColumn("x", .num);
+    _ = try h.addColumn("y", .num);
+    _ = try h.addColumn("Intercept", .num);
+    for ([_][2]f64{ .{ 1, 2 }, .{ 2, 4 }, .{ 3, 5 }, .{ 4, nan } }) |r| try h.appendRow(&.{ num(r[0]), num(r[1]), num(10) });
+    try e.lib.put("h", h);
+    var out: std.ArrayList(u8) = .empty;
+    try @import("reg.zig").run(e.cx(), &out, try lex.tokenize(a, "proc reg data=h outest=est covout noprint; m1: model y=x; run;", &e.diags));
+    const est = e.lib.find("est").?;
+    try expect(est.indexOf("_NAME_") != null and est.indexOf("_MODEL_") != null);
+    const fit = [_]f64{ 2.0 / 3.0 + 1.5, 2.0 / 3.0 + 3.0, 2.0 / 3.0 + 4.5, 2.0 / 3.0 + 6.0 };
+    // VAR = regressors only -> predicted values; the OUTEST= Intercept is the
+    // constant; DATA= Intercept (10) not in VAR is only carried. With both
+    // _NAME_ (COVOUT) and _MODEL_ the score is named from _MODEL_ (warning).
+    var o = try e.run("proc score data=h score=est out=o type=parms; var x; run;");
+    try expect(hasMessage(&e.diags, "Both _NAME_ and _MODEL_ variables are found"));
+    try expectEqual(@as(usize, 4), o.rows.items.len);
+    try expectEqual(@as(usize, 4), o.columns.items.len); // x y Intercept m1
+    for (fit, 0..) |w, r| try approx(w, cell(o, r, "m1"), 1e-10);
+    try approx(@as(f64, 10), cell(o, 0, "Intercept"), 1e-12);
+    // VAR with the dependent variable: PREDICT - ACTUAL; RESIDUAL reverses;
+    // PREDICT gives the prediction even for the missing y.
+    o = try e.run("proc score data=h score=est out=o type=parms; var y x; run;");
+    const neg = [_]f64{ 1.0 / 6.0, -1.0 / 3.0, 1.0 / 6.0 };
+    for (neg, 0..) |w, r| try approx(w, cell(o, r, "m1"), 1e-10);
+    try expect(std.math.isNan(cell(o, 3, "m1")));
+    o = try e.run("proc score data=h score=est out=o type=parms residual; var y x; run;");
+    for (neg, 0..) |w, r| try approx(-w, cell(o, r, "m1"), 1e-10);
+    o = try e.run("proc score data=h score=est out=o type=parms predict; var y x; run;");
+    for (fit, 0..) |w, r| try approx(w, cell(o, r, "m1"), 1e-10);
+    // Intercept in VAR: an ordinary variable (2/3 * 10 + 1.5x), no constant.
+    o = try e.run("proc score data=h score=est out=o type=parms; var Intercept x; run;");
+    for ([_]f64{ 1, 2, 3, 4 }, 0..) |x, r| try approx(20.0 / 3.0 + 1.5 * x, cell(o, r, "m1"), 1e-10);
+    // Boundary: a missing Intercept coefficient counts as 0 (1.5x).
+    const e8 = try a.create(Dataset);
+    e8.* = Dataset.init(a, "e8");
+    _ = try e8.addColumn("_MODEL_", .char);
+    _ = try e8.addColumn("_TYPE_", .char);
+    _ = try e8.addColumn("Intercept", .num);
+    _ = try e8.addColumn("x", .num);
+    _ = try e8.addColumn("y", .num);
+    try e8.appendRow(&.{ str("m1"), str("PARMS"), num(nan), num(1.5), num(-1) });
+    try e.lib.put("e8", e8);
+    o = try e.run("proc score data=h score=e8 out=o type=parms; var x; run;");
+    for ([_]f64{ 1, 2, 3, 4 }, 0..) |x, r| try approx(1.5 * x, cell(o, r, "m1"), 1e-12);
+    // Default VAR (OUTEST= without _RMSE_) includes Intercept as a variable,
+    // on DATA= here: 2/3*10 + 1.5x - y = 6.16667, 5.66667, 6.16667, missing.
+    const e2 = try a.create(Dataset);
+    e2.* = Dataset.init(a, "e2");
+    for (e8.columns.items) |c| _ = try e2.addColumnLike(c.name, c);
+    try e2.appendRow(&.{ str("m1"), str("PARMS"), num(2.0 / 3.0), num(1.5), num(-1) });
+    try e.lib.put("e2", e2);
+    o = try e.run("proc score data=h score=e2 out=o type=parms; run;");
+    try expect(hasMessage(&e.diags, "No VAR statement is given."));
+    for ([_]f64{ 37.0 / 6.0, 34.0 / 6.0, 37.0 / 6.0 }, 0..) |w, r| try approx(w, cell(o, r, "m1"), 1e-10);
+    try expect(std.math.isNan(cell(o, 3, "m1")));
+}
+
+test "STAT-SCORE-003 OUTEST= user errors: default VAR needs _RMSE_ and Intercept on DATA=, duplicate _MODEL_ names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    try build(a, &lib);
+    var d = diag.Diagnostics.init(a);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    const est = try a.create(Dataset);
+    est.* = Dataset.init(a, "est");
+    _ = try est.addColumn("_MODEL_", .char);
+    _ = try est.addColumn("_TYPE_", .char);
+    _ = try est.addColumn("_RMSE_", .num);
+    _ = try est.addColumn("Intercept", .num);
+    _ = try est.addColumn("x", .num);
+    _ = try est.addColumn("y", .num);
+    try est.appendRow(&.{ str("MODEL1"), str("PARMS"), num(0.5), num(1), num(2), num(-1) });
+    try est.appendRow(&.{ str("MODEL1"), str("PARMS"), num(0.5), num(3), num(4), num(-1) });
+    try lib.put("est", est);
+    var out: std.ArrayList(u8) = .empty;
+    // Verified (SAS 9.4): both absent variables are reported, then the step stops.
+    try std.testing.expectError(error.ParseError, score.run(cx, &out, try lex.tokenize(a, "proc score data=raw score=est out=o type=parms; run;", &d)));
+    try expect(hasMessage(&d, "cannot find the variable _RMSE_ from the SCORE= data set."));
+    try expect(hasMessage(&d, "cannot find the variable Intercept from the SCORE= data set."));
+    try expect(lib.find("o") == null);
+    // Verified (SAS 9.4): an explicit VAR variable missing on DATA= has the same message.
+    d = diag.Diagnostics.init(a);
+    try std.testing.expectError(error.ParseError, score.run(cx, &out, try lex.tokenize(a, "proc score data=raw score=est out=o type=parms; var Intercept x; run;", &d)));
+    try expect(hasMessage(&d, "In the DATA= data set, cannot find the variable Intercept from the SCORE= data set."));
+    // Verified (SAS 9.4): repeated _MODEL_ values (one MODEL with two
+    // dependents) are a duplicate score name; SAS names the _NAME_ variable.
+    d = diag.Diagnostics.init(a);
+    try std.testing.expectError(error.ParseError, score.run(cx, &out, try lex.tokenize(a, "proc score data=raw score=est out=o type=parms; var x; run;", &d)));
+    try expect(hasMessage(&d, "The score name MODEL1 occurs more than once in the _NAME_ variable in the SCORE= data set."));
 }
