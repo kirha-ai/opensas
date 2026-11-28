@@ -32,9 +32,16 @@
 //! groups; pages per BY group then per SIMULATE; titles gain " for <label>"
 //! when there is more than one SIMULATE.
 //!
+//! STAT-SIM2D-003 (SAS 9.4 runs): GRID NPTS=ALL pairs X=/Y= values into
+//! individual points, NPTS=n with two X= and two Y= values (or two
+//! GRIDDATA= rows) is a linear grid from (min x, min y) to (max x, max y),
+//! different X=/Y= counts ignore NPTS=; GRIDDATA= XC= YC= points in row
+//! order (missing rows skipped with a WARNING, repeats dropped); GRID
+//! LABEL= only tags plots; PLOT= is an alias of PLOTS=.
+//!
 //! Everything else the cited pages define is a loud D-009 gap: other forms / nested / anisotropic models, MDATA=,
 //! STORESELECT and RESTORE, SINGULAR=, quadratic or QDATA= MEAN, negative
-//! NUMREAL=, SEED= above 2147483646, GRIDDATA= / NPTS= / LABEL=, PLOTS=.
+//! NUMREAL=, SEED= above 2147483646, the unverified NPTS= corners, PLOTS=.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -83,6 +90,9 @@ pub const Spec = struct {
     sims: []const Sim = &.{},
     gx: []const f64 = &.{},
     gy: []const f64 = &.{},
+    /// Explicit grid points (NPTS= / GRIDDATA=, STAT-SIM2D-003) in
+    /// simulation order; null = the X-outer / Y-inner product of gx, gy.
+    points: ?[]const [2]f64 = null,
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
@@ -129,7 +139,8 @@ fn varRef(cx: proc.ProcCtx, ds: *Dataset, t: []const Tok, i: *usize, what: []con
     return ci;
 }
 
-/// GRID X= / Y= value list (p.9312): number | x1, ..., xm | x1 TO xm <BY d>.
+/// GRID X= / Y= value list (p.9312): number | x1, ..., xm | x1 TO xm <BY d>,
+/// as written (repeats kept; see `dedup` and `gridPoints`).
 fn gridList(cx: proc.ProcCtx, t: []const Tok, i: *usize, end: usize, what: []const u8) diag.Error![]const f64 {
     const a = cx.arena;
     var vals: std.ArrayList(f64) = .empty;
@@ -156,13 +167,75 @@ fn gridList(cx: proc.ProcCtx, t: []const Tok, i: *usize, end: usize, what: []con
         if (i.* < end and (at(t, i.*, .number) or (at(t, i.*, .minus) and at(t, i.* + 1, .number)))) continue;
         break;
     }
-    // SAS 9.4 run: x=0.5,0.5,2 y=0.5,0.5 simulates 2 grid points with the
-    // stream of x=0.5,2 y=0.5; x=2,0.5 keeps the given order.
+    return vals.items;
+}
+
+/// SAS 9.4 run: x=0.5,0.5,2 y=0.5,0.5 simulates 2 grid points with the
+/// stream of x=0.5,2 y=0.5; x=2,0.5 keeps the given order.
+fn dedup(a: A, vals: []const f64) ![]const f64 {
     var uniq: std.ArrayList(f64) = .empty;
-    for (vals.items) |v| {
+    for (vals) |v| {
         if (std.mem.indexOfScalar(f64, uniq.items, v) == null) try uniq.append(a, v);
     }
     return uniq.items;
+}
+
+/// NPTS=number linear grid (p.9311). SAS 9.4 runs (STAT-SIM2D-003): the
+/// segment runs from (min x, min y) to (max x, max y) whatever the order
+/// of X=/Y= or of the two GRIDDATA= rows (x=2,3 y=8,5 npts=8 gives (2,5)
+/// first, (3,8) last), point k = lo + k*((hi - lo)/(n - 1)) bit-exactly.
+fn linear(a: A, p: [2][2]f64, n: usize) ![]const [2]f64 {
+    const lo = [2]f64{ @min(p[0][0], p[1][0]), @min(p[0][1], p[1][1]) };
+    const hi = [2]f64{ @max(p[0][0], p[1][0]), @max(p[0][1], p[1][1]) };
+    const out = try a.alloc([2]f64, n);
+    const den: f64 = @floatFromInt(n - 1);
+    const d = [2]f64{ (hi[0] - lo[0]) / den, (hi[1] - lo[1]) / den };
+    for (out, 0..) |*o, k| {
+        const kf: f64 = @floatFromInt(k);
+        o.* = .{ lo[0] + kf * d[0], lo[1] + kf * d[1] };
+    }
+    return out;
+}
+
+/// GRID NPTS= value: a count (>= 2) or ALL (0 here).
+const Npts = union(enum) { all, count: usize };
+
+/// Distinct points in first-occurrence order (SAS 9.4 runs, STAT-SIM2D-003:
+/// a repeated GRIDDATA= row or NPTS=ALL pair is simulated once).
+fn uniquePoints(a: A, pts: []const [2]f64) ![]const [2]f64 {
+    var out: std.ArrayList([2]f64) = .empty;
+    outer: for (pts) |p| {
+        for (out.items) |q| if (q[0] == p[0] and q[1] == p[1]) continue :outer;
+        try out.append(a, p);
+    }
+    return out.items;
+}
+
+/// The explicit point list of a GRID statement with NPTS= and X=/Y=, or
+/// null for the two-dimensional X-outer / Y-inner grid of the distinct
+/// values. SAS 9.4 runs (STAT-SIM2D-003): different X=/Y= counts ignore
+/// NPTS= (p.9311); NPTS=ALL pairs the values into distinct points;
+/// NPTS=n with one or two pairs makes the linear grid between two distinct
+/// points (one distinct point: that point alone), with three or more
+/// pairs it is ignored (x=1,2,3 y=1,2,3 npts=5 = the 3-by-3 grid).
+fn gridPoints(cx: proc.ProcCtx, l: usize, xs: []const f64, ys: []const f64, npts: ?Npts) diag.Error!?[]const [2]f64 {
+    const a = cx.arena;
+    const np = npts orelse return null;
+    if (xs.len != ys.len) return null;
+    const pairs = try a.alloc([2]f64, xs.len);
+    for (pairs, xs, ys) |*o, x, y| o.* = .{ x, y };
+    const uniq = try uniquePoints(a, pairs);
+    switch (np) {
+        .all => return uniq,
+        .count => |n| {
+            if (xs.len > 2) {
+                if (uniq.len != pairs.len) return proc.failGap(cx.diags, l, "PROC SIM2D: GRID NPTS=number with three or more X=/Y= pairs that repeat a point is not verified", .{});
+                return null;
+            }
+            if (uniq.len == 1) return uniq;
+            return try linear(a, .{ uniq[0], uniq[1] }, n);
+        },
+    }
 }
 
 fn dsName(cx: proc.ProcCtx, t: []const Tok, i: *usize) diag.Error![]const u8 {
@@ -226,7 +299,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             s.outsim = try dsName(cx, t, &j);
             if (at(t, j, .lparen)) return gap(cx.diags, t[j].line, "PROC SIM2D: data set options on OUTSIM= are not implemented", .{});
             i = j;
-        } else if (eq(o, "plots")) {
+        } else if (eq(o, "plots") or eq(o, "plot")) {
+            // SAS 9.4 runs (STAT-SIM2D-003): PLOT= is accepted as PLOTS=.
             if (valued and at(t, i + 2, .name) and eq(t[i + 2].text, "none") and !at(t, i + 3, .lparen)) {
                 i += 3;
             } else return gap(cx.diags, t[i].line, "PROC SIM2D: PLOTS= requests other than PLOTS=NONE are not implemented (STAT-SIM2D-008)", .{});
@@ -321,8 +395,29 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             var j = i + 1;
             var gx: ?[]const f64 = null;
             var gy: ?[]const f64 = null;
+            var npts: ?Npts = null;
+            var gdata: ?[]const u8 = null;
+            var gxc: ?[]const u8 = null;
+            var gyc: ?[]const u8 = null;
             while (j < end) {
-                if (at(t, j, .slash)) return gap(cx.diags, l, "PROC SIM2D: GRID LABEL= is not implemented (STAT-SIM2D-003)", .{});
+                if (at(t, j, .slash)) {
+                    // p.9313: LABEL<(ALL)>=('..' ...) only tags grid points in
+                    // simulation plots; SAS 9.4 run (STAT-SIM2D-003): the
+                    // simulation and OUTSIM= are unchanged by it.
+                    // ponytail: parsed and dropped while plots are a gap (STAT-SIM2D-008).
+                    j += 1;
+                    if (!at(t, j, .name) or !eq(t[j].text, "label")) return invalid(cx, t, j);
+                    j += 1;
+                    if (at(t, j, .lparen)) {
+                        if (!at(t, j + 1, .name) or !eq(t[j + 1].text, "all") or !at(t, j + 2, .rparen)) return invalid(cx, t, j);
+                        j += 3;
+                    }
+                    if (!at(t, j, .eq) or !at(t, j + 1, .lparen)) return invalid(cx, t, j);
+                    j += 2;
+                    while (at(t, j, .string) or at(t, j, .comma)) j += 1;
+                    if (!at(t, j, .rparen) or j + 1 != end) return invalid(cx, t, j);
+                    break;
+                }
                 if (!at(t, j, .name) or !at(t, j + 1, .eq)) return invalid(cx, t, j);
                 const k = t[j].text;
                 j += 2;
@@ -330,13 +425,74 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                     gx = try gridList(cx, t, &j, end, "X=");
                 } else if (eq(k, "y")) {
                     gy = try gridList(cx, t, &j, end, "Y=");
-                } else if (eq(k, "npts") or eq(k, "griddata") or eq(k, "gdata") or eq(k, "xc") or eq(k, "yc") or eq(k, "xcoord") or eq(k, "ycoord")) {
-                    return gap(cx.diags, l, "PROC SIM2D: GRID {s}= is not implemented (STAT-SIM2D-003)", .{k});
+                } else if (eq(k, "npts")) {
+                    if (at(t, j, .name) and eq(t[j].text, "all")) {
+                        npts = .all;
+                        j += 1;
+                    } else {
+                        const v = try number(cx, t, &j, "NPTS=");
+                        // SAS 9.4 runs: NPTS=2.5 is ERROR 22-322, NPTS=1 / 0
+                        // "The parameter value 1 is less than the minimum allowed value of 2."
+                        if (v != @trunc(v)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: NPTS= expects an integer constant or ALL", .{});
+                        if (v < 2) return cx.diags.fail(error.ParseError, l, "The parameter value {d} is less than the minimum allowed value of 2.", .{v});
+                        if (v > 100_000) return gap(cx.diags, l, "PROC SIM2D: NPTS= above 100000 is not implemented", .{});
+                        npts = .{ .count = @intFromFloat(v) };
+                    }
+                } else if (eq(k, "griddata") or eq(k, "gdata")) {
+                    gdata = try dsName(cx, t, &j);
+                    if (at(t, j, .lparen)) return gap(cx.diags, l, "PROC SIM2D: data set options on GRIDDATA= are not implemented", .{});
+                } else if (eq(k, "xc") or eq(k, "yc") or eq(k, "xcoord") or eq(k, "ycoord")) {
+                    // SAS 9.4 run: GRID XC=(gx) is ERROR 22-322 "Expecting a name."
+                    if (!at(t, j, .name)) return cx.diags.fail(error.ParseError, line(t, j), "PROC SIM2D: GRID {s}= expects a variable name", .{k});
+                    if (k[0] == 'x' or k[0] == 'X') gxc = t[j].text else gyc = t[j].text;
+                    j += 1;
                 } else return invalid(cx, t, j - 2);
             }
-            if (gx == null or gy == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the GRID statement requires both X= and Y= (or GRIDDATA=)", .{});
-            s.gx = gx.?;
-            s.gy = gy.?;
+            if (gdata) |gn| {
+                // SAS 9.4 runs: GRIDDATA= with X=/Y= or without XC=/YC= is a
+                // syntax error for the step.
+                if (gx != null or gy != null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: GRIDDATA= cannot be combined with X= or Y=", .{});
+                if (gxc == null or gyc == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: GRIDDATA= requires both XC= and YC=", .{});
+                const gd = cx.lib.find(gn) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: GRIDDATA= data set {s} not found", .{gn});
+                var cols: [2]usize = undefined;
+                for ([2][]const u8{ gxc.?, gyc.? }, &cols) |n, *c| {
+                    c.* = gd.indexOf(n) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: variable {s} not found in GRIDDATA= data set", .{n});
+                    if (gd.columns.items[c.*].type != .num) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: GRIDDATA= variable {s} must be numeric", .{n});
+                }
+                // SAS 9.4 runs: rows with a missing coordinate are skipped
+                // with one WARNING (no usable row: this ERROR); a repeated
+                // point keeps its first row.
+                var valid: std.ArrayList([2]f64) = .empty;
+                var miss: usize = 0;
+                for (gd.rows.items) |row| {
+                    const p = [2]f64{ row[cols[0]].num, row[cols[1]].num };
+                    if (std.math.isNan(p[0]) or std.math.isNan(p[1])) {
+                        miss += 1;
+                    } else try valid.append(a, p);
+                }
+                if (miss > 0) try cx.diags.warn(l, "The XCOORD and/or YCOORD variable(s) in the GRID statement contains {d} missing value(s). Corresponding grid point(s) will be skipped.", .{miss});
+                if (valid.items.len == 0) return cx.diags.fail(error.ParseError, l, "No nonmissing values for the XC and/or YC variable(s) in the GDATA= data set.", .{});
+                const pts = try uniquePoints(a, valid.items);
+                // p.9311 + SAS 9.4 runs: NPTS=n with two usable rows (also
+                // after skipped missing rows) is the linear grid, with one
+                // distinct point that point; other row counts ignore NPTS=,
+                // as does NPTS=ALL.
+                s.points = pts;
+                if (npts) |np| switch (np) {
+                    .all => {},
+                    .count => |n| if (valid.items.len == 2 and pts.len == 2) {
+                        s.points = try linear(a, .{ pts[0], pts[1] }, n);
+                    } else if (valid.items.len > 2 and pts.len <= 2) {
+                        return gap(cx.diags, l, "PROC SIM2D: GRID NPTS=number with a GRIDDATA= data set whose repeated rows leave one or two points is not verified", .{});
+                    },
+                };
+            } else {
+                if (gxc != null or gyc != null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: GRID XC=/YC= require GRIDDATA=", .{});
+                if (gx == null or gy == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the GRID statement requires both X= and Y= (or GRIDDATA=)", .{});
+                s.points = try gridPoints(cx, l, gx.?, gy.?, npts);
+                s.gx = try dedup(a, gx.?);
+                s.gy = try dedup(a, gy.?);
+            }
         } else if (eq(word, "simulate") or eq(word, "sim")) {
             // p.9302: any number of SIMULATE statements; SAS 9.4 run: an
             // unlabelled one is SIM<k> by its position, duplicates allowed.
@@ -422,7 +578,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             if (end != i + 2 or !at(t, i + 1, .name)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the ID statement names exactly one variable", .{});
             s.id_col = ds.indexOf(t[i + 1].text) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: ID variable {s} not found", .{t[i + 1].text});
         } else if (eq(word, "restore")) {
-            return gap(cx.diags, l, "PROC SIM2D: the RESTORE statement is not implemented (STAT-SIM2D-005)", .{});
+            return gap(cx.diags, l, "PROC SIM2D: the RESTORE statement is not implemented (it reads PROC VARIOGRAM item stores, whose STORE statement is STAT-VARIOGRAM-013)", .{});
         } else if (eq(word, "where")) {
             // Applied to DATA= by procInputObs above.
         } else if (eq(word, "format") or eq(word, "label") or eq(word, "attrib") or eq(word, "freq") or eq(word, "weight")) {
@@ -661,9 +817,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
         };
         sim = o;
     }
-    const grid = try a.alloc([2]f64, s.gx.len * s.gy.len);
-    for (s.gx, 0..) |x0, ix| for (s.gy, 0..) |y0, iy| {
-        grid[ix * s.gy.len + iy] = .{ x0, y0 };
+    const grid = s.points orelse blk: {
+        const g = try a.alloc([2]f64, s.gx.len * s.gy.len);
+        for (s.gx, 0..) |x0, ix| for (s.gy, 0..) |y0, iy| {
+            g[ix * s.gy.len + iy] = .{ x0, y0 };
+        };
+        break :blk g;
     };
     // SAS 9.4 runs: every SIMULATE has its own stream from its SEED=, which
     // continues across BY groups (groups outer, SIMULATE statements inner).

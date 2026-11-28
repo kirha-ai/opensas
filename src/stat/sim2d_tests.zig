@@ -175,14 +175,14 @@ test "STAT-SIM2D-001 valid but unimplemented features are loud gaps" {
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=(1,2) range=(1,2) form=(gau,exp); mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 1 + 2*x; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean qdata=q; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid x=0,1 y=0,1 npts=all; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid x=0,1,1 y=0,1,1 npts=3; run;",
         // STAT-SIM2D-002 remaining gaps: two MEANs for one SIMULATE, labels
         // on other statements or longer than 32 characters, all-missing
         // VAR= inside a BY group (run-time, see the 002 tests).
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; mean 4; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; g1: mean 3;" ++ sim ++ " grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; averyveryverylonglabelname32chars:" ++ sim ++ " grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid gdata=gg xc=x yc=y; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid gdata=gg(keep=x y) xc=x yc=y; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid x=0 y=0; restore in=st; run;",
     };
     for (cases) |src| {
@@ -587,4 +587,215 @@ test "STAT-SIM2D-002 labelled multiple SIMULATE, own streams, BY order, OUTSIM l
     // Default label is SIM<position> even after a labelled statement.
     const sp = try e.parse("proc sim2d data=one2; coord xc=x yc=y; s1: sim var=z numreal=1 seed=1 scale=2 range=3 form=gauss; sim numreal=1 seed=1 scale=2 range=3 form=gauss; grid x=0 y=0; run;");
     try expect(std.mem.eql(u8, sp.sims[1].label, "SIM2") and sp.sims[1].var_col == null);
+}
+
+// STAT-SIM2D-003: one batched SAS 9.4 run (invented points, hex16. dumps of
+// GXC / GYC / SVALUE): unconditional, numreal=1 seed=12345 scale=1 range=2
+// nugget=0.1, gd3 = (1,1),(2,3),(0.5,4); gd2 = (2,8),(3,5); gdm = gd3 with
+// the second x missing; gdup = (1,1),(2,2),(1,1). Coordinates bit-exact,
+// SVALUE 1e-12 relative (the 001/002 convention).
+const G3 = struct { grid: []const u8, want: []const [3]u64 };
+const sim2d003_cases = [_]G3{
+    // Second batched SAS 9.4 run (same model and seed): NPTS= corners;
+    // gsame = (2,2),(2,2).
+    .{ .grid = "griddata=gd3 xc=gx yc=gy npts=5", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4008000000000000, 0xBFBCECEB28E6A506 }, .{ 0x3FE0000000000000, 0x4010000000000000, 0xBFD1DAA58345D5BC }, } },
+    .{ .grid = "x=1,2,3 y=1,2,3 npts=5", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x3FF0000000000000, 0x4000000000000000, 0xBFBB212D70F82192 }, .{ 0x3FF0000000000000, 0x4008000000000000, 0xBFD05219332B01C4 }, .{ 0x4000000000000000, 0x3FF0000000000000, 0xBFC8D028F615A485 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFC34678C3B17B4A }, .{ 0x4000000000000000, 0x4008000000000000, 0x3FBBCE34AFB95A0A }, .{ 0x4008000000000000, 0x3FF0000000000000, 0xBFF34C8053499AFE }, .{ 0x4008000000000000, 0x4000000000000000, 0xBFC1BAAEEC90AF72 }, .{ 0x4008000000000000, 0x4008000000000000, 0x3FE1609CAF8CCD3E }, } },
+    .{ .grid = "x=1,1 y=2,2 npts=4", .want = &.{ .{ 0x3FF0000000000000, 0x4000000000000000, 0xBFA714874E9E4CE0 }, } },
+    .{ .grid = "x=1,1 y=2,2 npts=all", .want = &.{ .{ 0x3FF0000000000000, 0x4000000000000000, 0xBFA714874E9E4CE0 }, } },
+    .{ .grid = "x=1,1,2 y=1,2 npts=all", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x3FF0000000000000, 0x4000000000000000, 0xBFBB212D70F82192 }, .{ 0x4000000000000000, 0x3FF0000000000000, 0xBFCC01870B8A00F4 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFD3CDD369A6844A }, } },
+    .{ .grid = "griddata=gdm xc=gx yc=gy npts=5", .want = &.{ .{ 0x3FE0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x3FE4000000000000, 0x3FFC000000000000, 0xBFB9A68DDBE77058 }, .{ 0x3FE8000000000000, 0x4004000000000000, 0xBFCEA90DB3CD38A5 }, .{ 0x3FEC000000000000, 0x400A000000000000, 0xBFD6561F551F5DEC }, .{ 0x3FF0000000000000, 0x4010000000000000, 0xBFCF9FEE7B205E87 }, } },
+    .{ .grid = "griddata=gsame xc=gx yc=gy npts=3", .want = &.{ .{ 0x4000000000000000, 0x4000000000000000, 0xBFA714874E9E4CE0 }, } },
+    .{ .grid = "x=5 y=3 npts=4", .want = &.{ .{ 0x4014000000000000, 0x4008000000000000, 0xBFA714874E9E4CE0 }, } },
+    .{ .grid = "x=1,2,2 y=1,2,2 npts=all", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFBCC2741147E020 }, } },
+        .{ .grid = "x=2,3 y=8,5 npts=8", .want = &.{ .{ 0x4000000000000000, 0x4014000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4001249249249249, 0x4015B6DB6DB6DB6E, 0xBFB77DF1EDED655E }, .{ 0x4002492492492492, 0x40176DB6DB6DB6DB, 0xBFCAB217987BA1C6 }, .{ 0x40036DB6DB6DB6DB, 0x4019249249249249, 0xBFD36C3B04AB3690 }, .{ 0x4004924924924924, 0x401ADB6DB6DB6DB7, 0xBFCFA2F93384C700 }, .{ 0x4005B6DB6DB6DB6E, 0x401C924924924924, 0x3F8E591BB8EF0B80 }, .{ 0x4006DB6DB6DB6DB7, 0x401E492492492492, 0xBFE7DCBFA30EC3CC }, .{ 0x4008000000000000, 0x4020000000000000, 0xBFC1AD22E2811950 }, } },
+        .{ .grid = "x=1 to 4 y=0,5,7,10 npts=all", .want = &.{ .{ 0x3FF0000000000000, 0x0000000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4014000000000000, 0xBFBADCB22BF51436 }, .{ 0x4008000000000000, 0x401C000000000000, 0xBFD18734F0351B18 }, .{ 0x4010000000000000, 0x4024000000000000, 0xBFD023AB2F2FED08 }, } },
+        .{ .grid = "x=1,2,3 y=1,2 npts=all", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x3FF0000000000000, 0x4000000000000000, 0xBFBB212D70F82192 }, .{ 0x4000000000000000, 0x3FF0000000000000, 0xBFCC01870B8A00F4 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFD3CDD369A6844A }, .{ 0x4008000000000000, 0x3FF0000000000000, 0xBFC5F9AC6E16D3DD }, .{ 0x4008000000000000, 0x4000000000000000, 0x3FA8EB462EF7D08C }, } },
+        .{ .grid = "x=1,2 y=1,2 npts=all", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFBCC2741147E020 }, } },
+        .{ .grid = "x=1,2 y=1,2 npts=2", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFBCC2741147E020 }, } },
+        .{ .grid = "x=1,2,3 y=1,2 npts=4", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x3FF0000000000000, 0x4000000000000000, 0xBFBB212D70F82192 }, .{ 0x4000000000000000, 0x3FF0000000000000, 0xBFCC01870B8A00F4 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFD3CDD369A6844A }, .{ 0x4008000000000000, 0x3FF0000000000000, 0xBFC5F9AC6E16D3DD }, .{ 0x4008000000000000, 0x4000000000000000, 0x3FA8EB462EF7D08C }, } },
+        .{ .grid = "griddata=gd3 xc=gx yc=gy", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4008000000000000, 0xBFBCECEB28E6A506 }, .{ 0x3FE0000000000000, 0x4010000000000000, 0xBFD1DAA58345D5BC }, } },
+        .{ .grid = "gdata=gd2 xcoord=gx ycoord=gy npts=5", .want = &.{ .{ 0x4000000000000000, 0x4014000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4002000000000000, 0x4017000000000000, 0xBFB9DA8FC2CC7EF0 }, .{ 0x4004000000000000, 0x401A000000000000, 0xBFCEF241F7D9259C }, .{ 0x4006000000000000, 0x401D000000000000, 0xBFD68098445AFC2E }, .{ 0x4008000000000000, 0x4020000000000000, 0xBFCF258A51D67188 }, } },
+        .{ .grid = "griddata=gd2 xc=gx yc=gy npts=all", .want = &.{ .{ 0x4000000000000000, 0x4020000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4008000000000000, 0x4014000000000000, 0xBFBBA1F530792568 }, } },
+        .{ .grid = "griddata=gd2 xc=gx yc=gy", .want = &.{ .{ 0x4000000000000000, 0x4020000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4008000000000000, 0x4014000000000000, 0xBFBBA1F530792568 }, } },
+        .{ .grid = "griddata=gdm xc=gx yc=gy", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x3FE0000000000000, 0x4010000000000000, 0xBFBBC6AF9B3AED45 }, } },
+        .{ .grid = "griddata=gdup xc=gx yc=gy", .want = &.{ .{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFBCC2741147E020 }, } },
+        .{ .grid = "x=2,2 y=1,3 npts=all", .want = &.{ .{ 0x4000000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4008000000000000, 0xBFBD28F033E76EEB }, } },
+        .{ .grid = "x=2,2 y=1,3 npts=3", .want = &.{ .{ 0x4000000000000000, 0x3FF0000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4000000000000000, 0x4000000000000000, 0xBFBB212D70F82192 }, .{ 0x4000000000000000, 0x4008000000000000, 0xBFD05219332B01C4 }, } },
+        .{ .grid = "x=2,3 y=8,5 npts=3 / label=('a' 'b')", .want = &.{ .{ 0x4000000000000000, 0x4014000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4004000000000000, 0x401A000000000000, 0xBFBD11ACB94F1F3E }, .{ 0x4008000000000000, 0x4020000000000000, 0xBFD1A095C2C79CBE }, } },
+        .{ .grid = "x=2,3 y=8,5 npts=3 / label(all)=('a' 'b' 'c' 'd')", .want = &.{ .{ 0x4000000000000000, 0x4014000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4004000000000000, 0x401A000000000000, 0xBFBD11ACB94F1F3E }, .{ 0x4008000000000000, 0x4020000000000000, 0xBFD1A095C2C79CBE }, } },
+        .{ .grid = "x=3,2 y=5,8 npts=4", .want = &.{ .{ 0x4000000000000000, 0x4014000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4002AAAAAAAAAAAB, 0x4018000000000000, 0xBFBB69F17DA115D7 }, .{ 0x4005555555555555, 0x401C000000000000, 0xBFD0819F71BC7A10 }, .{ 0x4008000000000000, 0x4020000000000000, 0xBFD72E0173EED376 }, } },
+        .{ .grid = "x=5 y=3 to 9", .want = &.{ .{ 0x4014000000000000, 0x4008000000000000, 0xBFA714874E9E4CE0 }, .{ 0x4014000000000000, 0x4010000000000000, 0xBFBB212D70F82192 }, .{ 0x4014000000000000, 0x4014000000000000, 0xBFD05219332B01C4 }, .{ 0x4014000000000000, 0x4018000000000000, 0xBFD7257AD50BB497 }, .{ 0x4014000000000000, 0x401C000000000000, 0xBFCA59E74BD9E62A }, .{ 0x4014000000000000, 0x4020000000000000, 0x3FD1ADEDE5E43633 }, .{ 0x4014000000000000, 0x4022000000000000, 0xBFE76BC4C6DC750F }, } },
+        .{ .grid = "x=5 y=3 npts=all", .want = &.{ .{ 0x4014000000000000, 0x4008000000000000, 0xBFA714874E9E4CE0 }, } },
+};
+
+fn bits(v: u64) f64 {
+    return @bitCast(v);
+}
+
+fn sim2d003Env(e: *Env) !void {
+    const a = e.arena.allocator();
+    try put(a, &e.lib, "gd3", &.{ "gx", "gy" }, &.{ &.{ num(1), num(1) }, &.{ num(2), num(3) }, &.{ num(0.5), num(4) } });
+    try put(a, &e.lib, "gd2", &.{ "gx", "gy" }, &.{ &.{ num(2), num(8) }, &.{ num(3), num(5) } });
+    try put(a, &e.lib, "gdm", &.{ "gx", "gy" }, &.{ &.{ num(1), num(1) }, &.{ num(nan), num(3) }, &.{ num(0.5), num(4) } });
+    try put(a, &e.lib, "gdup", &.{ "gx", "gy" }, &.{ &.{ num(1), num(1) }, &.{ num(2), num(2) }, &.{ num(1), num(1) } });
+    try put(a, &e.lib, "gsame", &.{ "gx", "gy" }, &.{ &.{ num(2), num(2) }, &.{ num(2), num(2) } });
+    try put(a, &e.lib, "gall", &.{ "gx", "gy" }, &.{ &.{ num(nan), num(1) }, &.{ num(2), num(nan) } });
+}
+
+fn expectGrid(e: *Env, src: []const u8, want: []const [3]u64) !void {
+    _ = try e.run(src);
+    const o = e.lib.find("o").?;
+    try expectEqual(want.len, o.rows.items.len);
+    const cx_ = o.indexOf("gxc").?;
+    const cy = o.indexOf("gyc").?;
+    const cv = o.indexOf("svalue").?;
+    for (want, o.rows.items) |w, row| {
+        try expectEqual(bits(w[0]), row[cx_].num);
+        try expectEqual(bits(w[1]), row[cy].num);
+        try expect(close(bits(w[2]), row[cv].num));
+    }
+}
+
+test "STAT-SIM2D-003 GRID NPTS= / GRIDDATA= / LABEL= points against SAS" {
+    for (sim2d003_cases) |c| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        try sim2d003Env(&e);
+        diag.resetGap();
+        const src = try std.fmt.allocPrint(e.arena.allocator(), "proc sim2d outsim=o noprint; simulate numreal=1 seed=12345 scale=1 range=2 form=gauss nugget=0.1; grid {s}; run;", .{c.grid});
+        try expectGrid(&e, src, c.want);
+        try expect(!diag.gapHit());
+        // SAS 9.4 run: one WARNING for the skipped gdm row.
+        try expectEqual(@as(usize, if (has(c.grid, "gdm")) 1 else 0), e.countMsg("GRID statement contains 1 missing value(s). Corresponding grid point(s) will be skipped."));
+    }
+    // SAS 9.4 run: PLOT= is accepted as an alias of PLOTS=.
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    try expectGrid(&e, "proc sim2d outsim=o plot=none noprint; simulate numreal=1 seed=12345 scale=1 range=2 form=gauss; grid x=1 y=1; run;", &.{.{ 0x3FF0000000000000, 0x3FF0000000000000, 0xBFA6018F98B04BB5 }});
+}
+
+test "STAT-SIM2D-003 GRID user errors and loud gaps" {
+    const sim = "proc sim2d outsim=o; simulate numreal=1 seed=1 scale=1 range=2 form=gau; grid ";
+    // SAS 9.4 runs: each of these stops the step with an ERROR.
+    const errs = [_]struct { g: []const u8, msg: []const u8 }{
+        .{ .g = "x=1,2 y=1,2 npts=1", .msg = "The parameter value 1 is less than the minimum allowed value of 2." },
+        .{ .g = "x=1,2 y=1,2 npts=0", .msg = "The parameter value 0 is less than the minimum allowed value of 2." },
+        .{ .g = "x=1,2 y=1,2 npts=2.5", .msg = "integer constant or ALL" },
+        .{ .g = "griddata=gd3 xc=(gx) yc=(gy)", .msg = "expects a variable name" },
+        .{ .g = "griddata=gd3", .msg = "requires both XC= and YC=" },
+        .{ .g = "griddata=gd2 xc=gx yc=gy x=1,2 y=1,2", .msg = "cannot be combined" },
+        .{ .g = "griddata=nope xc=gx yc=gy", .msg = "not found" },
+        .{ .g = "x=1 y=1 xc=gx", .msg = "require GRIDDATA=" },
+        // SAS 9.4 run: WARNING "... contains 2 missing value(s) ..." then this ERROR.
+        .{ .g = "griddata=gall xc=gx yc=gy", .msg = "No nonmissing values for the XC and/or YC variable(s) in the GDATA= data set." },
+    };
+    for (errs) |c| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        try sim2d003Env(&e);
+        diag.resetGap();
+        const src = try std.fmt.allocPrint(e.arena.allocator(), "{s}{s}; run;", .{ sim, c.g });
+        try std.testing.expectError(error.ParseError, e.parse(src));
+        try expect(has(e.lastMsg(.err), c.msg));
+        try expect(!diag.gapHit());
+    }
+    // Unverified corners and RESTORE (needs PROC VARIOGRAM STORE,
+    // STAT-VARIOGRAM-013) stay loud D-009 gaps.
+    const gaps = [_][]const u8{
+        "x=1,2,2 y=1,2,2 npts=5; run;",
+        "griddata=gdup xc=gx yc=gy npts=3; run;",
+        "griddata=gd2(where=(gx>2)) xc=gx yc=gy; run;",
+        "x=1 y=1; restore in=st; run;",
+        "x=1 y=1 / label=('a'); restore in=st / info; run;",
+    };
+    for (gaps) |g| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        try sim2d003Env(&e);
+        diag.resetGap();
+        const src = try std.fmt.allocPrint(e.arena.allocator(), "{s}{s}", .{ sim, g });
+        try std.testing.expectError(error.ParseError, e.parse(src));
+        try expect(diag.gapHit());
+    }
+}
+
+/// Sample mean, variance and covariance of SVALUE at grid points p and q.
+fn moments(o: *Dataset, npts: usize, p: usize, q: usize) [4]f64 {
+    const cv = o.indexOf("svalue").?;
+    const n = o.rows.items.len / npts;
+    var sp: f64 = 0;
+    var sq: f64 = 0;
+    for (0..n) |r| {
+        sp += o.rows.items[r * npts + p][cv].num;
+        sq += o.rows.items[r * npts + q][cv].num;
+    }
+    const nf: f64 = @floatFromInt(n);
+    const mp = sp / nf;
+    const mq = sq / nf;
+    var vp: f64 = 0;
+    var cpq: f64 = 0;
+    for (0..n) |r| {
+        const a = o.rows.items[r * npts + p][cv].num - mp;
+        const b = o.rows.items[r * npts + q][cv].num - mq;
+        vp += a * a;
+        cpq += a * b;
+    }
+    return .{ mp, vp / (nf - 1), cpq / (nf - 1), mq };
+}
+
+test "STAT-SIM2D-003 simulated moments on NPTS= / GRIDDATA= grids and fixed-seed reproducibility" {
+    // Analytic targets (Gaussian model, p.9328 simple kriging): unconditional
+    // N(mu, C) with C(h) = s exp(-h^2/r^2) + nugget at h = 0; conditional on
+    // one datum z0 at the origin: mean mu + c(h)/C0 (z0 - mu), variance
+    // C0 - c(h)^2/C0. Bounds: 4.5 standard errors for n = 4000 realizations
+    // (SE mean = sqrt(var/n), SE var ~ var sqrt(2/n), SE cov ~ sqrt((v^2 + c^2)/n)).
+    const n: f64 = 4000;
+    const k = 4.5;
+    {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        const src = "proc sim2d outsim=o noprint; simulate numreal=4000 seed=777 scale=2 range=1 nugget=0.5 form=gauss; mean 3; grid x=0,1 y=0,0 npts=3; run;";
+        _ = try e.run(src);
+        const o = e.lib.find("o").?;
+        try expectEqual(@as(usize, 12000), o.rows.items.len);
+        const v: f64 = 2.5;
+        for ([_][2]usize{ .{ 0, 1 }, .{ 0, 2 } }, [_]f64{ 2 * @exp(-0.25), 2 * @exp(-1.0) }) |pq, c| {
+            const m = moments(o, 3, pq[0], pq[1]);
+            try expect(@abs(m[0] - 3) <= k * @sqrt(v / n));
+            try expect(@abs(m[1] - v) <= k * v * @sqrt(2 / n));
+            try expect(@abs(m[2] - c) <= k * @sqrt((v * v + c * c) / n));
+        }
+        // Same SEED=, same grid: bit-identical realizations.
+        const first = try e.arena.allocator().dupe([]const Value, o.rows.items);
+        _ = try e.run(src);
+        const again = e.lib.find("o").?;
+        for (first, again.rows.items) |r1, r2| try expectEqual(r1[4].num, r2[4].num);
+    }
+    {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init();
+        const a = e.arena.allocator();
+        try put(a, &e.lib, "d1", &.{ "x", "y", "z" }, &.{&.{ num(0), num(0), num(5) }});
+        try put(a, &e.lib, "gg", &.{ "gx", "gy" }, &.{ &.{ num(0.5), num(0) }, &.{ num(1), num(0) } });
+        _ = try e.run("proc sim2d data=d1 outsim=o noprint; coordinates xc=x yc=y; simulate var=z numreal=4000 seed=4242 scale=2 range=1 form=gauss; mean 3; grid griddata=gg xc=gx yc=gy; run;");
+        const o = e.lib.find("o").?;
+        try expectEqual(@as(usize, 8000), o.rows.items.len);
+        const c1: f64 = 2 * @exp(-0.25);
+        const c2: f64 = 2 * @exp(-1.0);
+        const mean = [2]f64{ 3 + c1 / 2 * 2, 3 + c2 / 2 * 2 };
+        const vars = [2]f64{ 2 - c1 * c1 / 2, 2 - c2 * c2 / 2 };
+        // Conditional covariance between the two grid points.
+        const c12: f64 = 2 * @exp(-0.25) - c1 * c2 / 2;
+        const m = moments(o, 2, 0, 1);
+        try expect(@abs(m[0] - mean[0]) <= k * @sqrt(vars[0] / n));
+        try expect(@abs(m[3] - mean[1]) <= k * @sqrt(vars[1] / n));
+        try expect(@abs(m[1] - vars[0]) <= k * vars[0] * @sqrt(2 / n));
+        try expect(@abs(m[2] - c12) <= k * @sqrt((vars[0] * vars[1] + c12 * c12) / n));
+    }
 }
