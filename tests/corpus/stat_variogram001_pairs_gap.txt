@@ -1,0 +1,48 @@
+Spatial Correlation Analysis with PROC VARIOGRAM
+
+The VARIOGRAM Procedure
+Dependent Variable: Thick
+
+Number of Observations Read          75
+Number of Observations Used          75
+
+
+                Pairs Information
+
+Number of Lags                                  21
+Lag Distance                                  6.97
+Minimum Pairs Threshold                         30
+Highest Lag With Pairs > Threshold              15
+Maximum Data Distance in East                97.50
+Maximum Data Distance in North               99.60
+Maximum Data Distance                       139.38
+
+
+               Pairwise Distance Intervals
+ 
+                                     Number
+  Lag                                    of    Percentage
+Class    ---------Bounds---------     Pairs      of Pairs
+
+    0          0.00          3.48         7        0.25% 
+    1          3.48         10.45        81        2.92% 
+    2         10.45         17.42       138        4.97% 
+    3         17.42         24.39       167        6.02% 
+    4         24.39         31.36       204        7.35% 
+    5         31.36         38.33       210        7.57% 
+    6         38.33         45.30       213        7.68% 
+    7         45.30         52.27       253        9.12% 
+    8         52.27         59.24       237        8.54% 
+    9         59.24         66.20       280       10.09% 
+   10         66.20         73.17       252        9.08% 
+   11         73.17         80.14       230        8.29% 
+   12         80.14         87.11       217        7.82% 
+   13         87.11         94.08       154        5.55% 
+   14         94.08        101.05        71        2.56% 
+   15        101.05        108.02        41        1.48% 
+   16        108.02        114.99        14        0.50% 
+   17        114.99        121.96         5        0.18% 
+   18        121.96        128.93         1        0.04% 
+   19        128.93        135.89         0        0.00% 
+   20        135.89        142.86         0        0.00% 
+
