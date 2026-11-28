@@ -1,0 +1,8 @@
+# corpus assertions
+empty-listing
+stderr-count 1 A CLASS statement must be specified.
+stderr-count 2 Variable g in list does not match type prescribed for this list.
+stderr-count 1 Only one CLASS statement can be specified.
+stderr-count 2 Variable NOPE not found.
+stderr-count 1 Only one VAR statement can be specified.
+stderr-count 0 single-machine mode

@@ -3615,6 +3615,18 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         var hppls_context = pcx;
         hppls_context.listing_titles = g;
         try sas.hppls.run(hppls_context, out, toks);
+    } else if (eqi(proc, "hpcandisc")) {
+        // Titles and BY lines are emitted per listing page by the procedure.
+        var hpcandisc_context = pcx;
+        hpcandisc_context.listing_titles = g;
+        var body: std.ArrayList(u8) = .empty;
+        // An empty input prints its Performance / Data Access tables before
+        // the error (SAS 9.4), so the body is kept on error too.
+        sas.hpcandisc.run(hpcandisc_context, &body, toks) catch |e| {
+            try out.appendSlice(a, body.items);
+            return e;
+        };
+        try out.appendSlice(a, body.items);
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.lifetest.run(pcx, &body, toks);

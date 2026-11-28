@@ -34,6 +34,9 @@ pub const Spec = struct {
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
+    /// PROC HPCANDISC WEIGHT rule (p.4489 of ch.57): a zero weight is
+    /// invalid too. CANDISC keeps zero-weight observations (false).
+    weight_positive: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -225,7 +228,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 
 // ── Analysis ────────────────────────────────────────────────────────────────
 
-fn missing(v: Value) bool {
+pub fn missing(v: Value) bool {
     return switch (v) {
         .num => |x| std.math.isNan(x),
         .str => |str| std.mem.trim(u8, str, " ").len == 0,
@@ -308,7 +311,7 @@ pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result 
         var w: f64 = 1;
         if (s.weight) |wc| {
             const x = row[wc].num;
-            const ok = !std.math.isNan(x) and x >= 0;
+            const ok = !std.math.isNan(x) and (if (s.weight_positive) x > 0 else x >= 0);
             w = if (ok) x else 0;
             valid = valid and ok;
         }
@@ -472,22 +475,22 @@ fn signOf(r: Result, v: []const f64) f64 {
 
 // ── Listing ─────────────────────────────────────────────────────────────────
 
-fn pad(a: A, out: *Out, text: []const u8, width: usize, left: bool) !void {
+pub fn pad(a: A, out: *Out, text: []const u8, width: usize, left: bool) !void {
     if (!left) if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
     try out.appendSlice(a, text);
     if (left) if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
 }
 
-fn fmt(a: A, x: f64, spec: []const u8) ![]const u8 {
+pub fn fmt(a: A, x: f64, spec: []const u8) ![]const u8 {
     return std.mem.trim(u8, try format.apply(a, .{ .num = x }, spec), " ");
 }
 
-fn fixed(a: A, x: f64, d: usize) ![]const u8 {
+pub fn fixed(a: A, x: f64, d: usize) ![]const u8 {
     if (std.math.isNan(x)) return ".";
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ x, d });
 }
 
-fn centered(a: A, out: *Out, text: []const u8, width: usize) !void {
+pub fn centered(a: A, out: *Out, text: []const u8, width: usize) !void {
     if (text.len < width) try out.appendNTimes(a, ' ', (width - text.len) / 2);
     try out.appendSlice(a, text);
     try out.append(a, '\n');
@@ -498,11 +501,11 @@ fn fTail(f: f64, d1: f64, d2: f64) f64 {
     return proc.betai(d2 / 2, d1 / 2, d2 / (d2 + d1 * f));
 }
 
-fn pvalue(a: A, x: f64) ![]const u8 {
+pub fn pvalue(a: A, x: f64) ![]const u8 {
     return fmt(a, x, "pvalue6.4");
 }
 
-fn levelWidth(s: Spec, r: Result) usize {
+pub fn levelWidth(s: Spec, r: Result) usize {
     const col = s.ds.columns.items[s.class];
     if (col.type == .num) return @max(6, col.name.len);
     var w: usize = col.name.len;
@@ -510,7 +513,7 @@ fn levelWidth(s: Spec, r: Result) usize {
     return w;
 }
 
-fn levelCell(a: A, out: *Out, s: Spec, text: []const u8, width: usize) !void {
+pub fn levelCell(a: A, out: *Out, s: Spec, text: []const u8, width: usize) !void {
     try pad(a, out, text, width, s.ds.columns.items[s.class].type != .num);
 }
 
@@ -636,7 +639,7 @@ fn adjusted(a: A, rho: []const f64, p: usize, q: usize, n: f64) ![]f64 {
     return out;
 }
 
-fn canCorr(a: A, out: *Out, r: Result) !void {
+pub fn canCorr(a: A, out: *Out, r: Result) !void {
     const p = r.p;
     const q = r.levels.len - 1;
     const m = @min(p, q);
@@ -686,7 +689,7 @@ fn canCorr(a: A, out: *Out, r: Result) !void {
     if (r.stats.s == 1) try out.appendSlice(a, "\nNOTE: The F statistic is exact.\n");
 }
 
-fn varWidth(s: Spec) usize {
+pub fn varWidth(s: Spec) usize {
     var w: usize = "Variable".len;
     for (s.vars) |c| w = @max(w, s.ds.columns.items[c].name.len);
     return w;
@@ -723,7 +726,7 @@ fn matrixTable(a: A, out: *Out, s: Spec, title: []const u8, values: []const f64,
     }
 }
 
-fn structure(a: A, r: Result, m: []const f64, ncan: usize) ![]f64 {
+pub fn structure(a: A, r: Result, m: []const f64, ncan: usize) ![]f64 {
     // corr(x_j, z_k) under the SSCP matrix m: (M v)_j / sqrt(M_jj v'Mv).
     const p = r.p;
     const out = try a.alloc(f64, p * ncan);
