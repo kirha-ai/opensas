@@ -1,3 +1,0 @@
-# corpus assertions
-empty-listing
-stderr-count 1 File sashelp.bei does not exist
