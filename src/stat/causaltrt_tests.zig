@@ -56,6 +56,69 @@ const Env = struct {
     }
 };
 
+test "STAT-CAUSALTRT-003 effect representation, CLASS options and design rank" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    const a = env.arena.allocator();
+    // Bar with @2 (GLM p.4095): x|s|c@2 -> x s x*s c x*c s*c.
+    const b = try env.parse("proc causaltrt data=s method=ipwr; class s; class c(ref=first desc) / missing; psmodel t = x|s|c@2 x*x c(s); model y = x / alpha=0.2 link=log; run;");
+    try std.testing.expectEqualSlices(usize, &.{ 6, 4 }, b.class);
+    try expect(b.class_opts[1].descending and b.class_opts[1].missing and b.class_opts[1].ref == .first);
+    try expect(!b.class_opts[0].missing and !b.class_opts[0].descending);
+    try expectEqual(@as(usize, 8), b.ps_terms.len);
+    try std.testing.expectEqualSlices(usize, &.{3}, b.ps_terms[0].cont);
+    try std.testing.expectEqualSlices(usize, &.{6}, b.ps_terms[1].crossed);
+    try std.testing.expectEqualSlices(usize, &.{ 6, 4 }, b.ps_terms[5].crossed);
+    try std.testing.expectEqualSlices(usize, &.{ 3, 3 }, b.ps_terms[6].cont);
+    try std.testing.expectEqualSlices(usize, &.{4}, b.ps_terms[7].crossed);
+    try std.testing.expectEqualSlices(usize, &.{6}, b.ps_terms[7].nested);
+    try std.testing.expectEqualSlices(usize, &.{ 3, 6, 4 }, b.ps_effects);
+    try std.testing.expectEqualSlices(usize, &.{3}, b.model_vars);
+    // Design: s*c only. Observed cells (a,0) and (b,1): with the intercept the
+    // second indicator is 1 - the first, so the rank is 2 (hand calculation).
+    const sc = try env.parse("proc causaltrt data=s; class s c; psmodel t = s*c; model y; run;");
+    const ds = sc.input.ds;
+    const used = [_]bool{ true, true, true, true, true, false };
+    const freq = [_]f64{ 1, 1, 1, 1, 1, 0 };
+    var lv: [2]@import("class_levels.zig").Levels = undefined;
+    for (0..2) |k| lv[k] = try @import("class_levels.zig").build(a, ds, ds.rows.items, sc.class[k], .{ .include_rows = &used, .frequencies = &freq });
+    const d = try ct.design(a, &sc, ds.rows.items, &used, 5, &lv);
+    try expectEqual(@as(usize, 2), d.p);
+    // x + x*x: columns 1, x, x^2 independent on x = 1 2 3 4 2 -> rank 3.
+    const xx = try env.parse("proc causaltrt data=s; psmodel t = x x*x x; model y; run;");
+    const d2 = try ct.design(a, &xx, ds.rows.items, &used, 5, &.{});
+    try expectEqual(@as(usize, 3), d2.p);
+    try approx(@as(f64, 9), d2.x[2 * 3 + 2], 0);
+    // Invalid models are user errors; unverified forms are loud gaps.
+    for ([_][]const u8{
+        "proc causaltrt data=s; class s; psmodel t = s*s; model y; run;",
+        "proc causaltrt data=s; class s; psmodel t = x(c); model y; run;",
+        "proc causaltrt data=s; class s; psmodel t = s(s); model y; run;",
+        "proc causaltrt data=s; class s / ref='a'; psmodel t = s; model y; run;",
+        "proc causaltrt data=s; class s(truncate); psmodel t = s; model y; run;",
+        "proc causaltrt data=s; psmodel t = x / wgtflag=0.5; model y; run;",
+        "proc causaltrt data=s; psmodel t = x / alpha=2; model y; run;",
+        "proc causaltrt data=s; psmodel t = x; model y / link=bogus; run;",
+        "proc causaltrt data=s; psmodel t = x@2; model y; run;",
+        "proc causaltrt data=s; psmodel t = x|; model y; run;",
+    }) |src| try env.fails(src, false);
+    for ([_][]const u8{
+        "proc causaltrt data=s; class s; class s; psmodel t = s; model y; run;",
+        "proc causaltrt data=s; class s c; psmodel t = s(c)*x; model y; run;",
+        "proc causaltrt data=s; class s c; psmodel t = x|s(c); model y; run;",
+        "proc causaltrt data=s; psmodel t = x--c; model y; run;",
+        "proc causaltrt data=s; class s / param=ref; psmodel t = s; model y; run;",
+        "proc causaltrt data=s; class t(desc); psmodel t = x; model y; run;",
+        "proc causaltrt data=s; class y; psmodel t = x; model y; run;",
+        "proc causaltrt data=s; psmodel t = x / plots=all; model y; run;",
+        "proc causaltrt data=s; psmodel t = x; model y / noscale; run;",
+        "proc causaltrt data=s; psmodel t = x; model y / scale=2; run;",
+        "proc causaltrt data=s; psmodel t = x; model y; nloptions maxiter=5; run;",
+        "proc causaltrt data=s singular=1e-9; psmodel t = x; model y; run;",
+    }) |src| try env.fails(src, true);
+}
+
 test "STAT-CAUSALTRT-001 PROC options, roles and defaults" {
     var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
     defer env.arena.deinit();
@@ -117,16 +180,11 @@ test "STAT-CAUSALTRT-001 user errors and loud gaps via captured diagnostics" {
         "proc causaltrt data=s att; psmodel t=x; model y; run;",
         "proc causaltrt data=s plots=none; psmodel t=x; model y; run;",
         "proc causaltrt data=s covdiffps; psmodel t=x; model y; run;",
-        "proc causaltrt data=s; psmodel t=x*x; model y; run;",
         "proc causaltrt data=s; psmodel t=x / plots=all; model y; run;",
-        "proc causaltrt data=s; psmodel t=x; model y / dist=poisson; run;",
-        "proc causaltrt data=s; psmodel t=x; model y / link=log; run;",
-        "proc causaltrt data=s; class c / ref=first; psmodel t=x c; model y; run;",
         "proc causaltrt data=s; psmodel t=x; model y; bootstrap nboot=10; run;",
         "proc causaltrt data=s; psmodel t=x; model y; output out=o; run;",
         "proc causaltrt data=s; psmodel t=x; psmodel t=c; model y; run;",
         "proc causaltrt data=s; psmodel t=x; model y(desc) / dist=normal; run;",
-        "proc causaltrt data=s; psmodel t(order=data)=x; model y; run;",
     };
     for (gaps) |src| try env.fails(src, true);
 }

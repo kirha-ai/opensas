@@ -15,6 +15,11 @@
 //!   (S_ps, S_ipw); FREQ multiplies every observation's contribution.
 //! Verified against SAS listings (reference case plus IPW/FREQ/missing, BY with
 //! ALPHA= and DIST=NORMAL, default method with EVENT=FIRST and DESCENDING).
+//! STAT-CAUSALTRT-003 (pp.2448-2459): CLASS options (DESC, ORDER=, REF=,
+//! MISSING, TRUNCATE, CPREFIX=/LPREFIX=) and several CLASS statements; GLM
+//! effects in PSMODEL (crossed, nested, polynomial, bar, @n) coded GLM-style
+//! with aliased columns dropped; per-variable ORDER=; PSMODEL ALPHA=/WGTFLAG=;
+//! MODEL effects, ALPHA=, LINK= and DIST=POISSON/GAMMA/IG for IPW / IPWR.
 //! Everything else the PROC statement documents is a loud D-009 gap.
 const std = @import("std");
 const proc = @import("../proc.zig");
@@ -34,10 +39,16 @@ const eq = std.ascii.eqlIgnoreCase;
 const Token = lex.Token;
 
 pub const Method = enum { ipw, ipwr };
-pub const Dist = enum { binomial, normal };
+pub const Dist = enum { binomial, normal, poisson, gamma, igaussian };
 /// Binary-variable option: which level is the modeled event.
 pub const Pick = union(enum) { event_first, event_last, event: []const u8, ref: []const u8 };
-pub const Binary = struct { col: usize, pick: Pick = .event_first, descending: bool = false, explicit: bool = false };
+pub const Binary = struct { col: usize, pick: Pick = .event_first, descending: bool = false, explicit: bool = false, order: ?levels.Order = null };
+/// One CLASS variable with its resolved options (pp.2448-2450; a variable
+/// option overrides the global option, which overrides PROC ORDER=).
+pub const ClassVar = struct { order: ?levels.Order = null, descending: bool = false, ref: levels.Reference = .last, missing: bool = false, explicit: bool = false };
+/// A PSMODEL / MODEL effect: continuous factors (repeats allowed: x*x),
+/// crossed CLASS factors and the nesting CLASS list (GLM effect syntax).
+pub const Term = struct { cont: []const usize = &.{}, crossed: []const usize = &.{}, nested: []const usize = &.{} };
 
 pub const Spec = struct {
     input: proc.ProcInput,
@@ -50,8 +61,17 @@ pub const Spec = struct {
     order: levels.Order = .formatted,
     rorder: levels.Order = .formatted,
     class: []const usize = &.{},
+    class_opts: []const ClassVar = &.{},
+    /// CLASS TRUNCATE[=n]: level labels use at most n characters.
+    truncate: ?usize = null,
     treatment: Binary = .{ .col = 0 },
+    /// Distinct variables of the PSMODEL effects, first-appearance order.
     ps_effects: []const usize = &.{},
+    ps_terms: []const Term = &.{},
+    /// Distinct variables of the MODEL effects (not used by IPW / IPWR).
+    model_vars: []const usize = &.{},
+    /// PSMODEL WGTFLAG= (p.2447): log note for weights above this value.
+    wgtflag: f64 = 50,
     outcome: Binary = .{ .col = 0 },
     dist: Dist = .normal,
     freq: ?usize = null,
@@ -125,27 +145,155 @@ fn binaryOptions(cx: proc.ProcCtx, t: []const Token, i: *usize, b: *Binary, role
             } else return invalid(cx, t, j + 2);
             j += 3;
         } else if (eq(o, "order")) {
-            return gap(cx, t[j].line, "the ORDER= option for the {s} variable is not implemented", .{role});
+            if (!at(t, j + 1, .eq)) return invalid(cx, t, j + 1);
+            b.order = try orderValue(cx, t, j + 2);
+            j += 3;
         } else return invalid(cx, t, j);
     }
     i.* = j + 1;
 }
 
-/// Main effects only; constructed effects (crossed, nested, |, @) are gaps.
-fn effects(cx: proc.ProcCtx, ds: *const Dataset, t: []const Token, i: *usize, end: usize, role: []const u8) diag.Error![]const usize {
-    var list: std.ArrayList(usize) = .empty;
-    while (i.* < end and !at(t, i.*, .slash)) {
-        if (!at(t, i.*, .name)) {
-            if (at(t, i.*, .star) or at(t, i.*, .pipe) or at(t, i.*, .lparen) or at(t, i.*, .at) or at(t, i.*, .minus))
-                return gap(cx, t[i.*].line, "constructed effects and variable lists in the {s} statement are not implemented", .{role});
-            return invalid(cx, t, i.*);
-        }
+fn appendDistinct(a: A, list: *std.ArrayList(usize), v: usize) !void {
+    if (!has(list.items, v)) try list.append(a, v);
+}
+/// One crossed/nested effect `a*b*x(c d)`; `x*x` keeps both continuous factors.
+fn oneTerm(cx: proc.ProcCtx, ds: *const Dataset, class: []const usize, t: []const Token, i: *usize, end: usize, role: []const u8) diag.Error!Term {
+    const a = cx.arena;
+    var cont: std.ArrayList(usize) = .empty;
+    var crossed: std.ArrayList(usize) = .empty;
+    var nested: std.ArrayList(usize) = .empty;
+    while (true) {
+        if (i.* >= end or !at(t, i.*, .name)) return invalid(cx, t, i.*);
         const ci = try column(cx, ds, t[i.*], role);
-        if (has(list.items, ci)) return gap(cx, t[i.*].line, "an effect listed twice in the {s} statement is not verified", .{role});
-        try list.append(cx.arena, ci);
+        if (has(class, ci)) {
+            if (has(crossed.items, ci)) return cx.diags.fail(error.ParseError, t[i.*].line, "PROC CAUSALTRT: CLASS variable {s} appears twice in an effect", .{t[i.*].text});
+            try crossed.append(a, ci);
+        } else {
+            if (ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, t[i.*].line, "Variable {s} should be either numeric or specified in the CLASS statement.", .{t[i.*].text});
+            try cont.append(a, ci);
+        }
+        i.* += 1;
+        if (at(t, i.*, .lparen)) {
+            i.* += 1;
+            while (i.* < end and at(t, i.*, .name)) : (i.* += 1) {
+                const ni = try column(cx, ds, t[i.*], role);
+                if (!has(class, ni)) return cx.diags.fail(error.ParseError, t[i.*].line, "PROC CAUSALTRT: nesting variable {s} must be a CLASS variable", .{t[i.*].text});
+                try appendDistinct(a, &nested, ni);
+            }
+            if (nested.items.len == 0 or !at(t, i.*, .rparen)) return invalid(cx, t, i.*);
+            i.* += 1;
+            if (at(t, i.*, .star)) return gap(cx, t[i.*].line, "crossing after a nested effect in the {s} statement is not implemented", .{role});
+            break;
+        }
+        if (!at(t, i.*, .star)) break;
         i.* += 1;
     }
+    for (nested.items) |ni| if (has(crossed.items, ni)) return cx.diags.fail(error.ParseError, line(t, i.*), "PROC CAUSALTRT: variable {s} cannot be nested within itself", .{ds.columns.items[ni].name});
+    return .{ .cont = cont.items, .crossed = crossed.items, .nested = nested.items };
+}
+fn cross(a: A, x: Term, y: Term) !Term {
+    var cont: std.ArrayList(usize) = .empty;
+    try cont.appendSlice(a, x.cont);
+    try cont.appendSlice(a, y.cont);
+    var crossed: std.ArrayList(usize) = .empty;
+    try crossed.appendSlice(a, x.crossed);
+    for (y.crossed) |c| try appendDistinct(a, &crossed, c);
+    var nested: std.ArrayList(usize) = .empty;
+    try nested.appendSlice(a, x.nested);
+    for (y.nested) |c| try appendDistinct(a, &nested, c);
+    return .{ .cont = cont.items, .crossed = crossed.items, .nested = nested.items };
+}
+fn termOrder(term: Term) usize {
+    return term.cont.len + term.crossed.len;
+}
+
+/// GLM effect syntax (p.4095): main, crossed `a*b`, nested `b(a)`, polynomial
+/// `x*x`, bar `a|b|c` (expanded a b a*b c a*c b*c a*b*c) and `@n`.
+fn effects(cx: proc.ProcCtx, ds: *const Dataset, class: []const usize, t: []const Token, i: *usize, end: usize, role: []const u8, vars: *std.ArrayList(usize)) diag.Error![]const Term {
+    const a = cx.arena;
+    var list: std.ArrayList(Term) = .empty;
+    while (i.* < end and !at(t, i.*, .slash)) {
+        if (!at(t, i.*, .name)) {
+            if (at(t, i.*, .minus) or at(t, i.*, .colon)) return gap(cx, t[i.*].line, "variable lists in the {s} statement are not implemented", .{role});
+            return invalid(cx, t, i.*);
+        }
+        const first = try oneTerm(cx, ds, class, t, i, end, role);
+        if (!at(t, i.*, .pipe)) {
+            try list.append(a, first);
+            continue;
+        }
+        var bar: std.ArrayList(Term) = .empty;
+        try bar.append(a, first);
+        while (at(t, i.*, .pipe)) {
+            i.* += 1;
+            const next = try oneTerm(cx, ds, class, t, i, end, role);
+            if (next.nested.len > 0) return gap(cx, line(t, i.*), "nested effects in a bar expression of the {s} statement are not implemented", .{role});
+            const prior = bar.items.len;
+            try bar.append(a, next);
+            for (0..prior) |k| try bar.append(a, try cross(a, bar.items[k], next));
+        }
+        var max_order: usize = std.math.maxInt(usize);
+        if (at(t, i.*, .at)) {
+            if (!at(t, i.* + 1, .number)) return invalid(cx, t, i.* + 1);
+            const v = std.fmt.parseFloat(f64, t[i.* + 1].text) catch return invalid(cx, t, i.* + 1);
+            if (!(v >= 1 and v == @floor(v))) return invalid(cx, t, i.* + 1);
+            max_order = @intFromFloat(v);
+            i.* += 2;
+        }
+        for (bar.items) |term| if (termOrder(term) <= max_order) try list.append(a, term);
+    }
+    for (list.items) |term| {
+        for (term.cont) |c| try appendDistinct(a, vars, c);
+        for (term.crossed) |c| try appendDistinct(a, vars, c);
+        for (term.nested) |c| try appendDistinct(a, vars, c);
+    }
     return list.items;
+}
+
+/// `CLASS var(options) ... / global-options` (pp.2448-2450).
+fn classOptions(cx: proc.ProcCtx, t: []const Token, j: *usize, end: usize, o: *ClassVar, global: bool, truncate: *?usize) diag.Error!void {
+    while (j.* < end and !at(t, j.*, .rparen)) {
+        if (!at(t, j.*, .name)) return invalid(cx, t, j.*);
+        const w = t[j.*].text;
+        if (eq(w, "desc") or eq(w, "descending")) {
+            o.descending = true;
+            o.explicit = true;
+            j.* += 1;
+        } else if (eq(w, "missing")) {
+            o.missing = true;
+            o.explicit = true;
+            j.* += 1;
+        } else if (eq(w, "order") and at(t, j.* + 1, .eq)) {
+            o.order = try orderValue(cx, t, j.* + 2);
+            o.explicit = true;
+            j.* += 3;
+        } else if ((eq(w, "ref") or eq(w, "reference")) and at(t, j.* + 1, .eq)) {
+            if (kw(t, j.* + 2, "first")) o.ref = .first else if (kw(t, j.* + 2, "last")) o.ref = .last else if (at(t, j.* + 2, .string)) {
+                if (global) return cx.diags.fail(error.ParseError, t[j.*].line, "PROC CAUSALTRT: REF='level' cannot be specified as a global CLASS option", .{});
+                o.ref = .{ .label = std.mem.trimEnd(u8, t[j.* + 2].text, " ") };
+            } else return invalid(cx, t, j.* + 2);
+            o.explicit = true;
+            j.* += 3;
+        } else if ((eq(w, "cprefix") or eq(w, "lprefix")) and at(t, j.* + 1, .eq)) {
+            // Names and labels of design variables: not part of any listing here.
+            if (!at(t, j.* + 2, .number)) return invalid(cx, t, j.* + 2);
+            j.* += 3;
+        } else if (eq(w, "truncate")) {
+            if (!global) return cx.diags.fail(error.ParseError, t[j.*].line, "PROC CAUSALTRT: TRUNCATE is available only as a global CLASS option", .{});
+            if (at(t, j.* + 1, .eq)) {
+                if (!at(t, j.* + 2, .number)) return invalid(cx, t, j.* + 2);
+                const v = std.fmt.parseFloat(f64, t[j.* + 2].text) catch return invalid(cx, t, j.* + 2);
+                if (!(v >= 1 and v == @floor(v) and v <= 32767)) return invalid(cx, t, j.* + 2);
+                truncate.* = @intFromFloat(v);
+                j.* += 3;
+            } else {
+                truncate.* = 16;
+                j.* += 1;
+            }
+        } else if (eq(w, "param") or eq(w, "split")) {
+            return gap(cx, t[j.*].line, "the CLASS option {s} is not implemented", .{w});
+        } else return invalid(cx, t, j.*);
+    }
 }
 
 pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
@@ -237,10 +385,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
 
     var bys: by.Statements = .{};
     var class: std.ArrayList(usize) = .empty;
-    var class_seen = false;
+    var class_opts: std.ArrayList(ClassVar) = .empty;
+    var ps_vars: std.ArrayList(usize) = .empty;
+    var model_vars: std.ArrayList(usize) = .empty;
     var model_seen = false;
     var ps_seen = false;
-    var model_effects: []const usize = &.{};
+    var model_effects: []const Term = &.{};
     var dist: ?Dist = null;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
@@ -260,18 +410,45 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             var j = i;
             try bys.read(a, t, &j);
         } else if (eq(word, "class")) {
-            if (class_seen) return gap(cx, l, "more than one CLASS statement is not verified", .{});
             // p.2424: the CLASS statement must precede MODEL and PSMODEL.
             if (model_seen or ps_seen) return cx.diags.fail(error.ParseError, l, "PROC CAUSALTRT: the CLASS statement must precede the MODEL and PSMODEL statements", .{});
-            class_seen = true;
+            // SAS 9.4 (verified): several CLASS statements accumulate.
+            const first_new = class.items.len;
+            var local: std.ArrayList(ClassVar) = .empty;
             var j = i + 1;
-            while (j < end) : (j += 1) {
-                if (at(t, j, .lparen) or at(t, j, .slash)) return gap(cx, t[j].line, "CLASS statement options are not implemented", .{});
+            while (j < end and !at(t, j, .slash)) {
                 if (!at(t, j, .name)) return invalid(cx, t, j);
                 const ci = try column(cx, ds, t[j], "CLASS");
-                if (!has(class.items, ci)) try class.append(a, ci);
+                j += 1;
+                var o: ClassVar = .{};
+                if (at(t, j, .lparen)) {
+                    j += 1;
+                    var dummy: ?usize = null;
+                    try classOptions(cx, t, &j, end, &o, false, &dummy);
+                    if (dummy != null) unreachable;
+                    if (!at(t, j, .rparen)) return invalid(cx, t, j);
+                    j += 1;
+                }
+                if (has(class.items, ci)) return gap(cx, l, "a variable listed twice in CLASS statements is not verified", .{});
+                try class.append(a, ci);
+                try local.append(a, o);
             }
-            if (class.items.len == 0) return invalid(cx, t, end);
+            if (class.items.len == first_new) return invalid(cx, t, j);
+            var global: ClassVar = .{};
+            if (at(t, j, .slash)) {
+                j += 1;
+                try classOptions(cx, t, &j, end, &global, true, &s.truncate);
+                if (j != end) return invalid(cx, t, j);
+            }
+            // A variable option overrides the matching global option.
+            for (local.items) |*o| {
+                if (o.order == null) o.order = global.order;
+                if (!o.descending) o.descending = global.descending;
+                if (!o.missing) o.missing = global.missing;
+                if (o.ref == .last and global.ref != .last) o.ref = global.ref;
+                if (global.explicit) o.explicit = true;
+            }
+            try class_opts.appendSlice(a, local.items);
         } else if (eq(word, "psmodel") or eq(word, "model")) {
             const is_ps = eq(word, "psmodel");
             const role: []const u8 = if (is_ps) "PSMODEL" else "MODEL";
@@ -282,22 +459,49 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             var b: Binary = .{ .col = try column(cx, ds, t[j], role) };
             j += 1;
             try binaryOptions(cx, t, &j, &b, role);
-            var eff: []const usize = &.{};
+            var eff: []const Term = &.{};
             if (at(t, j, .eq)) {
                 j += 1;
-                eff = try effects(cx, ds, t, &j, end, role);
+                eff = try effects(cx, ds, class.items, t, &j, end, role, if (is_ps) &ps_vars else &model_vars);
             }
-            if (at(t, j, .slash)) {
+            if (at(t, j, .slash) and is_ps) {
                 j += 1;
-                if (is_ps) return gap(cx, t[j - 1].line, "PSMODEL statement options are not implemented", .{});
+                // p.2445: ALPHA= only sizes the PS model estimates table
+                // (PPSMODEL, a later ticket): no effect on this listing (SAS
+                // 9.4 verified). WGTFLAG= flags large weights in the log.
+                while (j < end) {
+                    if (kw(t, j, "alpha") and at(t, j + 1, .eq)) {
+                        const v = if (at(t, j + 2, .number)) std.fmt.parseFloat(f64, t[j + 2].text) catch return invalid(cx, t, j + 2) else return invalid(cx, t, j + 2);
+                        if (!(v > 0 and v < 1)) return cx.diags.fail(error.ParseError, t[j].line, "PROC CAUSALTRT: ALPHA= must be between 0 and 1", .{});
+                        j += 3;
+                    } else if (kw(t, j, "wgtflag") and at(t, j + 1, .eq)) {
+                        const v = if (at(t, j + 2, .number)) std.fmt.parseFloat(f64, t[j + 2].text) catch return invalid(cx, t, j + 2) else return invalid(cx, t, j + 2);
+                        if (!(v >= 1)) return cx.diags.fail(error.ParseError, t[j].line, "PROC CAUSALTRT: WGTFLAG= must be greater than or equal to 1", .{});
+                        s.wgtflag = v;
+                        j += 3;
+                    } else if (kw(t, j, "plots")) {
+                        return gap(cx, t[j].line, "the PSMODEL PLOTS= option is not implemented (STAT-CAUSALTRT-010)", .{});
+                    } else return invalid(cx, t, j);
+                }
+            } else if (at(t, j, .slash)) {
+                j += 1;
                 while (j < end) {
                     if ((kw(t, j, "dist") or kw(t, j, "distribution")) and at(t, j + 1, .eq) and at(t, j + 2, .name)) {
                         const d = t[j + 2].text;
-                        if (eq(d, "bin") or eq(d, "b") or eq(d, "binary") or eq(d, "binomial")) dist = .binomial else if (eq(d, "normal") or eq(d, "nor") or eq(d, "n")) dist = .normal else if (isOne(&.{ "gamma", "gam", "g", "igaussian", "ig", "poisson", "poi", "p" }, d)) {
-                            return gap(cx, t[j].line, "DIST={s} is not implemented", .{d});
-                        } else return cx.diags.fail(error.ParseError, t[j].line, "PROC CAUSALTRT: invalid DIST= value {s}", .{d});
+                        if (eq(d, "bin") or eq(d, "b") or eq(d, "binary") or eq(d, "binomial")) dist = .binomial else if (eq(d, "normal") or eq(d, "nor") or eq(d, "n")) dist = .normal else if (isOne(&.{ "poisson", "poi", "p" }, d)) dist = .poisson else if (isOne(&.{ "gamma", "gam", "g" }, d)) dist = .gamma else if (isOne(&.{ "igaussian", "ig" }, d)) dist = .igaussian else return cx.diags.fail(error.ParseError, t[j].line, "PROC CAUSALTRT: invalid DIST= value {s}", .{d});
                         j += 3;
-                    } else if (at(t, j, .name) and isOne(&.{ "alpha", "link", "noscale", "scale" }, t[j].text)) {
+                    } else if (kw(t, j, "alpha") and at(t, j + 1, .eq)) {
+                        // Outcome-model confidence limits: no outcome model
+                        // is fitted by IPW / IPWR (SAS 9.4 verified: no effect).
+                        const v = if (at(t, j + 2, .number)) std.fmt.parseFloat(f64, t[j + 2].text) catch return invalid(cx, t, j + 2) else return invalid(cx, t, j + 2);
+                        if (!(v > 0 and v < 1)) return cx.diags.fail(error.ParseError, t[j].line, "PROC CAUSALTRT: ALPHA= must be between 0 and 1", .{});
+                        j += 3;
+                    } else if (kw(t, j, "link") and at(t, j + 1, .eq) and at(t, j + 2, .name)) {
+                        // Table 39.6. IPW / IPWR fit no outcome model: no Link
+                        // Function row and no effect (SAS 9.4 verified, LINK=LOG).
+                        if (!isOne(&.{ "cloglog", "cll", "identity", "id", "inverse", "reciprocal", "log", "logit", "powerminus2", "probit" }, t[j + 2].text)) return cx.diags.fail(error.ParseError, t[j].line, "PROC CAUSALTRT: invalid LINK= value {s}", .{t[j + 2].text});
+                        j += 3;
+                    } else if (at(t, j, .name) and isOne(&.{ "noscale", "scale" }, t[j].text)) {
                         return gap(cx, t[j].line, "the MODEL statement option {s} is not implemented", .{t[j].text});
                     } else return invalid(cx, t, j);
                 }
@@ -305,7 +509,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             if (j != end) return invalid(cx, t, j);
             if (is_ps) {
                 s.treatment = b;
-                s.ps_effects = eff;
+                s.ps_terms = eff;
             } else {
                 s.outcome = b;
                 model_effects = eff;
@@ -316,7 +520,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             const ci = try column(cx, ds, t[i + 1], "FREQ");
             if (ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, l, "Variable {s} in the FREQ statement must be numeric.", .{t[i + 1].text});
             s.freq = ci;
-        } else if (eq(word, "bootstrap") or eq(word, "output")) {
+        } else if (eq(word, "bootstrap") or eq(word, "output") or eq(word, "nloptions")) {
             return gap(cx, l, "the {s} statement is not implemented (later CAUSALTRT tickets)", .{word});
         } else if (eq(word, "where")) {
             // Applied by procInputObs above.
@@ -336,15 +540,23 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
     s.class = class.items;
+    s.class_opts = class_opts.items;
+    s.ps_effects = ps_vars.items;
+    s.model_vars = model_vars.items;
     if (s.treatment.col == s.outcome.col) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALTRT: the treatment and outcome variables must differ", .{});
-    if (has(s.class, s.treatment.col) or has(s.class, s.outcome.col)) return gap(cx, l0, "a treatment or outcome variable listed in the CLASS statement is not verified", .{});
+    // SAS 9.4 (verified): a treatment in CLASS is listed in Class Level
+    // Information; its CLASS options (and an outcome in CLASS) are not verified.
+    for ([_]usize{ s.treatment.col, s.outcome.col }) |ci| if (std.mem.indexOfScalar(usize, s.class, ci)) |k| {
+        if (s.class_opts[k].explicit or s.truncate != null) return gap(cx, l0, "CLASS options for the treatment or outcome variable are not verified", .{});
+        if (ci == s.outcome.col) return gap(cx, l0, "an outcome variable listed in the CLASS statement is not verified", .{});
+    };
     for (s.ps_effects) |ci| {
         if (ci == s.treatment.col or ci == s.outcome.col or has(cols, ci) or s.freq == ci) return gap(cx, l0, "variable {s} in both the PSMODEL effects and another role is not verified", .{ds.columns.items[ci].name});
-        if (!has(s.class, ci) and ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, l0, "Variable {s} should be either numeric or specified in the CLASS statement.", .{ds.columns.items[ci].name});
     }
     // p.2420: default method from the specified models.
     if (method) |m| {
-        if (model_effects.len > 0) return gap(cx, l0, "MODEL statement effects with METHOD={s} are not verified", .{@tagName(m)});
+        // SAS 9.4 (verified): IPW / IPWR fit no outcome model; MODEL effects
+        // are accepted and do not change the estimates.
         s.method = m;
     } else {
         if (model_effects.len > 0) return gap(cx, l0, "the default AIPW / REGADJ estimation (MODEL statement effects) is not implemented", .{});
@@ -352,8 +564,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
         s.method = .ipwr;
     }
     // p.2440: default binomial when the outcome is a CLASS variable, else normal.
-    s.dist = dist orelse .normal;
-    if (s.dist == .normal) {
+    s.dist = dist orelse if (has(s.class, s.outcome.col)) .binomial else .normal;
+    if (s.dist != .binomial) {
         if (ds.columns.items[s.outcome.col].type != .num) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALTRT: the outcome variable {s} must be numeric for the normal distribution", .{ds.columns.items[s.outcome.col].name});
         if (s.outcome.descending or s.outcome.pick != .event_first or s.descending) return gap(cx, l0, "outcome level options for a non-binary outcome are not verified", .{});
     }
@@ -526,6 +738,10 @@ fn dsName(a: A, ds: *const Dataset) ![]const u8 {
 fn levelLabel(l: levels.Level) []const u8 {
     return std.mem.trim(u8, l.label, " ");
 }
+fn numText(a: A, v: f64) ![]const u8 {
+    if (v == @floor(v) and @abs(v) < 1e15) return intText(a, v);
+    return std.fmt.allocPrint(a, "{d}", .{v});
+}
 fn intText(a: A, v: f64) ![]const u8 {
     return std.fmt.allocPrint(a, "{d}", .{@as(i64, @intFromFloat(v))});
 }
@@ -608,8 +824,124 @@ fn freqOrdered(a: A, lv: levels.Levels) !levels.Levels {
     return out;
 }
 fn buildLevels(a: A, ds: *const Dataset, rows: []const []const Value, col: usize, order: levels.Order, used: []const bool, freq: []const f64) diag.Error!levels.Levels {
-    const lv = try levels.build(a, ds, rows, col, .{ .order = if (order == .freq) .formatted else order, .include_rows = used, .frequencies = freq });
+    return buildLevelsOpt(a, ds, rows, col, order, used, freq, .exclude, false);
+}
+fn buildLevelsOpt(a: A, ds: *const Dataset, rows: []const []const Value, col: usize, order: levels.Order, used: []const bool, freq: []const f64, missing: levels.Missing, truncate: bool) diag.Error!levels.Levels {
+    const lv = try levels.build(a, ds, rows, col, .{ .order = if (order == .freq) .formatted else order, .include_rows = used, .frequencies = freq, .missing = missing, .truncate = truncate });
     return if (order == .freq) try freqOrdered(a, lv) else lv;
+}
+/// Reorder levels: `perm[new] = old`.
+fn permuted(a: A, lv: levels.Levels, perm: []const usize) !levels.Levels {
+    const sorted = try a.alloc(levels.Level, perm.len);
+    const inverse = try a.alloc(usize, perm.len);
+    for (perm, 0..) |old, new| {
+        sorted[new] = lv.levels[old];
+        inverse[old] = new;
+    }
+    const map = try a.alloc(?usize, lv.row_to_level.len);
+    for (lv.row_to_level, 0..) |r, k| map[k] = if (r) |v| inverse[v] else null;
+    var out = lv;
+    out.levels = sorted;
+    out.row_to_level = map;
+    return out;
+}
+/// CLASS levels with ORDER=, DESCENDING (reverses the ORDER= order), REF=
+/// (moves the reference level to the end of the list; SAS 9.4 verified for
+/// REF=FIRST: a b c -> b c a), MISSING and TRUNCATE.
+fn classLevels(cx: proc.ProcCtx, s: *const Spec, ds: *const Dataset, rows: []const []const Value, k: usize, used: []const bool, freq: []const f64) diag.Error!levels.Levels {
+    const a = cx.arena;
+    const o = s.class_opts[k];
+    const col = s.class[k];
+    const ord = o.order orelse s.order;
+    var lv = try buildLevelsOpt(a, ds, rows, col, ord, used, freq, if (o.missing) .include else .exclude, s.truncate != null and s.truncate.? == 16);
+    if (s.truncate) |n| if (n != 16) for (lv.levels) |l| if (l.label.len > n)
+        return gap(cx, 0, "TRUNCATE={d} shortening a CLASS level label is not implemented", .{n});
+    if (o.descending) {
+        // SAS 9.4 (verified): DESC reverses the order, then REF= moves its
+        // level to the end (c b a; ref='b' -> c a b; /desc ref=first -> b a c).
+        // ponytail: with ORDER=FREQ ties SAS listed b c a for g(ref='a' desc),
+        // not c b a: that tie rule is not understood, so it stays a gap.
+        if (ord == .freq) return gap(cx, 0, "DESCENDING together with ORDER=FREQ for CLASS variable {s} is not verified", .{ds.columns.items[col].name});
+        const perm = try a.alloc(usize, lv.levels.len);
+        for (perm, 0..) |*x, j| x.* = lv.levels.len - 1 - j;
+        lv = try permuted(a, lv, perm);
+    }
+    const ref = lv.reference(o.ref) orelse return cx.diags.fail(error.ParseError, 0, "Invalid reference value for {s}.", .{ds.columns.items[col].name});
+    if (ref + 1 != lv.levels.len) {
+        const perm = try a.alloc(usize, lv.levels.len);
+        var next: usize = 0;
+        for (0..lv.levels.len) |old| if (old != ref) {
+            perm[next] = old;
+            next += 1;
+        };
+        perm[next] = ref;
+        lv = try permuted(a, lv, perm);
+    }
+    return lv;
+}
+
+/// GLM coding of the effects (one column per observed level combination,
+/// times the continuous factors), then the columns that are linear
+/// combinations of earlier ones are dropped (modified Gram-Schmidt). The fitted
+/// propensity scores depend only on the column space, so this equals SAS's
+/// non-full-rank solution with zeroed aliased parameters.
+pub const Built = struct { x: []f64, p: usize };
+pub fn design(a: A, s: *const Spec, rows: []const []const Value, used: []const bool, n: usize, class_lv: []const levels.Levels) !Built {
+    var cols: std.ArrayList([]f64) = .empty;
+    const one = try a.alloc(f64, n);
+    @memset(one, 1);
+    try cols.append(a, one);
+    for (s.ps_terms) |term| {
+        var factors: std.ArrayList(usize) = .empty;
+        try factors.appendSlice(a, term.nested);
+        try factors.appendSlice(a, term.crossed);
+        var dim: usize = 1;
+        for (factors.items) |ci| dim *= class_lv[std.mem.indexOfScalar(usize, s.class, ci).?].levels.len;
+        if (dim > 100000) return error.OutOfMemory;
+        const block = try a.alloc(f64, dim * n);
+        @memset(block, 0);
+        var r_used: usize = 0;
+        for (rows, 0..) |row, r| {
+            if (!used[r]) continue;
+            var code: usize = 0;
+            for (factors.items) |ci| {
+                const lvk = class_lv[std.mem.indexOfScalar(usize, s.class, ci).?];
+                code = code * lvk.levels.len + lvk.row_to_level[r].?;
+            }
+            var v: f64 = 1;
+            for (term.cont) |ci| v *= row[ci].num;
+            block[code * n + r_used] = v;
+            r_used += 1;
+        }
+        for (0..dim) |c| try cols.append(a, block[c * n ..][0..n]);
+    }
+    // Rank reduction on centred-free raw columns with a relative tolerance.
+    var kept: std.ArrayList([]f64) = .empty;
+    var basis: std.ArrayList([]f64) = .empty;
+    for (cols.items) |c| {
+        var norm0: f64 = 0;
+        for (c) |v| norm0 += v * v;
+        if (norm0 == 0) continue;
+        const q = try a.dupe(f64, c);
+        for (basis.items) |b| {
+            var d: f64 = 0;
+            for (q, b) |u, w| d += u * w;
+            for (q, b) |*u, w| u.* -= d * w;
+        }
+        var norm: f64 = 0;
+        for (q) |v| norm += v * v;
+        if (norm <= 1e-18 * norm0) continue;
+        const inv = 1 / @sqrt(norm);
+        for (q) |*v| v.* *= inv;
+        try basis.append(a, q);
+        try kept.append(a, c);
+    }
+    const p = kept.items.len;
+    const x = try a.alloc(f64, n * p);
+    for (kept.items, 0..) |c, j| for (0..n) |r| {
+        x[r * p + j] = c[r];
+    };
+    return .{ .x = x, .p = p };
 }
 
 /// SAS 9.4 (verified): an EVENT=/REF= level that is absent is checked before
@@ -645,7 +977,11 @@ fn renderProfile(cx: proc.ProcCtx, out: *Out, title: []const u8, name: []const u
     for (pr.lv.levels) |l| vw = @max(vw, levelLabel(l).len);
     const width = 8 + 4 + vw + 4 + 9;
     try out.appendSlice(a, "\n\n");
-    try centered(a, out, title, width);
+    // SAS 9.4 (verified for odd slack, names t and yb): the title centres
+    // rounding up; every earlier verified case had even slack.
+    try out.appendNTimes(a, ' ', (width + 1 -| title.len) / 2);
+    try out.appendSlice(a, title);
+    try out.append(a, '\n');
     try out.appendSlice(a, " \n");
     try pad(a, out, "Ordered", 8, true);
     try out.appendNTimes(a, ' ', 4 + vw + 4);
@@ -689,7 +1025,13 @@ fn modelInfo(a: A, out: *Out, s: *const Spec, ds: *const Dataset) !void {
     var labels: std.ArrayList([]const u8) = .empty;
     var values: std.ArrayList([]const u8) = .empty;
     try labels.appendSlice(a, &.{ "Data Set", "Distribution", "Estimation Method", "Treatment Variable", "Outcome Variable" });
-    try values.appendSlice(a, &.{ try dsName(a, ds), if (s.dist == .binomial) "Binomial" else "Normal", if (s.method == .ipwr) "IPWR" else "IPW", cols[s.treatment.col].name, cols[s.outcome.col].name });
+    try values.appendSlice(a, &.{ try dsName(a, ds), switch (s.dist) {
+        .binomial => "Binomial",
+        .normal => "Normal",
+        .poisson => "Poisson",
+        .gamma => "Gamma",
+        .igaussian => "Inverse Gaussian",
+    }, if (s.method == .ipwr) "IPWR" else "IPW", cols[s.treatment.col].name, cols[s.outcome.col].name });
     if (s.freq) |fc| {
         try labels.append(a, "Frequency Weight Variable");
         try values.append(a, cols[fc].name);
@@ -729,6 +1071,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         const used = try a.alloc(bool, rows.len);
         const freq = try a.alloc(f64, rows.len);
         var n_used: usize = 0;
+        var n_invalid: usize = 0;
         var f_used: f64 = 0;
         var f_all: f64 = 0;
         // p.2473: drop missing treatment, outcome, frequency, predictors;
@@ -736,8 +1079,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         for (rows, 0..) |row, r| {
             var ok = !selection.missing(row[s.treatment.col]) and !selection.missing(row[s.outcome.col]);
             for (s.ps_effects) |ci| if (selection.missing(row[ci])) {
-                ok = false;
+                const k = std.mem.indexOfScalar(usize, s.class, ci);
+                if (k == null or !s.class_opts[k.?].missing) ok = false;
             };
+            for (s.model_vars) |ci| if (selection.missing(row[ci]))
+                return gap(cx, l0, "a missing value in a MODEL effect variable with METHOD=IPW or IPWR is not verified", .{});
+            // p.2441: responses outside the distribution's support are not used.
+            if (ok and ((s.dist == .poisson and row[s.outcome.col].num < 0) or ((s.dist == .gamma or s.dist == .igaussian) and !(row[s.outcome.col].num > 0)))) {
+                ok = false;
+                n_invalid += 1;
+            }
             var f: f64 = 1;
             if (s.freq) |fc| {
                 const raw = row[fc].num;
@@ -766,8 +1117,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             try cx.diags.recoverableErr(l0, no_valid, .{});
             continue;
         }
-        const tpr = try profile(cx, ds, rows, used, freq, s.treatment, false, .formatted);
-        const opr: ?ProfileResult = if (s.dist == .binomial) try profile(cx, ds, rows, used, freq, s.outcome, s.descending, s.rorder) else null;
+        // A per-variable ORDER= (pp.2439, 2444) overrides RORDER= (SAS 9.4
+        // verified: t(order=data), yb(order=freq), with and without DESC).
+        const tpr = try profile(cx, ds, rows, used, freq, s.treatment, false, s.treatment.order orelse .formatted);
+        const opr: ?ProfileResult = if (s.dist == .binomial) try profile(cx, ds, rows, used, freq, s.outcome, s.descending, s.outcome.order orelse s.rorder) else null;
         // SAS 9.4 (verified): these errors follow the Model Information table.
         const bad: ?struct { []const u8, ProfileResult } = if (tpr != .ok) .{ "treatment", tpr } else if (opr != null and opr.? != .ok) .{ "outcome", opr.? } else null;
         // A data error ends this step only (SAS 9.4 runs the next step): the
@@ -797,34 +1150,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         if (opr) |o| op = o.ok;
         // Class levels and the design.
         const class_lv = try a.alloc(levels.Levels, s.class.len);
-        for (s.class, 0..) |ci, k| class_lv[k] = try buildLevels(a, ds, rows, ci, s.order, used, freq);
-        var p: usize = 1;
-        for (s.ps_effects) |ci| {
-            if (std.mem.indexOfScalar(usize, s.class, ci)) |k| p += class_lv[k].levels.len -| 1 else p += 1;
-        }
-        const x = try a.alloc(f64, n_used * p);
+        for (0..s.class.len) |k| class_lv[k] = try classLevels(cx, &s, ds, rows, k, used, freq);
+        const built = try design(a, &s, rows, used, n_used, class_lv);
+        const x = built.x;
+        const p = built.p;
         const tv = try a.alloc(f64, n_used);
         const yv = try a.alloc(f64, n_used);
         const fv = try a.alloc(f64, n_used);
         var n: usize = 0;
         for (rows, 0..) |row, r| {
             if (!used[r]) continue;
-            const xi = x[n * p ..][0..p];
-            xi[0] = 1;
-            var c: usize = 1;
-            for (s.ps_effects) |ci| {
-                if (std.mem.indexOfScalar(usize, s.class, ci)) |k| {
-                    const lvk = class_lv[k];
-                    const lev = lvk.row_to_level[r].?;
-                    for (0..lvk.levels.len -| 1) |j| {
-                        xi[c] = if (lev == j) 1 else 0;
-                        c += 1;
-                    }
-                } else {
-                    xi[c] = row[ci].num;
-                    c += 1;
-                }
-            }
             tv[n] = if (tp.lv.row_to_level[r].? == tp.event) 1 else 0;
             yv[n] = if (op) |o| (if (o.lv.row_to_level[r].? == o.event) 1 else 0) else row[s.outcome.col].num;
             fv[n] = freq[r];
@@ -840,6 +1175,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         if (!fit.converged) return gap(cx, l0, "a propensity score model that does not converge is not verified", .{});
         for (fit.probabilities) |e| if (!(e > 1e-12 and e < 1 - 1e-12)) return gap(cx, l0, "propensity scores at 0 or 1 are not verified", .{});
         const est = (try estimate(a, s.method, x, p, tv, yv, fit.probabilities, fv)) orelse return gap(cx, l0, "a singular robust covariance matrix is not verified", .{});
+        // p.2447 WGTFLAG= (default 50): SAS 9.4 (verified) logs
+        // "There are 33 observations with weights greater than 2.".
+        var flagged: usize = 0;
+        for (tv, fit.probabilities) |ti, e| {
+            const w = if (ti == 1) 1 / e else 1 / (1 - e);
+            if (w > s.wgtflag) flagged += 1;
+        }
+        if (flagged == 1) return gap(cx, l0, "the WGTFLAG= note for a single observation is not verified", .{});
+        if (flagged > 1) try cx.diags.note(l0, "There are {d} observations with weights greater than {s}.", .{ flagged, try numText(a, s.wgtflag) });
         if (op) |o| try cx.diags.note(l0, "{s}", .{try modelingNote(a, cols[s.outcome.col].name, o, outcomeHint(&s))});
         if (s.noprint) continue;
 
@@ -855,9 +1199,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             try pad(a, out, try intText(a, cr[1]), 12, true);
             try endLine(a, out);
         }
+        // SAS 9.4 (verified, DIST=GAMMA with zero responses, no FREQ).
+        if (n_invalid > 0) {
+            if (s.freq != null) return gap(cx, l0, "responses outside the distribution's support together with a FREQ statement are not verified", .{});
+            try pad(a, out, "Number of Invalid Responses", 27, false);
+            try pad(a, out, try intText(a, @floatFromInt(n_invalid)), 12, true);
+            try endLine(a, out);
+        }
         // Class Level Information: the CLASS variables used as PS effects.
         var shown: std.ArrayList(usize) = .empty;
-        for (s.class, 0..) |ci, k| if (has(s.ps_effects, ci)) try shown.append(a, k);
+        for (s.class, 0..) |ci, k| if (has(s.ps_effects, ci) or ci == s.treatment.col or has(s.model_vars, ci)) try shown.append(a, k);
         if (shown.items.len > 0) {
             var nw: usize = 5;
             var valw: usize = 6;
@@ -865,12 +1216,24 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             for (shown.items) |k| {
                 nw = @max(nw, cols[s.class[k]].name.len);
                 var b: Out = .empty;
+                var has_missing = false;
                 for (class_lv[k].levels, 0..) |l, j| {
                     if (j > 0) try b.append(a, ' ');
-                    try b.appendSlice(a, levelLabel(l));
+                    if (l.value == .str and std.mem.trim(u8, l.label, " ").len == 0) {
+                        has_missing = true;
+                        try b.append(a, ' ');
+                    } else if (l.value == .num and std.math.isNan(l.value.num)) {
+                        // SAS 9.4 (verified): an ordinary missing lists as '.'.
+                        if (!std.mem.eql(u8, levelLabel(l), ".")) return gap(cx, l0, "displaying a special missing CLASS level is not verified", .{});
+                        has_missing = true;
+                        try b.append(a, '.');
+                    } else try b.appendSlice(a, levelLabel(l));
                 }
                 texts[k] = b.items;
-                valw = @max(valw, b.items.len);
+                // ponytail: SAS 9.4 (verified for a $1 blank level and a numeric
+                // '.') widens the Values column by one blank when a missing
+                // level is listed.
+                valw = @max(valw, b.items.len + @intFromBool(has_missing));
             }
             try out.appendSlice(a, "\n\n");
             try centered(a, out, "Class Level Information", nw + 4 + 8 + 4 + valw);
