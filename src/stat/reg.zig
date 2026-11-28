@@ -529,21 +529,33 @@ pub const Session = struct {
         for (self.spec.mtests) |test_spec| for (selected.models) |model| {
             if (test_spec.statement_index == model.statement_index) return proc.failGap(cx.diags, 0, "PROC REG: ADD/DELETE with active MTEST is not implemented", .{});
         };
-        // SAS 9.4 (probe C11) rejects DELETE of a restricted variable with an
-        // ERROR yet still relabels and refits; that recovery is not built.
-        if (!adding) for (selected.models) |model| for (model.restrictions) |restriction| for (model.regressors, 0..) |ci, j| {
-            if (restriction.coefficients[j + @as(usize, if (model.intercept) 1 else 0)] == 0) continue;
-            for (tokens[1..]) |tok| if (tok.tag == .name and std.ascii.eqlIgnoreCase(tok.text, selected.ds.columns.items[ci].name))
-                return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE of a variable used in a RESTRICT statement is not implemented", .{});
-        };
-        const variables = try parsing.columns(cx, selected.ds, tokens[1..], true);
-        if (variables.len == 0) return cx.diags.fail(error.ParseError, tokens[0].line, "PROC REG {s} requires variables", .{if (adding) @as([]const u8, "ADD") else "DELETE"});
-        for (variables) |ci| {
+        const requested = try parsing.columns(cx, selected.ds, tokens[1..], true);
+        if (requested.len == 0) return cx.diags.fail(error.ParseError, tokens[0].line, "PROC REG {s} requires variables", .{if (adding) @as([]const u8, "ADD") else "DELETE"});
+        for (requested) |ci| {
             if (adding and std.mem.indexOfScalar(usize, selected.required, ci) == null) return cx.diags.fail(error.ParseError, tokens[0].line, "PROC REG: ADD variable {s} was not declared before RUN", .{selected.ds.columns.items[ci].name});
             if (!adding) for (selected.models) |model| {
                 if (std.mem.indexOfScalar(usize, model.regressors, ci) == null) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE of inactive variable {s} is not implemented", .{selected.ds.columns.items[ci].name});
             };
         }
+        // SAS 9.4 (probe C11): DELETE of a variable with a nonzero RESTRICT
+        // coefficient logs an ERROR, keeps the variable, and still relabels
+        // and refits. A mixed list (some deletable) is not SAS-verified.
+        var restricted_count: usize = 0;
+        if (!adding) for (requested) |ci| {
+            const used = for (selected.models) |model| {
+                const offset: usize = if (model.intercept) 1 else 0;
+                const k = std.mem.indexOfScalar(usize, model.regressors, ci).?;
+                if (for (model.restrictions) |restriction| {
+                    if (restriction.coefficients[k + offset] != 0) break true;
+                } else false) break true;
+            } else false;
+            if (used) {
+                restricted_count += 1;
+                try cx.diags.recoverableErr(tokens[0].line, "Variable {s} cannot be deleted because it is used in a RESTRICT statement.", .{selected.ds.columns.items[ci].name});
+            }
+        };
+        if (restricted_count > 0 and restricted_count < requested.len) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE mixing restricted and unrestricted variables is not implemented", .{});
+        const variables = if (restricted_count > 0) requested[0..0] else requested;
         const labels = if (self.base_labels.len > 0) self.base_labels else blk: {
             const names = try cx.arena.alloc([]const u8, selected.models.len);
             for (names, selected.models) |*name, model| name.* = model.label;
