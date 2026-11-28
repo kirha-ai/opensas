@@ -1,10 +1,6 @@
 # corpus assertions
-stderr-count 1 an OUTPUT RANDOM association with TREATMENTS and a RANDOM selection is not verified
-stderr-count 1 an OUTPUT RANDOM association after an earlier RUN group is not verified
-stderr-count 1 an OUTPUT RANDOM association in a RUN group with several plans is not verified
 stderr-count 1 OUTPUT factor-value-settings (Row) are not implemented (STAT-PLAN-006)
 stderr-count 1 OUTPUT names zz, which is not a factor of the last plan.
+stderr-count 1 an OUTPUT RANDOM association whose last plan is not produced is not verified
 stderr-count 0 The data set WORK.G
-stdout-count 1 The PLAN Procedure
-stdout-count 1 --a--
-stdout-count 0 --b--
+stdout-count 0 The PLAN Procedure

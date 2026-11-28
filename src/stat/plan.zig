@@ -18,7 +18,7 @@
 //! `continuation`), TREATMENTS attachment (`parseGroup`), the SEED= restart
 //! of plans with treatments (`runGroup`) and PERM/COMB treatments wider than
 //! the lowest plot factor. STAT-PLAN-005 (Randomizing Designs) adds the
-//! OUTPUT association type `name RANDOM|ORDERED` (`drawAssoc`). Everything
+//! OUTPUT association type `name RANDOM|ORDERED` (`checkAssoc`, `drawMaps`). Everything
 //! else (value settings, ...) is a D-009 gap raised before any output.
 const std = @import("std");
 const proc = @import("../proc.zig");
@@ -778,15 +778,16 @@ fn noteDataset(cx: proc.ProcCtx, member: []const u8, o: *const Dataset) !void {
 /// runs): one map per named factor, in FACTORS-then-TREATMENTS order whatever
 /// the OUTPUT order; each is a backward Fisher-Yates pass over all n values
 /// (i = n-1 .. 0, j = floor(u (i+1)), swap), n draws; the maps are drawn
-/// BEFORE the plan (seed=12345 a=3 b=2 with `b random` lists the plan of the
-/// stream two draws later and ends at seed 1047443282 after 11 draws).
-/// Result: per factor (then treatment) of the plan, the level -> value map.
-fn drawAssoc(cx: proc.ProcCtx, sess: *Session, s: Spec) diag.Error![]const ?[]const usize {
+/// just BEFORE the last plan of the RUN group is generated (seed=12345 a=3
+/// b=2 with `b random` lists the plan of the stream two draws later and ends
+/// at seed 1047443282 after 11 draws), after that plan's SEED= restart when
+/// it has TREATMENTS, and after every earlier plan and RUN group (`runGroup`).
+/// This checks the names; `drawMaps` draws. Result: per factor (then
+/// treatment) of the last plan, whether it is RANDOM.
+fn checkAssoc(cx: proc.ProcCtx, s: Spec) diag.Error![]const bool {
     const a = cx.arena;
     if (s.plans.len == 0) return &.{};
     const l = s.out_line;
-    var any_random = false;
-    for (s.assoc) |x| any_random = any_random or x.random;
     const factors = s.plans[s.plans.len - 1];
     const trts = s.plan_treatments[s.plan_treatments.len - 1];
     const all = try a.alloc(Factor, factors.len + trts.len);
@@ -797,20 +798,24 @@ fn drawAssoc(cx: proc.ProcCtx, sess: *Session, s: Spec) diag.Error![]const ?[]co
         for (all) |f| found = found or eq(f.name, x.name);
         if (!found) return cx.diags.fail(error.ParseError, l, "PROC PLAN: OUTPUT names {s}, which is not a factor of the last plan.", .{x.name});
     }
-    const maps = try a.alloc(?[]const usize, all.len);
-    @memset(maps, null);
-    if (!any_random) return maps;
-    if (s.plans.len != 1) return gap(cx, l, "an OUTPUT RANDOM association in a RUN group with several plans is not verified", .{});
-    if (sess.noted) return gap(cx, l, "an OUTPUT RANDOM association after an earlier RUN group is not verified", .{});
-    if (trts.len > 0) for (all) |f| if (f.kind == .random)
-        return gap(cx, l, "an OUTPUT RANDOM association with TREATMENTS and a RANDOM selection is not verified", .{});
-    for (all, maps) |f, *mp| {
-        var random = false;
+    const random = try a.alloc(bool, all.len);
+    for (all, random) |f, *r| {
+        r.* = false;
         for (s.assoc) |x| if (eq(x.name, f.name)) {
-            random = x.random;
+            r.* = x.random;
         };
-        if (!random) continue;
-        mp.* = try assocPerm(a, &sess.rng, f.n);
+    }
+    return random;
+}
+
+/// Draw the RANDOM association maps of the last plan (`checkAssoc`).
+fn drawMaps(a: A, rng: *Rng, s: Spec, random: []const bool) ![]const ?[]const usize {
+    const factors = s.plans[s.plans.len - 1];
+    const trts = s.plan_treatments[s.plan_treatments.len - 1];
+    const maps = try a.alloc(?[]const usize, random.len);
+    for (maps, random, 0..) |*mp, r, k| {
+        const n = if (k < factors.len) factors[k].n else trts[k - factors.len].n;
+        mp.* = if (r) try assocPerm(a, rng, n) else null;
     }
     return maps;
 }
@@ -889,9 +894,8 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
     var last_factors: []const Factor = &.{};
     var last_trts: []Factor = &.{};
     for (s.warnings) |w| try cx.diags.warnStatus(s.line, "{s}", .{w});
-    const maps = try drawAssoc(cx, sess, s);
-    var drew_assoc = false;
-    for (maps) |m| drew_assoc = drew_assoc or m != null;
+    const random = try checkAssoc(cx, s);
+    var maps: []const ?[]const usize = &.{};
     // Every plan is generated and rendered before anything is listed or
     // written, so a gap never leaves a partial listing behind.
     var page: Out = .empty;
@@ -915,12 +919,15 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
             // group lists the one-group plan and ends at seed 1400568975
             // after 24 draws); a plan without treatments continues the
             // stream where the last plan left it.
-            // STAT-PLAN-005: verified (SAS 9.4) the RANDOM association draws
-            // are kept (a 4x4 cyclic Latin square with three RANDOM maps ends
-            // at seed 1017088164, 12 draws after SEED=37430); drawAssoc only
-            // allows this in a first group whose plan draws nothing.
-            if (!drew_assoc) sess.rng.state = @intCast(sess.seed);
+            sess.rng.state = @intCast(sess.seed);
         }
+        // STAT-PLAN-005: verified (SAS 9.4, seeds 1/12345/777) the RANDOM
+        // association maps come from the stream after the last plan's SEED=
+        // restart and after every earlier plan of the group (a second RUN
+        // group `r=3 ordered; treatments t=3 cyclic` with `t random` ends 3
+        // draws after SEED=; `a=3; b=3` with `b random` ends after 9 draws
+        // and lists both plans of the map-free stream).
+        if (pi + 1 == s.plans.len) maps = try drawMaps(a, &sess.rng, s, random);
         // Each plan restarts its treatments' CYCLIC/PERM/COMB state.
         const treatments = try a.dupe(Factor, treatments0);
         var g: Gen = .{ .a = a, .rng = &sess.rng, .factors = factors, .treatments = treatments };
@@ -936,6 +943,12 @@ fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!vo
         } else try infoTable(a, &page, factors, null);
         try planTable(cx, &page, factors, treatments, g.rows.items);
     }
+    // The last plan was skipped (treatments too narrow): which plan SAS would
+    // map, and from where in the stream, is not verified.
+    var any_random = false;
+    for (random) |r| any_random = any_random or r;
+    if (any_random and maps.len == 0)
+        return gap(cx, s.out_line, "an OUTPUT RANDOM association whose last plan is not produced is not verified", .{});
     if (s.out) |member| {
         if (s.plans.len == 0) {
             // Verified (SAS 9.4): an OUTPUT statement in a RUN group with no
