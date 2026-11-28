@@ -2281,7 +2281,11 @@ fn buildFixed(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, dollar: 
     const frac = scaled % pow10;
 
     var body: std.ArrayList(u8) = .empty;
-    if (x < 0 and scaled != 0) try body.append(arena, '-');
+    // STAT-SQL-001: a negative value that rounds to zero keeps its sign in
+    // w.d / F / COMMA (real SAS 9.4: put(-0.4, 22.) is `-0`, put(-0.0499..., 22.1)
+    // is `-0.0`; all 304 negative probes printed a minus). DOLLAR unverified:
+    // it keeps the old unsigned zero.
+    if (x < 0 and (scaled != 0 or !dollar)) try body.append(arena, '-');
     if (dollar) try body.append(arena, '$'); // DOLLAR: `$` after the sign, before digits
 
     var intbuf: [32]u8 = undefined;
