@@ -31,6 +31,7 @@ pub const npar1way = @import("stat/npar1way.zig");
 pub const plm = @import("stat/plm.zig");
 pub const phreg = @import("stat/phreg.zig");
 pub const lifetest = @import("stat/lifetest.zig");
+pub const boxplot = @import("stat/boxplot.zig");
 pub const glmpower = @import("stat/glmpower.zig");
 pub const surveyselect = @import("stat/surveyselect.zig");
 pub const plan = @import("stat/plan.zig");
@@ -131,6 +132,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/boxplot.zig");
     _ = @import("stat/glmpower.zig");
     _ = @import("stat/surveyselect.zig");
     _ = @import("stat/plan.zig");
