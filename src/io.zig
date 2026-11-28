@@ -2133,14 +2133,17 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         } else if (eqiTok(key, "in")) {
             // Single-token value, consumed by exec.inVarOf.
             if (i < opt_toks.len) i += 1;
-        } else if (eqiTok(key, "type") and !input) {
+        } else if (eqiTok(key, "type")) {
             // STAT-DATASET-001 (S154 pp.10880-10881): TYPE= on an OUTPUT data set
             // records the data set type, stored uppercase, any SAS name (SAS keeps
             // an unknown name such as MYTYP as given — never guessed or rewritten).
-            // ponytail: TYPE= on an INPUT data set (the per-procedure override)
-            // stays the loud "not supported" arm below until every special-input
-            // consumer reads Dataset.ds_type — accepting it earlier would let a
-            // procedure silently analyse a TYPE=CORR override as raw data.
+            // On an INPUT data set it is the per-step override (p.10880: "in
+            // parentheses following the DATA= option"): it replaces the member's
+            // type on the procedure's input copy (procInputObs). Every Table A.1
+            // consumer reads Dataset.ds_type and implements or gaps it; other
+            // procedures read the rows as ordinary data, as SAS 9.4 does (MEANS
+            // DATA=x(TYPE=CORR) and GLM/LOGISTIC/GENMOD on a TYPE=CORR member
+            // analyse the raw observations).
             if (i >= opt_toks.len or opt_toks[i].tag != .name) {
                 try diags.report(.err, 0, "Invalid value for the TYPE= data set option; a data set type name is required.", .{});
                 return;
@@ -3709,7 +3712,7 @@ test "GH#25: EXPORT preserves attached formats; BEST12. stays the unformatted de
     try std.testing.expectEqualStrings("who,d,cost,raw,hole\nAnn,23421,8765.4,0.6666666667,.\n", internal);
 }
 
-test "STAT-DATASET-001: TYPE= output option, input loud gap, sidecar round trip" {
+test "STAT-DATASET-001: TYPE= output option, input override, sidecar round trip" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -3737,9 +3740,9 @@ test "STAT-DATASET-001: TYPE= output option, input loud gap, sidecar round trip"
     try inp.appendRow(&.{.{ .num = 1 }});
     var g_in = diag.Diagnostics.init(a);
     try applyDatasetOptions(a, &inp, &.{ .{ .tag = .name, .text = "type" }, .{ .tag = .eq }, .{ .tag = .name, .text = "corr" } }, &g_in, true);
-    try std.testing.expect(g_in.hasErrors());
-    try std.testing.expect(inp.ds_type == null);
-    try std.testing.expectEqual(@as(usize, 0), inp.rowCount()); // never the unfiltered superset
+    try std.testing.expect(!g_in.hasErrors()); // input override: the copy becomes TYPE=CORR
+    try std.testing.expectEqualStrings("CORR", inp.ds_type.?);
+    try std.testing.expectEqual(@as(usize, 1), inp.rowCount());
 
     // persistence: the `*type` sidecar record survives a reload
     ds.ds_type = "CORR";

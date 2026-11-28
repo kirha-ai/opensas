@@ -199,6 +199,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (!effects_seen) return user(cx, 0, "MODELEFFECTS statement required", .{});
     // The standard errors correspond positionally to the effects (p.6566).
     if (stderr_seen and errors.items.len != effects.items.len) return user(cx, 0, "the STDERR statement lists {d} variables for {d} MODELEFFECTS effects", .{ errors.items.len, effects.items.len });
+    // STAT-DATASET-001: SAS decides the EST/COV/CORR form from the data set
+    // TYPE= attribute (S154 Table A.1); only TYPE=EST without STDERR is the
+    // verified structured read below, any other typed input stays loud.
+    if (ds.ds_type) |ty| if (!eq(ty, "EST") or stderr_seen)
+        return gap(cx, 0, "TYPE={s} input data sets{s} are not implemented", .{ ty, if (stderr_seen) " with a STDERR statement" else "" });
     if (s.theta0.len > 1 and s.theta0.len != effects.items.len) return gap(cx, 0, "a THETA0= list whose length differs from the number of effects is not verified", .{});
     s.effects = effects.items;
     s.stderr = errors.items;
@@ -323,7 +328,8 @@ fn readPlain(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!
 /// _Imputation_, estimates on the _TYPE_ PARM/PARMS/OLS/FINAL observation and
 /// each variance on the diagonal of the _TYPE_ COV/COVB observations, which
 /// are identified by _NAME_.
-/// ponytail: opensas data sets carry no TYPE= attribute, so the EST form is
+/// ponytail: an untyped set (no TYPE= attribute, e.g. a DATA step without
+/// TYPE=EST) is still read in the EST form when it
 /// recognised by the absence of a STDERR statement together with a character
 /// _TYPE_ variable; SAS decides from the data set type.
 fn readStructured(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Estimates {

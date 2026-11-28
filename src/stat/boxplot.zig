@@ -144,6 +144,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse return cx.diags.fail(error.ParseError, line(t, 0), "PROC BOXPLOT: input data set not found", .{});
     const input = try proc.procInputObs(a, raw, t, cx.diags);
     const ds = input.ds;
+    // STAT-DATASET-001: BOXPLOT reads TYPE=BOXPLOT/CHARTSUM input (S154 Table
+    // A.1); the typed reads are not verified, so any typed input stays loud.
+    if (ds.ds_type) |ty| return gap(cx, line(t, 0), "TYPE={s} input data sets are not verified", .{ty});
 
     var bys: by.Statements = .{};
     var id: std.ArrayList(usize) = .empty;

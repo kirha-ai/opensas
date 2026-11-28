@@ -5917,10 +5917,23 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (out_name) |on| {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, on);
+        // STAT-DATASET-001 (SAS 9.4 run, CONTENTS OUT= in creation order):
+        // LIBNAME MEMNAME MEMLABEL TYPEMEM lead, LABEL follows VARNUM.
+        // TYPEMEM is the member's TYPE= ("Special Data Set Type (From TYPE=)").
+        // ponytail: the remaining SAS columns (JUST..TRANSCOD) are not emitted.
+        const full = in_name orelse ds.name;
+        const dot = std.mem.indexOfScalar(u8, full, '.');
+        const libref = try std.ascii.allocUpperString(arena, if (dot) |d| full[0..d] else "work");
+        const member = try std.ascii.allocUpperString(arena, if (dot) |d| full[d + 1 ..] else full);
+        _ = try o.addColumn("LIBNAME", .char);
+        _ = try o.addColumn("MEMNAME", .char);
+        _ = try o.addColumn("MEMLABEL", .char);
+        _ = try o.addColumn("TYPEMEM", .char);
         _ = try o.addColumn("NAME", .char);
         _ = try o.addColumn("TYPE", .num); // 1 = numeric, 2 = character (SAS codes)
         _ = try o.addColumn("LENGTH", .num);
         _ = try o.addColumn("VARNUM", .num);
+        _ = try o.addColumn("LABEL", .char);
         // FORMAT holds the uppercase format NAME only ($ kept for char formats),
         // with the width/decimals split out into FORMATL/FORMATD, as SAS emits
         // (BUG-contentsfmtcol). INFORMAT/INFORML/INFORMD are the read-side twins,
@@ -5931,7 +5944,6 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         _ = try o.addColumn("INFORMAT", .char);
         _ = try o.addColumn("INFORML", .num);
         _ = try o.addColumn("INFORMD", .num);
-        _ = try o.addColumn("LABEL", .char);
         for (ds.columns.items, 0..) |c, ci| {
             const is_num = c.type == .num;
             const spec = if (c.format) |f| format.parseSpec(f) else format.Spec{};
@@ -5945,17 +5957,21 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 try std.ascii.allocUpperString(arena, inspec.name),
             });
             try o.appendRow(&.{
+                .{ .str = libref },
+                .{ .str = member },
+                .{ .str = ds.label orelse "" },
+                .{ .str = ds.ds_type orelse "" },
                 .{ .str = c.name },
                 .{ .num = if (is_num) 1 else 2 },
                 .{ .num = @floatFromInt(contentsLen(ds, ci, is_num)) },
                 .{ .num = @floatFromInt(ci + 1) },
+                .{ .str = c.label orelse "" }, // BUG-contentsmeta: labels now persist
                 .{ .str = fmt_name },
                 .{ .num = @floatFromInt(spec.w) },
                 .{ .num = @floatFromInt(spec.d) },
                 .{ .str = inf_name },
                 .{ .num = @floatFromInt(inspec.w) },
                 .{ .num = @floatFromInt(inspec.d) },
-                .{ .str = c.label orelse "" }, // BUG-contentsmeta: labels now persist
             });
         }
         try applyOutOptions(arena, o, toks, diags, "out"); // out=X(keep=/drop=) — BUG-procoutkeep

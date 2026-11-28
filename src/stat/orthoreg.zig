@@ -159,6 +159,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const name = data orelse return gap(cx, lineOf(t, 0), "DATA= omitted (most recently created data set) is not implemented", .{});
     const raw = cx.lib.find(name) orelse return user(cx, lineOf(t, 0), "input data set {s} not found", .{name});
     s.ds = try proc.procInput(a, raw, t[0..2], cx.diags);
+    // STAT-DATASET-001 (SAS 9.4 run): a special (TYPE=) data set is rejected, not read as raw data.
+    if (s.ds.ds_type) |ty| if (!std.ascii.eqlIgnoreCase(ty, "DATA")) return cx.diags.fail(error.ParseError, lineOf(t, 0), "ORTHOREG cannot process a TYPE={s} data set.", .{ty});
 
     var bys: ?by.Statements = null;
     var model: ?usize = null;

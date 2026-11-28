@@ -226,6 +226,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (vars.items.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC MI: no analysis variables", .{});
     if (vars.items.len > 64) return gap(cx, 0, "more than 64 analysis variables are not implemented", .{});
     s.vars = vars.items;
+    // STAT-DATASET-001: S154 Table A.1 lists TYPE=EST/COV/CORR input for PROC
+    // MI; none is implemented, so a typed DATA= set is never imputed as raw rows.
+    if (s.input.ds.ds_type) |ty| return gap(cx, 0, "TYPE={s} input data sets are not implemented", .{ty});
     return s;
 }
 

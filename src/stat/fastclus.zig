@@ -195,6 +195,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     }
     s.input = try proc.procInputObs(a, raw, if (qualified != null) folded.items else t, cx.diags);
     const ds = s.input.ds;
+    // STAT-DATASET-001 (SAS 9.4 run): a special (TYPE=) data set is rejected, not read as raw data.
+    if (ds.ds_type) |ty| if (!std.ascii.eqlIgnoreCase(ty, "DATA")) {
+        const shown = try std.ascii.allocUpperString(a, if (std.mem.indexOfScalar(u8, raw.name, '.') != null) raw.name else try std.fmt.allocPrint(a, "WORK.{s}", .{raw.name}));
+        return cx.diags.fail(error.ParseError, line(t, 0), "The DATA={s}.DATA data set is TYPE={s}, which is not a valid data set type for the DATA= option.", .{ shown, ty });
+    };
 
     var bys: by.Statements = .{};
     var vars: std.ArrayList(usize) = .empty;

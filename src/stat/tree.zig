@@ -253,6 +253,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
     s.copy = copy.items;
+    // STAT-DATASET-001: PROC TREE accepts TYPE=TREE (S154 Table A.1); a member
+    // of another special type is never read as a tree silently.
+    if (ds.ds_type) |ty| if (!std.ascii.eqlIgnoreCase(ty, "TREE"))
+        return gap(cx, line(t, 0), "TYPE={s} input data sets are not implemented", .{ty});
     return s;
 }
 

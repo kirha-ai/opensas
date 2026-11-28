@@ -141,6 +141,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse return cx.diags.fail(error.ParseError, line(t, 0), "PROC TRANSREG: input data set not found", .{});
     s.input = try proc.procInputObs(a, raw, t, cx.diags);
     const ds = s.input.ds;
+    // STAT-DATASET-001 (SAS 9.4 run): a special (TYPE=) data set is rejected, not read as raw data.
+    if (ds.ds_type) |ty| if (!std.ascii.eqlIgnoreCase(ty, "DATA")) return cx.diags.fail(error.ParseError, line(t, 0), "TYPE={s} data sets are not valid. TYPE=DATA or a blank TYPE= data set must be specified.", .{ty});
 
     var bys: by.Statements = .{};
     var classes: std.ArrayList(usize) = .empty;
