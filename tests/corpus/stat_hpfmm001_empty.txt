@@ -1,0 +1,30 @@
+
+The HPFMM Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.E    V9        Input    On Client
+
+
+            Model Information
+
+Data Set              WORK.E             
+Response Variable     y                  
+Type of Model         Homogeneous Mixture
+Distribution          Normal             
+Components            2                  
+Link Function         Identity           
+Estimation Method     Maximum Likelihood 
+Random Number Seed    1                  
+
+
+Number of Observations Read               0
+Number of Observations Used               0
