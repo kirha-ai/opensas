@@ -1,0 +1,55 @@
+
+The SIM2D Procedure
+Simulation: SIM1, Dependent Variable: a
+
+Number of Observations Read           4
+Number of Observations Used           4
+
+
+   Simulation Information for SIM1
+
+Simulation Grid Points              1
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for SIM1
+
+Type                Gaussian
+Sill                       2
+Range                      1
+Effective Range    1.7320508
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: SIM2, Dependent Variable: b
+
+Number of Observations Read           4
+Number of Observations Used           3
+
+
+   Simulation Information for SIM2
+
+Simulation Grid Points              1
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for SIM2
+
+Type                Gaussian
+Sill                       2
+Range                      1
+Effective Range    1.7320508
+Nugget Effect              0
+
+M LABEL=SIM1 VARNAME=a GXC=0.5 GYC=0.5 SVALUE=1.9666824627
+M LABEL=SIM2 VARNAME=b GXC=0.5 GYC=0.5 SVALUE=2.7095725248
+N _ITER_=1 GXC=10 GYC=0 SVALUE=4163.21
+N _ITER_=1 GXC=10 GYC=1 SVALUE=4158.59
+N _ITER_=2 GXC=10 GYC=0 SVALUE=4163.28
+N _ITER_=2 GXC=10 GYC=1 SVALUE=4158.63
+S _ITER_=1 GXC=10 GYC=0 SVALUE=359.104
+S _ITER_=1 GXC=10 GYC=1 SVALUE=358.706
+S _ITER_=2 GXC=10 GYC=0 SVALUE=359.173
+S _ITER_=2 GXC=10 GYC=1 SVALUE=358.746

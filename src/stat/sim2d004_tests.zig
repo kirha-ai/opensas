@@ -266,8 +266,6 @@ test "STAT-SIM2D-004 unverified or unimplemented SIMULATE / MEAN features are lo
         pre ++ " sim var=z numreal=1 seed=5 storeselect(model=exp); run;",
         pre ++ " sim var=z numreal=1 seed=5 scale=1 scale=2 range=2 form=gau; run;",
         pre ++ " sim var=z numreal=1 seed=5 scale=1 range=2 form=gau; mean 1 + 2*x + 3*x; run;",
-        // SINGULAR= above a relative Data-Data pivot (0.0022 here).
-        "proc sim2d data=near; coordinates xc=x yc=y; grid x=0 1 y=0; sim var=z numreal=1 seed=5 scale=2 range=3 form=gau singular=0.5; run;",
     };
     for (cases) |src| {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
@@ -278,6 +276,16 @@ test "STAT-SIM2D-004 unverified or unimplemented SIMULATE / MEAN features are lo
         try expect(std.meta.isError(r));
         try expect(diag.gapHit());
     }
+    // STAT-SIM2D-005: SINGULAR= above every Data-Data pivot (0.0022 here,
+    // two points) is SAS's singular (Data-Data) ERROR (SAS-verified edge
+    // rule pivot < SINGULAR= x SCALE), a user error, not a gap.
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    diag.resetGap();
+    const r = e.run("proc sim2d data=near; coordinates xc=x yc=y; grid x=0 1 y=0; sim var=z numreal=1 seed=5 scale=2 range=3 form=gau singular=0.5; run;");
+    try std.testing.expectError(error.ExecError, r);
+    try expect(!diag.gapHit());
 }
 
 test "STAT-SIM2D-004 simulated moments of a nested anisotropic model with a quadratic mean" {

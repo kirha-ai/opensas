@@ -41,13 +41,13 @@
 //!
 //! STAT-SIM2D-004 (SAS 9.4 runs, hex16. dumps): FORM= EXP / SPH / CUB /
 //! PEN / SHE besides GAU, nested lists, ANGLE= / RATIO= geometric
-//! anisotropy (one ANGLE= for all nestings), MDATA=, SINGULAR= (inert above
-//! the pivots), quadratic MEAN and QDATA= (first row; named coefficients
+//! anisotropy (one ANGLE= for all nestings), MDATA=, SINGULAR=, quadratic MEAN and QDATA= (first row; named coefficients
 //! only once any name is given), the nested Covariance Model Information.
 //!
 //! Everything else the cited pages define is a loud D-009 gap: MATERN
 //! simulation, STORESELECT and RESTORE, RATIO= above 1, coefficient-less
-//! MEAN terms, SINGULAR= at or above a Data-Data pivot, negative
+//! MEAN terms, a Data-Data matrix near SINGULAR= x C_z(0) whose outcome
+//! depends on SAS's elimination order (STAT-SIM2D-005), negative
 //! NUMREAL=, SEED= above 2147483646, the unverified NPTS= corners, PLOTS=.
 const std = @import("std");
 const proc = @import("../proc.zig");
@@ -935,6 +935,71 @@ pub const Conditional = struct {
 pub const zero_max = 9.962e-13;
 pub const vary_min = 1.006e-12;
 
+/// SIMULATE SINGULAR= default (p.9320).
+pub const singular_default = 1e-8;
+
+/// STAT-SIM2D-005 singular (Data-Data) decision (Computational Details
+/// p.9329: an elimination pivot below SINGULAR= x C_z(0)). SAS 9.4 runs on
+/// invented data, single isotropic GAUSS model: C_z(0) is the SCALE= (sill)
+/// without the nugget (SCALE=1, NUGGET=0.25, duplicate pair, pivot/sill
+/// 0.45: SINGULAR=0.4 simulates, 0.5 errors); two points: pivot/sill 9.80E-9
+/// errors, 1.027E-8 simulates (sill 2 and 200, plus a far third datum);
+/// SINGULAR=1E-6 likewise. With three nearly collinear near points among
+/// six, the outcome depends on the data order and does NOT follow the
+/// pivots of data-order elimination (the order whose last near pivot is
+/// 2.2E-8 errors, the one with 5.4E-9 simulates), so SAS's elimination
+/// order is not established. Every symmetric elimination order has its
+/// smallest pivot between
+///   lo = min_i 1/(C^-1)_ii   (variance of i given all others) and
+///   hi = min(max_i 1/(C^-1)_ii, min over pairs of C0 - c_ij^2 / C0),
+/// so lo >= tol simulates in any order, hi < tol is singular in any order,
+/// and between them is a loud gap (ponytail: SAS's order is unknown). Exact
+/// for two points, which covers every verified edge above. Other forms,
+/// nested and anisotropic models (STAT-SIM2D-004) are not SAS-checked
+/// here: they simulate only when lo clears tol scaled by the whole C(0)
+/// diagonal (the largest candidate C_z(0)); anything else is the gap.
+const Singularity = enum { ok, singular, unverified };
+
+fn singularity(m: Model, cdd: []const f64, n: usize, mm: ?[2]f64) Singularity {
+    if (n == 0) return .ok; // unconditional: no Data-Data matrix
+    const sg = m.singular orelse singular_default;
+    if (m.nest.len > 0) {
+        if (mm) |v| if (v[0] >= sg * cdd[0]) return .ok;
+        return .unverified;
+    }
+    const tol = sg * m.scale;
+    if (mm) |v| if (v[0] >= tol) return .ok;
+    var hi: f64 = if (mm) |v| v[1] else std.math.inf(f64);
+    for (0..n) |i| for (i + 1..n) |j| {
+        const c0 = cdd[i * n + i];
+        const c = cdd[i * n + j];
+        hi = @min(hi, c0 - c * c / c0);
+    };
+    return if (hi < tol) .singular else .unverified;
+}
+
+/// min_i and max_i of 1/(C^-1)_ii from the lower Cholesky factor L.
+fn minMaxCondVar(a: A, l: []const f64, n: usize) ![2]f64 {
+    const inv = try a.alloc(f64, n);
+    var lo = std.math.inf(f64);
+    var hi = -std.math.inf(f64);
+    for (0..n) |i| {
+        // Column i of L^-1 (forward substitution); (C^-1)_ii = sum_k x_k^2.
+        @memset(inv, 0);
+        inv[i] = 1 / l[i * n + i];
+        var q = inv[i] * inv[i];
+        for (i + 1..n) |k| {
+            var sm: f64 = 0;
+            for (i..k) |j| sm += l[k * n + j] * inv[j];
+            inv[k] = -sm / l[k * n + k];
+            q += inv[k] * inv[k];
+        }
+        lo = @min(lo, 1 / q);
+        hi = @max(hi, 1 / q);
+    }
+    return .{ lo, hi };
+}
+
 /// The conditional distribution of the grid given the data (simple kriging
 /// with known mean, p.9328), or null when C_dd is singular.
 pub fn conditional(a: A, m: Model, mu: f64, pts: []const Point, grid: []const [2]f64) !?Conditional {
@@ -947,29 +1012,36 @@ pub fn conditionalQ(a: A, m: Model, mu0: f64, quad: ?[6]f64, pts: []const Point,
     const n = pts.len;
     const g = grid.len;
     const cdd = try a.alloc(f64, n * n);
+    // STAT-SIM2D-005 SAS runs: with NUGGET > 0, duplicate data locations
+    // simulate, so the nugget sits on the diagonal only.
+    var m0 = m;
+    m0.nugget = 0;
     for (pts, 0..) |p, r| for (pts, 0..) |q, c| {
-        cdd[r * n + c] = covXY(m, p.x - q.x, p.y - q.y);
+        cdd[r * n + c] = covXY(if (r == c) m else m0, p.x - q.x, p.y - q.y);
     };
-    // Cholesky of C_dd (symmetric positive definite unless singular).
+    // Cholesky of C_dd in data order (no early exit: see `singularity`).
     const ld = try a.alloc(f64, n * n);
     @memset(ld, 0);
-    for (0..n) |j| {
-        var d = cdd[j * n + j];
-        for (0..j) |k| d -= ld[j * n + k] * ld[j * n + k];
-        // ponytail: an exactly or rounding-level singular C_dd is SAS's
-        // singular (Data-Data) ERROR; SAS's SINGULAR= default is not used.
-        if (!(d > 64 * std.math.floatEps(f64) * cdd[j * n + j])) return null;
-        // STAT-SIM2D-004: an explicit SINGULAR= is honoured only where it
-        // cannot matter (every relative pivot above it); SAS's exact
-        // criterion near it is not verified, so that band is a loud gap.
-        if (m.singular) |sg| if (!(d > sg * cdd[j * n + j])) return error.UnverifiedSingular;
-        const ljj = @sqrt(d);
-        ld[j * n + j] = ljj;
-        for (j + 1..n) |r| {
-            var sm = cdd[r * n + j];
-            for (0..j) |k| sm -= ld[r * n + k] * ld[j * n + k];
-            ld[r * n + j] = sm / ljj;
+    var broke = false;
+    for (0..n) |jj| {
+        var d = cdd[jj * n + jj];
+        for (0..jj) |k| d -= ld[jj * n + k] * ld[jj * n + k];
+        if (!(d > 0)) {
+            broke = true;
+            break;
         }
+        const ljj = @sqrt(d);
+        ld[jj * n + jj] = ljj;
+        for (jj + 1..n) |r| {
+            var sm = cdd[r * n + jj];
+            for (0..jj) |k| sm -= ld[r * n + k] * ld[jj * n + k];
+            ld[r * n + jj] = sm / ljj;
+        }
+    }
+    switch (singularity(m, cdd, n, if (broke) null else try minMaxCondVar(a, ld, n))) {
+        .ok => {},
+        .singular => return null,
+        .unverified => return error.UnverifiedSingular,
     }
     // V = L^-1 C_dg (n x g), w = L^-1 (z - mu).
     const v = try a.alloc(f64, n * g);
@@ -1296,7 +1368,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
             }
             // Unconditional = the same factorisation with no data (C_gg).
             const cond = (conditionalQ(a, sm.model, sm.mean, sm.quad, pts.items, grid) catch |e| switch (e) {
-                error.UnverifiedSingular => return proc.failGap(cx.diags, 0, "PROC SIM2D: for {s}, a Data-Data pivot falls below the SINGULAR= value, where SAS's singularity decision is not verified", .{sm.label}),
+                error.UnverifiedSingular => return proc.failGap(cx.diags, 0, "PROC SIM2D: for {s}, the Data-Data covariance matrix is near the SINGULAR= criterion, where SAS's singularity decision (elimination order, or this covariance model) is not verified", .{sm.label}),
                 error.UnverifiedVariance => return proc.failGap(cx.diags, 0, "PROC SIM2D: a grid point has a conditional variance between 9.962E-13 and 1.006E-12, where whether SAS holds it at the kriging value is not verified", .{}),
                 else => return error.OutOfMemory,
             }) orelse {

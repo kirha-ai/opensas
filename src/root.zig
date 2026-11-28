@@ -183,6 +183,7 @@ test {
     _ = @import("stat/gam.zig");
     _ = @import("stat/adaptivereg.zig");
     _ = @import("stat/sim2d.zig");
+    _ = @import("stat/sim2d005_tests.zig");
     _ = @import("stat/quantselect.zig");
     _ = @import("stat/quantlife.zig");
     _ = @import("stat/variogram.zig");
