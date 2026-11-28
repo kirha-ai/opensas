@@ -186,8 +186,8 @@ test "STAT-FACTOR-001 invalid input is a user error and unimplemented valid synt
         .{ .source = "proc factor data=four all; var x y; run;", .rc = 2 },
         .{ .source = "proc factor data=four cov; var x y; run;", .rc = 2 },
         // STAT-DATASET-001: OUTSTAT= is written for the verified default layout;
-        // SCORE rows, BY groups and OUTSTAT= data set options stay loud gaps.
-        .{ .source = "proc factor data=four outstat=st score; var x y; run;", .rc = 2 },
+        // BY groups and OUTSTAT= data set options stay loud gaps (SCORE rows are
+        // written since STAT-SCORE-002).
         .{ .source = "proc factor data=four outstat=st; var x y; by grp; run;", .rc = 2 },
         .{ .source = "proc factor data=four outstat=st(type=corr); var x y; run;", .rc = 2 },
         .{ .source = "proc factor data=four plots=scree; var x y; run;", .rc = 2 },

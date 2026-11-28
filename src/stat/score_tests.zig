@@ -452,3 +452,38 @@ test "STAT-SCORE-001 SAS-verified rules: DATAn, repeats, standardization edges, 
     try approx(@as(f64, 10), cell(o, 2, "B"), 1e-12);
     try expect(std.math.isNan(cell(o, 2, "A")));
 }
+
+test "STAT-SCORE-002 PROC FACTOR OUTSTAT= SCORE rows feed PROC SCORE (hand mathematics)" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    const a = e.arena.allocator();
+    const factor = @import("factor.zig");
+    // x = 1 2 3 4, y = 1 3 2 4: means 2.5, STD sqrt(5/3), r = 0.8, eigenvalues
+    // 1.8 / 0.2, one factor; scoring coefficient sqrt(0.9)/1.8 = 1/sqrt(3.6).
+    const h = try a.create(Dataset);
+    h.* = Dataset.init(a, "h");
+    _ = try h.addColumn("x", .num);
+    _ = try h.addColumn("y", .num);
+    for ([_][2]f64{ .{ 1, 1 }, .{ 2, 3 }, .{ 3, 2 }, .{ 4, 4 } }) |r| try h.appendRow(&.{ num(r[0]), num(r[1]) });
+    try e.lib.put("h", h);
+    var out: std.ArrayList(u8) = .empty;
+    try factor.run(e.cx(), &out, try lex.tokenize(a, "proc factor data=h score outstat=hs noprint; var x y; run;", &e.diags));
+    try expectEqual(@as(usize, 0), out.items.len);
+    const hs = e.lib.find("hs").?;
+    try expectEqual(@as(usize, 10), hs.rows.items.len); // MEAN STD N CORR CORR COMMUNAL PRIORS EIGENVAL PATTERN SCORE
+    const last = hs.rows.items[9];
+    try std.testing.expectEqualStrings("SCORE", last[0].str);
+    try std.testing.expectEqualStrings("Factor1", last[1].str);
+    try approx(@as(f64, 1) / @sqrt(3.6), last[2].num, 1e-12);
+    try approx(@as(f64, 1) / @sqrt(3.6), last[3].num, 1e-12);
+    try std.testing.expectEqualStrings("PATTERN", hs.rows.items[8][0].str);
+    // Scores (zx + zy)/sqrt(3.6): -sqrt(1.5), 0, 0, +sqrt(1.5); 4 observations.
+    const o = try e.run("proc score data=h score=hs out=o; var x y; run;");
+    try expectEqual(@as(usize, 4), o.rows.items.len);
+    try expectEqual(@as(usize, 3), o.columns.items.len);
+    const r15: f64 = @sqrt(1.5);
+    const want = [_]f64{ -r15, 0, 0, r15 };
+    for (want, 0..) |w, r| try approx(w, cell(o, r, "Factor1"), 1e-12);
+    try expect(!e.diags.hasErrors());
+}

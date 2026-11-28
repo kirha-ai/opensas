@@ -506,7 +506,7 @@ fn byLine(a: A, out: *Out, ds: *Dataset, row: []const Value, cols: []const usize
 /// them for METHOD=PRINCIPAL PRIORS=ONE with no rotation: MEAN, STD, N, one CORR
 /// row per variable (_NAME_ = the row variable), COMMUNAL, PRIORS, EIGENVAL (all
 /// p eigenvalues), one PATTERN row per retained factor (_NAME_ = FactorK).
-pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Moments, n: f64, e: pc.Eigen, sol: Solution, factors: []const []const u8) !*Dataset {
+pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Moments, n: f64, e: pc.Eigen, sol: Solution, factors: []const []const u8, score: bool) !*Dataset {
     const p = names.len;
     const nf = factors.len;
     const o = try a.create(Dataset);
@@ -539,6 +539,14 @@ pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Mom
         for (row, 0..) |*v, j| v.* = sol.pattern[j * nf + k];
         try Row.add(a, o, "PATTERN", f, row);
     }
+    // STAT-SCORE-002: with SCORE, one _TYPE_='SCORE' row per retained factor
+    // (standardized scoring coefficients) follows the PATTERN rows (S154
+    // Figure 109.1, p.8905; multi-factor order checked against SAS 9.4).
+    if (score) for (factors, 0..) |f, k| {
+        const row = try a.alloc(f64, p);
+        for (row, 0..) |*v, j| v.* = sol.scoring[j * nf + k];
+        try Row.add(a, o, "SCORE", f, row);
+    };
     return o;
 }
 
@@ -567,9 +575,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     if (s.outstat != null) {
         // STAT-DATASET-001: the TYPE=FACTOR layout written here is the SAS 9.4
-        // reference for METHOD=PRINCIPAL PRIORS=ONE without rotation; the rows a
-        // SCORE request or BY groups add are not verified (STAT-FACTOR-008).
-        if (s.score) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= together with SCORE is not implemented (STAT-FACTOR-008)", .{});
+        // reference for METHOD=PRINCIPAL PRIORS=ONE without rotation (SCORE rows:
+        // STAT-SCORE-002); the rows BY groups add are not verified (STAT-FACTOR-008).
         if (s.by_cols.len > 0) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= with a BY statement is not implemented (STAT-FACTOR-008)", .{});
         for (names) |n| if (n.len > 8) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= with variable name {s} longer than 8 characters (_NAME_ length) is not verified (STAT-FACTOR-008)", .{n});
     }
@@ -593,7 +600,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try cx.diags.note(0, "{d} {s} will be retained by the {s} criterion.", .{ r.count, if (r.count == 1) "factor" else "factors", r.criterion });
         if (s.outstat) |member| {
             if (r.count > 9) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= with more than nine factors (_NAME_ length) is not verified (STAT-FACTOR-008)", .{});
-            const o = try outstatSet(a, member, names, m, sel.n, e, sol, factors);
+            const o = try outstatSet(a, member, names, m, sel.n, e, sol, factors, s.score);
             try cx.lib.put(member, o);
             const upper = try std.ascii.allocUpperString(a, member);
             const prefix: []const u8 = if (std.mem.indexOfScalar(u8, member, '.') == null) "WORK." else "";
