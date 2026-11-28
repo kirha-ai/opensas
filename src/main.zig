@@ -3608,6 +3608,13 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
             try out.appendSlice(a, body.items);
             try g.emitFootnotes(a, out);
         }
+    } else if (eqi(proc, "hppls")) {
+        // Titles and BY lines are emitted per page by the procedure, which
+        // writes straight to `out`: SAS keeps the HP header tables printed
+        // before a BY-order or no-valid-observations ERROR.
+        var hppls_context = pcx;
+        hppls_context.listing_titles = g;
+        try sas.hppls.run(hppls_context, out, toks);
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.lifetest.run(pcx, &body, toks);
