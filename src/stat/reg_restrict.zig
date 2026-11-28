@@ -131,8 +131,9 @@ pub fn apply(a: A, fit: *Fit, x: []const f64, y: []const f64, weights: []const f
             applied += 1;
         } else @memset(row, 0);
     }
-    // A fully constrained system needs SAS's zero-rank ANOVA; not yet built.
-    if (applied >= p) return error.ExecError;
+    // applied == p is a fully constrained fit (rank 0, SAS probe C7/D6);
+    // more independent rows than parameters cannot occur.
+    if (applied > p) return error.ExecError;
     const subset = try a.alloc(Constraint, applied);
     for (chosen[0..applied], subset) |index, *v| v.* = constraints[index];
     const independent = try applyIndependent(a, fit, x, y, weights, subset);

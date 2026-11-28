@@ -201,10 +201,8 @@ test "REG007 malformed restrictions and unsupported singular systems fail visibl
         try std.testing.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
     for ([_][]const u8{
-        "proc reg data=sample outest=bad; model y=x z; restrict intercept=0,x=0,z=0; run;",
-        "proc reg data=sample outest=bad; model y=x z; restrict intercept=10; run;",
+        "proc reg data=sample outest=bad; model y=x z; restrict x=50; run;",
         "proc reg data=sample outest=bad; model y=x z / noint; restrict x=0; restrict z=0; run;",
-        "proc reg data=sample outest=bad; model y=x z; restrict intercept=100; run;",
     }) |source| {
         var d = diag.Diagnostics.init(a);
         diag.resetGap();
@@ -306,4 +304,27 @@ fn normalized(a: A, text: []const u8) ![]const u8 {
         try out.append(a, '\n');
     }
     return out.items;
+}
+
+// SAS 9.4 probe C9/C7 on the 4-row fixture: an INTERCEPT restriction gives
+// the uncorrected ANOVA. Hand check C7 (intercept=10, x=2, z=0): fitted
+// 10+2x, residuals (0,0,-2,2), SSE=8, DF_E=4, USS=456, R2=1-8/456=0.9825.
+// C9 (intercept=100): SSE=32404 > USS=456, so model SS/R2 are missing.
+test "REG007 INTERCEPT restrictions use the uncorrected ANOVA and fixed parameters show Infty" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    try fixture(a, &lib);
+    var d = diag.Diagnostics.init(a);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    const full = try normalized(a, try run(cx, "proc reg data=sample; model y=x z; restrict intercept=10, x=2, z=0; run;"));
+    for ([_][]const u8{ "NOTE: Restrictions on intercept. R-Square is redefined.", "Model 0 448.00000 . . .", "Error 4 8.00000 2.00000", "Uncorrected Total 4 456.00000", "R-Square 0.9825", "Adj R-Sq 0.9825", "Intercept 1 10.00000 0 Infty <.0001", "x 1 2.00000 0 Infty <.0001", "RESTRICT -1 0 2.82843 0.00 1.0000*" }) |row| {
+        try std.testing.expect(std.mem.indexOf(u8, full, row) != null);
+    }
+    const negative = try normalized(a, try run(cx, "proc reg data=sample; model y=x z; restrict intercept=100; run;"));
+    for ([_][]const u8{ "Model 2 . . . .", "Error 2 32404 16202", "Uncorrected Total 4 456.00000", "R-Square .", "Adj R-Sq .", "RESTRICT -1 -360.00000 254.57415 -1.41 0.0071*" }) |row| {
+        try std.testing.expect(std.mem.indexOf(u8, negative, row) != null);
+    }
+    try std.testing.expect(!d.hasErrors());
 }

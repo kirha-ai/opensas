@@ -1,6 +1,7 @@
 # corpus assertions
 empty-listing
-stderr-count 1 RESTRICT equations involving INTERCEPT are not implemented
-stderr-count 2 aliased or fully constrained RESTRICT systems are not implemented
-stderr-count 1 continuation restrict is not implemented
-stderr-count 1 ADD/DELETE with active restrictions is not implemented
+stderr-count 1 aliased or fully constrained RESTRICT systems are not implemented
+stderr-count 1 fully constrained NOINT RESTRICT systems are not implemented
+stderr-count 1 restrictions yielding a negative model sum of squares are not implemented
+stderr-count 1 several interactive RESTRICT statements in one RUN group are not implemented
+stderr-count 1 DELETE of a variable used in a RESTRICT statement is not implemented

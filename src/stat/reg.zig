@@ -58,6 +58,7 @@ pub const FittedModel = struct {
     count: f64,
     diagnostics: @import("reg_diagnostics.zig").Result,
     restrictions: []const @import("reg_restrict.zig").Multiplier = &.{},
+    intercept_restricted: bool = false,
 };
 
 /// Shared computation for listing execution and silent interactive REFIT.
@@ -82,17 +83,25 @@ fn fitModel(cx: proc.ProcCtx, spec: Spec, model: Model, rows: []const []const Va
 
     var fitted = diagnostics;
     rescaleFrequencyInference(&fitted.fit, @intFromFloat(count));
-    // SAS switches to an Uncorrected Total ANOVA with "NOTE: Restrictions on
-    // intercept. R-Square is redefined." (REG-007 probe); not yet rendered.
-    if (model.intercept) for (model.restrictions) |restriction| {
-        if (restriction.coefficients[0] != 0) return proc.failGap(cx.diags, 0, "PROC REG: RESTRICT equations involving INTERCEPT are not implemented", .{});
-    };
     const restrictions = @import("reg_restrict.zig").apply(cx.arena, &fitted.fit, input.x, input.y, w, model.restrictions) catch |err| {
         if (err == error.OutOfMemory) return err;
         return proc.failGap(cx.diags, 0, "PROC REG: aliased or fully constrained RESTRICT systems are not implemented", .{});
     };
-    if (restrictions.len > 0 and fitted.fit.sse > (if (model.intercept) fitted.fit.sst else fitted.fit.sst_uncorrected)) return proc.failGap(cx.diags, 0, "PROC REG: restrictions yielding a negative model sum of squares are not implemented", .{});
-    return .{ .model = model, .input = input, .weights = w, .count = count, .diagnostics = fitted, .restrictions = restrictions };
+    // SAS 9.4 (REG-007 probe): an applied equation involving INTERCEPT turns
+    // the ANOVA into the NOINT form (Uncorrected Total DF n, model DF = rank,
+    // R-Square = 1-SSE/USS, Adj by n/DF_E) with "NOTE: Restrictions on
+    // intercept. R-Square is redefined."; a negative model SS prints `.`.
+    var intercept_restricted = false;
+    if (model.intercept) for (model.restrictions, restrictions) |restriction, multiplier| {
+        if (multiplier.applied and restriction.coefficients[0] != 0) intercept_restricted = true;
+    };
+    // The NOINT listing note ("No intercept in model. R-Square is redefined.")
+    // is not rendered yet, so a fully constrained NOINT system stays a gap.
+    if (restrictions.len > 0 and !model.intercept and fitted.fit.rank == 0) return proc.failGap(cx.diags, 0, "PROC REG: fully constrained NOINT RESTRICT systems are not implemented", .{});
+    // Corrected-total negative model SS (e.g. a free intercept with x=5) is
+    // not SAS-verified; the uncorrected form is (probe C9).
+    if (restrictions.len > 0 and !intercept_restricted and fitted.fit.sse > (if (model.intercept) fitted.fit.sst else fitted.fit.sst_uncorrected)) return proc.failGap(cx.diags, 0, "PROC REG: restrictions yielding a negative model sum of squares are not implemented", .{});
+    return .{ .model = model, .input = input, .weights = w, .count = count, .diagnostics = fitted, .restrictions = restrictions, .intercept_restricted = intercept_restricted };
 }
 
 /// Execute a complete initial REG step. Unsupported continuations remain loud.
@@ -196,7 +205,17 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
                 if (ridge_path) |path| for (path.points) |point| try builder.appendRidge(cx.arena, model, group.rep, fit, point);
             }
             try @import("code_reg.zig").publish(cx, out, spec, model, fit);
-            const stats = fit.modelStats(model.intercept);
+            const corrected = model.intercept and !computed.intercept_restricted;
+            var stats = fit.modelStats(corrected);
+            if (computed.intercept_restricted and fit.sse > fit.sst_uncorrected) {
+                const nan = std.math.nan(f64);
+                stats.ss_model = nan;
+                stats.ms_model = nan;
+                stats.f_value = nan;
+                stats.p_value = nan;
+                stats.r_square = nan;
+                stats.adj_r_square = nan;
+            }
             const ts = try cx.arena.alloc(f64, input.columns);
             const ps = try cx.arena.alloc(f64, input.columns);
             const tolerances = try cx.arena.alloc(f64, input.columns);
@@ -204,6 +223,13 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
             for (ts, ps, 0..) |*t, *p, j| {
                 t.* = fit.coefficientT(j);
                 p.* = fit.coefficientP(j);
+                // A restriction-fixed nonzero parameter has SE exactly 0; SAS
+                // prints its t as Infty/-Infty with Pr <.0001 (probe C7, D1).
+                // An exactly-zero fixed parameter is 0/0 and stays missing.
+                if (computed.restrictions.len > 0 and !fit.aliased[j] and fit.se[j] == 0 and fit.coefficients[j] != 0) {
+                    t.* = std.math.copysign(std.math.inf(f64), fit.coefficients[j]);
+                    p.* = 0;
+                }
                 if (fit.aliased[j]) {
                     tolerances[j] = std.math.nan(f64);
                     vifs[j] = std.math.nan(f64);
@@ -257,7 +283,7 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
                 .df_total = @floatFromInt(stats.df_total),
                 .ss_model = stats.ss_model,
                 .ss_error = fit.sse,
-                .ss_total = if (model.intercept) fit.sst else fit.sst_uncorrected,
+                .ss_total = if (corrected) fit.sst else fit.sst_uncorrected,
                 .ms_model = stats.ms_model,
                 .ms_error = fit.mse,
                 .f = stats.f_value,
@@ -277,6 +303,7 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
                 .tolerance = tolerances,
                 .vif = vifs,
                 .restrictions = computed.restrictions,
+                .intercept_restricted = computed.intercept_restricted,
                 .robust_errors = if (hetero) |result| result.errors else &.{},
             });
             if (!spec.noprint) {
@@ -501,7 +528,13 @@ pub const Session = struct {
         for (self.spec.mtests) |test_spec| for (selected.models) |model| {
             if (test_spec.statement_index == model.statement_index) return proc.failGap(cx.diags, 0, "PROC REG: ADD/DELETE with active MTEST is not implemented", .{});
         };
-        for (selected.models) |model| if (model.restrictions.len > 0) return proc.failGap(cx.diags, 0, "PROC REG: ADD/DELETE with active restrictions is not implemented", .{});
+        // SAS 9.4 (probe C11) rejects DELETE of a restricted variable with an
+        // ERROR yet still relabels and refits; that recovery is not built.
+        if (!adding) for (selected.models) |model| for (model.restrictions) |restriction| for (model.regressors, 0..) |ci, j| {
+            if (restriction.coefficients[j + @as(usize, if (model.intercept) 1 else 0)] == 0) continue;
+            for (tokens[1..]) |tok| if (tok.tag == .name and std.ascii.eqlIgnoreCase(tok.text, selected.ds.columns.items[ci].name))
+                return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE of a variable used in a RESTRICT statement is not implemented", .{});
+        };
         const variables = try parsing.columns(cx, selected.ds, tokens[1..], true);
         if (variables.len == 0) return cx.diags.fail(error.ParseError, tokens[0].line, "PROC REG {s} requires variables", .{if (adding) @as([]const u8, "ADD") else "DELETE"});
         for (variables) |ci| {
@@ -526,6 +559,25 @@ pub const Session = struct {
                 if (std.mem.indexOfScalar(usize, columns.items, ci) == null) try columns.append(cx.arena, ci);
             };
             if (!model.intercept and columns.items.len == 0) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: deleting every parameter of a NOINT model is not implemented", .{});
+            // Restrictions follow their parameters (probe D5: delete x keeps
+            // z=0); an added parameter gets a zero coefficient.
+            if (model.restrictions.len > 0) {
+                const offset: usize = if (model.intercept) 1 else 0;
+                const remapped = try cx.arena.alloc(@import("reg_restrict.zig").Constraint, model.restrictions.len);
+                for (model.restrictions, remapped) |restriction, *target| {
+                    const row = try cx.arena.alloc(f64, columns.items.len + offset);
+                    @memset(row, 0);
+                    if (model.intercept) row[0] = restriction.coefficients[0];
+                    for (columns.items, 0..) |ci, k| if (std.mem.indexOfScalar(usize, model.regressors, ci)) |old_k| {
+                        row[k + offset] = restriction.coefficients[old_k + offset];
+                    };
+                    for (model.regressors, 0..) |ci, old_k| if (restriction.coefficients[old_k + offset] != 0 and std.mem.indexOfScalar(usize, columns.items, ci) == null) {
+                        return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE of a variable used in a RESTRICT statement is not implemented", .{});
+                    };
+                    target.* = .{ .coefficients = row, .rhs = restriction.rhs };
+                }
+                model.restrictions = remapped;
+            }
             model.regressors = columns.items;
             model.label = try std.fmt.allocPrint(cx.arena, "{s}.{d}", .{ labels[j], self.revision + 1 });
         }
@@ -541,6 +593,28 @@ pub const Session = struct {
                 try cx.diags.note(tokens[0].line, "Variable {s} is {s}.", .{ selected.ds.columns.items[ci].name, if (adding) @as([]const u8, "added") else "deleted" });
         }
         try cx.diags.note(tokens[0].line, "Due to {s} {s} statement, the model label is now {s}.", .{ if (adding) @as([]const u8, "an") else "a", if (adding) @as([]const u8, "ADD") else "DELETE", models[0].label });
+    }
+
+    /// Interactive RESTRICT (SAS 9.4 probe C3/D3): it replaces the current
+    /// MODEL's restrictions from earlier RUN groups, takes effect at the next
+    /// PRINT/refit, and RUN alone prints nothing. A second RESTRICT in the
+    /// same interactive group is not SAS-verified and fails loudly.
+    fn restrictStatement(self: *Session, cx: proc.ProcCtx, tokens: []const @import("../lexer.zig").Token, seen: *bool) diag.Error!void {
+        if (seen.*) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: several interactive RESTRICT statements in one RUN group are not implemented", .{});
+        seen.* = true;
+        _ = try self.current(cx);
+        if (self.spec.ridge.len > 0 or self.spec.pcomit.len > 0) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: interactive RESTRICT with RIDGE or PCOMIT is not implemented", .{});
+        const last = self.spec.models[self.spec.models.len - 1];
+        const offset: usize = if (last.intercept) 1 else 0;
+        const names = try cx.arena.alloc([]const u8, last.regressors.len + offset);
+        if (last.intercept) names[0] = "Intercept";
+        for (last.regressors, 0..) |ci, j| names[j + offset] = self.spec.ds.columns.items[ci].name;
+        const restrictions = try @import("reg_restrict.zig").parse(cx, tokens[1..], names);
+        const models = try cx.arena.dupe(Model, self.spec.models);
+        for (models) |*model| if (model.statement_index == last.statement_index) {
+            model.restrictions = restrictions;
+        };
+        self.spec.models = models;
     }
 
     fn reweightStatement(self: *Session, cx: proc.ProcCtx, tokens: []const @import("../lexer.zig").Token) diag.Error!void {
@@ -655,6 +729,7 @@ pub const Session = struct {
     pub fn continuation(self: *Session, cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const @import("../lexer.zig").Token) diag.Error!bool {
         const eq = std.ascii.eqlIgnoreCase;
         var i: usize = 0;
+        var restricted_in_group = false;
         while (i < t.len and t[i].tag != .eof) {
             if (t[i].tag == .semicolon) {
                 i += 1;
@@ -677,6 +752,8 @@ pub const Session = struct {
             }
             if (eq(t[i].text, "reweight")) {
                 try self.reweightStatement(cx, t[i..end]);
+            } else if (eq(t[i].text, "restrict")) {
+                try self.restrictStatement(cx, t[i..end], &restricted_in_group);
             } else if (eq(t[i].text, "add") or eq(t[i].text, "delete")) {
                 try self.edit(cx, t[i..end], eq(t[i].text, "add"));
             } else if (eq(t[i].text, "refit")) {
@@ -697,6 +774,7 @@ pub const Session = struct {
                 try executePrepared(cx, out, selected, self.fitted);
             } else if (eq(t[i].text, "run") or eq(t[i].text, "quit")) {
                 if (end != i + 1) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: invalid execution boundary", .{});
+                restricted_in_group = false;
                 if (eq(t[i].text, "quit")) {
                     for (t[end + 1 ..]) |tok| if (tok.tag != .semicolon and tok.tag != .eof) return cx.diags.fail(error.ParseError, tok.line, "PROC REG: statement after QUIT", .{});
                     return false;

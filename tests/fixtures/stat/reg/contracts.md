@@ -227,6 +227,16 @@ applied (`stat_reg_restrict_redundant.sas`). Where SAS prints roundoff for a
 fixed parameter (4.50257E-16, SE 0, Infty, <.0001) or a zero model SS
 (1.42109E-14), the fixtures assert the exact zeros.
 
+An applied equation involving INTERCEPT switches SAS to the NOINT-form ANOVA
+with "NOTE: Restrictions on intercept. R-Square is redefined.": Uncorrected
+Total DF n, Model DF p-q, R²=1-SSE/USS, adjusted R²=1-(SSE/USS)·n/DF_E, and
+`.` for model SS/MS/F/R² when SSE>USS (`stat_reg_restrict_intercept.sas`, five
+all four steps checked token by token against SAS). A restriction-fixed
+nonzero parameter has SE exactly 0, so t=±Infty, Pr<.0001. Interactive RESTRICT
+after RUN replaces the earlier restrictions, prints nothing at RUN and is listed
+by PRINT; DELETE of an unrestricted variable keeps the remaining restriction
+(`stat_reg_restrict_interactive.sas`).
+
 ## Model selection on finite candidate sets
 
 SAS/STAT15.4 physical pp.8613–8617 defines the nine selection methods,

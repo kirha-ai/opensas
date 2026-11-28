@@ -31,6 +31,7 @@ pub const Result = struct {
     tolerance: []const f64 = &.{},
     vif: []const f64 = &.{},
     restrictions: []const @import("reg_restrict.zig").Multiplier = &.{},
+    intercept_restricted: bool = false,
 };
 fn number(a: A, x: f64, comptime places: usize) ![]const u8 {
     if (!std.math.isFinite(x)) return ".";
@@ -64,12 +65,13 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
         try out.print(a, " {s}", .{label});
     };
     if (r.restrictions.len > 0) try out.appendSlice(a, "\n\nNOTE: Restrictions have been applied to parameter estimates.");
+    if (r.intercept_restricted) try out.appendSlice(a, "\n\nNOTE: Restrictions on intercept. R-Square is redefined.");
     // STAT-REG-001: SAS prints no observation counts for TYPE=CORR/COV/SSCP input.
     if (spec.summary) try out.appendSlice(a, "\n") else try out.print(a, "\n\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ read, used });
     if (spec.freq != null) try out.print(a, "Sum of Frequencies Used {d}\n", .{r.n});
     if (spec.weight) |ci| try out.print(a, "\nWeight: {s}\n", .{spec.ds.columns.items[ci].name});
     try out.appendSlice(a, "\nAnalysis of Variance\n\nSum of Mean\nSource DF Squares Square F Value Pr > F\n\n");
-    try out.print(a, "Model {s} {s} {s} {s} {s}\nError {s} {s} {s}\n{s} Total {s} {s}\n\n", .{ try number(a, r.df_model, 0), try statistic(a, r.ss_model), try statistic(a, r.ms_model), try fValue(a, r.f), try probability(a, r.p), try number(a, r.df_error, 0), try statistic(a, r.ss_error), try statistic(a, r.ms_error), if (model.intercept) @as([]const u8, "Corrected") else "Uncorrected", try number(a, r.df_total, 0), try statistic(a, r.ss_total) });
+    try out.print(a, "Model {s} {s} {s} {s} {s}\nError {s} {s} {s}\n{s} Total {s} {s}\n\n", .{ try number(a, r.df_model, 0), try statistic(a, r.ss_model), try statistic(a, r.ms_model), try fValue(a, r.f), try probability(a, r.p), try number(a, r.df_error, 0), try statistic(a, r.ss_error), try statistic(a, r.ms_error), if (model.intercept and !r.intercept_restricted) @as([]const u8, "Corrected") else "Uncorrected", try number(a, r.df_total, 0), try statistic(a, r.ss_total) });
     try out.print(a, "Root MSE {s} R-Square {s}\nDependent Mean {s} Adj R-Sq {s}\nCoeff Var {s}\n", .{ try statistic(a, r.root_mse), try number(a, r.r_square, 4), try statistic(a, r.mean), try number(a, r.adj_r_square, 4), try statistic(a, r.cv) });
     if (r.dependencies.len > 0) try out.print(a, "\nNOTE: Model is not full rank. Least-squares solutions for the parameters are not unique. Some statistics will be misleading. A reported DF of 0 or B means that\n      the estimate is biased.\nNOTE: The following parameters have been set to 0, since the variables are a linear combination of other variables as shown.\n\n{s}\n", .{r.dependencies});
     try out.appendSlice(a, "\nParameter Estimates\n\nParameter Standard");
@@ -89,7 +91,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
             const label = if (model.intercept and i == 0) "Intercept" else spec.ds.columns.items[model.regressors[i - @as(usize, if (model.intercept) 1 else 0)]].label orelse "";
             try out.print(a, " {s}", .{label});
         }
-        try out.print(a, " {s} {s} {s} {s} {s}", .{ if (r.aliased[i]) @as([]const u8, "0") else if (r.biased[i]) "B" else "1", if (r.aliased[i]) @as([]const u8, "0") else try statistic(a, estimate), try statistic(a, r.errors[i]), try number(a, r.t[i], 2), try probability(a, r.probabilities[i]) });
+        try out.print(a, " {s} {s} {s} {s} {s}", .{ if (r.aliased[i]) @as([]const u8, "0") else if (r.biased[i]) "B" else "1", if (r.aliased[i]) @as([]const u8, "0") else try statistic(a, estimate), try statistic(a, r.errors[i]), if (std.math.isInf(r.t[i])) @as([]const u8, if (r.t[i] > 0) "Infty" else "-Infty") else try number(a, r.t[i], 2), try probability(a, r.probabilities[i]) });
         if (r.robust_errors.len > 0) try out.print(a, " {s}", .{try statistic(a, r.robust_errors[i])});
         if (model.tol) try out.print(a, " {s}", .{try statistic(a, r.tolerance[i])});
         if (model.vif) try out.print(a, " {s}", .{if (model.intercept and i == 0) @as([]const u8, "0") else try statistic(a, r.vif[i])});
