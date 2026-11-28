@@ -4010,6 +4010,10 @@ const PrintOpts = struct {
     // STAT-PRINT-001: per-dataset-column decimal count for unformatted numeric
     // columns (index = column index); null entry = per-cell BEST12. (old path).
     auto_dec: ?[]const ?u8 = null,
+    // STAT-PRINT-001: per-dataset-column field width of a column whose values
+    // are all below 0.01 (0 = no limit): a cell wider than it drops its
+    // leading zero, as SAS's w.d does (`.001200`, `-.002` beside `0.001`).
+    auto_w: ?[]const usize = null,
     // STAT-PRINT-001: SAS name-split header pieces per dataset column (index =
     // column index); null entry = the header is not auto-split.
     hdr_pieces: ?[]?[]const []const u8 = null,
@@ -4021,7 +4025,13 @@ const PrintOpts = struct {
         if (fmt == null) if (self.auto_dec) |ad| if (ad[cj]) |d| switch (v) {
             .num => |x| if (!std.math.isNan(x)) {
                 const spec = try std.fmt.allocPrint(a, "32.{d}", .{d});
-                return std.mem.trimStart(u8, try sas.format.apply(a, v, spec), " ");
+                const t = std.mem.trimStart(u8, try sas.format.apply(a, v, spec), " ");
+                const lim = if (self.auto_w) |aw| aw[cj] else 0;
+                if (lim == 0 or t.len <= lim) return t;
+                const neg = t.len > 0 and t[0] == '-';
+                const body = t[@intFromBool(neg)..];
+                if (!std.mem.startsWith(u8, body, "0.")) return t;
+                return if (neg) try std.fmt.allocPrint(a, "-{s}", .{body[1..]}) else body[1..];
             },
             .str => {},
         };
@@ -4416,6 +4426,7 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     };
     const sidx = sel.items;
     opts.auto_dec = try printAutoDecimals(a, ds, sidx, opts);
+    opts.auto_w = try printAutoWidths(a, ds, opts.auto_dec.?);
 
     // column widths = max(header, every rendered cell); plus the Obs width.
     var colw = try a.alloc(usize, sidx.len);
@@ -4569,10 +4580,17 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
 /// Derived from SAS 9.4 listings (STAT-SCORE-001/-DISTANCE-001/-PRINQUAL-001
 /// oracles) and SAS runs on invented data: per value take its BEST12. text;
 /// I = widest integer part (sign excluded), D = most decimals; then
-/// d = min(D, max(6 - I, 2)) (`123456789012.00` beside `0.000123`).
-/// ponytail: SAS prints a column of values all below 0.1 (`.009261697`) and
-/// E-notation values (`1.0001E-12`) differently again; those columns keep the
-/// old per-cell BEST12. path. The rule is applied over all printed rows.
+/// d = min(D, cap) with cap = max(6 - I, 2) (`123456789012.00` beside
+/// `0.000123`); when the largest |value| M is below 0.1 the cap is 6, below
+/// 0.01 it is 9 (`0.012346` for 0.012345678, `.009261697`, `.000123457`).
+/// A nonzero |value| below both 10^-cap and 1E-6 (`5E-7` beside 0.5, `1E-9`,
+/// `1.5E-8`) adds nothing to D and prints in the column format (`0.0`,
+/// `-0.00`), while `-1E-7` beside 0.001 (cap 9) does count (`-.0000001`).
+/// ponytail: the caps and the 1E-6 bound (SAS's BEST12. E-notation switch)
+/// are fitted to batched SAS 9.4 probes on invented data; ignoring is only
+/// observed in columns of cap 5/6 (a cap-9 column keeps BEST12., see below).
+/// A column holding a large E-notation value (`1.2346E14`, `2.5E12`) or only ignored values
+/// keeps the old per-cell BEST12. path: SAS's overflow width is not modelled.
 fn printAutoDecimals(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []const usize, opts: PrintOpts) ![]const ?u8 {
     const cols = ds.columns.items;
     const out = try a.alloc(?u8, cols.len);
@@ -4580,22 +4598,79 @@ fn printAutoDecimals(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []con
     col: for (sidx) |cj| {
         if (cols[cj].type != .num or opts.fmtFor(cols[cj]) != null or out[cj] != null) continue;
         var int_w: usize = 1;
-        var dec: usize = 0;
         var max_abs: f64 = 0;
         for (0..ds.rowCount()) |r| switch (ds.row(r)[cj]) {
             .num => |x| if (!std.math.isNan(x)) {
+                max_abs = @max(max_abs, @abs(x));
+                if (@abs(x) < 1) continue;
                 const t = std.mem.trimStart(u8, try sas.format.bestNum(a, x), "-");
                 if (std.mem.indexOfAny(u8, t, "Ee") != null) continue :col;
-                max_abs = @max(max_abs, @abs(x));
                 const dot = std.mem.indexOfScalar(u8, t, '.') orelse t.len;
                 int_w = @max(int_w, @max(dot, 1));
+            },
+            .str => {},
+        };
+        const cap: usize = if (max_abs > 0 and max_abs < 0.01) 9 else if (max_abs > 0 and max_abs < 0.1) 6 else @max(6 -| int_w, 2);
+        var dec: usize = 0;
+        var counted = false;
+        for (0..ds.rowCount()) |r| switch (ds.row(r)[cj]) {
+            .num => |x| if (!std.math.isNan(x)) {
+                if (printIgnoredValue(x, cap)) {
+                    // ponytail: SAS 9.4 prints `1.0001E-12` (BEST10.) beside
+                    // 1E-7 at 9 decimals; that cell rule is not modelled, so
+                    // a column below 0.01 with such a value keeps BEST12.
+                    if (cap == 9) continue :col;
+                    continue;
+                }
+                counted = true;
+                const t = std.mem.trimStart(u8, try sas.format.bestNum(a, x), "-");
+                if (std.mem.indexOfAny(u8, t, "Ee")) |e| {
+                    // a small value in E notation (`1.2345678E-4`): its fixed
+                    // decimals are the mantissa's plus the exponent's
+                    const ex = std.fmt.parseInt(i32, t[e + 1 ..], 10) catch continue :col;
+                    if (ex >= 0) continue :col;
+                    const m = t[0..e];
+                    const md = if (std.mem.indexOfScalar(u8, m, '.')) |p| m.len - p - 1 else 0;
+                    dec = @max(dec, md + @as(usize, @intCast(-ex)));
+                    continue;
+                }
+                const dot = std.mem.indexOfScalar(u8, t, '.') orelse t.len;
                 if (dot < t.len) dec = @max(dec, t.len - dot - 1);
             },
             .str => {},
         };
-        if (max_abs > 0 and max_abs < 0.1) continue;
-        out[cj] = @intCast(@min(dec, @max(6 -| int_w, 2)));
+        if (!counted) continue;
+        out[cj] = @intCast(@min(dec, cap));
     }
+    return out;
+}
+
+/// STAT-PRINT-001: a nonzero |x| below both 10^-cap and 1E-6 takes no part in
+/// the column's decimal count (see printAutoDecimals).
+fn printIgnoredValue(x: f64, cap: usize) bool {
+    return x != 0 and @abs(x) < 1e-6 and @abs(x) < std.math.pow(f64, 10, -@as(f64, @floatFromInt(cap)));
+}
+
+/// STAT-PRINT-001: SAS 9.4 prints the leading zero of a column whose largest
+/// counted |value| M is below 0.1 only when M >= 0.01 (`0.010`/`0.002` but
+/// `.0099`/`.0010`); the field is sign + [0] + 1 + d wide and a cell that does
+/// not fit loses its leading zero (`-.002` above `0.001`). Fitted to batched
+/// SAS 9.4 probes on invented data; 0 = no limit (the cell prints whole).
+fn printAutoWidths(a: std.mem.Allocator, ds: *sas.dataset.Dataset, auto_dec: []const ?u8) ![]const usize {
+    const out = try a.alloc(usize, auto_dec.len);
+    @memset(out, 0);
+    for (auto_dec, 0..) |ad, cj| if (ad) |d| {
+        var max_abs: f64 = 0;
+        var neg = false;
+        for (0..ds.rowCount()) |r| switch (ds.row(r)[cj]) {
+            .num => |x| if (!std.math.isNan(x)) {
+                max_abs = @max(max_abs, @abs(x));
+                neg = neg or x < 0;
+            },
+            .str => {},
+        };
+        if (max_abs > 0 and max_abs < 0.01) out[cj] = @as(usize, @intFromBool(neg)) + 1 + d;
+    };
     return out;
 }
 
@@ -4642,8 +4717,47 @@ test "STAT-PRINT-001 column-wide decimals follow the SAS listing rule" {
     try lo.appendRow(&.{ .{ .num = 0.009261697 }, .{ .num = 1.0001e-12 } });
     try lo.appendRow(&.{ .{ .num = 0.0001 }, .{ .num = 1 } });
     const fb = try printAutoDecimals(a, &lo, &.{ 0, 1 }, .{});
-    try std.testing.expectEqual(@as(?u8, null), fb[0]);
-    try std.testing.expectEqual(@as(?u8, null), fb[1]);
+    // SAS 9.4 probes: a column below 0.01 caps at 9 decimals (`.009261697`);
+    // 1.0001E-12 beside 1 is ignored and prints in the column's 0 decimals.
+    try std.testing.expectEqual(@as(?u8, 9), fb[0]);
+    try std.testing.expectEqual(@as(?u8, 0), fb[1]);
+    const lopts: PrintOpts = .{ .auto_dec = fb, .auto_w = try printAutoWidths(a, &lo, fb) };
+    try std.testing.expectEqualStrings(".009261697", try lopts.cellFor(a, .{ .num = 0.009261697 }, lo.columns.items, 0));
+    try std.testing.expectEqualStrings(".000100000", try lopts.cellFor(a, .{ .num = 0.0001 }, lo.columns.items, 0));
+    try std.testing.expectEqualStrings("0", try lopts.cellFor(a, .{ .num = 1.0001e-12 }, lo.columns.items, 1));
+}
+
+test "STAT-PRINT-001 small-value columns follow the SAS 9.4 probes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = sas.dataset.Dataset.init(a, "t");
+    // invented values; each expected text printed by SAS 9.4 PROC PRINT
+    const cases = [_]struct { v: [2]f64, t: [2][]const u8 }{
+        .{ .v = .{ -0.002, 0.001 }, .t = .{ "-.002", "0.001" } },
+        .{ .v = .{ 0.01, 0.002 }, .t = .{ "0.010", "0.002" } },
+        .{ .v = .{ 0.0099, 0.001 }, .t = .{ ".0099", ".0010" } },
+        .{ .v = .{ 0.012345678, 0.05 }, .t = .{ "0.012346", "0.050000" } },
+        .{ .v = .{ 0.000001234, 0.00005 }, .t = .{ ".000001234", ".000050000" } },
+        .{ .v = .{ -1e-7, 0.001 }, .t = .{ "-.0000001", "0.0010000" } },
+        .{ .v = .{ 5e-7, 0.5 }, .t = .{ "0.0", "0.5" } },
+        .{ .v = .{ 0.05, -3e-8 }, .t = .{ "0.05", "-0.00" } },
+        .{ .v = .{ 1.5e-8, 0.01 }, .t = .{ "0.00", "0.01" } },
+        .{ .v = .{ 0.00012345678, 0.0001 }, .t = .{ ".000123457", ".000100000" } },
+        .{ .v = .{ 0.5, 0.3333333 }, .t = .{ "0.50000", "0.33333" } },
+    };
+    for (cases, 0..) |_, k| _ = try ds.addColumn(try std.fmt.allocPrint(a, "c{d}", .{k}), .num);
+    for (0..2) |r| {
+        const row = try a.alloc(sas.Value, cases.len);
+        for (cases, 0..) |c, k| row[k] = .{ .num = c.v[r] };
+        try ds.appendRow(row);
+    }
+    var sidx: [cases.len]usize = undefined;
+    for (&sidx, 0..) |*x, k| x.* = k;
+    const dec = try printAutoDecimals(a, &ds, &sidx, .{});
+    const opts: PrintOpts = .{ .auto_dec = dec, .auto_w = try printAutoWidths(a, &ds, dec) };
+    for (cases, 0..) |c, k| for (0..2) |r|
+        try std.testing.expectEqualStrings(c.t[r], try opts.cellFor(a, .{ .num = c.v[r] }, ds.columns.items, k));
 }
 
 /// Balance contiguous panels at the minimum number needed for LINESIZE.
