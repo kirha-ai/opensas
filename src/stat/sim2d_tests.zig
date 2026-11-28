@@ -1,4 +1,4 @@
-//! STAT-SIM2D-001 permanent tests: PROC SIM2D options, statement roles,
+//! STAT-SIM2D-001 / STAT-SIM2D-002 permanent tests: PROC SIM2D options, statement roles,
 //! defaults, BY / ID, missing-value rules, loud gaps, and the conditional
 //! simulation against SAS 9.4 best16. dumps of the same invented data
 //! (pts below; seed 123, scale 2, range 1, mean 3, grid (0.5,0.5),(2,0.5)).
@@ -116,11 +116,11 @@ test "STAT-SIM2D-001 defaults, aliases and explicit options" {
     defer e.arena.deinit();
     try e.init();
     const d = try e.parse("proc sim2d;" ++ base);
-    try expect(!d.noprint and !d.narrow and d.outsim == null and d.model.nugget == 0 and d.id_col == null);
-    try expect(d.numreal == 2 and d.seed == 123 and d.mean == 3);
+    try expect(!d.noprint and !d.narrow and d.outsim == null and d.sims[0].model.nugget == 0 and d.id_col == null);
+    try expect(d.sims[0].numreal == 2 and d.sims[0].seed == 123 and d.sims[0].mean == 3);
     const s = try e.parse("proc sim2d data=work.pts outsim=o narrow noprint idnum idglobal plots=none; coord xcoord=(x) ycoord=(y); sim var=(z) nr=3 seed=9 scale=2 range=1 form=gaussian nugget=0.5; mean -1.5; grid x=0 to 1 by 0.5 y=0,1; id lab; by g; run;");
     try expect(s.noprint and s.narrow and s.idnum and std.mem.eql(u8, s.outsim.?, "o"));
-    try expect(s.numreal == 3 and s.seed == 9 and s.model.nugget == 0.5 and s.mean == -1.5 and s.id_col.? == 4);
+    try expect(s.sims[0].numreal == 3 and s.sims[0].seed == 9 and s.sims[0].model.nugget == 0.5 and s.sims[0].mean == -1.5 and s.id_col.? == 4);
     try expectEqual(@as(usize, 3), s.gx.len);
     try expectEqual(@as(usize, 2), s.gy.len);
     try expectEqual(@as(usize, 1), s.by_cols.len);
@@ -148,6 +148,8 @@ test "STAT-SIM2D-001 invalid input is a user error" {
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; mean 3; grid x=0 y=0; run;", .msg = "must follow a SIMULATE" },
         .{ .src = "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=q numreal=1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;", .msg = "not found" },
         .{ .src = "proc sim2d data=pts;" ++ base ++ " id lab g;", .msg = "exactly one variable" },
+        // STAT-SIM2D-002, SAS 9.4 run: DATA= without COORDINATES.
+        .{ .src = "proc sim2d data=pts; simulate numreal=1 seed=1 scale=2 range=1 form=gau; grid x=0 y=0; run;", .msg = "A COORDINATE statement is required." },
     };
     for (cases) |c| {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
@@ -165,7 +167,6 @@ test "STAT-SIM2D-001 valid but unimplemented features are loud gaps" {
     const cases = [_][]const u8{
         "proc sim2d data=pts plots=sim;" ++ base,
         "proc sim2d data=pts outsim=o(keep=svalue);" ++ base,
-        "proc sim2d data=pts; coordinates xc=x yc=y; simulate numreal=1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=-1 seed=1 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=2147483647 scale=2 range=1 form=gau; mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=2 range=1 form=exp; mean 3; grid x=0 y=0; run;",
@@ -174,12 +175,15 @@ test "STAT-SIM2D-001 valid but unimplemented features are loud gaps" {
         "proc sim2d data=pts; coordinates xc=x yc=y; simulate var=z numreal=1 seed=1 scale=(1,2) range=(1,2) form=(gau,exp); mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 1 + 2*x; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean qdata=q; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3;" ++ sim ++ " mean 3; grid x=0 y=0; run;",
-        "proc sim2d data=pts; coordinates xc=x yc=y; g1:" ++ sim ++ " mean 3; grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid x=0,1 y=0,1 npts=all; run;",
+        // STAT-SIM2D-002 remaining gaps: two MEANs for one SIMULATE, labels
+        // on other statements or longer than 32 characters, all-missing
+        // VAR= inside a BY group (run-time, see the 002 tests).
+        "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; mean 4; grid x=0 y=0; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y; g1: mean 3;" ++ sim ++ " grid x=0 y=0; run;",
+        "proc sim2d data=pts; coordinates xc=x yc=y; averyveryverylonglabelname32chars:" ++ sim ++ " grid x=0 y=0; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid gdata=gg xc=x yc=y; run;",
         "proc sim2d data=pts; coordinates xc=x yc=y;" ++ sim ++ " mean 3; grid x=0 y=0; restore in=st; run;",
-        "proc sim2d data=pts;" ++ sim ++ " mean 3; grid x=0 y=0; run;",
     };
     for (cases) |src| {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
@@ -295,7 +299,7 @@ test "STAT-SIM2D-001 close-out defaults against SAS: NUMREAL=, SEED=, omitted ME
         try e.init();
         const src = try std.fmt.allocPrint(e.arena.allocator(), "proc sim2d data=one;{s} numreal=1{s}; mean 3; grid x=0.5 y=0.5; run;", .{ g1, sd });
         const sp = try e.parse(src);
-        try expect(sp.seed >= 1 and sp.seed <= 2147483646);
+        try expect(sp.sims[0].seed >= 1 and sp.sims[0].seed <= 2147483646);
     }
 }
 
@@ -433,4 +437,154 @@ fn nearDatum(h: f64, want: []const f64) !void {
         try expect(@abs(v[0] - want[2 * r]) <= b0);
         try expect(@abs(v[1] - want[2 * r + 1]) <= b1);
     }
+}
+
+// ── STAT-SIM2D-002: unconditional and multiple SIMULATE statements ──────────
+// Expected values: SAS 9.4 hex16./best16. dumps of the same invented data
+// (data "one2" below = x,y,z rows (0,0,1),(3,1,2.5),(1,4,0.5) plus
+// zlongername = 2z; "three" = two rows with z all missing; "four" = two BY
+// groups), and an independent closed-form 2x2 hand calculation.
+
+fn env002(e: *Env) !void {
+    try e.init();
+    const a = e.arena.allocator();
+    try put(a, &e.lib, "one2", &.{ "x", "y", "z", "zlongername" }, &.{
+        &.{ num(0), num(0), num(1), num(2) },
+        &.{ num(3), num(1), num(2.5), num(5) },
+        &.{ num(1), num(4), num(0.5), num(1) },
+    });
+    try put(a, &e.lib, "three", &.{ "x", "y", "z" }, &.{
+        &.{ num(0), num(0), num(nan) },
+        &.{ num(3), num(1), num(nan) },
+    });
+    try put(a, &e.lib, "four", &.{ "g", "x", "y", "z" }, &.{
+        &.{ num(1), num(0), num(0), num(1) },
+        &.{ num(1), num(3), num(1), num(2.5) },
+        &.{ num(2), num(1), num(4), num(0.5) },
+        &.{ num(2), num(2), num(2), num(3) },
+    });
+}
+
+fn col(o: *const Dataset, name: []const u8) usize {
+    return o.indexOf(name).?;
+}
+
+test "STAT-SIM2D-002 hand calculation: unconditional 2-point grid with nugget" {
+    // Independent: C = [[s+n, c], [c, s+n]], c = s exp(-1/r^2) (h = 1),
+    // L11 = sqrt(s+n), L21 = c/L11, L22 = sqrt(s+n - L21^2); the normals
+    // from the Lehmer recurrence x' = 397204094 x mod (2^31-1), written out
+    // here, two uniforms per draw, sqrt(-2 ln u1) cos(2 pi u2).
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try env002(&e);
+    _ = try e.run("proc sim2d data=one2 outsim=b noprint; coord xc=x yc=y; sim numreal=1 seed=4321 scale=2 range=3 form=gauss nugget=0.1; grid x=0 1 y=0; run;");
+    var x: u64 = 4321;
+    var u: [4]f64 = undefined;
+    for (&u) |*v| {
+        x = (397204094 * x) % 2147483647;
+        v.* = @as(f64, @floatFromInt(x)) / 2147483647.0;
+    }
+    const e1 = @sqrt(-2 * @log(u[0])) * @cos(2 * std.math.pi * u[1]);
+    const e2 = @sqrt(-2 * @log(u[2])) * @cos(2 * std.math.pi * u[3]);
+    const l11 = @sqrt(2.1);
+    const l21 = 2 * @exp(-1.0 / 9.0) / l11;
+    const l22 = @sqrt(2.1 - l21 * l21);
+    const o = e.lib.find("b").?;
+    const sv = col(o, "SVALUE");
+    try expect(close(l11 * e1, o.rows.items[0][sv].num));
+    try expect(close(l21 * e1 + l22 * e2, o.rows.items[1][sv].num));
+    // SAS 9.4 hex16. 3FAAF6E19AA8CD5D / 3FE0322623B2C032.
+    try expect(close(0.05266480458195, o.rows.items[0][sv].num));
+    try expect(close(0.50612170193018, o.rows.items[1][sv].num));
+    // SAS 9.4 run: DATA= present -> VARNAME kept (blank), label Conditional.
+    try expect(std.mem.eql(u8, o.rows.items[0][col(o, "VARNAME")].str, ""));
+    try expect(std.mem.eql(u8, o.label.?, "PROC SIM2D OUTSIM=Data Set: Conditional"));
+}
+
+test "STAT-SIM2D-002 unconditional without DATA= against SAS" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try env002(&e);
+    // _LAST_ (four) exists and is ignored: SAS 9.4 run, no VARNAME column.
+    const out = try e.run("proc sim2d outsim=a; sim numreal=2 seed=4321 scale=2 range=3 form=gauss; mean 1; grid x=0 to 2 y=0 1; run;");
+    try expect(has(out, "Simulation: SIM1\n\n        Simulation Information\n\nSimulation Grid Points                6\nType                      Unconditional\n"));
+    try expect(!has(out, "Observations"));
+    const o = e.lib.find("a").?;
+    try expectEqual(@as(usize, 5), o.columns.items.len);
+    try expect(o.indexOf("VARNAME") == null);
+    try expect(std.mem.eql(u8, o.label.?, "PROC SIM2D OUTSIM=Data Set:Unconditional"));
+    try expectEqual(@as(usize, 4), o.columns.items[0].len);
+    const want = [_]f64{ 1.05139558663334, 1.43005260541221, 1.06310519339455, 0.93943184405462, 0.57859297495886, -0.039973193028, 0.45385241628161, 0.95530948143405, 0.58587054307572, 1.00708909255316, 0.58136547089279, 1.03499519133177 };
+    try expectEqual(want.len, o.rows.items.len);
+    for (want, o.rows.items) |w, row| try expect(close(w, row[4].num));
+}
+
+test "STAT-SIM2D-002 all-missing VAR= is unconditional with a WARNING" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try env002(&e);
+    const out = try e.run("proc sim2d data=three outsim=c; coord xc=x yc=y; sim var=z numreal=1 seed=4321 scale=2 range=3 form=gauss; mean 1; grid x=0 1 y=0; run;");
+    try expect(has(out, "Simulation: SIM1, Dependent Variable: z\n\nNumber of Observations Read           2\nNumber of Observations Used           0\n"));
+    try expect(has(out, "Type                      Unconditional\n"));
+    try expectEqual(@as(usize, 1), e.countMsg("Variable z has no nonmissing value. Simulation for this variable will be unconditional."));
+    try expectEqual(@as(usize, 0), e.countMsg("missing value(s)."));
+    const o = e.lib.find("c").?;
+    try expect(std.mem.eql(u8, o.rows.items[0][col(o, "VARNAME")].str, ""));
+    try expect(close(1.05139558663334, o.rows.items[0][col(o, "SVALUE")].num));
+    try expect(close(1.43005260541221, o.rows.items[1][col(o, "SVALUE")].num));
+    // All missing inside a BY group stays a loud gap (not verified).
+    var e2: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e2.arena.deinit();
+    try env002(&e2);
+    diag.resetGap();
+    try put(e2.arena.allocator(), &e2.lib, "fourm", &.{ "g", "x", "y", "z" }, &.{
+        &.{ num(1), num(0), num(0), num(1) },
+        &.{ num(2), num(1), num(4), num(nan) },
+    });
+    if (e2.run("proc sim2d data=fourm noprint; by g; coord xc=x yc=y; sim var=z numreal=1 seed=1 scale=2 range=3 form=gauss; grid x=0 y=0; run;")) |_| {
+        return error.TestUnexpectedResult;
+    } else |_| try expect(diag.gapHit());
+}
+
+test "STAT-SIM2D-002 labelled multiple SIMULATE, own streams, BY order, OUTSIM lengths" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try env002(&e);
+    const out = try e.run("proc sim2d data=one2 outsim=d; coord xc=x yc=y; first: sim var=z numreal=2 seed=4321 scale=2 range=3 form=gauss; mean 1; longerlabel: sim numreal=1 seed=99 scale=1 range=2 form=gau; grid x=0 1 y=0 1; run;");
+    try expect(has(out, "Simulation: first, Dependent Variable: z\n"));
+    try expect(has(out, "\n  Simulation Information for first\n"));
+    try expect(has(out, "\nCovariance Model Information for first\n"));
+    try expect(has(out, "The SIM2D Procedure\nSimulation: longerlabel\n\nSimulation Information for longerlabel\n"));
+    const o = e.lib.find("d").?;
+    try expectEqual(@as(usize, 11), o.columns.items[col(o, "LABEL")].len);
+    try expectEqual(@as(usize, 8), o.columns.items[col(o, "VARNAME")].len);
+    const want = [_]f64{ 1, 1.31194262487014, 1.4642394479007, 1.34664555505324, 1, 0.41105831424824, 1.37454257106024, 1.12986508552279, 1.48261910328973, 0.87877372621555, 2.18052459245042, 1.29169364043267 };
+    try expectEqual(want.len, o.rows.items.len);
+    const sv = col(o, "SVALUE");
+    for (want, o.rows.items) |w, row| try expect(close(w, row[sv].num));
+    try expect(std.mem.eql(u8, o.rows.items[8][col(o, "LABEL")].str, "longerlabel"));
+    try expect(std.mem.eql(u8, o.rows.items[8][col(o, "VARNAME")].str, ""));
+    try expect(std.mem.eql(u8, o.rows.items[0][col(o, "VARNAME")].str, "z"));
+
+    // BY groups outer, SIMULATE inner; each stream continues across groups.
+    _ = try e.run("proc sim2d data=four outsim=f noprint; by g; coord xc=x yc=y; sim var=z numreal=1 seed=777 scale=2 range=3 form=gauss; sim numreal=1 seed=55 scale=1 range=2 form=gau; mean 2; grid x=0 1 y=0; run;");
+    const f = e.lib.find("f").?;
+    const fw = [_]f64{ 1, 1.16943473189129, 0.85290588610091, 1.09736353199602, 3.35279854098488, 3.71718082163747, 1.68043843070969, 1.76595113824541 };
+    const fl = [_][]const u8{ "SIM1", "SIM1", "SIM2", "SIM2", "SIM1", "SIM1", "SIM2", "SIM2" };
+    try expectEqual(fw.len, f.rows.items.len);
+    for (fw, fl, f.rows.items) |w, lb, row| {
+        try expect(close(w, row[col(f, "SVALUE")].num));
+        try expect(std.mem.eql(u8, lb, row[col(f, "LABEL")].str));
+    }
+
+    // Duplicate labels allowed; VARNAME length = longest VAR= name; LABEL 2.
+    _ = try e.run("proc sim2d data=one2 outsim=j noprint; coord xc=x yc=y; aa: sim var=z numreal=1 seed=4321 scale=2 range=3 form=gauss; aa: sim var=zlongername numreal=1 seed=4321 scale=2 range=3 form=gauss; grid x=0 y=0; run;");
+    const j = e.lib.find("j").?;
+    try expectEqual(@as(usize, 2), j.columns.items[col(j, "LABEL")].len);
+    try expectEqual(@as(usize, 11), j.columns.items[col(j, "VARNAME")].len);
+    try expect(close(1, j.rows.items[0][col(j, "SVALUE")].num));
+    try expect(close(2, j.rows.items[1][col(j, "SVALUE")].num));
+    // Default label is SIM<position> even after a labelled statement.
+    const sp = try e.parse("proc sim2d data=one2; coord xc=x yc=y; s1: sim var=z numreal=1 seed=1 scale=2 range=3 form=gauss; sim numreal=1 seed=1 scale=2 range=3 form=gauss; grid x=0 y=0; run;");
+    try expect(std.mem.eql(u8, sp.sims[1].label, "SIM2") and sp.sims[1].var_col == null);
 }

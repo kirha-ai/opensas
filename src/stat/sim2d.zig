@@ -24,9 +24,15 @@
 //! repeated GRID
 //! X= / Y= values are dropped (first occurrence kept, given order kept).
 //!
-//! Everything else the cited pages define is a loud D-009 gap: unconditional
-//! simulation (no VAR= / all VAR= missing), several or labelled SIMULATE
-//! statements, other forms / nested / anisotropic models, MDATA=,
+//! STAT-SIM2D-002 (SAS 9.4 runs, hex16. dumps): unconditional simulation
+//! (no VAR=, or every VAR= value missing) is the same Cholesky with no data
+//! (mean + L(C_gg) e, nugget on the diagonal); any number of SIMULATE
+//! statements, optionally labelled (default SIM<k> by position), each with
+//! its own MEAN and its own stream from its SEED=, continuing across BY
+//! groups; pages per BY group then per SIMULATE; titles gain " for <label>"
+//! when there is more than one SIMULATE.
+//!
+//! Everything else the cited pages define is a loud D-009 gap: other forms / nested / anisotropic models, MDATA=,
 //! STORESELECT and RESTORE, SINGULAR=, quadratic or QDATA= MEAN, negative
 //! NUMREAL=, SEED= above 2147483646, GRIDDATA= / NPTS= / LABEL=, PLOTS=.
 const std = @import("std");
@@ -51,22 +57,32 @@ pub const Model = struct {
     nugget: f64 = 0,
 };
 
+/// One SIMULATE statement with its MEAN (p.9302: MEAN refers to the
+/// preceding SIMULATE). var_col null = unconditional (p.9316).
+pub const Sim = struct {
+    label: []const u8,
+    var_col: ?usize = null,
+    numreal: usize = 0,
+    seed: u64 = 0,
+    mean: f64 = 0,
+    have_mean: bool = false,
+    model: Model = .{ .scale = 0, .range = 0 },
+};
+
 pub const Spec = struct {
-    input: proc.ProcInput,
+    /// null when no DATA=, COORDINATES, BY or VAR= is given: SAS 9.4 run,
+    /// an unconditional-only step then ignores _LAST_ (no VARNAME column).
+    input: ?proc.ProcInput,
     noprint: bool = false,
     narrow: bool = false,
     idnum: bool = false,
     outsim: ?[]const u8 = null,
     x_col: usize = 0,
     y_col: usize = 0,
-    var_col: usize = 0,
     id_col: ?usize = null,
-    numreal: usize = 0,
-    seed: u64 = 0,
-    mean: f64 = 0,
+    sims: []const Sim = &.{},
     gx: []const f64 = &.{},
     gy: []const f64 = &.{},
-    model: Model = .{ .scale = 0, .range = 0 },
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
@@ -161,6 +177,33 @@ fn dsName(cx: proc.ProcCtx, t: []const Tok, i: *usize) diag.Error![]const u8 {
     return name;
 }
 
+/// Does any statement after the PROC statement need the input data set
+/// (COORDINATES, BY, or a SIMULATE with VAR=)?
+fn needsData(t: []const Tok, start: usize) bool {
+    var i = start;
+    var head = true;
+    var in_sim = false;
+    while (i < t.len and !at(t, i, .eof)) : (i += 1) {
+        if (at(t, i, .semicolon)) {
+            head = true;
+            in_sim = false;
+            continue;
+        }
+        if (head and at(t, i, .name)) {
+            if (at(t, i + 1, .colon)) {
+                i += 1;
+                continue;
+            }
+            head = false;
+            const w = t[i].text;
+            if (eq(w, "coordinates") or eq(w, "coord") or eq(w, "by")) return true;
+            in_sim = eq(w, "simulate") or eq(w, "sim");
+        } else if (in_sim and at(t, i, .name) and eq(t[i].text, "var") and at(t, i + 1, .eq)) return true;
+        head = false;
+    }
+    return false;
+}
+
 pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
     const a = cx.arena;
     const gap = proc.failGap;
@@ -205,21 +248,25 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
         } else return invalid(cx, t, i);
     }
     if (!at(t, i, .semicolon)) return invalid(cx, t, i);
-    const raw = (if (data_name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: input data set {s} not found", .{data_name orelse "_LAST_"});
-    var folded: std.ArrayList(Tok) = .empty;
-    if (qualified) |q| {
-        try folded.appendSlice(a, t[0..q]);
-        try folded.append(a, .{ .tag = .name, .text = data_name.?, .line = t[q].line });
-        try folded.appendSlice(a, t[q + 3 ..]);
-    }
-    s.input = try proc.procInputObs(a, raw, if (qualified != null) folded.items else t, cx.diags);
-    const ds = s.input.ds;
+    // p.9304: DATA= is needed for BY, COORDINATES or any VAR=; SAS 9.4 run:
+    // an unconditional-only step without DATA= ignores _LAST_.
+    const need_data = data_name != null or needsData(t, i + 1);
+    if (need_data) {
+        const raw = (if (data_name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: input data set {s} not found", .{data_name orelse "_LAST_"});
+        var folded: std.ArrayList(Tok) = .empty;
+        if (qualified) |q| {
+            try folded.appendSlice(a, t[0..q]);
+            try folded.append(a, .{ .tag = .name, .text = data_name.?, .line = t[q].line });
+            try folded.appendSlice(a, t[q + 3 ..]);
+        }
+        s.input = try proc.procInputObs(a, raw, if (qualified != null) folded.items else t, cx.diags);
+    } else s.input = null;
+    const ds: *Dataset = if (s.input) |in| in.ds else undefined;
+    var sims: std.ArrayList(Sim) = .empty;
 
     var bys: by.Statements = .{};
     var have_coord = false;
     var have_grid = false;
-    var sims: usize = 0;
-    var have_mean = false;
     var have_id = false;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
@@ -230,9 +277,18 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
         var end = i;
         while (end < t.len and !at(t, end, .semicolon) and !at(t, end, .eof)) end += 1;
         if (!at(t, i, .name)) return invalid(cx, t, i);
+        var label: ?[]const u8 = null;
+        if (at(t, i + 1, .colon)) {
+            // SAS 9.4 run: a label longer than 32 characters is an ERROR
+            // while the step still runs; that mixed outcome is not modelled.
+            if (t[i].text.len > 32) return gap(cx.diags, t[i].line, "PROC SIM2D: a statement label longer than 32 characters is not implemented", .{});
+            label = t[i].text;
+            i += 2;
+            if (!at(t, i, .name) or !(eq(t[i].text, "simulate") or eq(t[i].text, "sim")))
+                return gap(cx.diags, t[i - 2].line, "PROC SIM2D: labels on statements other than SIMULATE are not implemented", .{});
+        }
         const word = t[i].text;
         const l = t[i].line;
-        if (at(t, i + 1, .colon)) return gap(cx.diags, l, "PROC SIM2D: labelled SIMULATE statements are not implemented (STAT-SIM2D-002)", .{});
         if (eq(word, "run") or eq(word, "quit")) {
             if (end != i + 1) return invalid(cx, t, i + 1);
         } else if (eq(word, "by")) {
@@ -282,9 +338,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             s.gx = gx.?;
             s.gy = gy.?;
         } else if (eq(word, "simulate") or eq(word, "sim")) {
-            sims += 1;
-            if (sims > 1) return gap(cx.diags, l, "PROC SIM2D: more than one SIMULATE statement is not implemented (STAT-SIM2D-002)", .{});
-            var got_var = false;
+            // p.9302: any number of SIMULATE statements; SAS 9.4 run: an
+            // unlabelled one is SIM<k> by its position, duplicates allowed.
+            var sm: Sim = .{ .label = label orelse try std.fmt.allocPrint(a, "SIM{d}", .{sims.items.len + 1}) };
             var got_nr = false;
             var got_seed = false;
             var scale: ?f64 = null;
@@ -299,14 +355,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                 j += 2;
                 if (at(t, j, .lparen) and !eq(k, "var")) return gap(cx.diags, l, "PROC SIM2D: nested models (SIMULATE {s}=(...)) are not implemented (STAT-SIM2D-004)", .{k});
                 if (eq(k, "var")) {
-                    s.var_col = try varRef(cx, ds, t, &j, "VAR=");
-                    got_var = true;
+                    sm.var_col = try varRef(cx, ds, t, &j, "VAR=");
                 } else if (eq(k, "numreal") or eq(k, "numr") or eq(k, "nr")) {
                     // SAS 9.4 runs: 1.5 -> 1 realization, 0 and 0.5 -> 0.
                     const v = try number(cx, t, &j, "NUMREAL=");
                     if (v < 0) return gap(cx.diags, l, "PROC SIM2D: a negative NUMREAL= value is not verified", .{});
                     if (v > 2147483646) return gap(cx.diags, l, "PROC SIM2D: NUMREAL= values above 2147483646 are not verified", .{});
-                    s.numreal = @intFromFloat(@trunc(v));
+                    sm.numreal = @intFromFloat(@trunc(v));
                     got_nr = true;
                 } else if (eq(k, "seed")) {
                     const sl = line(t, j);
@@ -315,15 +370,15 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                     if (v != @trunc(v)) return cx.diags.fail(error.ParseError, sl, "PROC SIM2D: SEED= expects an integer constant", .{});
                     if (v > 2147483646) return gap(cx.diags, sl, "PROC SIM2D: SEED= values above 2147483646 are not verified", .{});
                     // SAS 9.4 runs: SEED=0 and SEED=-5 take the clock.
-                    s.seed = if (v <= 0) clock.clockSeed() else @intFromFloat(v);
+                    sm.seed = if (v <= 0) clock.clockSeed() else @intFromFloat(v);
                     got_seed = true;
                 } else if (eq(k, "scale")) {
                     scale = try number(cx, t, &j, "SCALE=");
                 } else if (eq(k, "range")) {
                     range = try number(cx, t, &j, "RANGE=");
                 } else if (eq(k, "nugget")) {
-                    s.model.nugget = try number(cx, t, &j, "NUGGET=");
-                    if (s.model.nugget < 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: NUGGET= must be nonnegative", .{});
+                    sm.model.nugget = try number(cx, t, &j, "NUGGET=");
+                    if (sm.model.nugget < 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: NUGGET= must be nonnegative", .{});
                 } else if (eq(k, "form")) {
                     if (!at(t, j, .name)) return invalid(cx, t, j);
                     const f = t[j].text;
@@ -339,27 +394,31 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
                     return gap(cx.diags, l, "PROC SIM2D: SIMULATE {s}= is not implemented (STAT-SIM2D-004)", .{k});
                 } else return invalid(cx, t, j - 2);
             }
-            if (!got_var) return gap(cx.diags, l, "PROC SIM2D: unconditional simulation (SIMULATE without VAR=) is not implemented (STAT-SIM2D-002)", .{});
             // SAS 9.4 run: no default; the step stops with this ERROR.
             if (!got_nr) return cx.diags.fail(error.ParseError, l, "No NUMREAL= value was given.", .{});
             // SAS 9.4 runs: without SEED= successive runs differ (clock).
-            if (!got_seed) s.seed = clock.clockSeed();
+            // SAS 9.4 run: each SIMULATE has its own stream from its SEED=;
+            // a second SIMULATE without SEED= differs between runs.
+            if (!got_seed) sm.seed = clock.clockSeed();
             if (!gau or scale == null or range == null) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the SIMULATE statement requires SCALE=, RANGE= and FORM= (or MDATA= / STORESELECT)", .{});
             if (!(scale.? > 0) or !(range.? > 0)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: SCALE= and RANGE= must be positive", .{});
-            s.model.scale = scale.?;
-            s.model.range = range.?;
+            sm.model.scale = scale.?;
+            sm.model.range = range.?;
+            try sims.append(a, sm);
         } else if (eq(word, "mean")) {
-            if (sims == 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: a MEAN statement must follow a SIMULATE statement", .{});
-            if (have_mean) return gap(cx.diags, l, "PROC SIM2D: more than one MEAN statement is not verified", .{});
-            have_mean = true;
+            if (sims.items.len == 0) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: a MEAN statement must follow a SIMULATE statement", .{});
+            const cur = &sims.items[sims.items.len - 1];
+            if (cur.have_mean) return gap(cx.diags, l, "PROC SIM2D: more than one MEAN statement for one SIMULATE statement is not verified", .{});
+            cur.have_mean = true;
             var j = i + 1;
             const v = number(cx, t, &j, "MEAN") catch return gap(cx.diags, l, "PROC SIM2D: only a constant MEAN statement is implemented (quadratic / QDATA= in STAT-SIM2D-004)", .{});
             if (j != end) return gap(cx.diags, l, "PROC SIM2D: only a constant MEAN statement is implemented (quadratic / QDATA= in STAT-SIM2D-004)", .{});
-            s.mean = v;
+            cur.mean = v;
         } else if (eq(word, "id")) {
             // p.9314: only one ID variable; it only labels plots.
             if (have_id) return gap(cx.diags, l, "PROC SIM2D: more than one ID statement is not verified", .{});
             have_id = true;
+            if (s.input == null) return gap(cx.diags, l, "PROC SIM2D: an ID statement without an input data set is not verified", .{});
             if (end != i + 2 or !at(t, i + 1, .name)) return cx.diags.fail(error.ParseError, l, "PROC SIM2D: the ID statement names exactly one variable", .{});
             s.id_col = ds.indexOf(t[i + 1].text) orelse return cx.diags.fail(error.ParseError, l, "PROC SIM2D: ID variable {s} not found", .{t[i + 1].text});
         } else if (eq(word, "restore")) {
@@ -373,10 +432,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
         } else return invalid(cx, t, i);
         i = end + 1;
     }
-    if (!have_coord) return gap(cx.diags, line(t, 0), "PROC SIM2D: unconditional simulation (no COORDINATES statement) is not implemented (STAT-SIM2D-002)", .{});
+    // SAS 9.4 run (DATA= given, unconditional SIMULATE only): this ERROR.
+    if (s.input != null and !have_coord) return cx.diags.fail(error.ParseError, line(t, 0), "A COORDINATE statement is required.", .{});
     if (!have_grid) return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: a GRID statement is required", .{});
-    if (sims == 0) return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: a SIMULATE statement is required", .{});
-    // SAS 9.4 run: no MEAN statement is bit-identical to MEAN 0 (s.mean).
+    if (sims.items.len == 0) return cx.diags.fail(error.ParseError, line(t, 0), "PROC SIM2D: a SIMULATE statement is required", .{});
+    // SAS 9.4 run: no MEAN statement is bit-identical to MEAN 0 (Sim.mean).
+    s.sims = sims.items;
+    if (s.input == null) return s;
     const pb = try bys.resolve(a, ds, cx.diags);
     const bcols = try a.alloc(usize, pb.names.len);
     for (pb.names, bcols) |n, *c| c.* = ds.indexOf(n).?;
@@ -539,25 +601,36 @@ fn table(a: A, out: *Out, title: ?[]const u8, center: bool, rows: []const [2][]c
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
-    const ds = s.input.ds;
-    if (s.idnum and s.id_col == null) try cx.diags.note(0, "The IDNUM option in the PROC SIM2D statement is ignored if the ID statement is not specified.", .{});
-    // Reference run (SAS 9.4): an empty input stops the step.
-    if (ds.rows.items.len == 0) {
-        try cx.diags.note(0, "No observations were selected from data set {s}.", .{ds.name});
-        return cx.diags.fail(error.ExecError, 0, "PROC SIM2D: no observations in the input data set", .{});
+    var groups: []const proc.BySlice = &.{};
+    if (s.input) |in| {
+        const ds = in.ds;
+        if (s.idnum and s.id_col == null) try cx.diags.note(0, "The IDNUM option in the PROC SIM2D statement is ignored if the ID statement is not specified.", .{});
+        // Reference run (SAS 9.4): an empty input stops the step.
+        if (ds.rows.items.len == 0) {
+            try cx.diags.note(0, "No observations were selected from data set {s}.", .{ds.name});
+            return cx.diags.fail(error.ExecError, 0, "PROC SIM2D: no observations in the input data set", .{});
+        }
+        // Reference run: a missing coordinate is an ERROR for the whole step.
+        for (ds.rows.items) |row| if (std.math.isNan(row[s.x_col].num) or std.math.isNan(row[s.y_col].num)) {
+            return cx.diags.fail(error.ExecError, 0, "One or more missing value(s) were found for the XC= and/or YC= coordinate variable(s) listed in the COORDINATE statement.", .{});
+        };
+        groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
+    } else {
+        // SAS 9.4 run: no input data set, one pass over the SIMULATE list.
+        const one = try a.alloc(proc.BySlice, 1);
+        one[0] = .{ .rep = null, .rows = &.{} };
+        groups = one;
     }
-    // Reference run: a missing coordinate is an ERROR for the whole step.
-    for (ds.rows.items) |row| if (std.math.isNan(row[s.x_col].num) or std.math.isNan(row[s.y_col].num)) {
-        return cx.diags.fail(error.ExecError, 0, "One or more missing value(s) were found for the XC= and/or YC= coordinate variable(s) listed in the COORDINATE statement.", .{});
-    };
-    const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
-    const var_name = ds.columns.items[s.var_col].name;
     var sim: ?*Dataset = null;
     if (s.outsim) |name| {
         const o = try a.create(Dataset);
         o.* = Dataset.init(a, name);
-        // Reference run (SAS 9.4 PROC CONTENTS): order, lengths and labels;
-        // NARROW drops LABEL and VARNAME (p.9330); BY variables last.
+        // Reference runs (SAS 9.4 PROC CONTENTS / DICTIONARY): order,
+        // lengths and labels; NARROW drops LABEL and VARNAME (p.9330); BY
+        // variables last; without an input data set there is no VARNAME and
+        // the label reads "Data Set:Unconditional" (no blank, as SAS);
+        // with one, VARNAME stays (blank for unconditional rows).
+        const has_data = s.input != null;
         const cols = [_][3][]const u8{
             .{ "LABEL", "c", "Label for the SIMULATE Statement" },
             .{ "VARNAME", "c", "Variable Name" },
@@ -568,104 +641,146 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
         };
         for (cols, 0..) |c, k| {
             if (s.narrow and k < 2) continue;
+            if (k == 1 and !has_data) continue;
             _ = try o.addColumn(c[0], if (c[1][0] == 'c') .char else .num);
             o.setLabel(c[0], c[2]);
         }
         if (!s.narrow) {
-            o.setLen("LABEL", 4);
-            o.setLen("VARNAME", @max(8, var_name.len));
+            var lw: usize = 1;
+            var vw: usize = 8;
+            for (s.sims) |sm| {
+                lw = @max(lw, sm.label.len);
+                if (sm.var_col) |vc| vw = @max(vw, s.input.?.ds.columns.items[vc].name.len);
+            }
+            o.setLen("LABEL", lw);
+            if (has_data) o.setLen("VARNAME", vw);
         }
-        o.label = "PROC SIM2D OUTSIM=Data Set: Conditional";
-        for (s.by_cols) |ci| _ = try o.addColumnLike(ds.columns.items[ci].name, ds.columns.items[ci]);
+        o.label = if (has_data) "PROC SIM2D OUTSIM=Data Set: Conditional" else "PROC SIM2D OUTSIM=Data Set:Unconditional";
+        if (s.input) |in| for (s.by_cols) |ci| {
+            _ = try o.addColumnLike(in.ds.columns.items[ci].name, in.ds.columns.items[ci]);
+        };
         sim = o;
     }
     const grid = try a.alloc([2]f64, s.gx.len * s.gy.len);
     for (s.gx, 0..) |x0, ix| for (s.gy, 0..) |y0, iy| {
         grid[ix * s.gy.len + iy] = .{ x0, y0 };
     };
-    var state: u64 = s.seed;
+    // SAS 9.4 runs: every SIMULATE has its own stream from its SEED=, which
+    // continues across BY groups (groups outer, SIMULATE statements inner).
+    const states = try a.alloc(u64, s.sims.len);
+    for (s.sims, states) |sm, *st| st.* = sm.seed;
+    const multi = s.sims.len > 1;
+    // Checked before any output so no partial listing precedes the gap.
+    if (s.input != null and s.by_cols.len > 0) for (groups) |g| for (s.sims) |sm| {
+        const vc = sm.var_col orelse continue;
+        for (g.rows) |row| {
+            if (!std.math.isNan(row[vc].num)) break;
+        } else return proc.failGap(cx.diags, 0, "PROC SIM2D: a BY group whose VAR= values are all missing is not verified", .{});
+    };
     var first = true;
     for (groups) |g| {
-        const rep = if (s.by_cols.len > 0) g.rep else null;
-        var pts: std.ArrayList(Point) = .empty;
-        var missing: usize = 0;
-        for (g.rows) |row| {
-            const z = row[s.var_col].num;
-            if (std.math.isNan(z)) {
-                missing += 1;
-                continue;
+        const rep = if (s.input != null and s.by_cols.len > 0) g.rep else null;
+        // One missing-value WARNING per VAR= variable and group.
+        var warned: std.ArrayList(usize) = .empty;
+        for (s.sims, states) |sm, *state| {
+            var pts: std.ArrayList(Point) = .empty;
+            var conditional_run = false;
+            if (sm.var_col) |vc| {
+                const ds = s.input.?.ds;
+                var missing: usize = 0;
+                for (g.rows) |row| {
+                    const z = row[vc].num;
+                    if (std.math.isNan(z)) {
+                        missing += 1;
+                        continue;
+                    }
+                    try pts.append(a, .{ .x = row[s.x_col].num, .y = row[s.y_col].num, .z = z });
+                }
+                const name = ds.columns.items[vc].name;
+                if (pts.items.len == 0) {
+                    // p.9316 + SAS 9.4 run: all missing = unconditional, with
+                    // this WARNING (and no missing-count WARNING).
+                    try cx.diags.warn(0, "Variable {s} has no nonmissing value. Simulation for this variable will be unconditional.", .{name});
+                } else {
+                    conditional_run = true;
+                    if (missing > 0 and std.mem.indexOfScalar(usize, warned.items, vc) == null) {
+                        try warned.append(a, vc);
+                        try cx.diags.warn(0, "The VAR= variable {s}, found in one or more SIMULATE statements, contains {d} missing value(s).", .{ name, missing });
+                        if (rep) |r| try by.reportNote(a, cx.diags, ds, r, s.by_cols);
+                    }
+                }
             }
-            try pts.append(a, .{ .x = row[s.x_col].num, .y = row[s.y_col].num, .z = z });
-        }
-        if (missing > 0) {
-            try cx.diags.warn(0, "The VAR= variable {s}, found in one or more SIMULATE statements, contains {d} missing value(s).", .{ var_name, missing });
-            if (rep) |r| try by.reportNote(a, cx.diags, ds, r, s.by_cols);
-        }
-        if (pts.items.len == 0) {
-            if (rep) |r| try by.reportNote(a, cx.diags, ds, r, s.by_cols);
-            return proc.failGap(cx.diags, 0, "PROC SIM2D: variable {s} has no nonmissing value; unconditional simulation is not implemented (STAT-SIM2D-002)", .{var_name});
-        }
-        if (!s.noprint) {
-            // Reference runs: a page ends with a blank line only when the
-            // next page has titles (or is another procedure's output); with
-            // no title the BY line's own leading blank separates the pages.
-            if (!first) if (cx.listing_titles) |titles| {
-                const before = out.items.len;
-                try titles.emitTitles(a, out);
-                if (out.items.len > before) try out.insert(a, before, '\n');
+            if (!s.noprint) {
+                // Reference runs: a page ends with a blank line only when the
+                // next page has titles (or is another procedure's output);
+                // with no title the BY line's own leading blank separates.
+                if (!first) if (cx.listing_titles) |titles| {
+                    const before = out.items.len;
+                    try titles.emitTitles(a, out);
+                    if (out.items.len > before) try out.insert(a, before, '\n');
+                };
+                first = false;
+                if (rep) |row| {
+                    try by.appendLine(a, out, s.input.?.ds, row, s.by_cols);
+                    try out.append(a, '\n');
+                } else try out.append(a, '\n');
+                try out.print(a, "The SIM2D Procedure\nSimulation: {s}", .{sm.label});
+                if (sm.var_col) |vc| {
+                    try out.print(a, ", Dependent Variable: {s}\n\n", .{s.input.?.ds.columns.items[vc].name});
+                    try table(a, out, null, false, &.{
+                        .{ "Number of Observations Read", try std.fmt.allocPrint(a, "{d}", .{g.rows.len}) },
+                        .{ "Number of Observations Used", try std.fmt.allocPrint(a, "{d}", .{pts.items.len}) },
+                    });
+                    try out.appendSlice(a, "\n\n");
+                } else try out.appendSlice(a, "\n\n");
+            }
+            // Unconditional = the same factorisation with no data (C_gg).
+            const cond = (conditional(a, sm.model, sm.mean, pts.items, grid) catch |e| switch (e) {
+                error.UnverifiedVariance => return proc.failGap(cx.diags, 0, "PROC SIM2D: a grid point has a conditional variance between 9.962E-13 and 1.006E-12, where whether SAS holds it at the kriging value is not verified", .{}),
+                else => return error.OutOfMemory,
+            }) orelse {
+                if (rep) |r| try by.reportNote(a, cx.diags, s.input.?.ds, r, s.by_cols);
+                return cx.diags.fail(error.ExecError, 0, "For {s}, simulation is not possible due to singular (Data-Data) covariance matrix. Respecify model or change singularity criteria.", .{sm.label});
             };
-            first = false;
-            if (rep) |row| {
-                try by.appendLine(a, out, ds, row, s.by_cols);
-                try out.append(a, '\n');
-            } else try out.append(a, '\n');
-            try out.print(a, "The SIM2D Procedure\nSimulation: SIM1, Dependent Variable: {s}\n\n", .{var_name});
-            try table(a, out, null, false, &.{
-                .{ "Number of Observations Read", try std.fmt.allocPrint(a, "{d}", .{g.rows.len}) },
-                .{ "Number of Observations Used", try std.fmt.allocPrint(a, "{d}", .{pts.items.len}) },
+            for (0..sm.numreal) |it| {
+                const vals = try realize(a, cond, state);
+                const o = sim orelse continue;
+                for (grid, vals) |p, sv| {
+                    const row = try a.alloc(Value, o.columns.items.len);
+                    var c: usize = 0;
+                    if (!s.narrow) {
+                        row[0] = .{ .str = sm.label };
+                        c = 1;
+                        if (s.input) |in| {
+                            // SAS 9.4 run: blank when unconditional, all-missing VAR= too.
+                            row[1] = .{ .str = if (conditional_run) in.ds.columns.items[sm.var_col.?].name else "" };
+                            c = 2;
+                        }
+                    }
+                    row[c] = .{ .num = @floatFromInt(it + 1) };
+                    row[c + 1] = .{ .num = p[0] };
+                    row[c + 2] = .{ .num = p[1] };
+                    row[c + 3] = .{ .num = sv };
+                    for (s.by_cols, 0..) |ci, k| row[c + 4 + k] = rep.?[ci];
+                    try o.appendRow(row);
+                }
+            }
+            if (s.noprint) continue;
+            const sfx = if (multi) try std.fmt.allocPrint(a, " for {s}", .{sm.label}) else "";
+            try table(a, out, try std.fmt.allocPrint(a, "Simulation Information{s}", .{sfx}), true, &.{
+                .{ "Simulation Grid Points", try std.fmt.allocPrint(a, "{d}", .{grid.len}) },
+                .{ "Type", if (conditional_run) "Conditional" else "Unconditional" },
+                .{ "Number of Realizations", try std.fmt.allocPrint(a, "{d}", .{sm.numreal}) },
+            });
+            try out.appendSlice(a, "\n\n");
+            try table(a, out, try std.fmt.allocPrint(a, "Covariance Model Information{s}", .{sfx}), false, &.{
+                .{ "Type", "Gaussian" },
+                .{ "Sill", try best(a, sm.model.scale) },
+                .{ "Range", try best(a, sm.model.range) },
+                .{ "Effective Range", try best(a, @sqrt(3.0) * sm.model.range) },
+                .{ "Nugget Effect", try best(a, sm.model.nugget) },
             });
         }
-        const cond = (conditional(a, s.model, s.mean, pts.items, grid) catch |e| switch (e) {
-            error.UnverifiedVariance => return proc.failGap(cx.diags, 0, "PROC SIM2D: a grid point has a conditional variance between 9.962E-13 and 1.006E-12, where whether SAS holds it at the kriging value is not verified", .{}),
-            else => return error.OutOfMemory,
-        }) orelse {
-            if (rep) |r| try by.reportNote(a, cx.diags, ds, r, s.by_cols);
-            return cx.diags.fail(error.ExecError, 0, "For SIM1, simulation is not possible due to singular (Data-Data) covariance matrix. Respecify model or change singularity criteria.", .{});
-        };
-        for (0..s.numreal) |it| {
-            const vals = try realize(a, cond, &state);
-            const o = sim orelse continue;
-            for (grid, vals) |p, sv| {
-                const row = try a.alloc(Value, o.columns.items.len);
-                var c: usize = 0;
-                if (!s.narrow) {
-                    row[0] = .{ .str = "SIM1" };
-                    row[1] = .{ .str = var_name };
-                    c = 2;
-                }
-                row[c] = .{ .num = @floatFromInt(it + 1) };
-                row[c + 1] = .{ .num = p[0] };
-                row[c + 2] = .{ .num = p[1] };
-                row[c + 3] = .{ .num = sv };
-                for (s.by_cols, 0..) |ci, k| row[c + 4 + k] = rep.?[ci];
-                try o.appendRow(row);
-            }
-        }
-        if (s.noprint) continue;
-        try out.appendSlice(a, "\n\n");
-        try table(a, out, "Simulation Information", true, &.{
-            .{ "Simulation Grid Points", try std.fmt.allocPrint(a, "{d}", .{grid.len}) },
-            .{ "Type", "Conditional" },
-            .{ "Number of Realizations", try std.fmt.allocPrint(a, "{d}", .{s.numreal}) },
-        });
-        try out.appendSlice(a, "\n\n");
-        try table(a, out, "Covariance Model Information", false, &.{
-            .{ "Type", "Gaussian" },
-            .{ "Sill", try best(a, s.model.scale) },
-            .{ "Range", try best(a, s.model.range) },
-            .{ "Effective Range", try best(a, @sqrt(3.0) * s.model.range) },
-            .{ "Nugget Effect", try best(a, s.model.nugget) },
-        });
     }
     if (!first) try out.append(a, '\n');
     if (sim) |o| {
