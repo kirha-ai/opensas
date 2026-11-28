@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 83 verification at exact SHA `84dad14d44d6c3a79ba59acef78e603f558fc332` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2972/2972 unit tests**, **2989/2989 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-FASTCLUS-001 (CCC and expected R-square now match SAS; the cluster-numbering difference under seed ties fails loudly).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-QUANTLIFE-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-ANOVA-003, dev6 STAT-REG-007, dev7 STAT-SURVEYPHREG-001.
-- **Counts:** 83 DONE, 168 PARK, 7 DOING, 1168 TODO.
+- **Live slots (auto):** dev1 STAT-QUANTLIFE-001, dev2 STAT-PRINT-001, dev3 STAT-QUANTSELECT-001, dev4 STAT-SIM2D-001, dev5 STAT-ANOVA-003, dev6 STAT-REG-007, dev7 STAT-SURVEYPHREG-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-VARIOGRAM-001 (PARK), STAT-PLAN-005 (PARK).
+- **Counts:** 83 DONE, 170 PARK, 7 DOING, 1166 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `84dad14d44d6c3a79ba59acef78e603f558fc332` (batch 83; batch 82 was `72b4c3e94076cb24d23fba603e40e9a742ce052f`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -11805,7 +11806,7 @@ Source: S154, Chapter 93, `The PLAN Procedure`, PDF pp. 7583–7616. Tasks in th
 
 <a id="stat-plan-005"></a>
 
-### [DOING @dev3] STAT-PLAN-005 — PLAN — Randomizing Designs
+### [PARK] STAT-PLAN-005 — PLAN — Randomizing Designs
 
 - Source: S154 / Chapter 93 / `Randomizing Designs` (PDF p. 7599).
 - Scope: Implement Randomizing Designs. This ticket owns the feature's options, defaults, computation, and results as an extension of the basic computational path; the chapter's output tickets handle ODS descriptors and file presentation.
@@ -13051,7 +13052,7 @@ Source: S154, Chapter 104, `The QUANTSELECT Procedure`, PDF pp. 8455–8538. Tas
 
 <a id="stat-quantselect-001"></a>
 
-### [TODO] STAT-QUANTSELECT-001 — QUANTSELECT — Data input, variable roles, and basic options
+### [DOING @dev3] STAT-QUANTSELECT-001 — QUANTSELECT — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 104 / `PROC QUANTSELECT Statement` (PDF pp. 8467–8476); S154 / Chapter 104 / `BY Statement` (PDF p. 8476); S154 / Chapter 104 / `WEIGHT Statement` (PDF p. 8491).
 - Scope: Integrate PROC QUANTSELECT declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -14215,7 +14216,7 @@ Source: S154, Chapter 112, `The SIM2D Procedure`, PDF pp. 9305–9364. Tasks in 
 
 <a id="stat-sim2d-001"></a>
 
-### [TODO] STAT-SIM2D-001 — SIM2D — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-SIM2D-001 — SIM2D — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 112 / `PROC SIM2D Statement` (PDF pp. 9316–9322); S154 / Chapter 112 / `BY Statement` (PDF p. 9322); S154 / Chapter 112 / `ID Statement` (PDF p. 9326).
 - Scope: Integrate PROC SIM2D declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -16903,7 +16904,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-variogram-001"></a>
 
-### [DOING @dev4] STAT-VARIOGRAM-001 — VARIOGRAM — Data input, variable roles, and basic options
+### [PARK] STAT-VARIOGRAM-001 — VARIOGRAM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 131 / `PROC VARIOGRAM Statement` (PDF pp. 10768–10775); S154 / Chapter 131 / `BY Statement` (PDF pp. 10775–10776); S154 / Chapter 131 / `ID Statement` (PDF p. 10782); S154 / Chapter 131 / `VAR Statement` (PDF pp. 10799–10800).
 - Scope: Integrate PROC VARIOGRAM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; VAR; apply this procedure's rules for missing values, variable roles, and observation selection.
