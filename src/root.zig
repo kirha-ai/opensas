@@ -31,6 +31,7 @@ pub const npar1way = @import("stat/npar1way.zig");
 pub const plm = @import("stat/plm.zig");
 pub const phreg = @import("stat/phreg.zig");
 pub const lifetest = @import("stat/lifetest.zig");
+pub const mds = @import("stat/mds.zig");
 pub const aceclus = @import("stat/aceclus.zig");
 pub const loess = @import("stat/loess.zig");
 pub const boxplot = @import("stat/boxplot.zig");
@@ -134,6 +135,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/mds.zig");
     _ = @import("stat/aceclus.zig");
     _ = @import("stat/loess.zig");
     _ = @import("stat/boxplot.zig");

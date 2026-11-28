@@ -1,0 +1,17 @@
+# corpus assertions
+empty-listing
+stderr-count 2 the SAS initial configuration is not established for general data
+stderr-count 1 the default fit and configuration plots under ODS GRAPHICS are not implemented
+stderr-count 1 the default LEVEL=ORDINAL (nonmetric) fit is not implemented
+stderr-count 1 LEVEL=RATIO is not implemented
+stderr-count 1 COEF=DIAGONAL is not implemented
+stderr-count 1 DIMENSION=3 is not verified
+stderr-count 1 SHAPE=SQUARE is not implemented
+stderr-count 1 FIT=2 is not implemented
+stderr-count 1 the WEIGHT statement is not implemented
+stderr-count 1 missing dissimilarities are not implemented
+stderr-count 1 unequal upper and lower triangles are not implemented
+stderr-count 1 2 data matrices in one BY group are not implemented
+stderr-count 1 the OUT option is not implemented
+stderr-count 1 the MATRIX statement is not implemented
+stderr-count 1 PLOTS= requests other than PLOTS=NONE are not implemented
