@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 90 verification at exact SHA `60b6b0cf19e979b2ad4fe63f830d098156351ee7` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3039/3039 unit tests**, **3038/3038 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **New DONE:** STAT-PLAN-005 (original 130/130, rc 0; reference folder safe to delete, not deleted; disclosed: end-seed NOTE once per RUN group is the STAT-PLAN-004 shortcut). **Integrated, PARK:** STAT-TRANSREG-001, STAT-IRT-001 (new procedures).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-CALIS-001, dev2 STAT-PRINT-001, dev3 STAT-HPCANDISC-001, dev4 STAT-HPPLS-001, dev5 STAT-HPQUANTSELECT-001, dev6 STAT-SPP-001, dev7 STAT-HPFMM-001.
-- **Counts:** 85 DONE, 180 PARK, 7 DOING, 1154 TODO.
+- **Live slots (auto):** dev1 STAT-SIM2D-001, dev2 STAT-GAMPL-001, dev3 STAT-HPCANDISC-001, dev4 STAT-HPPLS-001, dev5 STAT-HPQUANTSELECT-001, dev6 STAT-SPP-001, dev7 STAT-BCHOICE-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-PRINT-001 (PARK), STAT-CALIS-001 (PARK), STAT-HPFMM-001 (PARK).
+- **Counts:** 85 DONE, 182 PARK, 7 DOING, 1152 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `60b6b0cf19e979b2ad4fe63f830d098156351ee7` (batch 90; batch 89 was `41962fb840dbdc445f73e387bc3d2741c2d86061`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -2206,7 +2207,7 @@ Source: S154, Chapter 30, `The BCHOICE Procedure`, PDF pp. 1163–1260. Tasks in
 
 <a id="stat-bchoice-001"></a>
 
-### [TODO] STAT-BCHOICE-001 — BCHOICE — Data input, variable roles, and basic options
+### [DOING @dev7] STAT-BCHOICE-001 — BCHOICE — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 30 / `PROC BCHOICE Statement` (PDF pp. 1178–1188); S154 / Chapter 30 / `BY Statement` (PDF pp. 1188–1189).
 - Scope: Integrate PROC BCHOICE declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -2565,7 +2566,7 @@ Source: S154, Chapter 33, `The CALIS Procedure`, PDF pp. 1443–2118. Tasks in t
 
 <a id="stat-calis-001"></a>
 
-### [DOING @dev1] STAT-CALIS-001 — CALIS — Data input, variable roles, and basic options
+### [PARK] STAT-CALIS-001 — CALIS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 33 / `PROC CALIS Statement` (PDF pp. 1488–1532); S154 / Chapter 33 / `BY Statement` (PDF p. 1534); S154 / Chapter 33 / `FREQ Statement` (PDF p. 1565); S154 / Chapter 33 / `VAR Statement` (PDF pp. 1654–1657); S154 / Chapter 33 / `WEIGHT Statement` (PDF p. 1662); S154 / Chapter 33 / `Input Data Sets` (PDF pp. 1662–1666); S154 / Chapter 33 / `Missing Values and the Analysis of Missing Patterns` (PDF pp. 1802–1803).
 - Scope: Integrate PROC CALIS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; VAR; WEIGHT; Input Data Sets; Missing Values and the Analysis of Missing Patterns; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -4826,7 +4827,7 @@ Source: S154, Chapter 49, `The GAMPL Procedure`, PDF pp. 3347–3420. Tasks in t
 
 <a id="stat-gampl-001"></a>
 
-### [TODO] STAT-GAMPL-001 — GAMPL — Data input, variable roles, and basic options
+### [DOING @dev2] STAT-GAMPL-001 — GAMPL — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 49 / `PROC GAMPL Statement` (PDF pp. 3356–3362); S154 / Chapter 49 / `FREQ Statement` (PDF p. 3363); S154 / Chapter 49 / `ID Statement` (PDF p. 3363); S154 / Chapter 49 / `WEIGHT Statement` (PDF p. 3374); S154 / Chapter 49 / `Missing Values` (PDF p. 3374).
 - Scope: Integrate PROC GAMPL declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement FREQ; ID; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -6503,7 +6504,7 @@ Source: S154, Chapter 58, `The HPFMM Procedure`, PDF pp. 4503–4620. Tasks in t
 
 <a id="stat-hpfmm-001"></a>
 
-### [DOING @dev7] STAT-HPFMM-001 — HPFMM — Data input, variable roles, and basic options
+### [PARK] STAT-HPFMM-001 — HPFMM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 58 / `PROC HPFMM Statement` (PDF pp. 4532–4544); S154 / Chapter 58 / `BY Statement` (PDF pp. 4553–4554); S154 / Chapter 58 / `FREQ Statement` (PDF p. 4554); S154 / Chapter 58 / `ID Statement` (PDF pp. 4554–4555); S154 / Chapter 58 / `WEIGHT Statement` (PDF p. 4570).
 - Scope: Integrate PROC HPFMM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -14246,7 +14247,7 @@ Source: S154, Chapter 112, `The SIM2D Procedure`, PDF pp. 9305–9364. Tasks in 
 
 <a id="stat-sim2d-001"></a>
 
-### [PARK] STAT-SIM2D-001 — SIM2D — Data input, variable roles, and basic options
+### [DOING @dev1] STAT-SIM2D-001 — SIM2D — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 112 / `PROC SIM2D Statement` (PDF pp. 9316–9322); S154 / Chapter 112 / `BY Statement` (PDF p. 9322); S154 / Chapter 112 / `ID Statement` (PDF p. 9326).
 - Scope: Integrate PROC SIM2D declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -17141,7 +17142,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-rand-001"></a>
 
-### [DOING @dev2] STAT-PRINT-001 — Base PROC PRINT listing layout needed by STAT originals
+### [PARK] STAT-PRINT-001 — Base PROC PRINT listing layout needed by STAT originals
 
 - Source: added 2026-11-28 with the user's approval; blockers reported while implementing STAT tickets. The evidence is the reference listings under the oracle folders named below (SAS 9.4).
 - Scope: PROC PRINT listing layout where STAT originals differ from SAS: (1) splitting column headers at blanks, underscores and lower-to-upper case changes (`RunTime` shown as `Run` / `Time`); (2) one number format per unformatted numeric column, with aligned decimals (`375.50`, `69.0`, `0.00000`), instead of independent BEST12. cells; (3) stacking headers so that columns fit one page before splitting into panels. The `best32.` display width is NOT in this ticket (separate pending user decision). PROC FREQ column alignment and BY-line placement under NOCENTER are not in this ticket.
