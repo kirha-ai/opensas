@@ -1,6 +1,6 @@
 //! PROC PLAN (SAS/STAT 15.4 Chapter 93, physical pp.7583-7600): the PROC
 //! PLAN statement (SEED=, ORDERED), FACTORS selections RANDOM / ORDERED /
-//! CYCLIC, TREATMENTS with ORDERED / CYCLIC selections, and OUTPUT OUT= with
+//! CYCLIC, TREATMENTS with RANDOM / ORDERED / CYCLIC selections, and OUTPUT OUT= with
 //! an optional DATA= randomized through the last plan.
 //!
 //! The random stream is SAS's classic RANUNI generator (x <- 397204094 x mod
@@ -12,8 +12,10 @@
 //! is drawn just before the whole subtree under it (seed=12345 a=3 b=2 gives
 //! 2 1 3 with b = 2 1 / 1 2 / 2 1, which an all-outer-first order does not).
 //! PERM and COMB (STAT-PLAN-003) cycle deterministically through the
-//! lexicographic arrangements / combinations and draw nothing. Everything else
-//! (random TREATMENTS, value settings, interactive RUN groups) is a D-009 gap
+//! lexicographic arrangements / combinations and draw nothing. RANDOM
+//! TREATMENTS (STAT-PLAN-002) draw interleaved with the lowest plot factor,
+//! see `Gen.level`. Everything else (value settings, interactive RUN groups)
+//! is a D-009 gap
 //! raised before any output.
 const std = @import("std");
 const proc = @import("../proc.zig");
@@ -271,7 +273,6 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 // perm under b=2 lists 1 2 / 3 1 / 2 4 / 1 3); that stream
                 // is not implemented.
                 if ((tf.kind == .perm or tf.kind == .comb) and tf.m > low) return gap(cx, l, "a PERM or COMB treatment with m greater than {d} (the lowest plot factor's m) is not implemented (STAT-PLAN-004)", .{low});
-                if (tf.kind == .random) return gap(cx, l, "a RANDOM treatment selection is not implemented (its stream order is not established; STAT-PLAN-004)", .{});
             }
             // Verified (SAS 9.4): a repeated TREATMENTS statement replaces
             // the earlier one for the current plan.
@@ -438,11 +439,31 @@ const Gen = struct {
             for (pool, 0..) |*x, k| x.* = k + 1;
         } else pool = try g.deterministic(f);
         const sel = try g.a.alloc(usize, f.m);
+        // STAT-PLAN-002 (Getting Started Figure 93.2, verified SAS 9.4): a
+        // RANDOM treatment is a Fisher-Yates pass over its own 1..n pool,
+        // drawn interleaved with the lowest plot factor: at each position i
+        // one draw for the plot factor (if RANDOM), then one per RANDOM
+        // treatment in statement order. Only the lowest factor's m positions
+        // are drawn (a treatment m above it shows m_low values).
+        var tpools: [][]usize = &.{};
+        if (last) {
+            tpools = try g.a.alloc([]usize, g.treatments.len);
+            for (g.treatments, tpools) |tf, *tp| {
+                if (tf.kind != .random) continue;
+                tp.* = try g.a.alloc(usize, tf.n);
+                for (tp.*, 0..) |*x, k| x.* = k + 1;
+            }
+        }
         for (0..f.m) |i| {
             if (f.kind == .random) {
                 const j = i + @as(usize, @intFromFloat(@floor(g.rng.next() * @as(f64, @floatFromInt(f.n - i)))));
                 std.mem.swap(usize, &pool[i], &pool[@min(j, f.n - 1)]);
             }
+            if (last) for (g.treatments, tpools) |tf, tp| {
+                if (tf.kind != .random) continue;
+                const j = i + @as(usize, @intFromFloat(@floor(g.rng.next() * @as(f64, @floatFromInt(tf.n - i)))));
+                std.mem.swap(usize, &tp[i], &tp[@min(j, tf.n - 1)]);
+            };
             sel[i] = pool[i];
             if (!last) {
                 const p = try g.a.alloc(usize, prefix.len + 1);
@@ -455,7 +476,7 @@ const Gen = struct {
             const fields = try g.a.alloc([]const usize, 1 + g.treatments.len);
             fields[0] = sel;
             for (g.treatments, 1..) |*tf, k| {
-                const v = try g.deterministic(tf);
+                const v = if (tf.kind == .random) tpools[k - 1] else try g.deterministic(tf);
                 fields[k] = v[0..f.m];
             }
             try g.rows.append(g.a, .{ .outer = prefix, .fields = fields });
@@ -804,4 +825,43 @@ test "STAT-PLAN-003 PERM and COMB lexicographic cycling (SAS 9.4 reference)" {
     for (subj, g.rows.items[0..6]) |s, r| try std.testing.expectEqual(s, r.outer[0]);
     try std.testing.expectEqualSlices(usize, &.{ 4, 3, 2, 1 }, g.rows.items[23].fields[1]);
     try std.testing.expectEqual(@as(u64, 1397232026), rng.state);
+}
+
+test "STAT-PLAN-002 RANDOM treatment interleaved with the lowest factor (hand-worked stream)" {
+    // seed=27371, FACTORS Drug=4; TREATMENTS Treatment=4. RANUNI states
+    // (x <- 397204094 x mod 2^31-1) and u = x/(2^31-1):
+    //   1 1311035760 .610499  Drug  i=0: j=0+floor(.610499*4)=2 -> 3 2 1 4
+    //   2  640457119 .298236  Trt   i=0: j=0+floor(.298236*4)=1 -> 2 1 3 4
+    //   3 1269338868 .591082  Drug  i=1: j=1+floor(.591082*3)=2 -> 3 1 2 4
+    //   4     692779 .000323  Trt   i=1: j=1+0=1                -> 2 1 3 4
+    //   5  395477940 .184159  Drug  i=2: j=2+floor(.368318)=2   -> 3 1 2 4
+    //   6  194003808 .090340  Trt   i=2: j=2                    -> 2 1 3 4
+    //   7 1896116978 .882948  Drug  i=3: j=3
+    //   8 2006061736 .934145  Trt   i=3: j=3
+    // Drug 3 1 2 4, Treatment 2 1 3 4, end seed 2006061736 -- the SAS 9.4
+    // listing and log of the same statements agree (Getting Started
+    // Figure 93.2's first row, from the same seed).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var rng: Rng = .{ .state = 27371 };
+    var f = [_]Factor{.{ .name = "Drug", .m = 4, .n = 4, .kind = .random }};
+    var tr = [_]Factor{.{ .name = "Treatment", .m = 4, .n = 4, .kind = .random }};
+    var g: Gen = .{ .a = arena.allocator(), .rng = &rng, .factors = &f, .treatments = &tr };
+    try g.level(0, &.{});
+    try std.testing.expectEqualSlices(usize, &.{ 3, 1, 2, 4 }, g.rows.items[0].fields[0]);
+    try std.testing.expectEqualSlices(usize, &.{ 2, 1, 3, 4 }, g.rows.items[0].fields[1]);
+    try std.testing.expectEqual(@as(u64, 2006061736), rng.state);
+    // Figure 93.2 (Replicate=3 ordered Drug=4, Treatment=4): 24 draws,
+    // rows 3 1 2 4 / 2 1 3 4, 4 3 2 1 / 4 1 2 3, 3 2 4 1 / 1 4 2 3, end
+    // seed 1400568975 (User's Guide figure and SAS 9.4 log).
+    rng = .{ .state = 27371 };
+    var f2 = [_]Factor{ .{ .name = "Replicate", .m = 3, .n = 3, .kind = .ordered }, .{ .name = "Drug", .m = 4, .n = 4, .kind = .random } };
+    g = .{ .a = arena.allocator(), .rng = &rng, .factors = &f2, .treatments = &tr };
+    try g.level(0, &.{});
+    const want = [_][2][4]usize{ .{ .{ 3, 1, 2, 4 }, .{ 2, 1, 3, 4 } }, .{ .{ 4, 3, 2, 1 }, .{ 4, 1, 2, 3 } }, .{ .{ 3, 2, 4, 1 }, .{ 1, 4, 2, 3 } } };
+    for (want, g.rows.items) |w, r| {
+        try std.testing.expectEqualSlices(usize, &w[0], r.fields[0]);
+        try std.testing.expectEqualSlices(usize, &w[1], r.fields[1]);
+    }
+    try std.testing.expectEqual(@as(u64, 1400568975), rng.state);
 }

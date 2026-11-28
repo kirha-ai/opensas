@@ -3449,7 +3449,15 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         var body: std.ArrayList(u8) = .empty;
         try sas.plan.run(pcx, &body, toks);
         if (body.items.len > 0) {
-            try g.emitTitles(a, out);
+            // STAT-PLAN-002 (verified SAS 9.4): every plan page repeats the
+            // titles after the page's leading blank line.
+            var tl: std.ArrayList(u8) = .empty;
+            try g.emitTitles(a, &tl);
+            if (tl.items.len > 0) {
+                const page = "\nThe PLAN Procedure\n";
+                const with = try std.mem.concat(a, u8, &.{ "\n", tl.items, page });
+                body.items = try std.mem.replaceOwned(u8, a, body.items, page, with);
+            }
             try out.appendSlice(a, body.items);
             try g.emitFootnotes(a, out);
         }

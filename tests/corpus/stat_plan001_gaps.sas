@@ -1,6 +1,6 @@
 /* expect-rc: 2
  * STAT-PLAN-001: valid PROC PLAN requests outside the verified scope fail
- * visibly with no listing: RANDOM treatments and TREATMENTS before FACTORS
+ * visibly with no listing: TREATMENTS before FACTORS
  * (STAT-PLAN-004), OUTPUT value settings (STAT-PLAN-006), a nested plan
  * wider than LINESIZE=,
  * a later plan without its own TREATMENTS, a repeated OUTPUT and OUTPUT
@@ -8,7 +8,6 @@
  */
 options nosyntaxcheck;
 proc plan seed=1; treatments t=3; factors a=3; run;
-proc plan seed=1; factors a=3; treatments t=3; run;
 proc plan seed=1; factors a=3; output out=o a nvals=(10 20 30); run;
 options linesize=64;
 proc plan seed=1; factors a=3 b=30; run;

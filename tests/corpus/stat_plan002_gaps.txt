@@ -1,0 +1,5 @@
+# corpus assertions
+stdout-count 1 The PLAN Procedure
+stdout-count 0 Treatment
+stderr-count 1 OUTPUT DATA= with TREATMENTS is not implemented
+stderr-count 1 statement factors is not valid in open code
