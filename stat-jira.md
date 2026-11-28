@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 95 verification at exact SHA `f1b57e8aff7619fee0e00dd2b925463be9ab4ce1` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3073/3073 unit tests**, **3062/3062 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-SASHELP-001.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-SIM2D-001, dev2 STAT-GAMPL-001, dev3 STAT-HPCANDISC-001, dev4 STAT-SCORE-002, dev5 STAT-PRINT-001, dev6 STAT-COMMON-013, dev7 STAT-LIFETEST-002.
-- **Counts:** 85 DONE, 184 PARK, 7 DOING, 1150 TODO.
+- **Live slots (auto):** dev1 STAT-SIM2D-001, dev2 STAT-COMMON-024, dev3 STAT-BGLIMM-001, dev4 STAT-SCORE-002, dev5 STAT-PRINT-001, dev6 STAT-MCMC-001, dev7 STAT-LIFETEST-002.
+- **Integrated locally, awaiting batch verification (auto):** STAT-SIM2D-001 (DONE candidate), STAT-GAMPL-001 (PARK), STAT-HPCANDISC-001 (PARK), STAT-COMMON-013 (PARK).
+- **Counts:** 85 DONE, 187 PARK, 7 DOING, 1147 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `f1b57e8aff7619fee0e00dd2b925463be9ab4ce1` (batch 95; batch 94 was `63a10fa69a1beee56972f196ba32d59ce02f23a1`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -851,7 +852,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 <a id="stat-common-013"></a>
 
 
-### [DOING @dev6] STAT-COMMON-013 — Bayesian priors and posterior summary contracts
+### [PARK] STAT-COMMON-013 — Bayesian priors and posterior summary contracts
 
 - Source: S154 / Chapter 8 / `Prior Distributions` (PDF pp. 152–154); S154 / Chapter 8 / `Bayesian Inference` (PDF pp. 154–156); S154 / Chapter 8 / `Summary Statistics` (PDF pp. 177–180); S154 / Chapter 7 / `Introduction to Mixed Modeling Procedures` (PDF pp. 135–148).
 - Scope: Establish shared interfaces for prior support, posterior samples, quantiles, and credible intervals; individual models own their prior families and parameterizations.
@@ -1022,7 +1023,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-common-024"></a>
 
-### [TODO] STAT-COMMON-024 — EFFECTPLOT Statement
+### [DOING @dev2] STAT-COMMON-024 — EFFECTPLOT Statement
 
 - Source: S154 / Chapter 20 / `EFFECTPLOT Statement` (PDF pp. 444–472).
 - Scope: Implement shared semantics, defaults, and applicability checks for EFFECTPLOT Statement; procedure-specific options and result integration belong to the corresponding PROC tickets.
@@ -2351,7 +2352,7 @@ Source: S154, Chapter 31, `The BGLIMM Procedure`, PDF pp. 1261–1364. Tasks in 
 
 <a id="stat-bglimm-001"></a>
 
-### [TODO] STAT-BGLIMM-001 — BGLIMM — Data input, variable roles, and basic options
+### [DOING @dev3] STAT-BGLIMM-001 — BGLIMM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 31 / `PROC BGLIMM Statement` (PDF pp. 1275–1283); S154 / Chapter 31 / `BY Statement` (PDF pp. 1283–1284); S154 / Chapter 31 / `Models with Missing Values` (PDF p. 1315); S154 / Chapter 31 / `Missing Data` (PDF p. 1323).
 - Scope: Integrate PROC BGLIMM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; Models with Missing Values; Missing Data; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -4845,7 +4846,7 @@ Source: S154, Chapter 49, `The GAMPL Procedure`, PDF pp. 3347–3420. Tasks in t
 
 <a id="stat-gampl-001"></a>
 
-### [DOING @dev2] STAT-GAMPL-001 — GAMPL — Data input, variable roles, and basic options
+### [PARK] STAT-GAMPL-001 — GAMPL — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 49 / `PROC GAMPL Statement` (PDF pp. 3356–3362); S154 / Chapter 49 / `FREQ Statement` (PDF p. 3363); S154 / Chapter 49 / `ID Statement` (PDF p. 3363); S154 / Chapter 49 / `WEIGHT Statement` (PDF p. 3374); S154 / Chapter 49 / `Missing Values` (PDF p. 3374).
 - Scope: Integrate PROC GAMPL declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement FREQ; ID; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -6448,7 +6449,7 @@ Source: S154, Chapter 57, `The HPCANDISC Procedure`, PDF pp. 4475–4502. Tasks 
 
 <a id="stat-hpcandisc-001"></a>
 
-### [DOING @dev3] STAT-HPCANDISC-001 — HPCANDISC — Data input, variable roles, and basic options
+### [PARK] STAT-HPCANDISC-001 — HPCANDISC — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 57 / `PROC HPCANDISC Statement` (PDF pp. 4483–4487); S154 / Chapter 57 / `BY Statement` (PDF p. 4487); S154 / Chapter 57 / `CLASS Statement` (PDF p. 4487); S154 / Chapter 57 / `FREQ Statement` (PDF pp. 4487–4488); S154 / Chapter 57 / `ID Statement` (PDF p. 4488); S154 / Chapter 57 / `VAR Statement` (PDF p. 4488); S154 / Chapter 57 / `WEIGHT Statement` (PDF pp. 4488–4489); S154 / Chapter 57 / `Missing Values` (PDF p. 4489).
 - Scope: Integrate PROC HPCANDISC declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLASS; FREQ; ID; VAR; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -9633,7 +9634,7 @@ Source: S154, Chapter 80, `The MCMC Procedure`, PDF pp. 6081–6376. Tasks in th
 
 <a id="stat-mcmc-001"></a>
 
-### [TODO] STAT-MCMC-001 — MCMC — Data input, variable roles, and basic options
+### [DOING @dev6] STAT-MCMC-001 — MCMC — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 80 / `PROC MCMC Statement` (PDF pp. 6099–6117); S154 / Chapter 80 / `BY Statement` (PDF pp. 6119–6120); S154 / Chapter 80 / `Handling of Missing Data` (PDF pp. 6221–6224).
 - Scope: Integrate PROC MCMC declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; Handling of Missing Data; apply this procedure's rules for missing values, variable roles, and observation selection.
