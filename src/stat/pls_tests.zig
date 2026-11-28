@@ -1,7 +1,9 @@
 //! STAT-PLS-001 permanent checks: PROC PLS declarations, defaults, loud
 //! boundaries, BY/ID and missing-value rules (S154 ch.95, physical
 //! pp.7686-7696, 7704). All data are invented; every expected number is
-//! hand-derived in the comment beside it, never copied from a run.
+//! hand-derived in the comment beside it, never copied from a run; the
+//! listings, the user errors and the default-NFAC NOTE were also confirmed
+//! on SAS 9.4 (one batched run, 2026-11-28).
 const std = @import("std");
 const t = std.testing;
 const proc = @import("../proc.zig");
@@ -174,8 +176,8 @@ test "STAT-PLS-001 user errors and loud gaps under the captured reporter" {
         "proc pls data=o nfac=1.5; model y = x1; run;",
         "proc pls data=o bogus; model y = x1; run;",
         "proc pls data=nothere; model y = x1; run;",
-        "proc pls data=o; id nope; model y = x1; run;",
         "proc pls data=o; model y = x1; by nope; run;",
+        "proc pls data=o nfac=0; model y = x1; run;", // SAS: minimum allowed value of 1
     };
     for (user) |src| try t.expectEqual(@as(u8, 1), try exitOf(a, ds, src));
     const gaps = [_][]const u8{
@@ -202,7 +204,6 @@ test "STAT-PLS-001 user errors and loud gaps under the captured reporter" {
         "proc pls data=o; model y = x1*x2; run;",
         "proc pls data=o; model y = x1; model y = x2; run;",
         "proc pls data=o nfac=1 nfac=1; model y = x1; run;",
-        "proc pls data=o nfac=0; model y = x1; run;",
         "proc pls data=o nfac=3; model y = x1 x2; run;", // more than min(p, N-1)
         "proc pls data=o; model y = y x1; run;",
     };
@@ -211,6 +212,18 @@ test "STAT-PLS-001 user errors and loud gaps under the captured reporter" {
         if (code != 2) std.debug.print("expected gap: {s}\n", .{src});
         try t.expectEqual(@as(u8, 2), code);
     }
+    // SAS 9.4 (verified): an unknown ID variable is an ERROR, the statement
+    // is deleted and the listing is still printed.
+    {
+        const e = try env(a, ds);
+        var out: std.ArrayList(u8) = .empty;
+        try pls.run(e.cx(a), &out, try lex.tokenize(a, "proc pls data=o; id nope; model y = x1; run;", &e.diags));
+        try t.expect(e.diags.hasErrors());
+        try has(try squash(a, out.items), "1 100.0000 100.0000 64.0000 64.0000");
+    }
+    // SAS 9.4 (verified): an empty data set is "No valid observations." (rc 1).
+    const none = try table(a, "z", &.{ "x", "y" }, &[_][2]f64{});
+    try t.expectEqual(@as(u8, 1), try exitOf(a, none, "proc pls data=z; model y = x; run;"));
     // A constant predictor cannot be scaled: loud, never a silent fit.
     const flat = [_][2]f64{ .{ 1, 1 }, .{ 1, 2 }, .{ 1, 3 } };
     try t.expectEqual(@as(u8, 2), try exitOf(a, try table(a, "f", &.{ "x", "y" }, &flat), "proc pls data=f; model y = x; run;"));

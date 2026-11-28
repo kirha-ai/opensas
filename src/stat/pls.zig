@@ -75,7 +75,7 @@ fn varList(cx: proc.ProcCtx, ds: *Dataset, body: []const lex.Token, what: []cons
         if (body[j].tag != .name) return proc.failGap(cx.diags, l, "PROC PLS: effect notation in the {s} statement is not implemented (STAT-PLS-003)", .{what});
         const names = try lists.next(a, ds, body, &j, cx.diags);
         for (names) |n| {
-            const ci = ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, l, "PROC PLS: variable {s} in the {s} statement is not on the input data set", .{ n, what });
+            const ci = ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, l, "Variable {s} not found.", .{n}); // SAS 9.4 wording
             if (numeric and ds.columns.items[ci].type != .num) return proc.failGap(cx.diags, l, "PROC PLS: character variable {s} in the {s} statement requires CLASS (STAT-PLS-003)", .{ n, what });
             if (std.mem.indexOfScalar(usize, into.items, ci) != null) return proc.failGap(cx.diags, l, "PROC PLS: a variable listed twice in the {s} statement is not verified", .{what});
             try into.append(a, ci);
@@ -112,9 +112,18 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             i = j;
         } else if (eq(word, "nfac") and valued) {
             // p.7690: NFAC=n, a nonnegative integer.
-            const v = if (at(t, i + 2, .number)) std.fmt.parseFloat(f64, t[i + 2].text) catch -1 else -1;
-            if (!(v >= 0) or v != @floor(v) or v > 1e6) return cx.diags.fail(error.ParseError, t[i].line, "PROC PLS: NFAC= must be a nonnegative integer", .{});
-            if (v == 0) return gap(cx.diags, t[i].line, "PROC PLS: NFAC=0 is not verified", .{});
+            const neg = at(t, i + 2, .minus);
+            const ni = if (neg) i + 3 else i + 2;
+            var v = if (at(t, ni, .number)) std.fmt.parseFloat(f64, t[ni].text) catch -1 else -1;
+            if (neg and v >= 0) {
+                v = -v;
+                if (v == @floor(v)) return cx.diags.fail(error.ParseError, t[i].line, "The parameter value {d} is less than the minimum allowed value of 1.", .{v});
+                return cx.diags.fail(error.ParseError, t[i].line, "PROC PLS: NFAC= must be a positive integer", .{});
+            }
+            // SAS 9.4: a value below 1 is "less than the minimum allowed
+            // value of 1" and the step stops; a non-integer is a syntax error.
+            if (at(t, i + 2, .number) and v < 1 and v == @floor(v)) return cx.diags.fail(error.ParseError, t[i].line, "The parameter value {d} is less than the minimum allowed value of 1.", .{v});
+            if (!(v >= 1) or v != @floor(v) or v > 1e6) return cx.diags.fail(error.ParseError, t[i].line, "PROC PLS: NFAC= must be a positive integer", .{});
             s.nfac = @intFromFloat(v);
             i += 3;
         } else if (eq(word, "noprint") and !valued) {
@@ -168,7 +177,20 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             // p.7696: ID labels observations in plots (STAT-PLS-008); the
             // variables must exist, and repeated ID statements accumulate.
             if (end == i + 1) return invalid(cx, t, end);
-            try varList(cx, ds, t[i + 1 .. end], "ID", false, &ids);
+            // SAS 9.4: an unknown ID variable is an ERROR, the ID statement
+            // is deleted and the analysis still runs (verified listing).
+            var unknown: ?[]const u8 = null;
+            var j: usize = i + 1;
+            while (j < end) {
+                const names = try lists.next(a, ds, t[0..end], &j, cx.diags);
+                for (names) |n| if (ds.indexOf(n) == null and unknown == null) {
+                    unknown = n;
+                };
+            }
+            if (unknown) |n| {
+                try cx.diags.recoverableErr(t[i].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(a, n)});
+                try cx.diags.note(t[i].line, "The previous statement has been deleted.", .{});
+            } else try varList(cx, ds, t[i + 1 .. end], "ID", false, &ids);
         } else if (eq(word, "model")) {
             // p.7696: only one MODEL statement.
             if (model_seen) return gap(cx.diags, t[i].line, "PROC PLS: more than one MODEL statement is not verified", .{});
@@ -204,7 +226,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         i = end + 1;
     }
     // p.7686: the MODEL statement is required.
-    if (!model_seen) return cx.diags.fail(error.ParseError, line(t, 0), "PROC PLS: a MODEL statement is required", .{});
+    if (!model_seen) return cx.diags.fail(error.ParseError, line(t, 0), "No MODEL specified.", .{});
     for (resp.items) |ci| if (std.mem.indexOfScalar(usize, pred.items, ci) != null)
         return gap(cx.diags, line(t, 0), "PROC PLS: variable {s} as both response and predictor is not verified", .{ds.columns.items[ci].name});
     // p.7693: if more than one BY statement is specified, only the last is used.
@@ -346,7 +368,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const q = s.responses.len;
     const upper = try std.ascii.allocUpperString(a, ds.name);
     const dsname = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{upper}) else upper;
-    if (ds.rows.items.len == 0) return gap(cx.diags, l0, "PROC PLS: an empty input data set is not verified", .{});
+    // SAS 9.4: an empty input data set is "No valid observations." (rc 1).
+    if (ds.rows.items.len == 0) return cx.diags.fail(error.ParseError, l0, "No valid observations.", .{});
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     for (groups) |group| {
         // p.7704 (default MISSING=NONE, p.7689): an observation with any
@@ -371,7 +394,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.Exhausted => return gap(cx.diags, l0, "PROC PLS: more factors than the data support (exhausted X'Y) is not verified", .{}),
         };
         // SAS 9.4 log (default NFAC=, no CV=).
-        if (s.nfac == null) try cx.diags.note(l0, "Maximum number of factors to extract set to {d}.  This may be too high; you should consider using either the NFAC= option or the CV= option to set the number of factors.", .{nfac});
+        // SAS 9.4 log: with BY, each group's NOTE is followed by the BY-group NOTE.
+        if (s.nfac == null) {
+            try cx.diags.note(l0, "Maximum number of factors to extract set to {d}.  This may be too high; you should consider using either the NFAC= option or the CV= option to set the number of factors.", .{nfac});
+            if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, group.rows[0], s.by_cols);
+        }
         if (s.noprint) continue;
         var byline: []const u8 = "";
         if (s.by_cols.len > 0) {
