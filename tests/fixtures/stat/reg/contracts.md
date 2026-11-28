@@ -237,6 +237,31 @@ after RUN replaces the earlier restrictions, prints nothing at RUN and is listed
 by PRINT; DELETE of an unrestricted variable keeps the remaining restriction
 (`stat_reg_restrict_interactive.sas`).
 
+Aliased models (SAS 9.4 probes 2026-11-28, `stat_reg_restrict_aliased.sas`).
+The applied set is chosen by the same in-order scan of H=RGR' with the
+generalized inverse G (zero rows for aliased columns), so equations that only
+involve aliased parameters (`w=1, u=0`) are listed `RESTRICT 0 0 0 . .` and a
+redundant later equation is not applied. When the applied rows make the
+bordered matrix [X'WX R'; R 0] nonsingular, its inverse gives b, lambda,
+Cov(b) (leading block) and Var(lambda) (minus the trailing block); every DF is
+1 and no rank note is listed. For `model y=x z w; restrict x=0` on the
+four-row sample (w=x+z) this gives by hand intercept 10, z -4, w 3, SSE 4 on
+1 DF. A non-estimable equation has an identically-zero multiplier (zero
+variance); SAS lists its residue (-6.2172E-16 with `.` SE, or 9.2855E-16 /
+SE 1.851004E-7 / 0.00 / 1.0000*), opensas lists `0 . . .`, the same
+exact-zero convention as fixed parameters. Estimable equations (rows of R in
+the row space of X'WX: `intercept=10`, `x=z`) keep the aliasing, and the G
+projection is exact (0 rows and B labels as unrestricted). An equation that
+only partly resolves the aliasing (two aliases, `x=0`: SAS re-sweeps w, keeps
+`u = - 2 * z + w`) is a loud gap (`stat_reg_restrict_gaps.sas`).
+
+NOINT (probes N1/N2/D6/P5, `stat_reg_restrict_noint.sas`): every NOINT
+listing, raw or restricted, prints "NOTE: No intercept in model. R-Square is
+redefined." after the observation counts and before any Weight line; the
+fully constrained NOINT fit has Model DF 0 and missing MS/F/p. DELETE scans
+its list in order and stops at the first restricted variable with the ERROR;
+variables before it are deleted (`stat_reg_restrict_delete_mixed.sas`).
+
 ## Model selection on finite candidate sets
 
 SAS/STAT15.4 physical pp.8613–8617 defines the nine selection methods,

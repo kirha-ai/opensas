@@ -85,7 +85,7 @@ fn fitModel(cx: proc.ProcCtx, spec: Spec, model: Model, rows: []const []const Va
     rescaleFrequencyInference(&fitted.fit, @intFromFloat(count));
     const restrictions = @import("reg_restrict.zig").apply(cx.arena, &fitted.fit, input.x, input.y, w, model.restrictions) catch |err| {
         if (err == error.OutOfMemory) return err;
-        return proc.failGap(cx.diags, 0, "PROC REG: aliased or fully constrained RESTRICT systems are not implemented", .{});
+        return proc.failGap(cx.diags, 0, "PROC REG: RESTRICT equations that only partly resolve an aliased model are not implemented", .{});
     };
     // SAS 9.4 (REG-007 probe): an applied equation involving INTERCEPT turns
     // the ANOVA into the NOINT form (Uncorrected Total DF n, model DF = rank,
@@ -95,9 +95,6 @@ fn fitModel(cx: proc.ProcCtx, spec: Spec, model: Model, rows: []const []const Va
     if (model.intercept) for (model.restrictions, restrictions) |restriction, multiplier| {
         if (multiplier.applied and restriction.coefficients[0] != 0) intercept_restricted = true;
     };
-    // The NOINT listing note ("No intercept in model. R-Square is redefined.")
-    // is not rendered yet, so a fully constrained NOINT system stays a gap.
-    if (restrictions.len > 0 and !model.intercept and fitted.fit.rank == 0) return proc.failGap(cx.diags, 0, "PROC REG: fully constrained NOINT RESTRICT systems are not implemented", .{});
     // A negative model SS prints `.` (probe C9/E1). Only the corrected-total
     // form also warns in SAS 9.4 (E1: restrict x=50); C9 logs no warning.
     if (restrictions.len > 0 and model.intercept and !intercept_restricted and fitted.fit.sse > fitted.fit.sst)
@@ -537,11 +534,12 @@ pub const Session = struct {
                 if (std.mem.indexOfScalar(usize, model.regressors, ci) == null) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE of inactive variable {s} is not implemented", .{selected.ds.columns.items[ci].name});
             };
         }
-        // SAS 9.4 (probe C11): DELETE of a variable with a nonzero RESTRICT
-        // coefficient logs an ERROR, keeps the variable, and still relabels
-        // and refits. A mixed list (some deletable) is not SAS-verified.
-        var restricted_count: usize = 0;
-        if (!adding) for (requested) |ci| {
+        // SAS 9.4 (probes C11, M1/M2): DELETE scans its list in order; the
+        // first variable with a nonzero RESTRICT coefficient logs an ERROR
+        // and stops the scan (earlier variables are deleted, it and later
+        // ones are kept); the model is still relabelled and refitted.
+        var first_restricted: ?usize = null;
+        if (!adding) for (requested, 0..) |ci, position| {
             const used = for (selected.models) |model| {
                 const offset: usize = if (model.intercept) 1 else 0;
                 const k = std.mem.indexOfScalar(usize, model.regressors, ci).?;
@@ -550,12 +548,11 @@ pub const Session = struct {
                 } else false) break true;
             } else false;
             if (used) {
-                restricted_count += 1;
-                try cx.diags.recoverableErr(tokens[0].line, "Variable {s} cannot be deleted because it is used in a RESTRICT statement.", .{selected.ds.columns.items[ci].name});
+                first_restricted = position;
+                break;
             }
         };
-        if (restricted_count > 0 and restricted_count < requested.len) return proc.failGap(cx.diags, tokens[0].line, "PROC REG: DELETE mixing restricted and unrestricted variables is not implemented", .{});
-        const variables = if (restricted_count > 0) requested[0..0] else requested;
+        const variables = if (first_restricted) |position| requested[0..position] else requested;
         const labels = if (self.base_labels.len > 0) self.base_labels else blk: {
             const names = try cx.arena.alloc([]const u8, selected.models.len);
             for (names, selected.models) |*name, model| name.* = model.label;
@@ -605,6 +602,7 @@ pub const Session = struct {
             if (!adding or std.mem.indexOfScalar(usize, old_models[0].regressors, ci) == null)
                 try cx.diags.note(tokens[0].line, "Variable {s} is {s}.", .{ selected.ds.columns.items[ci].name, if (adding) @as([]const u8, "added") else "deleted" });
         }
+        if (first_restricted) |position| try cx.diags.recoverableErr(tokens[0].line, "Variable {s} cannot be deleted because it is used in a RESTRICT statement.", .{selected.ds.columns.items[requested[position]].name});
         try cx.diags.note(tokens[0].line, "Due to {s} {s} statement, the model label is now {s}.", .{ if (adding) @as([]const u8, "an") else "a", if (adding) @as([]const u8, "ADD") else "DELETE", models[0].label });
     }
 

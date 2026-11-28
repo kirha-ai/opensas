@@ -200,8 +200,10 @@ test "REG007 malformed restrictions and unsupported singular systems fail visibl
         try std.testing.expect(d.hasErrors());
         try std.testing.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
+    try aliasColumns(a, &lib);
     for ([_][]const u8{
-        "proc reg data=sample outest=bad; model y=x z / noint; restrict x=0; restrict z=0; run;",
+        // Probe P1: x=0 resolves only one of the aliases w=x+z, u=x-z.
+        "proc reg data=sample outest=bad; model y=x z w u; restrict x=0; run;",
     }) |source| {
         var d = diag.Diagnostics.init(a);
         diag.resetGap();
@@ -211,6 +213,55 @@ test "REG007 malformed restrictions and unsupported singular systems fail visibl
         try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try std.testing.expect(lib.find("bad") == null);
     }
+}
+
+fn aliasColumns(a: A, lib: *Library) !void {
+    const ds = lib.find("sample").?;
+    if (ds.indexOf("w") != null) return;
+    _ = try ds.addColumn("w", .num);
+    _ = try ds.addColumn("u", .num);
+    for (ds.rows.items, 0..) |old, i| {
+        const row = try a.alloc(@import("../value.zig").Value, 5);
+        @memcpy(row[0..3], old);
+        row[3] = .{ .num = old[0].num + old[1].num };
+        row[4] = .{ .num = old[0].num - old[1].num };
+        ds.rows.items[i] = row;
+    }
+}
+
+test "REG007 aliased model restrictions solve the bordered system and NOINT fits note R-Square" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    var d = diag.Diagnostics.init(a);
+    try fixture(a, &lib);
+    try aliasColumns(a, &lib);
+    // w=x+z. With x=0 the restricted design (1, z, w) is full rank; by hand
+    // z'z=10, z'w=18, w'w=36, z'y=14, w'y=36 (all centred), so bz=-4, bw=3,
+    // intercept 10, residuals (1,-1,-1,1), SSE 4 on 1 DF (SAS probe C8).
+    const listing = try run(.{ .arena = a, .lib = &lib, .diags = &d }, "proc reg data=sample outest=est; model y=x z w; restrict x=0; run;");
+    try std.testing.expect(!d.hasErrors());
+    const est = lib.find("est").?;
+    try std.testing.expectEqual(@as(f64, 0), number(est, 0, "x"));
+    try std.testing.expectApproxEqAbs(@as(f64, 10), number(est, 0, "Intercept"), 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, -4), number(est, 0, "z"), 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 3), number(est, 0, "w"), 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 2), number(est, 0, "_RMSE_"), 1e-12);
+    // No rank note; the non-estimable equation's multiplier is identically 0.
+    try std.testing.expect(std.mem.indexOf(u8, listing, "not full rank") == null);
+    try std.testing.expect(std.mem.indexOf(u8, listing, "RESTRICT -1 0 . . .\n") != null);
+    // Equations on aliased parameters only are not applied (probe P3).
+    const unapplied = try run(.{ .arena = a, .lib = &lib, .diags = &d }, "proc reg data=sample; model y=x z w; restrict w=1; run;");
+    try std.testing.expect(std.mem.indexOf(u8, unapplied, "RESTRICT 0 0 0 . .\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, unapplied, "w 0 0 . . .\n") != null);
+    // Fully constrained NOINT: x=2, z=0 gives residuals y-2x=(10,10,8,12),
+    // SSE 408 on 4 DF, Model DF 0 and the NOINT note (SAS probe D6 shape).
+    const noint = try run(.{ .arena = a, .lib = &lib, .diags = &d }, "proc reg data=sample; model y=x z / noint; restrict x=2, z=0; run;");
+    try std.testing.expect(!d.hasErrors());
+    try std.testing.expect(std.mem.indexOf(u8, noint, "NOTE: No intercept in model. R-Square is redefined.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, noint, "Model 0 ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, noint, "Error 4 408.00000 102.00000") != null);
 }
 
 test "REG007 precision weights and replicated frequencies rescale restricted covariance correctly" {

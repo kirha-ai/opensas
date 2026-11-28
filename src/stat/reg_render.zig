@@ -69,6 +69,10 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
     // STAT-REG-001: SAS prints no observation counts for TYPE=CORR/COV/SSCP input.
     if (spec.summary) try out.appendSlice(a, "\n") else try out.print(a, "\n\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ read, used });
     if (spec.freq != null) try out.print(a, "Sum of Frequencies Used {d}\n", .{r.n});
+    // SAS 9.4 (REG-007 probes N1/N2/D6/P5): every NOINT fit, raw or
+    // restricted, notes the uncorrected R-Square before any Weight line.
+    // ponytail: placement relative to a FREQ line is not SAS-verified.
+    if (!model.intercept) try out.appendSlice(a, "\nNOTE: No intercept in model. R-Square is redefined.\n");
     if (spec.weight) |ci| try out.print(a, "\nWeight: {s}\n", .{spec.ds.columns.items[ci].name});
     try out.appendSlice(a, "\nAnalysis of Variance\n\nSum of Mean\nSource DF Squares Square F Value Pr > F\n\n");
     try out.print(a, "Model {s} {s} {s} {s} {s}\nError {s} {s} {s}\n{s} Total {s} {s}\n\n", .{ try number(a, r.df_model, 0), try statistic(a, r.ss_model), try statistic(a, r.ms_model), try fValue(a, r.f), try probability(a, r.p), try number(a, r.df_error, 0), try statistic(a, r.ss_error), try statistic(a, r.ms_error), if (model.intercept and !r.intercept_restricted) @as([]const u8, "Corrected") else "Uncorrected", try number(a, r.df_total, 0), try statistic(a, r.ss_total) });
@@ -105,7 +109,9 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
             try out.append(a, '\n');
             continue;
         }
-        try out.print(a, "RESTRICT{s} -1 {s} {s} {s} {s}*", .{ if (labels) @as([]const u8, " ") else "", try statistic(a, restriction.estimate), try statistic(a, restriction.se), try number(a, restriction.t, 2), try probability(a, restriction.probability) });
+        // A missing SE marks an identically-zero multiplier (aliased model,
+        // probe C8): SAS shows no beta-distribution asterisk there.
+        try out.print(a, "RESTRICT{s} -1 {s} {s} {s} {s}{s}", .{ if (labels) @as([]const u8, " ") else "", try statistic(a, restriction.estimate), try statistic(a, restriction.se), try number(a, restriction.t, 2), try probability(a, restriction.probability), if (std.math.isNan(restriction.se)) @as([]const u8, "") else "*" });
         if (model.tol) try out.appendSlice(a, " .");
         if (model.vif) try out.appendSlice(a, " .");
         try out.append(a, '\n');
