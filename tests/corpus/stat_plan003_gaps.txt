@@ -1,3 +1,0 @@
-# corpus assertions
-empty-listing
-stderr-count 2 PERM or COMB treatment with m greater than 2

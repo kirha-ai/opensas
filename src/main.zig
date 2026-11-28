@@ -291,6 +291,8 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
         try runExpanded(&ctx, remainder, chunks.len == 1);
         chunk_line += std.mem.count(u8, chunk, "\n");
     }
+    // STAT-PLAN-004: a PROC PLAN left open at the end of the program.
+    try sas.plan.finish(diags);
 
     if (io) |iov| try writeLibOutputs(a, iov, &lib, libref_list.items, loaded_ro.items);
 }
@@ -405,6 +407,11 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
     // preload in `interpret` never saw it. Load any still-missing members now.
     if (ctx.io) |iov| try loadLibInputs(a, iov, ctx.lib, ctx.librefs.items, toks, ctx.loaded_ro, ctx.damaged, ctx.diags);
     if (try sas.anova.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
+    // STAT-PLAN-004: an open PROC PLAN takes the leading PLAN statements.
+    if (try sas.plan.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) |n| {
+        if (n >= toks.len or toks[n].tag == .eof) return;
+        toks = toks[n..];
+    }
     try sas.catmod.applyTitles(a, ctx.globals, ctx.diags, toks);
     if (try sas.catmod.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
     if (ctx.glm_session) |*session| {

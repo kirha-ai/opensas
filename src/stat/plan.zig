@@ -14,9 +14,11 @@
 //! PERM and COMB (STAT-PLAN-003) cycle deterministically through the
 //! lexicographic arrangements / combinations and draw nothing. RANDOM
 //! TREATMENTS (STAT-PLAN-002) draw interleaved with the lowest plot factor,
-//! see `Gen.level`. Everything else (value settings, interactive RUN groups)
-//! is a D-009 gap
-//! raised before any output.
+//! see `Gen.level`. STAT-PLAN-004 adds interactive RUN groups (`Session`,
+//! `continuation`), TREATMENTS attachment (`parseGroup`), the SEED= restart
+//! of plans with treatments (`runGroup`) and PERM/COMB treatments wider than
+//! the lowest plot factor. Everything else (value settings, ...) is a D-009
+//! gap raised before any output.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -42,6 +44,10 @@ pub const Factor = struct {
     count: usize = 0,
     /// PERM / COMB: the last selection generated (null before the first).
     state: ?[]usize = null,
+    /// STAT-PLAN-004: a PERM/COMB treatment with m above the lowest plot
+    /// factor's m: the selection being consumed and the next position.
+    buf: []const usize = &.{},
+    pos: usize = 0,
 };
 
 pub const Spec = struct {
@@ -62,6 +68,11 @@ pub const Spec = struct {
     /// FACTORS/TREATMENTS warnings, listed after the start-seed NOTE as SAS
     /// 9.4 logs them.
     warnings: []const []const u8 = &.{},
+    /// STAT-PLAN-004: each plan's FACTORS line, the OUTPUT line, and where
+    /// the statements after the PROC PLAN statement start.
+    plan_lines: []const usize = &.{},
+    out_line: usize = 0,
+    next: usize = 0,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -188,7 +199,6 @@ fn parseSelections(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: us
 }
 
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
-    const a = cx.arena;
     var s: Spec = .{ .seed = 0, .line = lineOf(t, 0) };
     var have_seed = false;
     var i: usize = 2;
@@ -218,12 +228,54 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // ponytail: SAS's clock-to-seed mapping is unpublished; any clock value in
     // 1..2^31-2 drives the same generator, and the NOTE reports it truthfully.
     if (!have_seed) s.seed = clockSeed();
-    i += 1;
+    s.next = i + 1;
+    return s;
+}
+
+/// STAT-PLAN-004: PROC PLAN state that survives RUN groups (p.7595, "Using
+/// PROC PLAN Interactively"). Verified (SAS 9.4): the random stream
+/// continues across RUN groups, a TREATMENTS statement with no plan to
+/// attach to stays pending for the next FACTORS statement (also across RUN
+/// groups), and QUIT or the next step boundary executes statements still
+/// waiting for a RUN.
+pub const Session = struct {
+    seed: i64,
+    ordered: bool,
+    rng: Rng,
+    line: usize,
+    pending: ?[]Factor = null,
+    factors_seen: bool = false,
+    /// Whether an end-seed NOTE was logged yet.
+    noted: bool = false,
+    /// Statements after the last RUN, waiting for RUN/QUIT/step end.
+    held: std.ArrayList(lex.Token) = .empty,
+};
+
+/// One RUN group: statements from `i` through its RUN/QUIT (or the end).
+const Group = struct { spec: Spec, next: usize, closed: bool, quit: bool };
+
+fn parseGroup(cx: proc.ProcCtx, t: []const lex.Token, start: usize, sess: *Session) diag.Error!Group {
+    const a = cx.arena;
+    var s: Spec = .{ .seed = sess.seed, .ordered = sess.ordered, .line = lineOf(t, start) };
+    var i = start;
     var plans: std.ArrayList([]Factor) = .empty;
     var noprint: std.ArrayList(bool) = .empty;
-    var seen_run = false;
     var trts: std.ArrayList([]Factor) = .empty;
     var warns: std.ArrayList([]const u8) = .empty;
+    var lines: std.ArrayList(usize) = .empty;
+    // Verified (SAS 9.4) TREATMENTS attachment: a TREATMENTS statement
+    // applies to every plan of the group defined since the previous
+    // TREATMENTS statement (factors a; factors b; treatments t -> both);
+    // consecutive TREATMENTS statements replace each other on those plans
+    // (factors a; factors b; treatments t; treatments u -> both get u); a
+    // plan defined after the last TREATMENTS has none (factors a; treatments
+    // t; factors b -> b has none); with no plan to attach to it stays
+    // pending for the next FACTORS statement only.
+    var unassigned: std.ArrayList(usize) = .empty;
+    var last_block: []const usize = &.{};
+    var prev_trt = false;
+    var closed = false;
+    var quit = false;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
             i += 1;
@@ -232,12 +284,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         const l = t[i].line;
         const end = endOf(t, i);
         if (kw(t, i, "run") or kw(t, i, "quit")) {
-            seen_run = true;
+            quit = kw(t, i, "quit");
+            closed = true;
             i = end;
-            continue;
+            break;
         }
         if (!at(t, i, .name)) return invalid(cx, t, i);
-        if (seen_run) return gap(cx, l, "statements after the first RUN (interactive use) are not implemented (STAT-PLAN-004)", .{});
         if (kw(t, i, "factors")) {
             var stop = end;
             var np = false;
@@ -252,34 +304,44 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 break;
             };
             if (s.out != null) return gap(cx, l, "a FACTORS statement after OUTPUT is not implemented (STAT-PLAN-006)", .{});
-            const fs = try parseSelections(cx, t, i + 1, stop, s.ordered, &warns);
+            const fs = try parseSelections(cx, t, i + 1, stop, sess.ordered, &warns);
             if (fs.len == 0) return invalid(cx, t, i + 1);
             try plans.append(a, fs);
             try noprint.append(a, np);
-            try trts.append(a, &.{});
-        } else if (kw(t, i, "treatments")) {
-            if (plans.items.len == 0) return gap(cx, l, "TREATMENTS without a preceding FACTORS statement is not implemented (STAT-PLAN-004)", .{});
-            if (s.out != null) return gap(cx, l, "TREATMENTS after OUTPUT is not implemented (STAT-PLAN-006)", .{});
-            const ts = try parseSelections(cx, t, i + 1, end, s.ordered, &warns);
-            if (ts.len == 0) return invalid(cx, t, i + 1);
-            const plot = plans.items[plans.items.len - 1];
-            const low = plot[plot.len - 1].m;
-            for (ts) |tf| {
-                for (plot) |pf| if (eq(pf.name, tf.name)) return cx.diags.fail(error.ParseError, l, "Duplicate factor names.", .{});
-                // Verified (SAS 9.4) message text.
-                if (tf.m < low) return cx.diags.fail(error.ParseError, l, "The m values for all treatments must be greater than or equal to {d}, the m value for the lowest plot factor.", .{low});
-                // Verified (SAS 9.4): a PERM/COMB treatment with m above the
-                // lowest plot factor's m does not restart per row (3 of 4
-                // perm under b=2 lists 1 2 / 3 1 / 2 4 / 1 3); that stream
-                // is not implemented.
-                if ((tf.kind == .perm or tf.kind == .comb) and tf.m > low) return gap(cx, l, "a PERM or COMB treatment with m greater than {d} (the lowest plot factor's m) is not implemented (STAT-PLAN-004)", .{low});
+            try lines.append(a, l);
+            if (sess.pending) |pt| {
+                try trts.append(a, pt);
+                sess.pending = null;
+            } else {
+                try trts.append(a, &.{});
+                try unassigned.append(a, plans.items.len - 1);
             }
-            // Verified (SAS 9.4): a repeated TREATMENTS statement replaces
-            // the earlier one for the current plan.
-            trts.items[trts.items.len - 1] = ts;
+            sess.factors_seen = true;
+            prev_trt = false;
+        } else if (kw(t, i, "treatments")) {
+            if (s.out != null) return gap(cx, l, "TREATMENTS after OUTPUT is not implemented (STAT-PLAN-006)", .{});
+            const ts = try parseSelections(cx, t, i + 1, end, sess.ordered, &warns);
+            if (ts.len == 0) return invalid(cx, t, i + 1);
+            var targets: []const usize = undefined;
+            if (prev_trt) targets = last_block else {
+                targets = try a.dupe(usize, unassigned.items);
+                last_block = targets;
+                unassigned.clearRetainingCapacity();
+            }
+            if (targets.len == 0) {
+                // Verified (SAS 9.4): one TREATMENTS before any FACTORS waits
+                // for the next FACTORS; a second one is this ERROR and stops
+                // the step.
+                if (!sess.factors_seen and sess.pending != null) return cx.diags.fail(error.ParseError, l, "The TREATMENTS statement must follow a FACTORS statement.", .{});
+                sess.pending = ts;
+            }
+            for (targets) |pi| {
+                for (plans.items[pi]) |pf| for (ts) |tf| if (eq(pf.name, tf.name)) return cx.diags.fail(error.ParseError, l, "Duplicate factor names.", .{});
+                trts.items[pi] = ts;
+            }
+            prev_trt = true;
         } else if (kw(t, i, "output")) {
             if (s.out != null) return gap(cx, l, "a repeated OUTPUT statement is not implemented (STAT-PLAN-006)", .{});
-            if (plans.items.len == 0) return gap(cx, l, "OUTPUT without a preceding FACTORS statement is not implemented (STAT-PLAN-006)", .{});
             var k = i + 1;
             while (k < end) {
                 if ((kw(t, k, "out") or kw(t, k, "data")) and at(t, k + 1, .eq) and at(t, k + 2, .name)) {
@@ -298,20 +360,18 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             }
             // p.7579: "The OUT= option is required."
             if (s.out == null) return cx.diags.fail(error.ParseError, l, "PROC PLAN: the OUTPUT statement requires OUT=", .{});
+            s.out_line = l;
+            prev_trt = false;
         } else return invalid(cx, t, i);
         i = end;
     }
     s.plans = plans.items;
     s.noprint = noprint.items;
-    // Whether a later plan inherits earlier TREATMENTS is not verified.
-    var any_trt = false;
-    for (trts.items) |ts| {
-        if (ts.len > 0) any_trt = true else if (any_trt) return gap(cx, s.line, "a FACTORS statement after a plan with TREATMENTS is verified only when it has its own TREATMENTS; a plan without one is not implemented (STAT-PLAN-004)", .{});
-    }
     s.plan_treatments = trts.items;
+    s.plan_lines = lines.items;
     s.warnings = warns.items;
     if (trts.items.len > 0) s.treatments = trts.items[trts.items.len - 1];
-    return s;
+    return .{ .spec = s, .next = i, .closed = closed, .quit = quit };
 }
 
 /// m or n of a selection: truncated toward zero; below 1 is the verified
@@ -476,6 +536,22 @@ const Gen = struct {
             const fields = try g.a.alloc([]const usize, 1 + g.treatments.len);
             fields[0] = sel;
             for (g.treatments, 1..) |*tf, k| {
+                if ((tf.kind == .perm or tf.kind == .comb) and tf.m > f.m) {
+                    // Verified (SAS 9.4): such a treatment's successive
+                    // selections are consumed as one stream, one value per
+                    // cell (3 of 4 PERM under b=2: 1 2 / 3 1 / 2 4 / 1 3).
+                    const v = try g.a.alloc(usize, f.m);
+                    for (v) |*x| {
+                        if (tf.pos >= tf.buf.len) {
+                            tf.buf = try g.deterministic(tf);
+                            tf.pos = 0;
+                        }
+                        x.* = tf.buf[tf.pos];
+                        tf.pos += 1;
+                    }
+                    fields[k] = v;
+                    continue;
+                }
                 const v = if (tf.kind == .random) tpools[k - 1] else try g.deterministic(tf);
                 fields[k] = v[0..f.m];
             }
@@ -731,32 +807,200 @@ fn writeOutput(cx: proc.ProcCtx, s: Spec, factors: []const Factor, rows: []const
     try noteDataset(cx, member, o);
 }
 
-pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
+/// Generate, list and output one RUN group's plans.
+fn runGroup(cx: proc.ProcCtx, body: *Out, sess: *Session, s: Spec) diag.Error!void {
     const a = cx.arena;
-    const s = try parse(cx, t);
-    var rng: Rng = .{ .state = @intCast(s.seed) };
-    var body: Out = .empty;
     var last_rows: []const Row = &.{};
+    var last_factors: []const Factor = &.{};
+    var last_trts: []Factor = &.{};
+    for (s.warnings) |w| try cx.diags.warnStatus(s.line, "{s}", .{w});
     // Every plan is generated and rendered before anything is listed or
     // written, so a gap never leaves a partial listing behind.
-    for (s.plans, s.noprint, s.plan_treatments) |factors, np, treatments| {
-        var g: Gen = .{ .a = a, .rng = &rng, .factors = factors, .treatments = treatments };
+    var page: Out = .empty;
+    for (s.plans, s.noprint, s.plan_treatments, 0..) |factors, np, treatments0, pi| {
+        const pl = if (pi < s.plan_lines.len) s.plan_lines[pi] else s.line;
+        if (treatments0.len > 0) {
+            const low = factors[factors.len - 1].m;
+            var bad = false;
+            for (treatments0) |tf| {
+                if (tf.m < low) bad = true;
+            }
+            if (bad) {
+                // Verified (SAS 9.4): this plan is skipped, the others of the
+                // group are still produced.
+                try cx.diags.report(.err, pl, "The m values for all treatments must be greater than or equal to {d}, the m value for the lowest plot factor.", .{low});
+                try cx.diags.warn(pl, "Plan not produced because of errors.", .{});
+                continue;
+            }
+            // Verified (SAS 9.4): a plan with treatments is generated from
+            // the SEED= value again (Figure 93.2 as printed: the second RUN
+            // group lists the one-group plan and ends at seed 1400568975
+            // after 24 draws); a plan without treatments continues the
+            // stream where the last plan left it.
+            sess.rng.state = @intCast(sess.seed);
+        }
+        // Each plan restarts its treatments' CYCLIC/PERM/COMB state.
+        const treatments = try a.dupe(Factor, treatments0);
+        var g: Gen = .{ .a = a, .rng = &sess.rng, .factors = factors, .treatments = treatments };
         try g.level(0, &.{});
         last_rows = g.rows.items;
+        last_factors = factors;
+        last_trts = treatments;
         if (np) continue;
-        try body.appendSlice(a, "\nThe PLAN Procedure\n\n");
+        try page.appendSlice(a, "\nThe PLAN Procedure\n\n");
         if (treatments.len > 0) {
-            try infoTable(a, &body, factors, "Plot Factors");
-            try infoTable(a, &body, treatments, "Treatment Factors");
-        } else try infoTable(a, &body, factors, null);
-        try planTable(cx, &body, factors, treatments, g.rows.items);
+            try infoTable(a, &page, factors, "Plot Factors");
+            try infoTable(a, &page, treatments, "Treatment Factors");
+        } else try infoTable(a, &page, factors, null);
+        try planTable(cx, &page, factors, treatments, g.rows.items);
     }
+    if (s.out) |member| {
+        if (s.plans.len == 0) {
+            // Verified (SAS 9.4): an OUTPUT statement in a RUN group with no
+            // FACTORS statement; the data set is still created, empty.
+            try cx.diags.report(.err, s.out_line, "No plan to output.", .{});
+            try cx.diags.warn(s.out_line, "Statement ignored because of errors.", .{});
+            const o = try a.create(Dataset);
+            o.* = Dataset.init(a, member);
+            try cx.lib.put(member, o);
+            try noteDataset(cx, member, o);
+        } else if (last_factors.len > 0) {
+            var so = s;
+            so.treatments = last_trts;
+            try writeOutput(cx, so, last_factors, last_rows);
+        }
+    }
+    try body.appendSlice(a, page.items);
+}
+
+/// Parse and run every complete RUN group in `t` from `start`; statements
+/// after the last RUN are held for the next group. Returns true after QUIT.
+fn runGroups(cx: proc.ProcCtx, out: *Out, sess: *Session, t: []const lex.Token, start: usize) diag.Error!bool {
+    var i = start;
+    while (true) {
+        while (i < t.len and at(t, i, .semicolon)) i += 1;
+        if (i >= t.len or at(t, i, .eof)) return false;
+        const g0 = try parseGroup(cx, t, i, sess);
+        if (!g0.closed) {
+            try sess.held.appendSlice(cx.arena, t[i..g0.next]);
+            return false;
+        }
+        if (g0.quit) i = g0.next;
+        if (g0.spec.plans.len == 0 and g0.spec.out == null and g0.spec.warnings.len == 0) {
+            if (g0.quit) return true;
+            i = g0.next;
+            continue;
+        }
+        try runGroup(cx, out, sess, g0.spec);
+        // ponytail: SAS logs the end seed once, when the procedure ends; a
+        // RUN group has no later hook here, so each group logs the seed it
+        // ends with (the last NOTE is the procedure's end seed).
+        try cx.diags.note(g0.spec.line, "At the  end  of processing, random number seed={d}.", .{sess.rng.state});
+        sess.noted = true;
+        if (g0.quit) return true;
+        i = g0.next;
+    }
+}
+
+var open_session: ?Session = null;
+
+fn forget() void {
+    open_session = null;
+}
+
+pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
+    forget();
+    const a = cx.arena;
+    const s = try parse(cx, t);
+    var sess: Session = .{ .seed = s.seed, .ordered = s.ordered, .rng = .{ .state = @intCast(s.seed) }, .line = s.line };
     // Verified (SAS 9.4) log order: start seed, data set note, end seed.
     try cx.diags.note(s.line, "At the start of processing, random number seed={d}.", .{s.seed});
-    for (s.warnings) |w| try cx.diags.warnStatus(s.line, "{s}", .{w});
-    if (s.out != null) try writeOutput(cx, s, s.plans[s.plans.len - 1], last_rows);
-    try cx.diags.note(s.line, "At the  end  of processing, random number seed={d}.", .{rng.state});
+    var body: Out = .empty;
+    const quit = try runGroups(cx, &body, &sess, t, s.next);
+    // Verified (SAS 9.4): a step with no plan still logs the end seed.
+    if (!sess.noted) try cx.diags.note(s.line, "At the  end  of processing, random number seed={d}.", .{sess.rng.state});
     try out.appendSlice(a, body.items);
+    if (!quit) open_session = sess;
+}
+
+fn planWord(w: []const u8) bool {
+    return eq(w, "factors") or eq(w, "treatments") or eq(w, "output") or eq(w, "run") or eq(w, "quit");
+}
+
+/// Statement group arriving after an open PROC PLAN step (p.7595: RUN does
+/// not end the procedure; QUIT, a DATA step or another PROC step does).
+/// Returns how many leading tokens were consumed here (null: none, the
+/// procedure is closed or was not open).
+pub fn continuation(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!?usize {
+    if (open_session == null) return null;
+    if (t.len == 0 or t[0].tag != .name) return null;
+    const sess = &open_session.?;
+    // The PLAN statements at the head of the chunk; anything else (a DATA or
+    // PROC step) is a step boundary.
+    var k: usize = 0;
+    while (k < t.len and !at(t, k, .eof)) {
+        if (at(t, k, .semicolon)) {
+            k += 1;
+            continue;
+        }
+        if (!at(t, k, .name) or !planWord(t[k].text)) break;
+        k = endOf(t, k);
+    }
+    if (k == 0) {
+        // Global statements run in place and leave the procedure open.
+        const w = try std.ascii.allocLowerString(cx.arena, t[0].text);
+        if (std.mem.startsWith(u8, w, "title") or std.mem.startsWith(u8, w, "footnote")) return null;
+        for ([_][]const u8{ "options", "ods", "libname", "filename" }) |g| if (eq(w, g)) return null;
+        // ENDSAS with held statements: `finish` reports the gap.
+        if (eq(w, "endsas")) return null;
+    }
+    var all: std.ArrayList(lex.Token) = .empty;
+    try all.appendSlice(cx.arena, sess.held.items);
+    try all.appendSlice(cx.arena, t[0..k]);
+    const boundary = k < t.len and !at(t, k, .eof);
+    // Verified (SAS 9.4): the step boundary executes held statements as if
+    // a RUN followed them.
+    const l = if (k < t.len) t[k].line else t[t.len - 1].line;
+    if (boundary) try all.appendSlice(cx.arena, &.{ .{ .tag = .name, .text = "run", .line = l }, .{ .tag = .semicolon, .text = ";", .line = l } });
+    try all.append(cx.arena, .{ .tag = .eof, .text = "", .line = l });
+    sess.held = .empty;
+    var body: Out = .empty;
+    const quit = runGroups(cx, &body, sess, all.items, 0) catch |e| {
+        forget();
+        return e;
+    };
+    try emitPages(cx, out, body.items);
+    if (quit or boundary) forget();
+    return k;
+}
+
+/// End of the program with PROC PLAN still open. Statements still waiting
+/// for a RUN are a D-009 gap: what SAS does with them at the end of a batch
+/// job (or at ENDSAS) is not verified, and they must not vanish silently.
+pub fn finish(diags: *diag.Diagnostics) error{OutOfMemory}!void {
+    if (open_session) |sess| if (sess.held.items.len > 0) {
+        diag.markGap();
+        try diags.report(.err, sess.held.items[0].line, "PROC PLAN: statements without a following RUN or QUIT at the end of the program (or before ENDSAS) are not implemented (STAT-PLAN-004)", .{});
+    };
+    forget();
+}
+
+/// Titles before every plan page (as main.zig does for the first group).
+fn emitPages(cx: proc.ProcCtx, out: *Out, body: []const u8) diag.Error!void {
+    if (body.len == 0) return;
+    const a = cx.arena;
+    var b = body;
+    if (cx.listing_titles) |g| {
+        var tl: Out = .empty;
+        try g.emitTitles(a, &tl);
+        if (tl.items.len > 0) {
+            const page = "\nThe PLAN Procedure\n";
+            const with = try std.mem.concat(a, u8, &.{ "\n", tl.items, page });
+            b = try std.mem.replaceOwned(u8, a, body, page, with);
+        }
+        try out.appendSlice(a, b);
+        try g.emitFootnotes(a, out);
+    } else try out.appendSlice(a, b);
 }
 
 test "STAT-PLAN-001 RANUNI stream and forward Fisher-Yates selection (SAS 9.4 reference)" {
@@ -864,4 +1108,93 @@ test "STAT-PLAN-002 RANDOM treatment interleaved with the lowest factor (hand-wo
         try std.testing.expectEqualSlices(usize, &w[1], r.fields[1]);
     }
     try std.testing.expectEqual(@as(u64, 1400568975), rng.state);
+}
+
+test "STAT-PLAN-004 PERM/COMB treatment wider than the lowest factor is one stream (SAS 9.4 reference)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var rng: Rng = .{ .state = 5 };
+    // a=4 ordered b=2 ordered; u=3 of 4 perm: 123 124 132 ... consumed two
+    // per row (SAS 9.4 lists 1 2 / 3 1 / 2 4 / 1 3); v=3 of 5 comb: 123 124
+    // 125 -> 1 2 / 3 1 / 2 4 / 1 2.
+    var f = [_]Factor{ .{ .name = "a", .m = 4, .n = 4, .kind = .ordered }, .{ .name = "b", .m = 2, .n = 2, .kind = .ordered } };
+    var tr = [_]Factor{ .{ .name = "u", .m = 3, .n = 4, .kind = .perm }, .{ .name = "v", .m = 3, .n = 5, .kind = .comb } };
+    var g: Gen = .{ .a = a, .rng = &rng, .factors = &f, .treatments = &tr };
+    try g.level(0, &.{});
+    const want_u = [_][2]usize{ .{ 1, 2 }, .{ 3, 1 }, .{ 2, 4 }, .{ 1, 3 } };
+    const want_v = [_][2]usize{ .{ 1, 2 }, .{ 3, 1 }, .{ 2, 4 }, .{ 1, 2 } };
+    for (g.rows.items, want_u, want_v) |r, wu, wv| {
+        try std.testing.expectEqualSlices(usize, &wu, r.fields[1]);
+        try std.testing.expectEqualSlices(usize, &wv, r.fields[2]);
+    }
+    // No random numbers drawn.
+    try std.testing.expectEqual(@as(u64, 5), rng.state);
+}
+
+test "STAT-PLAN-004 enumeration and Monte Carlo checks of the selection designs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // PERM m of n enumerates n!/(n-m)! arrangements and COMB m of n C(n,m)
+    // combinations, each once, before cycling back to 1..m.
+    var v = [_]usize{ 1, 2, 3 };
+    var seen: usize = 1;
+    nextArrangement(&v, 5);
+    while (!std.mem.eql(usize, &v, &.{ 1, 2, 3 })) : (nextArrangement(&v, 5)) seen += 1;
+    try std.testing.expectEqual(@as(usize, 60), seen);
+    v = .{ 1, 2, 3 };
+    seen = 1;
+    nextCombination(&v, 5);
+    while (!std.mem.eql(usize, &v, &.{ 1, 2, 3 })) : (nextCombination(&v, 5)) seen += 1;
+    try std.testing.expectEqual(@as(usize, 10), seen);
+    // RANDOM t=2 of 4 over N plans of one continuing stream: each of the 12
+    // ordered pairs has probability 1/12 and each value inclusion
+    // probability 1/2; the first value has mean 2.5 and variance 1.25.
+    // Bounds: 5 binomial / Monte Carlo standard errors.
+    const n_plans: usize = 24000;
+    var rng: Rng = .{ .state = 12345 };
+    var pair = [_]usize{0} ** 16;
+    var incl = [_]usize{0} ** 4;
+    var sum: f64 = 0;
+    // A RANDOM treatment T=4 under a RANDOM plot factor D=4 (interleaved
+    // draws): every one of the 24 treatment permutations has probability 1/24.
+    var perms = std.AutoHashMap([4]usize, usize).init(a);
+    for (0..n_plans) |_| {
+        var f = [_]Factor{.{ .name = "t", .m = 2, .n = 4, .kind = .random }};
+        var g: Gen = .{ .a = a, .rng = &rng, .factors = &f, .treatments = &.{} };
+        try g.level(0, &.{});
+        const s = g.rows.items[0].fields[0];
+        pair[(s[0] - 1) * 4 + (s[1] - 1)] += 1;
+        incl[s[0] - 1] += 1;
+        incl[s[1] - 1] += 1;
+        sum += @floatFromInt(s[0]);
+        var f2 = [_]Factor{.{ .name = "D", .m = 4, .n = 4, .kind = .random }};
+        var t2 = [_]Factor{.{ .name = "T", .m = 4, .n = 4, .kind = .random }};
+        var g2: Gen = .{ .a = a, .rng = &rng, .factors = &f2, .treatments = &t2 };
+        try g2.level(0, &.{});
+        var key: [4]usize = undefined;
+        @memcpy(&key, g2.rows.items[0].fields[1]);
+        const e = try perms.getOrPut(key);
+        if (!e.found_existing) e.value_ptr.* = 0;
+        e.value_ptr.* += 1;
+    }
+    const nf: f64 = @floatFromInt(n_plans);
+    for (0..4) |i| for (0..4) |j| {
+        const c: f64 = @floatFromInt(pair[i * 4 + j]);
+        if (i == j) {
+            try std.testing.expectEqual(@as(f64, 0), c);
+        } else {
+            const p = 1.0 / 12.0;
+            try std.testing.expect(@abs(c - nf * p) <= 5 * @sqrt(nf * p * (1 - p)));
+        }
+    };
+    for (incl) |c| try std.testing.expect(@abs(@as(f64, @floatFromInt(c)) - nf / 2) <= 5 * @sqrt(nf * 0.25));
+    try std.testing.expect(@abs(sum / nf - 2.5) <= 5 * @sqrt(1.25 / nf));
+    try std.testing.expectEqual(@as(u32, 24), perms.count());
+    var it = perms.valueIterator();
+    while (it.next()) |c| {
+        const p = 1.0 / 24.0;
+        try std.testing.expect(@abs(@as(f64, @floatFromInt(c.*)) - nf * p) <= 5 * @sqrt(nf * p * (1 - p)));
+    }
 }
