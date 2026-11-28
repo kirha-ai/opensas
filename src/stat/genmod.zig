@@ -35,6 +35,7 @@ const logit = @import("genmod_logit.zig");
 const chiTail = @import("logistic_fit.zig").chiTail;
 const format = @import("../format.zig");
 const io = @import("../io.zig");
+const effectplot = @import("effectplot.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -79,6 +80,8 @@ pub const Spec = struct {
     earlier_model: []const usize = &.{},
     /// Statements owned by later GENMOD tickets, by name, in source order.
     later: []const []const u8 = &.{},
+    /// STAT-COMMON-024: EFFECTPLOT statements in source order.
+    effectplots: []const effectplot.Spec = &.{},
     /// OUTPUT statement (p.3555): OUT= member and keyword=name requests in source order.
     output: ?output.Request = null,
 };
@@ -103,7 +106,7 @@ pub const Selection = struct {
     levels: []const classes.Levels,
 };
 
-const later_statements = [_][]const u8{ "assess", "assessment", "bayes", "code", "contrast", "deviance", "effectplot", "estimate", "exactoptions", "fwdlink", "invlink", "lsmeans", "lsmestimate", "repeated", "slice", "store", "variance", "zeromodel" };
+const later_statements = [_][]const u8{ "assess", "assessment", "bayes", "code", "contrast", "deviance", "estimate", "exactoptions", "fwdlink", "invlink", "lsmeans", "lsmestimate", "repeated", "slice", "store", "variance", "zeromodel" };
 
 fn oneOf(name: []const u8, list: []const []const u8) bool {
     for (list) |v| if (eq(name, v)) return true;
@@ -280,6 +283,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var model_options: std.ArrayList([]const u8) = .empty;
     var strata: std.ArrayList(Stratum) = .empty;
     var later: std.ArrayList([]const u8) = .empty;
+    var plots: std.ArrayList(effectplot.Spec) = .empty;
     var strata_missing_all = false;
     var earlier: std.ArrayList(usize) = .empty;
     var model_seen = false;
@@ -428,6 +432,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             s.exact = true;
         } else if (eq(word, "output")) {
             s.output = try parseOutput(cx, t, i, end, s.output != null);
+        } else if (eq(word, "effectplot")) {
+            try plots.append(a, try effectplot.parse(a, cx.diags, t[i..end], &effectplot.genmod_types));
         } else if (oneOf(word, &later_statements)) {
             try later.append(a, try std.ascii.allocLowerString(a, word));
         } else if (eq(word, "format")) {
@@ -449,6 +455,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.model_options = model_options.items;
     s.strata = strata.items;
     s.later = later.items;
+    s.effectplots = plots.items;
     s.earlier_model = earlier.items;
     if (s.strata.len > 0 and !s.exact) {
         // SAS 9.4 (verified): the statement is ignored with this WARNING, so
@@ -667,6 +674,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     const l0 = line(t, 0);
+    // STAT-COMMON-024 (SAS 9.4, verified): an unknown EFFECTPLOT variable is a
+    // step error before anything is printed.
+    for (s.effectplots) |spec| for (try spec.variables(a)) |v| if (ds.indexOf(v) == null)
+        return cx.diags.fail(error.ParseError, spec.line, "Variable {s} not found.", .{v});
+    if (s.effectplots.len > 0 and (s.by_cols.len > 0 or s.trials != null or s.frequency != null or s.weight != null or s.link != null))
+        return proc.failGap(cx.diags, l0, "PROC GENMOD: EFFECTPLOT with BY, events/trials, FREQ, WEIGHT or an explicit LINK= is not verified (STAT-GENMOD-020)", .{});
+    if (s.effectplots.len > 0 and graphicsOn(cx)) try effectPlotGaps(cx, s);
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     const selections = try a.alloc(Selection, groups.len);
     for (groups, selections) |group, *sel| sel.* = try prepare(cx, s, group.rows);
@@ -742,6 +756,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var body: Out = .empty;
     const Message = struct { row: []const Value, valid: bool = true };
     var messages: std.ArrayList(Message) = .empty;
+    var last_fit: ?fit.Fit = null;
     for (groups, selections) |group, sel| {
         if (sel.used == 0) {
             try messages.append(a, .{ .row = group.rows[0], .valid = false });
@@ -764,6 +779,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.InvalidStart => return proc.failGap(cx.diags, l0, "PROC GENMOD: the log link needs a positive mean response for initial values; other starts are not implemented", .{}),
         };
         if (!(r.deviance > 0)) return proc.failGap(cx.diags, l0, "PROC GENMOD: a perfect fit (zero scale) is not verified", .{});
+        last_fit = r;
         if (s.by_cols.len > 0) try by.appendLine(a, &body, ds, group.rows[0], s.by_cols);
         try render(a, &body, s, sel, link, r);
         if (result) |created| {
@@ -814,7 +830,94 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const prefix: []const u8 = if (std.mem.indexOfScalar(u8, member, '.') == null) "WORK." else "";
         try cx.diags.note(0, "The data set {s}{s} has {d} observations and {d} variables.", .{ prefix, upper, created.rows.items.len, created.columns.items.len });
     }
+    if (s.effectplots.len > 0) effectPlots(cx, s, groups[0].rows, selections[0], last_fit.?) catch |e| {
+        // SAS 9.4 (verified): EFFECTPLOT applicability errors come after the
+        // listing is printed.
+        try out.appendSlice(a, body.items);
+        return e;
+    };
     try out.appendSlice(a, body.items);
+}
+
+/// STAT-COMMON-024: EFFECTPLOT for the single-group Normal identity fit.
+/// With ODS Graphics off SAS 9.4 only warns (once per step, verified). With
+/// it on, the applicability checks run and the FIT data is computed, but no
+/// graph is rendered: that stays a D-009 gap (STAT-GENMOD-020).
+fn graphicsOn(cx: proc.ProcCtx) bool {
+    return if (cx.graphics) |g| g.enabled == true else false;
+}
+
+fn covariateNames(cx: proc.ProcCtx, s: Spec) ![]const []const u8 {
+    const names = try cx.arena.alloc([]const u8, s.effects.len);
+    for (s.effects, names) |ci, *n| n.* = s.input.ds.columns.items[ci].name;
+    return names;
+}
+
+/// Unimplemented EFFECTPLOT requests end the step before anything is printed,
+/// unless SAS would report an applicability ERROR after the listing.
+fn effectPlotGaps(cx: proc.ProcCtx, s: Spec) diag.Error!void {
+    const names = try covariateNames(cx, s);
+    for (s.effectplots) |spec| {
+        if (effectplot.violation(spec, .{ .continuous = names }) != null) continue;
+        const pt = spec.plot_type orelse effectplot.defaultType(0, names.len) orelse
+            return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT without a Table 20.16 default plot-type is not verified", .{});
+        if (pt != .fit) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT {s} is not implemented (STAT-GENMOD-020)", .{@tagName(pt)});
+        if (spec.unimplemented.len > 0) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT option {s} is not implemented (STAT-GENMOD-020)", .{spec.unimplemented[0]});
+        if (spec.x.len == 0 and names.len != 1) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT FIT without X= in a model with several covariates is not verified", .{});
+        const xname = if (spec.x.len > 0) spec.x[0] else names[0];
+        for (spec.at) |item| {
+            if (eq(item.name, xname)) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT AT for the X= variable is not verified", .{});
+            if (item.value == .numbers and item.value.numbers.len > 1) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT with several AT values (paneled plots) is not implemented (STAT-GENMOD-020)", .{});
+            var known = false;
+            for (names) |n| known = known or eq(n, item.name);
+            if (!known) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT AT for a variable outside the model is not verified", .{});
+        }
+    }
+}
+
+fn effectPlots(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, sel: Selection, r: fit.Fit) diag.Error!void {
+    const a = cx.arena;
+    if (!graphicsOn(cx)) return cx.diags.warnStatus(0, "You must enable ODS graphics before requesting plots.", .{});
+    const names = try covariateNames(cx, s);
+    for (s.effectplots) |spec| try effectplot.check(cx.diags, spec, .{ .continuous = names });
+    for (s.effectplots) |spec| {
+        const pt = spec.plot_type orelse effectplot.defaultType(0, names.len) orelse
+            return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT without a Table 20.16 default plot-type is not verified", .{});
+        if (pt != .fit) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT {s} is not implemented (STAT-GENMOD-020)", .{@tagName(pt)});
+        if (spec.unimplemented.len > 0) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT option {s} is not implemented (STAT-GENMOD-020)", .{spec.unimplemented[0]});
+        if (spec.x.len == 0 and names.len != 1) return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT FIT without X= in a model with several covariates is not verified", .{});
+        const xname = if (spec.x.len > 0) spec.x[0] else names[0];
+        const p = names.len + 1;
+        const base = try a.alloc(f64, p);
+        base[0] = 1;
+        var xcol: usize = 0;
+        var xmin: f64 = 0;
+        var xmax: f64 = 0;
+        for (s.effects, names, 1..) |ci, n, j| {
+            var sum: f64 = 0;
+            var lo = std.math.inf(f64);
+            var hi = -std.math.inf(f64);
+            for (sel.rows) |ri| {
+                const v = rows[ri][ci].num;
+                sum += v;
+                lo = @min(lo, v);
+                hi = @max(hi, v);
+            }
+            if (eq(n, xname)) {
+                xcol = j;
+                xmin = lo;
+                xmax = hi;
+                base[j] = 0;
+                continue;
+            }
+            base[j] = effectplot.fixedValue(spec, n, sum / @as(f64, @floatFromInt(sel.rows.len)), lo, hi) orelse
+                return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT with several AT values (paneled plots) is not implemented (STAT-GENMOD-020)", .{});
+        }
+        for (spec.at) |item| if (eq(item.name, xname))
+            return proc.failGap(cx.diags, spec.line, "PROC GENMOD: EFFECTPLOT AT for the X= variable is not verified", .{});
+        _ = try effectplot.fitRows(a, spec, r.beta, r.cov, base, xcol, xmin, xmax);
+    }
+    return proc.failGap(cx.diags, s.effectplots[0].line, "PROC GENMOD: the EFFECTPLOT FitPlot graph and its ODS OUTPUT data are not rendered (ODS Graphics output; STAT-GENMOD-020)", .{});
 }
 
 test {

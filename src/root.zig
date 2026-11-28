@@ -160,6 +160,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/effectplot.zig");
     _ = @import("stat/mcmc.zig");
     _ = @import("stat/bglimm.zig");
     _ = @import("stat/bayes_posterior.zig");

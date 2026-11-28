@@ -3974,7 +3974,15 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         }
     } else if (eqi(proc, "genmod")) {
         var body: std.ArrayList(u8) = .empty;
-        try sas.genmod.run(pcx, &body, toks);
+        sas.genmod.run(pcx, &body, toks) catch |e| {
+            // STAT-COMMON-024: SAS prints the listing before EFFECTPLOT errors.
+            if (body.items.len > 0) {
+                try g.emitTitles(a, out);
+                try out.appendSlice(a, body.items);
+                try g.emitFootnotes(a, out);
+            }
+            return e;
+        };
         if (body.items.len > 0) {
             try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);
