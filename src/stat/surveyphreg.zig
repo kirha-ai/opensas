@@ -607,6 +607,8 @@ pub const Result = struct {
     n_clusters: usize = 0,
     /// ATRISK rows: event time, weighted risk set, weighted events.
     risk: []const [3]f64 = &.{},
+    /// A BY group without valid observations: its ERROR text; no listing.
+    group_error: ?[]const u8 = null,
 };
 
 fn isCensored(s: Spec, v: f64) bool {
@@ -733,14 +735,10 @@ fn riskSet(a: A, time: []const f64, event: []const bool, wf: []const f64) ![]con
 /// group is analyzed so a BY request never reports a group data error first.
 fn checkSupported(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     // Without covariates SAS 9.4 prints the tables up to the event summaries,
-    // then ERROR "No nonsingular parameters to estimate." (see run); with
-    // BY groups that sequence is not verified.
-    if (s.covariates.len == 0 and s.by_cols.len > 0) return gap(cx, s.model_line, "the model without covariates in BY groups is not verified", .{});
-    if (s.covariates.len == 0 and s.atrisk) return gap(cx, s.model_line, "ATRISK with a model without covariates is not verified", .{});
+    // then ERROR "No nonsingular parameters to estimate." (see run).
     if (s.covariates.len > 1) return gap(cx, s.model_line, "models with more than one parameter (eigenvalue adjusted likelihood ratio and PARMADJ Wald tests) are not implemented", .{});
     // Without WEIGHT every weight is 1; without STRATA one stratum; without
-    // CLUSTER every observation is its own PSU (p.10052). FREQ is verified
-    // only with both WEIGHT and CLUSTER (its copies stay inside one PSU).
+    // CLUSTER every observation is its own PSU (p.10052).
 }
 
 /// A stratum with one cluster contributes no variance (meatMatrix) and SAS
@@ -827,14 +825,17 @@ pub fn plan(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!R
     }
     const d = try design.build(a, kept.items, s.roles);
     // Every observation excluded by its WEIGHT: "No nonmissing
-    // observations."; excluded by MODEL, STRATA or CLUSTER values: "No
-    // valid observations present." (SAS 9.4 runs; no listing either way).
-    // Inside BY groups the sequence is not verified.
-    if (d.kept.len == 0 and s.by_cols.len == 0) {
-        if (d.bad_weight == rows.len) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: No nonmissing observations.", .{});
-        if (!s.nomcar) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: No valid observations present.", .{});
+    // observations."; excluded by MODEL, STRATA or CLUSTER values (also
+    // under NOMCAR when no row has every MODEL value): "No valid
+    // observations present." (SAS 9.4 runs). Without BY no listing at all;
+    // in a BY group only that group is skipped, the others print.
+    var used_rows: usize = 0;
+    for (ok_of.items) |o| used_rows += @intFromBool(o);
+    if (d.kept.len == 0 or used_rows == 0) {
+        const msg = if (d.kept.len == 0 and d.bad_weight == rows.len) "No nonmissing observations." else "No valid observations present.";
+        if (s.by_cols.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYPHREG: {s}", .{msg});
+        return .{ .d = d, .read = rows.len, .sum_weights_read = 0, .n = 0, .units = 0, .weighted_units = 0, .excluded = true, .events = 0, .weighted_events = 0, .beta = &.{}, .covariance = &.{}, .neg2ll = 0, .neg2ll_null = 0, .df = 0, .lr = 0, .lr_adj = 0, .wald = 0, .group_error = msg };
     }
-    if (d.kept.len == 0) return gap(cx, 0, "the result for a BY group without valid observations is not verified", .{});
     const freq = try a.alloc(f64, d.kept.len);
     const ok = try a.alloc(bool, d.kept.len);
     var used: usize = 0;
@@ -843,11 +844,11 @@ pub fn plan(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!R
         ok[k] = ok_of.items[r];
         used += @intFromBool(ok[k]);
     }
-    if (used == 0) return gap(cx, 0, "NOMCAR with every observation missing a MODEL value is not verified", .{});
     const excluded = model_missing + d.bad_weight + d.bad_design + freq_bad;
     // Every exclusion (MODEL, WEIGHT, STRATA, CLUSTER, FREQ) gives the
     // "Missing Values Excluded" row (SAS 9.4 runs), NOMCAR its own row.
-    if (d.singlePsuStratum()) try warnSinglePsu(cx, s, kept.items, d);
+    // No WARNING without covariates (SAS 9.4 run: the step stops first).
+    if (d.singlePsuStratum() and s.covariates.len > 0) try warnSinglePsu(cx, s, kept.items, d);
     // The Design Summary and the design df still count a CLUSTER whose every
     // row lacks a MODEL value when its stratum has used rows, while the
     // variance sums only the used rows. A stratum without used rows is not
@@ -1007,15 +1008,51 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     if (s.roles.weight != null) try b.appendSlice(a, "\n\nSummary of the Weighted Number of Event and Censored Values\n \n                                     Percent\n   Total       Event    Censored    Censored\n\n");
     if (s.roles.weight != null) try row(cx, &b, 44, "", &.{ try format.bestNum(a, sumw), try format.bestNum(a, r.weighted_events), try format.bestNum(a, sumw - r.weighted_events), try fixed(a, 100 * (sumw - r.weighted_events) / sumw, 2) }, &.{ 8, 20, 32, 44 });
     if (s.atrisk) {
-        // Verified layout: the time name right-aligned in 9 columns, then
-        // 14-column fields (SAS 9.4 runs).
+        // Verified layout (SAS 9.4 runs): the time column is 9 wide with the
+        // name right-aligned, then two 14-column fields; the title is
+        // centered, rounding the left margin up. A name longer than 9
+        // without '_' widens the column to its length. With '_' (SAS 9.4
+        // runs on survival_time, survtime_long, t_a_very_long, abcd_efgh_ijkl,
+        // ab_cdefghijkl, abcdefghijk_l, abcdefgh_ijklmnopqrs): W = max(9,
+        // len/2 + 1); break after the last '_' among the first W characters,
+        // or else after the first '_'. Every header line is right-aligned and
+        // the column is as wide as its widest line. When the second line
+        // would be wider than W, SAS sometimes keeps the name whole
+        // (ab_cdefghijkl) and sometimes splits (abcdef_/ghijklmnopqrstu):
+        // no verified rule, loud gap; so are odd lengths from 17 (len/2
+        // rounding unverified) and a trailing '_'.
         const tname = cols[s.time.?].name;
-        if (tname.len > 8) return gap(cx, 0, "the Risk Set Sum of Weights table for a time variable name longer than 8 is not implemented", .{});
-        try b.appendSlice(a, "\n\n       Risk Set Sum of Weights\n \n");
-        try b.appendNTimes(a, ' ', 9 - tname.len);
-        try b.appendSlice(a, tname);
+        var tw: usize = @max(9, tname.len);
+        var head1: []const u8 = "";
+        var head2: []const u8 = tname;
+        if (tname.len > 9 and std.mem.indexOfScalar(u8, tname, '_') != null) {
+            if (tname.len >= 17 and tname.len % 2 == 1) return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} (odd length from 17) is not verified", .{tname});
+            const w = @max(9, tname.len / 2 + 1);
+            var cut: usize = 0;
+            for (tname[0..w], 0..) |ch, k| if (ch == '_') {
+                cut = k + 1;
+            };
+            const within = cut > 0;
+            if (!within) cut = std.mem.indexOfScalar(u8, tname, '_').? + 1;
+            if (cut == tname.len) return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} (trailing '_') is not verified", .{tname});
+            if (tname.len - cut <= w) {
+                head1 = tname[0..cut];
+                head2 = tname[cut..];
+                tw = @max(head1.len, head2.len, 9);
+            } else return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} (a second header line wider than the column) is not verified", .{tname});
+        }
+        try b.appendSlice(a, "\n\n");
+        try b.appendNTimes(a, ' ', (tw + 28 - 23 + 1) / 2);
+        try b.appendSlice(a, "Risk Set Sum of Weights\n \n");
+        if (head1.len > 0) {
+            try b.appendNTimes(a, ' ', tw - head1.len);
+            try b.appendSlice(a, head1);
+            try b.append(a, '\n');
+        }
+        try b.appendNTimes(a, ' ', tw - head2.len);
+        try b.appendSlice(a, head2);
         try b.appendSlice(a, "       At Risk         Event\n\n");
-        for (r.risk) |rs| try row(cx, &b, 37, "", &.{ try format.bestNum(a, rs[0]), try format.bestNum(a, rs[1]), try format.bestNum(a, rs[2]) }, &.{ 9, 23, 37 });
+        for (r.risk) |rs| try row(cx, &b, tw + 28, "", &.{ try format.bestNum(a, rs[0]), try format.bestNum(a, rs[1]), try format.bestNum(a, rs[2]) }, &.{ tw, tw + 14, tw + 28 });
     }
     if (s.covariates.len == 0) {
         try out.appendSlice(a, b.items);
@@ -1060,14 +1097,21 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // Every group is computed before any text exists.
     const results = try cx.arena.alloc(Result, slices.len);
     for (slices, results) |slice, *r| r.* = try plan(cx, s, slice.rows);
+    // No covariates: each group's tables through the event summaries (and
+    // ATRISK), then this ERROR once per group (SAS 9.4 runs).
     for (slices, results) |slice, r| {
-        if (s.noprint) break;
-        if (s.by_cols.len > 0) try by.appendLine(cx.arena, out, ds, slice.rep.?, s.by_cols);
-        try render(cx, out, s, r);
+        if (r.group_error) |msg| {
+            try cx.diags.report(.err, s.model_line, "{s}", .{msg});
+            continue;
+        }
+        if (!s.noprint) {
+            if (s.by_cols.len > 0) try by.appendLine(cx.arena, out, ds, slice.rep.?, s.by_cols);
+            try render(cx, out, s, r);
+        }
+        if (s.covariates.len == 0) {
+            try cx.diags.report(.err, s.model_line, "No nonsingular parameters to estimate.", .{});
+        } else try cx.diags.note(s.model_line, "Convergence criterion (GCONV=1E-8) satisfied.", .{});
     }
-    // No covariates: the tables above, then this ERROR (SAS 9.4 runs).
-    if (s.covariates.len == 0) return cx.diags.report(.err, s.model_line, "No nonsingular parameters to estimate.", .{});
-    try cx.diags.note(s.model_line, "Convergence criterion (GCONV=1E-8) satisfied.", .{});
 }
 
 test "STAT-SURVEYPHREG-001 weighted Breslow partial likelihood and score residuals by hand" {

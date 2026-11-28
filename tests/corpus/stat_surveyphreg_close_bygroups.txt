@@ -1,0 +1,299 @@
+
+                                    stratum=1
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               24
+Number of Observations Used               24
+Sum of Weights Read                       60
+Sum of Weights Used                       60
+
+
+         Design Summary
+
+Number of Clusters             3
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      24          18           6       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      60          45          15       25.00
+
+                                    stratum=2
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               24
+Number of Observations Used               24
+Sum of Weights Read                       84
+Sum of Weights Used                       84
+
+
+         Design Summary
+
+Number of Clusters             3
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      24          18           6       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      84          63          21       25.00
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.ONE
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Stratum Variable        stratum 
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+Sum of Weights Read                       86
+Sum of Weights Used                       86
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      86        64.5        21.5       25.00
+
+
+       Risk Set Sum of Weights
+ 
+     time       At Risk         Event
+
+      1.2            86          2.25
+      1.7         83.75          3.25
+      3.4         75.75          2.75
+      3.7            73           2.5
+      4.2          70.5          3.25
+      4.8         67.25          2.75
+      5.1          64.5          2.25
+      6.2            59           2.5
+      6.5          56.5          2.25
+      8.1            49          3.25
+      8.7         45.75          2.75
+      9.5            43          3.25
+     10.1         39.75           2.5
+     10.4         37.25          2.25
+     11.2            35          2.75
+     11.5         32.25           2.5
+     11.8         29.75          2.25
+     13.4         24.75          3.25
+     14.8         19.25          3.25
+     15.1            16          2.75
+     15.4         13.25           2.5
+     15.7         10.75          2.25
+     16.5           8.5          2.75
+     16.8          5.75           2.5
+
+                                    stratum=1
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.BX 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               24
+Number of Observations Used               24
+Sum of Weights Read                       60
+Sum of Weights Used                       60
+
+
+         Design Summary
+
+Number of Clusters             3
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      24          18           6       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      60          45          15       25.00
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         279.842        279.774
+AIC              279.842        281.774
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.0676         1     Infty      0.7948
+Likelihood Ratio (Adj.)           0.0093         1     Infty      0.9233
+Wald                              0.0092         1         2      0.9322
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2        0.004564        0.047506       0.10      0.9322       1.005
+
+                                    stratum=1
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.BW 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               24
+Number of Observations Used               24
+Sum of Weights Read                       60
+Sum of Weights Used                       60
+
+
+         Design Summary
+
+Number of Clusters             3
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      24          18           6       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      60          45          15       25.00
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         279.842        279.774
+AIC              279.842        281.774
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.0676         1     Infty      0.7948
+Likelihood Ratio (Adj.)           0.0093         1     Infty      0.9233
+Wald                              0.0092         1         2      0.9322
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2        0.004564        0.047506       0.10      0.9322       1.005
