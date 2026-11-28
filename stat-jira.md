@@ -8,9 +8,10 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 69 verification at exact SHA `37778f50fe9e71fd5027fc5a91ac7402c42f2855` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2903/2903 unit tests**, **2906/2906 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **New DONE:** STAT-PLAN-003 (original 130/130, rc 0; reference folder safe to delete, not deleted; disclosed: one PERM/COMB treatment form owned by STAT-PLAN-004 fails loudly).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001.
-- **Live slots (auto):** dev1 STAT-CAUSALTRT-003, dev2 STAT-GLMPOWER-001, dev3 STAT-SASHELP-005, dev4 STAT-GLM-021, dev5 STAT-FREQ-020, dev6 STAT-PSMATCH-001, dev7 STAT-SURVEYSELECT-001.
+- **Live slots (auto):** dev1 STAT-CAUSALTRT-003, dev2 STAT-BOXPLOT-001, dev3 STAT-SASHELP-005, dev4 STAT-GLM-021, dev5 STAT-RMSTREG-003, dev6 STAT-PSMATCH-001, dev7 STAT-SQL-001.
 - **Approved, awaiting integration (user, 2026-11-28):** the user reversed the earlier refusal; the STAT-SASHELP-005 data (about 2.3 MB) may be committed. Branch `stat-b7/sashelp005-dev4` conflicts with STAT-SASHELP-003/007 and is redone by the next free dev slot.
-- **Counts:** 81 DONE, 152 PARK, 7 DOING, 1186 TODO.
+- **Integrated locally, awaiting batch verification (auto):** STAT-FREQ-020 (PARK), STAT-SURVEYSELECT-001 (PARK), STAT-GLMPOWER-001 (PARK).
+- **Counts:** 81 DONE, 155 PARK, 7 DOING, 1183 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `37778f50fe9e71fd5027fc5a91ac7402c42f2855` (batch 69; batch 68 was `9d456682339984d563151e3a1c71a8b4eaf02d43`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -2456,7 +2457,7 @@ Source: S154, Chapter 32, `The BOXPLOT Procedure`, PDF pp. 1365–1442. Tasks in
 
 <a id="stat-boxplot-001"></a>
 
-### [TODO] STAT-BOXPLOT-001 — BOXPLOT — Data input, variable roles, and basic options
+### [DOING @dev2] STAT-BOXPLOT-001 — BOXPLOT — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 32 / `PROC BOXPLOT Statement` (PDF pp. 1376–1377); S154 / Chapter 32 / `BY Statement` (PDF pp. 1377–1378); S154 / Chapter 32 / `ID Statement` (PDF p. 1378); S154 / Chapter 32 / `Input Data Sets` (PDF pp. 1411–1414); S154 / Chapter 32 / `Missing Values` (PDF p. 1416).
 - Scope: Integrate PROC BOXPLOT declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; ID; Input Data Sets; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -4602,7 +4603,7 @@ Source: S154, Chapter 47, `The FREQ Procedure`, PDF pp. 3069–3290. Tasks in th
 
 <a id="stat-freq-020"></a>
 
-### [DOING @dev5] STAT-FREQ-020 — FREQ — In-Database Computation / Computational Resources
+### [PARK] STAT-FREQ-020 — FREQ — In-Database Computation / Computational Resources
 
 - Source: S154 / Chapter 47 / `In-Database Computation` (PDF pp. 3162–3163); S154 / Chapter 47 / `Computational Resources` (PDF pp. 3238–3239).
 - Scope: Implement In-Database Computation; Computational Resources. Cover the source suboptions, defaults, and applicability restrictions; implement only this feature group, without extending to languages or runtime environments outside the cited scope.
@@ -6060,7 +6061,7 @@ Source: S154, Chapter 55, `The GLMPOWER Procedure`, PDF pp. 4251–4312. Tasks i
 
 <a id="stat-glmpower-001"></a>
 
-### [DOING @dev2] STAT-GLMPOWER-001 — GLMPOWER — Data input, variable roles, and basic options
+### [PARK] STAT-GLMPOWER-001 — GLMPOWER — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 55 / `PROC GLMPOWER Statement` (PDF pp. 4260–4261); S154 / Chapter 55 / `BY Statement` (PDF pp. 4261–4262); S154 / Chapter 55 / `WEIGHT Statement` (PDF pp. 4280–4281).
 - Scope: Integrate PROC GLMPOWER declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -13478,7 +13479,7 @@ Source: S154, Chapter 106, `The RMSTREG Procedure`, PDF pp. 8729–8770. Tasks i
 
 <a id="stat-rmstreg-003"></a>
 
-### [TODO] STAT-RMSTREG-003 — RMSTREG — CLASS / MODEL / Specification of Effects
+### [DOING @dev5] STAT-RMSTREG-003 — RMSTREG — CLASS / MODEL / Specification of Effects
 
 - Source: S154 / Chapter 106 / `CLASS Statement` (PDF pp. 8737–8741); S154 / Chapter 106 / `MODEL Statement` (PDF pp. 8745–8747); S154 / Chapter 106 / `Specification of Effects` (PDF pp. 8750–8751).
 - Scope: Implement CLASS; MODEL; Specification of Effects. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
@@ -15904,7 +15905,7 @@ Source: S154, Chapter 124, `The SURVEYSELECT Procedure`, PDF pp. 10201–10284. 
 
 <a id="stat-surveyselect-001"></a>
 
-### [DOING @dev7] STAT-SURVEYSELECT-001 — SURVEYSELECT — Data input, variable roles, and basic options
+### [PARK] STAT-SURVEYSELECT-001 — SURVEYSELECT — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 124 / `PROC SURVEYSELECT Statement` (PDF pp. 10212–10235); S154 / Chapter 124 / `FREQ Statement` (PDF pp. 10235–10236); S154 / Chapter 124 / `ID Statement` (PDF p. 10236); S154 / Chapter 124 / `SIZE Statement` (PDF pp. 10237–10238); S154 / Chapter 124 / `STRATA Statement` (PDF pp. 10238–10243); S154 / Chapter 124 / `Missing Values` (PDF pp. 10243–10244); S154 / Chapter 124 / `Secondary Input Data Set` (PDF pp. 10260–10261).
 - Scope: Integrate PROC SURVEYSELECT declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement FREQ; ID; SIZE; STRATA; Missing Values; Secondary Input Data Set; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -17059,7 +17060,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-best-001"></a>
 
-### [TODO] STAT-SQL-001 — Base listing: `PROC SQL` column-header underline and rounding of exact decimal ties
+### [DOING @dev7] STAT-SQL-001 — Base listing: `PROC SQL` column-header underline and rounding of exact decimal ties
 
 - Source: added 2026-11-28 with the user's approval; blockers reported in the status bullets of STAT-SASHELP-003, STAT-SASHELP-005, STAT-SASHELP-006 and STAT-SASHELP-007.
 - Scope: (1) the `PROC SQL` listing prints the dashed line under column headings as SAS 9.4 does, including its widths, multi-line headings, page breaks and any option that suppresses it; (2) `w.d` display of values at or next to an exact decimal tie rounds as SAS 9.4 does (reported: a value stored just below -0.074625 prints -0.07463 in SAS and -0.07462 in opensas). `PROC PRINT` layout (STAT-PRINT-001) and the wide `BESTw.` residuals (STAT-BEST-001) are not in this ticket.
