@@ -8,8 +8,9 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 104 verification at exact SHA `00a00db0322981a7402136cb6e373df73f3b3568` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3123/3123 unit tests**, **3123/3123 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-DATASET-001 (input TYPE=, typed-input guards, PROC CONTENTS OUT= columns; four expected files changed with real-SAS evidence in a separate commit; sas7bdat TYPE= remains).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-SIM2D-004, dev3 STAT-SIM2D-005.
-- **Counts:** 90 DONE, 193 PARK, 2 DOING, 1141 TODO.
+- **Live slots (auto):** dev3 STAT-SIM2D-005.
+- **Integrated locally, awaiting batch verification (auto):** STAT-SIM2D-004 (PARK).
+- **Counts:** 90 DONE, 194 PARK, 1 DOING, 1141 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `00a00db0322981a7402136cb6e373df73f3b3568` (batch 104; batch 103 was `9c62b166f86cae913d4d2ccb4f975659fe198978`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -14361,7 +14362,7 @@ Source: S154, Chapter 112, `The SIM2D Procedure`, PDF pp. 9305–9364. Tasks in 
 
 <a id="stat-sim2d-004"></a>
 
-### [DOING @dev1] STAT-SIM2D-004 — SIM2D — SIMULATE / MEAN / Introduction
+### [PARK] STAT-SIM2D-004 — SIM2D — SIMULATE / MEAN / Introduction
 
 - Source: S154 / Chapter 112 / `SIMULATE Statement` (PDF pp. 9328–9337); S154 / Chapter 112 / `MEAN Statement` (PDF pp. 9337–9338); S154 / Chapter 112 / `Introduction` (PDF p. 9338).
 - Scope: Implement SIMULATE; MEAN; Introduction. This ticket owns the feature's options, defaults, computation, and results as an extension of the basic computational path; the chapter's output tickets handle ODS descriptors and file presentation.
