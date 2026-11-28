@@ -8,7 +8,8 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 97 verification at exact SHA `e9981d7299fb6ad11ae4a9999b62cd397931a560` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3095/3095 unit tests**, **3083/3083 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **New DONE:** STAT-SCORE-002 (original 178/178, rc 0; reference folder safe to delete, not deleted).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-SIM2D-002, dev2 STAT-COMMON-024, dev3 STAT-BGLIMM-001, dev4 STAT-SCORE-003, dev5 STAT-PRINT-001, dev6 STAT-MCMC-001, dev7 STAT-LIFETEST-002.
+- **Live slots (auto):** dev1 STAT-SIM2D-002, dev2 STAT-COMMON-024, dev3 STAT-BGLIMM-001, dev4 STAT-SCORE-003, dev5 STAT-PRINT-001, dev6 STAT-MCMC-001, dev7 STAT-LIFETEST-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-LIFETEST-002 (PARK).
 - **Counts:** 87 DONE, 187 PARK, 7 DOING, 1145 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `e9981d7299fb6ad11ae4a9999b62cd397931a560` (batch 97; batch 96 was `24a09d0b03275792fbeefec1f4e8627b5f709846`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
@@ -8982,7 +8983,7 @@ Source: S154, Chapter 77, `The LIFETEST Procedure`, PDF pp. 5639–5754. Tasks i
 
 <a id="stat-lifetest-001"></a>
 
-### [PARK] STAT-LIFETEST-001 — LIFETEST — Data input, variable roles, and basic options
+### [DOING @dev7] STAT-LIFETEST-001 — LIFETEST — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 77 / `PROC LIFETEST Statement` (PDF pp. 5650–5662); S154 / Chapter 77 / `BY Statement` (PDF pp. 5662–5663); S154 / Chapter 77 / `FREQ Statement` (PDF p. 5663); S154 / Chapter 77 / `ID Statement` (PDF p. 5663); S154 / Chapter 77 / `STRATA Statement` (PDF pp. 5663–5668); S154 / Chapter 77 / `WEIGHT Statement` (PDF p. 5670); S154 / Chapter 77 / `Missing Values` (PDF pp. 5670–5671).
 - Scope: Integrate PROC LIFETEST declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; STRATA; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -9009,7 +9010,7 @@ Source: S154, Chapter 77, `The LIFETEST Procedure`, PDF pp. 5639–5754. Tasks i
 
 <a id="stat-lifetest-002"></a>
 
-### [DOING @dev7] STAT-LIFETEST-002 — LIFETEST — Nonparametric survival distributions and group comparisons
+### [PARK] STAT-LIFETEST-002 — LIFETEST — Nonparametric survival distributions and group comparisons
 
 - Source: S154 / Chapter 77 / `Getting Started: LIFETEST Procedure` (PDF pp. 5641–5649); S154 / Chapter 77 / `Overview: LIFETEST Procedure` (PDF pp. 5640–5641).
 - Scope: Implement nonparametric survival distributions and group comparisons using the documented default path and establish the computational state needed by later extensions; implement specialized models, methods, and diagnostics outside that default example in their corresponding feature tickets.
@@ -9031,6 +9032,7 @@ Source: S154, Chapter 77, `The LIFETEST Procedure`, PDF pp. 5639–5754. Tasks i
   - Permanent tests: `tests/corpus/stat_lifetest_getting_started.sas/.txt` (guide program minus PLOTS=), `stat_lifetest_exposed_sex.sas/.txt` (Sex strata with tied final events, p < .0001, one-sample 40 rats, titles per page), `stat_lifetest_display_magnitudes.sas/.txt` (BY magnitudes, 10-99 and 1000+ times, long levels, short formatted name), gap fixtures `stat_lifetest_display_gap` (times >= 10000) and `stat_lifetest_graphics_gap` (ODS GRAPHICS ON default plot and PLOTS=), unit block `STAT-LIFETEST-002 time column decimals follow six significant digits of the largest time`.
   - Validation (dev7): `heavy.sh zig build install` exit 0; `heavy.sh zig test src/root.zig -lc --test-filter "STAT-LIFETEST"` exit 0, 115/115; `heavy.sh zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus <f>` exit 0, 1/1 for each of the 19 `stat_lifetest_*` fixtures. NOT run: `zig build gate`, supplemental suite, oracle-absent check (coordinator).
   - Outside this ticket: the guide program unchanged is blocked only by `plots=(survival(atrisk) logsurv)` (graphs, STAT-LIFETEST-010); the BY-magnitude silent risk noted under STAT-LIFETEST-001 is now SAS-verified (per-group decimals); FOOTNOTE placement is still stamped once after the listing (no SAS evidence of per-page footnotes collected).
+- Coordinator note (2026-11-28): the scope is reported complete (guide program byte-identical to SAS with `PLOTS=` removed; graphs belong to STAT-LIFETEST-010). Held at PARK only because the dependency STAT-LIFETEST-001 is PARK; it can be marked DONE once that ticket is. New behaviour: PROC LIFETEST under `ods graphics on` now fails loudly instead of printing tables without the default plot.
 
 <a id="stat-lifetest-003"></a>
 
