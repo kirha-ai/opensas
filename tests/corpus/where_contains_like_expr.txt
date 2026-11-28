@@ -8,6 +8,7 @@ s
 
 JohnSmith
 s
+---------
 JohnSmith
 s
 
@@ -19,6 +20,7 @@ s
 
 JohnSmith
 s
+---------
 JohnSmith
 fullname    lastname
 
@@ -37,5 +39,6 @@ x
 a_b
 axb
 x
+---
 a_b
 axb

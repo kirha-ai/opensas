@@ -1,14 +1,18 @@
 all-missing: sumwgt 0 = n 0; the data-requiring statistics stay missing
 n  nmiss  sumwgt  sum  css  uss  range  std  var  stderr  cv
+------------------------------------------------------------
 0      2       0    .    .    .      .    .    .       .   .
 zero-row table, column declared: sumwgt 0 = n 0
 n  sumwgt
+---------
 0       0
 CONTROL: one non-missing value — sumwgt tracks n, unchanged
 n  sumwgt  sum
+--------------
 1       1    5
 CONTROL: sumwgt of an EXPRESSION takes the same rule
 sw_expr
+-------
       0
                                  The UNIVARIATE Procedure
 
