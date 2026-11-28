@@ -8,7 +8,10 @@
 //!
 //! Formulas (pp.8203-8204, 8213-8218, verified against the SAS listing):
 //! - PS = fitted P(treated) of the main-effects logit model (CLASS covariates
-//!   as indicators; the fitted probabilities do not depend on the coding).
+//!   as indicators of their formatted levels; the fitted probabilities do not
+//!   depend on the coding), Newton-Raphson stopped at relative gradient 1e-12.
+//! - Observations with a missing treatment, PSMODEL or CLASS value are not
+//!   used; each BY group (missing BY values included) is its own analysis.
 //! - Pooled SD = sqrt((var_treated + var_control) / 2), n-1 divisors, over all
 //!   observations; CS = [max(min_t, min_c), min(max_t, max_c)] in LPS,
 //!   extended by 0.25 * pooled SD(LPS) at each end (EXTEND default).
@@ -31,6 +34,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lfit = @import("logistic_fit.zig");
+const levels = @import("class_levels.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -76,7 +80,8 @@ pub const Spec = struct {
     weight_name: []const u8 = "_MATCHWGT_",
     matchid_name: ?[]const u8 = null,
     freq: ?usize = null,
-    id: ?usize = null,
+    /// ID variables (p.8223): they only label NMATCHMOST=/NLARGESTWGT= tables.
+    id: []const usize = &.{},
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
@@ -208,11 +213,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (kw(t, i, "data") and at(t, i + 1, .eq)) {
             if (name != null) return gap(cx.diags, l, "PROC PSMATCH: repeated DATA= option is not verified", .{});
             if (!at(t, i + 2, .name)) return invalid(cx, t, i + 2);
-            const j = i + 3;
+            var j = i + 3;
             name = t[i + 2].text;
+            // Verified (SAS 9.4): DATA=WORK.PATIENTS lists "WORK.PATIENTS".
             if (at(t, j, .dot)) {
                 if (!at(t, j + 1, .name)) return invalid(cx, t, j + 1);
-                return gap(cx.diags, l, "PROC PSMATCH: a two-level DATA= name is not verified", .{});
+                name = try std.fmt.allocPrint(a, "{s}.{s}", .{ name.?, t[j + 1].text });
+                j += 2;
             }
             if (at(t, j, .lparen)) return gap(cx.diags, l, "PROC PSMATCH: data set options on DATA= are not verified", .{});
             i = j;
@@ -229,6 +236,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const ds = s.input.ds;
 
     var bys: by.Statements = .{};
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
     var classes: std.ArrayList(usize) = .empty;
     var covs: std.ArrayList(usize) = .empty;
     var avars: std.ArrayList(usize) = .empty;
@@ -253,15 +261,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var j = i;
             try bys.read(a, t, &j);
         } else if (eq(word, "class")) {
-            if (class_seen) return gap(cx.diags, l, "PROC PSMATCH: more than one CLASS statement is not verified", .{});
+            // Verified (SAS 9.4): repeated CLASS statements accumulate (union)
+            // and a variable listed twice is one CLASS variable.
             class_seen = true;
             if (end == i + 1) return invalid(cx, t, end);
             for (t[i + 1 .. end]) |tok| {
                 if (tok.tag != .name) return gap(cx.diags, l, "PROC PSMATCH: CLASS variable options are not implemented", .{});
                 const ci = try column(cx, ds, tok, "CLASS");
-                if (has(classes.items, ci)) return gap(cx.diags, l, "PROC PSMATCH: variable {s} listed twice in the CLASS statement is not verified", .{tok.text});
-                if (ds.columns.items[ci].format != null) return gap(cx.diags, l, "PROC PSMATCH: a formatted CLASS variable is not verified", .{});
-                try classes.append(a, ci);
+                if (!has(classes.items, ci)) try classes.append(a, ci);
             }
         } else if (eq(word, "psmodel")) {
             if (model_seen) return gap(cx.diags, l, "PROC PSMATCH: more than one PSMODEL statement is not verified", .{});
@@ -389,10 +396,19 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (s.freq != null) return gap(cx.diags, l, "PROC PSMATCH: more than one FREQ statement is not verified", .{});
             s.freq = try oneVar(cx, ds, t, i, end, "FREQ", true);
         } else if (eq(word, "id")) {
-            if (s.id != null) return gap(cx.diags, l, "PROC PSMATCH: more than one ID statement is not verified", .{});
-            s.id = try oneVar(cx, ds, t, i, end, "ID", false);
+            if (s.id.len > 0) return gap(cx.diags, l, "PROC PSMATCH: more than one ID statement is not verified", .{});
+            if (end == i + 1) return invalid(cx, t, end);
+            var ids: std.ArrayList(usize) = .empty;
+            for (t[i + 1 .. end]) |tok| {
+                if (tok.tag != .name) return invalid(cx, t, i + 1);
+                try ids.append(a, try column(cx, ds, tok, "ID"));
+            }
+            s.id = ids.items;
         } else if (eq(word, "strata") or eq(word, "psweight") or eq(word, "psdata")) {
             return gap(cx.diags, l, "PROC PSMATCH: the {s} statement is not implemented (STAT-PSMATCH-002/007)", .{word});
+        } else if (eq(word, "format")) {
+            var j = i;
+            try proc.parseProcFormat(a, t, &j, &formats);
         } else if (eq(word, "where")) {
             // Applied by procInputObs above.
         } else if (parser.isMidStepSkippable(word)) {
@@ -415,7 +431,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_cols = cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
-    if (cols.len > 0 and s.out != null) return gap(cx.diags, line(t, 0), "PROC PSMATCH: OUTPUT with a BY statement (MATCHID numbering across groups) is not verified", .{});
+    // FORMAT statement: CLASS levels, TREATED= and labels use formatted values
+    // (verified, SAS 9.4: a format merging levels fits the merged design).
+    if (formats.items.len > 0 and s.out != null) return gap(cx.diags, line(t, 0), "PROC PSMATCH: a FORMAT statement together with OUTPUT is not verified", .{});
+    s.input.ds = try by.withFormats(a, s.input.ds, formats.items);
     s.class_cols = classes.items;
     s.covs = covs.items;
     s.assess_vars = avars.items;
@@ -465,9 +484,10 @@ pub const Group = struct {
     total_diff: f64,
     short_controls: bool,
     caliper_unmatched: usize = 0,
+    /// Formatted label of the control level.
+    control_label: []const u8 = "",
 };
 
-pub const Fail = error{ OutOfMemory, NotConverged, Unmatched, Degenerate, Levels };
 
 /// Matching on already computed propensity scores (`used` marks analysed
 /// rows). Exposed for unit tests.
@@ -569,9 +589,7 @@ pub fn matchGreedyIn(a: A, ps: []f64, treated: []const bool, used: []const bool,
     g.short_controls = short;
 }
 
-fn levelText(a: A, v: Value) ![]const u8 {
-    return proc.cellText(a, v);
-}
+pub const Fail = error{ OutOfMemory, NotConverged, Unmatched, Degenerate, NotBinary, BadTreated };
 
 fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!Group {
     const n = rows.len;
@@ -579,49 +597,39 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
     var g: Group = undefined;
     const used = try a.alloc(bool, n);
     const treated = try a.alloc(bool, n);
-    // Distinct levels of each CLASS covariate among the used rows.
     for (rows, 0..) |row, r| {
+        // Verified (SAS 9.4): a missing value in any CLASS variable excludes
+        // the observation, even when the variable is not a PSMODEL effect.
         var ok = !row[treat].isMissing();
         for (s.covs) |ci| if (row[ci].isMissing()) {
             ok = false;
         };
+        for (s.class_cols) |ci| if (row[ci].isMissing()) {
+            ok = false;
+        };
         used[r] = ok;
-        treated[r] = ok and std.mem.eql(u8, try levelText(a, row[treat]), s.treated_text);
     }
-    // Exactly two treatment levels.
-    var control_level: ?[]const u8 = null;
-    for (rows, 0..) |row, r| if (used[r] and !treated[r]) {
-        const txt = try levelText(a, row[treat]);
-        if (control_level) |c| {
-            if (!std.mem.eql(u8, c, txt)) return error.Levels;
-        } else control_level = txt;
-    };
-    if (control_level == null) return error.Levels;
+    // Treatment levels are formatted values (verified, SAS 9.4: with a
+    // format, TREATED= names the formatted level; TREATED=1 against a
+    // formatted 0/1 variable is the ERROR below).
+    const tl = levels.build(a, ds, rows, treat, .{ .include_rows = used }) catch return error.Degenerate;
+    if (tl.levels.len != 2) return error.NotBinary;
+    const tref = tl.reference(.{ .label = s.treated_text }) orelse return error.BadTreated;
+    for (0..n) |r| treated[r] = used[r] and tl.row_to_level[r].? == tref;
+    const control_label = tl.levels[1 - tref].label;
     // Design: intercept, one column per continuous covariate, indicators for
-    // all but the last sorted level of a CLASS covariate.
-    var levels: std.ArrayList([]const Value) = .empty;
+    // all but the last sorted formatted level of a CLASS covariate.
+    var lvls: std.ArrayList(?levels.Levels) = .empty;
     var p: usize = 1;
     for (s.covs) |ci| {
         if (!has(s.class_cols, ci)) {
-            try levels.append(a, &.{});
+            try lvls.append(a, null);
             p += 1;
             continue;
         }
-        var lv: std.ArrayList(Value) = .empty;
-        for (rows, 0..) |row, r| if (used[r]) {
-            var found = false;
-            for (lv.items) |x| if (proc.cmpValue(x, row[ci]) == .eq) {
-                found = true;
-            };
-            if (!found) try lv.append(a, row[ci]);
-        };
-        std.sort.insertion(Value, lv.items, {}, struct {
-            fn lt(_: void, x: Value, y: Value) bool {
-                return proc.cmpValue(x, y) == .lt;
-            }
-        }.lt);
-        try levels.append(a, lv.items);
-        if (lv.items.len > 1) p += lv.items.len - 1;
+        const lv = levels.build(a, ds, rows, ci, .{ .include_rows = used }) catch return error.Degenerate;
+        try lvls.append(a, lv);
+        if (lv.levels.len > 1) p += lv.levels.len - 1;
     }
     var m: usize = 0;
     for (used) |u| if (u) {
@@ -635,25 +643,26 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
         xr[0] = 1;
         var c: usize = 1;
         for (s.covs, 0..) |ci, e| {
-            const lv = levels.items[e];
-            if (!has(s.class_cols, ci)) {
+            if (lvls.items[e]) |lv| {
+                if (lv.levels.len > 1) for (0..lv.levels.len - 1) |li| {
+                    xr[c] = if (lv.row_to_level[r].? == li) 1 else 0;
+                    c += 1;
+                };
+            } else {
                 xr[c] = row[ci].num;
                 c += 1;
-            } else if (lv.len > 1) {
-                for (lv[0 .. lv.len - 1]) |v| {
-                    xr[c] = if (proc.cmpValue(v, row[ci]) == .eq) 1 else 0;
-                    c += 1;
-                }
             }
         }
         y[k] = if (treated[r]) 1 else 0;
         k += 1;
     };
-    _ = ds;
-    // ponytail: SAS PSMATCH reports the MLE to more digits than LOGISTIC's
-    // default GCONV=1e-8 delivers (LPS SD 0.311586 vs 0.311578); iterate to
-    // machine precision instead. Verified against the reference listing.
-    const f = lfit.fit(a, x, y, m, p, .{ .gconv = 1e-15, .max_iterations = 50 }) catch return error.Degenerate;
+    // ponytail: Newton-Raphson from the intercept-only start, stopped by the
+    // relative gradient criterion at 1e-12 (not LOGISTIC's 1e-8). Inferred
+    // from SAS 9.4 _PS_ printed in HEX16.: a 50-row BY group matches the
+    // second iterate bit for bit (criterion 4.2e-13 there), while the other
+    // group (5.0e-10) and the 100-row data (2.9e-11) took a third step.
+    // Any threshold in (4.2e-13, 2.9e-11) fits; 1e-12 is undocumented.
+    const f = lfit.fit(a, x, y, m, p, .{ .gconv = 1e-12, .max_iterations = 50 }) catch return error.Degenerate;
     if (!f.converged) return error.NotConverged;
     const ps = try a.alloc(f64, n);
     k = 0;
@@ -664,6 +673,7 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
         } else ps[r] = nan;
     }
     g.ps = ps;
+    g.control_label = control_label;
     g.treated = treated;
     g.used = used;
     try matchGreedyIn(a, ps, treated, used, s.caliper, s.order, s.region, &g);
@@ -673,6 +683,8 @@ fn analyze(a: A, ds: *const Dataset, rows: []const []const Value, s: Spec) Fail!
 fn fixed(a: A, v: f64, d: usize) ![]const u8 {
     if (std.math.isNan(v)) return ".";
     return switch (d) {
+        0 => std.fmt.allocPrint(a, "{d:.0}", .{v}),
+        1 => std.fmt.allocPrint(a, "{d:.1}", .{v}),
         2 => std.fmt.allocPrint(a, "{d:.2}", .{v}),
         3 => std.fmt.allocPrint(a, "{d:.3}", .{v}),
         4 => std.fmt.allocPrint(a, "{d:.4}", .{v}),
@@ -680,14 +692,39 @@ fn fixed(a: A, v: f64, d: usize) ![]const u8 {
         else => std.fmt.allocPrint(a, "{d:.6}", .{v}),
     };
 }
-/// BEST8. for a value in [0, 1]: six decimals, trailing zeros dropped
-/// (SAS prints 0.36401, 0.4). ponytail: PS support bounds only.
+/// BEST8. for a nonnegative value below 1e6: as many decimals as eight
+/// characters allow (at most six), trailing zeros dropped (SAS prints 0.36401,
+/// 0.4, caliper 0.15212). ponytail: verified below 10 only.
 fn best8(a: A, v: f64) ![]const u8 {
-    var txt = try fixed(a, v, 6);
+    var int_digits: usize = 1;
+    var m = @abs(v);
+    while (m >= 10) : (m /= 10) int_digits += 1;
+    var txt = try fixed(a, v, if (int_digits >= 6) 1 else @min(6, 7 - int_digits));
     while (txt.len > 1 and txt[txt.len - 1] == '0') txt = txt[0 .. txt.len - 1];
     if (txt.len > 1 and txt[txt.len - 1] == '.') txt = txt[0 .. txt.len - 1];
     return txt;
 }
+
+/// Decimal places of an eight-character numeric column: one character for a
+/// minus sign anywhere in the column, the integer digits of the largest
+/// magnitude, the point; at most six decimals. ponytail: verified only for
+/// magnitudes below 100 (five and six decimals).
+const D8 = struct {
+    neg: bool = false,
+    max: f64 = 0,
+    fn add(self: *D8, v: f64) void {
+        if (std.math.isNan(v)) return;
+        if (v < 0 and std.math.round(v * 1e6) != 0) self.neg = true;
+        self.max = @max(self.max, @abs(v));
+    }
+    fn decimals(self: D8) usize {
+        var int_digits: usize = 1;
+        var m = self.max;
+        while (m >= 10) : (m /= 10) int_digits += 1;
+        const used = int_digits + 1 + @as(usize, if (self.neg) 1 else 0);
+        return if (used >= 8) 0 else @min(6, 8 - used);
+    }
+};
 
 fn spaces(a: A, out: *Out, n: usize) !void {
     try out.appendNTimes(a, ' ', n);
@@ -748,14 +785,19 @@ fn pageHeader(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, rows: []
     if (s.by_cols.len > 0) try by.appendLine(cx.arena, out, @constCast(ds), rows[0], s.by_cols);
 }
 
+/// Verified (SAS 9.4): an ASSESS VAR= variable outside PSMODEL/CLASS with a
+/// missing value is dropped with a WARNING. ponytail: "missing" is checked
+/// over all observations of the analysis (BY group), not only the used ones.
+fn assessDropped(s: Spec, rows: []const []const Value, ci: usize) bool {
+    if (has(s.covs, ci) or has(s.class_cols, ci)) return false;
+    for (rows) |row| if (row[ci].isMissing()) return true;
+    return false;
+}
+
 fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, rows: []const []const Value) !void {
     const a = cx.arena;
     const tname = ds.columns.items[s.treat.?].name;
-    var control_text: []const u8 = "";
-    for (rows, 0..) |row, r| if (g.used[r] and !g.treated[r]) {
-        control_text = try proc.cellText(a, row[s.treat.?]);
-        break;
-    };
+    const control_text = g.control_label;
     const cnt = struct {
         fn f(v: []const bool) usize {
             var c: usize = 0;
@@ -803,9 +845,10 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
     for ([_][]const u8{ tlabel, clabel }) |lab| {
         const fill = 58 - lab.len;
         try spaces(a, out, 3);
-        try out.appendNTimes(a, '-', fill / 2);
-        try out.appendSlice(a, lab);
+        // Verified (SAS 9.4): an odd fill puts the extra dash on the left.
         try out.appendNTimes(a, '-', fill - fill / 2);
+        try out.appendSlice(a, lab);
+        try out.appendNTimes(a, '-', fill / 2);
     }
     try out.appendSlice(a, "     Control\n");
     try spaces(a, out, 49);
@@ -846,11 +889,11 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
     try mi.append(a, .{ "Method", "Greedy Matching" });
     try mi.append(a, .{ "Control/Treated Ratio", "1" });
     try mi.append(a, .{ "Order", if (s.order == .descending) "Descending" else "Ascending" });
-    try mi.append(a, .{ "Caliper (Logit PS)", try fixed(a, g.caliper, 6) });
+    try mi.append(a, .{ "Caliper (Logit PS)", try best8(a, g.caliper) });
     try mi.append(a, .{ "Matched Sets", try std.fmt.allocPrint(a, "{d}", .{g.n_sets}) });
     try mi.append(a, .{ "Matched Obs (Treated)", try std.fmt.allocPrint(a, "{d}", .{cnt(tm)}) });
     try mi.append(a, .{ "Matched Obs (Control)", try std.fmt.allocPrint(a, "{d}", .{cnt(cm)}) });
-    try mi.append(a, .{ "Total Absolute Difference", try fixed(a, g.total_diff, 6) });
+    try mi.append(a, .{ "Total Absolute Difference", try best8(a, g.total_diff) });
     // Drop the trailing blank pair: the next page header follows directly.
     try keyValue(a, out, "Matching Information", mi.items);
     out.items.len -= 1;
@@ -865,9 +908,25 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
     var vars: std.ArrayList(struct { []const u8, []const f64 }) = .empty;
     if (s.assess_lps) try vars.append(a, .{ "Logit Prop Score", g.lps });
     for (s.assess_vars) |ci| {
+        if (assessDropped(s, rows, ci)) continue;
         const v = try a.alloc(f64, rows.len);
         for (rows, 0..) |row, r| v[r] = row[ci].num;
         try vars.append(a, .{ ds.columns.items[ci].name, v });
+    }
+    // Verified (SAS 9.4): each of the three columns keeps eight characters
+    // (D8.-like): 0.797270 / 3.450040 with no negative value and |x| < 10,
+    // five decimals once the column holds a negative value or |x| >= 10.
+    var dec = [3]D8{ .{}, .{}, .{} };
+    for (vars.items) |vv| {
+        const st0 = stats(vv[1], ta);
+        const sc0 = stats(vv[1], ca);
+        const sd = @sqrt((st0.variance + sc0.variance) / 2);
+        dec[1].add(sd);
+        for (0..4) |li| {
+            const md = stats(vv[1], tsets[li]).mean - stats(vv[1], csets[li]).mean;
+            dec[0].add(md);
+            dec[2].add(md / sd);
+        }
     }
     for (vars.items) |vv| {
         const st0 = stats(vv[1], ta);
@@ -880,9 +939,9 @@ fn render(cx: proc.ProcCtx, out: *Out, ds: *const Dataset, s: Spec, g: Group, ro
             const d = (st.mean - sc.mean) / sd;
             try left(a, out, if (li == 0) vv[0] else "", 20);
             try left(a, out, lab, 16);
-            try right(a, out, try fixed(a, st.mean - sc.mean, 5), 14);
-            try right(a, out, if (li == 0) try fixed(a, sd, 5) else "", 13);
-            try right(a, out, try fixed(a, d, 5), 16);
+            try right(a, out, try fixed(a, st.mean - sc.mean, dec[0].decimals()), 14);
+            try right(a, out, if (li == 0) try fixed(a, sd, dec[1].decimals()) else "", 13);
+            try right(a, out, try fixed(a, d, dec[2].decimals()), 16);
             try right(a, out, if (li == 0) "" else try fixed(a, @max(0, 100 * (1 - @abs(d) / @abs(d0))), 2), 13);
             try right(a, out, try fixed(a, st.variance / sc.variance, 4), 12);
             try out.append(a, '\n');
@@ -899,7 +958,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const l0 = line(t, 0);
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
-    if (groups.len == 0) return gap(cx.diags, l0, "PROC PSMATCH: an input data set with no observations is not verified against SAS output", .{});
+    // Verified (SAS 9.4): an empty input prints nothing and only notes it.
+    if (groups.len == 0 or ds.rows.items.len == 0) return cx.diags.note(l0, "No observations in data set {s}.", .{try upperName(a, s.data_name)});
     var o: ?*Dataset = null;
     if (s.out) |_| {
         const d = try a.create(Dataset);
@@ -915,17 +975,33 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (s.matchid_name) |x| d.setLabel(x, "Matched ID number");
         o = d;
     }
+    // Verified (SAS 9.4): without a positive NMATCHMOST= (a gap) the ID
+    // statement has no effect and SAS says so.
+    if (s.id.len > 0) try cx.diags.warn(l0, "The ID statement is not applicable if a positive NMATCHMOST= value is not specified.", .{});
     for (groups) |grp| {
+        for (s.assess_vars) |ci| if (assessDropped(s, grp.rows, ci))
+            try cx.diags.warn(l0, "The variable {s} in the ASSESS statement is not used because it is not listed in other statements and it also contains missing values.", .{ds.columns.items[ci].name});
         const g = analyze(a, ds, grp.rows, s) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.Levels => return cx.diags.fail(error.ExecError, l0, "PROC PSMATCH: the treatment variable must have exactly two levels, one of them the TREATED= value", .{}),
+            // Verified (SAS 9.4): a BY group whose treatment variable has one
+            // level gets this ERROR and its BY note; the other groups run.
+            error.NotBinary => {
+                if (s.by_cols.len == 0) return cx.diags.fail(error.ExecError, l0, "The response variable is not a binary variable.", .{});
+                try cx.diags.recoverableErr(l0, "The response variable is not a binary variable.", .{});
+                try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
+                continue;
+            },
+            error.BadTreated => return cx.diags.fail(error.ExecError, l0, "TREATED={s} is not a valid response level for the response variable.", .{s.treated_text}),
             error.NotConverged => return gap(cx.diags, l0, "PROC PSMATCH: a propensity score model that does not converge is not verified", .{}),
             error.Degenerate => return gap(cx.diags, l0, "PROC PSMATCH: a degenerate propensity score fit (fewer than two treated or control observations) is not verified", .{}),
             error.Unmatched => return gap(cx.diags, l0, "PROC PSMATCH: treated units left unmatched by the caliper are not verified", .{}),
         };
         // Verified (SAS 9.4): the warning is issued whenever a treated unit in
         // the region stays unmatched, by the caliper or by exhausted controls.
-        if (g.short_controls or g.caliper_unmatched > 0) try cx.diags.warnStatus(l0, "Some treated units do not have matched controls because there are not enough available controls for these treated units.", .{});
+        if (g.short_controls or g.caliper_unmatched > 0) {
+            try cx.diags.warnStatus(l0, "Some treated units do not have matched controls because there are not enough available controls for these treated units.", .{});
+            if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
+        }
         try pageHeader(cx, out, ds, s, grp.rows);
         try render(cx, out, ds, s, g, grp.rows);
         if (o) |d| for (grp.rows, 0..) |row, r| {
