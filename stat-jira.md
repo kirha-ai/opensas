@@ -8,7 +8,8 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 62218. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 79 verification at exact SHA `61d54b18b1cdba1121ca0772a7dd03e04a7d2af5` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **2955/2955 unit tests**, **2974/2974 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-PLAN-004, STAT-ICLIFETEST-001 (new PROC ICLIFETEST data roles), STAT-RMSTREG-004.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **Live slots (auto):** dev1 STAT-FASTCLUS-001, dev2 STAT-SASHELP-002, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-FMM-001, dev6 STAT-PSMATCH-003, dev7 STAT-SEQDESIGN-001.
+- **Live slots (auto):** dev1 STAT-FASTCLUS-001, dev2 STAT-PRINT-001, dev3 STAT-PLAN-005, dev4 STAT-VARIOGRAM-001, dev5 STAT-FMM-001, dev6 STAT-PSMATCH-003, dev7 STAT-SEQDESIGN-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-SASHELP-002 (PARK).
 - **Counts:** 83 DONE, 167 PARK, 7 DOING, 1169 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `61d54b18b1cdba1121ca0772a7dd03e04a7d2af5` (batch 79; batch 78 was `af1163942873d2e9ef54ced1188f77aa9467b642`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
@@ -1747,7 +1748,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-sashelp-002"></a>
 
-### [DOING @dev2] STAT-SASHELP-002 — SASHELP example data — Body Mass Index for Men / Isopod Burrows Data / Bone Marrow Transplant Data
+### [PARK] STAT-SASHELP-002 — SASHELP example data — Body Mass Index for Men / Isopod Burrows Data / Bone Marrow Transplant Data
 
 - Source: S154 / Sashelp Data Sets / `Body Mass Index for Men` (PDF pp. 10902–10903); S154 / Sashelp Data Sets / `Isopod Burrows Data` (PDF pp. 10903–10905); S154 / Sashelp Data Sets / `Bone Marrow Transplant Data` (PDF pp. 10905–10906).
 - Scope: For Body Mass Index for Men; Isopod Burrows Data; Bone Marrow Transplant Data provide reproducible public example data or the compatible loading method explicitly documented in the source; use public or synthetic data only.
@@ -17076,7 +17077,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-rand-001"></a>
 
-### [PARK] STAT-PRINT-001 — Base PROC PRINT listing layout needed by STAT originals
+### [DOING @dev2] STAT-PRINT-001 — Base PROC PRINT listing layout needed by STAT originals
 
 - Source: added 2026-11-28 with the user's approval; blockers reported while implementing STAT tickets. The evidence is the reference listings under the oracle folders named below (SAS 9.4).
 - Scope: PROC PRINT listing layout where STAT originals differ from SAS: (1) splitting column headers at blanks, underscores and lower-to-upper case changes (`RunTime` shown as `Run` / `Time`); (2) one number format per unformatted numeric column, with aligned decimals (`375.50`, `69.0`, `0.00000`), instead of independent BEST12. cells; (3) stacking headers so that columns fit one page before splitting into panels. The `best32.` display width is NOT in this ticket (separate pending user decision). PROC FREQ column alignment and BY-line placement under NOCENTER are not in this ticket.
