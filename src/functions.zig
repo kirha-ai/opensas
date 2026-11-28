@@ -3620,18 +3620,18 @@ pub fn classicUniform(state: *u64) f64 {
 //   if a step draws enough randoms for the copy to dominate.
 // ponytail: a word w = 0 (probability 2^-32) would give U = 0; SAS's handling of
 //   that word is unobserved.
-const MT_N = 624;
+pub const MT_N = 624;
 const MT_M = 397;
 /// FIFO layout of "\x00mtstream": [seed, mti, mt[0..624], has-normal, normal].
 const MT_ST_LEN = MT_N + 4;
 
-fn mtSeed(mt: *[MT_N]u32, key: u32) void {
+pub fn mtSeed(mt: *[MT_N]u32, key: u32) void {
     mt[0] = key;
     var i: usize = 1;
     while (i < MT_N) : (i += 1) mt[i] = 69069 *% mt[i - 1];
 }
 
-fn mtNext(mt: *[MT_N]u32, mti: *usize) u32 {
+pub fn mtNext(mt: *[MT_N]u32, mti: *usize) u32 {
     if (mti.* >= MT_N) {
         var kk: usize = 0;
         while (kk < MT_N - MT_M) : (kk += 1) {
@@ -3704,7 +3704,7 @@ pub fn randLog(x: f64) f64 {
     return @log(x);
 }
 
-fn wordUniform(w: u32) f64 {
+pub fn wordUniform(w: u32) f64 {
     return std.math.nextAfter(f64, @as(f64, @floatFromInt(w)) / 4294967296.0, 0.0);
 }
 
