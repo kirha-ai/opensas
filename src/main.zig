@@ -3528,6 +3528,14 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
             try out.appendSlice(a, body.items);
             try g.emitFootnotes(a, out);
         }
+    } else if (eqi(proc, "quantselect")) {
+        var body: std.ArrayList(u8) = .empty;
+        defer if (body.items.len > 0) {
+            g.emitTitles(a, out) catch {};
+            out.appendSlice(a, body.items) catch {};
+            g.emitFootnotes(a, out) catch {};
+        };
+        try sas.quantselect.run(pcx, &body, toks);
     } else if (eqi(proc, "lifetest")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.lifetest.run(pcx, &body, toks);
