@@ -710,16 +710,13 @@ fn sasLayout(s: Spec, g: Group) bool {
     if (!o.pearson or o.ranked or o.simple_median) return false;
     if (o.spearman or o.kendall or o.hoeffding or o.alpha or o.polychoric != null or o.polyserial != null or o.fisher != null) return false;
     if (o.plots.requests.len > 0) return false;
-    if (o.vardef != .df) return false;
+    // VARDEF=WDF only changes the divisor (SAS 9.4: `Covariance Matrix, DF = 5`).
+    if (o.vardef != .df and !(o.vardef == .wdf and s.weight != null)) return false;
     if (s.partial.len > 0) return false;
-    // ponytail: WITH and WEIGHT layouts are SAS-verified (fixture
-    // stat_corrprint001_roles) but kept on the older listing until the
-    // assertion fixtures that read that listing are re-pinned from SAS.
-    if (s.with.len > 0 or s.weight != null) return false;
-    // At most one of WITH / FREQ / WEIGHT (each verified alone).
-    const extras = @as(usize, @intFromBool(s.with.len > 0)) + @intFromBool(s.freq != null) + @intFromBool(s.weight != null);
-    if (extras > 1) return false;
-    if (s.with.len > 0 and (o.cov or o.csscp or o.sscp or o.nosimple or o.noprob or o.nocorr)) return false;
+    // WITH, FREQ and WEIGHT each verified alone; WITH together with WEIGHT
+    // verified (corr_moments); FREQ with another role is not.
+    if (s.freq != null and (s.with.len > 0 or s.weight != null)) return false;
+    if (s.with.len > 0 and (o.nosimple or o.noprob or o.nocorr)) return false;
     if (o.nosimple and (o.noprob or o.nocorr)) return false;
     if (o.noprob and o.nocorr) return false;
     if ((o.cov or o.csscp or o.sscp) and (o.nosimple or o.noprob or o.nocorr)) return false;
@@ -743,20 +740,32 @@ fn sasLayout(s: Spec, g: Group) bool {
         }
     }
     const equal = commonN(g) != null;
-    if (!equal and (o.cov or o.csscp or o.sscp or o.noprob or s.with.len > 0 or s.freq != null or s.weight != null)) return false;
+    if (!equal and (o.noprob or s.freq != null)) return false;
+    // Unequal N moment matrices: SAS stacks the per-pair values (verified for
+    // one WITH row only; the separation of several rows is unverified).
+    if (!equal and (o.cov or o.csscp or o.sscp)) {
+        if (s.with.len != 1) return false;
+        for (g.pairs) |p| inline for (.{ "sscp", "csscp", "cov" }) |kind| if (@field(o, kind)) {
+            for (stackedValues(p, kind)) |x| if (stackedDecimals(x) == null) return false;
+            if ((comptime eq(kind, "cov")) and p.divisor != @floor(p.divisor)) return false;
+        };
+    }
     if (o.noprob and stubWidth(s) + 14 * s.vars.len > 39) return false;
     for (g.pairs) |p| {
         if (p.n < 3 or p.n != @floor(p.n) or !std.math.isFinite(p.r) or !std.math.isFinite(p.covariance)) return false;
         if (p.row != p.column and !std.math.isFinite(p.p)) return false;
     }
     inline for (.{ "sscp", "csscp", "cov" }) |kind| {
-        if (@field(o, kind) and matrixDecimals(g, kind) == null) return false;
+        if (equal and @field(o, kind) and matrixDecimals(g, kind) == null) return false;
     }
     return true;
 }
 fn commonN(g: Group) ?f64 {
     if (g.pairs.len == 0) return null;
     for (g.pairs) |p| if (p.n != g.pairs[0].n) return null;
+    // SAS 9.4 also switches to the per-pair layout when a variable's own N
+    // differs from the pairwise N (WITH y, x: N 5 and 5, pair N 4).
+    for (g.simple) |v| if (v.n != g.pairs[0].n) return null;
     return g.pairs[0].n;
 }
 fn stubWidth(s: Spec) usize {
@@ -778,6 +787,25 @@ fn matrixDecimals(g: Group, comptime kind: []const u8) ?usize {
     const digits: usize = @intFromFloat(@floor(std.math.log10(m)) + 1);
     return 10 - digits;
 }
+fn stackedValues(p: Pair, comptime kind: []const u8) [3]f64 {
+    return if (comptime eq(kind, "cov")) .{ p.covariance, p.variance_y, p.variance_x } else if (comptime eq(kind, "csscp")) .{ p.cross, p.css_y, p.css_x } else .{ p.sscp, p.uss_y, p.uss_x };
+}
+/// Unequal N: SAS 9.4 prints each stacked value with ten digits minus its own
+/// integer digits (`86.00000000`, `148.0000000`, `9.000000000`); verified for
+/// magnitudes 1 .. 148, accepted for [1, 10000) like the common-N rule.
+fn stackedDecimals(x: f64) ?usize {
+    const m = @abs(x);
+    if (!(m >= 1 and m < 10000)) return null;
+    return 10 - @as(usize, @intFromFloat(@floor(std.math.log10(m)) + 1));
+}
+/// Centre `text` as if it carried one trailing blank (SAS titles of the
+/// stacked tables and the Pearson title do).
+fn centerBlank(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, box: usize) !void {
+    const eff = text.len + 1;
+    if (box > eff) try out.appendNTimes(a, ' ', (box - eff) / 2);
+    try out.appendSlice(a, text);
+    try out.appendSlice(a, " \n");
+}
 fn center(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
     const w = @max(width, text.len);
     try out.appendNTimes(a, ' ', (w - text.len) / 2);
@@ -795,7 +823,11 @@ fn padRight(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, wid
 fn varLine(a: std.mem.Allocator, out: *std.ArrayList(u8), count: ?usize, label: []const u8, width: usize, cols: []const usize, names: anytype) !void {
     if (count) |k| try out.appendSlice(a, try std.fmt.allocPrint(a, "{d:>4}", .{k})) else try out.appendNTimes(a, ' ', 4);
     try out.append(a, ' ');
-    try padLeft(a, out, label, width);
+    if (std.mem.eql(u8, label, "With Variables:")) {
+        // SAS 9.4 keeps `Variables:` aligned: `With   Variables:` beside WEIGHT.
+        try out.appendSlice(a, "With");
+        try padLeft(a, out, "Variables:", width - 4);
+    } else try padLeft(a, out, label, width);
     try out.appendNTimes(a, ' ', 4);
     for (cols) |c| try padRight(a, out, names[c].name, 9);
     try out.append(a, '\n');
@@ -820,7 +852,7 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
     var start = out.items.len;
     const freq_label = "Freq Variable: ";
     const weight_label = "Weight Variable: ";
-    const lw: usize = if (s.with.len > 0) 15 else if (s.freq != null) freq_label.len else if (s.weight != null) weight_label.len else 11;
+    const lw: usize = if (s.weight != null) weight_label.len else if (s.with.len > 0) 15 else if (s.freq != null) freq_label.len else 11;
     if (s.with.len > 0) try varLine(a, out, s.with.len, "With Variables:", lw, s.with, names);
     try varLine(a, out, k, "Variables:", lw, s.vars, names);
     if (s.freq) |c| try varLine(a, out, null, freq_label, lw, &.{c}, names);
@@ -831,18 +863,48 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
         if (@field(o, kind)) {
             start = out.items.len;
             const width = stub + 18 * k;
+            const mrows = if (s.with.len > 0) s.with else s.vars;
             try out.appendSlice(a, "\n\n");
-            const title = if (comptime eq(kind, "cov")) try std.fmt.allocPrint(a, "Covariance Matrix, DF = {d:.0}", .{g.pairs[0].divisor}) else if (comptime eq(kind, "csscp")) "CSSCP Matrix" else "SSCP Matrix";
-            try center(a, out, title, width);
-            try out.appendSlice(a, " \n");
-            try out.appendNTimes(a, ' ', stub);
-            for (s.vars) |c| try padLeft(a, out, names[c].name, 18);
-            try out.appendSlice(a, "\n\n");
-            const d = matrixDecimals(g, kind).?;
-            for (0..k) |i| {
-                try padRight(a, out, names[s.vars[i]].name, stub);
-                for (g.pairs[i * k ..][0..k]) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ matrixValue(p, kind), d }), 18);
-                try out.append(a, '\n');
+            if (commonN(g) == null) {
+                // SAS 9.4 unequal N: two-line title, values stacked per pair.
+                const t1 = if (comptime eq(kind, "cov")) "Variances and Covariances" else if (comptime eq(kind, "csscp")) "Corrected Sums of Squares and Crossproducts" else "Sums of Squares and Crossproducts";
+                const t2 = if (comptime eq(kind, "cov")) "Covariance / Row Var Variance / Col Var Variance / DF" else if (comptime eq(kind, "csscp")) "CSSCP / Row Var CSS / Col Var CSS" else "SSCP / Row Var SS / Col Var SS";
+                const box = @max(width, @max(t1.len + 1, t2.len));
+                try centerBlank(a, out, t1, box);
+                try center(a, out, t2, box);
+                try out.appendSlice(a, " \n");
+                try out.appendNTimes(a, ' ', stub);
+                for (s.vars) |c| try padLeft(a, out, names[c].name, 18);
+                try out.appendSlice(a, "\n\n");
+                for (mrows, 0..) |c, i| {
+                    const ps = g.pairs[i * k ..][0..k];
+                    for (0..3) |line| {
+                        try padRight(a, out, if (line == 0) names[c].name else "", stub);
+                        for (ps) |p| {
+                            const x = stackedValues(p, kind)[line];
+                            try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ x, stackedDecimals(x).? }), 18);
+                        }
+                        try out.append(a, '\n');
+                    }
+                    if (comptime eq(kind, "cov")) {
+                        try out.appendNTimes(a, ' ', stub);
+                        for (ps) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{p.divisor}), 18);
+                        try out.append(a, '\n');
+                    }
+                }
+            } else {
+                const title = if (comptime eq(kind, "cov")) try std.fmt.allocPrint(a, "Covariance Matrix, DF = {d:.0}", .{g.pairs[0].divisor}) else if (comptime eq(kind, "csscp")) "CSSCP Matrix" else "SSCP Matrix";
+                try center(a, out, title, width);
+                try out.appendSlice(a, " \n");
+                try out.appendNTimes(a, ' ', stub);
+                for (s.vars) |c| try padLeft(a, out, names[c].name, 18);
+                try out.appendSlice(a, "\n\n");
+                const d = matrixDecimals(g, kind).?;
+                for (mrows, 0..) |c, i| {
+                    try padRight(a, out, names[c].name, stub);
+                    for (g.pairs[i * k ..][0..k]) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ matrixValue(p, kind), d }), 18);
+                    try out.append(a, '\n');
+                }
             }
             try tables.finish(a, out, start, if (comptime eq(kind, "csscp")) "Csscp" else if (comptime eq(kind, "sscp")) "Sscp" else "Cov");
         }
@@ -873,7 +935,9 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
         try out.appendSlice(a, title);
         if (!o.noprob) try out.append(a, ' ');
         try out.append(a, '\n');
-        if (!o.noprob) try center(a, out, "Prob > |r| under H0: Rho=0", box);
+        if (!o.noprob) {
+            if (n == null) try centerBlank(a, out, "Prob > |r| under H0: Rho=0", box) else try center(a, out, "Prob > |r| under H0: Rho=0", box);
+        }
         if (n == null) try center(a, out, "Number of Observations", box);
         try out.appendSlice(a, " \n");
         try out.appendNTimes(a, ' ', stub);
@@ -988,6 +1052,39 @@ const Testing = struct {
         });
     }
 };
+test "STAT-CORRPRINT-001 pair values the SAS listing does not print" {
+    // Pinned from the older one-row-per-pair listing of corr_moments and
+    // stat_base_corr_nonpositive_{default,exclude} before they moved to the
+    // SAS 9.4 matrix layout (which shows only the covariance and one DF).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const near5 = struct {
+        fn f(e: f64, x: f64) !void {
+            try std.testing.expectApproxEqAbs(e, x, 5e-6);
+        }
+    }.f;
+    const d = try Testing.dataset(a, &.{ "x", "y", "w" }, &.{ &.{ 1, 2, 1 }, &.{ 3, 4, 2 }, &.{ 5, 8, 3 } });
+    const r1 = try Testing.analyze(a, d, "proc corr cov vardef=wdf; var x; with y; weight w; run;");
+    const p1 = r1.groups[0].pairs[0];
+    try near5(4.26667, p1.covariance);
+    try near5(7.06667, p1.variance_y);
+    try near5(2.66667, p1.variance_x);
+    try near5(5, p1.divisor);
+    try near5(3, p1.n);
+    const s = try Testing.dataset(a, &.{ "x", "y", "w" }, &.{ &.{ 1, 5, 1 }, &.{ 2, 2, -1 }, &.{ 3, 6, 2 }, &.{ 4, 9, 0 }, &.{ 5, 3, 3 }, &.{ 8, 1, nan } });
+    for ([_][]const u8{ "proc corr cov; var x y; weight w; run;", "proc corr cov exclnpwgt; var x y; weight w; run;" }, [_][4]f64{ .{ 3.333333333, -2.333333333, 2.833333333, 4 }, .{ 6.666666667, -4.666666667, 5.666666667, 2 } }, [_]f64{ 5, 3 }) |src, e, n| {
+        const g = (try Testing.analyze(a, s, src)).groups[0];
+        const xy = g.pairs[1];
+        try near5(e[1], xy.covariance);
+        try near5(e[0], xy.variance_y); // row variable x
+        try near5(e[2], xy.variance_x);
+        try near5(e[3], xy.divisor);
+        try near5(n, xy.n);
+        try near5(e[0], g.pairs[0].covariance);
+        try near5(e[2], g.pairs[3].covariance);
+    }
+}
 test "STAT-CORRPRINT-001 moment matrix decimals and verified-shape gate" {
     const mk = struct {
         var buf: [4]Pair = undefined;
