@@ -69,6 +69,12 @@ pub const Spec = struct {
     nomcar: bool = false,
     /// ORDER= for categorical levels (physical p.9915; default INTERNAL).
     order: enum { internal, formatted, data } = .internal,
+    /// NOSPARSE (physical p.9915): analysis variables with zero frequency
+    /// are not displayed.
+    nosparse: bool = false,
+    /// VARHEADER= (physical p.9922): headings of DOMAIN and Stratum
+    /// Information STRATA variables only.
+    varheader: enum { name, label, namelabel } = .name,
 };
 
 /// REPWEIGHTS statement, physical pp.9931-9932.
@@ -107,7 +113,7 @@ fn oneOf(name: []const u8, list: []const []const u8) bool {
 const statistic_keywords = [_][]const u8{ "all", "clm", "clsum", "cv", "cvsum", "df", "geomean", "gmclm", "gmstderr", "lclm", "lclsum", "lgmclm", "max", "mean", "median", "min", "nmiss", "nobs", "q1", "q3", "range", "ratio", "std", "stderr", "sum", "sumwgt", "t", "uclm", "uclsum", "ugmclm", "var", "varsum", "deciles", "quartiles", "percentile", "quantile", "pctl" };
 /// The default listing's columns, in bit order of the selection mask.
 const shown_keywords = [_][]const u8{ "nobs", "mean", "stderr", "clm" };
-const later_options = [_][]const u8{ "nosparse", "stacking", "plots", "plot", "varheader", "nonsymcl", "symcl", "varmethod", "ncluster", "nclu", "nstrata", "nstr", "nmiss" };
+const later_options = [_][]const u8{ "stacking", "plots", "plot", "nonsymcl", "symcl", "varmethod", "ncluster", "nclu", "nstrata", "nstr", "nmiss" };
 const later_statements = [_][]const u8{ "domain", "subgroup", "poststrata", "ratio" };
 
 fn number(cx: proc.ProcCtx, t: []const lex.Token, i: usize) diag.Error!f64 {
@@ -219,6 +225,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "nomcar")) {
             s.nomcar = true;
             i += 1;
+        } else if (eq(word, "nosparse")) {
+            s.nosparse = true;
+            i += 1;
+        } else if (eq(word, "varheader") and at(t, i + 1, .eq)) {
+            if (!at(t, i + 2, .name)) return invalid(cx, t, i + 2);
+            const v = t[i + 2].text;
+            s.varheader = if (eq(v, "name")) .name else if (eq(v, "label")) .label else if (eq(v, "namelabel")) .namelabel else return invalid(cx, t, i + 2);
+            i += 3;
         } else if (eq(word, "df") and at(t, i + 1, .eq)) {
             return gap(cx, t[i].line, "option DF= is not implemented", .{});
         } else if (oneOf(word, &shown_keywords)) {
@@ -370,6 +384,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 }
             }
             s.repweights = rw;
+        } else if (kw(t, i, "label") or kw(t, i, "attrib")) {
+            // ponytail: labels attached in the step are not applied; data set
+            // labels are (SAS 9.4 reference runs, Label columns).
+            return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and oneOf(t[i].text, &later_statements)) {
             return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
@@ -484,7 +502,60 @@ const Item = struct {
 
 fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
     if (std.math.isNan(x)) return ".";
+    // SAS 9.4 reference run: 2134252.5 prints 2134253 (half away from zero).
+    if (decimals == 0) return std.fmt.allocPrint(a, "{d:.0}", .{@round(x)});
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
+}
+/// Mean and Std Error cells, the template's D12.3 (SAS 9.4 reference runs
+/// and `put(x, d12.3)`): six decimals below 1e4, or more to keep three
+/// significant digits (5.77e-7 -> 0.000000577); integers from 1e4
+/// (12345.678 -> 12346, 99999.5 -> 100000). Null: not verified (gap).
+/// ponytail: local rule, because src/format.zig renders D12.3 of 4.5 as
+/// 4.50000000 (SAS: 4.500000); reported to the coordinator.
+fn dText(a: A, x: f64) !?[]const u8 {
+    if (std.math.isNan(x)) return ".";
+    const ax = @abs(x);
+    if (ax >= 1e4) {
+        const text = try fixed(a, x, 0);
+        return if (text.len > 12) null else text;
+    }
+    if (ax == 0) return try fixed(a, x, 6);
+    const lead: f64 = @floor(std.math.log10(ax));
+    const need: f64 = 2 - lead;
+    if (need > 9) return null;
+    return try fixed(a, x, @intFromFloat(@max(6, need)));
+}
+/// A variable label (blank labels count as none, SAS 9.4 reference run).
+fn labelOf(ds: *const Dataset, c: usize) ?[]const u8 {
+    const text = std.mem.trim(u8, ds.columns.items[c].label orelse return null, " ");
+    return if (text.len == 0) null else text;
+}
+/// Label cells are 20 wide; words wrap, one word longer than 20 is cut at
+/// 20 (SAS 9.4 reference runs). Null: a long word among others (not
+/// verified).
+fn wrapLabel(a: A, text: []const u8) !?[]const []const u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    if (std.mem.indexOfScalar(u8, text, ' ') == null) {
+        var k: usize = 0;
+        while (k < text.len) : (k += 20) try lines.append(a, text[k..@min(text.len, k + 20)]);
+        return lines.items;
+    }
+    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    var start: ?usize = null;
+    var end: usize = 0;
+    while (it.next()) |word| {
+        if (word.len > 20) return null;
+        const off = @intFromPtr(word.ptr) - @intFromPtr(text.ptr);
+        if (start) |st| {
+            if (off + word.len - st > 20) {
+                try lines.append(a, text[st..end]);
+                start = off;
+            }
+        } else start = off;
+        end = off + word.len;
+    }
+    if (start) |st| try lines.append(a, text[st..end]);
+    return lines.items;
 }
 fn right(a: A, out: *Out, text: []const u8, width: usize) !void {
     if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
@@ -506,10 +577,14 @@ fn count(a: A, n: usize) ![]const u8 {
 /// column: the fewest any value of the column needs to fit the width, a minus
 /// sign taking one place (SAS 9.4 reference: -9.0191896 next to 3.01918955).
 fn limitDecimals(value: f64) usize {
+    return 9 - limitDigits(value);
+}
+/// Integer digits plus the sign; above 9 a limit does not fit (gap).
+fn limitDigits(value: f64) usize {
     var digits: usize = 1;
     var x = @abs(value);
     while (x >= 10) : (x /= 10) digits += 1;
-    return 9 - digits - @as(usize, if (value < 0) 1 else 0);
+    return digits + @as(usize, if (value < 0) 1 else 0);
 }
 fn levelText(a: A, v: Value) ![]const u8 {
     return std.mem.trim(u8, try proc.cellText(a, v), " ");
@@ -860,9 +935,17 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
     // SAS 9.4 reference run: no Missing column under NOMCAR.
     const missing_column = !s.missing and !s.nomcar and with_missing > 0;
     if (missing_column and with_missing != categorical_count) return gap(cx, 0, "Class Level Information with missing values in only some categorical variables is not verified", .{});
-    // SAS 9.4 reference runs: a variable label adds a Label column to
-    // Class Level Information and Statistics; not implemented.
-    for (s.vars) |c| if (ds.columns.items[c].label != null) return gap(cx, 0, "labels of analysis variables (Label columns) are not implemented", .{});
+    // SAS 9.4 reference runs: a label of any analysis variable adds a Label
+    // column to Statistics and Stratum Information; a label of a categorical
+    // one also to Class Level Information.
+    var has_label = false;
+    for (s.vars) |c| if (labelOf(ds, c)) |text| {
+        has_label = true;
+        const categorical = ds.columns.items[c].type != .num or std.mem.indexOfScalar(usize, s.classes, c) != null;
+        if ((categorical or s.list) and text.len > 20) return gap(cx, 0, "a label wider than 20 characters for a categorical variable or with STRATA / LIST is not verified", .{});
+        if (try wrapLabel(a, text) == null) return gap(cx, 0, "a label with a word wider than 20 characters among other words is not verified", .{});
+    };
+    if (s.list and s.varheader != .name) return gap(cx, 0, "VARHEADER=LABEL or NAMELABEL with STRATA / LIST (stacked Stratum Information headings) is not implemented", .{});
     const full = try build(cx, s, sel.rows, null);
     if (s.weight == null and s.strata.len > 0) if (full.rates) |list| for (list) |r| if (r != list[0]) {
         // SAS 9.4 log text (reference runs with TOTAL= and RATE=).
@@ -898,6 +981,8 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
             var kept: std.ArrayList([]const Value) = .empty;
             for (sel.rows) |row| if (!isMissing(row[c])) try kept.append(a, row);
             if (kept.items.len == 0) {
+                // SAS 9.4 reference run: NOSPARSE leaves the variable out.
+                if (s.nosparse) continue;
                 // SAS 9.4 reference run: N 0 and missing statistics.
                 const per = try a.alloc(usize, n_strata);
                 @memset(per, 0);
@@ -1100,11 +1185,11 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
         const names = try std.mem.join(a, ", ", single.items);
         try cx.diags.note(0, "Only one {s} in a stratum for variable(s) {s}. The estimate of variance for {s} will omit this stratum.", .{ if (s.clusters.len > 0) "cluster" else "observation", names, names });
     }
+    if (items.items.len == 0) return gap(cx, 0, "NOSPARSE with every analysis variable suppressed is not verified", .{});
     var lower_dec: usize = 8;
     var upper_dec: usize = 8;
     var lower_zero = true;
     var upper_zero = true;
-    var truncated = false;
     for (items.items) |*it| {
         if (it.n == 0) continue;
         if (!(it.df > 0)) {
@@ -1119,20 +1204,16 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
         it.lower = it.est.mean - tq * it.est.stderr;
         it.upper = it.est.mean + tq * it.est.stderr;
         if (!std.math.isFinite(it.lower) or !std.math.isFinite(it.upper)) return gap(cx, 0, "non-finite estimates are not verified", .{});
-        // ponytail: the 12.6 Mean / Std Error displays are verified below
-        // these magnitudes only (SAS prints 213425 and 50046 without
-        // decimals; rule not settled). Limits use the column rule below
-        // (SAS-verified down to -59.67 and up to 372693.339).
-        if (@abs(it.est.mean) >= 1e5 or it.est.stderr >= 1e4 or @abs(it.upper) >= 1e8 or it.lower <= -1e7) return gap(cx, 0, "display of estimates of this magnitude is not verified", .{});
+        // Mean / Std Error use dText (D12.3); limits the column rule below
+        // (SAS 9.4 reference runs down to -3726933.4 and up to 372693339).
+        if (try dText(a, it.est.mean) == null or try dText(a, it.est.stderr) == null or limitDigits(it.lower) > 9 or limitDigits(it.upper) > 9) return gap(cx, 0, "display of estimates of this magnitude is not verified", .{});
         // SAS 9.4 reference runs: proportion limits are truncated to [0, 1].
         if (it.level != null) {
             if (it.lower < 0) {
                 it.lower = 0;
-                truncated = true;
             }
             if (it.upper > 1) {
                 it.upper = 1;
-                truncated = true;
             }
         }
         if (it.lower != 0) lower_zero = false;
@@ -1144,7 +1225,17 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
     // 9.4 reference runs with truncated proportion limits).
     if (lower_zero) lower_dec = 0;
     if (upper_zero) upper_dec = 0;
-    if (truncated) if (cx.capture) |capture| if (capture.wants("Statistics")) return gap(cx, 0, "ODS OUTPUT of truncated proportion limits is not verified", .{});
+    if (cx.capture) |capture| if (capture.wants("Statistics")) {
+        // The data set keeps 12.6 here; a D12.3 cell that differs from it
+        // would print differently (format.zig D12.3 defect, reported).
+        for (items.items) |it| for ([_]f64{ it.est.mean, it.est.stderr }) |x| {
+            if (!std.mem.eql(u8, (try dText(a, x)).?, try fixed(a, x, 6))) return gap(cx, 0, "ODS OUTPUT of a mean or standard error of 1e4 or more or below 0.001 is not verified", .{});
+        };
+    };
+    // SAS 9.4 reference run (stat_surveymeans_labels L9): truncated limits
+    // keep the column's 10.d format in ODS OUTPUT; an all-zero column is
+    // not verified there.
+    if (lower_zero or upper_zero) if (cx.capture) |capture| if (capture.wants("Statistics")) return gap(cx, 0, "ODS OUTPUT of an all-zero confidence-limit column is not verified", .{});
     const percent = 100 * (1 - s.alpha);
     // Headings: the percentage rounded to one decimal (SAS 9.4: ALPHA=0.123
     // gives 87.7%).
@@ -1194,6 +1285,10 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
         lw = @max(lw, w);
     }
     const has_level = class_info.items.len > 0;
+    // SAS 9.4 reference run: a labelled step with a numeric CLASS variable
+    // printed a 12-wide Level column where the unlabelled rule gives 5; the
+    // rule is not settled.
+    if (has_label and !any_char) for (class_info.items) |ci| if (effectiveFormat(s, ci.col) == null) return gap(cx, 0, "labels with an unformatted numeric CLASS variable (Level column width) are not verified", .{});
 
     var body: Out = .empty;
     // The label column widens to the longest label (SAS 9.4 reference run
@@ -1239,12 +1334,23 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
         }
         try body.appendSlice(a, "\n\n");
         const miss_w: usize = if (missing_column) 12 else 0;
-        try centered(a, &body, "Class Level Information", cw + 16 + widest + miss_w);
+        var class_label = false;
+        for (class_info.items) |ci| if (labelOf(ds, ci.col) != null) {
+            class_label = true;
+        };
+        if (class_label and missing_column) return gap(cx, 0, "Class Level Information with both Label and Missing columns is not verified", .{});
+        const label_cw: usize = if (class_label) 24 else 0;
+        try centered(a, &body, "Class Level Information", cw + 16 + widest + miss_w + label_cw);
         try body.appendSlice(a, " \n");
         try left(a, &body, "Variable", cw);
+        if (class_label) try body.appendSlice(a, "    Label               ");
         try body.appendSlice(a, if (missing_column) "      Levels     Missing    Values\n\n" else "      Levels    Values\n\n");
         for (class_info.items) |ci| {
             try left(a, &body, ds.columns.items[ci.col].name, cw);
+            if (class_label) {
+                try body.appendSlice(a, "    ");
+                try left(a, &body, labelOf(ds, ci.col) orelse "", 20);
+            }
             try right(a, &body, try count(a, ci.levels.len), 12);
             if (missing_column) try right(a, &body, try count(a, ci.missing), 12);
             try body.appendSlice(a, "   ");
@@ -1275,7 +1381,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
         }
         var var_end: usize = 12;
         for (sw, 0..) |w, k| var_end += w + @as(usize, if (k > 0) 4 else 0);
-        const item_width = vw + (if (has_level) 4 + lw else 0) + 12;
+        const item_width = vw + (if (has_level) 4 + lw else 0) + (if (has_label) @as(usize, 24) else 0) + 12;
         // Without TOTAL= the Pop. Total and Rate columns are absent (SAS 9.4
         // reference run).
         // With RATE= only the Samp Rate column (SAS 9.4 reference run).
@@ -1297,6 +1403,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
             try body.appendSlice(a, "    ");
             try left(a, &body, "Level", lw);
         }
+        if (has_label) try left(a, &body, "    Label", 24);
         try right(a, &body, "N", 12);
         if (clus_w > 0) try right(a, &body, "Clus", clus_w);
         try body.append(a, '\n');
@@ -1321,11 +1428,17 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
                     try right(a, &body, try count(a, obs[h]), 12);
                     try body.appendSlice(a, "    ");
                 } else try body.appendNTimes(a, ' ', lead + 4);
-                try left(a, &body, if (previous == it.col) "" else ds.columns.items[it.col].name, vw);
+                const first = previous != it.col;
+                try left(a, &body, if (!first) "" else ds.columns.items[it.col].name, vw);
                 previous = it.col;
                 if (has_level) {
                     try body.appendSlice(a, "    ");
                     try left(a, &body, it.level orelse "", lw);
+                }
+                // SAS 9.4 reference run: the label on the variable's first row.
+                if (has_label) {
+                    try body.appendSlice(a, "    ");
+                    try left(a, &body, if (first) labelOf(ds, it.col) orelse "" else "", 20);
                 }
                 try right(a, &body, try count(a, it.stratum_n[h]), 12);
                 if (clus_w > 0) try right(a, &body, try count(a, full.units[h]), clus_w);
@@ -1363,7 +1476,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
         try body.appendSlice(a, "Method            Taylor Series\nMissing Values           NOMCAR\n");
     }
     {
-        const lead = vw + (if (has_level) 4 + lw else 0);
+        const lead = vw + (if (has_level) 4 + lw else 0) + (if (has_label) @as(usize, 24) else 0);
         const n_w: usize = if (s.show_n) 16 else 0;
         const width = lead + n_w + 16 + 16 + @as(usize, if (s.show_clm) 25 else 0);
         try body.appendSlice(a, "\n\n");
@@ -1376,6 +1489,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
             try body.appendSlice(a, "    ");
             try left(a, &body, "Level", lw);
         }
+        if (has_label) try left(a, &body, "    Label", 24);
         if (s.show_n) try right(a, &body, "N", 16);
         try right(a, &body, "Mean", 16);
         try right(a, &body, "of Mean", 16);
@@ -1395,9 +1509,16 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
                 try body.appendSlice(a, "    ");
                 try left(a, &body, it.level orelse "", lw);
             }
+            // SAS 9.4 reference runs: the label on every row of the
+            // variable; continuation lines of a wrapped label follow the row.
+            const label_lines: []const []const u8 = if (labelOf(ds, it.col)) |text| (try wrapLabel(a, text)).? else &.{""};
+            if (has_label) {
+                try body.appendSlice(a, "    ");
+                try left(a, &body, label_lines[0], 20);
+            }
             if (s.show_n) try right(a, &body, try count(a, it.n), 16);
-            try right(a, &body, try fixed(a, it.est.mean, 6), 16);
-            try right(a, &body, try fixed(a, it.est.stderr, 6), 16);
+            try right(a, &body, (try dText(a, it.est.mean)).?, 16);
+            try right(a, &body, (try dText(a, it.est.stderr)).?, 16);
             if (s.show_clm) {
                 try body.appendSlice(a, "    ");
                 try right(a, &body, try fixed(a, it.lower, lower_dec), 10);
@@ -1405,6 +1526,11 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
                 try right(a, &body, try fixed(a, it.upper, upper_dec), 10);
             }
             try body.append(a, '\n');
+            if (has_label) for (label_lines[1..]) |line| {
+                try body.appendNTimes(a, ' ', lead - 20);
+                try left(a, &body, line, width - (lead - 20));
+                try body.append(a, '\n');
+            };
         }
         try body.appendNTimes(a, '-', width);
         try body.append(a, '\n');
@@ -1427,6 +1553,15 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
             try table.char("VarLevel", longest);
             table.ds.setFormat("VarLevel", try std.fmt.allocPrint(a, "${d}.", .{longest}));
         }
+        if (has_label) {
+            // SAS 9.4 reference run: VarLabel, $ of the longest label.
+            var longest: usize = 0;
+            for (items.items) |it| if (labelOf(ds, it.col)) |text| {
+                longest = @max(longest, text.len);
+            };
+            if (longest < 8) return gap(cx, 0, "ODS OUTPUT of labels shorter than 8 characters is not verified", .{});
+            try table.char("VarLabel", longest);
+        }
         try table.num("N", "12.");
         try table.num("Mean", "12.6");
         try table.num("StdErr", "12.6");
@@ -1436,6 +1571,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
             var cells: std.ArrayList(Value) = .empty;
             try cells.append(a, ods_table.s(ds.columns.items[it.col].name));
             if (has_level) try cells.append(a, ods_table.s(it.level orelse ""));
+            if (has_label) try cells.append(a, ods_table.s(labelOf(ds, it.col) orelse ""));
             for ([_]f64{ @floatFromInt(it.n), it.est.mean, it.est.stderr, it.lower, it.upper }) |x| try cells.append(a, ods_table.n(x));
             try table.row(cells.items);
         }
@@ -1531,4 +1667,38 @@ test "STAT-SURVEYMEANS-001 limit columns: all-zero column prints a bare 0" {
     try std.testing.expectEqual(@as(usize, 6), limitDecimals(-59.674232));
     try std.testing.expectEqual(@as(usize, 4), limitDecimals(54157.1612));
     try std.testing.expectEqual(@as(usize, 3), limitDecimals(372693.339));
+}
+
+test "STAT-SURVEYMEANS-001 Mean and Std Error cells follow SAS D12.3" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4 `put(x, d12.3)` and reference listings (2026-11-29).
+    const cases = [_]struct { f64, []const u8 }{
+        .{ 4.5, "4.500000" },          .{ 0.645497, "0.645497" },     .{ 213425.25, "213425" },
+        .{ 50045.8, "50046" },         .{ 99999.5, "100000" },        .{ 99999.4, "99999" },
+        .{ 2134252.5, "2134253" },     .{ -2134252.5, "-2134253" },   .{ 213425250, "213425250" },
+        .{ 9999.5, "9999.500000" },    .{ 1234.5678, "1234.567800" }, .{ 0.000123456, "0.000123" },
+        .{ 5.77e-7, "0.000000577" },   .{ 12345.678, "12346" },       .{ 12.3456789, "12.345679" },
+    };
+    for (cases) |c| try std.testing.expectEqualStrings(c[1], (try dText(a, c[0])).?);
+    try std.testing.expect((try dText(a, 1e-12)) == null);
+    try std.testing.expect((try dText(a, 1e13)) == null);
+}
+
+test "STAT-SURVEYMEANS-001 label cells wrap in 20" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lines = (try wrapLabel(a, "A very long label for the spending amount variable in dollars")).?;
+    try std.testing.expectEqual(@as(usize, 4), lines.len);
+    try std.testing.expectEqualStrings("A very long label", lines[0]);
+    try std.testing.expectEqualStrings("for the spending", lines[1]);
+    try std.testing.expectEqualStrings("amount variable in", lines[2]);
+    try std.testing.expectEqualStrings("dollars", lines[3]);
+    const cut = (try wrapLabel(a, "Averyveryverylongwordlabelthatexceeds")).?;
+    try std.testing.expectEqualStrings("Averyveryverylongwor", cut[0]);
+    try std.testing.expectEqualStrings("dlabelthatexceeds", cut[1]);
+    try std.testing.expect((try wrapLabel(a, "ab Averyveryverylongwordlabelthatexceeds")) == null);
+    try std.testing.expectEqual(@as(usize, 9), limitDigits(-12345678.5));
 }
