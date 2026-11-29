@@ -281,7 +281,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (c == s.class) s.class_fmt = null;
         }
     }
-    if (s.class_fmt != null and s.typed) return gap(cx, lineOf(t, 0), "a formatted CLASS variable with a TYPE= input data set is not verified", .{});
+    // SAS 9.4 runs: a formatted CLASS with TYPE= input shows formatted levels.
     var vars: std.ArrayList(usize) = .empty;
     if (var_names) |names| {
         for (names.items) |n| {
@@ -308,8 +308,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         // SAS 9.4 run (2026-11-29): without VAR the numeric variables of a
         // TYPE=CSSCP set are analysed; FREQ and WEIGHT are ignored with a
         // WARNING; BY groups are analysed separately.
-        if (var_names == null and (eq(ty, "sscp") or s.freq != null or s.weight != null))
-            return gap(cx, lineOf(t, 0), "a TYPE={s} input data set without a VAR statement (with FREQ/WEIGHT or TYPE=SSCP) is not verified", .{ty});
+        // SAS 9.4 runs: without VAR the FREQ/WEIGHT variable is still left
+        // out, and for TYPE=SSCP the Intercept column (data set order).
+        if (var_names == null and eq(ty, "sscp")) {
+            var kept: std.ArrayList(usize) = .empty;
+            for (s.vars) |c| if (!eq(s.ds.columns.items[c].name, "intercept")) try kept.append(a, c);
+            s.vars = kept.items;
+        }
         const up = try std.ascii.allocUpperString(a, ty);
         if (s.freq != null) try cx.diags.warnStatus(lineOf(t, 0), "FREQ statement is not allowed when DATA= data set is TYPE={s}.", .{up});
         if (s.weight != null) try cx.diags.warnStatus(lineOf(t, 0), "WEIGHT statement is not allowed when DATA= data set is TYPE={s}.", .{up});
@@ -398,7 +403,7 @@ pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result 
 /// TYPE=CSSCP/CORR/COV/SSCP input: the same rule from the stored class
 /// summaries; there are no observations to resubstitute.
 pub fn analyzeTyped(a: A, s: Spec, rows: []const []const Value) (AnalysisError || error{Typed})!Result {
-    const base = candisc.typedResultRows(a, baseSpec(s), rows) catch |e| return e;
+    const base = candisc.typedResultRows(a, baseSpec(s), try formattedRows(a, s, rows)) catch |e| return e;
     return analyzeFrom(a, s, base, null);
 }
 
