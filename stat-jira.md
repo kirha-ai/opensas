@@ -10,8 +10,9 @@ This section is the only current status summary; every section below it is a his
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue.
 - **Dispatch resumed (2026-11-29, 08:38Z):** the computer is on AC power again; seven dev slots refilled. Coordinator keep-awake `caffeinate` PID 36875.
-- **Live slots (auto):** dev1 STAT-NAMERANGE-001, dev2 STAT-VARATTR-001, dev3 STAT-CORRPRINT-001, dev4 STAT-DISCRIM-001, dev5 STAT-GEE-001, dev6 STAT-SURVEYFREQ-001, dev7 STAT-GENMOD-001.
-- **Counts:** 103 DONE, 193 PARK, 7 DOING, 1131 TODO.
+- **Live slots (auto):** dev1 STAT-NAMERANGE-001, dev2 STAT-HPNLMOD-001, dev2 STAT-VARATTR-001, dev3 STAT-CORRPRINT-001, dev4 STAT-DISCRIM-001, dev5 STAT-GEE-001, dev6 STAT-SURVEYFREQ-001, dev7 STAT-GENMOD-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-VARATTR-001 (DONE candidate).
+- **Counts:** 103 DONE, 192 PARK, 8 DOING, 1131 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `30e1d6d6f4416134a8758d9df5726e53f7e27d5a` (batch 120; the previous green batch was 118, `403536b31745c8b8956fd7cbea3b4c7722f7c6dc`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -7292,7 +7293,7 @@ Source: S154, Chapter 63, `The HPNLMOD Procedure`, PDF pp. 4871–4904. Tasks in
 
 <a id="stat-hpnlmod-001"></a>
 
-### [PARK] STAT-HPNLMOD-001 — HPNLMOD — Data input, variable roles, and basic options
+### [DOING @dev2] STAT-HPNLMOD-001 — HPNLMOD — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 63 / `PROC HPNLMOD Statement` (PDF pp. 4875–4880); S154 / Chapter 63 / `BY Statement` (PDF p. 4881).
 - Scope: Integrate PROC HPNLMOD declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; apply this procedure's rules for missing values, variable roles, and observation selection.
