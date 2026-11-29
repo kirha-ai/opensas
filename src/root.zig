@@ -267,6 +267,7 @@ test {
     _ = @import("stat/power_anova.zig");
     _ = @import("stat/power_paired.zig");
     _ = @import("stat/power_freq.zig");
+    _ = @import("stat/power_survival.zig");
     _ = @import("stat/reg_model_tests.zig");
     _ = @import("stat/glm.zig");
     _ = @import("stat/anova.zig");
