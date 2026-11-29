@@ -3,7 +3,10 @@
 //! one-sample t test on the differences: df N-1 and standard deviation
 //! sigma_d = sqrt(s1^2 + s2^2 - 2 rho s1 s2) (S154 physical p.7899), so
 //! the STAT-COMMON-018 one-sample kernel is reused with that sigma.
-//! ponytail: scenario lists, TEST=RATIO/EQUIV_*, DIST=LOGNORMAL, CI=,
+//! TEST=RATIO (DIST=LOGNORMAL) is the same paired t on the log scale
+//! (S154 physical p.7885): sigma*^2 = log(CV1^2+1) + log(CV2^2+1)
+//! - 2 log(rho CV1 CV2 + 1), effect log(GM2/GM1) - log(null ratio).
+//! ponytail: scenario lists, TEST=EQUIV_*, CI=,
 //! solving for effect/sd/corr, Invalid-input rows and the search-bound
 //! solution are loud gaps (STAT-POWER-006 remainder, STAT-POWER-016).
 const std = @import("std");
@@ -40,6 +43,19 @@ pub const Statement = struct {
     null_difference: f64 = 0,
     null_explicit: bool = false,
     nfractional: bool = false,
+    /// TEST=RATIO (lognormal): geometric means / MEANRATIO=, CV=/PAIREDCVS=.
+    ratio: bool = false,
+    test_seen: bool = false,
+    lognormal: ?bool = null,
+    stddev_named: bool = false,
+    mean_ratio: ?f64 = null,
+    cv: ?f64 = null,
+    cv1: ?f64 = null,
+    cv2: ?f64 = null,
+    paired_cvs: bool = false,
+    cv_seen: bool = false,
+    null_ratio: f64 = 1,
+    null_ratio_explicit: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -117,12 +133,17 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
         i.* += 1;
         if (eq(name, "test") or eq(name, "dist")) {
             const choices = try lists.keywords(cx, t, &i.*);
-            const implemented = if (eq(name, "test")) "diff" else "normal";
-            for (choices) |choice| if (!eq(choice, implemented)) {
-                if (listed(choice, if (eq(name, "test")) &.{ "diff_satt", "equiv_diff", "equiv_ratio", "ratio" } else &.{"lognormal"})) return gap(cx, line, "TEST=RATIO/EQUIV and DIST=LOGNORMAL");
-                return invalid(cx, line, "unknown TEST or DIST value");
-            };
             if (choices.len > 1) return gap(cx, line, "multiple TEST or DIST analyses");
+            const choice = choices[0];
+            if (eq(name, "test")) {
+                if (listed(choice, &.{ "equiv_diff", "equiv_ratio" })) return gap(cx, line, "TEST=EQUIV_DIFF/EQUIV_RATIO");
+                if (!listed(choice, &.{ "diff", "ratio" })) return invalid(cx, line, "unknown TEST value");
+                s.ratio = eq(choice, "ratio");
+                s.test_seen = true;
+            } else {
+                if (!listed(choice, &.{ "normal", "lognormal" })) return invalid(cx, line, "unknown DIST value");
+                s.lognormal = eq(choice, "lognormal");
+            }
             continue;
         }
         if (eq(name, "sides")) {
@@ -144,6 +165,15 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             s.effect_seen = true;
             continue;
         }
+        if (listed(name, &.{ "pairedcvs", "pcvs" })) {
+            if (s.cv_seen) return invalid(cx, line, "The PAIREDCVS and CV options cannot be used simultaneously");
+            const v = try pair(cx, t, &i.*, line, s.paired_cvs);
+            s.cv1 = v[0];
+            s.cv2 = v[1];
+            s.paired_cvs = true;
+            s.cv_seen = true;
+            continue;
+        }
         if (listed(name, &.{ "pairedstddevs", "pstddevs", "pairedstds", "pstds" })) {
             if (s.sigma_seen) return invalid(cx, line, "The PAIREDSTDDEVS and STDDEV options cannot be used simultaneously");
             const v = try pair(cx, t, &i.*, line, s.paired_sigmas);
@@ -153,7 +183,18 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             s.sigma_seen = true;
             continue;
         }
-        if (eq(name, "meandiff")) {
+        if (eq(name, "meanratio")) {
+            if (s.effect_seen) return invalid(cx, line, "The PAIREDMEANS and MEANRATIO options cannot be used simultaneously");
+            s.mean_ratio = try scalar(cx, t, &i.*, line, false);
+            s.effect_seen = true;
+        } else if (eq(name, "cv")) {
+            if (s.cv_seen) return invalid(cx, line, "The PAIREDCVS and CV options cannot be used simultaneously");
+            s.cv = try scalar(cx, t, &i.*, line, false);
+            s.cv_seen = true;
+        } else if (eq(name, "nullratio") or eq(name, "nullr")) {
+            s.null_ratio = (try scalar(cx, t, &i.*, line, s.null_ratio_explicit)) orelse return invalid(cx, line, "null ratio must be nonmissing");
+            s.null_ratio_explicit = true;
+        } else if (eq(name, "meandiff")) {
             if (s.effect_seen) return invalid(cx, line, "The PAIREDMEANS and MEANDIFF options cannot be used simultaneously");
             s.difference = try scalar(cx, t, &i.*, line, false);
             s.effect_seen = true;
@@ -161,6 +202,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             if (s.sigma_seen) return invalid(cx, line, "The PAIREDSTDDEVS and STDDEV options cannot be used simultaneously");
             s.sigma = try scalar(cx, t, &i.*, line, false);
             s.sigma_seen = true;
+            s.stddev_named = true;
         } else if (eq(name, "corr")) {
             s.corr = try scalar(cx, t, &i.*, line, s.corr_seen);
             s.corr_seen = true;
@@ -176,7 +218,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
         } else if (eq(name, "nulldiff") or eq(name, "nulld")) {
             s.null_difference = (try scalar(cx, t, &i.*, line, s.null_explicit)) orelse return invalid(cx, line, "null difference must be nonmissing");
             s.null_explicit = true;
-        } else if (listed(name, &.{ "cv", "pairedcvs", "pcvs", "meanratio", "nullratio", "nullr", "lower", "upper", "halfwidth", "probwidth", "ci", "outputorder" })) {
+        } else if (listed(name, &.{ "lower", "upper", "halfwidth", "probwidth", "ci", "outputorder" })) {
             return proc.failGap(cx.diags, line, "PROC POWER: PAIREDMEANS option {s} is not implemented", .{name});
         } else return invalid(cx, line, "unknown PAIREDMEANS option");
     }
@@ -189,17 +231,84 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
 pub const Result = struct { n: f64, power: f64, fractional: ?f64 = null, nominal: ?f64 = null };
 
 fn sigmaD(s: Statement) f64 {
+    if (s.ratio) {
+        // S154 physical p.7885: log-scale variances and rho* s1* s2*.
+        const c1 = if (s.paired_cvs) s.cv1.? else s.cv.?;
+        const c2 = if (s.paired_cvs) s.cv2.? else s.cv.?;
+        return @sqrt(@log(c1 * c1 + 1) + @log(c2 * c2 + 1) - 2 * @log(s.corr.? * c1 * c2 + 1));
+    }
     const s1 = if (s.paired_sigmas) s.sigma1.? else s.sigma.?;
     const s2 = if (s.paired_sigmas) s.sigma2.? else s.sigma.?;
     return @sqrt(s1 * s1 + s2 * s2 - 2 * s.corr.? * s1 * s2);
 }
 fn effectOf(s: Statement) f64 {
+    if (s.ratio) return (if (s.paired_means) @log(s.mean2.? / s.mean1.?) else @log(s.mean_ratio.?)) - @log(s.null_ratio);
     return (if (s.paired_means) s.mean2.? - s.mean1.? else s.difference.?) - s.null_difference;
 }
 
 pub fn compute(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
+    if (s.ratio) return computeRatio(cx, s);
+    // SAS 9.4 messages (2026-11-29 run): every invalid option, then every
+    // missing prerequisite, in one step.
+    if (s.lognormal == true) return invalid(cx, s.line, "DIST=LOGNORMAL is invalid for TEST=DIFF.");
+    if (s.cv_seen or s.mean_ratio != null or s.null_ratio_explicit) {
+        if (s.mean_ratio != null) try cx.diags.report(.err, s.line, "The MEANRATIO option is invalid for TEST=DIFF.", .{});
+        if (s.null_ratio_explicit) try cx.diags.report(.err, s.line, "The NULLRATIO option is invalid for TEST=DIFF.", .{});
+        if (s.cv_seen) try cx.diags.report(.err, s.line, "The {s} option is invalid for TEST=DIFF and DIST=NORMAL.", .{if (s.paired_cvs) "PAIREDCVS" else "CV"});
+        if (!s.effect_seen or s.mean_ratio != null) try cx.diags.report(.err, s.line, "Either the PAIREDMEANS option or the MEANDIFF option is required for TEST=DIFF.", .{});
+        if (!s.sigma_seen) try cx.diags.report(.err, s.line, "Either the STDDEV option or the PAIREDSTDDEVS option is required for TEST=DIFF.", .{});
+        return error.ParseError;
+    }
     // SAS 9.4 (2026-11-29 run): "The CORR option is required for TEST=DIFF."
     if (!s.corr_seen) return invalid(cx, s.line, "The CORR option is required for TEST=DIFF.");
+    return computeCommon(cx, s);
+}
+
+/// TEST=RATIO prerequisites (SAS 9.4 messages of the 2026-11-29 run), then
+/// the shared paired t on the log scale.
+fn computeRatio(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
+    if (s.lognormal == false) return gap(cx, s.line, "TEST=RATIO with DIST=NORMAL");
+    if (s.stddev_named or s.paired_sigmas) {
+        try cx.diags.report(.err, s.line, "The {s} option is invalid for TEST=RATIO and DIST=LOGNORMAL.", .{if (s.paired_sigmas) "PAIREDSTDDEVS" else "STDDEV"});
+        if (!s.cv_seen) return invalid(cx, s.line, "Either the CV option or the PAIREDCVS option is required for TEST=RATIO.");
+        return error.ParseError;
+    }
+    if (s.difference != null or (s.effect_seen and !s.paired_means and s.mean_ratio == null)) {
+        try cx.diags.report(.err, s.line, "The MEANDIFF option is invalid for TEST=RATIO.", .{});
+        return invalid(cx, s.line, "Either the PAIREDMEANS option or the MEANRATIO option is required for TEST=RATIO.");
+    }
+    if (s.null_explicit) return invalid(cx, s.line, "The NULLDIFF option is invalid for TEST=RATIO.");
+    if (!s.corr_seen) return invalid(cx, s.line, "The CORR option is required for TEST=RATIO.");
+    if (!s.cv_seen) return invalid(cx, s.line, "Either the CV option or the PAIREDCVS option is required for TEST=RATIO.");
+    if (!s.effect_seen) return invalid(cx, s.line, "Either the PAIREDMEANS option or the MEANRATIO option is required for TEST=RATIO.");
+    if (!s.power_seen or !s.n_seen) return invalid(cx, s.line, "PAIREDMEANS needs MEANRATIO or PAIREDMEANS, CV or PAIREDCVS, CORR, NPAIRS and POWER");
+    if (s.power == null and s.npairs == null) return invalid(cx, s.line, "exactly one option must be designated as the result");
+    if (s.power != null and s.npairs != null) return invalid(cx, s.line, "No option designated as the result");
+    if (!(s.null_ratio > 0)) return invalid(cx, s.line, "NULLRATIO must be positive");
+    if (s.cv == null and !s.paired_cvs) {
+        if (s.power == null or s.npairs == null) return invalid(cx, s.line, "exactly one option must be designated as the result");
+        return gap(cx, s.line, "solving for the coefficient of variation");
+    }
+    if ((!s.paired_means and s.mean_ratio == null) or s.corr == null) {
+        if (s.power == null or s.npairs == null) return invalid(cx, s.line, "exactly one option must be designated as the result");
+        return gap(cx, s.line, "solving for the effect or correlation");
+    }
+    const c1 = if (s.paired_cvs) s.cv1.? else s.cv.?;
+    const c2 = if (s.paired_cvs) s.cv2.? else s.cv.?;
+    if (!(c1 > 0 and c2 > 0)) return invalid(cx, s.line, "coefficients of variation must be positive");
+    const means_ok = if (s.paired_means) s.mean1.? > 0 and s.mean2.? > 0 else s.mean_ratio.? > 0;
+    if (!means_ok) return invalid(cx, s.line, "geometric means and ratios must be positive");
+    // Valid correlation range (rho_L, rho_U), S154 physical p.7885: outside
+    // it SAS prints Invalid input with an ill-defined-effect WARNING.
+    const l1 = @log(c1 * c1 + 1);
+    const l2 = @log(c2 * c2 + 1);
+    const lower = (@exp(-@sqrt(l1 * l2)) - 1) / (c1 * c2);
+    const upper = (@exp(@sqrt(l1 * l2)) - 1) / (c1 * c2);
+    if (!(s.corr.? > lower and s.corr.? < upper)) return proc.failGap(cx.diags, s.line, "PROC POWER: a correlation outside the lognormal valid range (SAS prints Invalid input with an ill-defined-effect WARNING) is not implemented", .{});
+    return finish(cx, s);
+}
+
+fn computeCommon(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
     if (!s.effect_seen or !s.sigma_seen or !s.power_seen or !s.n_seen) return invalid(cx, s.line, "PAIREDMEANS needs MEANDIFF or PAIREDMEANS, STDDEV or PAIREDSTDDEVS, CORR, NPAIRS and POWER");
     const effect_missing = !s.paired_means and s.difference == null;
     const sigma_missing = !s.paired_sigmas and s.sigma == null;
@@ -215,6 +324,10 @@ pub fn compute(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
     const s2 = if (s.paired_sigmas) s.sigma2.? else s.sigma.?;
     if (s1 < 0 or s2 < 0) return invalid(cx, s.line, "standard deviations must be positive");
     if (s1 == 0 or s2 == 0) return proc.failGap(cx.diags, s.line, "PROC POWER: a zero standard deviation scenario (SAS prints a degenerate row with a WARNING) is not implemented", .{});
+    return finish(cx, s);
+}
+
+fn finish(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
     if (!(s.alpha > 0 and s.alpha < 1)) return invalid(cx, s.line, "ALPHA must lie strictly between zero and one");
     const d: means.Design = .{ .kind = .one_sample, .difference = effectOf(s), .sigma = sigmaD(s), .alpha = s.alpha, .sides = s.sides };
     if (!d.valid()) return invalid(cx, s.line, "invalid PAIREDMEANS scenario");
@@ -248,18 +361,29 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
     const r = try compute(cx, s);
     const a = cx.arena;
     var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(a, "The POWER Procedure\nPaired t Test for Mean Difference\n\nFixed Scenario Elements\n\nDistribution Normal\nMethod Exact\n");
+    try out.appendSlice(a, if (s.ratio) "The POWER Procedure\nPaired t Test for Mean Ratio\n\nFixed Scenario Elements\n\nDistribution Lognormal\nMethod Exact\n" else "The POWER Procedure\nPaired t Test for Mean Difference\n\nFixed Scenario Elements\n\nDistribution Normal\nMethod Exact\n");
     const sides_text: []const u8 = if (s.sides == 1) "1" else if (s.sides == 3) "U" else if (s.sides == 4) "L" else "2";
     for ([_]bool{ true, false }) |pass| {
         if (s.sides_explicit == pass) try field(a, &out, "Number of Sides", sides_text);
-        if (s.null_explicit == pass) try number(a, &out, "Null Difference", s.null_difference);
+        if (s.ratio) {
+            if (s.null_ratio_explicit == pass) try number(a, &out, "Null Geometric Mean Ratio", s.null_ratio);
+        } else if (s.null_explicit == pass) try number(a, &out, "Null Difference", s.null_difference);
         if (s.alpha_explicit == pass) try number(a, &out, "Alpha", s.alpha);
         if (!pass) continue;
-        if (s.paired_means) {
+        if (s.ratio) {
+            if (s.paired_means) {
+                try number(a, &out, "Geometric Mean 1", s.mean1.?);
+                try number(a, &out, "Geometric Mean 2", s.mean2.?);
+            } else try number(a, &out, "Geometric Mean Ratio", s.mean_ratio.?);
+            if (s.paired_cvs) {
+                try number(a, &out, "Coefficient of Variation 1", s.cv1.?);
+                try number(a, &out, "Coefficient of Variation 2", s.cv2.?);
+            } else try number(a, &out, "Coefficient of Variation", s.cv.?);
+        } else if (s.paired_means) {
             try number(a, &out, "Mean 1", s.mean1.?);
             try number(a, &out, "Mean 2", s.mean2.?);
         } else try number(a, &out, "Mean Difference", s.difference.?);
-        if (s.paired_sigmas) {
+        if (s.ratio) {} else if (s.paired_sigmas) {
             try number(a, &out, "Standard Deviation 1", s.sigma1.?);
             try number(a, &out, "Standard Deviation 2", s.sigma2.?);
         } else try number(a, &out, "Standard Deviation", s.sigma.?);
@@ -382,4 +506,49 @@ test "STAT-POWER-006 PAIREDMEANS user errors and loud gaps via captured diagnost
         try std.testing.expectEqual(c.code, try runText(a, source, &out, &diagnostics));
         try std.testing.expectEqual(@as(usize, 0), out.items.len);
     }
+}
+
+test "STAT-POWER-014 lognormal paired ratio: log-scale sigma, SAS 9.4 powers and pair-order reversal" {
+    const t = std.testing;
+    // Hand values (S154 physical p.7885): CV=0.4, corr=0.5:
+    // sigma*^2 = 2 log 1.16 - 2 log 1.08; CV=(0.3 0.5), corr=0.4.
+    const s: Statement = .{ .ratio = true, .mean_ratio = 1.2, .cv = 0.4, .corr = 0.5 };
+    try t.expectApproxEqAbs(@as(f64, 0.142918), sigmaD(s) * sigmaD(s), 1e-6);
+    try t.expectApproxEqAbs(@log(1.2), effectOf(s), 1e-15);
+    const p: Statement = .{ .ratio = true, .paired_means = true, .mean1 = 10, .mean2 = 13, .paired_cvs = true, .cv1 = 0.3, .cv2 = 0.5, .corr = 0.4 };
+    const v = @log(1.09) + @log(1.25) - 2 * @log(1 + 0.4 * 0.15);
+    try t.expectApproxEqAbs(v, sigmaD(p) * sigmaD(p), 1e-15);
+    // SAS 9.4 (2026-11-29): 0.724 at 30 pairs; 0.818 at 25 pairs; both
+    // also equal an independent normal/chi-square quadrature.
+    const d: means.Design = .{ .kind = .one_sample, .difference = effectOf(s), .sigma = sigmaD(s) };
+    try t.expect(@abs(d.power(30) - 0.724) < 0.0005);
+    try t.expect(@abs(d.power(30) - quadraturePower(30, effectOf(s), sigmaD(s), 0.05)) < 1e-6);
+    const e: means.Design = .{ .kind = .one_sample, .difference = effectOf(p), .sigma = sigmaD(p) };
+    try t.expect(@abs(e.power(25) - 0.818) < 0.0005);
+    try t.expect(@abs(e.power(25) - quadraturePower(25, effectOf(p), sigmaD(p), 0.05)) < 1e-6);
+    // Reversed pairs (13 10) with (0.5 0.3): same sigma, negated effect.
+    const r: Statement = .{ .ratio = true, .paired_means = true, .mean1 = 13, .mean2 = 10, .paired_cvs = true, .cv1 = 0.5, .cv2 = 0.3, .corr = 0.4 };
+    try t.expectApproxEqAbs(sigmaD(p), sigmaD(r), 1e-15);
+    try t.expectApproxEqAbs(-effectOf(p), effectOf(r), 1e-15);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d1 = diag.Diagnostics.init(a);
+    var upper: std.ArrayList(u8) = .empty;
+    try t.expectEqual(@as(u8, 0), try runText(a, "proc power; pairedmeans test=ratio pairedmeans=(10 13) pairedcvs=(0.3 0.5) corr=0.4 npairs=25 sides=u power=.; run;", &upper, &d1));
+    try t.expect(std.mem.endsWith(u8, upper.items, "Power\n\n0.896\n\n"));
+    var d2 = diag.Diagnostics.init(a);
+    var lower: std.ArrayList(u8) = .empty;
+    try t.expectEqual(@as(u8, 0), try runText(a, "proc power; pairedmeans test=ratio pairedmeans=(13 10) pairedcvs=(0.5 0.3) corr=0.4 npairs=25 sides=l power=.; run;", &lower, &d2));
+    try t.expect(std.mem.endsWith(u8, lower.items, "Power\n\n0.896\n\n"));
+    var d3 = diag.Diagnostics.init(a);
+    var against: std.ArrayList(u8) = .empty;
+    try t.expectEqual(@as(u8, 1), try runText(a, "proc power; pairedmeans test=ratio pairedmeans=(10 13) pairedcvs=(0.3 0.5) corr=0.4 npairs=25 sides=l power=.; run;", &against, &d3));
+    try t.expect(std.mem.endsWith(u8, against.items, "Power\n\n<.001\n\n"));
+    // Outside the lognormal correlation range: loud gap, no listing.
+    var d4 = diag.Diagnostics.init(a);
+    var bad: std.ArrayList(u8) = .empty;
+    try t.expectEqual(@as(u8, 2), try runText(a, "proc power; pairedmeans test=ratio meanratio=1.2 cv=0.4 corr=-0.9 npairs=30 power=.; run;", &bad, &d4));
+    try t.expectEqual(@as(usize, 0), bad.items.len);
 }
