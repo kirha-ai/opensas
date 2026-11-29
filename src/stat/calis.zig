@@ -338,6 +338,8 @@ pub const Group = struct {
     anal: []f64 = &.{},
     /// TYPE= input without a _TYPE_=N row (N = 10000 or NOBS=).
     no_n: bool = false,
+    /// Every variable constant after correcting UCORR for the mean.
+    constant: bool = false,
 };
 
 fn modelVars(a: A, s: Spec) ![]usize {
@@ -503,28 +505,28 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
     for (seen) |b| if (!b) return gap(cx, 0, "a TYPE= data set without a matrix row for every model variable is not verified", .{});
     // Half-stored matrices: a missing entry takes its mirror (reference
     // runs, lower and upper triangle); both missing is SAS's ERROR.
-    var miss_diag: ?usize = null;
-    for (0..p) |r| if (std.math.isNan(m[r * p + r])) {
-        if (miss_diag != null) return gap(cx, 0, "several missing diagonal elements in a TYPE= matrix are not verified", .{});
-        miss_diag = r;
-    };
-    if (miss_diag) |r| {
-        // ponytail: SAS names the variable of the missing diagonal, except
-        // that a missing first one names the second variable (reference
-        // runs: y -> x twice, x -> x, z -> z); verified for COV only, with
-        // the model order equal to the data order.
-        if (s.kind != .cov) return gap(cx, 0, "a missing diagonal element in a TYPE={s} matrix is not verified", .{mtype});
-        for (vars[0 .. p - 1], vars[1..]) |u, v| if (u > v) return gap(cx, 0, "a missing diagonal element with a model order that differs from the data order is not verified", .{});
-        return cx.diags.fail(error.ParseError, 0, "The COV matrix read from the input data set {s} has a missing diagonal element for variable {s}.", .{ dn, ds.columns.items[vars[@max(r, 1)]].name });
+    // ponytail: SAS names the variable of the first missing diagonal in
+    // data set order, except that a missing first one names the second
+    // variable (reference runs: COV y -> x twice, x -> x, z -> z, x and z
+    // -> x; data order x y z: x -> y, z -> z; CORR, UCOV, SSCP x -> x).
+    // ponytail: with a VAR statement the order SAS uses is unverified.
+    {
+        const order = try a.dupe(usize, vars);
+        std.mem.sort(usize, order, {}, std.sort.asc(usize));
+        for (order, 0..) |col, k| {
+            const r = std.mem.indexOfScalar(usize, vars, col).?;
+            if (!std.math.isNan(m[r * p + r])) continue;
+            if (s.var_list != null) return gap(cx, 0, "a missing diagonal element with a VAR statement is not verified", .{});
+            return cx.diags.fail(error.ParseError, 0, "The {s} matrix read from the input data set {s} has a missing diagonal element for variable {s}.", .{ mtype, dn, ds.columns.items[order[@max(k, 1)]].name });
+        }
     }
     for (0..p) |r| {
         for (0..p) |c| {
             const x = m[r * p + c];
             const y = m[c * p + r];
             if (std.math.isNan(x) and std.math.isNan(y)) {
-                // Reference runs: "COV matrix incomplete ..." and "CORR
-                // matrix incomplete ...".
-                if (s.kind != .cov and s.kind != .corr) return gap(cx, 0, "an incomplete TYPE={s} matrix is not verified", .{mtype});
+                // Reference runs: "COV/CORR/UCOV/UCORR/SSCP matrix
+                // incomplete ..." (FACTOR says CORR).
                 return cx.diags.fail(error.ParseError, 0, "{s} matrix incomplete in data set {s}.", .{ mtype, dn });
             }
             if (std.math.isNan(x)) m[r * p + c] = y else if (!std.math.isNan(y) and x != y) return gap(cx, 0, "an asymmetric matrix in a TYPE= data set is not verified", .{});
@@ -575,7 +577,6 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
                 v.* = 1;
                 sd_missing = true;
             };
-            if (sd_missing and s.kind == .ucorr) return gap(cx, 0, "a TYPE=UCORR data set without a complete _TYPE_=USTD row is not verified", .{});
             if (sd_missing) try cx.diags.note(0, "The standard deviations of one or more variables in the input data set {s} are missing and are assumed to be 1.", .{dn});
             const d = sd orelse blk: {
                 const o = try a.alloc(f64, p);
@@ -595,6 +596,20 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
             for (0..p) |r| for (0..p) |c| {
                 m[r * p + c] = (m[r * p + c] - g.mean[r] * g.mean[c]) * nn / div;
             };
+            // Reference run (UCORR, USTD assumed 1): every corrected
+            // diagonal negative -> these WARNINGs, the first page and
+            // "All variables are constant."; a partly negative or a UCOV
+            // case is unverified.
+            var neg: usize = 0;
+            for (0..p) |r| if (!(m[r * p + r] > 0)) {
+                neg += 1;
+            };
+            if (neg > 0) {
+                if (neg < p or s.kind != .ucorr) return gap(cx, 0, "a TYPE={s} matrix with a nonpositive diagonal after correcting for the mean is not verified", .{mtype});
+                for (vars) |col| try cx.diags.warnStatus(0, "The UCORR matrix from the input data set {s}, after correcting for the mean, has a negative diagonal element for variable {s}. The corresponding row and column will be set to zero.", .{ dn, ds.columns.items[col].name });
+                for (vars) |col| try cx.diags.warnStatus(0, "Variable {s} is constant.", .{ds.columns.items[col].name});
+                g.constant = true;
+            }
         }
     }
     if (!(g.nobs >= 1) or g.nobs != @trunc(g.nobs)) return gap(cx, 0, "a nonpositive or fractional N in a TYPE= data set is not verified", .{});
@@ -870,9 +885,10 @@ fn tValue(a: A, x: f64) !?[]const u8 {
     if (x == 0) return "0";
     if (m >= 0.01 and m < 99.99995) return try fixed(a, x, 4);
     if (m >= 100 and m < 99999.95) return try fixed(a, x, 1);
-    if (x >= 100000 and x < 9999999.5) return try std.fmt.allocPrint(a, "{d:.0}", .{x});
-    if (x >= 0.001 and x < 0.0099995) return try std.fmt.allocPrint(a, "{d:.5}", .{x});
-    if (x >= 0.0001 and x < 0.00099995) return try std.fmt.allocPrint(a, "{d:.6}", .{x});
+    // Signs are symmetric (reference: -273051, -2373450, -0.00162).
+    if (m >= 100000 and m < 9999999.5) return try std.fmt.allocPrint(a, "{d:.0}", .{x});
+    if (m >= 0.001 and m < 0.0099995) return try std.fmt.allocPrint(a, "{d:.5}", .{x});
+    if (m >= 0.0001 and m < 0.00099995) return try std.fmt.allocPrint(a, "{d:.6}", .{x});
     return null;
 }
 /// An estimate cell: an exact zero prints as 0 (reference run: a zero
@@ -888,15 +904,33 @@ fn est5(a: A, x: f64) ![]const u8 {
 fn small5(a: A, x: f64) !?[]const u8 {
     const m = @abs(x);
     if (std.math.isNan(x) or m >= 0.001) return try fixed(a, x, 5);
+    // Negative values keep the 7-decimal form (reference: -0.0004882);
+    // negative E-notation values are unverified.
+    if (m >= 1e-5 and m < 0.000995) return try std.fmt.allocPrint(a, "{d:.7}", .{x});
     if (x < 0 or x < 1e-9) return null;
-    if (x >= 1e-5 and x < 0.000995) return try std.fmt.allocPrint(a, "{d:.7}", .{x});
     if (x >= 0.000995 or x >= 9.95e-6) return null;
     var e: i32 = 0;
     var mant = x;
     while (mant < 1) : (e += 1) mant *= 10;
-    const text = try std.fmt.allocPrint(a, "{d:.5}E-{d}", .{ mant, e });
-    if (std.mem.startsWith(u8, text, "10.")) return null;
-    return text;
+    // Trailing zeros of the mantissa are dropped (reference: 4.1853E-7
+    // beside 7.72385E-6); a mantissa without decimals left is unverified.
+    var digits: []const u8 = try std.fmt.allocPrint(a, "{d:.5}", .{mant});
+    if (std.mem.startsWith(u8, digits, "10.")) return null;
+    digits = std.mem.trimEnd(u8, digits, "0");
+    if (digits[digits.len - 1] == '.') return null;
+    return try std.fmt.allocPrint(a, "{s}E-{d}", .{ digits, e });
+}
+/// R-Square field: 4 decimals from 0.01; a 4-digit mantissa below 1E-4
+/// (reference: 2.383E-7); 0 < R2 < 0.01 otherwise unverified (null).
+fn rsqText(a: A, x: f64) !?[]const u8 {
+    if (x >= 0.01 or x == 0) return try fixed(a, x, 4);
+    if (x < 1e-9 or x >= 1e-4) return null;
+    var e: i32 = 0;
+    var mant = x;
+    while (mant < 1) : (e += 1) mant *= 10;
+    const digits = try std.fmt.allocPrint(a, "{d:.3}", .{mant});
+    if (std.mem.startsWith(u8, digits, "10.")) return null;
+    return try std.fmt.allocPrint(a, "{s}E-{d}", .{ digits, e });
 }
 fn pvalue(a: A, p: f64) ![]const u8 {
     if (std.math.isNan(p)) return ".";
@@ -979,6 +1013,7 @@ fn checks(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     if (f.theta[2 * k] < 0.015 and !(s.corr and f.theta[2 * k] >= 0.0145)) return gap(cx, 0, "an error variance below 0.015 (SAS starts it at 0.01 and iterates, STAT-CALIS-017) is not verified against SAS output", .{});
     const N = g.nobs;
     _ = try nText(a, cx, N);
+    if ((try rsqText(a, 1 - f.theta[2 * k] / f.total_y)) == null) return gap(cx, 0, "an R-square between 0 and 0.01 outside the verified forms is not verified", .{});
 }
 
 const ResW = struct { label: usize, col: usize, total: usize };
@@ -1073,12 +1108,9 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
     // ---- page 2: Descriptive Statistics
     try c.page("Descriptive Statistics");
     {
-        var order: std.ArrayList(usize) = .empty; // indices into [y, xs]
-        if (s.var_list) |vl| {
-            for (vl) |col| try order.append(a, modelIndex(s, col));
-        } else {
-            for (0..c.ds.columns.items.len) |col| if (col == s.y or std.mem.indexOfScalar(usize, s.xs, col) != null) try order.append(a, modelIndex(s, col));
-        }
+        const order = struct {
+            items: []const usize,
+        }{ .items = try statsOrder(c) };
         var nw: usize = 8;
         for (order.items) |m| nw = @max(nw, c.name(modelColumn(s, m)).len);
         const w = nw + 28;
@@ -1235,9 +1267,12 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
         try centered(a, out, "Raw Residual Matrix", rw.total);
         try out.appendSlice(a, " \n");
         try out.appendNTimes(a, ' ', rw.label);
-        for (0..p) |m| try pad(a, out, c.name(modelColumn(s, m)), rw.col, true);
+        // Rows and columns in Simple Statistics order (data or VAR order;
+        // reference runs `path x <=== y z`, `var z y x`).
+        const order = try statsOrder(c);
+        for (order) |m| try pad(a, out, c.name(modelColumn(s, m)), rw.col, true);
         try out.appendSlice(a, "\n\n");
-        for (0..p) |r| {
+        for (order) |r| {
             try pad(a, out, c.name(modelColumn(s, r)), rw.label, false);
             for (0..p) |_| try pad(a, out, "0.0000", rw.col, true);
             try out.append(a, '\n');
@@ -1267,7 +1302,7 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
         try pad(a, out, c.name(s.y), nw, false);
         try pad(a, out, try fixed(a, psi, 5), 14, true);
         try pad(a, out, try fixed(a, f.total_y, 5), 14, true);
-        try pad(a, out, try fixed(a, 1 - psi / f.total_y, 4), 12, true);
+        try pad(a, out, (try rsqText(a, 1 - psi / f.total_y)).?, 12, true);
         try out.append(a, '\n');
     }
     // ---- page 7: standardized
@@ -1284,6 +1319,18 @@ fn literal(a: A, out: *Out, text: []const u8) !void {
     }
 }
 
+/// Model indices ([y, xs]) in Simple Statistics order: VAR order, else
+/// data set order.
+fn statsOrder(c: Ctx) ![]const usize {
+    const s = c.s;
+    var order: std.ArrayList(usize) = .empty;
+    if (s.var_list) |vl| {
+        for (vl) |col| try order.append(c.a, modelIndex(s, col));
+    } else {
+        for (0..c.ds.columns.items.len) |col| if (col == s.y or std.mem.indexOfScalar(usize, s.xs, col) != null) try order.append(c.a, modelIndex(s, col));
+    }
+    return order.items;
+}
 fn modelIndex(s: Spec, col: usize) usize {
     if (col == s.y) return 0;
     return 1 + std.mem.indexOfScalar(usize, s.xs, col).?;
@@ -1480,15 +1527,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const dn = try upperName(cx.arena, s.data_name);
     // Reference run: an empty DATA= set is a NOTE, no listing, rc 0.
     if (ds.rows.items.len == 0) return cx.diags.note(0, "No observations in data set {s} or current by group.", .{dn});
-    if (s.corr) {
-        // The residual matrix order is verified only where the data (or
-        // VAR) order equals the model order [y, x1..xk].
-        var order: std.ArrayList(usize) = .empty;
-        if (s.var_list) |vl| {
-            try order.appendSlice(cx.arena, vl);
-        } else for (0..ds.columns.items.len) |col| if (col == s.y or std.mem.indexOfScalar(usize, s.xs, col) != null) try order.append(cx.arena, col);
-        for (order.items, 0..) |col, m| if (col != modelColumn(s, m)) return gap(cx, 0, "a CORR analysis whose variable order differs from the model order (residual matrix order) is not verified", .{});
-    }
     var first = true;
     for (slices) |slice| {
         var g = if (s.typed) try typedMoments(cx, s, slice.rows) else try moments(cx, s, slice.rows);
@@ -1507,12 +1545,26 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try finish(cx, s, &g);
         if (g.data_n) |d| try cx.diags.note(0, "The number of observations ({s}) specified in the NOBS= or EDF= option is different from the number of observations ({s}) in the input data set. The value specified in the NOBS= or EDF= option is used in computing the model fit chi-square statistic.", .{ try nText(cx.arena, cx, g.nobs), try nText(cx.arena, cx, d) });
         const c: Ctx = .{ .a = cx.arena, .out = out, .s = s, .ds = ds, .by_row = if (s.by_cols.len > 0) slice.rep else null, .titles = cx.listing_titles, .first = &first };
+        if (g.constant) {
+            if (s.by_cols.len > 0) return gap(cx, 0, "constant variables in a BY group are not verified against SAS output", .{});
+            if (!s.noprint) try render(cx, c, g, null, .first);
+            try cx.diags.report(.err, 0, "All variables are constant.", .{});
+            return;
+        }
+        if (s.nobs == null and data_n < 2) {
+            // Reference run: one raw record -> this ERROR, no listing.
+            if (s.by_cols.len > 0 or s.typed or s.freq != null) return gap(cx, 0, "fewer than 2 observations with BY, FREQ or TYPE= input is not verified against SAS output", .{});
+            return cx.diags.fail(error.ParseError, 0, "There must be at least 2 observations in data set {s}.", .{dn});
+        }
         if (g.nobs < 2) {
-            // Reference runs NOBS=0 and 1: the first page, then this ERROR.
-            if (s.by_cols.len > 0) return gap(cx, 0, "NOBS= below 2 with BY groups is not verified against SAS output", .{});
-            if (s.nobs == null) return gap(cx, 0, "fewer than 2 usable observations is not verified against SAS output", .{});
+            // Reference runs NOBS=0 and 1: the first page, then this ERROR;
+            // with BY each group does so and the next group is analysed.
             if (!s.noprint) try render(cx, c, g, null, .first);
             try cx.diags.report(.err, 0, "The number of observations, {s}, used in the analysis is too small to define the discrepancy function or the model fit chi-square test statistic. It should at least be 2.", .{try nText(cx.arena, cx, g.nobs)});
+            if (s.by_cols.len > 0) {
+                try by.reportNote(cx.arena, cx.diags, ds, slice.rep.?, s.by_cols);
+                continue;
+            }
             return;
         }
         // Not positive definite (reference runs: N <= p, an exact linear
@@ -1557,7 +1609,6 @@ test "STAT-CALIS-001 listing field forms match the SAS reference values" {
     try eqs("0.0000102", (try small5(a, 0.0000102)).?);
     try eqs("7.72385E-6", (try small5(a, 7.723851e-6)).?);
     try eqs("7.72385E-7", (try small5(a, 7.723851e-7)).?);
-    try std.testing.expect((try small5(a, -0.0005)) == null);
     try std.testing.expect((try small5(a, 0.000997)) == null);
     // t value field.
     try eqs("2.3452", (try tValue(a, 2.34521)).?);
@@ -1566,6 +1617,12 @@ test "STAT-CALIS-001 listing field forms match the SAS reference values" {
     try eqs("1278783", (try tValue(a, 1278783.4)).?);
     try eqs("0.00405", (try tValue(a, 0.0040490)).?);
     try eqs("0.000405", (try tValue(a, 0.00040490)).?);
-    try std.testing.expect((try tValue(a, -127878)) == null);
+    try eqs("-273051", (try tValue(a, -273051.2)).?);
+    try eqs("-0.00162", (try tValue(a, -0.0016191)).?);
+    try eqs("-0.0004882", (try small5(a, -0.00048821)).?);
+    try eqs("4.1853E-7", (try small5(a, 4.18530e-7)).?);
+    try std.testing.expect((try small5(a, -7.7e-6)) == null);
+    try eqs("2.383E-7", (try rsqText(a, 2.3832e-7)).?);
+    try std.testing.expect((try rsqText(a, 0.005)) == null);
     try std.testing.expect((try tValue(a, 99.99997)) == null);
 }
