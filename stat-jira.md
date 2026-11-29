@@ -9,9 +9,9 @@ This section is the only current status summary; every section below it is a his
 - **Batch 117 verification at exact SHA `3b3ef5e15a4371d35d217c03508cd82ca274f862` (2026-11-29):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3160/3160 unit tests**, **3211/3211 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **New DONE:** STAT-SETEND-001 (END=, NOBS= and IN= per statement, SAS-verified over 46 shapes; INDSNAME=/CUROBS= stay loud; disclosed: SAS's 'observations read' NOTEs are not printed). Integrated PARK: STAT-SURVEYPHREG-001, STAT-PDVORDER-001, STAT-CORRPRINT-001; the three DATASET-003/004/007 originals now differ by one token (BEST32.).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue.
-- **Live slots (auto):** dev6 STAT-HP-001, dev7 STAT-STDRATE-001.
+- **Live slots (auto):** dev1 STAT-PDVORDER-001, dev2 STAT-ARRAYLIST-001, dev3 STAT-CORRPRINT-001, dev4 STAT-STEPDISC-001, dev5 STAT-INBREED-001, dev6 STAT-HP-001, dev7 STAT-STDRATE-001.
 - **Integrated locally, awaiting batch verification (auto):** STAT-GENMOD-001 (PARK).
-- **Counts:** 102 DONE, 196 PARK, 2 DOING, 1132 TODO.
+- **Counts:** 102 DONE, 192 PARK, 7 DOING, 1131 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `3b3ef5e15a4371d35d217c03508cd82ca274f862` (batch 117; batch 116 was `30668481ed29770ea00747d68843e84d5c150722`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -8302,7 +8302,7 @@ Source: S154, Chapter 71, `The INBREED Procedure`, PDF pp. 5269–5294. Tasks in
 
 <a id="stat-inbreed-001"></a>
 
-### [PARK] STAT-INBREED-001 — INBREED — Data input, variable roles, and basic options
+### [DOING @dev5] STAT-INBREED-001 — INBREED — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 71 / `PROC INBREED Statement` (PDF pp. 5274–5276); S154 / Chapter 71 / `BY Statement` (PDF pp. 5276–5277); S154 / Chapter 71 / `CLASS Statement` (PDF p. 5277); S154 / Chapter 71 / `VAR Statement` (PDF p. 5278); S154 / Chapter 71 / `Missing Values` (PDF pp. 5278–5279).
 - Scope: Integrate PROC INBREED declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLASS; VAR; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -14918,7 +14918,7 @@ Source: S154, Chapter 117, `The STEPDISC Procedure`, PDF pp. 9553–9576. Tasks 
 
 <a id="stat-stepdisc-001"></a>
 
-### [PARK] STAT-STEPDISC-001 — STEPDISC — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-STEPDISC-001 — STEPDISC — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 117 / `PROC STEPDISC Statement` (PDF pp. 9559–9563); S154 / Chapter 117 / `BY Statement` (PDF pp. 9563–9564); S154 / Chapter 117 / `CLASS Statement` (PDF p. 9564); S154 / Chapter 117 / `FREQ Statement` (PDF p. 9564); S154 / Chapter 117 / `VAR Statement` (PDF p. 9564); S154 / Chapter 117 / `WEIGHT Statement` (PDF pp. 9564–9565); S154 / Chapter 117 / `Missing Values` (PDF p. 9565); S154 / Chapter 117 / `Input Data Sets` (PDF pp. 9565–9566).
 - Scope: Integrate PROC STEPDISC declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLASS; FREQ; VAR; WEIGHT; Missing Values; Input Data Sets; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -17388,7 +17388,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-contents-001"></a>
 
-### [PARK] STAT-PDVORDER-001 — Base DATA step: variables read by `INPUT` are ordered before earlier statements
+### [DOING @dev1] STAT-PDVORDER-001 — Base DATA step: variables read by `INPUT` are ordered before earlier statements
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-DATASET-003 (SAS 9.4 runs in its status bullet) and reproduced by the coordinator: `x=1; input a; y=2; input b;` orders `a b x y`, SAS `x a y b`, rc 0. Name range lists such as `a--b` can then pick different variables.
 - Scope: first-definition order of variables as SAS 9.4 builds it when `INPUT` is mixed with assignments, sum statements, `FORMAT`, `INFORMAT`, `LABEL`, `ATTRIB`, `LENGTH`, `ARRAY`, `RETAIN`, `SET` and `MERGE`.
@@ -17412,7 +17412,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-setend-001"></a>
 
-### [TODO] STAT-ARRAYLIST-001 — Base DATA step: `_numeric_`, `_character_` and `_all_` include variables defined later in the step
+### [DOING @dev2] STAT-ARRAYLIST-001 — Base DATA step: `_numeric_`, `_character_` and `_all_` include variables defined later in the step
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-DATASET-007 and reproduced by the coordinator: `a=1; b=2; array nn{*} _numeric_; c=3; n=dim(nn);` gives 4, SAS 2, rc 0.
 - Scope: the special name lists in `ARRAY` and in the other statements and function `of` lists cover what SAS 9.4 includes at that point of the step.
@@ -17422,7 +17422,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-arraylist-001"></a>
 
-### [PARK] STAT-CORRPRINT-001 — Base `PROC CORR` displayed tables differ from the SAS listing layout
+### [DOING @dev3] STAT-CORRPRINT-001 — Base `PROC CORR` displayed tables differ from the SAS listing layout
 
 - Source: added 2026-11-29 with the user's approval; blocks the originals of STAT-DATASET-003, STAT-DATASET-004 and STAT-DATASET-007, whose other output matches.
 - Scope: the SAS 9.4 listing of `PROC CORR`: variable list line, simple statistics, `SSCP`, `CSSCP` and `COV` matrices, correlation tables with p-values and observation counts, for the options opensas already computes (`WITH`, `PARTIAL`, `WEIGHT`, `FREQ`, `BY`, Spearman, Kendall, Hoeffding and the rest), including column splitting at the line size, long names and labels. Computations that do not exist yet stay loud gaps.
