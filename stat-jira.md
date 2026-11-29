@@ -9,8 +9,9 @@ This section is the only current status summary; every section below it is a his
 - **Batch 114 verification at exact SHA `6fcd6b39febe372cdd6dd9cc9f053501c455226c` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3147/3147 unit tests**, **3176/3176 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **Integrated, PARK:** STAT-DATASET-007 (REG OUTSSCP=).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue.
-- **Live slots (auto):** dev1 STAT-DATASET-002, dev2 STAT-SCORE-006, dev3 STAT-DATASET-006.
-- **Counts:** 99 DONE, 195 PARK, 3 DOING, 1131 TODO.
+- **Live slots (auto):** dev1 STAT-DATASET-002, dev2 STAT-SCORE-006.
+- **Integrated locally, awaiting batch verification (auto):** STAT-DATASET-006 (PARK).
+- **Counts:** 99 DONE, 196 PARK, 2 DOING, 1131 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `6fcd6b39febe372cdd6dd9cc9f053501c455226c` (batch 114; batch 113 was `90a14b77c406d518e7a23df1e0b383b3ca924fb3`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -1749,7 +1750,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-dataset-006"></a>
 
-### [DOING @dev3] STAT-DATASET-006 — Statistical data sets — TYPE=LOGISMOD Data Sets / TYPE=MIXED Data Sets / TYPE=QUAD Data Sets
+### [PARK] STAT-DATASET-006 — Statistical data sets — TYPE=LOGISMOD Data Sets / TYPE=MIXED Data Sets / TYPE=QUAD Data Sets
 
 - Source: S154 / Special SAS Data Sets / `TYPE=LOGISMOD Data Sets` (PDF p. 10891); S154 / Special SAS Data Sets / `TYPE=MIXED Data Sets` (PDF p. 10891); S154 / Special SAS Data Sets / `TYPE=QUAD Data Sets` (PDF p. 10891); S154 / Special SAS Data Sets / `Definitional Formulas` (PDF pp. 10893–10894).
 - Scope: Implement TYPE=LOGISMOD Data Sets; TYPE=MIXED Data Sets; TYPE=QUAD Data Sets including member layouts, reserved variables, matrix/parameter meaning, and read/write contracts.
