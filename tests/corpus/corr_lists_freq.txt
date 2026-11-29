@@ -1,22 +1,27 @@
+
 The CORR Procedure
 
-2 Variables: x y
+   2  Variables:    x        y        
 
-Simple Statistics
-Variable N Mean Std Dev Sum Minimum Maximum
-x 3 3.00000 2.00000 9.00000 1.00000 5.00000
-y 3 4.66667 3.05505 14.00000 2.00000 8.00000
 
-Pearson Correlation Coefficients
-Prob > |r| under H0: Rho=0
-Number of Observations
-Variable x y
-x 1.00000 0.98198
-P - 0.1210
-N 3 3
-y 0.98198 1.00000
-P 0.1210 -
-N 3 3
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                  3       3.00000       2.00000       9.00000       1.00000       5.00000
+y                  3       4.66667       3.05505      14.00000       2.00000       8.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              x             y
+
+x       1.00000       0.98198
+                       0.1210
+
+y       0.98198       1.00000
+         0.1210              
 
 The CORR Procedure
 
