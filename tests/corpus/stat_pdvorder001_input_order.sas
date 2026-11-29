@@ -7,9 +7,9 @@
  * Every expected line comes from real SAS 9.4 runs (2026-11-29) of programs
  * containing exactly these independent steps (plus the disclosed-gap steps
  * omitted here). Invented data. Disclosed gaps (opensas still differs):
- * LENGTH after another declaring statement (SAS: `x=1; length q 8; input p q;`
- * -> x q p; `set a; length l 8;` -> i l), OF x--y range lists, KEEP x--y, a
- * RETAIN-only variable (SAS: not output; opensas still outputs it). */
+ * OF x--y range lists, KEEP x--y, a RETAIN-only variable (SAS: not output;
+ * opensas still outputs it). LENGTH after another declaring statement is
+ * covered by stat_pdvorder001_length_order.sas. */
 options nocenter nodate nonumber;
 data a; do i=1 to 3; output; end; run;
 data m; do id=1 to 2; v=id*10; output; end; run;

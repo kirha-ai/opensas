@@ -576,6 +576,7 @@ pub const Parser = struct {
     fn parseAttrib(self: *Parser) Error!ast.Stmt {
         _ = self.p.advance(); // attrib
         var fmts: std.ArrayList(ast.FormatItem) = .empty;
+        var len_names: std.ArrayList([]const u8) = .empty; // STAT-PDVORDER-001
         while (self.p.check(.name)) {
             var names: std.ArrayList([]const u8) = .empty;
             while (self.p.check(.name) and self.tokAt(1).tag != .eq)
@@ -586,6 +587,11 @@ pub const Parser = struct {
                 const opt = opt_tok.text;
                 _ = self.p.advance(); // '='
                 if (eqi(opt, "length")) {
+                    try len_names.appendSlice(self.p.arena, names.items);
+                    // STAT-PDVORDER-001: a \x02 item marks the LENGTH= position
+                    // when this ATTRIB also yields a `.format` node (exec's
+                    // declare walk seeds the decl there; scan() skips it).
+                    for (names.items) |nm| try fmts.append(self.p.arena, .{ .name = nm, .fmt = "\x02" });
                     const is_char = self.p.eat(.dollar);
                     // `length=$11.` — the customary SAS trailing dot (and the
                     // macro-built `$40..` double dot) must not drop the width:
@@ -616,6 +622,11 @@ pub const Parser = struct {
             }
         }
         _ = try self.p.expect(.semicolon, "';' after attrib");
+        // STAT-PDVORDER-001: a length-only ATTRIB carries its position as
+        // `.length_pos`; one that also has format=/informat=/label= stays a
+        // `.format` node whose \x02 items mark the LENGTH= positions.
+        if (fmts.items.len == len_names.items.len and len_names.items.len > 0)
+            return .{ .length_pos = try len_names.toOwnedSlice(self.p.arena) };
         if (fmts.items.len > 0) return .{ .format = try fmts.toOwnedSlice(self.p.arena) };
         return .{ .drop = &[_][]const u8{} }; // length-only → inert (effect in char_lens)
     }
@@ -969,6 +980,12 @@ pub const Parser = struct {
     /// truncation only — SAS also blank-pads a short value to n (put trims it).
     fn parseLength(self: *Parser) Error!ast.Stmt {
         const kw = self.p.advance(); // length
+        var all_names: std.ArrayList([]const u8) = .empty; // STAT-PDVORDER-001
+        // STAT-PDVORDER-001: `length default=n;` (the default numeric length of
+        // new variables) is valid SAS 9.4 that opensas does not model — a gap,
+        // rc 2, instead of the old misleading "expected ';'" user ERROR.
+        if (self.atKw("default") and self.tokAt(1).tag == .eq)
+            return failGap(self.p.diags, kw.line, "LENGTH DEFAULT= (default numeric length of new variables) is not supported", .{});
         // `length v1 v2 … $ n  w1 … m;` — each group is a *list* of variables
         // sharing one `$`/length spec. The `$` and length come after the whole
         // list, so collect every name first, then apply the length to all of them
@@ -988,6 +1005,7 @@ pub const Parser = struct {
                     try expandRange(self.p.arena, &group, name, last.text);
                 } else try group.append(self.p.arena, name);
             }
+            try all_names.appendSlice(self.p.arena, group.items);
             const is_char = self.p.eat(.dollar);
             const len = self.lengthNumber(); // `$4` or dotted `$4.`
             try self.checkDeclLen(is_char, len, group.items[0], kw.line);
@@ -996,7 +1014,10 @@ pub const Parser = struct {
             };
         }
         _ = try self.p.expect(.semicolon, "';' after length");
-        return .{ .drop = &[_][]const u8{} }; // no-op statement (effect recorded above)
+        // STAT-PDVORDER-001: inert at run time, but carries the statement's
+        // POSITION — exec's declare walk seeds these names' LENGTH declarations
+        // here (SAS 9.4: `x=1; length q 8; y=2; q=3;` -> x q y).
+        return .{ .length_pos = try all_names.toOwnedSlice(self.p.arena) };
     }
 
     /// A LENGTH width number, tolerant of the SAS trailing dot: `11`, `11.`
@@ -4385,9 +4406,11 @@ test "length statement truncates char assignments via __assignc desugar" {
     var diags = diag.Diagnostics.init(a);
 
     const p = try prog(a, &diags, "length code $ 3; code = \"ABCDEF\"; x = 5;");
-    // stmt 0 is the inert length node (empty drop)
-    try testing.expect(p[0] == .drop);
-    try testing.expectEqual(@as(usize, 0), p[0].drop.len);
+    // stmt 0 is the inert length node; STAT-PDVORDER-001: it carries the
+    // statement's names (its position for exec's declare walk)
+    try testing.expect(p[0] == .length_pos);
+    try testing.expectEqual(@as(usize, 1), p[0].length_pos.len);
+    try testing.expectEqualStrings("code", p[0].length_pos[0]);
     // stmt 1: code = __assignc("ABCDEF", 3)  — truncation desugar (was substr;
     // __assignc also renders a numeric rhs BESTn. right-justified, BUG-numcharwidth)
     const asn = p[1].assign;

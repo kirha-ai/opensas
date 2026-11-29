@@ -418,6 +418,14 @@ pub const DeclVar = struct {
     // pre-pass. (main.lengthVars decides; SET steps keep the old pre-pass order
     // because seedColumnsOf's GH#69/#70 conflict checks need the pin in place.)
     late: bool = false,
+    // STAT-PDVORDER-001: this LENGTH/ATTRIB statement sits textually after the
+    // step's first SET/MERGE/UPDATE/MODIFY (any type; `after_input` is char-only).
+    after_set: bool = false,
+    // STAT-PDVORDER-001: may be seeded at its statement's position in the
+    // declare walk (a `.length_pos` node); main.lengthVars sets it, and
+    // exec.planWalkDecls keeps a decl before the first SET to the pre-input
+    // prefix (the lenient schema-pin needs it before the source columns).
+    walk_pos: bool = false,
 };
 
 /// How a false subsetting `if` unwinds the current iteration.
@@ -866,6 +874,8 @@ pub const Executor = struct {
     extra_outs: []const *Dataset = &.{},
     hashes: std.ArrayList(*HashObject) = .empty, // `declare hash …` objects, live for the step
     declared: []const DeclVar = &.{}, // `length` variables, in declaration order (fixes column order)
+    decl_walk: []bool = &.{}, // STAT-PDVORDER-001: declared[k] is seeded by the declare walk
+    decl_done: []bool = &.{}, // STAT-PDVORDER-001: declared[k] already seeded by the walk
     n_iter: usize = 0, // `_N_` automatic iteration counter
     // `_INFILE_` was referenced this step (BUG-infilebufvar): maybeNoteUninit
     // defines it as a char automatic; execInput then publishes each record.
@@ -947,7 +957,12 @@ pub const Executor = struct {
         // and variables SET adds appear after. (main supplies this list.)
         // BUG-varorder: vars whose LENGTH/ATTRIB follows another declaring
         // statement (`.late`) are NOT seeded here — see the declareVars call below.
-        for (self.declared) |dv| if (!dv.late) try self.seedDeclVar(dv);
+        // STAT-PDVORDER-001: a decl whose LENGTH statement the declare walk
+        // reaches (a `.length_pos` node naming it) is seeded THERE, at its
+        // statement's position (SAS 9.4: `x=1; length q 8; y=2; q=3;` -> x q y,
+        // `set a; length l 8; x=1;` -> i l x); the pre-pass/late loops skip it.
+        try self.planWalkDecls(program);
+        for (self.declared, 0..) |dv, k| if (!dv.late and !self.decl_walk[k]) try self.seedDeclVar(dv);
 
         // GAP-varorder-assignset / BUG-varorder-setretain: every statement BEFORE
         // the step's input statement establishes its variables ahead of the input
@@ -1018,9 +1033,8 @@ pub const Executor = struct {
         // INPUT statement's variables in place (SAS 9.4 run: `x=1; input a; y=2;
         // input b;` -> x a y b; `set a; x=1; input z;` -> i x z; `input z; set a;`
         // -> z i), so this accumulated pre-define is skipped. LABEL/RETAIN-only
-        // positioning is pdv.reserve (STAT-PDVORDER-001). ponytail: a LENGTH after
-        // another declaring statement still seeds after the walk (SAS: `x=1;
-        // length q 8; input p q;` -> x q p, opensas x p q) — disclosed gap.
+        // positioning is pdv.reserve (STAT-PDVORDER-001); LENGTH/ATTRIB LENGTH=
+        // seed at their own statement in the walk (planWalkDecls).
         if (!top_input_split) if (self.in_items) |items| for (items) |it| {
             // Pointer / position controls (`@n`, `+n`, `#n`, `/`, `@`, `@@`) carry an
             // empty name — they move the read cursor, they are NOT variables. Defining
@@ -1054,7 +1068,14 @@ pub const Executor = struct {
         // INFORMAT/assignment BEFORE the LENGTH owns the earlier PDV slots
         // (`retain r1 r2; length l1 $3 l2 $3;` → r1 r2 l1 l2, not l1 l2 r1 r2).
         // Runs after declareVars so those earlier statements' vars exist first.
-        for (self.declared) |dv| if (dv.late) try self.seedDeclVar(dv);
+        for (self.declared, 0..) |dv, k| {
+            if (self.decl_walk[k]) {
+                // ponytail: a walk decl no `.length_pos` node reached (not
+                // expected: the plan only marks names such a node carries)
+                // falls back to the old after-the-walk position.
+                if (!self.decl_done[k]) try self.seedWalkDecl(k);
+            } else if (dv.late) try self.seedDeclVar(dv);
+        }
 
         // BUG-speciallistphantom (GH#79): FORMAT/INFORMAT statement and ATTRIB
         // items whose "name" is `_ALL_`/`_NUMERIC_`/`_CHARACTER_` apply to every
@@ -1708,6 +1729,7 @@ pub const Executor = struct {
                 .format => |items| for (items) |it| {
                     // A LABEL statement / ATTRIB label= rides the `.format` node with a
                     // NUL-prefixed fmt (parser sentinel) — route those to the label store.
+                    if (it.fmt.len > 0 and it.fmt[0] == 2) continue; // STAT-PDVORDER-001: ATTRIB LENGTH= position marker
                     if (it.fmt.len > 0 and it.fmt[0] == 0) {
                         try self.lib.setVarLabel(it.name, it.fmt[1..]);
                         try self.attrs.append(self.arena, .{ .name = it.name, .fmt = it.fmt });
@@ -1876,8 +1898,86 @@ pub const Executor = struct {
         };
     }
 
+    /// STAT-PDVORDER-001: mark which `declared` entries the declare walk seeds
+    /// (walk_pos and named by some `.length_pos` node, top level or nested).
+    fn planWalkDecls(self: *Executor, program: ast.Program) Error!void {
+        self.decl_walk = try self.arena.alloc(bool, self.declared.len);
+        self.decl_done = try self.arena.alloc(bool, self.declared.len);
+        @memset(self.decl_done, false);
+        // A decl before the step's first SET is walk-seeded only from the
+        // pre-input prefix (still ahead of the source columns, so the lenient
+        // schema-pin and the GH#69/#70 checks see it first; SAS 9.4: `x=1;
+        // length q 8; set a;` -> x q c i). One inside the SET's own top-level
+        // statement (a DOW body) keeps the pre-pass.
+        const prefix = program[0 .. firstInputStmt(program) orelse program.len];
+        for (self.declared, 0..) |dv, k| self.decl_walk[k] = dv.walk_pos and (if (dv.after_set)
+            lengthPosNames(program, dv.name)
+        else
+            lengthPosNames(prefix, dv.name));
+    }
+
+    fn lengthPosNames(program: ast.Program, name: []const u8) bool {
+        for (program) |*s| if (stmtLengthPosNames(s, name)) return true;
+        return false;
+    }
+
+    fn stmtLengthPosNames(s: *const ast.Stmt, name: []const u8) bool {
+        return switch (s.*) {
+            .length_pos => |names| for (names) |n| {
+                if (eqi(n, name)) break true;
+            } else false,
+            .format => |items| for (items) |it| {
+                if (it.fmt.len > 0 and it.fmt[0] == 2 and eqi(it.name, name)) break true;
+            } else false,
+            .if_ => |f| (if (f.then_branch) |b| stmtLengthPosNames(b, name) else false) or
+                (if (f.else_branch) |b| stmtLengthPosNames(b, name) else false),
+            .do_ => |d| lengthPosNames(d.body, name),
+            else => false,
+        };
+    }
+
+    /// STAT-PDVORDER-001: seed walk decl `k` at the current walk position.
+    /// After a SET the source columns are already in the PDV (the pre-pass used
+    /// to seed the decl BEFORE them), so the two checks seedColumnsOf ran with
+    /// the decl first are repeated here with the column first: a char LENGTH
+    /// on a numeric source column is the fatal GH#70 conflict, and a numeric
+    /// LENGTH differing from a source's carried byte-length warns (GH#72
+    /// analogue) — the declared length still wins, as before.
+    fn seedWalkDecl(self: *Executor, k: usize) Error!void {
+        self.decl_done[k] = true;
+        const dv = self.declared[k];
+        if (dv.after_set) if (self.pdv.indexOf(dv.name)) |i| {
+            const vr = self.pdv.vars.items[i];
+            const clash = !vr.guessed and vr.type != dv.type;
+            if (clash) {
+                // SAS 9.4 (run 2026-11-29): `set a; length i $3;` with i numeric
+                // and `set a; length c 4;` with c character both stop the step.
+                if (dv.type == .char)
+                    self.diags.report(.err, 0, "Character length cannot be used with numeric variable {s}.", .{dv.name}) catch {}
+                else
+                    self.diags.report(.err, 0, "Numeric length cannot be used with character variable {s}.", .{dv.name}) catch {};
+                // one ERROR per variable: its char sentinel + late copy share it
+                for (self.declared, 0..) |o, j| if (eqi(o.name, dv.name)) {
+                    self.decl_done[j] = true;
+                };
+                return;
+            }
+            if (dv.type == .num and vr.type == .num and dv.len >= 3 and dv.len < 8 and vr.numlen > 0 and vr.numlen != dv.len)
+                self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{dv.name}) catch {};
+        };
+        try self.seedDeclVar(dv);
+    }
+
+    /// STAT-PDVORDER-001: seed every not-yet-seeded walk decl named `n`.
+    fn seedWalkName(self: *Executor, n: []const u8) Error!void {
+        if (self.decl_walk.len != self.declared.len) return; // no plan (not run())
+        for (self.declared, 0..) |dv, k|
+            if (self.decl_walk[k] and !self.decl_done[k] and eqi(dv.name, n)) try self.seedWalkDecl(k);
+    }
+
     fn declareStmt(self: *Executor, s: *const ast.Stmt) Error!void {
         switch (s.*) {
+            .length_pos => |names| for (names) |n| try self.seedWalkName(n),
             // `_infile_ = …` (BUG-infilevarnoop): an automatic, not an ordinary
             // PDV var — route through the ONE recogniser so refs_infile is set
             // even when the assignment sits on a dead branch.
@@ -1913,6 +2013,12 @@ pub const Executor = struct {
             // alone does not settle a type we'd want to guess from). ATTRIB informat=
             // items ride with a \x01 sentinel (BUG-attribinformat) — unwrap for `$`.
             .format, .informat => |items| for (items) |it| {
+                // STAT-PDVORDER-001: an ATTRIB LENGTH= position marker — seed
+                // that name's LENGTH declaration here, nothing else.
+                if (it.fmt.len > 0 and it.fmt[0] == 2) {
+                    try self.seedWalkName(it.name);
+                    continue;
+                }
                 // `_ALL_`/`_NUMERIC_`/`_CHARACTER_` are name lists, not variables
                 // (BUG-speciallistphantom, GH#79) — the same guard the .retain arm
                 // below runs, so no phantom column is declared for the keyword.
@@ -5331,7 +5437,7 @@ pub const Executor = struct {
             },
             // declaratives and top-level driver readers: consumed by `scan` /
             // loadNext, inert when reached in statement order.
-            .drop, .keep, .rename, .retain, .by, .array, .datalines, .format, .informat, .file => {},
+            .drop, .length_pos, .keep, .rename, .retain, .by, .array, .datalines, .format, .informat, .file => {},
         }
         return .normal;
     }
@@ -11367,6 +11473,35 @@ test "STAT-PDVORDER-001: assignments before INPUT keep their first-appearance or
     try t.expectEqual(@as(usize, 4), out.columns.items.len);
     for ([_][]const u8{ "x", "a", "y", "b" }, 0..) |name, i| try t.expectEqual(i, out.indexOf(name).?);
     try t.expectEqual(@as(f64, 2), out.row(0)[3].num);
+}
+
+test "STAT-PDVORDER-001: LENGTH after another declaring statement seeds at its own position" {
+    // SAS 9.4 run: `x=1; length q 8; y=2; q=3;` orders x q y (the decl used
+    // to be seeded after the whole declare walk: x y q). A walk decl named by
+    // an ATTRIB `.format` node's \x02 marker seeds there too.
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const decls = [_]DeclVar{
+        .{ .name = "q", .type = .num, .late = true, .walk_pos = true },
+        .{ .name = "a", .type = .char, .len = 4, .late = true, .walk_pos = true },
+    };
+    x.declared = &decls;
+    const qn = [_][]const u8{"q"};
+    const fa = [_]ast.FormatItem{ .{ .name = "a", .fmt = "\x02" }, .{ .name = "b", .fmt = "8." } };
+    const prog = [_]ast.Stmt{
+        .{ .assign = .{ .target = "x", .value = f.num(1) } },
+        .{ .length_pos = &qn },
+        .{ .assign = .{ .target = "y", .value = f.num(2) } },
+        .{ .format = &fa },
+        .{ .assign = .{ .target = "q", .value = f.num(3) } },
+    };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 5), out.columns.items.len);
+    for ([_][]const u8{ "x", "q", "y", "a", "b" }, 0..) |name, i| try t.expectEqual(i, out.indexOf(name).?);
+    try t.expect(out.columns.items[3].type == .char);
 }
 
 test "output columns order by first appearance: SET before a retained/sum var (BUG-varorder)" {

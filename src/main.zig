@@ -2907,7 +2907,10 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
                     for (list.items[group_start..]) |*dv| dv.len = declared_len; // numeric byte-length → truncate-on-store (GH#46)
                 }
             }
-            for (list.items[stmt_start..]) |*dv| dv.late = late; // BUG-varorder
+            for (list.items[stmt_start..]) |*dv| {
+                dv.late = late; // BUG-varorder
+                dv.after_set = saw_input; // STAT-PDVORDER-001
+            }
             continue;
         }
         // `attrib v1 v2 label='…' length=[$]n format=f …;` — the length= option must
@@ -3006,7 +3009,10 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
                     try splitAfterSet(a, &list, group_start, saw_input);
                 }
             }
-            for (list.items[stmt_start..]) |*dv| dv.late = late; // BUG-varorder
+            for (list.items[stmt_start..]) |*dv| {
+                dv.late = late; // BUG-varorder
+                dv.after_set = saw_input; // STAT-PDVORDER-001
+            }
             continue;
         }
         i += 1;
@@ -3022,6 +3028,10 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
     if (saw_input) for (list.items) |*dv| {
         dv.late = dv.type == .char and dv.len > 0 and dv.after_input;
     };
+    // STAT-PDVORDER-001: exec's declare walk seeds a decl at its LENGTH
+    // statement's position (exec.planWalkDecls narrows a decl before the first
+    // SET to the pre-input prefix).
+    for (list.items) |*dv| dv.walk_pos = true;
     return list.items;
 }
 
