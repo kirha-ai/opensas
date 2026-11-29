@@ -268,12 +268,17 @@ test "STAT-COMMON-032 straight-line program variables feed MODEL and automatic d
     var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
     defer e.arena.deinit();
     try e.init();
-    // z = b*x is substituted into MODEL; data set variable x read through the
-    // program still drives missing-value selection (group 1 keeps 3 rows).
+    // z = b*x is substituted into MODEL. A missing x read through the
+    // program is the STAT-NLIN-001 missing-values gap (SAS prints a listing
+    // NOTE); without that row group 1 keeps (1,2) (2,3) (3,7).
     const s = try e.parse("proc nlin data=sample method=marquardt; parms b=1; z = b*x; model y = z; by g; run;");
     try expectEqual(@as(usize, 1), s.program.targets.len);
     try expect(s.program.straight);
-    const f = try nlin.fit(e.cx(), s, s.input.ds.rows.items[0..5]);
+    const rows = s.input.ds.rows.items;
+    try std.testing.expectError(error.ParseError, nlin.fit(e.cx(), s, rows[0..5]));
+    diag.resetGap();
+    const kept = [_][]const @import("../value.zig").Value{ rows[0], rows[2], rows[3], rows[4] };
+    const f = try nlin.fit(e.cx(), s, &kept);
     try expectEqual(@as(usize, 3), f.used);
     try approx(@as(f64, 29.0 / 14.0), f.theta[0], 1e-6);
     try approx(@as(f64, 62.0 - 841.0 / 14.0), f.sse, 1e-6);
@@ -300,7 +305,7 @@ test "STAT-COMMON-032 IF-THEN/ELSE runs in source order per observation with DER
     try expect(r.ok);
     try expectEqual(@as(u8, 0), r.rc);
     try expectEqual(@as(usize, 0), r.notes);
-    const auto = try runCase("proc nlin data=sample method=marquardt; parms b=1; model y = b*x; by g; run;");
+    const auto = try runCase("proc nlin data=sample method=marquardt; where x > 0; parms b=1; model y = b*x; by g; run;");
     try expectEqual(@as(usize, 2), auto.notes);
 }
 
@@ -355,10 +360,11 @@ test "STAT-COMMON-032 scope, applicability and documented restrictions fail loud
     // HOUGAARD second derivatives through programming statements: gap.
     const h = try runCase("proc nlin data=sample method=marquardt hougaard; parms b=1; z = b*x; model y = z; by g; run;");
     try expectEqual(@as(u8, 2), h.rc);
-    // Gauss-Newton beyond the verified one-step linear fit: gap.
-    const nl = try runCase("proc nlin data=sample; parms a=1 b=0.1; model y = a + exp(b*x); where g = 2; run;");
+    // A Gauss-Newton step across a pole of the model (SAS 9.4 path not
+    // reproduced by plain halving): gap.
+    const nl = try runCase("proc nlin data=enzyme; parms theta1=1 theta2=1; model Velocity = theta1*Concentration / (theta2 + Concentration); run;");
     try expectEqual(@as(u8, 2), nl.rc);
-    // Gauss-Newton is verified only with the corrected-total (intercept) listing.
+    // A missing x read through the program (group 1): missing-values gap.
     const g = try runCase("proc nlin data=sample; parms b=1; z = b*x; model y = z; by g; run;");
     try expectEqual(@as(u8, 2), g.rc);
 }

@@ -542,7 +542,8 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
         // SAS still evaluates the model on such a row and prints a "Missing
         // values were generated" NOTE with source positions inside the
         // listing; its position rule is not reproduced.
-        for (s.model_cols[0..s.model_cols_direct]) |ci| if (std.math.isNan(row[ci].num))
+        // The same holds for a data set variable read by the program.
+        for (s.model_cols) |ci| if (std.math.isNan(row[ci].num))
             return gap(cx.diags, 0, "PROC NLIN: a missing value in a MODEL variable other than the dependent variable is not implemented (STAT-NLIN-001: listing NOTE on missing values)", .{});
         if (!ok and !s.program.straight and !std.math.isNan(row[s.dependent].num)) {
             var direct = true;
