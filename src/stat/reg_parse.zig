@@ -241,7 +241,17 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     // STAT-DATASET-004 (SAS 9.4 run): TYPE=CSSCP and TYPE=DISTANCE are not REG
     // input types (S154 Table A.1); REG reads their rows as raw observations.
     const member_type = raw.ds_type orelse ds.ds_type;
-    const reg_raw_type = if (member_type) |ty| eq(ty, "CSSCP") or eq(ty, "DISTANCE") else false;
+    // STAT-DATASET-006 (SAS 9.4 runs): REG fits TYPE=QUAD/MIXED/LOGISMOD sets
+    // from their observations without a message and without the Number of
+    // Observations table (verified without _TYPE_/_NAME_).
+    // ponytail: summary=true also keeps FREQ/WEIGHT/ID/OUTEST=/... loud for
+    // these types; SAS behaviour for them is unverified.
+    const ordinary_type = if (member_type) |ty|
+        (eq(ty, "QUAD") or eq(ty, "MIXED") or eq(ty, "LOGISMOD")) and ds.indexOf("_type_") == null and ds.indexOf("_name_") == null
+    else
+        false;
+    if (ordinary_type) summary = true;
+    const reg_raw_type = ordinary_type or if (member_type) |ty| eq(ty, "CSSCP") or eq(ty, "DISTANCE") else false;
     const typed_type: ?[]const u8 = if (reg_raw_type) null else member_type;
     if (typed_type) |ty| {
         const kind = typed.kindOf(ty) orelse return proc.failGap(cx.diags, t[0].line, "PROC REG: TYPE={s} input data sets are not implemented", .{ty});

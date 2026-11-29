@@ -111,3 +111,38 @@ test "STAT-DISCRIM-001 roles and options: CLASS required, VAR default, ID exclud
     try std.testing.expect(!diag.gapHit());
     diag.resetGap();
 }
+
+test "STAT-DATASET-006 TYPE=QUAD/MIXED/LOGISMOD input to DISCRIM and CANDISC/STEPDISC" {
+    // Expected diagnostics: SAS 9.4 runs (TYPE=QUAD/MIXED without _TYPE_ is
+    // an ERROR; TYPE=LOGISMOD is analysed as ordinary data with a WARNING).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    const cx = ctx(a, &d, &lib);
+    const candisc = @import("candisc.zig");
+    for ([_][]const u8{ "QUAD", "MIXED", "LOGISMOD" }) |ty| {
+        const ds = try tiny(a);
+        ds.ds_type = ty;
+        try lib.put("typed", ds);
+        diag.resetGap();
+        const before = d.count();
+        if (std.mem.eql(u8, ty, "LOGISMOD")) {
+            const s = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=typed; class g; var x; run;", &d));
+            try std.testing.expectEqual(@as(usize, 1), s.vars.len);
+            try std.testing.expectEqual(diag.Severity.warning, d.list.items[before].severity);
+            try std.testing.expectEqualStrings("The input TYPE=LOGISMOD DATA= data set is treated as an ordinary SAS data set.", d.list.items[before].message);
+            _ = try candisc.parse(cx, try lex.tokenize(a, "proc candisc data=typed; class g; var x; run;", &d));
+            try std.testing.expectEqualStrings(d.list.items[before].message, d.list.items[before + 1].message);
+        } else {
+            try std.testing.expectError(error.ParseError, discrim.parse(cx, try lex.tokenize(a, "proc discrim data=typed; class g; var x; run;", &d)));
+            try std.testing.expectEqualStrings("Variable _TYPE_ is not on file WORK.TYPED.", d.list.items[before].message);
+            try std.testing.expectError(error.ParseError, candisc.parse(cx, try lex.tokenize(a, "proc candisc data=typed; class g; var x; run;", &d)));
+            try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "TYPE={s} input data set is not allowed.", .{ty}), d.list.items[before + 1].message);
+        }
+        // User errors and warnings, never D-009 gaps.
+        try std.testing.expect(!diag.gapHit());
+    }
+    diag.resetGap();
+}

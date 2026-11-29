@@ -283,6 +283,10 @@ pub fn parse(cx: proc.ProcCtx, toks: []const lex.Token) diag.Error!Spec {
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse
         return cx.diags.fail(error.ParseError, 0, "File {s} does not exist.", .{name orelse "_last_"});
     var ds = try proc.procInput(cx.arena, raw, toks, cx.diags);
+    // STAT-DATASET-006 (SAS 9.4 runs): CORR reads these special types as
+    // ordinary data and says so. Other TYPE= values are not verified here.
+    if (ds.ds_type) |ty| if (eq(ty, "QUAD") or eq(ty, "MIXED") or eq(ty, "LOGISMOD"))
+        try cx.diags.warnStatus(0, "The input TYPE={s} data set is treated as an ordinary SAS data set in proc CORR.", .{ty});
     var formats: std.ArrayList(proc.VarSpec) = .empty;
     var vars: ?[]const usize = null;
     var with: []const usize = &.{};

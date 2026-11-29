@@ -1,0 +1,4 @@
+# corpus assertions
+empty-listing
+stderr-count 1 TYPE=MIXED input data set is not allowed.
+stderr-count 0 UNSUPPORTED

@@ -1,0 +1,11 @@
+# corpus assertions
+# SAS 9.4: one WARNING per step; the data are analysed as ordinary observations.
+row x 8 4.50000 2.77746 36.00000 1.00000 8.00000
+row y 8 4.75000 2.86606 38.00000 1.00000 9.00000
+row x 8 4.50000 2.77746 36.00000 1.00000 8.00000
+row y 8 4.75000 2.86606 38.00000 1.00000 9.00000
+row x 8 4.50000 2.77746 36.00000 1.00000 8.00000
+row y 8 4.75000 2.86606 38.00000 1.00000 9.00000
+stderr-count 1 WARNING: The input TYPE=QUAD data set is treated as an ordinary SAS data set in proc CORR.
+stderr-count 1 WARNING: The input TYPE=MIXED data set is treated as an ordinary SAS data set in proc CORR.
+stderr-count 1 WARNING: The input TYPE=LOGISMOD data set is treated as an ordinary SAS data set in proc CORR.
