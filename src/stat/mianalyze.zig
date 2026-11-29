@@ -202,6 +202,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // STAT-DATASET-001: SAS decides the EST/COV/CORR form from the data set
     // TYPE= attribute (S154 Table A.1); only TYPE=EST without STDERR is the
     // verified structured read below, any other typed input stays loud.
+    // STAT-DATASET-008 (SAS 9.4 run): TYPE=UCOV without STDERR is a SAS error.
+    if (ds.ds_type) |ty| if (eq(ty, "UCOV") and !stderr_seen)
+        return user(cx, 0, "The input TYPE=UCOV data set is not a valid data set without specifying variables for standard errors in the STDERR statement.", .{});
     if (ds.ds_type) |ty| if (!eq(ty, "EST") or stderr_seen)
         return gap(cx, 0, "TYPE={s} input data sets{s} are not implemented", .{ ty, if (stderr_seen) " with a STDERR statement" else "" });
     if (s.theta0.len > 1 and s.theta0.len != effects.items.len) return gap(cx, 0, "a THETA0= list whose length differs from the number of effects is not verified", .{});

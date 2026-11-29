@@ -138,8 +138,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const raw = cx.lib.find(name) orelse return user(cx, lineOf(t, 0), "File {s} does not exist.", .{try std.ascii.allocUpperString(a, name)});
     s.ds = try proc.procInput(a, raw, t[0..@min(t.len, i + 1)], cx.diags);
     // Input Data Set (pp.2162-2163): TYPE=CORR/COV/CSSCP/SSCP input is read by _TYPE_.
-    if (s.ds.indexOf("_type_") != null) return gap(cx, lineOf(t, 0), "input data sets with a _TYPE_ variable (TYPE=CORR, COV, CSSCP, SSCP) are not implemented", .{});
-    if (s.ds.ds_type) |ty| return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented", .{ty}); // STAT-DATASET-001
+    // STAT-DATASET-008 (S154 p. 10893; SAS 9.4 run): TYPE=UCOV is not a
+    // type this procedure reads; SAS warns and analyses the rows as raw data.
+    const ucov = if (s.ds.ds_type) |ty| std.ascii.eqlIgnoreCase(ty, "UCOV") else false;
+    if (ucov) try @import("dataset_ucov.zig").treatAsOrdinary(cx.diags, lineOf(t, 0), s.ds);
+    if (!ucov and s.ds.indexOf("_type_") != null) return gap(cx, lineOf(t, 0), "input data sets with a _TYPE_ variable (TYPE=CORR, COV, CSSCP, SSCP) are not implemented", .{});
+    if (s.ds.ds_type) |ty| if (!ucov) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented", .{ty}); // STAT-DATASET-001
 
     var bys: ?by.Statements = null;
     var class: ?usize = null;

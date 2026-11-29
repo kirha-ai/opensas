@@ -160,6 +160,7 @@ test {
     _ = @import("stat/plm.zig");
     _ = @import("stat/phreg.zig");
     _ = @import("stat/lifetest.zig");
+    _ = @import("stat/dataset_ucov.zig");
     _ = @import("contents_position.zig");
     _ = @import("stat/score005_tests.zig");
     _ = @import("stat/effectplot.zig");

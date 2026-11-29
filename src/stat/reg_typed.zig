@@ -19,12 +19,13 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const eq = std.ascii.eqlIgnoreCase;
 
-pub const Kind = enum { corr, cov, sscp };
+pub const Kind = enum { corr, cov, sscp, ucov };
 
 pub fn kindOf(ty: []const u8) ?Kind {
     if (eq(ty, "CORR")) return .corr;
     if (eq(ty, "COV")) return .cov;
     if (eq(ty, "SSCP")) return .sscp;
+    if (eq(ty, "UCOV")) return .ucov; // STAT-DATASET-008
     return null;
 }
 
@@ -51,6 +52,7 @@ pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *cons
         .corr => "CORR",
         .cov => "COV",
         .sscp => "SSCP",
+        .ucov => "UCOV",
     };
     var vars: std.ArrayList(usize) = .empty;
     var keys: std.ArrayList(usize) = .empty;
@@ -119,6 +121,7 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
         .corr => "CORR",
         .cov => "COV",
         .sscp => "SSCP",
+        .ucov => "UCOV",
     };
     for (rows) |r| {
         const ty = str(r[ti]);
@@ -182,6 +185,16 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
                 cssp[i * k + j] = m[i * k + j] * (count - 1);
             };
         },
+        .ucov => {
+            // STAT-DATASET-008 (S154 p. 10893 UCOV = X'X/n; SAS 9.4 runs): the
+            // fit equals the raw fit, so CSSCP = n*UCOV - n*mean*mean'. Without
+            // a MEAN observation SAS takes every mean as 0 (Dependent Mean 0,
+            // Intercept estimate 0, Corrected Total = n*UCOV[y][y]).
+            if (!have_mean) @memset(mean, 0);
+            for (0..k) |i| for (0..k) |j| {
+                cssp[i * k + j] = count * m[i * k + j] - count * mean[i] * mean[j];
+            };
+        },
         .sscp => {
             if (!have_sums) return gapAt(d, line, "a TYPE=SSCP set without an Intercept row is not implemented", .{});
             if (sscp_n) |w| if (w != count) return gapAt(d, line, "a TYPE=SSCP set whose Intercept total differs from N is not implemented", .{});
@@ -212,6 +225,27 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
     }
     const cells = try a.alloc(Value, keys.len + k);
     for (keys, 0..) |c, j| cells[j] = rows[0][c];
+    // STAT-DATASET-008: a TYPE=UCOV set without MEAN has every mean exactly 0
+    // (SAS 9.4: Intercept estimate 0, t 0.00, p 1.0000). Rows in +/- pairs,
+    // L[.][j]/sqrt(2) for pair j (zero rows after), keep the crossproducts and
+    // make each column sum exactly 0, so the fit does not print -0 residue.
+    const zero_mean = kind == .ucov and for (mean) |v| {
+        if (v != 0) break false;
+    } else true;
+    if (zero_mean and nn >= 2 * k) {
+        for (0..nn) |r| {
+            const pair = r / 2;
+            for (0..k) |c| {
+                const v = if (pair < k and 2 * k <= nn) l[c * k + pair] / @sqrt(2.0) else 0;
+                cells[keys.len + c] = .{ .num = if (r % 2 == 0) v else -v };
+            }
+            if (r + 1 == nn and nn % 2 == 1) for (0..k) |c| {
+                cells[keys.len + c] = .{ .num = 0 };
+            };
+            try out.appendRow(cells);
+        }
+        return;
+    }
     for (0..nn) |r| {
         for (0..k) |c| {
             var v = mean[c];
