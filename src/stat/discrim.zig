@@ -266,8 +266,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 if (names.items.len == 0) return invalid(cx, f.toks, k);
                 for (names.items) |n| {
                     const c = s.ds.indexOf(n) orelse return user(cx, f.line, "Variable {s} not found.", .{try std.ascii.allocUpperString(a, n)});
-                    if (c != s.class) return gap(cx, f.line, "a FORMAT statement for a variable other than the CLASS variable is not verified", .{});
-                    s.class_fmt = fs;
+                    // SAS 9.4 run: a VAR variable's format changes nothing.
+                    if (c == s.class) s.class_fmt = fs;
                 }
                 names.clearRetainingCapacity();
             } else if (at(f.toks, k, .name)) {
@@ -275,7 +275,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 k += 1;
             } else return invalid(cx, f.toks, k);
         }
-        if (names.items.len > 0) return gap(cx, f.line, "a FORMAT statement that removes a format is not verified", .{});
+        // `FORMAT g;` removes the format (SAS 9.4 run: the unformatted listing).
+        for (names.items) |n| {
+            const c = s.ds.indexOf(n) orelse return user(cx, f.line, "Variable {s} not found.", .{try std.ascii.allocUpperString(a, n)});
+            if (c == s.class) s.class_fmt = null;
+        }
     }
     if (s.class_fmt != null and s.typed) return gap(cx, lineOf(t, 0), "a formatted CLASS variable with a TYPE= input data set is not verified", .{});
     var vars: std.ArrayList(usize) = .empty;
@@ -296,7 +300,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         }
     }
     if (vars.items.len == 0) return gap(cx, lineOf(t, 0), "an analysis without quantitative variables is not verified", .{});
-    if (vars.items.len > 16) return gap(cx, lineOf(t, 0), "more than 16 quantitative variables are not implemented", .{});
+    // SAS 9.4 run (2026-11-29): 17 variables, no limit in this listing.
     if (std.mem.indexOfScalar(usize, vars.items, s.class) != null) return gap(cx, lineOf(t, 0), "the CLASS variable in the VAR list is not verified", .{});
     s.vars = vars.items;
     if (s.typed) {
@@ -386,7 +390,9 @@ fn baseSpec(s: Spec) candisc.Spec {
 }
 
 pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result {
-    return analyzeFrom(a, s, try candisc.analyze(a, baseSpec(s), rows), rows);
+    // No canonical step (it is limited to 16 variables and not part of the
+    // default DISCRIM listing); a singular pooled matrix is error.Rank below.
+    return analyzeFrom(a, s, try candisc.analyzeWith(a, baseSpec(s), rows, false), rows);
 }
 
 /// TYPE=CSSCP/CORR/COV/SSCP input: the same rule from the stored class
@@ -700,6 +706,20 @@ fn distances(a: A, out: *Out, s: Spec, r: Result) !void {
     }
 }
 
+/// Linear function cells: 5 decimals; SAS 9.4 run (17 variables): a value
+/// with 1E-4 <= |x| < 1E-3 keeps 4 significant digits (-0.0009053). Smaller
+/// nonzero values are refused before the listing (`tinyCoef`).
+fn coefText(a: A, x: f64) ![]const u8 {
+    if (x != 0 and @abs(x) < 1e-3) return fixed(a, x, 7);
+    return fixed(a, x, 5);
+}
+
+fn tinyCoef(r: Result) bool {
+    for (r.constant) |x| if (x != 0 and @abs(x) < 1e-4) return true;
+    for (r.coef) |x| if (x != 0 and @abs(x) < 1e-4) return true;
+    return false;
+}
+
 fn linearFunction(a: A, out: *Out, s: Spec, r: Result) !void {
     const b = r.base;
     const p = b.p;
@@ -716,11 +736,11 @@ fn linearFunction(a: A, out: *Out, s: Spec, r: Result) !void {
     try out.appendSlice(a, " \n");
     try levelHeader(a, out, s, b, "Variable", w1, widths, null, 0);
     try pad(a, out, "Constant", w1, true);
-    for (r.constant, widths) |x, w| try pad(a, out, try fixed(a, x, 5), w, false);
+    for (r.constant, widths) |x, w| try pad(a, out, try coefText(a, x), w, false);
     try out.append(a, '\n');
     for (s.vars, 0..) |col, k| {
         try pad(a, out, s.ds.columns.items[col].name, w1, true);
-        for (widths, 0..) |w, j| try pad(a, out, try fixed(a, r.coef[j * p + k], 5), w, false);
+        for (widths, 0..) |w, j| try pad(a, out, try coefText(a, r.coef[j * p + k]), w, false);
         try out.append(a, '\n');
     }
 }
@@ -910,17 +930,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.NoDf => return gap(cx, 0, "an analysis without within-class degrees of freedom is not verified", .{}),
             error.Singular, error.Rank => return gap(cx, 0, "a singular pooled covariance matrix (or zero weights) is not implemented (owned by a later DISCRIM ticket)", .{}),
         };
-        // SAS 9.4 run (2026-11-29): a level with one observation is
-        // analysed with two WARNINGs; not verified together with excluded
-        // observations, BY, FREQ or WEIGHT.
-        var single = false;
-        for (r.base.levels) |l| single = single or l.freq == 1;
-        // SAS 9.4 runs: verified with excluded observations and FREQ.
-        if (single and (s.by_cols.len > 0 or s.weight != null or s.class_fmt != null))
-            return gap(cx, 0, "a class level with a single observation together with BY, WEIGHT or a CLASS format is not verified", .{});
     }
+    for (results) |r| if (tinyCoef(r)) return gap(cx, 0, "a linear discriminant coefficient below 1E-4 in magnitude (listing format not verified) is not implemented", .{});
     for (slices, results) |slice, r| {
-        // SAS 9.4 run: the exclusion WARNINGs come first.
+        // SAS 9.4 runs (2026-11-29): a level with one observation is
+        // analysed with two WARNINGs (also with BY, FREQ, WEIGHT, a CLASS
+        // format); the exclusion WARNINGs come first.
         try warnings(cx, r.base);
         for (r.base.levels) |l| if (l.freq == 1) {
             try cx.diags.warnStatus(0, "CLASS={s} has only 1 value in DATA= data set or BY group.", .{l.text});
