@@ -20,6 +20,7 @@ const freq = @import("power_freq.zig");
 const survival = @import("power_survival.zig");
 const wilcoxon = @import("power_wilcoxon.zig");
 const corr = @import("power_corr.zig");
+const onefreq = @import("power_onefreq.zig");
 const parser = @import("../parser.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Scenario = struct {
@@ -264,6 +265,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         }
         if (kw(t, i, "multreg") or kw(t, i, "onecorr")) {
             try corr.statement(cx, out, t, &i, options.plotonly);
+            continue;
+        }
+        if (kw(t, i, "onesamplefreq")) {
+            try onefreq.statement(cx, out, t, &i, options.plotonly);
             continue;
         }
         if (kw(t, i, "onewayanova")) {

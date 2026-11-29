@@ -1,0 +1,5 @@
+# corpus assertions
+words The POWER Procedure Exact Test for Binomial Proportion Fixed Scenario Elements Method Exact Number of Sides U Null Proportion 0.3 Binomial Proportion 0.2 Total Sample Size 50 Nominal Alpha 0.05 Computed Power Lower Upper Crit Crit Actual Val Val Alpha Power . 21 0.0478 <.001 The POWER Procedure Z Test for Binomial Proportion Fixed Scenario Elements Method Normal approximation Number of Sides 1 Null Proportion 0.3 Binomial Proportion 0.3 Total Sample Size 50 Variance Estimate Null Variance Alpha 0.05 Computed Power Power 0.050
+stderr-count 1 The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.
+stderr-count 1 The magnitude of the effect is zero in one of the scenarios in the output table.
+stderr-count 0 ERROR

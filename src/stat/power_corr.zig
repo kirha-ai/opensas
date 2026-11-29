@@ -11,10 +11,11 @@
 //! bias and variance terms); Actual Alpha is the same formula at the null,
 //! printed to four decimals with trailing zeros dropped (SAS 9.4 0.0457).
 //! A scenario list may vary POWER= or NTOTAL= (one dimension, Index table).
-//! ponytail: RSQUARE*=, NOINT, NREDUCEDPREDICTORS=, ONECORR DIST=T,
-//! OUTPUTORDER=, NFRACTIONAL, lists in other options or in several options,
-//! scenarios below the minimum N (SAS Invalid input rows, STAT-POWER-016)
-//! and ONESAMPLEFREQ stay loud gaps.
+//! ONECORR DIST=T (S154 p.7856, STAT-POWER-012): see TCorr.
+//! ponytail: RSQUARE*=, NOINT, NREDUCEDPREDICTORS=, OUTPUTORDER=,
+//! NFRACTIONAL, lists in other options or in several options and scenarios
+//! below the minimum N (SAS Invalid input rows, STAT-POWER-016) stay loud
+//! gaps (ONESAMPLEFREQ lives in power_onefreq.zig).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -112,8 +113,56 @@ pub const Fisher = struct {
     }
 };
 
+/// ONECORR DIST=T exact power (S154 physical p.7856). Two-sided: MULTREG
+/// with an intercept, p = pstar + 1, p1 = 1. One-sided fixed X: noncentral
+/// t(N-2-pstar, N^1/2 rho/(1-rho^2)^1/2). One-sided random X: given the
+/// predictors the statistic is noncentral t with delta = rho/(1-rho^2)^1/2
+/// W^1/2, W ~ chi-square(N-1-pstar) the residual predictor sum of squares
+/// over its variance; the power is that conditional power averaged over W.
+pub const TCorr = struct {
+    random: bool = true,
+    sides: Sides = .two,
+    alpha: f64 = 0.05,
+    pstar: f64 = 0,
+    rho: f64,
+    pub fn minimum(d: TCorr) f64 {
+        return d.reg().minimum();
+    }
+    fn reg(d: TCorr) Multreg {
+        return .{ .random = d.random, .p = d.pstar + 1, .p1 = 1, .rho = d.rho, .alpha = d.alpha };
+    }
+    fn conditional(upper: bool, c: f64, df: f64, delta: f64) f64 {
+        return if (upper) 1 - f.noncentralTCdf(c, df, delta) else f.noncentralTCdf(-c, df, delta);
+    }
+    pub fn power(d: TCorr, n: f64) f64 {
+        const df = n - 2 - d.pstar;
+        if (!(df > 0)) return std.math.nan(f64);
+        if (d.sides == .two) return d.reg().power(n);
+        const upper = if (d.sides == .one) d.rho >= 0 else d.sides == .upper;
+        const c = f.bisectCdf(.t, 1 - d.alpha, df, 0, 0, 1e4);
+        const k = d.rho / @sqrt(1 - d.rho * d.rho);
+        if (!d.random) return conditional(upper, c, df, @sqrt(n) * k);
+        // E over W = U^2 (U = chi with nu df, smooth density), Simpson rule.
+        const nu = n - 1 - d.pstar;
+        const top = @sqrt(nu + 40 * @sqrt(2 * nu) + 60);
+        const panels: usize = 600;
+        const h = top / @as(f64, @floatFromInt(panels));
+        const lnorm = (1 - nu / 2) * @log(2.0) - f.lgammaOf(nu / 2);
+        var total: f64 = 0;
+        for (0..panels + 1) |j| {
+            const u = h * @as(f64, @floatFromInt(j));
+            const weight: f64 = if (j == 0 or j == panels) 1 else if (j % 2 == 1) 4 else 2;
+            if (u == 0) continue;
+            const dens = @exp(lnorm + (nu - 1) * @log(u) - u * u / 2);
+            total += weight * dens * conditional(upper, c, df, k * u);
+        }
+        return @min(1, total * h / 3);
+    }
+};
+
 const Statement = struct {
     kind: Kind,
+    dist_t: bool = false,
     line: usize,
     random: ?bool = null,
     p: ?f64 = null,
@@ -175,7 +224,6 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             const c = try lists.keywords(cx, t, i);
             if (c.len != 1) return gap(cx, line, "MODEL= scenario lists");
             if (eq(c[0], "random") or eq(c[0], "unconditional")) s.random = true else if (eq(c[0], "fixed") or eq(c[0], "conditional")) s.random = false else return invalid(cx, line, "MODEL= must be FIXED or RANDOM");
-            if (s.kind == .onecorr) return invalid(cx, line, "MODEL= can be used only with DIST=T");
         } else if (eq(name, "alpha")) {
             s.alpha = try scalar(cx, t, i, line);
         } else if (eq(name, "ntotal")) {
@@ -195,8 +243,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
         } else if (s.kind == .onecorr and eq(name, "dist")) {
             const c = try lists.keywords(cx, t, i);
             if (c.len != 1) return gap(cx, line, "DIST= lists");
-            if (eq(c[0], "t")) return gap(cx, line, "ONECORR DIST=T");
-            if (!eq(c[0], "fisherz")) return invalid(cx, line, "DIST= must be FISHERZ or T");
+            if (eq(c[0], "t")) s.dist_t = true else if (eq(c[0], "fisherz")) s.dist_t = false else return invalid(cx, line, "DIST= must be FISHERZ or T");
         } else if (s.kind == .onecorr and eq(name, "corr")) {
             s.rho = try scalar(cx, t, i, line);
         } else if (s.kind == .onecorr and (eq(name, "nullcorr") or eq(name, "nullc"))) {
@@ -236,8 +283,11 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
     if (!(alpha > 0 and alpha < 1)) return invalid(cx, s.line, "ALPHA must lie strictly between zero and one");
     if (!(rho > -1 and rho < 1)) return invalid(cx, s.line, "the correlation must lie strictly between -1 and 1");
 
+    if (s.kind == .onecorr and s.random != null and !s.dist_t) return invalid(cx, s.line, "MODEL= can be used only with DIST=T");
+    if (s.kind == .onecorr and s.dist_t and s.rho0 != null) return invalid(cx, s.line, "The NULLCORR option is invalid for TEST=PEARSON and DIST=T");
     var mr: Multreg = undefined;
     var fz: Fisher = undefined;
+    var tc: TCorr = undefined;
     var minimum: f64 = undefined;
     if (s.kind == .multreg) {
         const p = s.p orelse return invalid(cx, s.line, "MULTREG requires NFULLPREDICTORS= and NTESTPREDICTORS=");
@@ -250,6 +300,10 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         if (!(rho0 > -1 and rho0 < 1)) return invalid(cx, s.line, "NULLCORR must lie strictly between -1 and 1");
         fz = .{ .sides = s.sides orelse .two, .rho0 = rho0, .alpha = alpha, .pstar = s.pstar orelse 0, .rho = rho };
         minimum = fz.minimum();
+        if (s.dist_t) {
+            tc = .{ .random = s.random orelse true, .sides = fz.sides, .alpha = alpha, .pstar = fz.pstar, .rho = rho };
+            minimum = tc.minimum();
+        }
     }
     const Row = struct { n: f64, power: f64, nominal: f64 = 0, actual_alpha: f64 = 0 };
     var rows: std.ArrayList(Row) = .empty;
@@ -260,16 +314,16 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
             const n = ntotal[j].?;
             if (@floor(n) != n) return gap(cx, s.line, "a fractional NTOTAL (sample-size adjustment, STAT-POWER-010)");
             if (n < minimum) return gap(cx, s.line, "a total below the minimum sample size (SAS prints Error = Invalid input)");
-            row = .{ .n = n, .power = if (s.kind == .multreg) mr.power(n) else fz.power(n) };
+            row = .{ .n = n, .power = if (s.kind == .multreg) mr.power(n) else if (s.dist_t) tc.power(n) else fz.power(n) };
         } else {
             const target = powers[j].?;
             if (!(target > 0 and target < 1)) return gap(cx, s.line, "a target power of 0 or 1 (SAS prints Error = Invalid input)");
             const away = s.kind == .onecorr and ((fz.sides == .upper and rho <= fz.rho0) or (fz.sides == .lower and rho >= fz.rho0));
             if (rho == (if (s.kind == .onecorr) fz.rho0 else 0) or away) return gap(cx, s.line, "an unsolvable sample-size scenario (SAS prints Error = Invalid input)");
-            const ctx = .{ .kind = s.kind, .mr = mr, .fz = fz };
+            const ctx = .{ .kind = s.kind, .mr = mr, .fz = fz, .t = s.dist_t, .tc = tc };
             const pw = struct {
                 fn of(c: @TypeOf(ctx), n: f64) f64 {
-                    return if (c.kind == .multreg) c.mr.power(n) else c.fz.power(n);
+                    return if (c.kind == .multreg) c.mr.power(n) else if (c.t) c.tc.power(n) else c.fz.power(n);
                 }
             }.of;
             if (pw(ctx, minimum) >= target) return gap(cx, s.line, "a sample-size solution at the minimum design (search bound)");
@@ -288,7 +342,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
             }
             row = .{ .n = hi, .power = pw(ctx, hi), .nominal = target };
         }
-        if (s.kind == .onecorr) row.actual_alpha = fz.actualAlpha(row.n);
+        if (s.kind == .onecorr and !s.dist_t) row.actual_alpha = fz.actualAlpha(row.n);
         if (!std.math.isFinite(row.power)) return gap(cx, s.line, "a power outside the implemented numerical domain");
         try rows.append(a, row);
     }
@@ -313,6 +367,21 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
             if ((s.alpha != null) == pass) try field(a, &out, "Alpha", alpha);
             if (pass) {
                 try field(a, &out, "Partial Correlation", rho);
+                if (!solving and !list) try field(a, &out, "Total Sample Size", ntotal[0].?);
+                if (solving and !list) try field(a, &out, "Nominal Power", powers[0].?);
+            }
+        }
+    } else if (s.dist_t) {
+        try out.appendSlice(a, "t Test for Pearson Correlation\n\nFixed Scenario Elements\n\nDistribution t transformation of r\nMethod Exact\n");
+        // Internal order (SAS 9.4 2026-11-29 run): MODEL, SIDES, ALPHA,
+        // NPVARS, CORR, NTOTAL, POWER; supplied parameters before defaults.
+        for ([_]bool{ true, false }) |pass| {
+            if ((s.random != null) == pass) try out.appendSlice(a, if (tc.random) "Model Random X\n" else "Model Fixed X\n");
+            if ((s.sides != null) == pass) try out.appendSlice(a, try std.fmt.allocPrint(a, "Number of Sides {s}\n", .{if (s.sides != null) s.sides_text else "2"}));
+            if ((s.alpha != null) == pass) try field(a, &out, "Alpha", alpha);
+            if ((s.pstar != null) == pass) try field(a, &out, "Number of Variables Partialled Out", tc.pstar);
+            if (pass) {
+                try field(a, &out, "Correlation", rho);
                 if (!solving and !list) try field(a, &out, "Total Sample Size", ntotal[0].?);
                 if (solving and !list) try field(a, &out, "Nominal Power", powers[0].?);
             }
@@ -343,7 +412,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
     if (list) try heads.append(a, .{ .one = "", .two = "Index" });
     if (list and solving) try heads.append(a, .{ .one = "Nominal", .two = "Power" });
     if (list and !solving) try heads.append(a, .{ .one = "N", .two = "Total" });
-    if (s.kind == .onecorr) try heads.append(a, .{ .one = "Actual", .two = "Alpha" });
+    if (s.kind == .onecorr and !s.dist_t) try heads.append(a, .{ .one = "Actual", .two = "Alpha" });
     try heads.append(a, if (solving) .{ .one = "Actual", .two = "Power" } else .{ .one = "", .two = "Power" });
     if (solving) try heads.append(a, .{ .one = "N", .two = "Total" });
     for (heads.items) |h| {
@@ -358,7 +427,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         if (list) try line.appendSlice(a, try std.fmt.allocPrint(a, "{d} ", .{j}));
         if (list and solving) try line.appendSlice(a, try std.fmt.allocPrint(a, "{d} ", .{r.nominal}));
         if (list and !solving) try line.appendSlice(a, try std.fmt.allocPrint(a, "{d} ", .{r.n}));
-        if (s.kind == .onecorr) try line.appendSlice(a, try std.fmt.allocPrint(a, "{d} ", .{@round(r.actual_alpha * 10000) / 10000}));
+        if (s.kind == .onecorr and !s.dist_t) try line.appendSlice(a, try std.fmt.allocPrint(a, "{d} ", .{@round(r.actual_alpha * 10000) / 10000}));
         try line.appendSlice(a, try render.probability(a, r.power));
         if (solving) try line.appendSlice(a, try std.fmt.allocPrint(a, " {d}", .{r.n}));
         try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}\n", .{line.items}));
@@ -409,4 +478,29 @@ test "STAT-POWER-004 random-X MULTREG matches the exact density of the sample co
     try std.testing.expectApproxEqAbs(@as(f64, 0.1702419965), d.power(6), 1e-7);
     const shifted: Multreg = .{ .p = 7, .p1 = 1, .rho = 0.5 };
     try std.testing.expectApproxEqAbs(d.power(4), shifted.power(10), 1e-12);
+}
+
+test "STAT-POWER-012 ONECORR DIST=T one-sided powers against SAS 9.4 and the two-sided exact law" {
+    const t = std.testing;
+    // SAS 9.4 (2026-11-29 batched run): fixed X upper, corr 0.3, N 60 ->
+    // 0.777; random X SIDES=1 -> 0.763; random two-sided, 4 partialled,
+    // corr 0.45, N 40 -> 0.807.
+    const fixed: TCorr = .{ .random = false, .sides = .upper, .rho = 0.3 };
+    try t.expect(@abs(fixed.power(60) - 0.777) < 0.0005);
+    const random: TCorr = .{ .sides = .one, .rho = 0.3 };
+    try t.expect(@abs(random.power(60) - 0.763) < 0.0005);
+    const two: TCorr = .{ .pstar = 4, .rho = 0.45 };
+    try t.expect(@abs(two.power(40) - 0.807) < 0.0005);
+    // Independent identity: the averaged one-sided tails at alpha/2 add up to
+    // the exact two-sided (Hotelling r^2 mixture) power.
+    for ([_]f64{ 0.2, 0.5 }) |rho| {
+        const up: TCorr = .{ .sides = .upper, .alpha = 0.025, .pstar = 2, .rho = rho };
+        var low = up;
+        low.sides = .lower;
+        const both: TCorr = .{ .pstar = 2, .rho = rho };
+        try t.expectApproxEqAbs(both.power(30), up.power(30) + low.power(30), 2e-6);
+    }
+    // Zero correlation rejects with probability alpha.
+    const flat: TCorr = .{ .sides = .upper, .rho = 0 };
+    try t.expectApproxEqAbs(@as(f64, 0.05), flat.power(25), 1e-6);
 }

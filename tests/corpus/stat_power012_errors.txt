@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: NTOTAL is not available as a result option for TEST=EXACT
+stderr-count 1 PROC POWER: The POWER option is required
+stderr-count 1 PROC POWER: NULLPROPORTION must lie strictly between zero and one
+stderr-count 1 PROC POWER: The NULLCORR option is invalid for TEST=PEARSON and DIST=T
+stderr-count 4 ERROR
