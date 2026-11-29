@@ -3825,7 +3825,9 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         try out.appendSlice(a, body.items);
     } else if (eqi(proc, "factor")) {
         var body: std.ArrayList(u8) = .empty;
-        try sas.factor.run(pcx, &body, toks);
+        var factor_context = pcx;
+        factor_context.listing_titles = g; // titles repeat before every page (STAT-SCORE-006)
+        try sas.factor.run(factor_context, &body, toks);
         if (body.items.len > 0) {
             try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);

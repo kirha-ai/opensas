@@ -1,7 +1,8 @@
 //! PROC FACTOR (SAS/STAT 15.4 ch.44): PROC statement options, VAR / BY /
 //! FREQ / WEIGHT / PARTIAL / PRIORS roles, observation selection, and the
 //! default analysis — METHOD=PRINCIPAL with PRIORS=ONE, no rotation — with the
-//! SIMPLE, CORR and SCORE displays (STAT-FACTOR-001). Every documented option
+//! SIMPLE, CORR and SCORE displays (STAT-FACTOR-001), plus ROTATE=VARIMAX for
+//! PROC SCORE's Example 109.1 (STAT-SCORE-006). Every documented option
 //! or statement this file does not compute, or whose listing has not been
 //! verified against a SAS listing, is a loud D-009 gap; nothing is printed for
 //! a step that hits one.
@@ -41,6 +42,9 @@ pub const Spec = struct {
     outstat: ?[]const u8 = null,
     nfactors: ?usize = null,
     mineigen: ?f64 = null,
+    /// ROTATE=VARIMAX (STAT-SCORE-006, Example 109.1): Kaiser-normalized
+    /// varimax (NORM=KAISER, GAMMA=1 defaults, p.2813).
+    varimax: bool = false,
     // Roles.
     vars: []const usize = &.{},
     freq: ?usize = null,
@@ -146,7 +150,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(option, "rotate") and valued) {
             if (!at(t, i + 2, .name)) return cx.diags.fail(error.ParseError, t[i].line, "PROC FACTOR: ROTATE= must be a rotation name", .{});
             const m = t[i + 2].text;
-            if (!(eq(m, "none") or eq(m, "n"))) return gap(cx.diags, t[i].line, "PROC FACTOR: ROTATE={s} is not implemented", .{m});
+            if (eq(m, "varimax") or eq(m, "v")) {
+                s.varimax = true;
+            } else if (!(eq(m, "none") or eq(m, "n"))) return gap(cx.diags, t[i].line, "PROC FACTOR: ROTATE={s} is not implemented", .{m});
             i += 3;
         } else if (eq(option, "nfactors") and valued) {
             if (at(t, i + 2, .name)) return gap(cx.diags, t[i].line, "PROC FACTOR: NFACTORS={s} (a named extraction criterion) is not implemented (STAT-FACTOR-004)", .{t[i + 2].text});
@@ -334,6 +340,118 @@ pub fn solve(a: A, e: pc.Eigen, p: usize, nf: usize) !Solution {
     return .{ .pattern = pattern, .scoring = scoring, .communality = comm };
 }
 
+/// Varimax simplicity function of a row-normalized pattern:
+/// sum_k [sum_j b_jk^4 - (sum_j b_jk^2)^2 / p] (orthomax, GAMMA=1).
+fn simplicity(x: []const f64, p: usize, nf: usize) f64 {
+    var f: f64 = 0;
+    for (0..nf) |k| {
+        var s2: f64 = 0;
+        var s4: f64 = 0;
+        for (0..p) |j| {
+            const b2 = x[j * nf + k] * x[j * nf + k];
+            s2 += b2;
+            s4 += b2 * b2;
+        }
+        f += s4 - s2 * s2 / @as(f64, @floatFromInt(p));
+    }
+    return f;
+}
+
+pub const Rotated = struct {
+    /// The rotated solution (pattern = unrotated * transform, scoring =
+    /// unrotated scoring * transform; communalities unchanged).
+    sol: Solution,
+    /// Row-major nf*nf orthogonal transformation matrix.
+    transform: []const f64,
+    /// Variance explained by each rotated factor (column sums of squares).
+    variance: []const f64,
+};
+
+/// Kaiser-normalized varimax (GAMMA=1, NORM=KAISER, p.2813): rows of the
+/// pattern are scaled to unit communality, every factor pair is rotated by
+/// Kaiser's (1958) closed-form planar angle until no angle exceeds 1e-14,
+/// then the rows are scaled back. The orientation (no reflection or
+/// reordering, angles within +-45 degrees of the unrotated factors) gives
+/// the signs of S154 Output 109.1.1.
+/// A cycle is one sweep over all pairs; cycles stop at the default
+/// RCONVERGE=1E-9 rule (p.2799). ponytail: the simplicity-function scaling
+/// and the pairwise cycle are fitted to two SAS 9.4 listings (Example 109.1
+/// and a three-factor case, every printed digit equal; the exact optimum
+/// differs from SAS in the 8th digit of the three-factor variance
+/// explained); the RITER= cap (max(10p, 100)) is not emulated. One factor
+/// gives the identity. Null when 1000 cycles do not converge.
+pub fn varimax(a: A, sol: Solution, p: usize, nf: usize) !?Rotated {
+    const x = try a.dupe(f64, sol.pattern);
+    const tm = try a.alloc(f64, nf * nf);
+    @memset(tm, 0);
+    for (0..nf) |k| tm[k * nf + k] = 1;
+    for (0..p) |j| {
+        const hv = @sqrt(sol.communality[j]);
+        for (0..nf) |k| x[j * nf + k] /= hv;
+    }
+    const pf: f64 = @floatFromInt(p);
+    var sweep: usize = 0;
+    var f_old: ?f64 = simplicity(x, p, nf);
+    while (sweep < 1000) : (sweep += 1) {
+        var biggest: f64 = 0;
+        for (0..nf) |c1| for (c1 + 1..nf) |c2| {
+            var sa: f64 = 0;
+            var sb: f64 = 0;
+            var sc: f64 = 0;
+            var sd: f64 = 0;
+            for (0..p) |j| {
+                const xa = x[j * nf + c1];
+                const xb = x[j * nf + c2];
+                const u = xa * xa - xb * xb;
+                const v = 2 * xa * xb;
+                sa += u;
+                sb += v;
+                sc += u * u - v * v;
+                sd += 2 * u * v;
+            }
+            const phi = std.math.atan2(sd - 2 * sa * sb / pf, sc - (sa * sa - sb * sb) / pf) / 4;
+            biggest = @max(biggest, @abs(phi));
+            const cs = @cos(phi);
+            const sn = @sin(phi);
+            for (0..p) |j| {
+                const xa = x[j * nf + c1];
+                const xb = x[j * nf + c2];
+                x[j * nf + c1] = xa * cs + xb * sn;
+                x[j * nf + c2] = -xa * sn + xb * cs;
+            }
+            for (0..nf) |r| {
+                const ta = tm[r * nf + c1];
+                const tb = tm[r * nf + c2];
+                tm[r * nf + c1] = ta * cs + tb * sn;
+                tm[r * nf + c2] = -ta * sn + tb * cs;
+            }
+        };
+        if (biggest < 1e-14) break;
+        // RCONVERGE= (p.2799): stop when the scaled change of the simplicity
+        // function, |f_new - f_old| / max(1, |f_old|), is below 1E-9.
+        const f = simplicity(x, p, nf);
+        if (f_old) |fo| if (@abs(f - fo) / @max(1.0, @abs(fo)) < 1e-9) break;
+        f_old = f;
+    }
+    if (sweep == 1000) return null;
+    const pattern = try a.alloc(f64, p * nf);
+    const scoring = try a.alloc(f64, p * nf);
+    const variance = try a.alloc(f64, nf);
+    @memset(variance, 0);
+    for (0..p) |j| for (0..nf) |k| {
+        var pv: f64 = 0;
+        var sv: f64 = 0;
+        for (0..nf) |r| {
+            pv += sol.pattern[j * nf + r] * tm[r * nf + k];
+            sv += sol.scoring[j * nf + r] * tm[r * nf + k];
+        }
+        pattern[j * nf + k] = pv;
+        scoring[j * nf + k] = sv;
+        variance[k] += pv * pv;
+    };
+    return .{ .sol = .{ .pattern = pattern, .scoring = scoring, .communality = sol.communality }, .transform = tm, .variance = variance };
+}
+
 fn pad(a: A, out: *Out, n: usize) !void {
     try out.appendNTimes(a, ' ', n);
 }
@@ -474,9 +592,9 @@ fn factorPage(a: A, out: *Out, pg: Page, e: pc.Eigen, r: Retained, sol: Solution
     try rowValues(a, out, sol.communality);
 }
 
-fn scorePage(a: A, out: *Out, pg: Page, sol: Solution) !void {
+fn scorePage(a: A, out: *Out, pg: Page, sol: Solution, rotated: bool) !void {
     const nf = pg.factors.len;
-    try out.appendSlice(a, "\nThe FACTOR Procedure\nInitial Factor Method: Principal Components\n\nScoring Coefficients Estimated by Regression\n\n");
+    try out.print(a, "\nThe FACTOR Procedure\n{s}\n\nScoring Coefficients Estimated by Regression\n\n", .{if (rotated) "Rotation Method: Varimax" else "Initial Factor Method: Principal Components"});
     const heading = "Squared Multiple Correlations of the Variables with Each Factor";
     try title(a, out, heading, rowIndent(10 + 16 * (nf - 1), heading.len));
     try rowHeader(a, out, pg.factors);
@@ -485,6 +603,41 @@ fn scorePage(a: A, out: *Out, pg: Page, sol: Solution) !void {
     @memset(smc, 1);
     try rowValues(a, out, smc);
     try matrix(a, out, pg.names, pg.label, pg.factors, sol.scoring, "Standardized Scoring Coefficients");
+}
+
+/// The varimax page (STAT-SCORE-006; layout from a SAS 9.4 listing of S154
+/// Example 109.1): transformation matrix with right-aligned 8-wide factor
+/// numbers, rotated pattern, rotated variance explained, final communalities.
+fn rotationPage(a: A, out: *Out, pg: Page, rot: Rotated) !void {
+    const p = pg.names.len;
+    const nf = pg.factors.len;
+    try out.appendSlice(a, "\nThe FACTOR Procedure\nRotation Method: Varimax\n");
+    // SAS 9.4 (probe 2026-11-29): with one factor the page holds only this
+    // note; OUTSTAT= still gets UNROTATE, TRANSFOR (1) and PATTERN rows.
+    if (nf == 1) return out.appendSlice(a, "\nNOTE: Rotation not possible with 1 factor.\n\n");
+    const numbers = try a.alloc([]const u8, nf);
+    const labels = try a.alloc([]const u8, nf);
+    for (numbers, labels, 0..) |*n, *l, k| {
+        n.* = try std.fmt.allocPrint(a, "{d}", .{k + 1});
+        l.* = try std.fmt.allocPrint(a, "{s: >8}", .{n.*});
+    }
+    try matrix(a, out, labels, 8, numbers, rot.transform, "Orthogonal Transformation Matrix");
+    try out.appendSlice(a, "\n");
+    try matrix(a, out, pg.names, pg.label, pg.factors, rot.sol.pattern, "Rotated Factor Pattern");
+    const heading = "Variance Explained by Each Factor";
+    try title(a, out, heading, rowIndent(10 + 16 * (nf - 1), heading.len));
+    try rowHeader(a, out, pg.factors);
+    try rowValues(a, out, rot.variance);
+    var comm_total: f64 = 0;
+    for (rot.sol.communality) |c| comm_total += c;
+    const comm = try std.fmt.allocPrint(a, "Final Communality Estimates: Total = {d:.6}", .{comm_total});
+    try title(a, out, comm, rowIndent(10 + 16 * (p - 1), comm.len));
+    try rowHeader(a, out, pg.names);
+    try rowValues(a, out, rot.sol.communality);
+}
+
+fn pageTitles(cx: proc.ProcCtx, a: A, out: *Out) !void {
+    if (cx.listing_titles) |titles| try titles.emitTitles(a, out);
 }
 
 /// BY line, left-aligned. ponytail: opensas ignores OPTIONS NOCENTER and lays
@@ -506,14 +659,19 @@ fn byLine(a: A, out: *Out, ds: *Dataset, row: []const Value, cols: []const usize
 /// them for METHOD=PRINCIPAL PRIORS=ONE with no rotation: MEAN, STD, N, one CORR
 /// row per variable (_NAME_ = the row variable), COMMUNAL, PRIORS, EIGENVAL (all
 /// p eigenvalues), one PATTERN row per retained factor (_NAME_ = FactorK).
-pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Moments, n: f64, e: pc.Eigen, sol: Solution, factors: []const []const u8, score: bool) !*Dataset {
+pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Moments, n: f64, e: pc.Eigen, sol: Solution, factors: []const []const u8, score: bool, rot: ?Rotated) !*Dataset {
     const p = names.len;
     const nf = factors.len;
     const o = try a.create(Dataset);
     o.* = Dataset.init(a, member);
     o.ds_type = "FACTOR";
     try o.columns.append(a, .{ .name = "_TYPE_", .type = .char, .len = 8, .label = "Type of Observation" });
-    try o.columns.append(a, .{ .name = "_NAME_", .type = .char, .len = 8, .label = "Row Variable Name" });
+    // _NAME_ is the longest row name, at least 8 (SAS 9.4: 8 for names of up
+    // to 8 characters, 9 for Example 109.1's RestPulse). ponytail: lengths
+    // above 9 follow the same rule unprobed.
+    var name_len: usize = 8;
+    for (names) |nm| name_len = @max(name_len, nm.len);
+    try o.columns.append(a, .{ .name = "_NAME_", .type = .char, .len = name_len, .label = "Row Variable Name" });
     for (names) |nm| try o.columns.append(a, .{ .name = nm, .type = .num, .len = 8 });
     const Row = struct {
         fn add(al: A, ds: *Dataset, ty: []const u8, name: []const u8, vals: []const f64) !void {
@@ -534,9 +692,26 @@ pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Mom
     @memset(buf, 1); // PRIORS=ONE
     try Row.add(a, o, "PRIORS", "", buf);
     try Row.add(a, o, "EIGENVAL", "", e.values[0..p]);
+    // STAT-SCORE-006: with ROTATE=VARIMAX, SAS 9.4 writes the unrotated
+    // pattern as UNROTATE rows, then one TRANSFOR row per factor (column k of
+    // the transformation matrix in the first nf variables, the rest missing),
+    // then the rotated PATTERN and SCORE rows (S154 Output 109.1.2).
+    if (rot) |r| {
+        for (factors, 0..) |f, k| {
+            const row = try a.alloc(f64, p);
+            for (row, 0..) |*v, j| v.* = sol.pattern[j * nf + k];
+            try Row.add(a, o, "UNROTATE", f, row);
+        }
+        for (factors, 0..) |f, k| {
+            const row = try a.alloc(f64, p);
+            for (row, 0..) |*v, j| v.* = if (j < nf) r.transform[j * nf + k] else std.math.nan(f64);
+            try Row.add(a, o, "TRANSFOR", f, row);
+        }
+    }
+    const final = if (rot) |r| r.sol else sol;
     for (factors, 0..) |f, k| {
         const row = try a.alloc(f64, p);
-        for (row, 0..) |*v, j| v.* = sol.pattern[j * nf + k];
+        for (row, 0..) |*v, j| v.* = final.pattern[j * nf + k];
         try Row.add(a, o, "PATTERN", f, row);
     }
     // STAT-SCORE-002: with SCORE, one _TYPE_='SCORE' row per retained factor
@@ -544,7 +719,7 @@ pub fn outstatSet(a: A, member: []const u8, names: []const []const u8, m: pc.Mom
     // Figure 109.1, p.8905; multi-factor order checked against SAS 9.4).
     if (score) for (factors, 0..) |f, k| {
         const row = try a.alloc(f64, p);
-        for (row, 0..) |*v, j| v.* = sol.scoring[j * nf + k];
+        for (row, 0..) |*v, j| v.* = final.scoring[j * nf + k];
         try Row.add(a, o, "SCORE", f, row);
     };
     return o;
@@ -578,7 +753,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         // reference for METHOD=PRINCIPAL PRIORS=ONE without rotation (SCORE rows:
         // STAT-SCORE-002); the rows BY groups add are not verified (STAT-FACTOR-008).
         if (s.by_cols.len > 0) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= with a BY statement is not implemented (STAT-FACTOR-008)", .{});
-        for (names) |n| if (n.len > 8) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= with variable name {s} longer than 8 characters (_NAME_ length) is not verified (STAT-FACTOR-008)", .{n});
     }
     const ks = kernelSpec(s);
     var body: Out = .empty;
@@ -597,10 +771,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const widest = label + 16 * @max(p, r.count);
         if (widest > ls) return gap(cx.diags, l0, "PROC FACTOR: tables wider than the line size ({d} > {d}) are not implemented", .{ widest, ls });
         const sol = try solve(a, e, p, r.count);
+        var rot: ?Rotated = null;
+        if (s.varimax) {
+            rot = (try varimax(a, sol, p, r.count)) orelse return gap(cx.diags, l0, "PROC FACTOR: the varimax rotation did not converge", .{});
+        }
         try cx.diags.note(0, "{d} {s} will be retained by the {s} criterion.", .{ r.count, if (r.count == 1) "factor" else "factors", r.criterion });
         if (s.outstat) |member| {
             if (r.count > 9) return gap(cx.diags, l0, "PROC FACTOR: OUTSTAT= with more than nine factors (_NAME_ length) is not verified (STAT-FACTOR-008)", .{});
-            const o = try outstatSet(a, member, names, m, sel.n, e, sol, factors, s.score);
+            const o = try outstatSet(a, member, names, m, sel.n, e, sol, factors, s.score, rot);
             try cx.lib.put(member, o);
             const upper = try std.ascii.allocUpperString(a, member);
             const prefix: []const u8 = if (std.mem.indexOfScalar(u8, member, '.') == null) "WORK." else "";
@@ -609,15 +787,25 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, group.rows[0], s.by_cols);
         if (s.noprint) continue;
         const pg: Page = .{ .names = names, .label = label, .factors = factors };
+        // STAT-SCORE-006: SAS repeats the TITLE lines on every page (SAS 9.4
+        // listing of Example 109.1); the dispatcher prints them before the first.
+        if (gi > 0) try pageTitles(cx, a, &body);
         if (s.by_cols.len > 0) try byLine(a, &body, ds, group.rows[0], s.by_cols);
         // Verified: from the second BY group on, the first page carries the
         // previous page's "Initial Factor Method" subtitle.
         try inputPage(a, &body, s, pg, group.rows.len, sel, m, gi > 0);
+        try pageTitles(cx, a, &body);
         if (s.by_cols.len > 0) try byLine(a, &body, ds, group.rows[0], s.by_cols);
         try factorPage(a, &body, pg, e, r, sol);
-        if (s.score) {
+        if (rot) |rt| {
+            try pageTitles(cx, a, &body);
             if (s.by_cols.len > 0) try byLine(a, &body, ds, group.rows[0], s.by_cols);
-            try scorePage(a, &body, pg, sol);
+            try rotationPage(a, &body, pg, rt);
+        }
+        if (s.score) {
+            try pageTitles(cx, a, &body);
+            if (s.by_cols.len > 0) try byLine(a, &body, ds, group.rows[0], s.by_cols);
+            try scorePage(a, &body, pg, if (rot) |rt| rt.sol else sol, rot != null);
         }
     }
     try out.appendSlice(a, body.items);

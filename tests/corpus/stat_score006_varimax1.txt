@@ -1,0 +1,96 @@
+one-factor varimax probe
+
+The FACTOR Procedure
+
+Input Data Type                 Raw Data
+Number of Records Read                 6
+Number of Records Used                 6
+N for Significance Tests               6
+one-factor varimax probe
+
+The FACTOR Procedure
+Initial Factor Method: Principal Components
+
+Prior Communality Estimates: ONE    
+
+
+
+Eigenvalues of the Correlation Matrix: Total = 3  Average = 1
+ 
+        Eigenvalue    Difference    Proportion    Cumulative
+
+   1    2.52598446    2.06478201        0.8420        0.8420
+   2    0.46120246    0.44838938        0.1537        0.9957
+   3    0.01281308                      0.0043        1.0000
+
+1 factor will be retained by the MINEIGEN criterion.
+
+
+
+ Factor Pattern
+ 
+          Factor1
+
+a         0.99523
+b         0.85800
+c         0.89406
+
+
+Variance Explained by Each Factor
+ 
+   Factor1
+
+ 2.5259845
+
+
+Final Communality Estimates: Total = 2.525984
+ 
+         a               b               c
+
+0.99047984      0.73616117      0.79934346
+one-factor varimax probe
+
+The FACTOR Procedure
+Rotation Method: Varimax
+
+NOTE: Rotation not possible with 1 factor.
+
+one-factor varimax probe
+
+The FACTOR Procedure
+Rotation Method: Varimax
+
+Scoring Coefficients Estimated by Regression
+
+
+
+Squared Multiple Correlations of the Variables with Each Factor
+ 
+   Factor1
+
+ 1.0000000
+
+
+Standardized Scoring Coefficients
+ 
+          Factor1
+
+a         0.39400
+b         0.33967
+c         0.35395
+one-factor varimax probe
+Obs   _TYPE_     _NAME_          a         b         c
+
+  1   MEAN                 3.50000   3.50000   6.00000
+  2   STD                  1.87083   1.87083   2.36643
+  3   N                    6.00000   6.00000   6.00000
+  4   CORR       a         1.00000   0.82857   0.90351
+  5   CORR       b         0.82857   1.00000   0.54210
+  6   CORR       c         0.90351   0.54210   1.00000
+  7   COMMUNAL             0.99048   0.73616   0.79934
+  8   PRIORS               1.00000   1.00000   1.00000
+  9   EIGENVAL             2.52598   0.46120   0.01281
+ 10   UNROTATE   Factor1   0.99523   0.85800   0.89406
+ 11   TRANSFOR   Factor1   1.00000         .         .
+ 12   PATTERN    Factor1   0.99523   0.85800   0.89406
+ 13   SCORE      Factor1   0.39400   0.33967   0.35395

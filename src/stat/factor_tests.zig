@@ -176,7 +176,7 @@ test "STAT-FACTOR-001 invalid input is a user error and unimplemented valid synt
         // Valid SAS owned by later tickets or not verified (rc 2).
         .{ .source = "proc factor data=four method=ml; var x y; run;", .rc = 2 },
         .{ .source = "proc factor data=four priors=smc; var x y; run;", .rc = 2 },
-        .{ .source = "proc factor data=four rotate=varimax; var x y; run;", .rc = 2 },
+        .{ .source = "proc factor data=four rotate=promax; var x y; run;", .rc = 2 },
         .{ .source = "proc factor data=four n=0; var x y; run;", .rc = 2 },
         .{ .source = "proc factor data=four nfactors=parallel; var x y; run;", .rc = 2 },
         .{ .source = "proc factor data=four proportion=0.9; var x y; run;", .rc = 2 },
@@ -248,5 +248,114 @@ test "STAT-DATASET-001: OUTSTAT= TYPE=FACTOR layout (hand mathematics)" {
         try std.testing.expectEqualStrings(nm, row[1].str);
         try approx(w[0], row[2].num, 1e-12);
         try approx(w[1], row[3].num, 1e-12);
+    }
+}
+
+test "STAT-SCORE-006 varimax rotation of S154 Example 109.1 against a brute-force angle search" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Unrotated pattern printed in S154 Output 109.1.1 (5 decimals).
+    const pat = [_]f64{ 0.29795, 0.93675, 0.43282, -0.17750, 0.91983, 0.28782, 0.72671, -0.38191, 0.81179, -0.23344 };
+    var comm: [5]f64 = undefined;
+    for (0..5) |j| comm[j] = pat[2 * j] * pat[2 * j] + pat[2 * j + 1] * pat[2 * j + 1];
+    const sc = [_]f64{0} ** 10;
+    const rot = (try factor.varimax(a, .{ .pattern = &pat, .scoring = &sc, .communality = &comm }, 5, 2)).?;
+    // Independent check: the Kaiser-normalized raw varimax criterion
+    // V(t) = sum_k [p sum_j y_jk^4 - (sum_j y_jk^2)^2] over the rotation
+    // angle t, maximized by a grid scan then golden-section refinement.
+    const V = struct {
+        fn f(p: []const f64, c: []const f64, t: f64) f64 {
+            var s4 = [2]f64{ 0, 0 };
+            var s2 = [2]f64{ 0, 0 };
+            for (0..5) |j| {
+                const h = @sqrt(c[j]);
+                const x = p[2 * j] / h;
+                const y = p[2 * j + 1] / h;
+                const r = [2]f64{ x * @cos(t) - y * @sin(t), x * @sin(t) + y * @cos(t) };
+                for (0..2) |k| {
+                    s4[k] += r[k] * r[k] * r[k] * r[k];
+                    s2[k] += r[k] * r[k];
+                }
+            }
+            return 5 * (s4[0] + s4[1]) - s2[0] * s2[0] - s2[1] * s2[1];
+        }
+    };
+    var best: f64 = 0;
+    var bv: f64 = -1e300;
+    var g: f64 = -std.math.pi / 4.0;
+    while (g <= std.math.pi / 4.0) : (g += 1e-3) {
+        const v = V.f(&pat, &comm, g);
+        if (v > bv) {
+            bv = v;
+            best = g;
+        }
+    }
+    var lo = best - 1e-3;
+    var hi = best + 1e-3;
+    for (0..200) |_| {
+        const m1 = lo + (hi - lo) * 0.381966;
+        const m2 = hi - (hi - lo) * 0.381966;
+        if (V.f(&pat, &comm, m1) < V.f(&pat, &comm, m2)) lo = m1 else hi = m2;
+    }
+    const t = (lo + hi) / 2;
+    // Column 1 of the rotation is (cos t, -sin t): rotated = pattern * T.
+    // The SAS RCONVERGE=1E-9 cycle rule stops about 1e-8 short of the exact
+    // optimum (that early stop is what reproduces SAS's printed digits).
+    try approx(@cos(t), rot.transform[0], 1e-6);
+    try approx(-@sin(t), rot.transform[2], 1e-6);
+    try approx(@sin(t), rot.transform[1], 1e-6);
+    try approx(@cos(t), rot.transform[3], 1e-6);
+    // T is orthogonal to machine precision.
+    try approx(1.0, rot.transform[0] * rot.transform[0] + rot.transform[2] * rot.transform[2], 1e-14);
+    try approx(0.0, rot.transform[0] * rot.transform[1] + rot.transform[2] * rot.transform[3], 1e-14);
+    // Guide values: T = [[0.92536, 0.37908], [-0.37908, 0.92536]]; rotated
+    // Age (-0.07939, 0.97979), Weight (0.46780, -0.00018); variance
+    // explained 2.1487753 / 1.3527306 (inputs rounded to 5 decimals).
+    try approx(0.92536, rot.transform[0], 5e-5);
+    try approx(0.37908, rot.transform[1], 5e-5);
+    try approx(-0.07939, rot.sol.pattern[0], 5e-5);
+    try approx(0.97979, rot.sol.pattern[1], 5e-5);
+    try approx(0.46780, rot.sol.pattern[2], 5e-5);
+    try approx(-0.00018, rot.sol.pattern[3], 5e-5);
+    try approx(2.1487753, rot.variance[0], 5e-5);
+    try approx(1.3527306, rot.variance[1], 5e-5);
+    // Communalities and total variance are invariant.
+    try approx(rot.variance[0] + rot.variance[1], comm[0] + comm[1] + comm[2] + comm[3] + comm[4], 1e-12);
+}
+
+test "STAT-SCORE-006 ROTATE=VARIMAX parses with its alias; other rotations stay loud gaps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    try build(a, &lib);
+    for ([_][]const u8{ "proc factor data=four rotate=varimax; var x y; run;", "proc factor data=four r=v; var x y; run;" }) |src| {
+        var d = diag.Diagnostics.init(a);
+        const s = try factor.parse(.{ .arena = a, .lib = &lib, .diags = &d }, try lex.tokenize(a, src, &d));
+        try expect(s.varimax);
+    }
+    // One retained factor (r = 0.6): identity rotation, the SAS note, and
+    // the unrotated coefficients on the score page.
+    {
+        var d = diag.Diagnostics.init(a);
+        var output: std.ArrayList(u8) = .empty;
+        try factor.run(.{ .arena = a, .lib = &lib, .diags = &d }, &output, try lex.tokenize(a, "proc factor data=four rotate=varimax score; var x y; where grp = 1; run;", &d));
+        try expect(contains(output.items, "NOTE: Rotation not possible with 1 factor."));
+        try expect(contains(output.items, "Rotation Method: Varimax"));
+    }
+    for ([_][]const u8{
+        "proc factor data=four rotate=quartimax; var x y; run;",
+        "proc factor data=four rotate=varimax rconverge=1e-6; var x y; run;",
+        "proc factor data=four rotate=varimax norm=raw; var x y; run;",
+        "proc factor data=four rotate=varimax gamma=0; var x y; run;",
+    }) |src| {
+        diag.resetGap();
+        defer diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        var output: std.ArrayList(u8) = .empty;
+        try std.testing.expectError(error.ParseError, factor.run(.{ .arena = a, .lib = &lib, .diags = &d }, &output, try lex.tokenize(a, src, &d)));
+        try expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try expectEqual(@as(usize, 0), output.items.len);
     }
 }

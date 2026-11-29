@@ -2,6 +2,7 @@
 const std = @import("std");
 const proc = @import("../proc.zig");
 const lex = @import("../lexer.zig");
+const parser = @import("../parser.zig");
 const diag = @import("../diag.zig");
 const Dataset = @import("../dataset.zig").Dataset;
 const lists = @import("variable_lists.zig");
@@ -291,6 +292,10 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         if (kw(t, i, "run") or kw(t, i, "quit")) {
             if (end != i + 1) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: invalid execution boundary", .{});
             ended = true;
+        } else if (at(t, i, .name) and parser.isMidStepSkippable(t[i].text)) {
+            // STAT-SCORE-006: global statements inside the step (TITLE in S154
+            // Example 109.2) are applied by the dispatcher, as in other PROCs.
+            try parser.noteUnexecuted(cx.diags, t[i..end]);
         } else if (ended) {
             return proc.failGap(cx.diags, t[i].line, "PROC REG: interactive continuation is not implemented", .{});
         } else if (kw(t, i, "model")) {
