@@ -9723,7 +9723,9 @@ test "BUG-putpagenote: put _page_/_all_/_numeric_/_character_ emit NO uninit NOT
     const items = [_]ast.PutItem{
         .{ .variable = .{ .name = "_page_" } },
         .{ .variable = .{ .name = "_all_" } },
-        .{ .variable = .{ .name = "_numeric_" } },
+        // STAT-ARRAYLIST-001: a bare `put _numeric_;` is a SAS 9.4 compile ERROR
+        // ("Cannot use _numeric_ as a variable name."); the group form is valid.
+        .{ .named = .{ .name = "_numeric_" } },
         .{ .named = .{ .name = "_character_" } },
         .{ .variable = .{ .name = "ghost" } },
     };
@@ -14922,7 +14924,10 @@ test "array with a mixed num/char member list fails LOUD at bind time (BUG-mixed
             .{ .array = .{ .name = "n", .elements = en, .inits = &inits } },
             .{ .array = .{ .name = "c", .elements = ec, .inits = &.{}, .type = .char } },
             .{ .assign = .{ .target = "s", .value = f.e(.{ .str = "a" }) } },
-            .{ .array = .{ .name = "v", .elements = &.{}, .inits = &.{}, .special = .all } },
+            // STAT-ARRAYLIST-001: `array v{*} _all_;` over mixed types is a SAS 9.4
+            // ERROR ("All variables in array list must be the same type"), so
+            // the special-list exemption is pinned with `_numeric_`.
+            .{ .array = .{ .name = "v", .elements = &.{}, .inits = &.{}, .special = .numeric } },
             .{ .array_assign = .{ .array = .{ .name = "n", .elements = en, .index = f.num(2) }, .value = f.num(21) } },
             .{ .array_assign = .{ .array = .{ .name = "c", .elements = ec, .index = f.num(2) }, .value = f.e(.{ .str = "z" }) } },
         };
