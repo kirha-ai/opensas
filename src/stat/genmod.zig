@@ -44,9 +44,13 @@ const eq = std.ascii.eqlIgnoreCase;
 pub const Stratum = struct { column: usize, missing: bool = false };
 /// STAT-GENMOD-003 CLASS options (pp.3514–3516) in effect for one CLASS
 /// variable, after the variable options have overridden the global ones.
-/// Only the GLM parameterization is implemented: REF= puts the level last.
+/// GLM: REF= puts the level last. REFERENCE/EFFECT (full rank, SAS 9.4
+/// verified 2026-11-29): the level order is kept and the reference level
+/// codes 0 (REFERENCE) or -1 (EFFECT) in every design column.
+pub const Param = enum { glm, reference, effect };
 pub const ClassOption = struct {
     order: ?classes.Order = null,
+    param: ?Param = null,
     descending: bool = false,
     ref: ?classes.Reference = null,
     /// MISSING: blank (character) values form a level (SAS 9.4 verified).
@@ -137,6 +141,9 @@ pub const Selection = struct {
     weight: []const f64,
     /// One entry per CLASS variable, levelized over the used observations.
     levels: []const classes.Levels,
+    /// Per CLASS variable: the reference level index under a full-rank
+    /// PARAM= (REFERENCE, EFFECT), null under GLM.
+    refs: []const ?usize = &.{},
 };
 
 const later_statements = [_][]const u8{ "assess", "assessment", "bayes", "code", "contrast", "deviance", "estimate", "exactoptions", "fwdlink", "invlink", "lsmeans", "lsmestimate", "repeated", "slice", "store", "variance", "zeromodel" };
@@ -184,13 +191,18 @@ fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: usize, item: *ClassOpt
             if (global) return invalid(cx, t, i + 2);
             item.ref = .{ .label = std.mem.trimEnd(u8, t[i + 2].text, " ") };
         } else if (kw(t, i + 2, "first")) item.ref = .first else if (kw(t, i + 2, "last")) item.ref = .last else {
-            return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS REF= with an unquoted level value is not verified (STAT-GENMOD-003)", .{});
+            // SAS 9.4 (verified 2026-11-29, `drug(ref=C)`): a syntax error.
+            try cx.diags.numberedError("22-322", "Syntax error, expecting one of the following: a quoted string, FIRST, LAST.");
+            try cx.diags.numberedError("202-322", "The option or parameter is not recognized and will be ignored.");
+            return error.ParseError;
         }
         return i + 3;
     }
     if (eq(option, "param") and at(t, i + 1, .eq)) {
-        if (global and kw(t, i + 2, "glm")) return i + 3;
-        return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS PARAM= other than the global PARAM=GLM is not implemented (STAT-GENMOD-003)", .{});
+        if (kw(t, i + 2, "glm")) item.param = .glm else if (kw(t, i + 2, "ref") or kw(t, i + 2, "reference")) item.param = .reference else if (kw(t, i + 2, "effect")) item.param = .effect else if (at(t, i + 2, .name) and oneOf(t[i + 2].text, &.{ "ordinal", "thermometer", "poly", "polynomial", "orthpoly", "orthref", "orthordinal", "orthotherm", "ortheffect" })) {
+            return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS PARAM={s} is not implemented (STAT-GENMOD-003)", .{t[i + 2].text});
+        } else return invalid(cx, t, i + 2);
+        return i + 3;
     }
     if (eq(option, "missing")) {
         item.missing = true;
@@ -605,6 +617,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     for (class_local.items) |*item| {
         if (item.order == null) item.order = class_global.order;
         if (item.ref == null) item.ref = class_global.ref;
+        if (item.param == null) item.param = class_global.param;
         item.descending = item.descending or class_global.descending;
         item.missing = item.missing or class_global.missing;
     }
@@ -677,11 +690,12 @@ fn classMissing(s: Spec, ci: usize) bool {
 /// parameterization REF= then moves the reference level to the end.
 fn reorderLevels(cx: proc.ProcCtx, l: classes.Levels, o: ClassOption, name: []const u8) diag.Error!classes.Levels {
     const n = l.levels.len;
-    if (!o.descending and o.ref == null) return l;
+    const glm = (o.param orelse .glm) == .glm;
+    if (!o.descending and (o.ref == null or !glm)) return l;
     const a = cx.arena;
     const perm = try a.alloc(usize, n); // perm[new] = old
     for (perm, 0..) |*p, k| p.* = if (o.descending) n - 1 - k else k;
-    if (o.ref) |ref| if (n > 0) {
+    if (o.ref) |ref| if (n > 0 and glm) {
         const ordered: classes.Levels = .{ .levels = try a.alloc(classes.Level, n), .row_to_level = &.{}, .storage = l.storage };
         for (@constCast(ordered.levels), perm) |*lv, old| lv.* = l.levels[old];
         const k = ordered.reference(ref) orelse
@@ -750,6 +764,7 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     out.frequency = freqs.items;
     out.weight = weights.items;
     const levels = try a.alloc(classes.Levels, s.class.len);
+    const refs = try a.alloc(?usize, s.class.len);
     for (s.class, 0..) |ci, k| {
         const o: ClassOption = if (s.class_options.len > k) s.class_options[k] else .{};
         if (o.missing) {
@@ -759,8 +774,13 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         }
         levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = o.order orelse s.order, .missing = if (o.missing) .include else .exclude, .include_rows = mask, .frequencies = mask_freq, .freq_ties = .shell_formatted });
         levels[k] = try reorderLevels(cx, levels[k], o, s.input.ds.columns.items[ci].name);
+        // Full rank (SAS 9.4 verified: REF=FIRST, REF='C', default LAST,
+        // after DESCENDING): the reference keeps its place in the order.
+        refs[k] = if ((o.param orelse .glm) == .glm) null else levels[k].reference(o.ref orelse .last) orelse
+            return proc.failGap(cx.diags, 0, "PROC GENMOD: a CLASS REF= value that is not a level of {s} is not verified (STAT-GENMOD-003)", .{s.input.ds.columns.items[ci].name});
     }
     out.levels = levels;
+    out.refs = refs;
     return out;
 }
 

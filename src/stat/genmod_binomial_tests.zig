@@ -533,3 +533,76 @@ test "STAT-GENMOD-003 response options ORDER=, EVENT=/REF= FIRST|LAST and CLASS 
     try std.testing.expectError(error.ParseError, genmod.run(e.cx(), &out, try e.tokens("proc genmod data=sample; class c; model r/n = c / dist=bin; run;")));
     try expect(diag.gapHit());
 }
+
+test "STAT-GENMOD-003 PARAM=REFERENCE/EFFECT: full-rank design columns and hand-derived saturated fits" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init(&sample);
+    // Rows in data order b, a, a, b (x = 1, 2, 4, 8); levels a, b; the
+    // reference (default LAST) is b and keeps its place: one column, c=a.
+    for ([_][]const u8{ "class c / param=ref;", "class c(param=reference);" }) |class| {
+        const src = try std.fmt.allocPrint(e.arena.allocator(), "proc genmod data=sample; {s} model r/n = x c / dist=bin; run;", .{class});
+        const s = try genmod.parse(e.cx(), try e.tokens(src));
+        const sel = try genmod.prepare(e.cx(), s, s.input.ds.rows.items);
+        const d = try logit.design(e.arena.allocator(), s, sel, s.input.ds.rows.items);
+        try std.testing.expectEqualSlices(f64, &.{ 1, 1, 0, 1, 2, 1, 1, 4, 1, 1, 8, 0 }, d.x);
+    }
+    {
+        // EFFECT: the reference level codes -1; REF=FIRST makes a the reference.
+        const s = try genmod.parse(e.cx(), try e.tokens("proc genmod data=sample; class c(ref=first) / param=effect; model r/n = c / dist=bin; run;"));
+        const sel = try genmod.prepare(e.cx(), s, s.input.ds.rows.items);
+        const d = try logit.design(e.arena.allocator(), s, sel, s.input.ds.rows.items);
+        try std.testing.expectEqualSlices(f64, &.{ 1, 1, 1, -1, 1, -1, 1, 1 }, d.x);
+        try expectEqual(@as(usize, 1), d.columns[0].level.?);
+    }
+    // Saturated two-cell fits: cell logits ln(3/7) = -0.8473 (a), ln 1.5 = 0.4055 (b).
+    // REFERENCE: Intercept = 0.4055, c=a = -1.2528. EFFECT: Intercept =
+    // (-0.8473 + 0.4055)/2 = -0.2209, c=a = (-0.8473 - 0.4055)/2 = -0.6264.
+    const Fit = struct { source: []const u8, rows: []const []const u8 };
+    for ([_]Fit{
+        .{ .source = "proc genmod data=sample; class c / param=ref; model r/n = c / dist=bin; run;", .rows = &.{ "Intercept          1      0.4055", "c            a     1     -1.2528" } },
+        .{ .source = "proc genmod data=sample; class c / param=effect; model r/n = c / dist=bin; run;", .rows = &.{ "Intercept          1     -0.2209", "c            a     1     -0.6264" } },
+    }) |case| {
+        var out: std.ArrayList(u8) = .empty;
+        try genmod.run(e.cx(), &out, try e.tokens(case.source));
+        for (case.rows) |row| try expect(std.mem.indexOf(u8, out.items, row) != null);
+        // No row for the reference level b, and the design-variable table.
+        try expect(std.mem.indexOf(u8, out.items, "c            b") == null);
+        try expect(std.mem.indexOf(u8, out.items, "Class     Value     Variables\n") != null);
+    }
+}
+
+test "STAT-GENMOD-003 PARAM= and REF= loud boundaries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const Case = struct { source: []const u8, rc: u8 };
+    const cases = [_]Case{
+        // rc 1: SAS 9.4 syntax error (verified): an unquoted REF= value; an unknown PARAM= value.
+        .{ .source = "proc genmod; class c(ref=a); model r/n = c / dist=bin; run;", .rc = 1 },
+        .{ .source = "proc genmod; class c / param=frobnicate; model r/n = c / dist=bin; run;", .rc = 1 },
+        // rc 2: documented, not implemented or not verified.
+        .{ .source = "proc genmod; class c / param=ordinal; model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=poly); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c / param=orthpoly; model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=ref ref='zz'); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=ref) x; model r/n = c x / dist=bin; run;", .rc = 2 }, // GLM and full rank together
+        .{ .source = "proc genmod; class c / param=ref; model r = c; run;", .rc = 2 }, // CLASS in a Normal model
+    };
+    for (cases) |case| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+        try e.init(&sample);
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        const result = genmod.run(e.cx(), &out, try e.tokens(case.source));
+        std.testing.expectError(error.ParseError, result) catch |err| {
+            std.debug.print("unexpected result for: {s}\n", .{case.source});
+            return err;
+        };
+        expectEqual(case.rc, diag.exitCode(diag.gapHit(), e.diags.hasErrors())) catch |err| {
+            std.debug.print("unexpected exit class for: {s}\n", .{case.source});
+            return err;
+        };
+        try expectEqual(@as(usize, 0), out.items.len);
+    }
+}

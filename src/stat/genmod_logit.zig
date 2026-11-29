@@ -110,12 +110,20 @@ fn classIndex(s: genmod.Spec, ci: usize) ?usize {
     return std.mem.indexOfScalar(usize, s.class, ci);
 }
 
+/// Reference level of CLASS variable `k` under a full-rank PARAM=, null under GLM.
+fn fullRef(s: genmod.Spec, sel: genmod.Selection, k: usize) ?usize {
+    _ = s;
+    return if (sel.refs.len > k) sel.refs[k] else null;
+}
+
 /// The GLM-parameterization design matrix of the used observations (p.3580).
 pub fn design(a: A, s: genmod.Spec, sel: genmod.Selection, rows: []const []const Value) error{OutOfMemory}!Design {
     var columns: std.ArrayList(Column) = .empty;
     for (s.effects, 0..) |ci, e| {
         if (classIndex(s, ci)) |k| {
-            for (0..sel.levels[k].levels.len) |level| try columns.append(a, .{ .effect = e, .level = level });
+            // Full rank: one column per level other than the reference.
+            const ref = fullRef(s, sel, k);
+            for (0..sel.levels[k].levels.len) |level| if (ref == null or ref.? != level) try columns.append(a, .{ .effect = e, .level = level });
         } else try columns.append(a, .{ .effect = e });
     }
     const p = columns.items.len + 1;
@@ -126,10 +134,14 @@ pub fn design(a: A, s: genmod.Spec, sel: genmod.Selection, rows: []const []const
         x[i * p] = if (s.noint) 0 else 1;
         for (columns.items, 1..) |c, j| {
             const ci = s.effects[c.effect];
-            x[i * p + j] = if (c.level) |level|
-                (if (sel.levels[classIndex(s, ci).?].row_to_level[ri] == level) 1 else 0)
-            else
-                rows[ri][ci].num;
+            x[i * p + j] = if (c.level) |level| blk: {
+                const k = classIndex(s, ci).?;
+                const at_level = sel.levels[k].row_to_level[ri].?;
+                if (at_level == level) break :blk 1;
+                // EFFECT coding: the reference level is -1 in every column.
+                if (fullRef(s, sel, k) == at_level and s.class_options[k].param == .effect) break :blk -1;
+                break :blk 0;
+            } else rows[ri][ci].num;
         }
     }
     return .{ .x = x, .p = p, .columns = columns.items };
@@ -206,6 +218,74 @@ const Result = struct {
     lm: ?f64 = null,
 };
 
+/// Some CLASS variable uses a full-rank PARAM= (then all of them do: see `fitAndRender`).
+fn fullRank(s: genmod.Spec, sel: genmod.Selection) bool {
+    for (0..s.class.len) |k| if (fullRef(s, sel, k) != null) return true;
+    return false;
+}
+
+/// Class Level Information with design variables (full-rank PARAM=). SAS 9.4
+/// (verified 2026-11-29: 1, 2, 3 and 4 integer design columns, class names
+/// of 3–9 and values of 1–7 characters): only the CLASS variables in the
+/// MODEL are listed, in CLASS order; the name field is max(5, name) + 5, the
+/// value field max(5, value), each design column 7 wide (one column alone:
+/// 14). "Design Variables" is one heading line when the design columns are at
+/// least 21 wide, otherwise "Design" over "Variables"; a heading of length L
+/// starts floor((W + 6 - L) / 2) into the W design-column blanks. A class with
+/// fewer design columns pads its rows with blanks to the full width.
+fn designTable(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, marks: *ods.Marks) !void {
+    const ds = s.input.ds;
+    var name_width: usize = 5;
+    var value_width: usize = 5;
+    var columns: usize = 0;
+    for (s.class, 0..) |ci, k| {
+        if (std.mem.indexOfScalar(usize, s.effects, ci) == null) continue;
+        name_width = @max(name_width, ds.columns.items[ci].name.len);
+        for (sel.levels[k].levels) |level| value_width = @max(value_width, @max(1, std.mem.trim(u8, level.label, " ").len));
+        columns = @max(columns, sel.levels[k].levels.len -| 1);
+    }
+    const cw: usize = if (columns == 1) 14 else 7;
+    const region = columns * cw;
+    const lead = name_width + 5 + value_width;
+    try marks.mark(a, out, "ClassLevels");
+    try centeredFloor(a, out, "Class Level Information", lead + region);
+    try out.appendSlice(a, " \n");
+    const one_line = region >= 21;
+    if (!one_line) {
+        try out.appendNTimes(a, ' ', lead + (region + 6 - 6) / 2);
+        try out.appendSlice(a, "Design\n");
+    }
+    try padRight(a, out, "Class", name_width + 5);
+    try padRight(a, out, "Value", value_width);
+    const heading: []const u8 = if (one_line) "Design Variables" else "Variables";
+    try out.appendNTimes(a, ' ', (region + 6 - heading.len) / 2);
+    try out.appendSlice(a, heading);
+    try out.appendSlice(a, "\n\n");
+    var first = true;
+    for (s.class, 0..) |ci, k| {
+        if (std.mem.indexOfScalar(usize, s.effects, ci) == null) continue;
+        if (!first) try out.append(a, '\n');
+        first = false;
+        const ref = fullRef(s, sel, k).?;
+        const effect = s.class_options[k].param == .effect;
+        for (sel.levels[k].levels, 0..) |level, li| {
+            try padRight(a, out, if (li == 0) ds.columns.items[ci].name else "", name_width + 5);
+            const label = std.mem.trim(u8, level.label, " ");
+            try padRight(a, out, if (label.len == 0) " " else label, value_width);
+            var used: usize = 0;
+            for (0..sel.levels[k].levels.len) |col| {
+                if (col == ref) continue;
+                const v: i32 = if (li == col) 1 else if (li == ref and effect) -1 else 0;
+                try padLeft(a, out, try std.fmt.allocPrint(a, "{d}", .{v}), cw);
+                used += 1;
+            }
+            try out.appendNTimes(a, ' ', region - used * cw);
+            try out.append(a, '\n');
+        }
+    }
+    try out.appendSlice(a, "\n\n");
+}
+
 /// SAS 9.4 (verified, STAT-GENMOD-003 2026-11-29 runs): with NOINT the
 /// listing adds a "Lagrange Multiplier Statistics" table for the intercept,
 /// the score statistic U0^2 / (I00 - I0R I_RR^-1 I_R0) at the NOINT fit.
@@ -272,7 +352,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try marks.mark(a, out, "NObs");
     try out.print(a, "Number of Observations Read{d:>12}\nNumber of Observations Used{d:>12}\nNumber of Events           {d:>12.0}\nNumber of Trials           {d:>12.0}\n\n\n", .{ sel.read, sel.used, r.events, r.trials });
 
-    if (s.class.len > 0) {
+    if (fullRank(s, sel)) try designTable(a, out, s, sel, marks) else if (s.class.len > 0) {
         var name_width: usize = 5;
         for (s.class) |ci| name_width = @max(name_width, ds.columns.items[ci].name.len);
         var values: std.ArrayList([]const u8) = .empty;
@@ -557,6 +637,17 @@ fn prelude(cx: proc.ProcCtx, s: genmod.Spec, l0: usize) diag.Error!Limits {
 
 fn fitAndRender(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, rows: []const []const Value, l0: usize, limits: Limits, r: []const f64, n: []const f64, events: f64, trials: f64, binary: ?Binary) diag.Error!void {
     const a = cx.arena;
+    // A full-rank PARAM= mixed with GLM CLASS variables (listing layout,
+    // NOINT aliasing) is not verified.
+    var n_full: usize = 0;
+    for (0..s.class.len) |k| {
+        if (fullRef(s, sel, k) != null) n_full += 1;
+    }
+    if (n_full > 0 and n_full < s.class.len) return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS variables with GLM and full-rank PARAM= parameterizations together are not verified (STAT-GENMOD-003)", .{});
+    if (n_full > 0) for (s.class, 0..) |ci, k| {
+        if (std.mem.indexOfScalar(usize, s.effects, ci) != null and sel.levels[k].levels.len < 2)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: a full-rank CLASS effect with a single level is not verified (STAT-GENMOD-003)", .{});
+    };
     const full = try design(a, s, sel, rows);
     const alias = try kernel.aliased(a, full.x, sel.used, full.p, kernel.singular_default);
     // Only the documented GLM-parameterization dependence (the last level of a
@@ -573,7 +664,7 @@ fn fitAndRender(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selecti
         var expected = j == 0 and s.noint;
         if (j > 0) if (full.columns[j - 1].level) |level| {
             const k = classIndex(s, s.effects[full.columns[j - 1].effect]).?;
-            expected = level + 1 == sel.levels[k].levels.len and !(s.noint and first_class == full.columns[j - 1].effect);
+            expected = fullRef(s, sel, k) == null and level + 1 == sel.levels[k].levels.len and !(s.noint and first_class == full.columns[j - 1].effect);
         };
         if (flag != expected) return proc.failGap(cx.diags, l0, "PROC GENMOD: linearly dependent model columns beyond the CLASS reference levels are not implemented (STAT-GENMOD-004)", .{});
     }
