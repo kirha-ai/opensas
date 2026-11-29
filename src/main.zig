@@ -3137,6 +3137,14 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     }
     const proc = toks[1].text;
     defer ods_listing.endProc();
+    // STAT-NAMERANGE-001: `data=d(keep=a--b)` (every procedure) and the Base
+    // procedures' VAR/BY/CLASS... lists (`proc print; var a--b;`) used to take
+    // only the endpoints silently — loud gap until resolved. The STAT
+    // procedures resolve their lists in stat/variable_lists.zig.
+    const base_lists = for ([_][]const u8{ "print", "means", "summary", "sort", "transpose", "tabulate", "report", "compare", "rank", "standard", "export", "append", "datasets", "contents", "delete" }) |b| {
+        if (eqi(proc, b)) break true;
+    } else false;
+    try sas.parser.nameRangeGuard(toks, diags, !base_lists);
     var discard: std.ArrayList(u8) = .empty;
     const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents");
     // STAT-CONTENTS-001: DATASETS' CONTENTS statement produces the same ODS

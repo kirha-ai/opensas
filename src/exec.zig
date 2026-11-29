@@ -2051,9 +2051,13 @@ pub const Executor = struct {
             .call_ => |c| {
                 // CALL routines other than MISSING with a special list are not
                 // SAS-verified here (STAT-ARRAYLIST-001) — loud, not a guess.
-                if (!eqi(c.name, "missing")) for (c.args) |a| if (a == .variable and specialVarList(a.variable) != null) {
+                if (!eqi(c.name, "missing")) for (c.args) |*a| if (a.* == .variable and specialVarList(a.variable) != null) {
                     diag.markGap();
                     self.diags.report(.err, 0, "CALL {s} with OF {s} is not supported by opensas.", .{ c.name, a.variable }) catch {};
+                } else if (isOfRange(a)) {
+                    // STAT-NAMERANGE-001: only CALL MISSING is SAS-verified.
+                    diag.markGap();
+                    return self.diags.fail(error.ExecError, 0, "CALL {s} with an OF name range list ({s} through {s}) is not supported by opensas.", .{ c.name, a.call.args[0].str, a.call.args[1].str });
                 };
                 try self.freezeOfArgs(c.args);
             },
@@ -2276,12 +2280,52 @@ pub const Executor = struct {
 
     fn freezeOfArgs(self: *Executor, args: []const ast.Expr) Error!void {
         for (args) |*arg| {
+            if (isOfRange(arg)) {
+                try self.pdv.frozen_of.put(self.arena, @intFromPtr(arg), try self.rangeSnapshot(arg.call.args));
+                continue;
+            }
             if (arg.* == .variable) if (specialVarList(arg.variable)) |kind| {
                 try self.pdv.frozen_of.put(self.arena, @intFromPtr(arg), try self.specialSnapshot(kind));
                 continue;
             };
             try self.freezeOfLists(arg);
         }
+    }
+
+    /// STAT-NAMERANGE-001: the members of `of a--b` (`a-numeric-b`,
+    /// `a-character-b`) at this point of the declare walk — the variables from
+    /// `a` through `b` in order of definition, as far as defined before the
+    /// statement (SAS 9.4 runs: `x=1; a=1; y=2; sum(of x--y)` = 4; `length y
+    /// 8; x=1; a=4; sum(of y--a)` = 5; an end defined later, or before the
+    /// start, is `b does not follow a ...`; an unknown start is `Variable a
+    /// cannot be found ...`; both compile ERRORs that stop the step).
+    fn rangeSnapshot(self: *Executor, args: []const ast.Expr) Error![]const []const u8 {
+        const first = args[0].str;
+        const last = args[1].str;
+        const kind = args[2].str;
+        const all = try self.specialSnapshot(.all);
+        // A compile ERROR: reported, and the hasStepErrors gate after the
+        // declare walk stops this step before any observation (SAS 9.4 runs
+        // the following steps).
+        const lo = for (all, 0..) |n, k| {
+            if (eqi(n, first)) break k;
+        } else {
+            try self.diags.report(.err, 0, "Variable {s} cannot be found on the list of previously defined variables.", .{first});
+            return &.{};
+        };
+        const hi = for (all[lo..], lo..) |n, k| {
+            if (eqi(n, last)) break k;
+        } else {
+            try self.diags.report(.err, 0, "{s} does not follow {s} on the list of previously defined variables.", .{ last, first });
+            return &.{};
+        };
+        var out: std.ArrayList([]const u8) = .empty;
+        for (all[lo .. hi + 1]) |n| {
+            const num = if (self.pdv.indexOf(n)) |vi| self.pdv.vars.items[vi].type == .num else true;
+            if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                try out.append(self.arena, n);
+        }
+        return out.toOwnedSlice(self.arena);
     }
 
     /// True when `name` has a numeric LENGTH/ATTRIB declaration in this step —
@@ -5801,6 +5845,20 @@ pub const Executor = struct {
         }
         if (std.ascii.eqlIgnoreCase(c.name, "missing")) {
             for (c.args) |*argp| switch (argp.*) {
+                // STAT-NAMERANGE-001: `call missing(of x--y);` (SAS 9.4: x a y
+                // all missing) — the members the declare walk froze.
+                .call => if (isOfRange(argp)) {
+                    const members = self.pdv.frozen_of.get(@intFromPtr(argp)) orelse {
+                        diag.markGap();
+                        return self.diags.fail(error.ExecError, 0, "CALL MISSING: the OF name range list was not resolved at its statement (not supported by opensas here).", .{});
+                    };
+                    for (members) |m| if (self.pdv.get(m)) |cur| {
+                        try self.pdv.set(m, switch (cur) {
+                            .str => .{ .str = "" },
+                            .num => Value.missing,
+                        });
+                    };
+                },
                 // STAT-ARRAYLIST-001: `call missing(of _all_);` blanks the
                 // variables defined before the statement (SAS 9.4: `a=1; call
                 // missing(of _all_); retain b 10;` -> a=. b=10), never a
@@ -8614,15 +8672,66 @@ pub const Executor = struct {
 
     fn expandSpecialVarList(self: *Executor, list: *std.ArrayList([]const u8)) Error!void {
         var special = false;
-        for (list.items) |n| special = special or specialVarList(n) != null;
+        for (list.items) |n| special = special or specialVarList(n) != null or (n.len > 0 and n[0] == 3);
         if (!special) return; // common case: no special names, list untouched
         var out: std.ArrayList([]const u8) = .empty;
         for (list.items) |n| {
-            if (specialVarList(n)) |kind| {
+            if (n.len > 0 and n[0] == 3) {
+                try out.appendSlice(self.arena, try self.stmtRangeNames(n[1..]));
+            } else if (specialVarList(n)) |kind| {
                 try out.appendSlice(self.arena, try eval.specialArrayNames(self.arena, self.pdv, kind));
             } else try out.append(self.arena, n);
         }
         list.* = out;
+    }
+
+    /// STAT-NAMERANGE-001: a KEEP/DROP statement name range (`first\x00last\x00kind`
+    /// marker from parseNameList) over the complete compile-time PDV in order of
+    /// definition — SAS 9.4 resolves it at the end of the step (`x=1; keep x--y;
+    /// a=1; y=2;` keeps x a y). A bad endpoint is a WARNING, not an ERROR (SAS
+    /// 9.4 `keep` runs): reversed or unknown start -> empty list; unknown end ->
+    /// from the start through the last variable.
+    fn stmtRangeNames(self: *Executor, spec: []const u8) Error![]const []const u8 {
+        var it = std.mem.splitScalar(u8, spec, 0);
+        const first = it.next() orelse "";
+        const last = it.next() orelse "";
+        const kind = it.next() orelse "all";
+        const all = try eval.specialArrayNames(self.arena, self.pdv, .all);
+        const lo_opt: ?usize = for (all, 0..) |n, k| {
+            if (eqi(n, first)) break k;
+        } else null;
+        const hi_opt: ?usize = for (all, 0..) |n, k| {
+            if (eqi(n, last)) break k;
+        } else null;
+        const dd = "double-dash";
+        if (!eqi(kind, "all") and (lo_opt == null or hi_opt == null or hi_opt.? < lo_opt.?)) {
+            // ponytail: the -NUMERIC-/-CHARACTER- endpoint warnings are not SAS-verified.
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "KEEP/DROP name range {s}-{s}-{s} with a missing or reversed end is not supported by opensas.", .{ first, kind, last });
+        }
+        const lo = lo_opt orelse {
+            if (hi_opt != null) {
+                self.diags.warn(0, "Starting variable {s} of {s} list does not exist, but ending variable {s} does.", .{ first, dd, last }) catch {};
+            } else {
+                // ponytail: both ends unknown is not SAS-verified — loud.
+                diag.markGap();
+                return self.diags.fail(error.ExecError, 0, "KEEP/DROP name range {s}--{s}: neither end exists (not supported by opensas).", .{ first, last });
+            }
+            return &.{};
+        };
+        const hi = hi_opt orelse all.len - 1;
+        if (hi_opt == null) self.diags.warn(0, "Starting variable {s} of {s} list exists, but ending variable {s} does not.", .{ first, dd, last }) catch {};
+        if (hi < lo) {
+            self.diags.warn(0, "Starting variable {s} of {s} list comes after ending variable {s}.", .{ first, dd, last }) catch {};
+            return &.{};
+        }
+        var out: std.ArrayList([]const u8) = .empty;
+        for (all[lo .. hi + 1]) |n| {
+            const num = if (self.pdv.indexOf(n)) |vi| self.pdv.vars.items[vi].type == .num else true;
+            if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                try out.append(self.arena, n);
+        }
+        return out.toOwnedSlice(self.arena);
     }
 
     /// `_ALL_`/`_NUMERIC_`/`_CHARACTER_` as a FORMAT/INFORMAT statement or ATTRIB
@@ -9339,6 +9448,12 @@ fn onlyWsFrom(line: []const u8, pos: usize) bool {
 /// `_ALL_`/`_NUMERIC_`/`_CHARACTER_` — the special variable name lists, or null
 /// for an ordinary name (RETAIN/KEEP/DROP expansion; mirrors eval's ARRAY/`of`
 /// specialList and the `put _all_` specialPutList).
+/// STAT-NAMERANGE-001: the parser's synthetic `__ofrange("a","b","kind")` OF argument.
+fn isOfRange(e: *const ast.Expr) bool {
+    return e.* == .call and eqi(e.call.name, "__ofrange") and e.call.args.len == 3 and
+        e.call.args[0] == .str and e.call.args[1] == .str and e.call.args[2] == .str;
+}
+
 fn specialVarList(name: []const u8) ?ast.SpecialArr {
     if (eqi(name, "_numeric_")) return .numeric;
     if (eqi(name, "_character_")) return .character;

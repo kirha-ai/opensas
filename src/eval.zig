@@ -394,6 +394,13 @@ pub const Evaluator = struct {
         // one by one, never through the loop below): valid SAS there too
         // (funcref printed p.6) but only the function-arg path expands it —
         // loud GAP (rc 2), never a fabricated missing.
+        // STAT-NAMERANGE-001: `of a--b` evaluated as the call itself (a CALL
+        // routine's argument, or a statement the declare walk did not freeze)
+        // has no resolved member list — loud gap, never the whole PDV.
+        if (std.ascii.eqlIgnoreCase(c.name, "__ofrange")) {
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "an OF name range list is not supported by opensas in this position", .{});
+        }
         if (std.ascii.eqlIgnoreCase(c.name, "__ofprefix")) {
             diag.markGap();
             return self.diags.fail(error.ExecError, 0, "the name: prefix form of var_list is only supported in function arguments", .{});
@@ -449,6 +456,16 @@ pub const Evaluator = struct {
                     try self.diags.report(.err, 0, "OF variable list: the name prefix '{s}' matched no variables", .{pfx});
                     return Value.missing;
                 }
+                continue;
+            }
+            if (arg.* == .call and std.ascii.eqlIgnoreCase(arg.call.name, "__ofrange")) {
+                // STAT-NAMERANGE-001: the members the declare walk froze at
+                // this statement; unfrozen -> loud gap (never a guessed set).
+                const names = self.pdv.frozen_of.get(@intFromPtr(arg)) orelse {
+                    diag.markGap();
+                    return self.diags.fail(error.ExecError, 0, "an OF name range list is not supported by opensas in this statement", .{});
+                };
+                for (names) |n| try argv.append(self.arena, self.pdv.get(n) orelse Value.missing);
                 continue;
             }
             if (arg.* == .variable) if (specialList(arg.variable)) |kind| {
