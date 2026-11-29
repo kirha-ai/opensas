@@ -338,7 +338,7 @@ pub const Group = struct {
     anal: []f64 = &.{},
     /// TYPE= input without a _TYPE_=N row (N = 10000 or NOBS=).
     no_n: bool = false,
-    /// Every variable constant after correcting UCORR for the mean.
+    /// TYPE= input with N = 1: every variable is constant (reference run).
     constant: bool = false,
 };
 
@@ -516,7 +516,10 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
         for (order, 0..) |col, k| {
             const r = std.mem.indexOfScalar(usize, vars, col).?;
             if (!std.math.isNan(m[r * p + r])) continue;
-            if (s.var_list != null) return gap(cx, 0, "a missing diagonal element with a VAR statement is not verified", .{});
+            // With VAR SAS still uses data set order (reference run
+            // `var z x y`, z missing -> z); a missing first one in data
+            // order with VAR is unverified.
+            if (s.var_list != null and k == 0) return gap(cx, 0, "a missing first diagonal element with a VAR statement is not verified", .{});
             return cx.diags.fail(error.ParseError, 0, "The {s} matrix read from the input data set {s} has a missing diagonal element for variable {s}.", .{ mtype, dn, ds.columns.items[order[@max(k, 1)]].name });
         }
     }
@@ -596,24 +599,21 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
             for (0..p) |r| for (0..p) |c| {
                 m[r * p + c] = (m[r * p + c] - g.mean[r] * g.mean[c]) * nn / div;
             };
-            // Reference run (UCORR, USTD assumed 1): every corrected
-            // diagonal negative -> these WARNINGs, the first page and
-            // "All variables are constant."; a partly negative or a UCOV
-            // case is unverified.
-            var neg: usize = 0;
-            for (0..p) |r| if (!(m[r * p + r] > 0)) {
-                neg += 1;
+            // Reference runs (UCORR and UCOV): a negative corrected
+            // diagonal -> this WARNING and its row and column set to zero
+            // (the variable is then constant, see run).
+            for (vars, 0..) |col, r| if (m[r * p + r] < 0) {
+                try cx.diags.warnStatus(0, "The {s} matrix from the input data set {s}, after correcting for the mean, has a negative diagonal element for variable {s}. The corresponding row and column will be set to zero.", .{ mtype, dn, ds.columns.items[col].name });
+                for (0..p) |c| {
+                    m[r * p + c] = 0;
+                    m[c * p + r] = 0;
+                }
             };
-            if (neg > 0) {
-                if (neg < p or s.kind != .ucorr) return gap(cx, 0, "a TYPE={s} matrix with a nonpositive diagonal after correcting for the mean is not verified", .{mtype});
-                for (vars) |col| try cx.diags.warnStatus(0, "The UCORR matrix from the input data set {s}, after correcting for the mean, has a negative diagonal element for variable {s}. The corresponding row and column will be set to zero.", .{ dn, ds.columns.items[col].name });
-                for (vars) |col| try cx.diags.warnStatus(0, "Variable {s} is constant.", .{ds.columns.items[col].name});
-                g.constant = true;
-            }
         }
     }
     if (!(g.nobs >= 1) or g.nobs != @trunc(g.nobs)) return gap(cx, 0, "a nonpositive or fractional N in a TYPE= data set is not verified", .{});
     const used: usize = @intFromFloat(g.nobs);
+    if (used == 1) g.constant = true;
     g.read = used;
     g.used = used;
     return g;
@@ -920,10 +920,14 @@ fn small5(a: A, x: f64) !?[]const u8 {
     if (digits[digits.len - 1] == '.') return null;
     return try std.fmt.allocPrint(a, "{s}E-{d}", .{ digits, e });
 }
-/// R-Square field: 4 decimals from 0.01; a 4-digit mantissa below 1E-4
-/// (reference: 2.383E-7); 0 < R2 < 0.01 otherwise unverified (null).
+/// R-Square field: 4 decimals from 0.01, 3 significant digits from 1E-4,
+/// a 4-digit mantissa below (reference: 2.383E-7); rounding bands at the
+/// switches are unverified (null).
 fn rsqText(a: A, x: f64) !?[]const u8 {
     if (x >= 0.01 or x == 0) return try fixed(a, x, 4);
+    // 3 significant digits from 1E-4 (reference: 0.00238, 0.000214).
+    if (x >= 0.001 and x < 0.0099995) return try std.fmt.allocPrint(a, "{d:.5}", .{x});
+    if (x >= 0.0001 and x < 0.00099995) return try std.fmt.allocPrint(a, "{d:.6}", .{x});
     if (x < 1e-9 or x >= 1e-4) return null;
     var e: i32 = 0;
     var mant = x;
@@ -1125,7 +1129,9 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
             // An exact zero mean prints as 0 (reference run, TYPE=COV
             // without MEAN).
             try pad(a, out, if (g.mean[m] == 0) "0" else try fixed(a, g.mean[m], 5), 14, true);
-            try pad(a, out, try fixed(a, @sqrt(g.cov[m * p + m]), 5), 14, true);
+            // A constant variable's Std Dev prints as 0 (reference run).
+            const sd = @sqrt(g.cov[m * p + m]);
+            try pad(a, out, if (sd == 0) "0" else try fixed(a, sd, 5), 14, true);
             try out.append(a, '\n');
         }
     }
@@ -1545,16 +1551,32 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try finish(cx, s, &g);
         if (g.data_n) |d| try cx.diags.note(0, "The number of observations ({s}) specified in the NOBS= or EDF= option is different from the number of observations ({s}) in the input data set. The value specified in the NOBS= or EDF= option is used in computing the model fit chi-square statistic.", .{ try nText(cx.arena, cx, g.nobs), try nText(cx.arena, cx, d) });
         const c: Ctx = .{ .a = cx.arena, .out = out, .s = s, .ds = ds, .by_row = if (s.by_cols.len > 0) slice.rep else null, .titles = cx.listing_titles, .first = &first };
-        if (g.constant) {
-            if (s.by_cols.len > 0) return gap(cx, 0, "constant variables in a BY group are not verified against SAS output", .{});
-            if (!s.noprint) try render(cx, c, g, null, .first);
-            try cx.diags.report(.err, 0, "All variables are constant.", .{});
+        if (!s.typed and data_n < 2) {
+            // Reference runs: one raw record -> this ERROR, no listing; in a
+            // BY group the next group is analysed.
+            try cx.diags.report(.err, 0, "There must be at least 2 observations in data set {s}.", .{dn});
+            if (s.by_cols.len > 0) {
+                try by.reportNote(cx.arena, cx.diags, ds, slice.rep.?, s.by_cols);
+                continue;
+            }
             return;
         }
-        if (s.nobs == null and data_n < 2) {
-            // Reference run: one raw record -> this ERROR, no listing.
-            if (s.by_cols.len > 0 or s.typed or s.freq != null) return gap(cx, 0, "fewer than 2 observations with BY, FREQ or TYPE= input is not verified against SAS output", .{});
-            return cx.diags.fail(error.ParseError, 0, "There must be at least 2 observations in data set {s}.", .{dn});
+        // Constant variables (zero variance; reference runs: one record
+        // with FREQ 5, TYPE=COV with N = 1, a zeroed UCORR/UCOV row):
+        // a WARNING each; all constant -> first page and this ERROR, some
+        // -> the not positive definite path below.
+        {
+            var nconst: usize = 0;
+            for (0..p) |r| if (g.constant or g.cov[r * p + r] == 0) {
+                nconst += 1;
+                try cx.diags.warnStatus(0, "Variable {s} is constant.", .{ds.columns.items[modelColumn(s, r)].name});
+            };
+            if (nconst > 0 and s.by_cols.len > 0) return gap(cx, 0, "constant variables in a BY group are not verified against SAS output", .{});
+            if (nconst == p) {
+                if (!s.noprint) try render(cx, c, g, null, .first);
+                try cx.diags.report(.err, 0, "All variables are constant.", .{});
+                return;
+            }
         }
         if (g.nobs < 2) {
             // Reference runs NOBS=0 and 1: the first page, then this ERROR;
@@ -1623,6 +1645,8 @@ test "STAT-CALIS-001 listing field forms match the SAS reference values" {
     try eqs("4.1853E-7", (try small5(a, 4.18530e-7)).?);
     try std.testing.expect((try small5(a, -7.7e-6)) == null);
     try eqs("2.383E-7", (try rsqText(a, 2.3832e-7)).?);
-    try std.testing.expect((try rsqText(a, 0.005)) == null);
+    try eqs("0.00238", (try rsqText(a, 0.0023774)).?);
+    try eqs("0.000214", (try rsqText(a, 0.00021395)).?);
+    try std.testing.expect((try rsqText(a, 0.0099997)) == null);
     try std.testing.expect((try tValue(a, 99.99997)) == null);
 }
