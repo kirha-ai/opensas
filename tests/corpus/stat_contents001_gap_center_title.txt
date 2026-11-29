@@ -1,0 +1,3 @@
+# corpus assertions
+stdout-count 0 Variables in Creation Order
+stderr-count 1 PROC CONTENTS: the Position listing under OPTIONS CENTER with a title wider than LINESIZE (folding is not verified) is not implemented

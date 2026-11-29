@@ -5898,7 +5898,15 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         if (noprint) return;
         var members: std.ArrayList(*Dataset) = .empty;
         for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) try members.append(arena, lib.sets.items[k]);
-        if (try contentsRouted(cx, out, members.items, varnum, short, false, position_opt)) return;
+        // SAS 9.4M9 (STAT-CONTENTS-001 dev3 probes): DATA=_ALL_ lists the
+        // Position tables in member-name order, not creation order.
+        const sorted = try arena.dupe(*Dataset, members.items);
+        std.mem.sort(*Dataset, sorted, {}, struct {
+            fn lt(_: void, x: *Dataset, y: *Dataset) bool {
+                return std.ascii.orderIgnoreCase(x.name, y.name) == .lt;
+            }
+        }.lt);
+        if (try contentsRouted(cx, out, sorted, varnum, short, false, position_opt)) return;
         var any = false;
         for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) {
             try printOneContents(arena, out, lib.sets.items[k], varnum, short);
@@ -5999,7 +6007,9 @@ fn contentsRouted(cx: ProcCtx, out: *std.ArrayList(u8), members: []const *Datase
     for (pos.other_paths) |p| if (sel.accepts(p))
         return failGap(cx.diags, 0, "ODS: listing the PROC CONTENTS object {s} is not implemented (only Position is)", .{p});
     if (!sel.accepts(pos.path)) return true; // e.g. SELECT NONE: nothing listed
-    if (position_opt) return failGap(cx.diags, 0, "ODS SELECT POSITION with the PROC CONTENTS POSITION option is not implemented", .{});
+    // SAS 9.4M9 (dev3 probe, 2026-11-29): the POSITION option, with or
+    // without VARNUM, creates the same Position table as VARNUM.
+    _ = position_opt;
     if (noprint or short or !varnum) {
         // SAS 9.4M9: no VARNUM (alphabetic list), SHORT and NOPRINT create no Position object.
         try cx.diags.report(.warning, 0, "Output 'Position' was not created.  Make sure that the output object name, label, or path is spelled correctly.  Also, verify that the appropriate procedure options are used to produce the requested output object.  For example, verify that the NOPRINT option is not used.", .{});

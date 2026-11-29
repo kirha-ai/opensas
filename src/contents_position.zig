@@ -11,7 +11,18 @@
 //!   data rows keep the padded width of the last column;
 //! - every member (DATA=_ALL_) is its own page with the titles repeated;
 //!   a blank line ends each page.
-//! ponytail: gutters below 2 or folded columns, centring under OPTIONS CENTER,
+//! - OPTIONS CENTER (the SAS default; batched SAS 9.4M9 runs, 2026-11-29):
+//!   every title, the procedure title and the table start at
+//!   floor((LINESIZE - width) / 2), a title's leading blanks counted in its
+//!   width; the table title is centred over the table as above, the blank
+//!   line after it stays one blank; an unset TITLEn below a later title is a
+//!   line of floor(LINESIZE / 2) blanks. An unset LINESIZE is SAS 9.4's batch
+//!   startup value 132 (`getoption('linesize','startupvalue')`).
+//! ponytail: with no title set, SAS's blank lines before the procedure title
+//! differ by context (one after a titled page, two after an untitled Position
+//! page); only the NOCENTER form pinned by stat_glmmod004_layouts is kept, and
+//! CENTER without a title fails loud.
+//! ponytail: gutters below 2 or folded columns, a title wider than LINESIZE,
 //! page breaks and footnote padding to PAGESIZE are not verified, so the
 //! caller fails loud on them (`blocker`).
 const std = @import("std");
@@ -90,10 +101,14 @@ fn build(a: std.mem.Allocator, ds: *const Dataset, lens: []const usize, gutter: 
     return t;
 }
 
-/// The widest gutter (4, then 3, then 2) whose table fits LINESIZE; SAS's
-/// minimum LINESIZE 64 stands in when the option is unset.
+/// LINESIZE in effect; unset = SAS 9.4's batch startup value 132.
+fn lineSize() usize {
+    return if (io.global_linesize == 0) 132 else io.global_linesize;
+}
+
+/// The widest gutter (4, then 3, then 2) whose table fits LINESIZE.
 fn fit(a: std.mem.Allocator, ds: *const Dataset, lens: []const usize) !?Table {
-    const ls = if (io.global_linesize == 0) 64 else io.global_linesize;
+    const ls = lineSize();
     var g: usize = 4;
     while (g >= 2) : (g -= 1) {
         const t = try build(a, ds, lens, g);
@@ -107,12 +122,47 @@ fn lineCount(ds: *const Dataset, titles: ?*const Titles) usize {
     if (titles) |g| for (g.titles) |ln| {
         if (ln != null) n += 1;
     };
+    if (io.global_center) n = centeredTitleLines(titles);
     return n + 7 + ds.columns.items.len;
+}
+
+/// Title lines SAS prints under CENTER: every slot up to the last set one.
+fn centeredTitleLines(titles: ?*const Titles) usize {
+    var n: usize = 0;
+    if (titles) |g| for (g.titles, 0..) |ln, i| {
+        if (ln != null) n = i + 1;
+    };
+    return n;
+}
+
+fn centered(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, ls: usize) !void {
+    try out.appendNTimes(a, ' ', (ls -| text.len) / 2);
+    try out.appendSlice(a, text);
+    try out.append(a, '\n');
+}
+
+/// The step's titles under CENTER. When `replace`, the left-aligned copy the
+/// caller already stamped ends `out` and is swapped for the centred lines.
+fn centerTitles(a: std.mem.Allocator, out: *std.ArrayList(u8), titles: ?*const Titles, replace: bool) !void {
+    const g = titles orelse return;
+    if (replace) {
+        var plain: std.ArrayList(u8) = .empty;
+        try g.emitTitles(a, &plain);
+        // ponytail: the left-aligned titles are stamped by main.zig just
+        // before the procedure runs; anything else at the tail is a bug.
+        std.debug.assert(std.mem.endsWith(u8, out.items, plain.items));
+        out.shrinkRetainingCapacity(out.items.len - plain.items.len);
+    }
+    const ls = lineSize();
+    for (g.titles[0..centeredTitleLines(titles)]) |ln| try centered(a, out, ln orelse "", ls);
 }
 
 /// Why this listing cannot be produced in SAS layout, or null when it can.
 pub fn blocker(a: std.mem.Allocator, ds: *const Dataset, lens: []const usize, titles: ?*const Titles) !?[]const u8 {
-    if (io.global_center) return "under OPTIONS CENTER (only NOCENTER is verified)";
+    if (io.global_center and centeredTitleLines(titles) == 0)
+        return "under OPTIONS CENTER with no title (the page-start blank lines are not settled)";
+    if (io.global_center) if (titles) |g| for (g.titles) |ln| if (ln) |t| if (t.len > lineSize())
+        return "under OPTIONS CENTER with a title wider than LINESIZE (folding is not verified)";
     if (titles) |g| for (g.footnotes) |ln| if (ln != null) return "with an active FOOTNOTE (page padding is not verified)";
     if (try fit(a, ds, lens) == null) return "wider than LINESIZE even with 2-blank gutters (folding is not verified)";
     const ps = if (io.global_pagesize == 0) 15 else io.global_pagesize;
@@ -120,8 +170,9 @@ pub fn blocker(a: std.mem.Allocator, ds: *const Dataset, lens: []const usize, ti
     return null;
 }
 
-fn row(a: std.mem.Allocator, out: *std.ArrayList(u8), t: Table, r: usize, trim: bool) !void {
+fn row(a: std.mem.Allocator, out: *std.ArrayList(u8), t: Table, r: usize, trim: bool, margin: usize) !void {
     const start = out.items.len;
+    try out.appendNTimes(a, ' ', margin);
     for (0..t.n) |j| {
         if (j > 0) try out.appendNTimes(a, ' ', t.gutter);
         const s = t.cols[j][r];
@@ -136,14 +187,19 @@ fn row(a: std.mem.Allocator, out: *std.ArrayList(u8), t: Table, r: usize, trim: 
 
 /// One member's page. `first` = the step already printed the titles.
 pub fn render(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *const Dataset, lens: []const usize, titles: ?*const Titles, first: bool) !void {
-    if (!first) if (titles) |g| try g.emitTitles(a, out);
+    const center = io.global_center;
+    const ls = lineSize();
+    if (center) try centerTitles(a, out, titles, first) else if (!first) if (titles) |g| try g.emitTitles(a, out);
     const t = (try fit(a, ds, lens)).?; // `blocker` ran first
-    try out.appendSlice(a, "\nThe CONTENTS Procedure\n\n");
-    try out.appendNTimes(a, ' ', (t.width - title.len + 1) / 2);
-    try out.appendSlice(a, title ++ "\n \n");
-    try row(a, out, t, 0, true);
+    const margin = if (center) (ls - t.width) / 2 else 0;
     try out.append(a, '\n');
-    for (1..ds.columns.items.len + 1) |r| try row(a, out, t, r, false);
+    if (center) try centered(a, out, "The CONTENTS Procedure", ls) else try out.appendSlice(a, "The CONTENTS Procedure\n");
+    try out.append(a, '\n');
+    try out.appendNTimes(a, ' ', margin + (t.width - title.len + 1) / 2);
+    try out.appendSlice(a, title ++ "\n \n");
+    try row(a, out, t, 0, true, margin);
+    try out.append(a, '\n');
+    for (1..ds.columns.items.len + 1) |r| try row(a, out, t, r, false, margin);
     try out.append(a, '\n'); // the blank line SAS prints before the next page
 }
 
@@ -155,10 +211,44 @@ test "STAT-CONTENTS-001 Position layout drops empty Format/Informat/Label column
     _ = try ds.addColumn("a", .num);
     _ = try ds.addColumn("b", .char);
     var out: std.ArrayList(u8) = .empty;
+    const saved = io.global_center;
+    defer io.global_center = saved;
+    io.global_center = false;
     try render(a, &out, &ds, &.{ 8, 1 }, null, true);
     // SAS 9.4M9: `data d2; a=1; b='x'; run;` VARNUM + ODS SELECT POSITION.
     try std.testing.expectEqualStrings(
         "\nThe CONTENTS Procedure\n\n Variables in Creation Order\n \n#    Variable    Type    Len\n\n1    a           Num       8\n2    b           Char      1\n\n",
+        out.items,
+    );
+}
+
+test "STAT-CONTENTS-001 Position layout under OPTIONS CENTER" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = Dataset.init(a, "d2");
+    _ = try ds.addColumn("a", .num);
+    _ = try ds.addColumn("b", .char);
+    const saved = .{ io.global_center, io.global_linesize };
+    defer {
+        io.global_center = saved[0];
+        io.global_linesize = saved[1];
+    }
+    io.global_center = true;
+    io.global_linesize = 99;
+    var g: Titles = .{};
+    g.titles[0] = "C03 ls99 d2 odd";
+    g.titles[2] = "t3";
+    var out: std.ArrayList(u8) = .empty;
+    try g.emitTitles(a, &out); // what main.zig stamps before the procedure
+    try render(a, &out, &ds, &.{ 8, 1 }, &g, true);
+    // SAS 9.4M9, OPTIONS CENTER LINESIZE=99 (output/c001 probes): margins
+    // floor((99 - w) / 2); the unset TITLE2 is a line of 49 blanks.
+    const m = " " ** 35;
+    try std.testing.expectEqualStrings(
+        (" " ** 42) ++ "C03 ls99 d2 odd\n" ++ (" " ** 49) ++ "\n" ++ (" " ** 48) ++ "t3\n\n" ++
+            (" " ** 38) ++ "The CONTENTS Procedure\n\n" ++ (" " ** 36) ++ "Variables in Creation Order\n \n" ++
+            m ++ "#    Variable    Type    Len\n\n" ++ m ++ "1    a           Num       8\n" ++ m ++ "2    b           Char      1\n\n",
         out.items,
     );
 }

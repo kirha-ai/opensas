@@ -1,0 +1,179 @@
+                                                                         C01 ls160 wide
+
+                                                                     The CONTENTS Procedure
+
+                                                                  Variables in Creation Order
+ 
+                  #    Variable                            Type     Len    Format    Informat    Label
+
+                  1    abcdefghijklmnopqrstuvwxyz_12345    Num        8                                                                      
+                  2    c                                   Char    1200                          Code                                        
+                  3    x                                   Num        8    8.2                   Measured value with a fairly long label text
+                  4    dt                                  Num        8    DATE9.    DATE9.                                                  
+                  5    y                                   Num        8                                                                      
+
+                                         C02 ls100 d2 even
+                                             odd title2
+
+                                       The CONTENTS Procedure
+
+                                     Variables in Creation Order
+ 
+                                    #    Variable    Type    Len
+
+                                    1    a           Num       8
+                                    2    b           Char      1
+
+                                          C03 ls99 d2 odd
+                                           even title2x
+
+                                      The CONTENTS Procedure
+
+                                    Variables in Creation Order
+ 
+                                   #    Variable    Type    Len
+
+                                   1    a           Num       8
+                                   2    b           Char      1
+
+                                         C04 ls100 d5 odd w
+
+                                       The CONTENTS Procedure
+
+                                    Variables in Creation Order
+ 
+                                   #    Variable     Type    Len
+
+                                   1    abcdefghi    Num       8
+                                   2    b            Char      1
+
+                                         C05 ls99 d5 oddw
+
+                                      The CONTENTS Procedure
+
+                                    Variables in Creation Order
+ 
+                                   #    Variable     Type    Len
+
+                                   1    abcdefghi    Num       8
+                                   2    b            Char      1
+
+                            C06 ls64
+
+                     The CONTENTS Procedure
+
+                   Variables in Creation Order
+ 
+ #   Variable                          Type   Len   Label
+
+ 1   averyveryverylongvariablename_x   Num      8   Short label
+
+                                                                            C07 all
+
+                                                                     The CONTENTS Procedure
+
+                                                                  Variables in Creation Order
+ 
+                  #    Variable                            Type     Len    Format    Informat    Label
+
+                  1    abcdefghijklmnopqrstuvwxyz_12345    Num        8                                                                      
+                  2    c                                   Char    1200                          Code                                        
+                  3    x                                   Num        8    8.2                   Measured value with a fairly long label text
+                  4    dt                                  Num        8    DATE9.    DATE9.                                                  
+                  5    y                                   Num        8                                                                      
+
+                                                                            C07 all
+
+                                                                     The CONTENTS Procedure
+
+                                                                   Variables in Creation Order
+ 
+                                                                  #    Variable    Type    Len
+
+                                                                  1    a           Num       8
+                                                                  2    b           Char      1
+
+                                                                            C07 all
+
+                                                                     The CONTENTS Procedure
+
+                                                                   Variables in Creation Order
+ 
+                                               #    Variable                           Type    Len    Label
+
+                                               1    averyveryverylongvariablename_x    Num       8    Short label
+
+                                                                            C07 all
+
+                                                                     The CONTENTS Procedure
+
+                                                                  Variables in Creation Order
+ 
+                                                                 #    Variable     Type    Len
+
+                                                                 1    abcdefghi    Num       8
+                                                                 2    b            Char      1
+
+                          E1 w64 ls64
+
+                     The CONTENTS Procedure
+
+                   Variables in Creation Order
+ 
+#    Variable    Type    Len    Label
+
+1    v           Num       8    abcdefghijklmnopqrstuvwxyz123456
+
+                          E2 w65 ls64
+
+                     The CONTENTS Procedure
+
+                  Variables in Creation Order
+ 
+ #   Variable   Type   Len   Label
+
+ 1   v          Num      8   abcdefghijklmnopqrstuvwxyz1234567
+
+                       E3 title2 missing
+                                
+                        third after gap
+
+                     The CONTENTS Procedure
+
+                   Variables in Creation Order
+ 
+#    Variable    Type    Len    Label
+
+1    v           Num       8    abcdefghijklmnopqrstuvwxyz123456
+
+                         lead blanks title
+
+                     The CONTENTS Procedure
+
+                   Variables in Creation Order
+ 
+#    Variable    Type    Len    Label
+
+1    v           Num       8    abcdefghijklmnopqrstuvwxyz123456
+
+                                         P1 position option
+
+                                       The CONTENTS Procedure
+
+                                     Variables in Creation Order
+ 
+                                    #    Variable    Type    Len
+
+                                    1    a           Num       8
+                                    2    b           Char      1
+
+                                         P2 position varnum
+
+                                       The CONTENTS Procedure
+
+                                     Variables in Creation Order
+ 
+                                    #    Variable    Type    Len
+
+                                    1    a           Num       8
+                                    2    b           Char      1
