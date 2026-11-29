@@ -47,7 +47,21 @@ fn supplied(s: Scenario, dimension: D) bool {
 /// Fixed elements list supplied parameters before defaults, each in the
 /// documented internal order (S154 physical pp.7824 and 7855; SAS 9.4 runs
 /// place supplied group weights between STDDEV and NTOTAL/POWER).
-fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists.dimension_count]bool) diag.Error!void {
+/// `adjust` describes rounded-down input totals (S154 physical p.7853): the
+/// supplied value becomes Nominal Total Sample Size and the actual total is
+/// either one fixed element or an `Actual N Total` column (SAS 9.4 runs of
+/// 2026-11-29: a column whenever NTOTAL varies or the actual totals differ).
+const Adjust = struct { any: bool = false, column: bool = false, actual: f64 = 0 };
+fn adjustment(results: []const Result, varying: [lists.dimension_count]bool) Adjust {
+    var a: Adjust = .{};
+    for (results) |r| a.any = a.any or r.nominal != null;
+    if (!a.any) return a;
+    a.actual = results[0].sample_size;
+    a.column = varying[@intFromEnum(D.n)];
+    for (results) |r| a.column = a.column or r.sample_size != a.actual;
+    return a;
+}
+fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists.dimension_count]bool, adjust: Adjust) diag.Error!void {
     try out.appendSlice(cx.arena, "The POWER Procedure\n");
     try out.appendSlice(cx.arena, if (s.kind == .one_sample) "One-Sample t Test for Mean\n" else "Two-Sample t Test for Mean Difference\n");
     try out.appendSlice(cx.arena, "\nFixed Scenario Elements\n\nDistribution Normal\nMethod Exact\n");
@@ -55,6 +69,11 @@ fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists
         const dimension: D = @enumFromInt(j);
         if (varying[j] or supplied(s, dimension) != pass) continue;
         const v = fixedValue(s, dimension) orelse continue;
+        if (dimension == .n and adjust.any) {
+            try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Nominal Total Sample Size {d}\n", .{v}));
+            if (!adjust.column) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Actual Total Sample Size {d}\n", .{adjust.actual}));
+            continue;
+        }
         try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {d}\n", .{ label(s, dimension), v }));
     };
     try out.appendSlice(cx.arena, "\n");
@@ -100,23 +119,28 @@ pub fn listing(cx: proc.ProcCtx, out: *std.ArrayList(u8), rows: []const Scenario
     const s = rows[0];
     var table = false;
     for (varying) |v| table = table or v;
-    try fixed(cx, out, s, varying);
+    const adjust = adjustment(results, varying);
+    try fixed(cx, out, s, varying, adjust);
     const inverse = s.n == null;
     const fractional = inverse and s.nfractional;
     try out.appendSlice(cx.arena, if (fractional) "Computed Ceiling N Total\n\n" else if (inverse) "Computed N Total\n\n" else "Computed Power\n\n");
-    const upper = [lists.dimension_count][]const u8{ "", "Null", "", "", if (s.kind == .one_sample or s.group_means) "" else "Mean", "Std", "", "", "N", "Nominal" };
-    const lower = [lists.dimension_count][]const u8{ "Sides", if (s.kind == .one_sample) "Mean" else "Diff", "Alpha", "Mean1", if (s.kind == .one_sample) "Mean" else if (s.group_means) "Mean2" else "Diff", "Dev", "Weight1", "Weight2", "Total", "Power" };
+    const upper = [lists.dimension_count][]const u8{ "", "Null", "", "", if (s.kind == .one_sample or s.group_means) "" else "Mean", "Std", "", "", if (adjust.any) "Nominal" else "N", "Nominal" };
+    const lower = [lists.dimension_count][]const u8{ "Sides", if (s.kind == .one_sample) "Mean" else "Diff", "Alpha", "Mean1", if (s.kind == .one_sample) "Mean" else if (s.group_means) "Mean2" else "Diff", "Dev", "Weight1", "Weight2", if (adjust.any) "N Total" else "Total", "Power" };
+    // The three-line `Actual / N / Total` header sits above the other stacks.
+    if (adjust.column) try out.appendSlice(cx.arena, "Actual\n");
     for (varying, 0..) |include, j| if (include and upper[j].len > 0) {
         try out.appendSlice(cx.arena, upper[j]);
         try out.appendSlice(cx.arena, " ");
     };
     if (inverse) try out.appendSlice(cx.arena, if (fractional) "Fractional Actual Ceiling" else "Actual N");
+    if (adjust.column) try out.appendSlice(cx.arena, "N");
     try out.appendSlice(cx.arena, "\n");
     if (table) try out.appendSlice(cx.arena, "Index ");
     for (varying, 0..) |include, j| if (include) {
         try out.appendSlice(cx.arena, lower[j]);
         try out.appendSlice(cx.arena, " ");
     };
+    if (adjust.column) try out.appendSlice(cx.arena, "Total ");
     try out.appendSlice(cx.arena, if (fractional) "N Total Power N Total\n\n" else if (inverse) "Power Total\n\n" else "Power\n\n");
     var digits: [lists.dimension_count]usize = undefined;
     for (grid.axes, 0..) |axis, j| digits[j] = precision(axis);
@@ -127,6 +151,7 @@ pub fn listing(cx: proc.ProcCtx, out: *std.ArrayList(u8), rows: []const Scenario
             try out.appendSlice(cx.arena, try numeric(cx.arena, row[j], digits[j]));
             try out.appendSlice(cx.arena, " ");
         };
+        if (adjust.column) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{d:.0} ", .{result.sample_size}));
         if (result.fractional) |x| try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{d:.6} ", .{x}));
         try out.appendSlice(cx.arena, try probability(cx.arena, result.power));
         if (inverse) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, " {d:.0}", .{result.sample_size}));

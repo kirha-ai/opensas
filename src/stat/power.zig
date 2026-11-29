@@ -3,8 +3,10 @@
 //! forward power and inverse NTOTAL over scenario lists, with GROUPMEANS=,
 //! GROUPWEIGHTS= (matched or crossed) and NFRACTIONAL.
 //! S154 physical pp.7780-7786 and 7820-7830 define their defaults/options.
-//! Loud gaps: other analyses, PLOT (STAT-POWER-017), nominal/actual sample-size
-//! adjustment (STAT-POWER-010) and the Error/Invalid-input rows (STAT-POWER-016).
+//! Input totals are rounded down to an executable design and reported as
+//! Nominal/Actual Total Sample Size (STAT-POWER-010, S154 physical p.7853).
+//! Loud gaps: other analyses, PLOT (STAT-POWER-017) and the Error/Invalid-input
+//! rows (STAT-POWER-016).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -58,8 +60,9 @@ fn unsupportedOption(kind: means.Kind, name: []const u8) bool {
     return listed(name, &.{ "ci", "cv", "groupns", "gns", "groupstddevs", "gstddevs", "groupstds", "gstds", "halfwidth", "lower", "meanratio", "npergroup", "nperg", "nullratio", "nullr", "outputorder", "probtype", "probwidth", "upper" });
 }
 pub const Options = struct { plotonly: bool = false };
-/// `fractional` is the unrounded solution reported under NFRACTIONAL.
-pub const Result = struct { sample_size: f64, power: f64, fractional: ?f64 = null };
+/// `fractional` is the unrounded solution reported under NFRACTIONAL;
+/// `nominal` is the supplied total when it was rounded down to `sample_size`.
+pub const Result = struct { sample_size: f64, power: f64, fractional: ?f64 = null, nominal: ?f64 = null };
 /// PROC POWER has no DATA= contract: scenarios are supplied by analysis
 /// statements, and never implicitly consume the latest WORK dataset.
 /// PLOTONLY controls presentation, not computation. SAS 9.4 also accepts
@@ -80,16 +83,6 @@ pub fn declaration(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error
 fn invalidInput(cx: proc.ProcCtx, line: usize) diag.Error {
     return proc.failGap(cx.diags, line, "PROC POWER: an invalid-input scenario (SAS prints the row with Error = Invalid input and a WARNING) is not implemented", .{});
 }
-fn gcd(a: f64, b: f64) f64 {
-    var x = a;
-    var y = b;
-    while (y != 0) {
-        const r = @mod(x, y);
-        x = y;
-        y = r;
-    }
-    return x;
-}
 /// Typed result contract for subsequent analysis/output consumers. Unsupported
 /// requests return captured diagnostics rather than plausible missing rows.
 pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
@@ -105,9 +98,11 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
         if (s.weight1 == 0 or s.weight2 == 0) return invalidInput(cx, s.line);
         if (!s.nfractional) {
             if (@floor(s.weight1) != s.weight1 or @floor(s.weight2) != s.weight2) return invalid(cx, s.line, "Group weights must be integers, unless the NFRACTIONAL option is used");
-            // Executable totals are multiples of the reduced weight sum:
-            // weights (2 4) allocate like (1 2) (SAS 9.4 run, N=72).
-            d.multiple = (s.weight1 + s.weight2) / gcd(s.weight1, s.weight2);
+            // Group sizes are multiples of their own weights, so totals are
+            // multiples of the unreduced weight sum (S154 physical p.7853;
+            // SAS 9.4 runs of 2026-11-29: weights (2 6) solve to N=88 and
+            // round NTOTAL=20 down to 16, (2 2) solve to 64 and 30 -> 28).
+            d.multiple = s.weight1 + s.weight2;
         }
         d.weight1 = s.weight1 / (s.weight1 + s.weight2);
     }
@@ -120,15 +115,17 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
     var n: f64 = undefined;
     var power: f64 = undefined;
     var fractional: ?f64 = null;
+    var nominal: ?f64 = null;
     if (s.n) |given| {
         const floor_n: f64 = if (s.kind == .one_sample) 1 else 2;
-        if (!(given > floor_n)) return invalidInput(cx, s.line);
-        if (!s.nfractional) {
-            // SAS rounds such totals down and prints Nominal/Actual Total
-            // Sample Size (sample-size adjustment, STAT-POWER-010).
-            if (@floor(given) != given or (s.kind == .two_sample and @mod(given, d.multiple) != 0)) return proc.failGap(cx.diags, s.line, "PROC POWER: NTOTAL allocation adjustment (nominal versus actual total sample size) is not implemented", .{});
-        }
+        // Without NFRACTIONAL SAS rounds the input down to the closest
+        // executable design (S154 physical p.7853): an integer, and for two
+        // samples a multiple of the weight sum. The minimum applies to the
+        // adjusted total (SAS 9.4: two-sample NTOTAL=3 -> 2 is Invalid input).
         n = given;
+        if (!s.nfractional) n = if (s.kind == .one_sample) @floor(given) else d.multiple * @floor(given / d.multiple);
+        if (!(n > floor_n)) return invalidInput(cx, s.line);
+        if (n != given) nominal = given;
         power = d.power(n);
     } else {
         if (s.power.? < 0 or s.power.? > 1) return invalid(cx, s.line, "POWER must lie between zero and one");
@@ -146,7 +143,7 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
         power = d.power(n);
     }
     if (!std.math.isFinite(power)) return proc.failGap(cx.diags, s.line, "PROC POWER: exact power is outside the implemented numerical domain", .{});
-    return .{ .sample_size = n, .power = power, .fractional = fractional };
+    return .{ .sample_size = n, .power = power, .fractional = fractional, .nominal = nominal };
 }
 /// An option used more than once extends its scenario list (SAS 9.4 runs:
 /// `mean=8 mean=9` gives two scenarios); a missing result indicator cannot
@@ -326,6 +323,11 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             scenarios[j] = scenario;
             results[j] = try compute(cx, scenario);
         }
+        // SAS 9.4 log NOTE (2026-11-29 runs).
+        var adjusted: usize = 0;
+        for (results) |result| adjusted += @intFromBool(result.nominal != null);
+        if (adjusted == 1) try cx.diags.note(s.line, "The input sample size is adjusted in one scenario in the output table.", .{});
+        if (adjusted > 1) try cx.diags.note(s.line, "The input sample size is adjusted in {d} scenarios in the output table.", .{adjusted});
         if (!options.plotonly) try render.listing(cx, out, scenarios, results, grid);
     }
 }
@@ -657,7 +659,7 @@ test "STAT-POWER-002 inverse totals respect allocation multiples and NFRACTIONAL
     const d: means.Design = .{ .difference = 1, .sigma = 1.2, .weight1 = 1.0 / 3.0, .multiple = 3 };
     try std.testing.expectApproxEqAbs(@as(f64, 0.9), d.power(fractional.fractional.?), 1e-9);
     try std.testing.expect(d.power(72) >= 0.9 and d.power(69) < 0.9);
-    // Reduced weights: (2 4) allocates like (1 2) (SAS 9.4: N=72, power 0.908).
+    // Weights (2 4): 72 is also the next multiple of 6 (SAS 9.4: N=72, power 0.908).
     const reduced = try compute(cx, .{ .difference = 1, .sigma = 1.2, .power_seen = true, .n_seen = true, .power = 0.9, .weight1 = 2, .weight2 = 4 });
     try std.testing.expectEqual(whole, reduced);
     // NFRACTIONAL admits non-integer weights and totals (SAS 9.4: 82.665772 -> 83; N=31.5 -> 0.569).
@@ -684,4 +686,61 @@ test "STAT-POWER-002 inverse totals respect allocation multiples and NFRACTIONAL
     try std.testing.expect(@abs(small.fractional.? - 3.525771) < 5e-7);
     try std.testing.expect(@abs(small.power - 0.993) < 0.0005);
     try std.testing.expectEqual(@as(usize, 0), diagnostics.list.items.len);
+}
+
+test "STAT-POWER-010 input totals round down to executable designs and report Nominal/Actual" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var diagnostics = diag.Diagnostics.init(a);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &diagnostics };
+    const Case = struct { s: Scenario, actual: f64, nominal: ?f64, printed: f64 };
+    // SAS 9.4 listings of 2026-11-29 (difference 1, sigma 1.2 unless noted).
+    for ([_]Case{
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight2 = 2, .power_seen = true, .n_seen = true, .n = 31 }, .actual = 30, .nominal = 31, .printed = 0.547 },
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .power_seen = true, .n_seen = true, .n = 30.5 }, .actual = 30, .nominal = 30.5, .printed = 0.596 },
+        .{ .s = .{ .kind = .one_sample, .difference = 1, .sigma = 1, .power_seen = true, .n_seen = true, .n = 10.5 }, .actual = 10, .nominal = 10.5, .printed = 0.803 },
+        // Unreduced weight sums: (2 6) -> multiples of 8, (2 2) -> 4, (2 4) -> 6.
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 2, .weight2 = 6, .power_seen = true, .n_seen = true, .n = 20 }, .actual = 16, .nominal = 20, .printed = 0.270 },
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 2, .weight2 = 2, .power_seen = true, .n_seen = true, .n = 30 }, .actual = 28, .nominal = 30, .printed = 0.565 },
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 2, .weight2 = 4, .power_seen = true, .n_seen = true, .n = 21 }, .actual = 18, .nominal = 21, .printed = 0.347 },
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 2, .weight2 = 6, .power_seen = true, .n_seen = true, .n = 24 }, .actual = 24, .nominal = null, .printed = 0.394 },
+        // NFRACTIONAL leaves the input untouched.
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight2 = 2, .power_seen = true, .n_seen = true, .n = 31.5, .nfractional = true }, .actual = 31.5, .nominal = null, .printed = 0.569 },
+        // Inverse: next multiple of the unreduced sum (SAS: 88, 64, 72; bound 8).
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 2, .weight2 = 6, .power_seen = true, .n_seen = true, .power = 0.9 }, .actual = 88, .nominal = null, .printed = 0.917 },
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 2, .weight2 = 2, .power_seen = true, .n_seen = true, .power = 0.9 }, .actual = 64, .nominal = null, .printed = 0.907 },
+        .{ .s = .{ .difference = 1, .sigma = 1.2, .weight1 = 3, .weight2 = 6, .power_seen = true, .n_seen = true, .power = 0.9 }, .actual = 72, .nominal = null, .printed = 0.908 },
+    }) |c| {
+        const r = try compute(cx, c.s);
+        try std.testing.expectEqual(c.actual, r.sample_size);
+        try std.testing.expectEqual(c.nominal, r.nominal);
+        try std.testing.expect(@abs(r.power - c.printed) < 0.0005);
+    }
+    // Substitution: 88 meets the target with weights 1:3 and 80 (the next
+    // smaller multiple of 8) does not, although 84 would.
+    const d: means.Design = .{ .difference = 1, .sigma = 1.2, .weight1 = 0.25, .multiple = 8 };
+    try std.testing.expect(d.power(88) >= 0.9 and d.power(80) < 0.9 and d.power(84) >= 0.9);
+    // One log NOTE per step with the SAS wording; listings as SAS 9.4.
+    var out: std.ArrayList(u8) = .empty;
+    try runSource(a, &lib, "proc power; twosamplemeans meandiff=1 stddev=1.2 ntotal=31 33 power=.; run;", &out, &diagnostics);
+    try expectWords("The POWER Procedure Two-Sample t Test for Mean Difference Fixed Scenario Elements Distribution Normal Method Exact Mean Difference 1 Standard Deviation 1.2 Number of Sides 2 Null Difference 0 Alpha 0.05 Group 1 Weight 1 Group 2 Weight 1 Computed Power Actual Nominal N Index N Total Total Power 1 31 30 0.596 2 33 32 0.626", out.items);
+    try std.testing.expectEqual(@as(usize, 1), diagnostics.list.items.len);
+    try std.testing.expectEqualStrings("The input sample size is adjusted in 2 scenarios in the output table.", diagnostics.list.items[0].message);
+    out = .empty;
+    try runSource(a, &lib, "proc power; twosamplemeans meandiff=1 stddev=1.2 groupweights=1 | 1 2 3 ntotal=30 power=.; run;", &out, &diagnostics);
+    try expectWords("The POWER Procedure Two-Sample t Test for Mean Difference Fixed Scenario Elements Distribution Normal Method Exact Mean Difference 1 Standard Deviation 1.2 Group 1 Weight 1 Nominal Total Sample Size 30 Number of Sides 2 Null Difference 0 Alpha 0.05 Computed Power Actual N Index Weight2 Total Power 1 1 30 0.596 2 2 30 0.547 3 3 28 0.452", out.items);
+    try std.testing.expectEqualStrings("The input sample size is adjusted in one scenario in the output table.", diagnostics.list.items[1].message);
+    // An adjusted total at or below the minimum is an Invalid input row in
+    // SAS (two samples 3 -> 2, one sample 1.5 -> 1): still a loud gap.
+    for ([_][]const u8{ "twosamplemeans meandiff=1 stddev=1.2 ntotal=3 power=.", "onesamplemeans mean=1 stddev=1 ntotal=1.5 power=." }) |statement| {
+        diag.resetGap();
+        defer diag.resetGap();
+        var bad = diag.Diagnostics.init(a);
+        var rejected: std.ArrayList(u8) = .empty;
+        try std.testing.expectError(error.ParseError, runSource(a, &lib, try std.fmt.allocPrint(a, "proc power; {s}; run;", .{statement}), &rejected, &bad));
+        try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), bad.hasErrors()));
+        try std.testing.expectEqual(@as(usize, 0), rejected.items.len);
+    }
 }

@@ -1,0 +1,4 @@
+# corpus assertions
+empty-listing
+stderr-count 2 PROC POWER: an invalid-input scenario (SAS prints the row with Error = Invalid input and a WARNING) is not implemented
+stderr-count 2 ERROR
