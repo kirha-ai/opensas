@@ -1,8 +1,7 @@
-/* expect-rc: 2
-   STAT-NLIN-001 boundary: PROC NLIN parses and validates the step, but only
-   METHOD=MARQUARDT is verified against SAS output. The default METHOD=GAUSS
-   iteration (STAT-NLIN-002/006) must fail visibly (D-009 gap) and print no
-   table, never a plausible-looking listing. Data: invented. */
+/* STAT-NLIN-001: the default METHOD=GAUSS on a one-parameter model through
+   the origin (formerly a loud gap). Expected: the listing of this program's
+   PROC NLIN step from a SAS 9.4 (SAS/STAT 15.4) run on 2026-11-29 (one
+   Gauss-Newton step to the least-squares point). Data: invented. */
 options nocenter;
 title;
 data growth;
