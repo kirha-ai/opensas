@@ -126,8 +126,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (!at(t, i, .name)) return invalid(cx, t, i);
         const option = try std.ascii.allocLowerString(a, t[i].text);
         const canonical: []const u8 = if (eq(option, "descend") or eq(option, "desc")) "descending" else option;
-        // SAS documents no rule for a repeated PROC option; do not guess one.
-        if ((try seen.getOrPut(a, canonical)).found_existing) return proc.failGap(cx.diags, t[i].line, "PROC GEE: repeated PROC statement option {s} is not verified", .{t[i].text});
+        // SAS documents no rule for a repeated PROC option. The batched SAS 9.4
+        // reference run shows DESCENDING twice acts once and the last ORDER=
+        // wins; any other repeated option is not verified.
+        const repeatable = eq(canonical, "descending") or eq(canonical, "order");
+        if ((try seen.getOrPut(a, canonical)).found_existing and !repeatable) return proc.failGap(cx.diags, t[i].line, "PROC GEE: repeated PROC statement option {s} is not verified", .{t[i].text});
         if (eq(canonical, "data") and at(t, i + 1, .eq)) {
             i += 2;
             const first = i;
@@ -202,18 +205,22 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "class")) {
             // p.3428: the CLASS statement must appear before the MODEL statement.
             if (model_seen) return cx.diags.fail(error.ParseError, l, "PROC GEE: the CLASS statement must appear before the MODEL statement", .{});
-            // p.3426: all other statements can appear only once; SAS's handling is not verified.
-            if (class_seen) return proc.failGap(cx.diags, l, "PROC GEE: more than one CLASS statement is not verified", .{});
+            // SAS 9.4 (batched reference run): a second CLASS statement is
+            // accepted and its variables follow the first one's. A variable
+            // named again in a later CLASS statement is not verified.
+            const later_class = class_seen;
             class_seen = true;
             if (end == i + 1) return invalid(cx, t, end);
             var j = i + 1;
             while (j < end) : (j += 1) {
                 if (at(t, j, .lparen) or at(t, j, .slash)) return proc.failGap(cx.diags, t[j].line, "PROC GEE: CLASS options are not implemented (STAT-GEE-003)", .{});
                 const ci = try column(cx, ds, t, j, "CLASS");
-                if (!has(class.items, ci)) try class.append(a, ci);
+                if (has(class.items, ci)) {
+                    if (later_class) return proc.failGap(cx.diags, t[j].line, "PROC GEE: a variable repeated in a second CLASS statement is not verified", .{});
+                } else try class.append(a, ci);
             }
         } else if (eq(word, "model")) {
-            if (model_seen) return proc.failGap(cx.diags, l, "PROC GEE: more than one MODEL statement is not verified", .{});
+            if (model_seen) return cx.diags.fail(error.ParseError, l, "Only one MODEL statement is allowed.", .{}); // SAS 9.4 batched reference run
             model_seen = true;
             var j = i + 1;
             s.response = try column(cx, ds, t, j, "MODEL");
@@ -266,7 +273,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 }
             }
         } else if (eq(word, "repeated")) {
-            if (repeated_seen) return proc.failGap(cx.diags, l, "PROC GEE: more than one REPEATED statement is not verified", .{});
+            if (repeated_seen) return cx.diags.fail(error.ParseError, l, "Only one REPEATED statement is allowed.", .{}); // SAS 9.4 batched reference run
             repeated_seen = true;
             var j = i + 1;
             if (!(kw(t, j, "subject") or kw(t, j, "sub")) or !at(t, j + 1, .eq))
@@ -323,7 +330,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             s.frequency = try numericColumn(cx, ds, t, i + 1, "FREQ");
             if (end != i + 2) return invalid(cx, t, i + 2);
         } else if (eq(word, "weight")) {
-            if (weight_seen) return proc.failGap(cx.diags, l, "PROC GEE: more than one WEIGHT statement is not verified", .{});
+            if (weight_seen) return cx.diags.fail(error.ParseError, l, "Only one WEIGHT statement is allowed.", .{}); // SAS 9.4 batched reference run
             weight_seen = true;
             s.weight = try numericColumn(cx, ds, t, i + 1, "WEIGHT");
             if (end != i + 2) return invalid(cx, t, i + 2);
@@ -374,7 +381,7 @@ pub const Selection = struct {
     missing_clusters: usize = 0,
 };
 
-pub const PrepareError = diag.Error || error{UnequalFrequency};
+pub const PrepareError = diag.Error || error{ UnequalFrequency, TooManyResponseLevels };
 
 /// Missing response, effect, CLASS or SUBJECT values drop the observation
 /// (pp.3440–3442: without WITHIN= missing values are not used), as do a
@@ -411,7 +418,7 @@ fn freqTies(a: A, lv: classes.Levels) !classes.Levels {
     return .{ .levels = sorted, .row_to_level = map, .storage = lv.storage };
 }
 
-pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) PrepareError!Selection {
+pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_count: *usize) PrepareError!Selection {
     const a = cx.arena;
     var kept: std.ArrayList(usize) = .empty;
     var freq: std.ArrayList(f64) = .empty;
@@ -459,9 +466,18 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) PrepareEr
         }
     }
     const levels = try a.alloc(classes.Levels, s.class.len);
+    var dropped_class_level = false;
     for (s.class, 0..) |ci, k| {
         const all = ci == s.subject;
         levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order, .include_rows = if (all) null else mask });
+        // SAS 9.4 (batched reference run): a non-SUBJECT CLASS level seen only
+        // in observations dropped for missing values still appears in Class
+        // Level Information but not among the parameters, and the cluster
+        // dimension counts the dropped rows. That listing is not implemented.
+        if (!all) {
+            const every = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order });
+            if (every.levels.len != levels[k].levels.len) dropped_class_level = true;
+        }
         if (s.order == .freq) levels[k] = try freqTies(a, levels[k]);
     }
     // Response levels: ORDER=FREQ orders them by frequency (reference run);
@@ -469,6 +485,12 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) PrepareEr
     const response_order: classes.Order = if (s.order == .freq) .freq else .formatted;
     const response = try classes.build(a, s.input.ds, rows, s.response, .{ .order = response_order, .include_rows = mask, .frequencies = freqs });
     const profile_levels = try classes.build(a, s.input.ds, rows, s.response, .{ .order = response_order, .include_rows = profile, .frequencies = profile_freq });
+    // SAS 9.4 (batched reference run): the binary-response check counts the
+    // levels of every observation with a response, dropped rows included.
+    profile_count.* = profile_levels.levels.len;
+    if (profile_levels.levels.len > 2) return error.TooManyResponseLevels;
+    // Checked after the response (reference run: the response ERROR wins).
+    if (dropped_class_level) return proc.failGap(cx.diags, 0, "PROC GEE: a CLASS level present only in observations dropped for missing values is not implemented", .{});
     if (profile_levels.levels.len != response.levels.len) return proc.failGap(cx.diags, 0, "PROC GEE: a response level present only in observations dropped for missing values is not verified against SAS output", .{});
     const level_weights = try a.alloc(f64, profile_levels.levels.len);
     @memset(level_weights, 0);
@@ -1058,13 +1080,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (!oneOf(d, &.{ "binomial", "bin", "b" })) return proc.failGap(cx.diags, l0, "PROC GEE: DIST={s} is not implemented (only DIST=BINOMIAL; STAT-GEE-003)", .{d});
     if (s.link) |v| if (!eq(v, "logit")) return proc.failGap(cx.diags, l0, "PROC GEE: LINK={s} is not implemented (only LINK=LOGIT; STAT-GEE-003)", .{v});
     if (!s.exchangeable) return proc.failGap(cx.diags, l0, "PROC GEE: the default independent working correlation (TYPE=IND) is not implemented (only TYPE=EXCH; STAT-GEE-005)", .{});
-    // ORDER= (Table 50.2) combinations replayed against SAS 9.4: FORMATTED,
-    // DATA with DESCENDING, INTERNAL and FREQ without it. ORDER=DATA leaves
-    // the response in formatted order there; the rest stays loud.
+    // ORDER= (Table 50.2): every ORDER= value with and without DESCENDING is
+    // replayed against SAS 9.4 (dev5 close-out run). ORDER=DATA leaves the
+    // response in formatted order there.
     const verified_order = switch (s.order) {
         .formatted => true,
-        .data => s.descending,
-        .internal, .freq => !s.descending,
+        .data, .internal, .freq => true,
     };
     if (!verified_order) return proc.failGap(cx.diags, l0, "PROC GEE: ORDER={s} {s} DESCENDING is not verified against SAS output", .{ @tagName(s.order), if (s.descending) "with" else "without" });
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
@@ -1079,10 +1100,18 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var unconverged: std.ArrayList(bool) = .empty;
     for (groups) |group| {
         const rows = group.rows;
-        const sel = prepare(cx, s, rows) catch |err| switch (err) {
+        var profile_count: usize = 0;
+        const sel = prepare(cx, s, rows, &profile_count) catch |err| switch (err) {
             error.UnequalFrequency => {
                 try renderInfo(a, out, s);
                 return cx.diags.fail(error.ExecError, l0, "A cluster has been detected with the frequency counts specified by the FREQ statement unequal within the cluster. The frequency counts must be equal within clusters.", .{});
+            },
+            error.TooManyResponseLevels => {
+                // Verified for a single BY group only (reference run: Model
+                // Information, then this ERROR, no further tables).
+                if (groups.len != 1) return proc.failGap(cx.diags, l0, "PROC GEE: a response with more than two levels under BY groups is not verified", .{});
+                try renderInfo(a, out, s);
+                return cx.diags.fail(error.ExecError, l0, "The response variable {s} has more than two levels ({d}). Exactly two levels are expected.", .{ s.input.ds.columns.items[s.response].name, profile_count });
             },
             else => |e| return e,
         };

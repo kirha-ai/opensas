@@ -1,0 +1,10 @@
+I01 resp level and class level only in dropped rows
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.R1
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
