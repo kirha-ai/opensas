@@ -341,7 +341,6 @@ test "STAT-COMMON-018 unsupported options and invalid inputs remain captured dia
         "proc power; twosamplemeans meandiff=2 stddev=0 power=. ntotal=100; run;",
         "proc power; twosamplemeans meandiff=2 stddev=3 power=. ntotal=.; run;",
         "proc power; twosamplemeans meandiff=2 stddev=3 power=. ntotal=100 sides=1; run;",
-        "proc power; twosamplemeans meandiff=2 stddev=3 power=. ntotal=100 groupweights=(1 2); run;",
         "proc power; twosamplemeans meandif=2 stddev=3 power=. ntotal=100; run;",
         "proc power; twosampelmeans; run;",
         "proc power; twosamplemeans test=typo meandiff=2 stddev=3 power=. ntotal=100; run;",
@@ -355,9 +354,10 @@ test "STAT-COMMON-018 unsupported options and invalid inputs remain captured dia
         const result = run(.{ .arena = a, .lib = &lib, .diags = &diagnostics }, &out, tokens);
         try std.testing.expectError(error.ParseError, result);
         try std.testing.expect(diagnostics.list.items.len > 0);
-        // Index 0 (STDDEV=0) and 7 (zero effect) are degenerate scenarios that
+        // Index 0 (STDDEV=0) and 6 (zero effect) are degenerate scenarios that
         // SAS 9.4 tabulates with a WARNING (2026-11-29 runs): unimplemented, not user errors.
-        try std.testing.expectEqual(@as(u8, if (index == 0 or index == 2 or index == 3 or index == 7) 2 else 1), diag.exitCode(diag.gapHit(), diagnostics.hasErrors()));
+        // (NTOTAL=100 with weights 1:2 is implemented by STAT-POWER-010: SAS 9.4 99, 0.872.)
+        try std.testing.expectEqual(@as(u8, if (index == 0 or index == 2 or index == 6) 2 else 1), diag.exitCode(diag.gapHit(), diagnostics.hasErrors()));
         try std.testing.expectEqual(@as(usize, 0), out.items.len);
     }
 }
@@ -568,7 +568,6 @@ test "STAT-POWER-001 empty step, repeated options and undocumented procedure opt
         .{ .source = "proc power gout=work.g; onesamplemeans mean=8 stddev=40 ntotal=150 power=.; run;", .code = 2 },
         .{ .source = "proc power annotate=a; onesamplemeans mean=8 stddev=40 ntotal=150 power=.; run;", .code = 2 },
         .{ .source = "proc power; onesamplemeans mean=8 stddev=40 ntotal=150 power=.; plot x=n min=100 max=200; run;", .code = 2 },
-        .{ .source = "proc power; onesamplemeans mean=8 stddev=40 ntotal=10.5 power=.; run;", .code = 2 },
     }) |c| {
         diag.resetGap();
         defer diag.resetGap();
@@ -616,10 +615,6 @@ test "STAT-POWER-001 grouped means and weights: declarations, conflicts and allo
         .{ .options = "meandiff=1 groupweights=(0 1) ntotal=30", .code = 2 },
         .{ .options = "meandiff=1 ntotal=2", .code = 2 },
         .{ .options = "meandiff=1 stddev=0 ntotal=30", .code = 2 },
-        // Valid SAS that needs the nominal/actual sample-size adjustment.
-        .{ .options = "meandiff=1 groupweights=(1 2) ntotal=31", .code = 2 },
-        .{ .options = "meandiff=1 ntotal=31", .code = 2 },
-        .{ .options = "meandiff=1 ntotal=30.5", .code = 2 },
         // SAS: "The GROUPMEANS option must contain exactly 2 groups." and
         // "The two varieties of the GROUPMEANS option cannot be used simultaneously."
         .{ .options = "groupmeans=13 | 14 groupmeans=13 | 15 ntotal=30", .code = 1 },
@@ -718,6 +713,10 @@ test "STAT-POWER-010 input totals round down to executable designs and report No
         try std.testing.expectEqual(c.nominal, r.nominal);
         try std.testing.expect(@abs(r.power - c.printed) < 0.0005);
     }
+    // Formerly a loud gap in STAT-COMMON-018 (SAS 9.4: Nominal 100, Actual 99, 0.872).
+    const common = try compute(cx, .{ .difference = 2, .sigma = 3, .weight2 = 2, .power_seen = true, .n_seen = true, .n = 100 });
+    try std.testing.expectEqual(@as(f64, 99), common.sample_size);
+    try std.testing.expect(@abs(common.power - 0.872) < 0.0005);
     // Substitution: 88 meets the target with weights 1:3 and 80 (the next
     // smaller multiple of 8) does not, although 84 would.
     const d: means.Design = .{ .difference = 1, .sigma = 1.2, .weight1 = 0.25, .multiple = 8 };

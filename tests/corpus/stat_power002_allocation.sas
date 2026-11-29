@@ -1,8 +1,8 @@
 /* STAT-POWER-002: forward and inverse calculations under unequal allocation and
    NFRACTIONAL, beyond the Getting Started program. Every listing below is the
    SAS 9.4 listing of the same statements (batched runs of 2026-11-29, titles
-   removed). Executable totals are multiples of the reduced integer weight sum
-   ((2 4) allocates like (1 2)); NFRACTIONAL reports the unrounded solution, its
+   removed). Executable totals are multiples of the integer weight sum
+   ((2 4) solves to 72, a multiple of 6; see stat_power010_adjustment.sas); NFRACTIONAL reports the unrounded solution, its
    ceiling and the power at the ceiling, and admits fractional weights/totals.
    Small cases (N=8 with weights 1:3, one-sample N=3) are also checked against
    an independent normal/chi integration in src/stat/power_means.zig. Powers
