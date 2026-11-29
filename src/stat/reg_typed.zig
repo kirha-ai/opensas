@@ -21,7 +21,8 @@
 //! one, an indefinite (pairwise) matrix and a zero-mean set with N = 2k whose
 //! anchored mean is inexact cannot be expanded to observations; for CORR/COV
 //! sets without SUMWGT they are collected as `Moment`s and fitted directly
-//! (reg_moment.zig). ponytail: SUMWGT in TYPE=UCOV stays loud (no SAS run).
+//! (reg_moment.zig). SUMWGT in TYPE=UCOV: N*UCOV crossproducts, W*mean sums
+//! (SAS 9.4 run); a W that makes the CSSCP indefinite stays loud.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -211,7 +212,6 @@ pub fn expandMoments(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds
         if (eq(str(r[ti]), "SUMWGT")) break true;
     } else false;
     if (weighted) {
-        if (kind == .ucov) return gapAt(d, line, "a SUMWGT observation in a TYPE={s} set is not implemented", .{@tagName(kind)});
         _ = try out.addColumn(sumwgt_column, .num);
     }
 
@@ -440,9 +440,14 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
             // fit equals the raw fit, so CSSCP = n*UCOV - n*mean*mean'. Without
             // a MEAN observation SAS takes every mean as 0 (Dependent Mean 0,
             // Intercept estimate 0, Corrected Total = n*UCOV[y][y]).
+            // STAT-REGTYPED-001 (SAS 9.4 run, hand UCOV sets U1/U2/U4): with a
+            // SUMWGT row W the crossproducts are N*UCOV, the sums W*mean and
+            // the intercept total W, so CSSCP = N*UCOV - W*mean*mean' (DF from
+            // N), as for a TYPE=SSCP set with SUMWGT.
             if (!have_mean) @memset(mean, 0);
+            const total = sumwgt orelse count;
             for (0..k) |i| for (0..k) |j| {
-                cssp[i * k + j] = count * m[i * k + j] - count * mean[i] * mean[j];
+                cssp[i * k + j] = count * m[i * k + j] - total * mean[i] * mean[j];
             };
         },
         .sscp => {
