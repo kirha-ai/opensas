@@ -1,6 +1,6 @@
 # corpus assertions
 empty-listing
-stderr-count 1 PROC HPREG: PERFORMANCE DETAILS (procedure task timing) is not implemented (STAT-HP-002)
+stderr-count 1 PERFORMANCE DETAILS with a BY statement is not verified
 stderr-count 1 PROC HPREG: PERFORMANCE nthreads=4 is not implemented
 stderr-count 1 PROC HPREG: PERFORMANCE nodes= requests a distributed execution mode
 stderr-count 1 PROC HPREG: PERFORMANCE host= requests a distributed execution mode

@@ -2,7 +2,8 @@
  * STAT-HP-001: PERFORMANCE requests opensas cannot honour truthfully must
  * fail visibly (D-009 gap) before any listing text, in every HP procedure
  * that shares the single-machine contract: a thread count other than 1
- * (opensas computes on one thread), DETAILS task timing and BPC=
+ * (opensas computes on one thread), DETAILS task timing where its layout
+ * is not SAS-verified (HPREG with BY groups; the other HP procedures), BPC=
  * (STAT-HP-002), and the distributed execution options of SAS
  * High-Performance Analytics (NODES=, HOST=, ...), which are an execution
  * mode opensas does not have. Invented data.
@@ -19,7 +20,7 @@ data s;
 6 8 B
 ;
 run;
-proc hpreg data=s; model y = x; performance nthreads=1 details; run;
+proc hpreg data=s; by g; model y = x; performance nthreads=1 details; run;
 proc hpreg data=s; model y = x; performance nthreads=4; run;
 proc hpreg data=s; model y = x; performance nodes=4; run;
 proc hpreg data=s; model y = x; performance host="grid.example.com"; run;
