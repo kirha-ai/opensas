@@ -59,6 +59,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const selection = @import("data_selection.zig");
 const logit = @import("logistic_fit.zig");
+const groups = @import("calis_groups.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -1933,6 +1934,22 @@ fn pdRatio(a: A, S: []const f64, p: usize) !f64 {
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
+    // STAT-CALIS-003: GROUP statements select the multiple-group analysis.
+    if (groups.hasGroup(t)) return groups.run(cx, out, t);
+    // PROC CALIS is ODS-routed (main.zig) for the multiple-group tables;
+    // a single-group analysis honours only an all-or-nothing listing.
+    if (cx.listing) |l| {
+        if (l.trace != null) return gap(cx, 0, "ODS TRACE of PROC CALIS tables is not implemented (STAT-CALIS-029)", .{});
+        if (l.named()) return gap(cx, 0, "ODS SELECT/EXCLUDE of individual PROC CALIS tables in a single-group analysis is not implemented (STAT-CALIS-029)", .{});
+        if (!l.accepts("Calis")) {
+            var sink: Out = .empty;
+            return runSingle(cx, &sink, t);
+        }
+    }
+    return runSingle(cx, out, t);
+}
+
+fn runSingle(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     const slices = try by.checkedSlices(cx.arena, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
@@ -2030,6 +2047,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
 test {
     _ = @import("calis_tests.zig");
+    _ = @import("calis_groups.zig");
 }
 
 test "STAT-CALIS-001 listing field forms match the SAS reference values" {

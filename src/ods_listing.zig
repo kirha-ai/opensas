@@ -217,6 +217,7 @@ fn known(name: []const u8) bool {
     for(npar_names) |n| if(eq(name,n)) return true;
     if (@import("stat/genmod_ods.zig").known(name)) return true;
     if (eq(name, "Position")) return true; // STAT-CONTENTS-001: PROC CONTENTS VARNUM table
+    if (@import("stat/calis_groups.zig").known(name)) return true; // STAT-CALIS-003
     return identity(name) != null or @import("stat/graph_ods.zig").known(name);
 }
 
