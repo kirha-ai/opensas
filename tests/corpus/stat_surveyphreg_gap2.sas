@@ -2,8 +2,8 @@
    STAT-SURVEYPHREG-001 boundary, second set: the ATRISK Risk Set Sum of
    Weights header for a time variable longer than 9 characters outside the
    SAS-verified wrapping domain (riskHeader) must fail visibly (D-009 gap)
-   and print no table: more than two '_' (abc_def_ghi_jkl, t_a_very_long; SAS 9.4 runs of
-   held-out names with three or more '_' were mispredicted), '__'
+   and print no table: three or more '_' wrapping into three or more lines (WA9_A_EV_2I_MT;
+   5 of 52 such SAS 9.4 observations were mispredicted), '__'
    (abc__defghijkl), and a lowercase-to-uppercase change (survTimeLong; SAS
    also breaks before such an uppercase letter).
    Data: invented. */
@@ -21,8 +21,7 @@ datalines;
 2 2 2 3.7 1 2.2
 2 2 2 6.8 1 0.9
 ;
-data lt; set s; abc_def_ghi_jkl=t; abc__defghijkl=t; survTimeLong=t; t_a_very_long=t; run;
-proc surveyphreg data=lt atrisk; strata st; cluster psu; weight w; model abc_def_ghi_jkl*c(0)=x; run;
+data lt; set s; WA9_A_EV_2I_MT=t; abc__defghijkl=t; survTimeLong=t; run;
+proc surveyphreg data=lt atrisk; strata st; cluster psu; weight w; model WA9_A_EV_2I_MT*c(0)=x; run;
 proc surveyphreg data=lt atrisk; strata st; cluster psu; weight w; model abc__defghijkl*c(0)=x; run;
 proc surveyphreg data=lt atrisk; strata st; cluster psu; weight w; model survTimeLong*c(0)=x; run;
-proc surveyphreg data=lt atrisk; strata st; cluster psu; weight w; model t_a_very_long*c(0)=x; run;

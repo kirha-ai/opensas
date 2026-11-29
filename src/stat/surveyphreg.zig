@@ -1026,7 +1026,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         // riskHeader (rule and evidence there); names outside its verified
         // domain are a loud gap.
         const tname = cols[s.time.?].name;
-        const hd = riskHeader(tname) orelse return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} is not verified (more than two '_', '__', or mixed letter case in a name longer than 9)", .{tname});
+        const hd = riskHeader(tname) orelse return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} is not verified ('__', a lowercase-to-uppercase change, or three or more '_' wrapping into three or more lines, in a name longer than 9)", .{tname});
         const tw = hd.width;
         try b.appendSlice(a, "\n\n");
         try b.appendNTimes(a, ' ', (tw + 28 - 23 + 1) / 2);
@@ -1153,22 +1153,19 @@ test "STAT-SURVEYPHREG-001 fit reaches a zero score" {
 ///   both <= C, else the last allowed break fitting C;
 /// - three or more: greedy from the left, the last allowed break with
 ///   p - s <= N and p + 1 - s <= C, else the first allowed break.
-/// Returns null (loud gap) for names longer than 9 with more than two '_',
-/// '__', or letter-case changes: SAS also breaks before an uppercase letter
-/// that follows a lowercase one (155 held-out mixed-case names), and 4 of
-/// 120 held-out names with three or more '_' were mispredicted.
+/// Returns null (loud gap) for names longer than 9 with '__', with a
+/// lowercase letter followed by an uppercase one (SAS also breaks before
+/// such a capital; 155 held-out mixed-case names unmodelled), or with three
+/// or more '_' that need three or more pieces (5 of 52 such SAS
+/// observations mispredicted; all 71 with one or two pieces match).
 const RiskHeader = struct { width: usize, lines: [3][]const u8 = undefined, n: usize = 1 };
 fn riskHeader(t: []const u8) ?RiskHeader {
     const n = t.len;
     var h: RiskHeader = .{ .width = @max(9, n) };
     h.lines[0] = t;
     if (n <= 9) return h;
-    if (std.mem.count(u8, t, "_") > 2 or std.mem.indexOf(u8, t, "__") != null) return null;
-    for (t[1..], 1..) |ch, i| {
-        const prev = t[i - 1];
-        if (std.ascii.isUpper(ch) and std.ascii.isLower(prev)) return null;
-        if (std.ascii.isLower(ch) and std.ascii.isUpper(prev) and i > 1 and t[i - 2] != '_') return null;
-    }
+    if (std.mem.indexOf(u8, t, "__") != null) return null;
+    for (t[1..], 1..) |ch, i| if (std.ascii.isUpper(ch) and std.ascii.isLower(t[i - 1])) return null;
     const allow = struct {
         fn f(x: []const u8, p: usize, s: usize) bool {
             return x[p] == '_' and p + 1 < x.len and 5 * (p - s) > x.len;
@@ -1189,6 +1186,7 @@ fn riskHeader(t: []const u8) ?RiskHeader {
     const c = @max(9, wide);
     h.width = c;
     if (k == 1) return h;
+    if (k >= 3 and std.mem.count(u8, t, "_") > 2) return null;
     if (k == 2) {
         var first_half: ?usize = null;
         var last: usize = 0;
@@ -1251,6 +1249,8 @@ test "STAT-SURVEYPHREG-001 ATRISK time header wrapping matches SAS 9.4" {
     try std.testing.expect(riskHeader("x_y_z_w_v_u_t_s_r_q") == null);
     try std.testing.expect(riskHeader("abc__defghijkl") == null);
     try std.testing.expect(riskHeader("survTimeLong") == null);
+    try expectHeader("abc_def_ghi_jkl", 9, &.{ "abc_def_", "ghi_jkl" });
+    try expectHeader("t_a_very_long", 9, &.{ "t_a_very_", "long" });
     try std.testing.expect(riskHeader("ninechars").?.width == 9);
 }
 

@@ -290,6 +290,99 @@ age              2       -0.012046        0.027862      -0.43      0.7076       
 
 The SURVEYPHREG Procedure
 
+          Model Information
+
+Data Set                WORK.LT      
+Dependent Variable      t_a_very_long
+Censoring Variable      status       
+Censoring Value(s)      0            
+Stratum Variable        stratum      
+Cluster Variable        cluster      
+Ties Handling           BRESLOW      
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+t_a_very_
+     long       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
                    Model Information
 
 Data Set                WORK.LT                         
@@ -811,6 +904,99 @@ abcdefghijkl_
          15.7             4             1
          16.5             3             1
          16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+           Model Information
+
+Data Set                WORK.LT        
+Dependent Variable      abc_def_ghi_jkl
+Censoring Variable      status         
+Censoring Value(s)      0              
+Stratum Variable        stratum        
+Cluster Variable        cluster        
+Ties Handling           BRESLOW        
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+ abc_def_
+  ghi_jkl       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
 
 
   Variance Estimation
