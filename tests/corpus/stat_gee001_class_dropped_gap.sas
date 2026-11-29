@@ -1,8 +1,8 @@
 /* expect-rc: 2
  * STAT-GEE-001: a non-SUBJECT CLASS level present only in an observation
- * dropped for a missing covariate. SAS 9.4 lists the level in Class Level
- * Information, omits it from the parameters and counts the dropped row in the
- * correlation dimension; that listing is not implemented, so the step must
+ * dropped for a missing covariate, under ORDER=FREQ. Without ORDER=FREQ SAS
+ * 9.4 lists the level in Class Level Information (stat_gee001_class_dropped);
+ * the ORDER=FREQ placement of such a level was not replayed, so the step must
  * fail visibly (D-009 gap). Getting Started published sample data (Children).
  */
 options nocenter linesize=160 pagesize=max;
@@ -40,5 +40,5 @@ datalines;
 25 greenhills 8 0 1 9 0 0 10 0 0 11 0 0
 ;
 data r2; set Children; output; if ID=2 and Age=8 then do; City='aaa'; Smoke=.; output; end; run;
-proc gee data=r2 descending; class ID City; model Symptom = City Age Smoke / dist=bin link=logit;
+proc gee data=r2 order=freq descending; class ID City; model Symptom = City Age Smoke / dist=bin link=logit;
 repeated subject=ID / type=exch; run;
