@@ -148,12 +148,16 @@ test "STAT-NLIN-001 missing values are excluded per BY group and BY groups fit s
     try e.init();
     const s = try e.parse("proc nlin data=sample method=marquardt; parms b=1; model y = b*x; by g; run;");
     const rows = s.input.ds.rows.items;
-    // A missing MODEL variable (row 1): SAS prints a missing-values NOTE in
-    // the listing that is not reproduced, so it is a loud gap.
-    try std.testing.expectError(error.ParseError, nlin.fit(e.cx(), s, rows[0..5]));
-    try expect(diag.gapHit());
-    diag.resetGap();
-    e.diags = diag.Diagnostics.init(e.arena.allocator());
+    // A missing MODEL variable (row 1): the row is left out and the listing
+    // NOTE reports it once at the root `*` (SAS 9.4 runs, 2026-11-29).
+    const f0 = try nlin.fit(e.cx(), s, rows[0..5]);
+    try expectEqual(@as(usize, 5), f0.read);
+    try expectEqual(@as(usize, 3), f0.used);
+    try expectEqual(@as(usize, 2), f0.missing);
+    try expectEqual(@as(usize, 1), f0.missing_note.?.count);
+    try expectEqual(@as(usize, 1), f0.missing_note.?.line);
+    try expectEqual(@as(usize, 1 + std.mem.indexOf(u8, "proc nlin data=sample method=marquardt; parms b=1; model y = b*x;", "*").?), f0.missing_note.?.col);
+    try approx(@as(f64, 29.0 / 14.0), f0.theta[0], 1e-6);
     // Group 1 without that row (hand least squares through the origin on
     // (1,2) (2,3) (3,7), the y-missing row is dropped):
     // b = Sxy/Sxx = 29/14, SSE = Syy - Sxy^2/Sxx = 62 - 841/14, df = 2.
@@ -203,7 +207,7 @@ test "STAT-NLIN-001 user errors are rc 1 and unimplemented documented features a
         .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; id nosuch; run;", .rc = 1 },
         .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; by nosuch; run;", .rc = 1 },
         // Documented but not implemented: gaps.
-        .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; run;", .rc = 2 }, // missing MODEL variable x (listing NOTE)
+        .{ .src = "proc nlin data=sample; parms b=1; model y = b*x**x; run;", .rc = 2 }, // missing x as a `**` exponent: NOTE position not verified
         .{ .src = "proc nlin data=sample method=newton; parms b=1; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=gradient; parms b=1; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt noitprint; parms b=1; model y = b*x; run;", .rc = 2 },
