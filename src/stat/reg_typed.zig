@@ -17,8 +17,9 @@
 //! weight column `sumwgt_column`, applied by REG without a Weight line. Unequal N
 //! uses the smallest N of the variables the step names, with a NOTE; a
 //! CORR/COV set without MEAN takes every mean as 0, with a NOTE.
-//! ponytail: unequal N with BY groups or variable lists, and non-integer N
-//! stay loud gaps.
+//! ponytail: `:` / `--` variable lists with unequal N, non-integer N, N
+//! below the number of variables plus one and an indefinite (pairwise)
+//! matrix stay loud gaps.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -61,6 +62,8 @@ pub const Usage = struct {
     all: []const []const u8 = &.{},
     by: []const []const u8 = &.{},
     lists: bool = false,
+    /// _NUMERIC_ / _ALL_: every matrix variable.
+    all_numeric: bool = false,
 };
 
 /// Collects the names of the MODEL / VAR statements after the PROC statement
@@ -69,6 +72,7 @@ pub fn usage(a: std.mem.Allocator, t: []const lex.Token, semi: usize) !Usage {
     var all: std.ArrayList([]const u8) = .empty;
     var by: std.ArrayList([]const u8) = .empty;
     var lists = false;
+    var all_numeric = false;
     var i = semi + 1;
     while (i < t.len and t[i].tag != .eof) {
         var end = i;
@@ -76,10 +80,22 @@ pub fn usage(a: std.mem.Allocator, t: []const lex.Token, semi: usize) !Usage {
         var head = i;
         if (head + 1 < end and t[head].tag == .name and t[head + 1].tag == .colon) head += 2;
         if (head < end and (isName(t[head], "model") or isName(t[head], "var"))) {
-            for (t[head + 1 .. end]) |tok| {
-                if (tok.tag == .slash) break;
+            var j = head + 1;
+            while (j < end and t[j].tag != .slash) : (j += 1) {
+                const tok = t[j];
                 if (tok.tag == .name) {
-                    if (tok.text[0] == '_') lists = true;
+                    if (eq(tok.text, "_numeric_") or eq(tok.text, "_all_")) {
+                        all_numeric = true;
+                    } else if (tok.text[0] == '_') lists = true;
+                    // x1-x3: a numbered range with one prefix.
+                    if (j + 2 < end and t[j + 1].tag == .minus and t[j + 2].tag == .name) {
+                        if (try numbered(a, tok.text, t[j + 2].text)) |names| {
+                            try all.appendSlice(a, names);
+                            j += 2;
+                            continue;
+                        }
+                        lists = true;
+                    }
                     try all.append(a, tok.text);
                 } else if (tok.tag != .eq) lists = true;
             }
@@ -88,10 +104,30 @@ pub fn usage(a: std.mem.Allocator, t: []const lex.Token, semi: usize) !Usage {
         }
         i = if (end < t.len and t[end].tag == .semicolon) end + 1 else end;
     }
-    return .{ .all = all.items, .by = by.items, .lists = lists };
+    return .{ .all = all.items, .by = by.items, .lists = lists, .all_numeric = all_numeric };
 }
 
-const Notes = struct { zero_means: bool = false, unequal_n: bool = false, unequal_groups: usize = 0 };
+/// Names of a numbered range `x1-x3` (same prefix), else null.
+fn numbered(a: std.mem.Allocator, first: []const u8, last: []const u8) !?[]const []const u8 {
+    const split = struct {
+        fn at(name: []const u8) usize {
+            var i = name.len;
+            while (i > 0 and std.ascii.isDigit(name[i - 1])) i -= 1;
+            return i;
+        }
+    };
+    const p = split.at(first);
+    const q = split.at(last);
+    if (p == first.len or q == last.len or !eq(first[0..p], last[0..q])) return null;
+    const lo = std.fmt.parseInt(usize, first[p..], 10) catch return null;
+    const hi = std.fmt.parseInt(usize, last[q..], 10) catch return null;
+    if (lo > hi or hi - lo > 10000) return null;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (lo..hi + 1) |n| try names.append(a, try std.fmt.allocPrint(a, "{s}{d}", .{ first[0..p], n }));
+    return names.items;
+}
+
+const Notes = struct { zero_means: bool = false, unequal_n: bool = false };
 
 pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *const Dataset, kind: Kind, use: Usage) diag.Error!*Dataset {
     const ti = ds.indexOf("_TYPE_") orelse return proc.failGap(d, line, "PROC REG: TYPE={s} input data sets are not implemented without _TYPE_ and _NAME_ variables", .{ds.ds_type orelse ""});
@@ -133,7 +169,7 @@ pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *cons
         if (eq(str(r[ti]), "SUMWGT")) break true;
     } else false;
     if (weighted) {
-        if (kind == .sscp or kind == .ucov) return gapAt(d, line, "a SUMWGT observation in a TYPE={s} set is not implemented", .{@tagName(kind)});
+        if (kind == .ucov) return gapAt(d, line, "a SUMWGT observation in a TYPE={s} set is not implemented", .{@tagName(kind)});
         _ = try out.addColumn(sumwgt_column, .num);
     }
 
@@ -151,21 +187,15 @@ pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *cons
     var by_cols: std.ArrayList(usize) = .empty;
     for (use.by) |name| if (ds.indexOf(name)) |c| try by_cols.append(a, c);
     const member = try memberName(a, ds);
-    var notes: Notes = .{};
     for (0..groups) |g| {
-        notes.zero_means = false;
+        var notes: Notes = .{};
         const slice = rows[bounds.items[g]..bounds.items[g + 1]];
         try group(a, d, line, out, slice, keys.items, vars.items, ti, ni, icol, kind, ds, use, &notes);
-        // SAS 9.4 run: the zero-means NOTE once per BY group, followed by
-        // the BY-group NOTE when there are several groups.
-        if (notes.zero_means) {
-            try d.note(line, "The means of one or more variables in the input data set {s} are missing and are assumed to be 0.", .{member});
-            if (groups > 1) try @import("by_groups.zig").reportNote(a, d, ds, slice[0], by_cols.items);
-        }
-    }
-    if (notes.unequal_n) {
-        if (notes.unequal_groups > 1 or groups > 1) return gapAt(d, line, "unequal N with BY groups is not implemented", .{});
-        try d.note(line, "N not equal across variables in data set {s}. This may not be appropriate. The smallest value will be used.", .{member});
+        // SAS 9.4 runs: each NOTE once per BY group, followed by the BY-group
+        // NOTE when there are several groups.
+        if (notes.unequal_n) try d.note(line, "N not equal across variables in data set {s}. This may not be appropriate. The smallest value will be used.", .{member});
+        if (notes.zero_means) try d.note(line, "The means of one or more variables in the input data set {s} are missing and are assumed to be 0.", .{member});
+        if (groups > 1 and (notes.unequal_n or notes.zero_means)) try @import("by_groups.zig").reportNote(a, d, ds, slice[0], by_cols.items);
     }
     return out;
 }
@@ -209,6 +239,11 @@ fn smallestN(d: *diag.Diagnostics, line: usize, ds: *const Dataset, vars: []cons
             return best;
         }
     };
+    if (use.all_numeric) {
+        var best = ns[0];
+        for (ns) |v| best = @min(best, v);
+        return best;
+    }
     return over.min(use.all, ds, vars, ns) orelse gapAt(d, line, "unequal N without MODEL variables is not implemented", .{});
 }
 
@@ -257,7 +292,6 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
                 // will be used", over the variables the step names.
                 value = try smallestN(d, line, ds, vars, ns, use);
                 notes.unequal_n = true;
-                notes.unequal_groups += 1;
             }
             n = value;
         } else if (eq(ty, "SUMWGT")) {
@@ -323,9 +357,12 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
         .sscp => {
             if (!have_sums) return gapAt(d, line, "a TYPE=SSCP set without an Intercept row is not implemented", .{});
             if (sscp_n) |w| if (w != count) return gapAt(d, line, "a TYPE=SSCP set whose Intercept total differs from N is not implemented", .{});
-            for (0..k) |j| mean[j] = sums[j] / count;
+            // SAS 9.4 run: with a SUMWGT row W the means are sums / W and
+            // the CSSCP is SSCP - sums sums' / W (DF still from N).
+            const total = sumwgt orelse count;
+            for (0..k) |j| mean[j] = sums[j] / total;
             for (0..k) |i| for (0..k) |j| {
-                cssp[i * k + j] = m[i * k + j] - sums[i] * sums[j] / count;
+                cssp[i * k + j] = m[i * k + j] - sums[i] * sums[j] / total;
             };
         },
     }
@@ -338,7 +375,9 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
         var s = cssp[j * k + j];
         for (0..j) |p| s -= l[j * k + p] * l[j * k + p];
         const tol = 1e-12 * @max(1.0, @abs(cssp[j * k + j]));
-        if (s < -tol) return d.fail(error.ExecError, line, "PROC REG: the TYPE={s} matrix is not positive semidefinite.", .{@tagName(kind)});
+        // SAS 9.4 run (pairwise PROC CORR OUTP=): fits anyway, prints `.` for
+        // the negative SSE and "WARNING: R-Square is computed incorrectly".
+        if (s < -tol) return gapAt(d, line, "a matrix that is not positive semidefinite is not implemented", .{});
         if (s <= tol) continue;
         const pivot = @sqrt(s);
         l[j * k + j] = pivot;
@@ -367,17 +406,35 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
         if (v != 0) break false;
     } else true;
     if (zero_mean and nn >= 2 * k) {
+        // With a spare row it goes first: REG anchors the dependent mean on
+        // the first row (reg_fit), so an exact 0 there and +/- pairs that
+        // cancel at once give an exact 0 mean. Without one (N = 2k) the
+        // anchored mean is checked and an inexact one is loud.
+        const lead: usize = if (nn > 2 * k) 1 else 0;
+        const first = out.rows.items.len;
         for (0..nn) |r| {
-            const pair = r / 2;
-            for (0..k) |c| {
-                const v = if (pair < k and 2 * k <= nn) l[c * k + pair] / @sqrt(2.0) else 0;
-                cells[keys.len + c] = .{ .num = if (r % 2 == 0) v else -v };
+            for (0..k) |c| cells[keys.len + c] = .{ .num = 0 };
+            if (r >= lead and r - lead < 2 * k) {
+                const q = r - lead;
+                for (0..k) |c| {
+                    const v = l[c * k + q / 2] / @sqrt(2.0);
+                    cells[keys.len + c] = .{ .num = if (q % 2 == 0) v else -v };
+                }
             }
-            if (r + 1 == nn and nn % 2 == 1) for (0..k) |c| {
-                cells[keys.len + c] = .{ .num = 0 };
-            };
             try out.appendRow(cells);
         }
+        if (lead == 0) for (0..k) |c| {
+            const anchor = out.rows.items[first][keys.len + c].num;
+            var sum: f64 = 0;
+            var correction: f64 = 0;
+            for (out.rows.items[first..]) |row| {
+                const x = row_weight * (row[keys.len + c].num - anchor);
+                const next = sum + x;
+                correction += if (@abs(sum) >= @abs(x)) (sum - next) + x else (x - next) + sum;
+                sum = next;
+            }
+            if (anchor + (sum + correction) / (row_weight * @as(f64, @floatFromInt(nn))) != 0) return gapAt(d, line, "zero means with N equal to twice the number of variables are not implemented here (inexact mean)", .{});
+        };
         return;
     }
     for (0..nn) |r| {
@@ -425,12 +482,24 @@ test "STAT-REG-001 typed expansion reproduces means and crossproducts" {
     try std.testing.expectApproxEqAbs(@as(f64, 15), sx, 1e-9);
     try std.testing.expectApproxEqAbs(@as(f64, 75), sxy, 1e-9);
     try std.testing.expectApproxEqAbs(@as(f64, 103), syy, 1e-9);
-    // A SUMWGT row in a TYPE=SSCP set is unverified: loud.
+    // SUMWGT 9 (SAS 9.4 run): weights sum to 9, means = sums / 9 (x 15/9),
+    // CSSCP = SSCP - sums sums' / 9 (xx 55 - 25 = 30), still 5 rows.
     try ds.appendRow(&.{ .{ .str = "SUMWGT" }, .{ .str = "" }, .{ .num = 9 }, .{ .num = 9 }, .{ .num = 9 } });
-    try std.testing.expectError(error.ParseError, expand(a, &d, 1, &ds, .sscp, .{}));
+    const w = try expand(a, &d, 1, &ds, .sscp, .{});
+    try std.testing.expectEqual(@as(usize, 5), w.rowCount());
+    const m = moments(w);
+    for ([_]f64{ 9, 15.0 / 9.0, 21.0 / 9.0, 30 }, m[0..4]) |want, got| try std.testing.expectApproxEqAbs(want, got, 1e-9);
+    // An indefinite matrix (pairwise correlations) stays loud.
+    var bad = try corrSetR(a, .{ 10, 10 }, true, null, 2);
+    try std.testing.expectError(error.ParseError, expand(a, &d, 1, &bad, .corr, .{}));
+    diag.resetGap();
 }
 
 fn corrSet(a: std.mem.Allocator, n: [2]f64, mean: bool, sumwgt: ?f64) !Dataset {
+    return corrSetR(a, n, mean, sumwgt, 0.5);
+}
+
+fn corrSetR(a: std.mem.Allocator, n: [2]f64, mean: bool, sumwgt: ?f64, r: f64) !Dataset {
     var ds = Dataset.init(a, "c");
     _ = try ds.addColumn("_TYPE_", .char);
     _ = try ds.addColumn("_NAME_", .char);
@@ -440,8 +509,8 @@ fn corrSet(a: std.mem.Allocator, n: [2]f64, mean: bool, sumwgt: ?f64) !Dataset {
     try ds.appendRow(&.{ .{ .str = "STD" }, .{ .str = "" }, .{ .num = 2 }, .{ .num = 4 } });
     try ds.appendRow(&.{ .{ .str = "N" }, .{ .str = "" }, .{ .num = n[0] }, .{ .num = n[1] } });
     if (sumwgt) |w| try ds.appendRow(&.{ .{ .str = "SUMWGT" }, .{ .str = "" }, .{ .num = w }, .{ .num = w } });
-    try ds.appendRow(&.{ .{ .str = "CORR" }, .{ .str = "x" }, .{ .num = 1 }, .{ .num = 0.5 } });
-    try ds.appendRow(&.{ .{ .str = "CORR" }, .{ .str = "y" }, .{ .num = 0.5 }, .{ .num = 1 } });
+    try ds.appendRow(&.{ .{ .str = "CORR" }, .{ .str = "x" }, .{ .num = 1 }, .{ .num = r } });
+    try ds.appendRow(&.{ .{ .str = "CORR" }, .{ .str = "y" }, .{ .num = r }, .{ .num = 1 } });
     return ds;
 }
 
@@ -529,7 +598,8 @@ fn rawOnly(tok: lex.Token) bool {
 pub const Stripped = struct { tokens: []const lex.Token, role: ?[]const u8 = null };
 
 pub fn strip(cx: proc.ProcCtx, t: []const lex.Token, semi: usize, ty: []const u8, source: *const Dataset) diag.Error!Stripped {
-    var role: ?[]const u8 = null;
+    var weight_role: ?[]const u8 = null;
+    var freq_role: ?[]const u8 = null;
     var out: std.ArrayList(lex.Token) = .empty;
     try out.appendSlice(cx.arena, t[0 .. semi + 1]);
     var i = semi + 1;
@@ -602,8 +672,9 @@ pub fn strip(cx: proc.ProcCtx, t: []const lex.Token, semi: usize, ty: []const u8
                 const c = if (tok.tag == .name) source.indexOf(tok.text) else null;
                 if (c == null) return proc.failGap(cx.diags, tok.line, "PROC REG: {s} {s} for TYPE={s} input is not implemented (not a variable of the data set)", .{ t[head].text, tok.text, ty });
                 if (isName(t[head], "id")) continue;
-                if (role != null) return proc.failGap(cx.diags, t[head].line, "PROC REG: more than one FREQ or WEIGHT statement for TYPE={s} input is not implemented", .{ty});
-                role = try std.fmt.allocPrint(cx.arena, "{s}: {s}", .{ if (freq) @as([]const u8, "Frequency") else "Weight", source.columns.items[c.?].name });
+                const slot = if (freq) &freq_role else &weight_role;
+                if (slot.* != null) return proc.failGap(cx.diags, t[head].line, "PROC REG: more than one {s} statement for TYPE={s} input is not implemented", .{ t[head].text, ty });
+                slot.* = try std.fmt.allocPrint(cx.arena, "{s}: {s}", .{ if (freq) @as([]const u8, "Frequency") else "Weight", source.columns.items[c.?].name });
             }
         } else if (isName(t[head], "var") or isName(t[head], "by") or isName(t[head], "test") or isName(t[head], "mtest") or isName(t[head], "restrict") or isName(t[head], "run") or isName(t[head], "quit") or isName(t[head], "where")) {
             try out.appendSlice(cx.arena, t[i..stop]);
@@ -614,5 +685,10 @@ pub fn strip(cx: proc.ProcCtx, t: []const lex.Token, semi: usize, ty: []const u8
     }
     if (ignored_options) try cx.diags.note(t[0].line, "No raw data are available. Some options are ignored.", .{});
     try out.appendSlice(cx.arena, t[i..]);
+    // SAS 9.4 run: "Weight: w" precedes "Frequency: f" whatever the order.
+    const role: ?[]const u8 = if (weight_role != null and freq_role != null)
+        try std.fmt.allocPrint(cx.arena, "{s}\n\n{s}", .{ weight_role.?, freq_role.? })
+    else
+        weight_role orelse freq_role;
     return .{ .tokens = out.items, .role = role };
 }

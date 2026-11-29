@@ -528,7 +528,9 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         if (typed_raw_summary and model.restrictions.len > 0) return proc.failGap(cx.diags, t[0].line, "PROC REG: RESTRICT with this TYPE= input is not implemented", .{});
         if (model.selection.method != .none) return proc.failGap(cx.diags, t[0].line, "PROC REG: SELECTION={s} with TYPE= input is not implemented", .{@tagName(model.selection.method)});
     };
-    if (summary and ds.indexOf(typed.sumwgt_column) != null and (outsscp != null or ridge.len > 0 or pcomit.len > 0)) return proc.failGap(cx.diags, t[0].line, "PROC REG: OUTSSCP=, RIDGE= or PCOMIT= with a SUMWGT summary set is not implemented", .{});
+    // SAS 9.4 run: OUTSSCP= and RIDGE= on a SUMWGT set are the weighted
+    // moments (Intercept row W, N row N); PCOMIT= is unverified.
+    if (summary and ds.indexOf(typed.sumwgt_column) != null and pcomit.len > 0) return proc.failGap(cx.diags, t[0].line, "PROC REG: PCOMIT= with a SUMWGT summary set is not implemented", .{});
     const by = try by_statements.resolve(cx.arena, ds, cx.diags);
     if (code != null and (by.names.len > 0 or models.items.len != 1 or ridge.len > 0 or pcomit.len > 0 or models.items[0].selection.method != .none)) return proc.failGap(cx.diags, code.?.line, "PROC REG CODE for BY, multiple models, selection, RIDGE or IPC is not implemented", .{});
     const bcols = try cx.arena.alloc(usize, by.names.len);

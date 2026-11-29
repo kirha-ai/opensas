@@ -76,7 +76,7 @@ pub const Builder = struct {
                 usable = false;
             };
             if (!usable) continue;
-            const weight = if (spec.weight) |c| row[c].num else 1;
+            const weight = if (spec.weight) |c| row[c].num else if (spec.summary_weight) |c| row[c].num else 1;
             const frequency = if (spec.freq) |c| row[c].num else 1;
             if (std.math.isNan(frequency) or frequency < 1) continue;
             if (std.math.isNan(weight)) continue;

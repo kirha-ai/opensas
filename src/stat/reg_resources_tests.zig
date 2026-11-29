@@ -173,7 +173,7 @@ test "STAT-REG-001 typed input: remaining unverified forms stay loud" {
         .{ "proc reg data=c; model y = x; print all; run;", "PRINT all for TYPE=CORR input is not implemented" },
         .{ "proc reg data=c noprint outest=e; model y = x / selection=forward; run;", "SELECTION=forward with TYPE= input is not implemented" },
         .{ "proc reg data=c; freq zz; model y = x; run;", "freq zz for TYPE=CORR input is not implemented" },
-        .{ "proc reg data=c; freq x; weight y; model y = x; run;", "more than one FREQ or WEIGHT statement" },
+        .{ "proc reg data=c; freq x; freq y; model y = x; run;", "more than one freq statement" },
     }) |case| try expectGap(cx, &d, case[0], case[1]);
     // Interactive REWEIGHT would reweight the moment-equivalent rows.
     var session: reg.Session = .{ .spec = try reg.parse(cx, try lex.tokenize(a, "proc reg data=c; model y = x; run;", &d)) };
