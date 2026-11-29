@@ -50,6 +50,17 @@ pub const Spec = struct {
     /// Data set options on DATA= (where they may filter rows) and a WHERE statement.
     data_options: bool = false,
     where_statement: bool = false,
+    /// Constant OBS=/FIRSTOBS= values among the DATA= options (null: absent);
+    /// any other data set option that may filter rows sets `other_filter`.
+    obs_option: ?usize = null,
+    firstobs_option: ?usize = null,
+    other_filter: bool = false,
+    /// Observations in the DATA= member before any filter.
+    raw_rows: usize = 0,
+    /// A FORMAT statement in the step names a variable other than a CLASS one.
+    format_nonclass: bool = false,
+    /// RORDER= written on the PROC statement (it draws a NOTE when unused).
+    rorder_given: bool = false,
     // PROC statement (p.3509): defaults are the documented ones.
     descending: bool = false,
     exact_only: bool = false,
@@ -205,7 +216,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         const canonical: []const u8 = if (eq(option, "descend") or eq(option, "desc")) "descending" else option;
         // SAS documents no rule for a repeated PROC option. Verified against
         // SAS 9.4 (STAT-GENMOD-001 close-out): a second DATA= is ignored with a
-        // WARNING and a repeated DESCENDING is harmless; any other repeat stays a gap.
+        // WARNING, a repeated DESCENDING is harmless, and a repeated NAMELEN=,
+        // ORDER= or RORDER= is accepted silently with the LAST value in effect
+        // (ORDER=DATA ORDER=INTERNAL orders CLASS levels internally and the
+        // reverse by data; NAMELEN=30 NAMELEN=22 truncates names to 22).
+        // A repeated PLOTS= stays with PLOTS (STAT-GENMOD-020).
         const repeated = (try seen.getOrPut(a, canonical)).found_existing;
         if (repeated and eq(canonical, "data") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
             try cx.diags.warn(t[i].line, "Ignoring second data set reference.", .{});
@@ -214,7 +229,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (at(t, i, .lparen)) i = proc.skipParen(t, i);
             continue;
         }
-        if (repeated and !eq(canonical, "descending") and !eq(canonical, "exactonly")) return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: repeated PROC statement option {s} is not verified", .{t[i].text});
+        if (repeated and !oneOf(canonical, &.{ "descending", "exactonly", "namelen", "order", "rorder" })) return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: repeated PROC statement option {s} is not verified", .{t[i].text});
         if (eq(canonical, "data") and at(t, i + 1, .eq)) {
             i += 2;
             const first = i;
@@ -230,9 +245,15 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (at(t, i, .lparen)) {
                 const close = proc.skipParen(t, i);
                 // Only a WHERE= option is verified to give "No observations were
-                // selected"; OBS=/FIRSTOBS= emptying stays a gap.
-                for (t[i..close]) |tok| if (tok.tag == .name) {
-                    if (eq(tok.text, "obs") or eq(tok.text, "firstobs")) s.data_options = true;
+                // selected"; constant OBS=/FIRSTOBS= are recorded for the
+                // empty-input rules in `run`.
+                for (t[i..close], i..) |tok, k| if (tok.tag == .name) {
+                    if (eq(tok.text, "obs") or eq(tok.text, "firstobs")) {
+                        s.data_options = true;
+                        const v = if (at(t, k + 1, .eq) and at(t, k + 2, .number)) std.fmt.parseInt(usize, t[k + 2].text, 10) catch null else null;
+                        if (v == null) s.other_filter = true;
+                        if (eq(tok.text, "obs")) s.obs_option = v else s.firstobs_option = v;
+                    }
                     if (eq(tok.text, "where")) s.where_statement = true;
                 };
                 i = close;
@@ -250,7 +271,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             i += 3;
         } else if ((eq(canonical, "order") or eq(canonical, "rorder")) and at(t, i + 1, .eq)) {
             const value = try orderValue(cx, t, i + 2);
-            if (eq(canonical, "order")) s.order = value else s.rorder = value;
+            if (eq(canonical, "order")) s.order = value else {
+                s.rorder = value;
+                s.rorder_given = true;
+            }
             i += 3;
         } else if (eq(canonical, "plots") or eq(canonical, "plot")) {
             return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: PLOTS is not implemented (STAT-GENMOD-020)", .{});
@@ -274,6 +298,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         try folded.appendSlice(a, t[q + 3 ..]);
     }
     s.data_name = name orelse raw.name;
+    s.raw_rows = raw.rows.items.len;
     s.input = try proc.procInputObs(a, raw, if (qualified != null) folded.items else t, cx.diags);
     const ds = s.input.ds;
 
@@ -288,6 +313,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var earlier: std.ArrayList(usize) = .empty;
     var model_seen = false;
     var model_line: usize = 0;
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
+    var format_line: usize = 0;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -437,7 +464,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (oneOf(word, &later_statements)) {
             try later.append(a, try std.ascii.allocLowerString(a, word));
         } else if (eq(word, "format")) {
-            return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: a FORMAT statement inside the step is not implemented", .{});
+            var j = i;
+            try proc.parseProcFormat(a, t, &j, &formats);
+            if (format_line == 0) format_line = t[i].line;
         } else if (eq(word, "where")) {
             // Applied by procInputObs above.
             s.where_statement = true;
@@ -476,7 +505,33 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_cols = cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
+    if (formats.items.len > 0) try applyFormats(cx, &s, formats.items, format_line);
     return s;
+}
+
+/// FORMAT inside the step (step-local, like every PROC): SAS 9.4 (verified,
+/// STAT-GENMOD-001 close-out) orders and prints CLASS levels by the step's
+/// format (`format drug $dfmt.;` under ORDER=FORMATTED prints vE wD xC yB zA),
+/// and formats on a Normal model's response and regressor change nothing in
+/// the listing. Other combinations are not verified and stay loud gaps.
+fn applyFormats(cx: proc.ProcCtx, s: *Spec, specs: []const proc.VarSpec, l: usize) diag.Error!void {
+    const a = cx.arena;
+    if (s.by_cols.len > 0 or s.output != null or s.effectplots.len > 0)
+        return proc.failGap(cx.diags, l, "PROC GENMOD: a FORMAT statement with BY, OUTPUT or EFFECTPLOT is not verified", .{});
+    const src = s.input.ds;
+    const copy = try a.create(Dataset);
+    copy.* = src.*;
+    copy.columns = .empty;
+    try copy.columns.appendSlice(a, src.columns.items);
+    for (specs) |spec| {
+        const ci = src.indexOf(spec.name) orelse return proc.failGap(cx.diags, l, "PROC GENMOD: FORMAT for a variable not in the data set ({s}) is not verified", .{spec.name});
+        const role_ok = has(s.class, ci) or ci == s.response or has(s.effects, ci);
+        if (!role_ok) return proc.failGap(cx.diags, l, "PROC GENMOD: FORMAT for {s}, which is not a CLASS, response or MODEL variable, is not verified", .{spec.name});
+        if (!has(s.class, ci)) s.format_nonclass = true;
+        if (spec.spec.len == 0) return proc.failGap(cx.diags, l, "PROC GENMOD: FORMAT removing the format of {s} is not verified", .{spec.name});
+        copy.columns.items[ci].format = spec.spec;
+    }
+    s.input.ds = copy;
 }
 
 /// Observation selection for one BY group (pp.3541, 3567, 3616):
@@ -552,6 +607,25 @@ fn centered(a: A, out: *Out, title: []const u8, width: usize) !void {
     if (title.len < width) try out.appendNTimes(a, ' ', (width - title.len) / 2);
     try out.appendSlice(a, title);
     try out.append(a, '\n');
+}
+
+/// NAMELEN= (p.3511, default 20): SAS 9.4 truncates effect names in the
+/// parameter table to this length (verified: a 25-character name prints its
+/// first 20, NAMELEN=22 its first 22).
+pub fn paramName(s: Spec, name: []const u8) []const u8 {
+    return name[0..@min(name.len, s.namelen)];
+}
+
+/// Names longer than NAMELEN= outside the parameter table (Model Information,
+/// Class Level Information, CLASS effects) are not verified: loud gap.
+fn namelenGap(cx: proc.ProcCtx, s: Spec, l0: usize) diag.Error!void {
+    const cols = s.input.ds.columns.items;
+    var long = cols[s.response].name.len > s.namelen;
+    if (s.trials) |ci| long = long or cols[ci].name.len > s.namelen;
+    if (s.frequency) |ci| long = long or cols[ci].name.len > s.namelen;
+    if (s.weight) |ci| long = long or cols[ci].name.len > s.namelen;
+    for (s.class) |ci| long = long or cols[ci].name.len > s.namelen;
+    if (long) return proc.failGap(cx.diags, l0, "PROC GENMOD: a response, CLASS, FREQ or WEIGHT name longer than NAMELEN= ({d}) is not verified", .{s.namelen});
 }
 
 fn modelDataName(a: A, s: Spec) ![]const u8 {
@@ -634,10 +708,11 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
     try out.appendSlice(a, "\n\n\n");
 
     var name_width: usize = 9;
-    for (s.effects) |ci| name_width = @max(name_width, ds.columns.items[ci].name.len);
+    for (s.effects) |ci| name_width = @max(name_width, paramName(s, ds.columns.items[ci].name).len);
     const extra = name_width - 9;
-    try out.appendNTimes(a, ' ', extra);
-    try centered(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", 91);
+    // SAS 9.4 (verified, 20-character parameter names): the title centres over
+    // the whole table, name column included.
+    try centered(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", name_width + 82);
     try out.appendSlice(a, " \n");
     try out.appendNTimes(a, ' ', extra);
     try out.appendSlice(a, "                               Standard     Wald 95% Confidence          Wald\n");
@@ -647,7 +722,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
         const se = @sqrt(r.cov[j * r.p + j]);
         const chi = (r.beta[j] / se) * (r.beta[j] / se);
         const pv = chiTail(chi, 1);
-        try padRight(a, out, if (j == 0) "Intercept" else ds.columns.items[s.effects[j - 1]].name, name_width);
+        try padRight(a, out, if (j == 0) "Intercept" else paramName(s, ds.columns.items[s.effects[j - 1]].name), name_width);
         try out.appendSlice(a, "     1");
         try number(a, out, r.beta[j], 4, 12);
         try number(a, out, se, 4, 12);
@@ -683,7 +758,19 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.effectplots.len > 0 and graphicsOn(cx)) try effectPlotGaps(cx, s);
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     const selections = try a.alloc(Selection, groups.len);
+    const format_error_before = format.g_fmt_error;
+    format.g_fmt_error = false;
     for (groups, selections) |group, *sel| sel.* = try prepare(cx, s, group.rows);
+    // A format that cannot be loaded (its ERROR is logged while CLASS levels
+    // are built) stops the step before any table is printed.
+    if (format.g_fmt_error) return cx.diags.fail(error.ParseError, l0, "PROC GENMOD: the step stops because a CLASS format could not be applied", .{});
+    format.g_fmt_error = format_error_before;
+    // SAS 9.4 orders tied ORDER=FREQ levels by a rule we could not identify
+    // (counts 4,4,4,3,3 for E,C,A,B,D in data order printed C B E D A): loud gap.
+    if (s.order == .freq) for (selections) |sel| for (sel.levels) |lv| for (lv.levels, 0..) |level, k| {
+        if (k > 0 and lv.levels[k - 1].frequency == level.frequency)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: ORDER=FREQ with tied CLASS level frequencies is not verified", .{});
+    };
     if (s.later.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: the {s} statement is not implemented", .{s.later[0]});
     if (s.exact or s.exact_only or s.strata.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: exact analysis is not implemented (STAT-GENMOD-010)", .{});
     // STAT-GENMOD-003: an option outside Table 51.7 is a user error everywhere.
@@ -694,6 +781,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (groups.len != 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: BY groups or an empty input with a binomial model are not verified (STAT-GENMOD-003 remaining gap)", .{});
         // The binomial listing's "Missing Values" line placement is not verified.
         if (selections[0].used < selections[0].read) return proc.failGap(cx.diags, l0, "PROC GENMOD: dropped observations (Missing Values line) with a binomial model are not verified (STAT-GENMOD-003 remaining gap)", .{});
+        try namelenGap(cx, s, l0);
+        if (s.format_nonclass) return proc.failGap(cx.diags, l0, "PROC GENMOD: FORMAT on a non-CLASS variable with a binomial model is not verified", .{});
+        // SAS 9.4 (verified): RORDER= with an events/trials response draws this NOTE.
+        if (s.rorder_given) try cx.diags.note(l0, "The RORDER= option is appropriate only for the multinomial distribution with ordinal response or the binomial distribution with binary response. The option is not used.", .{});
         var body: Out = .empty;
         try logit.run(cx, &body, s, selections[0], groups[0].rows, l0);
         return out.appendSlice(a, body.items);
@@ -708,16 +799,36 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.trials != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: events/trials responses are not implemented (STAT-GENMOD-005)", .{});
     if ((s.frequency != null or s.weight != null) and s.output != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: OUTPUT with FREQ or WEIGHT is not verified against SAS output (STAT-GENMOD-018)", .{});
     if (ds.columns.items[s.response].type != .num) return cx.diags.fail(error.ParseError, l0, "PROC GENMOD: the response variable must be numeric for DIST=NORMAL", .{});
+    if (s.rorder_given) return proc.failGap(cx.diags, l0, "PROC GENMOD: RORDER= with DIST=NORMAL is not verified", .{});
+    try namelenGap(cx, s, l0);
     for (s.effects, 0..) |ci, j| if (has(s.effects[0..j], ci))
         return proc.failGap(cx.diags, l0, "PROC GENMOD: a repeated MODEL effect is not verified", .{});
 
     // SAS 9.4 (verified): an input with no observations ends the step with
     // this NOTE and no listing; the exit status is unaffected.
     // SAS 9.4 (verified): a WHERE statement or WHERE= option that selects no
-    // row gives this NOTE and no listing. Other filters (OBS=, FIRSTOBS=) are not verified.
+    // row gives this NOTE and no listing.
+    // SAS 9.4 (verified, STAT-GENMOD-001 close-out): an input emptied by a
+    // constant OBS= or FIRSTOBS= data set option, or by `options obs=0`, gives
+    // the plain "No observations in data set" NOTE (rc 0); FIRSTOBS= past the
+    // end first draws its WARNING; FIRSTOBS= > OBS= is an ERROR pair and the
+    // step stops. Mixed filters and a global FIRSTOBS= stay gaps.
     if (ds.rows.items.len == 0 and s.input.srcobs != null) {
-        if (s.where_statement and !s.data_options and !io.globalObsActive()) return cx.diags.note(l0, "No observations were selected from data set {s}.", .{try modelDataName(a, s)});
-        return proc.failGap(cx.diags, l0, "PROC GENMOD: an input emptied by data set options or OBS=/FIRSTOBS= is not verified", .{});
+        const dn = try modelDataName(a, s);
+        if (s.where_statement and !s.data_options and !io.globalObsActive()) return cx.diags.note(l0, "No observations were selected from data set {s}.", .{dn});
+        if (s.where_statement or s.other_filter)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: an input emptied by WHERE together with OBS=/FIRSTOBS= or by other data set options is not verified", .{});
+        if (s.data_options) {
+            const first = s.firstobs_option orelse 1;
+            if (s.obs_option) |o| if (first > o and o > 0) {
+                try cx.diags.recoverableErr(l0, "FIRSTOBS option > OBS option - no data to read from file {s}.", .{dn});
+                return cx.diags.fail(error.ParseError, l0, "No data set open to look up variables.", .{});
+            };
+            if (first > s.raw_rows) try cx.diags.warn(l0, "FIRSTOBS option > number of observations in {s}.", .{dn});
+            return cx.diags.note(l0, "No observations in data set {s}.", .{dn});
+        }
+        if (io.global_firstobs > 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: an input emptied by the FIRSTOBS= system option is not verified", .{});
+        return cx.diags.note(l0, "No observations in data set {s}.", .{dn});
     }
     if (ds.rows.items.len == 0) return cx.diags.note(l0, "No observations in data set {s}.", .{try modelDataName(a, s)});
     const no_valid = "No valid observations due to invalid or missing values in the response, explanatory, offset, frequency, or weight variable.";

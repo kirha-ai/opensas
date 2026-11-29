@@ -151,6 +151,15 @@ fn number(a: A, out: *Out, x: f64, decimals: usize, width: usize) !void {
     }
     try padLeft(a, out, if (zero) text[1..] else text, width);
 }
+/// SAS 9.4 (verified, STAT-GENMOD-001 close-out: a 15-character Values text
+/// and a 2-character level column): the Class Level Information and parameter
+/// table titles put an odd remainder's extra blank on the RIGHT.
+fn centeredFloor(a: A, out: *Out, title: []const u8, width: usize) !void {
+    if (title.len < width) try out.appendNTimes(a, ' ', (width - title.len) / 2);
+    try out.appendSlice(a, title);
+    try out.append(a, '\n');
+}
+
 fn centered(a: A, out: *Out, title: []const u8, width: usize) !void {
     // Reference listing: an odd remainder puts the extra blank on the left.
     if (title.len < width) try out.appendNTimes(a, ' ', (width - title.len + 1) / 2);
@@ -208,7 +217,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
             widest = @max(widest, text.items.len);
             try values.append(a, text.items);
         }
-        try centered(a, out, "Class Level Information", name_width + 16 + widest);
+        try centeredFloor(a, out, "Class Level Information", name_width + 16 + widest);
         try out.appendSlice(a, " \n");
         try padRight(a, out, "Class", name_width);
         try out.appendSlice(a, "      Levels    Values\n\n");
@@ -250,7 +259,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try out.appendSlice(a, "\n\n\n");
 
     var name_width: usize = 9;
-    for (s.effects) |ci| name_width = @max(name_width, ds.columns.items[ci].name.len);
+    for (s.effects) |ci| name_width = @max(name_width, genmod.paramName(s, ds.columns.items[ci].name).len);
     var level_width: usize = 0;
     for (r.full.columns) |c| if (c.level) |level| {
         const ci = s.effects[c.effect];
@@ -258,7 +267,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     };
     // Parameter name, then (with CLASS effects) a 4-blank gap and the level column.
     const lead = name_width + (if (level_width > 0) 4 + level_width else 0);
-    try centered(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", lead + 82);
+    try centeredFloor(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", lead + 82);
     try out.appendSlice(a, " \n");
     try out.appendNTimes(a, ' ', lead + 6);
     try out.appendSlice(a, if (limits == .lr) "                Standard    Likelihood Ratio 95%          Wald\n" else "                Standard     Wald 95% Confidence          Wald\n");
@@ -272,7 +281,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         } else {
             const c = r.full.columns[j - 1];
             const ci = s.effects[c.effect];
-            try padRight(a, out, ds.columns.items[ci].name, name_width);
+            try padRight(a, out, genmod.paramName(s, ds.columns.items[ci].name), name_width);
             if (c.level) |level| label = std.mem.trim(u8, sel.levels[classIndex(s, ci).?].levels[level].label, " ");
         }
         if (level_width > 0) {
