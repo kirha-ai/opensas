@@ -28,17 +28,28 @@ pub const Builder = struct {
         const ds = try a.create(data.Dataset);
         ds.* = data.Dataset.init(a, name);
         for (spec.by) |ci| _ = try ds.addColumnLike(spec.ds.columns.items[ci].name, spec.ds.columns.items[ci]);
+        // STAT-DATASET-005 (SAS 9.4M9 runs): _NAME_ and _DEPVAR_ have the
+        // length of the longest output variable name, at least 9 ("Intercept"),
+        // even under NOINT; _MODEL_ stays 32.
+        var name_len: usize = 9;
+        for (spec.output_variables) |ci| name_len = @max(name_len, spec.ds.columns.items[ci].name.len);
         const model_col = try add(ds, "_MODEL_", .char, 32, d);
         const type_col = try add(ds, "_TYPE_", .char, 8, d);
-        const name_col = if (spec.covout) try add(ds, "_NAME_", .char, 32, d) else null;
-        const dependent_col = try add(ds, "_DEPVAR_", .char, 32, d);
+        const name_col = if (spec.covout) try add(ds, "_NAME_", .char, name_len, d) else null;
+        const dependent_col = try add(ds, "_DEPVAR_", .char, name_len, d);
+        ds.columns.items[model_col].label = "Label of model";
+        ds.columns.items[type_col].label = "Type of statistics";
+        if (name_col) |ci| ds.columns.items[ci].label = "Variable names for rows of estimated COV";
+        ds.columns.items[dependent_col].label = "Dependent variable";
         const ridge_col = if (spec.ridge.len > 0 or spec.pcomit.len > 0) try add(ds, "_RIDGE_", .num, 8, d) else null;
         const pcomit_col = if (spec.ridge.len > 0 or spec.pcomit.len > 0) try add(ds, "_PCOMIT_", .num, 8, d) else null;
         if (ridge_col) |ci| ds.columns.items[ci].format = "6.3";
         const rmse_col = try add(ds, "_RMSE_", .num, 8, d);
+        ds.columns.items[rmse_col].label = "Root mean squared error";
         var intercept_col: ?usize = null;
         for (spec.models) |model| if (model.intercept) {
             intercept_col = try add(ds, "Intercept", .num, 8, d);
+            ds.columns.items[intercept_col.?].label = "Intercept";
             break;
         };
         const mapping = try a.alloc(?usize, spec.ds.columns.items.len);
@@ -46,6 +57,7 @@ pub const Builder = struct {
         for (spec.output_variables) |ci| {
             const column = spec.ds.columns.items[ci];
             mapping[ci] = try add(ds, column.name, .num, 8, d);
+            ds.columns.items[mapping[ci].?].label = column.label; // STAT-DATASET-005: input label kept (SAS run)
         }
         var requested: @import("reg_selection.zig").Output = .{};
         for (spec.models) |model| {
@@ -547,4 +559,57 @@ test "REG005 repeated-eigenvalue IPC gap preserves existing OUTEST and severity"
     try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     try std.testing.expect(lib.find("prior").? == prior);
     try std.testing.expect(std.mem.indexOf(u8, d.list.items[d.list.items.len - 1].message, "repeated eigenvalue") != null);
+}
+
+test "STAT-DATASET-005 TYPE=EST reserved variables labels lengths and symmetric COV block" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var d = diag.Diagnostics.init(a);
+    const ds_in = try a.create(data.Dataset);
+    ds_in.* = data.Dataset.init(a, "s");
+    for ([_][]const u8{ "x", "z", "y" }) |n| _ = try ds_in.addColumn(n, .num);
+    ds_in.columns.items[1].label = "Zed label";
+    const xs = [_]f64{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+    const zs = [_]f64{ 1, 1, 2, 1, 3, 2, 4, 3, 5, 3, 5, 4 };
+    const ys = [_]f64{ 4, 6, 7, 9, 13, 12, 17, 19, 20, 23, 25, 24 };
+    for (xs, zs, ys) |x, z, y| try ds_in.appendRow(&.{ .{ .num = x }, .{ .num = z }, .{ .num = y } });
+    try lib.put("s", ds_in);
+    try execute(a, &lib, &d, "proc reg data=s outest=est covout noprint; model y=x z; run; quit;");
+    const ds = lib.find("est").?;
+    try std.testing.expectEqualStrings("EST", ds.ds_type.?);
+    // SAS 9.4M9 PROC CONTENTS of this OUTEST= set (tests/corpus/stat_dataset005_reg_est).
+    const names = [_][]const u8{ "_MODEL_", "_TYPE_", "_NAME_", "_DEPVAR_", "_RMSE_", "Intercept", "x", "z", "y" };
+    const lens = [_]usize{ 32, 8, 9, 9, 8, 8, 8, 8, 8 };
+    const labels = [_]?[]const u8{ "Label of model", "Type of statistics", "Variable names for rows of estimated COV", "Dependent variable", "Root mean squared error", "Intercept", null, "Zed label", null };
+    try std.testing.expectEqual(names.len, ds.columns.items.len);
+    for (names, lens, labels, ds.columns.items) |name, len, label, column| {
+        try std.testing.expectEqualStrings(name, column.name);
+        try std.testing.expectEqual(len, column.len.?);
+        if (label) |l| try std.testing.expectEqualStrings(l, column.label.?) else try std.testing.expect(column.label == null);
+    }
+    try std.testing.expectEqual(@as(usize, 4), ds.rows.items.len);
+    // Exact rationals (independent normal equations): b = (787/590, 2681/1475, 1841/2950),
+    // MSE = 17843/13275, COV = (X'X)^-1 * MSE.
+    try close(787.0 / 590.0, number(ds, 0, "Intercept"));
+    try close(2681.0 / 1475.0, number(ds, 0, "x"));
+    try close(1841.0 / 2950.0, number(ds, 0, "z"));
+    try close(@sqrt(17843.0 / 13275.0), number(ds, 0, "_RMSE_"));
+    const cov = [3][3]f64{
+        .{ 303331.0 / 522150.0, -17843.0 / 870250.0, -463918.0 / 3916125.0 },
+        .{ -17843.0 / 870250.0, 1266853.0 / 39161250.0, -874307.0 / 13053750.0 },
+        .{ -463918.0 / 3916125.0, -874307.0 / 13053750.0, 2551549.0 / 13053750.0 },
+    };
+    const cols = [_][]const u8{ "Intercept", "x", "z" };
+    for (0..3) |j| {
+        try std.testing.expectEqualStrings(cols[j], text(ds, j + 1, "_NAME_"));
+        try std.testing.expect(std.math.isNan(number(ds, j + 1, "y")));
+        for (0..3) |k| {
+            try close(cov[j][k], number(ds, j + 1, cols[k]));
+            // Symmetric matrix: bit-equal mirror entries.
+            try std.testing.expectEqual(number(ds, j + 1, cols[k]), number(ds, k + 1, cols[j]));
+        }
+    }
+    try std.testing.expect(!d.hasErrors());
 }
