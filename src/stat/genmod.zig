@@ -67,6 +67,11 @@ pub const Spec = struct {
     namelen: usize = 20,
     order: classes.Order = .formatted,
     rorder: classes.Order = .formatted,
+    /// STAT-GENMOD-004 response variable options (p.3545): MODEL y(DESCENDING),
+    /// y(EVENT='c'), y(REF='c'). The quoted category is the formatted value.
+    response_descending: bool = false,
+    response_event: ?[]const u8 = null,
+    response_ref: ?[]const u8 = null,
     // Roles.
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
@@ -364,7 +369,34 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 j += 2;
             }
             // p.3544: MODEL response <(variable-options)> = ...
-            if (at(t, j, .lparen)) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: response variable options are not implemented (STAT-GENMOD-004)", .{});
+            // STAT-GENMOD-004 (SAS 9.4, verified): DESCENDING, EVENT='c' and
+            // REF='c'; ORDER=, keyword EVENT=/REF= forms and repeats stay gaps.
+            s.response_descending = false;
+            s.response_event = null;
+            s.response_ref = null;
+            if (at(t, j, .lparen)) {
+                if (s.trials != null) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: response variable options with events/trials syntax are not verified (STAT-GENMOD-004)", .{});
+                j += 1;
+                var count: usize = 0;
+                while (j < end and !at(t, j, .rparen)) : (count += 1) {
+                    if (count > 0) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: several response variable options are not verified (STAT-GENMOD-004)", .{});
+                    if (!at(t, j, .name)) return invalid(cx, t, j);
+                    const option = t[j].text;
+                    if (eq(option, "descending") or eq(option, "desc")) {
+                        s.response_descending = true;
+                        j += 1;
+                    } else if (eq(option, "event") or eq(option, "ref")) {
+                        if (!at(t, j + 1, .eq)) return invalid(cx, t, j + 1);
+                        if (!at(t, j + 2, .string)) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: response option {s}= with a keyword value is not implemented (STAT-GENMOD-004)", .{option});
+                        if (eq(option, "event")) s.response_event = t[j + 2].text else s.response_ref = t[j + 2].text;
+                        j += 3;
+                    } else if (eq(option, "order")) {
+                        return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: the ORDER= response variable option is not implemented (STAT-GENMOD-004)", .{});
+                    } else return invalid(cx, t, j);
+                }
+                if (!at(t, j, .rparen)) return invalid(cx, t, j);
+                j += 1;
+            }
             if (!at(t, j, .eq)) return invalid(cx, t, j);
             j += 1;
             while (j < end and !at(t, j, .slash)) : (j += 1) {
@@ -785,6 +817,19 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try logit.run(cx, &body, s, selections[0], groups[0].rows, l0);
         return out.appendSlice(a, body.items);
     }
+    // STAT-GENMOD-004: binary response with DIST=BINOMIAL (Response Level Ordering).
+    if (s.trials == null) if (s.dist) |d| if (eq(d, "binomial") or eq(d, "bin") or eq(d, "b")) {
+        if (groups.len != 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: BY groups or an empty input with a binary response are not verified (STAT-GENMOD-004 remaining gap)", .{});
+        if (selections[0].used == 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: a binary response without valid observations is not verified (STAT-GENMOD-004 remaining gap)", .{});
+        if (selections[0].used < selections[0].read) return proc.failGap(cx.diags, l0, "PROC GENMOD: dropped observations (Missing Values line) with a binary response are not verified (STAT-GENMOD-004 remaining gap)", .{});
+        try namelenGap(cx, s, l0);
+        if (s.format_nonclass) return proc.failGap(cx.diags, l0, "PROC GENMOD: FORMAT on a non-CLASS variable (or the response) with a binary response is not verified (STAT-GENMOD-004)", .{});
+        var body: Out = .empty;
+        try logit.runBinary(cx, &body, s, selections[0], groups[0].rows, l0);
+        return out.appendSlice(a, body.items);
+    };
+    if (s.response_descending or s.response_event != null or s.response_ref != null)
+        return proc.failGap(cx.diags, l0, "PROC GENMOD: response variable options outside the binary binomial model are not verified (STAT-GENMOD-004)", .{});
     // STAT-GENMOD-002 fits the Normal model with an identity or log link.
     // Everything else stays a loud gap: nothing is printed for the step.
     if (s.dist) |d| if (!eq(d, "normal") and !eq(d, "nor") and !eq(d, "n"))
@@ -795,7 +840,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.trials != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: events/trials responses are not implemented (STAT-GENMOD-005)", .{});
     if ((s.frequency != null or s.weight != null) and s.output != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: OUTPUT with FREQ or WEIGHT is not verified against SAS output (STAT-GENMOD-018)", .{});
     if (ds.columns.items[s.response].type != .num) return cx.diags.fail(error.ParseError, l0, "PROC GENMOD: the response variable must be numeric for DIST=NORMAL", .{});
-    if (s.rorder_given) return proc.failGap(cx.diags, l0, "PROC GENMOD: RORDER= with DIST=NORMAL is not verified", .{});
+    if (s.rorder_given and s.descending) return proc.failGap(cx.diags, l0, "PROC GENMOD: RORDER= together with DESCENDING for DIST=NORMAL is not verified", .{});
     try namelenGap(cx, s, l0);
     for (s.effects, 0..) |ci, j| if (has(s.effects[0..j], ci))
         return proc.failGap(cx.diags, l0, "PROC GENMOD: a repeated MODEL effect is not verified", .{});
@@ -845,6 +890,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     // SAS 9.4 (verified): DESCENDING with DIST=NORMAL only draws this NOTE.
     if (s.descending) try cx.diags.note(l0, "The DESCENDING option applies only to the multinomial distribution with ordinal response.", .{});
+    // SAS 9.4 (verified, STAT-GENMOD-004): RORDER= with DIST=NORMAL only draws this NOTE.
+    if (s.rorder_given) try cx.diags.note(l0, "The RORDER= option is appropriate only for the multinomial distribution with ordinal response or the binomial distribution with binary response. The option is not used.", .{});
 
     const p = s.effects.len + 1;
     var result: ?*Dataset = null;

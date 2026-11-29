@@ -20,6 +20,8 @@ const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
 const Value = @import("../value.zig").Value;
 const genmod = @import("genmod.zig");
+const classes = @import("class_levels.zig");
+const io = @import("../io.zig");
 const kernel = @import("genmod_binomial.zig");
 const chiTail = @import("logistic_fit.zig").chiTail;
 const A = std.mem.Allocator;
@@ -167,6 +169,23 @@ fn centered(a: A, out: *Out, title: []const u8, width: usize) !void {
     try out.append(a, '\n');
 }
 
+/// A listing NOTE wrapped at LINESIZE: SAS 9.4 (verified at LINESIZE=160, a
+/// 270-character note) breaks after the last blank that keeps the line,
+/// trailing blank included, shorter than LINESIZE.
+fn wrapped(a: A, out: *Out, text: []const u8, ls: usize) !void {
+    var rest = text;
+    while (rest.len >= ls) {
+        var cut: usize = ls - 1;
+        while (cut > 0 and rest[cut - 1] != ' ') cut -= 1;
+        if (cut == 0) cut = ls - 1;
+        try out.appendSlice(a, rest[0..cut]);
+        try out.append(a, '\n');
+        rest = rest[cut..];
+    }
+    try out.appendSlice(a, rest);
+    try out.append(a, '\n');
+}
+
 const Result = struct {
     full: Design,
     /// Per design column: true = aliased (DF 0).
@@ -178,6 +197,7 @@ const Result = struct {
     upper: []const f64,
     events: f64,
     trials: f64,
+    binary: ?Binary = null,
 };
 
 fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits, r: Result) !void {
@@ -185,7 +205,12 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try out.appendSlice(a, "\nThe GENMOD Procedure\n\n");
     const upper = try std.ascii.allocUpperString(a, s.data_name);
     const data_name = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{upper}) else upper;
-    const info = [_][2][]const u8{
+    const info: []const [2][]const u8 = if (r.binary != null) &.{
+        .{ "Data Set", data_name },
+        .{ "Distribution", "Binomial" },
+        .{ "Link Function", "Logit" },
+        .{ "Dependent Variable", ds.columns.items[s.response].name },
+    } else &.{
         .{ "Data Set", data_name },
         .{ "Distribution", "Binomial" },
         .{ "Link Function", "Logit" },
@@ -193,13 +218,18 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         .{ "Response Variable (Trials)", ds.columns.items[s.trials.?].name },
     };
     var value_width: usize = 0;
-    for (info) |row| value_width = @max(value_width, row[1].len);
-    // SAS 9.4 (verified, STAT-GENMOD-001 2026-11-29, width 38 and 39): the
-    // Model Information title puts an odd remainder's extra blank on the right.
-    try centeredFloor(a, out, "Model Information", 30 + value_width);
+    var label_width: usize = 0;
+    for (info) |row| {
+        value_width = @max(value_width, row[1].len);
+        label_width = @max(label_width, row[0].len);
+    }
+    // SAS 9.4 (verified, STAT-GENMOD-001 2026-11-29, width 38 and 39; binary
+    // response widths 30 and 31, STAT-GENMOD-004): the Model Information
+    // title puts an odd remainder's extra blank on the right.
+    try centeredFloor(a, out, "Model Information", label_width + 4 + value_width);
     try out.append(a, '\n');
     for (info) |row| {
-        try padRight(a, out, row[0], 26);
+        try padRight(a, out, row[0], label_width);
         try padLeft(a, out, row[1], value_width + 4);
         try out.append(a, '\n');
     }
@@ -230,9 +260,31 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         try out.appendSlice(a, "\n\n");
     }
 
-    try centered(a, out, "Response Profile", 33);
-    try out.appendSlice(a, " \n Ordered    Binary          Total\n   Value    Outcome     Frequency\n\n");
-    try out.print(a, "       1    Event   {d:>13.0}\n       2    Nonevent{d:>13.0}\n\n\n", .{ r.events, r.trials - r.events });
+    if (r.binary) |b| {
+        // SAS 9.4 (verified, STAT-GENMOD-004: value widths 1 and 3): the value
+        // column is as wide as the response name or its widest level.
+        const name = ds.columns.items[s.response].name;
+        const w = @max(name.len, @max(b.labels[0].len, b.labels[1].len));
+        try centeredFloor(a, out, "Response Profile", 25 + w);
+        try out.appendSlice(a, " \n Ordered");
+        try padLeft(a, out, "Total", w + 17);
+        try out.appendSlice(a, "\n   Value    ");
+        try padRight(a, out, name, w);
+        try out.appendSlice(a, "    Frequency\n\n");
+        for (b.labels, b.counts, 1..) |label, count, k| {
+            try out.print(a, "{d:>8}    ", .{k});
+            try padRight(a, out, label, w);
+            try out.print(a, "{d:>13.0}\n", .{count});
+        }
+        try out.append(a, '\n');
+        // ponytail: an unset LINESIZE uses 132, as factor.zig does.
+        try wrapped(a, out, b.note, if (io.global_linesize == 0) 132 else io.global_linesize);
+        try out.appendSlice(a, "\n\n");
+    } else {
+        try centered(a, out, "Response Profile", 33);
+        try out.appendSlice(a, " \n Ordered    Binary          Total\n   Value    Outcome     Frequency\n\n");
+        try out.print(a, "       1    Event   {d:>13.0}\n       2    Nonevent{d:>13.0}\n\n\n", .{ r.events, r.trials - r.events });
+    }
 
     const f = r.fit;
     const n: f64 = @floatFromInt(sel.used);
@@ -241,13 +293,15 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try centered(a, out, "Criteria For Assessing Goodness Of Fit", 64);
     try out.appendSlice(a, " \nCriterion                     DF           Value        Value/DF\n\n");
     // The scale is held fixed at 1, so the scaled statistics equal the unscaled ones.
-    for ([_][]const u8{ "Deviance", "Scaled Deviance", "Pearson Chi-Square", "Scaled Pearson X2" }, [_]f64{ f.deviance, f.deviance, f.pearson, f.pearson }) |label, value| {
+    // SAS 9.4 (verified, STAT-GENMOD-004): a binary response omits these rows
+    // ("not computed since the AGGREGATE option is not specified").
+    if (r.binary == null) for ([_][]const u8{ "Deviance", "Scaled Deviance", "Pearson Chi-Square", "Scaled Pearson X2" }, [_]f64{ f.deviance, f.deviance, f.pearson, f.pearson }) |label, value| {
         try padRight(a, out, label, 24);
         try number(a, out, df, 0, 8);
         try number(a, out, value, 4, 16);
         try number(a, out, value / df, 4, 16);
         try out.append(a, '\n');
-    }
+    };
     // The fixed scale is not a parameter: k regression coefficients, n observations.
     const aic = -2 * f.full_loglik + 2 * k;
     for ([_][]const u8{ "Log Likelihood", "Full Log Likelihood", "AIC (smaller is better)", "AICC (smaller is better)", "BIC (smaller is better)" }, [_]f64{ f.loglik, f.full_loglik, aic, aic + 2 * k * (k + 1) / (n - k - 1), -2 * f.full_loglik + k * @log(n) }) |label, value| {
@@ -323,6 +377,94 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
 /// selected the observations (one group, no BY) and rejected later statements.
 pub fn run(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, rows: []const []const Value, l0: usize) diag.Error!void {
     const a = cx.arena;
+    const limits = try prelude(cx, s, l0);
+    const r = try a.alloc(f64, sel.used);
+    const n = try a.alloc(f64, sel.used);
+    var events: f64 = 0;
+    var trials: f64 = 0;
+    for (sel.rows, 0..) |ri, i| {
+        r[i] = rows[ri][s.response].num;
+        n[i] = rows[ri][s.trials.?].num;
+        // p.3544 calls such observations not valid; how SAS counts and reports
+        // them, and noninteger counts in the printed totals, is not verified.
+        if (!kernel.validObservation(r[i], n[i]))
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: an observation with invalid events/trials values (events<0, trials<=0 or events>trials) is not verified", .{});
+        if (r[i] != @floor(r[i]) or n[i] != @floor(n[i]))
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: noninteger events/trials values are not verified", .{});
+        events += r[i];
+        trials += n[i];
+    }
+    try fitAndRender(cx, out, s, sel, rows, l0, limits, r, n, events, trials, null);
+}
+
+/// STAT-GENMOD-004 (Response Level Ordering, pp.3603–3604): the binary
+/// response `MODEL y = ... / DIST=BINOMIAL`. The response levels are ordered
+/// by RORDER= (default FORMATTED), reversed by PROC DESCENDING or the
+/// response option DESCENDING (both together reverse once); EVENT='c' puts
+/// that level first, REF='c' the other. The first ordered level is the event.
+/// SAS 9.4 (verified, 2026-11-29 runs): Model Information shows "Dependent
+/// Variable", the Response Profile lists the two levels, the modeling NOTE is
+/// printed (with the DESCENDING advice unless PROC DESCENDING or RORDER= was
+/// given), and the fit statistics omit the deviance and Pearson rows.
+pub fn runBinary(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, rows: []const []const Value, l0: usize) diag.Error!void {
+    const a = cx.arena;
+    const limits = try prelude(cx, s, l0);
+    const ds = s.input.ds;
+    const name = ds.columns.items[s.response].name;
+    const mask = try a.alloc(bool, rows.len);
+    @memset(mask, false);
+    for (sel.rows) |ri| mask[ri] = true;
+    const levels = try classes.build(a, ds, rows, s.response, .{ .order = s.rorder, .include_rows = mask, .freq_ties = .shell_formatted });
+    if (levels.levels.len > 2) {
+        try cx.diags.recoverableErr(l0, "The response variable {s} has {d} levels. A binary response must have two levels.", .{ name, levels.levels.len });
+        return cx.diags.fail(error.ParseError, l0, "No valid observations due to invalid or missing values in the response, explanatory, offset, frequency, or weight variable.", .{});
+    }
+    if (levels.levels.len < 2) return proc.failGap(cx.diags, l0, "PROC GENMOD: a binary response with a single level is not verified (STAT-GENMOD-004)", .{});
+    if ((s.response_event != null or s.response_ref != null) and (s.descending or s.response_descending or s.rorder_given))
+        return proc.failGap(cx.diags, l0, "PROC GENMOD: EVENT=/REF= together with DESCENDING or RORDER= is not verified (STAT-GENMOD-004)", .{});
+    // Ordered value 1 is `first`, the event.
+    var first: usize = if (s.descending or s.response_descending) 1 else 0;
+    const chosen = s.response_event orelse s.response_ref;
+    if (chosen) |c| {
+        const want = std.mem.trimEnd(u8, c, " ");
+        var found: ?usize = null;
+        for (levels.levels, 0..) |level, k| if (std.mem.eql(u8, std.mem.trim(u8, level.label, " "), want)) {
+            found = k;
+        };
+        const k = found orelse return proc.failGap(cx.diags, l0, "PROC GENMOD: an EVENT=/REF= category that is not a response level is not verified (STAT-GENMOD-004)", .{});
+        first = if (s.response_event != null) k else 1 - k;
+    }
+    const r = try a.alloc(f64, sel.used);
+    const n = try a.alloc(f64, sel.used);
+    var events: f64 = 0;
+    for (sel.rows, 0..) |ri, i| {
+        r[i] = if (levels.row_to_level[ri].? == first) 1 else 0;
+        n[i] = 1;
+        events += r[i];
+    }
+    const event_label = std.mem.trim(u8, levels.levels[first].label, " ");
+    const other_label = std.mem.trim(u8, levels.levels[1 - first].label, " ");
+    var note: Out = .empty;
+    try note.print(a, "PROC GENMOD is modeling the probability that {s}='{s}'.", .{ name, event_label });
+    if (!s.descending and !s.rorder_given)
+        try note.print(a, " One way to change this to model the probability that {s}='{s}' is to specify the DESCENDING option in the PROC statement.", .{ name, other_label });
+    const binary: Binary = .{
+        .labels = .{ event_label, other_label },
+        .counts = .{ events, @as(f64, @floatFromInt(sel.used)) - events },
+        .note = note.items,
+    };
+    try fitAndRender(cx, out, s, sel, rows, l0, limits, r, n, events, @floatFromInt(sel.used), binary);
+}
+
+/// The binary response's Response Profile and modeling NOTE.
+const Binary = struct {
+    labels: [2][]const u8,
+    counts: [2]f64,
+    note: []const u8,
+};
+
+/// Distribution/link and MODEL option checks shared by both binomial forms.
+fn prelude(cx: proc.ProcCtx, s: genmod.Spec, l0: usize) diag.Error!Limits {
     if (s.dist) |d| {
         if (!eq(d, "binomial") and !eq(d, "bin") and !eq(d, "b"))
             return proc.failGap(cx.diags, l0, "PROC GENMOD: events/trials responses with DIST={s} are not verified (only DIST=BINOMIAL)", .{d});
@@ -346,23 +488,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, r
     if (s.output != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: OUTPUT for a binomial model is not implemented (STAT-GENMOD-018)", .{});
     for (s.effects, 0..) |ci, j| if (std.mem.indexOfScalar(usize, s.effects[0..j], ci) != null)
         return proc.failGap(cx.diags, l0, "PROC GENMOD: a repeated MODEL effect is not verified", .{});
+    return limits;
+}
 
-    const r = try a.alloc(f64, sel.used);
-    const n = try a.alloc(f64, sel.used);
-    var events: f64 = 0;
-    var trials: f64 = 0;
-    for (sel.rows, 0..) |ri, i| {
-        r[i] = rows[ri][s.response].num;
-        n[i] = rows[ri][s.trials.?].num;
-        // p.3544 calls such observations not valid; how SAS counts and reports
-        // them, and noninteger counts in the printed totals, is not verified.
-        if (!kernel.validObservation(r[i], n[i]))
-            return proc.failGap(cx.diags, l0, "PROC GENMOD: an observation with invalid events/trials values (events<0, trials<=0 or events>trials) is not verified", .{});
-        if (r[i] != @floor(r[i]) or n[i] != @floor(n[i]))
-            return proc.failGap(cx.diags, l0, "PROC GENMOD: noninteger events/trials values are not verified", .{});
-        events += r[i];
-        trials += n[i];
-    }
+fn fitAndRender(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, rows: []const []const Value, l0: usize, limits: Limits, r: []const f64, n: []const f64, events: f64, trials: f64, binary: ?Binary) diag.Error!void {
+    const a = cx.arena;
     const full = try design(a, s, sel, rows);
     const alias = try kernel.aliased(a, full.x, sel.used, full.p, kernel.singular_default);
     // Only the documented GLM-parameterization dependence (the last level of a
@@ -411,7 +541,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, r
     }
     // AICC with fewer observations than parameters + 1 is not verified.
     if (sel.used < f.q + 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: AICC with fewer observations than parameters plus one is not verified", .{});
-    try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials });
+    try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials, .binary = binary });
+    if (binary) |b| {
+        try cx.diags.note(0, "{s}", .{b.note});
+        try cx.diags.note(0, "The Pearson chi-square and deviance are not computed since the AGGREGATE option is not specified.", .{});
+    }
     try cx.diags.note(0, "Algorithm converged.", .{});
     try cx.diags.note(0, "The scale parameter was held fixed.", .{});
 }

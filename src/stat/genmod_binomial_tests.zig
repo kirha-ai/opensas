@@ -282,3 +282,97 @@ test "STAT-GENMOD-003 separation is a loud gap, never a finite estimate" {
     try expect(diag.gapHit());
     try expectEqual(@as(usize, 0), out.items.len);
 }
+
+test "STAT-GENMOD-004 binary response level ordering (hand-derived intercept-only fits)" {
+    // r takes 3 three times and 6 once. Intercept-only logit: the estimate is
+    // logit of the first ordered level's share: ln(3/1) = 1.0986 with 3 first,
+    // -1.0986 with 6 first; se = sqrt(1/(4 * .75 * .25)) = 1.1547.
+    const rows = [_]Row{
+        .{ .c = "a", .x = 1, .r = 3, .n = 10 },
+        .{ .c = "b", .x = 2, .r = 6, .n = 10 },
+        .{ .c = "a", .x = 4, .r = 3, .n = 10 },
+        .{ .c = "b", .x = 8, .r = 3, .n = 10 },
+    };
+    const Case = struct { source: []const u8, first: []const u8, events: []const u8, intercept: []const u8, advice: bool };
+    const cases = [_]Case{
+        .{ .source = "proc genmod data=sample; model r = / dist=bin; run;", .first = "3", .events = "3", .intercept = "1.0986", .advice = true },
+        .{ .source = "proc genmod data=sample descending; model r = / dist=bin; run;", .first = "6", .events = "1", .intercept = "-1.0986", .advice = false },
+        .{ .source = "proc genmod data=sample; model r(desc) = / dist=bin; run;", .first = "6", .events = "1", .intercept = "-1.0986", .advice = true },
+        .{ .source = "proc genmod data=sample desc; model r(descending) = / dist=bin; run;", .first = "6", .events = "1", .intercept = "-1.0986", .advice = false },
+        // RORDER=DATA: 3 appears first; RORDER=FREQ: 3 is the most frequent.
+        .{ .source = "proc genmod data=sample rorder=data; model r = / dist=bin; run;", .first = "3", .events = "3", .intercept = "1.0986", .advice = false },
+        .{ .source = "proc genmod data=sample rorder=freq descending; model r = / dist=bin; run;", .first = "6", .events = "1", .intercept = "-1.0986", .advice = false },
+        .{ .source = "proc genmod data=sample; model r(event='6') = / dist=bin; run;", .first = "6", .events = "1", .intercept = "-1.0986", .advice = true },
+        .{ .source = "proc genmod data=sample; model r(ref='6') = / dist=bin; run;", .first = "3", .events = "3", .intercept = "1.0986", .advice = true },
+    };
+    for (cases) |case| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer e.arena.deinit();
+        try e.init(&rows);
+        var out: std.ArrayList(u8) = .empty;
+        genmod.run(e.cx(), &out, try e.tokens(case.source)) catch |err| {
+            std.debug.print("failed: {s}\n", .{case.source});
+            return err;
+        };
+        const text = out.items;
+        const a = e.arena.allocator();
+        const wanted = [_][]const u8{
+            "Dependent Variable",
+            try std.fmt.allocPrint(a, "Number of Events{s:>23}", .{case.events}),
+            try std.fmt.allocPrint(a, "       1    {s}", .{case.first}),
+            try std.fmt.allocPrint(a, "PROC GENMOD is modeling the probability that r='{s}'.", .{case.first}),
+            try std.fmt.allocPrint(a, "Intercept     1{s:>12}      1.1547", .{case.intercept}),
+        };
+        for (wanted) |w| expect(std.mem.indexOf(u8, text, w) != null) catch |err| {
+            std.debug.print("case {s}\nmissing: {s}\n---\n{s}\n", .{ case.source, w, text });
+            return err;
+        };
+        try expectEqual(case.advice, std.mem.indexOf(u8, text, "One way to change this") != null);
+        try expect(std.mem.indexOf(u8, text, "Deviance") == null);
+    }
+}
+
+test "STAT-GENMOD-004 response options and effects: loud boundaries" {
+    const Case = struct { source: []const u8, rc: u8 };
+    const cases = [_]Case{
+        // rc 1 (SAS 9.4, verified): more than two response levels with DIST=BINOMIAL.
+        .{ .source = "proc genmod; model x = r / dist=bin; run;", .rc = 1 },
+        // rc 1: not a response option.
+        .{ .source = "proc genmod; model r(frobnicate) = x / dist=bin; run;", .rc = 1 },
+        // rc 2: valid SAS that stays a gap.
+        .{ .source = "proc genmod; model r(order=data) = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(event=first) = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(event='9') = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod descending; model r(event='3') = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(descending event='3') = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r/n(descending) = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model x(descending) = r; run;", .rc = 2 },
+        .{ .source = "proc genmod rorder=data descending; model x = r; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c; model x = c r c*r; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c; model r = c x(c) / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c; model r = c|x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r = x / dist=bin; by n; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r = x / dist=bin; freq n; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r = x / dist=bin link=probit; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r = x / dist=bin; format r 8.; run;", .rc = 2 },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (cases) |case| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+        try e.init(&sample);
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        const result = genmod.run(e.cx(), &out, try e.tokens(case.source));
+        std.testing.expectError(error.ParseError, result) catch |err| {
+            std.debug.print("unexpected result for: {s}\n", .{case.source});
+            return err;
+        };
+        expectEqual(case.rc, diag.exitCode(diag.gapHit(), e.diags.hasErrors())) catch |err| {
+            std.debug.print("unexpected exit class for: {s}\n", .{case.source});
+            return err;
+        };
+        try expectEqual(@as(usize, 0), out.items.len);
+    }
+}
