@@ -37,6 +37,9 @@ pub const Spec = struct {
     /// STRATA / ORDER=INTERNAL: levels ordered by unformatted value even for
     /// a formatted variable (SAS run; the default is ORDER=FORMATTED).
     strata_internal: bool = false,
+    /// STRATA / MISSING: missing levels are valid strata, exactly as the
+    /// PROC MISSING option (SAS run: identical listings).
+    strata_missing: bool = false,
     /// STRATA `var(list)`: ascending cut points of the single STRATA
     /// variable (physical p.5664); intervals are closed on the left.
     strata_cuts: ?[]const f64 = null,
@@ -237,6 +240,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var cols: std.ArrayList(usize) = .empty;
             var j = i + 1;
             s.strata_internal = false;
+            s.strata_missing = false;
             s.strata_cuts = null;
             var cut_seen = false;
             while (j < end) : (j += 1) {
@@ -247,8 +251,16 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                     var o = j + 1;
                     while (o < end) {
                         if (kw(t, o, "order") and at(t, o + 1, .eq) and o + 2 < end) {
-                            if (kw(t, o + 2, "internal")) s.strata_internal = true else if (kw(t, o + 2, "formatted")) s.strata_internal = false else if (kw(t, o + 2, "data") or kw(t, o + 2, "freq")) return gap(cx, t[o].line, "STRATA ORDER={s} is not implemented", .{t[o + 2].text}) else return invalid(cx, t, o + 2);
+                            // SAS run: ORDER=DATA and ORDER=FREQ are syntax
+                            // errors ("expecting one of the following:
+                            // FORMATTED, INTERNAL"), the step stops.
+                            if (kw(t, o + 2, "internal")) s.strata_internal = true else if (kw(t, o + 2, "formatted")) s.strata_internal = false else return invalid(cx, t, o + 2);
                             o += 3;
+                            continue;
+                        }
+                        if (kw(t, o, "missing")) {
+                            s.strata_missing = true;
+                            o += 1;
                             continue;
                         }
                         return gap(cx, t[o].line, "STRATA option {s} is not implemented", .{t[o].text});
@@ -342,7 +354,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (!time_seen) return cx.diags.fail(error.ParseError, 0, "PROC LIFETEST: TIME statement required", .{});
     for (formats.items) |f| if (ds.indexOf(f.name) == null) return cx.diags.fail(error.ParseError, t[0].line, "Variable {s} not found.", .{f.name});
     s.input.ds = try by.withFormats(cx.arena, ds, formats.items);
-    s.ids = ids.items;
+    // SAS run (`id id nid`): numeric ID columns are listed before character
+    // ones, each group in statement order.
+    var ordered: std.ArrayList(usize) = .empty;
+    for ([_]bool{ true, false }) |want_num| for (ids.items) |c| if ((ds.columns.items[c].type == .num) == want_num) try ordered.append(cx.arena, c);
+    s.ids = ordered.items;
     const pb = try bys.resolve(cx.arena, ds, cx.diags);
     const cols = try cx.arena.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
@@ -449,7 +465,7 @@ pub fn select(a: A, s: Spec, rows_in: []const []const Value) !Selected {
     const c = try survival.classifyRight(a, .{
         .response = .{ .right = .{ .time = s.time, .censor = s.censor, .censor_values = s.censor_values } },
         .strata = s.strata,
-        .missing = s.missing,
+        .missing = s.missing or s.strata_missing,
         .frequency = s.frequency,
         .notruncate = s.notruncate,
         .weight = s.weight,
@@ -967,6 +983,67 @@ fn weightCell(a: A, out: *Out, x: f64) !void {
     try padRight(a, out, if (@abs(x) < 1e-9) "0" else try fixed(a, x, 4), 12);
 }
 
+/// The listing NOTE after the censoring summary when selection dropped
+/// observations (SAS runs: "NOTE: 3 observations with invalid time,
+/// censoring, or strata values were deleted.", "1 observation with invalid
+/// time values was deleted."): the roles present, in the order time,
+/// censoring, frequency, weight, strata; one BY group counts its own rows.
+fn deletedNote(a: A, body: *Out, s: Spec, sel: Selected) !void {
+    const dropped = sel.read - sel.obs.len;
+    if (dropped == 0) return;
+    var roles: [5][]const u8 = undefined;
+    var n: usize = 0;
+    for ([_]struct { on: bool, name: []const u8 }{
+        .{ .on = true, .name = "time" },
+        .{ .on = s.censor != null, .name = "censoring" },
+        .{ .on = s.frequency != null, .name = "frequency" },
+        .{ .on = s.weight != null, .name = "weight" },
+        .{ .on = s.strata.len > 0, .name = "strata" },
+    }) |r| if (r.on) {
+        roles[n] = r.name;
+        n += 1;
+    };
+    var list: Out = .empty;
+    for (roles[0..n], 0..) |r, k| {
+        if (k > 0) try list.appendSlice(a, if (n == 2) " or " else if (k == n - 1) ", or " else ", ");
+        try list.appendSlice(a, r);
+    }
+    if (dropped == 1)
+        try body.print(a, "\nNOTE: 1 observation with invalid {s} values was deleted.\n", .{list.items})
+    else
+        try body.print(a, "\nNOTE: {d} observations with invalid {s} values were deleted.\n", .{ dropped, list.items });
+}
+
+/// Indent of the centred "Product-Limit Survival Estimates" title: the
+/// table ends at column 65, 73 with a Freq column, plus 4 and the width of
+/// each ID column; the title is centred with the odd space on the left
+/// (SAS listings: 17, 21, 23, 25, 27 and 29).
+fn titleIndent(s: Spec, weighted: bool) usize {
+    if (weighted) return 25;
+    var w: usize = if (s.frequency != null) 73 else 65;
+    for (s.ids) |c| w += 4 + idWidth(s.input.ds.columns.items[c]);
+    return (w - 31) / 2;
+}
+
+/// ID column width: the length of a character variable, 8 for a numeric one.
+fn idWidth(info: anytype) usize {
+    return if (info.type == .char) info.len orelse 8 else 8;
+}
+
+/// The ID cells of one product-limit row (`row` null: the time-0 row, blank
+/// character and `.` numeric cells), each 4 spaces plus the column width.
+fn idCells(a: A, body: *Out, s: Spec, sel: Selected, row: ?usize) !void {
+    const ds = s.input.ds;
+    for (s.ids) |c| {
+        const info = ds.columns.items[c];
+        try body.appendSlice(a, "    ");
+        if (info.type == .num) {
+            const x = if (row) |r| sel.rows[r][c].num else std.math.nan(f64);
+            try padRight(a, body, if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNum(a, x), " "), idWidth(info));
+        } else try padLeft(a, body, if (row) |r| std.mem.trimEnd(u8, sel.rows[r][c].str, " ") else "", idWidth(info));
+    }
+}
+
 /// One estimates page: product-limit table, quartiles and restricted mean.
 /// `two_digit`: the largest stratum has 10-99 observations, which moves the
 /// Number Failed/Left columns one place right (SAS listings).
@@ -974,7 +1051,6 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
     const ds = s.input.ds;
     const time_name = ds.columns.items[s.time].name;
     const weighted = s.weight != null;
-    const id_col: ?usize = if (s.ids.len == 1) s.ids[0] else null;
     try pageHead(a, body, s, byline);
     // Without STRATA the page has no stratum line (SAS listing).
     if (stratum_line) |line| try body.print(a, " \n{s}\n\n", .{line}) else try body.append(a, '\n');
@@ -985,7 +1061,13 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
         try padRight(a, body, time_name, 8);
         try body.appendSlice(a, if (weighted) "     Survival    Failure      Error       Failed       Left        Weight" else "     Survival    Failure      Error      Failed     Left");
         if (s.frequency != null) try body.appendSlice(a, "     Freq");
-        if (id_col) |c| try body.print(a, "     {s}", .{ds.columns.items[c].name});
+        for (s.ids, 0..) |c, n| {
+            const info = ds.columns.items[c];
+            // The header row's Left ends one place before the data column.
+            if (n == 0 and s.frequency == null) try body.append(a, ' ');
+            try body.appendSlice(a, "    ");
+            if (info.type == .num) try padRight(a, body, info.name, idWidth(info)) else try body.appendSlice(a, info.name);
+        }
         try body.appendSlice(a, "\n\n");
         if (weighted) {
             var sum: f64 = 0;
@@ -1002,7 +1084,11 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
         }
         // In the 10-99 layout the Freq and ID columns keep their position
         // (SAS listings without STRATA, 10 and 15 observations).
-        if (weighted) {} else if (s.frequency != null) try body.print(a, "{d:>[1]}\n", .{ 0, @as(usize, if (two_digit) 10 else 11) }) else if (id_col != null) try body.appendSlice(a, if (two_digit) "              \n" else "               \n") else try body.appendSlice(a, if (two_digit) "  \n" else "   \n");
+        if (weighted) {} else {
+            if (s.frequency != null) try body.print(a, "{d:>[1]}", .{ 0, @as(usize, if (two_digit) 10 else 11) }) else try body.appendSlice(a, if (two_digit) "  " else "   ");
+            try idCells(a, body, s, sel, null);
+            try body.append(a, '\n');
+        }
         var any_censored = false;
         for (st.rows) |row| {
             any_censored = any_censored or row.censored;
@@ -1020,13 +1106,9 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
                 continue;
             }
             if (two_digit) try body.print(a, "{d:>8}{d:>10}", .{ row.failed, row.left }) else try body.print(a, "{d:>7}{d:>10}", .{ row.failed, row.left });
-            if (s.frequency != null) {
-                try body.print(a, "{d:>[1]}\n", .{ row.freq, @as(usize, if (two_digit) 10 else 11) });
-            } else if (id_col) |c| {
-                try body.appendSlice(a, if (two_digit) "      " else "       ");
-                try padLeft(a, body, std.mem.trimEnd(u8, sel.rows[row.row][c].str, " "), 8);
-                try body.append(a, '\n');
-            } else try body.appendSlice(a, if (two_digit) "  \n" else "   \n");
+            if (s.frequency != null) try body.print(a, "{d:>[1]}", .{ row.freq, @as(usize, if (two_digit) 10 else 11) }) else try body.appendSlice(a, if (two_digit) "  " else "   ");
+            try idCells(a, body, s, sel, row.row);
+            try body.append(a, '\n');
         }
         if (any_censored) try body.appendSlice(a, "\nNOTE: The marked survival times are censored observations.\n");
         try body.appendSlice(a, "\n\n");
@@ -1084,12 +1166,13 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
         try by.appendLine(a, &tmp, s.input.ds, row, s.by_cols);
         byline = std.mem.trim(u8, tmp.items, " \n");
     }
-    const indent: usize = if (weighted) 25 else if (s.frequency != null) 21 else if (s.ids.len > 0) 23 else 17;
+    const indent = titleIndent(s, weighted);
     var body: Out = .empty;
     if (s.notable) try pageHead(a, &body, s, byline) else try stratumPage(a, &body, s, sel, st, null, byline, indent, two_digit, tdec);
     try body.appendSlice(a, if (s.notable) "\n" else "\n\n");
     try body.appendSlice(a, "Summary of the Number of Censored and Uncensored Values\n \n                                 Percent\n   Total  Failed    Censored    Censored\n\n");
     try body.print(a, "{d:>8}{d:>8}{d:>12}{s:>12}\n", .{ st.total, st.failed, st.total - st.failed, try fixed(a, 100 * @as(f64, @floatFromInt(st.total - st.failed)) / @as(f64, @floatFromInt(st.total)), 2) });
+    try deletedNote(a, &body, s, sel);
     if (!s.notable) try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
     try out.appendSlice(a, body.items);
 }
@@ -1182,8 +1265,14 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
         if (multi and missing) return gap(cx, 0, "missing levels among several STRATA variables are not verified", .{});
         // A missing level (MISSING option) is listed blank, ordered first.
         if (formatted) {
-            if (missing) return gap(cx, 0, "missing formatted STRATA levels are not verified", .{});
-            label.* = std.mem.trim(u8, try format.apply(a, val, info.format.?), " ");
+            // A missing level the format does not cover keeps its
+            // right-aligned `.` (SAS run, NOTABLE: `      .` under Rx. in
+            // the censoring summary and rank table, `.` in the covariance
+            // rows); its stratum page heading has no SAS listing.
+            if (missing and !s.notable) return gap(cx, 0, "stratum headings for missing formatted STRATA levels are not verified", .{});
+            const text = try format.apply(a, val, info.format.?);
+            label.* = if (missing) std.mem.trimEnd(u8, text, " ") else std.mem.trim(u8, text, " ");
+            if (missing and !std.mem.eql(u8, std.mem.trim(u8, text, " "), ".")) return gap(cx, 0, "formatted labels for missing STRATA levels are not verified", .{});
             if (label.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
         } else if (numeric) {
             // BEST12. text; a missing level (MISSING) prints `.` (SAS run).
@@ -1214,14 +1303,21 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     // reference listings and independent hand calculation are produced.
     const weighted = s.weight != null;
     if (weighted and (s.frequency != null or s.ids.len > 0)) return gap(cx, 0, "WEIGHT together with FREQ or ID in the survival listing is not verified", .{});
-    if (s.ids.len > 1) return gap(cx, 0, "several ID variables in the survival listing are not verified", .{});
-    if (s.ids.len > 0 and s.frequency != null) return gap(cx, 0, "ID together with FREQ in the survival listing is not verified", .{});
-    const id_col: ?usize = if (s.ids.len == 1) s.ids[0] else null;
-    if (id_col) |c| {
+    for (s.ids) |c| {
         const info = ds.columns.items[c];
-        // ponytail: the ID column is evidenced for a character variable of
-        // length 8 with a name of at most 8 characters.
-        if (info.type != .char or info.format != null or (info.len orelse 8) != 8 or info.name.len > 8) return gap(cx, 0, "ID column layout other than an unformatted $8 character variable is not verified", .{});
+        // SAS runs (unformatted character $8 and $12, numeric, two ID
+        // variables, ID after FREQ): each ID column is 4 spaces plus its
+        // width (character: the variable length, left-aligned; numeric: 8,
+        // right-aligned). ponytail: formatted ID variables (SAS widens a
+        // formatted numeric one to 12), names wider than the column,
+        // character lengths above 16 and numeric values whose BEST12. text
+        // exceeds 8 characters have no SAS listing.
+        if (info.format != null) return gap(cx, 0, "formatted ID variables in the survival listing are not verified", .{});
+        if (info.name.len > idWidth(info)) return gap(cx, 0, "ID variable names wider than their column are not verified", .{});
+        if (info.type == .char and idWidth(info) > 16) return gap(cx, 0, "character ID variables longer than 16 are not verified", .{});
+        if (info.type == .num) for (sel.rows) |row| {
+            if (!std.math.isNan(row[c].num) and std.mem.trim(u8, try format.bestNum(a, row[c].num), " ").len > 8) return gap(cx, 0, "numeric ID values wider than 8 characters are not verified", .{});
+        };
     }
     for (sel.obs) |o| if (o.freq != @floor(o.freq)) return gap(cx, 0, "noninteger FREQ values (NOTRUNCATE) are not implemented", .{});
     if (sel.obs.len == 0) return gap(cx, 0, "the result for an input without usable observations is not verified", .{});
@@ -1354,7 +1450,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     var body: Out = .empty;
     // Optional columns after Number Left: FREQ adds `Freq`, ID adds the ID
     // variable; the table title is centred over the wider table.
-    const indent: usize = if (weighted) 25 else if (s.frequency != null) 21 else if (id_col != null) 23 else 17;
+    const indent = titleIndent(s, weighted);
     // NOTABLE (physical p.5654) leaves only the censoring summary and the
     // tests: the SAS listing drops each stratum's page (estimates, quartiles,
     // mean) and the log drops the quartile-transform note.
@@ -1391,6 +1487,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     try body.appendSlice(a, "\n  Total");
     try body.appendNTimes(a, ' ', 4 + w);
     try body.print(a, "{d:>12}{d:>8}{d:>12}{s:>12}\n", .{ total, failed, total - failed, try fixed(a, 100 * @as(f64, @floatFromInt(total - failed)) / @as(f64, @floatFromInt(total)), 2) });
+    try deletedNote(a, &body, s, sel);
     // Rank table: the level column is the longer of 8 and the name;
     // covariance tables: the level column is as wide as the longest of the
     // name and the levels, every matrix column 14 (SAS listings for names of

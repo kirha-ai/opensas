@@ -3,8 +3,8 @@
  * variables first) differs from the statement order have no SAS listing
  * for the stratum page heading; the step fails visibly (D-009 gap) and
  * prints nothing. Interval lists beside other variables or with empty or
- * missing intervals, STRATA / MISSING, ORDER=DATA, strata without events
- * and options on a repeated FREQ are gap cases of the STAT-LIFETEST-001
+ * missing intervals, strata without events, fractional FREQ values,
+ * formatted ID variables and options on a repeated FREQ are gap cases of the STAT-LIFETEST-001
  * unit tests in src/stat/lifetest_tests.zig.
  * Invented data.
  */
