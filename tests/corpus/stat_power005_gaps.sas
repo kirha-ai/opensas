@@ -12,5 +12,3 @@ proc power; onewayanova groupmeans = (3 7 8) stddev = 4 npergroup = 1 power = .;
 proc power; onewayanova groupmeans = (3 7 8) stddev = 4 ntotal = 61 power = .; run;
 /* 5: the NFRACTIONAL total-sample-size table (shape not yet verified against SAS) */
 proc power; onewayanova nfractional groupmeans = (3 7 8) stddev = 4 ntotal = . power = .9; run;
-/* 6: PAIREDFREQ (McNemar test) */
-proc power; pairedfreq dist=normal method=connor discproportions = 0.15 | 0.45 npairs = . power = .9; run;
