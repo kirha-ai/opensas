@@ -69,6 +69,14 @@ const Env = struct {
         try expect(self.diags.hasErrors());
         try expectEqual(gap, diag.gapHit());
     }
+    fn runFails(self: *Env, source: []const u8) !void {
+        self.diags = diag.Diagnostics.init(self.arena.allocator());
+        diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        if (cm.run(self.cx(), &out, try lex.tokenize(self.arena.allocator(), source, &self.diags))) |_| return error.TestExpectedError else |_| {}
+        try expect(self.diags.hasErrors());
+        try expect(!diag.gapHit());
+    }
     fn runGap(self: *Env, source: []const u8) !void {
         self.diags = diag.Diagnostics.init(self.arena.allocator());
         diag.resetGap();
@@ -292,12 +300,15 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     try env.runGap("proc causalmed data=s alpha=0.025; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s decomp=2; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s casecontrol; class t m y;" ++ tail);
-    try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m / dist=normal; covar c; run;");
+    // SAS 9.4 probe 2026-11-29 (STAT-CAUSALMED-004): a CLASS outcome with
+    // DIST=NORMAL is a user error, not a gap.
+    try env.runFails("proc causalmed data=s; class t m y; mediator m=t; model y=t|m / dist=normal; covar c; run;");
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c; evaluate 'x' c=2; run;");
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c; evaluate 'x' m='1' / pshort; run;");
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c*c; run;");
-    // A three-level role is outside the binary path.
-    try env.runGap("proc causalmed data=s; class t m c; mediator m=t; model c=t|m; run;");
+    // SAS 9.4 probe 2026-11-29 (STAT-CAUSALMED-004): a CLASS outcome with
+    // more than two levels is a user error.
+    try env.runFails("proc causalmed data=s; class t m c; mediator m=t; model c=t|m; run;");
 }
 
 test "STAT-CAUSALMED-003 CLASS options merge, COVAR bar expansion, invalid forms" {
@@ -359,4 +370,31 @@ test "STAT-CAUSALMED-003 design columns: GLM coding with dependent columns dropp
     const w2 = [_]f64{ 1, 1, 0, 0 };
     const keep2 = try cm.independentColumns(arena.allocator(), &base_cols, 2, 2, &cov, 5, 4, &ones, &w2);
     try std.testing.expectEqualSlices(usize, &.{}, keep2);
+}
+
+test "STAT-CAUSALMED-004 MODEL terms: SAS user errors and loud gaps" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    // Accepted forms (p.2389): T M, M T, T M T*M, T|M, M|T.
+    try expect(!(try env.parse("proc causalmed data=s; mediator m=t; model y=m t; run;")).interaction);
+    try expect((try env.parse("proc causalmed data=s; mediator m=t; model y=t m t*m; run;")).interaction);
+    try expect((try env.parse("proc causalmed data=s; mediator m=t; model y=m|t; run;")).interaction);
+    // SAS 9.4 messages (probe 2026-11-29).
+    try env.fails("proc causalmed data=s; mediator m=t; model y=t m*t; run;", false);
+    try expect(hasMsg(&env, "You cannot specify a model that has an interaction effect between the treatment and mediator variables without also specifying the corresponding main effects in the MODEL statement."));
+    try env.fails("proc causalmed data=s; mediator m=t; model y=t; run;", false);
+    try expect(hasMsg(&env, "The main effect of the mediator variable, m, is expected to be specified in the MODEL statement."));
+    try env.fails("proc causalmed data=s; mediator m=t; model y=t m c; run;", false);
+    try expect(hasMsg(&env, "Effects of other covariates should be specified in the COVAR statement."));
+    try env.runFails("proc causalmed data=s; class t m; mediator m=t; model y=t m / link=log; run;");
+    try env.runFails("proc causalmed data=s; class t m; mediator m=t; model y=t m / dist=normal link=logit; run;");
+    // Loud gaps: NEGBIN, binary LINK=LOG, DIST=BIN without CLASS, repeated
+    // variables, DECOMP/EVALUATE/FREQ with a continuous outcome.
+    try env.runGap("proc causalmed data=s; class t m; mediator m=t; model y=t m / dist=nb; run;");
+    try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t m / link=log; run;");
+    try env.runGap("proc causalmed data=s; class t m; mediator m=t; model y=t m / dist=bin; run;");
+    try env.runGap("proc causalmed data=s; class t m; mediator m=t; model y=t m t*t; run;");
+    try env.runGap("proc causalmed data=s decomp; class t m; mediator m=t; model y=t m; run;");
+    try env.runGap("proc causalmed data=s; class t m; mediator m=t; model y=t m; evaluate 'a' m='1'; run;");
 }
