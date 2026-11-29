@@ -18,6 +18,10 @@ pub const Design = struct {
     /// Multiple of the reduced integer group-weight sum that an executable
     /// total sample size must be (2 when balanced); one sample ignores it.
     multiple: f64 = 2,
+    /// SIDES= code: 2 (two-sided F), 1 (direction of the effect), 3 = U,
+    /// 4 = L; one-sided tests use the noncentral t(N-1, sqrt(N) effect/sigma)
+    /// (S154 physical p.7887; one sample only, STAT-POWER-005).
+    sides: f64 = 2,
     pub fn valid(d: Design) bool {
         return std.math.isFinite(d.difference) and std.math.isFinite(d.sigma) and d.sigma > 0 and std.math.isFinite(d.alpha) and d.alpha > 0 and d.alpha < 1 and d.weight1 > 0 and d.weight1 < 1 and d.multiple >= 2;
     }
@@ -36,6 +40,12 @@ pub const Design = struct {
         // inferring monotonicity from large-df quantile roundoff on a plateau.
         if (d.difference == 0) return d.alpha;
         const df = n - (if (d.kind == .one_sample) @as(f64, 1) else 2);
+        if (d.sides != 2) {
+            const delta = @sqrt(n * d.factor()) * d.difference / d.sigma;
+            const upper = if (d.sides == 1) delta > 0 else d.sides == 3;
+            const t_critical = f.bisectCdf(.t, 1 - d.alpha, df, 0, -1e4, 1e4);
+            return if (upper) 1 - f.noncentralTCdf(t_critical, df, delta) else f.noncentralTCdf(-t_critical, df, delta);
+        }
         // The shared quantile solver has a fixed upper bracket. Verify it
         // contains the requested critical value before using its result.
         if (1 - d.alpha == 1 or f.betaI(df / (df + 1e7), df / 2, 0.5) > d.alpha) return std.math.nan(f64);

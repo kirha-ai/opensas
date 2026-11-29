@@ -264,6 +264,7 @@ test {
     _ = @import("stat/power.zig");
     _ = @import("stat/power_means.zig");
     _ = @import("stat/power_solver.zig");
+    _ = @import("stat/power_anova.zig");
     _ = @import("stat/reg_model_tests.zig");
     _ = @import("stat/glm.zig");
     _ = @import("stat/anova.zig");

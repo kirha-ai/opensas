@@ -68,6 +68,11 @@ fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists
     for ([_]bool{ true, false }) |pass| for (0..lists.dimension_count) |j| {
         const dimension: D = @enumFromInt(j);
         if (varying[j] or supplied(s, dimension) != pass) continue;
+        if (dimension == .sides) {
+            const code: []const u8 = if (s.sides == 1) "1" else if (s.sides == 3) "U" else if (s.sides == 4) "L" else "2";
+            try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {s}\n", .{ label(s, dimension), code }));
+            continue;
+        }
         const v = fixedValue(s, dimension) orelse continue;
         if (dimension == .n and adjust.any) {
             try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Nominal Total Sample Size {d}\n", .{v}));

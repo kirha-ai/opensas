@@ -14,6 +14,7 @@ const lex = @import("../lexer.zig");
 const means = @import("power_means.zig");
 const lists = @import("power_lists.zig");
 const render = @import("power_render.zig");
+const anova = @import("power_anova.zig");
 const parser = @import("../parser.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Scenario = struct {
@@ -29,6 +30,8 @@ pub const Scenario = struct {
     alpha: f64 = 0.05,
     alpha_explicit: bool = false,
     sides_explicit: bool = false,
+    /// SIDES= code (means.Design.sides): 2, 1, 3 = U, 4 = L.
+    sides: f64 = 2,
     null_explicit: bool = false,
     null_difference: f64 = 0,
     weight1: f64 = 1,
@@ -92,7 +95,7 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
     if (s.difference == null or s.sigma == null or !s.power_seen or !s.n_seen or (s.power == null) == (s.n == null)) return invalid(cx, s.line, "MEAN (one sample) or MEANDIFF/GROUPMEANS (two samples), STDDEV, POWER and NTOTAL are required; exactly one of POWER or NTOTAL must be missing");
     if (s.group_means and s.mean1 == null) return invalid(cx, s.line, "group means must be nonmissing");
     const effect = if (s.group_means) s.difference.? - s.mean1.? else s.difference.?;
-    var d: means.Design = .{ .kind = s.kind, .difference = effect - s.null_difference, .sigma = s.sigma.?, .alpha = s.alpha };
+    var d: means.Design = .{ .kind = s.kind, .difference = effect - s.null_difference, .sigma = s.sigma.?, .alpha = s.alpha, .sides = s.sides };
     if (s.kind == .two_sample) {
         if (!(s.weight1 >= 0) or !(s.weight2 >= 0)) return invalid(cx, s.line, "group weights cannot be negative");
         if (s.weight1 == 0 or s.weight2 == 0) return invalidInput(cx, s.line);
@@ -131,10 +134,12 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
         if (s.power.? < 0 or s.power.? > 1) return invalid(cx, s.line, "POWER must lie between zero and one");
         // Power 0 or 1, or a zero effect, cannot be solved for N.
         if (s.power.? == 0 or s.power.? == 1 or d.difference == 0) return invalidInput(cx, s.line);
+        if ((s.sides == 3 and d.difference < 0) or (s.sides == 4 and d.difference > 0)) return invalidInput(cx, s.line);
         const result = d.sampleSize(s.power.?);
         // Below the range the smallest design already meets the target: SAS
         // reports its lower search bound, rounded up to an executable total
         // (N=2 one sample, 4 balanced, 3 for weights 1:2; 2026-11-29 runs).
+        if (result.status == .target_below_range and s.sides != 2) return proc.failGap(cx.diags, s.line, "PROC POWER: a one-sided sample size at the search bound is not implemented", .{});
         if (result.status != .converged and result.status != .target_below_range) return proc.failGap(cx.diags, s.line, "PROC POWER: sample-size inversion did not converge ({s})", .{@tagName(result.status)});
         if (s.nfractional) {
             fractional = result.x;
@@ -206,6 +211,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             if (at(t, i, .semicolon)) i += 1;
             continue;
         }
+        if (kw(t, i, "onewayanova")) {
+            try anova.statement(cx, out, t, &i, options.plotonly);
+            continue;
+        }
         if (!kw(t, i, "twosamplemeans") and !kw(t, i, "onesamplemeans")) {
             if (listed(t[i].text, &.{ "coxreg", "custom", "logistic", "multreg", "onecorr", "onesamplefreq", "onesamplemeans", "onewayanova", "pairedfreq", "pairedmeans", "plot", "twosamplefreq", "twosamplesurvival", "twosamplewilcoxon" })) return proc.failGap(cx.diags, t[i].line, "PROC POWER: statement {s} is not implemented", .{t[i].text});
             return invalid(cx, t[i].line, "unknown analysis statement");
@@ -268,8 +277,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
                 const values = try cx.arena.alloc(?f64, choices.len);
                 for (choices, 0..) |choice, j| {
                     if (!listed(choice, &.{ "1", "2", "u", "l" })) return invalid(cx, line, "invalid SIDES value");
-                    if (!eq(choice, "2")) return proc.failGap(cx.diags, line, "PROC POWER: only SIDES=2 is implemented", .{});
-                    values[j] = 2;
+                    values[j] = if (eq(choice, "2")) 2 else if (eq(choice, "1")) 1 else if (eq(choice, "u")) 3 else 4;
+                    // One-sided ONESAMPLEMEANS scalars are STAT-POWER-005;
+                    // two-sample one-sided tests and SIDES lists stay gaps.
+                    if (values[j] != 2 and (s.kind == .two_sample or choices.len > 1)) return proc.failGap(cx.diags, line, "PROC POWER: only SIDES=2 is implemented", .{});
                 }
                 try extend(cx, line, &grid, .sides, s.sides_explicit, values);
                 s.sides_explicit = true;
@@ -313,6 +324,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             var scenario = s;
             scenario.null_difference = row[@intFromEnum(lists.Dimension.null_value)].?;
             scenario.alpha = row[@intFromEnum(lists.Dimension.alpha)].?;
+            scenario.sides = row[@intFromEnum(lists.Dimension.sides)].?;
             scenario.mean1 = row[@intFromEnum(lists.Dimension.mean1)];
             scenario.difference = row[@intFromEnum(lists.Dimension.effect)];
             scenario.sigma = row[@intFromEnum(lists.Dimension.sigma)];
