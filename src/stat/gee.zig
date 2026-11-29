@@ -938,7 +938,10 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
     for (sel.listing_levels) |levels| {
         var w: usize = 0;
         for (levels.levels) |level| w += std.mem.trim(u8, level.label, " ").len + @intFromBool(w > 0);
-        values_width = @max(values_width, w);
+        // SAS 9.4 run (2026-11-29, BY groups with 8 and 10 IDs, lists of 19
+        // and 24 characters): the list carries one trailing blank that
+        // counts in the centring width.
+        values_width = @max(values_width, w + 1);
     }
     values_width = @min(values_width, 50);
     try centered(a, out, "Class Level Information", name_width + 16 + values_width);
@@ -1129,6 +1132,18 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
     }
 }
 
+/// Each BY group starts a page that repeats the TITLE lines, then a blank
+/// line and the BY line (SAS 9.4 runs 2026-11-29, one and two titles,
+/// PAGESIZE=MAX). The first group's titles are printed by the caller.
+fn repeatTitles(cx: proc.ProcCtx, body: *Out) !void {
+    const titles = cx.listing_titles orelse return;
+    var any = false;
+    for (titles.titles) |ln| any = any or ln != null;
+    if (!any) return;
+    try body.append(cx.arena, '\n');
+    try titles.emitTitles(cx.arena, body);
+}
+
 /// PROBIT(0.975) (ALPHA= is a gap, STAT-GEE-003).
 const z95: f64 = 1.959963984540054;
 
@@ -1166,6 +1181,19 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     };
     if (!verified_order) return proc.failGap(cx.diags, l0, "PROC GEE: ORDER={s} {s} DESCENDING is not verified against SAS output", .{ @tagName(s.order), if (s.descending) "with" else "without" });
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
+    if (s.by_cols.len > 0) if (cx.listing_titles) |titles| {
+        // SAS 9.4 (2026-11-29 run, PAGESIZE=MAX): FOOTNOTE lines close each
+        // BY page at the page bottom (filled to PAGESIZE); not implemented.
+        for (titles.footnotes) |ln| if (ln != null) return proc.failGap(cx.diags, l0, "PROC GEE: FOOTNOTE lines with BY groups (placed at the bottom of every BY page) are not implemented", .{});
+        if (titles.hasBySubst()) return proc.failGap(cx.diags, l0, "PROC GEE: #BYVAL/#BYVAR in TITLE lines are not implemented", .{});
+        // SAS prints a blank line for an unset lower-numbered TITLE (title1 +
+        // title3, 2026-11-29 run); the shared title lines drop it.
+        var last: usize = 0;
+        for (titles.titles, 0..) |ln, k| if (ln != null) {
+            last = k + 1;
+        };
+        for (titles.titles[0..last]) |ln| if (ln == null) return proc.failGap(cx.diags, l0, "PROC GEE: TITLE lines with an unset lower-numbered TITLE under BY groups are not implemented", .{});
+    };
     // SAS 9.4 reference run (empty WHERE= subset): Model Information, then this ERROR.
     const no_valid = "No valid observations due to invalid or missing values in the response, explanatory, offset, frequency, or weight variable.";
     if (groups.len == 0) {
@@ -1198,6 +1226,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 if (s.by_cols.len > 0) {
                     if (group_index + 1 != groups.len) return proc.failGap(cx.diags, l0, "PROC GEE: a response with more than two levels in a BY group other than the last is not verified", .{});
                     try out.appendSlice(a, body.items);
+                    if (group_index > 0) try repeatTitles(cx, out);
                     try appendByLine(a, out, ds, rows[0], s.by_cols);
                     for (notes.items, groups[0..group_index], unconverged.items) |n, g, nc| {
                         try cx.diags.note(0, "{s}", .{n});
@@ -1302,7 +1331,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.NotConverged => return proc.failGap(cx.diags, l0, "PROC GEE: the independence (logistic) starting fit did not converge; that case is not verified against SAS output", .{}),
             error.Degenerate => return proc.failGap(cx.diags, l0, "PROC GEE: too few within-cluster pairs to estimate the exchangeable correlation are not verified", .{}),
         };
-        if (s.by_cols.len > 0) try appendByLine(a, &body, ds, rows[0], s.by_cols);
+        if (s.by_cols.len > 0) {
+            if (group_index > 0) try repeatTitles(cx, &body);
+            try appendByLine(a, &body, ds, rows[0], s.by_cols);
+        }
         try render(a, &body, s, sel, .{ .columns = columns.items, .alias = alias, .fit = f, .clusters = clusters.len, .subject_levels = subject_levels.levels.len, .missing_clusters = missing_clusters, .dimension = dimension, .max_size = max_size, .min_size = min_size, .event = event, .events = events });
         try unconverged.append(a, !f.converged);
         try notes.append(a, try modelingNote(a, s, sel));
