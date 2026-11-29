@@ -60,6 +60,9 @@ pub const Spec = struct {
     jkcoef: ?f64 = null,
     repweights_line: usize = 0,
     varmethod: enum { default, taylor, jackknife } = .default,
+    /// REPWEIGHTS without WEIGHT: the analysis weight is the average of the
+    /// replicate weights, carried as a virtual column at `roles.weight`.
+    avg_weight: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -323,11 +326,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYLOGISTIC: FREQ variable {s} must be numeric", .{t[i + 1].text});
             s.freq = c;
         } else if (kw(t, i, "strata") or kw(t, i, "stratum")) {
-            if (s.roles.strata.len > 0) return gap(cx, t[i].line, "several STRATA statements are not implemented", .{});
-            s.roles.strata = try roleColumns(cx, ds, t, i + 1, end, "STRATA");
+            // Several STRATA statements accumulate (SAS 9.4 run).
+            s.roles.strata = try std.mem.concat(cx.arena, usize, &.{ s.roles.strata, try roleColumns(cx, ds, t, i + 1, end, "STRATA") });
         } else if (kw(t, i, "cluster") or kw(t, i, "clusters")) {
-            if (s.roles.clusters.len > 0) return gap(cx, t[i].line, "several CLUSTER statements are not implemented", .{});
-            s.roles.clusters = try roleColumns(cx, ds, t, i + 1, end, "CLUSTER");
+            // Several CLUSTER statements accumulate (SAS 9.4 run).
+            s.roles.clusters = try std.mem.concat(cx.arena, usize, &.{ s.roles.clusters, try roleColumns(cx, ds, t, i + 1, end, "CLUSTER") });
         } else if (kw(t, i, "by")) {
             var j = i;
             try bys.read(cx.arena, t, &j);
@@ -698,7 +701,7 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: desig
         var vg: f64 = 0;
         const wr = try a.alloc(f64, n);
         for (s.repweights) |rc| {
-            for (d.kept, wr) |k, *v| v.* = rows[k][rc].num;
+            for (d.kept, wr, fq) |k, *v, f| v.* = rows[k][rc].num * f;
             // A zero replicate weight drops the observation from that fit;
             // each replicate starts at the full-sample estimates (matches the
             // reference in the fourth decimal where a cold start does not).
@@ -748,16 +751,9 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     if (s.repweights.len > 0) {
         const l = s.repweights_line;
         if (s.varmethod == .taylor) return gap(cx, l, "REPWEIGHTS with VARMETHOD=TAYLOR is not verified", .{});
-        if (s.roles.strata.len > 0 or s.roles.clusters.len > 0) return gap(cx, l, "REPWEIGHTS with STRATA or CLUSTER statements is not verified", .{});
-        if (s.roles.weight == null) return gap(cx, l, "REPWEIGHTS without a WEIGHT statement is not verified", .{});
-        if (s.freq != null or s.roles.fpc != .none or s.nomcar or s.roles.missing or s.by_cols.len > 0)
-            return gap(cx, l, "REPWEIGHTS with FREQ, RATE=/TOTAL=, NOMCAR, MISSING or BY is not verified", .{});
+        if (s.roles.fpc != .none or s.nomcar or s.roles.missing)
+            return gap(cx, l, "REPWEIGHTS with RATE=/TOTAL=, NOMCAR or MISSING is not verified", .{});
         if (s.repweights.len < 2) return gap(cx, l, "a single replicate weight is not verified", .{});
-    }
-    if (s.nomcar) {
-        if (s.freq != null) return gap(cx, 0, "NOMCAR with FREQ is not verified", .{});
-        if (s.roles.missing) return gap(cx, 0, "NOMCAR with MISSING is not verified", .{});
-        if (s.roles.fpc != .none) return gap(cx, 0, "the Variance Estimation table with NOMCAR and RATE= is not verified", .{});
     }
     if (s.roles.fpc == .total) return gap(cx, 0, "the listing with TOTAL= (finite population correction) is not verified", .{});
 }
@@ -789,7 +785,16 @@ pub fn planGroup(cx: proc.ProcCtx, s: Spec, all: []const []const Value) diag.Err
     var sum_read: f64 = 0;
     var freq_read: f64 = 0;
     var bad_freq: usize = 0;
-    for (all) |obs| {
+    for (all) |obs0| {
+        var obs = obs0;
+        if (s.avg_weight) {
+            const ext = try a.alloc(Value, obs0.len + 1);
+            @memcpy(ext[0..obs0.len], obs0);
+            var sum: f64 = 0;
+            for (s.repweights) |c| sum += obs0[c].num;
+            ext[obs0.len] = .{ .num = sum / @as(f64, @floatFromInt(s.repweights.len)) };
+            obs = ext;
+        }
         // FREQ values are truncated; below 1 or missing excludes (p.9820).
         // The sums read count valid frequencies, and weights times valid
         // frequencies for positive weights (reference listing).
@@ -835,9 +840,10 @@ pub fn planGroup(cx: proc.ProcCtx, s: Spec, all: []const []const Value) diag.Err
     const df = if (s.roles.clusters.len > 0) d.clusters() - d.strata() else d.kept.len - d.strata();
     if (df == 0) return gap(cx, 0, "inference with zero design degrees of freedom is not implemented", .{});
     if (s.repweights.len > 0) {
-        if (missing_model + d.bad_weight + d.bad_design + bad_freq > 0) return gap(cx, s.repweights_line, "REPWEIGHTS with excluded observations is not verified", .{});
-        for (d.kept) |k| for (s.repweights) |c| {
-            const v = rows.items[k][c].num;
+        // ponytail: SAS prints the counts and Response Profile, then stops
+        // with an ERROR (rc 1); that partial listing is not reproduced.
+        for (all) |obs| for (s.repweights) |c| {
+            const v = obs[c].num;
             if (!(v >= 0)) return gap(cx, s.repweights_line, "missing or negative replicate weights are not verified", .{});
         };
     }
@@ -860,8 +866,9 @@ fn fixed(a: A, x: f64, comptime decimals: u8) ![]const u8 {
     if (text[0] == '-' and std.mem.indexOfAny(u8, text, "123456789") == null) return text[1..];
     return text;
 }
-/// Estimate column: four decimals, five for 0.001 <= |x| < 0.01 (three
-/// significant digits; SAS 9.4 verified 0.00924, -0.00910, -0.0199).
+/// Estimate and Standard Error columns: four decimals, five for
+/// 0.001 <= |x| < 0.01 (three significant digits; SAS 9.4 verified 0.00924,
+/// -0.00910, -0.00199, 0.00374 against -0.0199, 0.0198).
 fn estimate(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
     const ax = @abs(x);
     if (ax >= 0.00995) return fixed(cx.arena, x, 4);
@@ -910,7 +917,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     // Replicate weights: no Variance Adjustment row, so the table is as wide
     // as its labels plus "Fisher's Scoring" (reference listing).
     const replicated = s.repweights.len > 0;
-    const mw: usize = if (fpc) 56 else if (replicated) 46 else 53;
+    const mw: usize = if (fpc) 56 else if (s.avg_weight) 58 else if (replicated) 46 else 53;
     try centered(a, &b, "Model Information", mw);
     try b.append(a, '\n');
     const upper = try std.ascii.allocUpperString(a, s.data_name);
@@ -934,7 +941,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         for (s.roles.clusters, 0..) |c, k| try pair(cx, &b, if (k > 0) "" else if (s.roles.clusters.len > 1) "Cluster Variables" else "Cluster Variable", ds.columns.items[c].name, lw, mw);
         try pair(cx, &b, "Number of Clusters", try count(a, r.d.clusters()), lw, mw);
     }
-    if (s.roles.weight) |wc| try pair(cx, &b, "Weight Variable", ds.columns.items[wc].name, lw, mw);
+    if (s.roles.weight) |wc| try pair(cx, &b, "Weight Variable", if (s.avg_weight) "Average of Replicate Weights" else ds.columns.items[wc].name, lw, mw);
     try pair(cx, &b, "Model", "Binary Logit", lw, mw);
     try pair(cx, &b, "Optimization Technique", "Fisher's Scoring", lw, mw);
     if (!replicated) try pair(cx, &b, "Variance Adjustment", "Degrees of Freedom (DF)", lw, mw);
@@ -947,6 +954,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         try b.append(a, '\n');
         try b.appendSlice(a, "Method                                    Taylor Series\n");
         if (s.roles.missing) try b.appendSlice(a, "Missing Levels                       Included (MISSING)\n");
+        if (s.nomcar) try b.appendSlice(a, "Missing Values                                   NOMCAR\n");
         try b.appendSlice(a, "Variance Adjustment             Degrees of Freedom (DF)\nFinite Population Correction                       Used\n\n\n");
     } else {
         try centered(a, &b, "Variance Estimation", 46);
@@ -1040,9 +1048,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         const name = if (j == 0) "Intercept" else ds.columns.items[s.covariates[j - 1]].name;
         const se = @sqrt(r.covariance[j * r.p + j]);
         const tv = r.coefficients[j] / se;
-        // ponytail: standard errors below 0.01 may need the extra decimal too.
-        if (se < 0.00995) return gap(cx, 0, "displaying a standard error below 0.01 is not verified", .{});
-        try row(cx, &b, 56, name, &.{ try estimate(cx, r.coefficients[j]), try fixed(a, se, 4), try fixed(a, tv, 2), try pvalue(a, reg.tProbability(tv, r.df)) }, &.{ 21, 33, 44, 56 });
+        try row(cx, &b, 56, name, &.{ try estimate(cx, r.coefficients[j]), try estimate(cx, se), try fixed(a, tv, 2), try pvalue(a, reg.tProbability(tv, r.df)) }, &.{ 21, 33, 44, 56 });
     }
     try b.append(a, '\n');
     try centered(a, &b, try std.fmt.allocPrint(a, "NOTE: The degrees of freedom for the t tests is {d}.", .{r.df}), 56);
@@ -1089,8 +1095,20 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
-    const s = try parse(cx, t);
+    var s = try parse(cx, t);
     try plan(cx, s);
+    if (s.repweights.len > 0) {
+        // Replicate weights replace the design statements (SAS 9.4 log).
+        if (s.varmethod == .default) try cx.diags.note(s.repweights_line, "When you specify a REPWEIGHTS statement, VARMETHOD=JACKKNIFE is used by default (unless you specify VARMETHOD=BRR or VARMETHOD=BOOTSTRAP).", .{});
+        if (s.roles.strata.len > 0) try cx.diags.warn(s.repweights_line, "The STRATA statement is not used when there is a REPWEIGHTS statement.", .{});
+        if (s.roles.clusters.len > 0) try cx.diags.warn(s.repweights_line, "The CLUSTER statement is not used when there is a REPWEIGHTS statement.", .{});
+        s.roles.strata = &.{};
+        s.roles.clusters = &.{};
+        if (s.roles.weight == null) {
+            s.avg_weight = true;
+            s.roles.weight = s.input.ds.columns.items.len;
+        }
+    }
     const ds = s.input.ds;
     const groups = try by.checkedSlices(cx.arena, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (groups.len == 0) return cx.diags.fail(error.ParseError, 0, "No observations in the input data set.", .{});
