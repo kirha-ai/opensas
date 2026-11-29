@@ -63,6 +63,9 @@ pub var global_missing: u8 = '.';
 /// PROC PRINT panel-split lands.
 pub var global_linesize: usize = 0;
 pub var global_pagesize: usize = 0;
+/// OPTIONS CENTER/NOCENTER (SAS default CENTER). Read only by listings that
+/// honour it (STAT-CONTENTS-001 Position table); other listings ignore it.
+pub var global_center: bool = true;
 
 // ── global DKRICOND=/DKROCOND= system options (BUG-optionsstmtswallow) ──────
 /// Severity when a DROP=/KEEP=/RENAME= names a variable missing from an INPUT

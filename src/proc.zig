@@ -5827,6 +5827,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     var noprint = false;
     var varnum = false; // VARNUM: variables listed in creation order, not alphabetic
     var short = false; // SHORT: compact variable-name list, no attribute table
+    var position_opt = false; // POSITION option (STAT-CONTENTS-001 routing gap)
     var i: usize = 2; // past `proc contents`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -5847,6 +5848,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             i += 3;
         } else if (tkKw(toks[i], "position")) {
             varnum = true; // POSITION: the position-ordered listing
+            position_opt = true;
             i += 1;
         } else if (tkKw(toks[i], "varnum")) {
             varnum = true;
@@ -5894,6 +5896,9 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     // (a combined member×variable table) is not built.
     if (in_name) |n| if (contentsAllLib(n)) |prefix| {
         if (noprint) return;
+        var members: std.ArrayList(*Dataset) = .empty;
+        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) try members.append(arena, lib.sets.items[k]);
+        if (try contentsRouted(cx, out, members.items, varnum, short, false, position_opt)) return;
         var any = false;
         for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) {
             try printOneContents(arena, out, lib.sets.items[k], varnum, short);
@@ -5978,8 +5983,38 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         try lib.put(on, o);
     }
 
+    if (try contentsRouted(cx, out, &.{ds}, varnum, short, noprint, position_opt)) return;
     if (noprint) return;
     try printOneContents(arena, out, ds, varnum, short);
+}
+
+/// STAT-CONTENTS-001: an ODS SELECT/EXCLUDE list (or TRACE) routes the CONTENTS
+/// listing. Only the Position table has a SAS-verified layout and TRACE
+/// identity; any other accepted object (TRACE without a selection) fails loud. Returns false when the listing is not routed.
+fn contentsRouted(cx: ProcCtx, out: *std.ArrayList(u8), members: []const *Dataset, varnum: bool, short: bool, noprint: bool, position_opt: bool) diag.Error!bool {
+    const pos = @import("contents_position.zig");
+    const sel = cx.listing orelse return false;
+    if (members.len == 0) return false; // the empty-library gap below stays
+    if (!sel.open or (!sel.filtered() and sel.trace == null)) return false;
+    for (pos.other_paths) |p| if (sel.accepts(p))
+        return failGap(cx.diags, 0, "ODS: listing the PROC CONTENTS object {s} is not implemented (only Position is)", .{p});
+    if (!sel.accepts(pos.path)) return true; // e.g. SELECT NONE: nothing listed
+    if (position_opt) return failGap(cx.diags, 0, "ODS SELECT POSITION with the PROC CONTENTS POSITION option is not implemented", .{});
+    if (noprint or short or !varnum) {
+        // SAS 9.4M9: no VARNUM (alphabetic list), SHORT and NOPRINT create no Position object.
+        try cx.diags.report(.warning, 0, "Output 'Position' was not created.  Make sure that the output object name, label, or path is spelled correctly.  Also, verify that the appropriate procedure options are used to produce the requested output object.  For example, verify that the NOPRINT option is not used.", .{});
+        return true;
+    }
+    for (members, 0..) |ds, k| {
+        const lens = try cx.arena.alloc(usize, ds.columns.items.len);
+        for (ds.columns.items, 0..) |c, ci| lens[ci] = contentsLen(ds, ci, c.type == .num);
+        if (try pos.blocker(cx.arena, ds, lens, cx.listing_titles)) |why|
+            return failGap(cx.diags, 0, "PROC CONTENTS: the Position listing {s} is not implemented", .{why});
+        try pos.render(cx.arena, out, ds, lens, cx.listing_titles, k == 0);
+        // SAS 9.4M9 TRACE identity of the table (oracle logs of the STAT originals).
+        try sel.traceObject(cx.arena, "Position", "Varnum", "Base.Contents.Position", pos.path);
+    }
+    return true;
 }
 
 /// True if `name` is `_ALL_`, optionally `libref.`-qualified; the optional's

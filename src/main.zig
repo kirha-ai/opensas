@@ -2089,6 +2089,9 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                     },
                 }
             } else if (isInertOption(t.text)) {
+                // STAT-CONTENTS-001: CENTER/NOCENTER stay inert elsewhere; the
+                // CONTENTS Position listing reads the flag and gaps under CENTER.
+                if (eqi(t.text, "center")) sas.io.global_center = true else if (eqi(t.text, "nocenter")) sas.io.global_center = false;
                 i += 1;
                 i += skipOptionValue(toks, i, t.text);
             } else {
@@ -3124,13 +3127,17 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const proc = toks[1].text;
     defer ods_listing.endProc();
     var discard: std.ArrayList(u8) = .empty;
-    const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed");
+    const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents");
+    // STAT-CONTENTS-001: DATASETS' CONTENTS statement produces the same ODS
+    // tables but does not route them — a filtered listing would drop it silently.
+    if (eqi(proc, "datasets") and ods_listing.open and ods_listing.filtered() and ods_listing.overall != .none and ods_listing.destination != .none and procHasStmt(toks, "contents"))
+        return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE routing of the PROC DATASETS CONTENTS statement is not implemented", .{});
     if (ods_listing.trace != null and !routed and ods_listing.accepts(proc))
         return sas.proc.failGap(diags, 0, "ODS TRACE: object metadata is not implemented for PROC {s}", .{proc});
     const visible = if (routed) ods_listing.open else ods_listing.accepts(proc);
     const out = if (visible) listing_out else &discard;
     const graph_sink = if (native_graphics_session) |graphics| graphics.sink() else null;
-    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0] };
+    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0] };
     if (native_graphics_session) |graphics| graphics.clear();
     // TITLE/FOOTNOTE print with the report procs (a listing), not with SORT or
     // TRANSPOSE (which produce a dataset, no page). Titles atop, footnotes below.
@@ -5383,6 +5390,14 @@ fn procHasKw(toks: []const Token, kw: []const u8) bool {
     for (toks[2..]) |tk| {
         if (tk.tag == .semicolon) break;
         if (tk.tag == .name and eqi(tk.text, kw)) return true;
+    }
+    return false;
+}
+
+/// Whether a step contains a statement led by `kw` (the word after a `;`).
+fn procHasStmt(toks: []const Token, kw: []const u8) bool {
+    for (toks[0 .. toks.len -| 1], 0..) |tk, k| {
+        if (tk.tag == .semicolon and toks[k + 1].tag == .name and eqi(toks[k + 1].text, kw)) return true;
     }
     return false;
 }

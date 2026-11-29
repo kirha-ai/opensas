@@ -197,6 +197,7 @@ fn known(name: []const u8) bool {
     if (@import("stat/mixed_ods_route.zig").known(name)) return true;
     for (candisc_names) |n| if (eq(name, n)) return true;
     for(npar_names) |n| if(eq(name,n)) return true;
+    if (eq(name, "Position")) return true; // STAT-CONTENTS-001: PROC CONTENTS VARNUM table
     return identity(name) != null or @import("stat/graph_ods.zig").known(name);
 }
 
