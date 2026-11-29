@@ -258,9 +258,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const pb = try bys.resolve(a, ds, cx.diags);
     const cols = try a.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
-    // ponytail: a FORMAT statement on a BY variable changes the BY line,
-    // whose formatted layout is not verified: loud gap.
-    for (cols) |c| for (formats.items) |f| if (eq(f.name, ds.columns.items[c].name)) return gap(cx.diags, line(t, 0), "PROC HPPRINCOMP: a FORMAT statement on a BY variable is not implemented", .{});
+    // A FORMAT statement on a BY variable groups by and prints the formatted
+    // value ("g=1.0"; 1.2 and 1.4 under `format g 1.` form one group "g=1",
+    // also in the BY NOTE): SAS 9.4 runs, stat_hpprincomp001_boundaries.sas.
     s.by_cols = cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
@@ -368,13 +368,92 @@ fn orient(e: princomp.Eigen, p: usize) void {
     }
 }
 
+const Fatal = enum { none, empty, too_few, wdf };
+
 const Group = struct {
     rep: usize,
     counts: Counts,
     sel: princomp.Selection,
     m: ?princomp.Moments = null,
     e: ?princomp.Eigen = null,
+    /// Variables whose used values are all identical (SAS: "The variable c
+    /// is constant."). Their standard deviation and every correlation with
+    /// them, the diagonal included, print as exact zeros; each adds a zero
+    /// eigenvalue after the others whose eigenvector is that variable's unit
+    /// vector, in VAR order (SAS 9.4 runs, stat_hpprincomp001_boundaries.sas).
+    constant: []const bool = &.{},
+    /// Number of nonconstant variables (= nonzero components).
+    q: usize = 0,
+    fatal: Fatal = .none,
 };
+
+/// Moments and eigen-decomposition with constant variables split off: the
+/// PRINCOMP kernels run on the nonconstant variables only and the result is
+/// embedded with exact zeros.
+fn analyze(cx: proc.ProcCtx, l0: usize, s: Spec, rows: []const []const Value, g: *Group) diag.Error!void {
+    const a = cx.arena;
+    const p = s.vars.len;
+    const constant = try a.alloc(bool, p);
+    var keep: std.ArrayList(usize) = .empty;
+    for (s.vars, constant) |ci, *c| {
+        const v0 = rows[g.sel.rows[0]][ci].num;
+        c.* = true;
+        for (g.sel.rows) |ri| if (rows[ri][ci].num != v0) {
+            c.* = false;
+            break;
+        };
+        if (!c.*) try keep.append(a, ci);
+    }
+    const q = keep.items.len;
+    g.constant = constant;
+    g.q = q;
+    const mean = try a.alloc(f64, p);
+    const sd = try a.alloc(f64, p);
+    const corr = try a.alloc(f64, p * p);
+    @memset(corr, 0);
+    const values = try a.alloc(f64, p);
+    @memset(values, 0);
+    const vectors = try a.alloc(f64, p * p);
+    @memset(vectors, 0);
+    if (q > 0) {
+        var ks = kernelSpec(s);
+        ks.vars = keep.items;
+        const rm = (try princomp.moments(a, ks, rows, g.sel)) orelse
+            return gap(cx.diags, l0, "PROC HPPRINCOMP: a variable with zero variance that is not exactly constant is not verified against SAS output", .{});
+        const re = try princomp.eigenSym(a, rm.corr, q);
+        orient(re, q);
+        @memcpy(values[0..q], re.values);
+        var jr: usize = 0;
+        for (0..p) |j| {
+            if (constant[j]) continue;
+            mean[j] = rm.mean[jr];
+            sd[j] = rm.std[jr];
+            var kr: usize = 0;
+            for (0..p) |k| {
+                if (constant[k]) continue;
+                corr[j * p + k] = rm.corr[jr * q + kr];
+                kr += 1;
+            }
+            for (0..q) |k| vectors[j * p + k] = re.vectors[jr * q + k];
+            jr += 1;
+        }
+    }
+    var z = q;
+    for (s.vars, 0..) |ci, j| if (constant[j]) {
+        mean[j] = rows[g.sel.rows[0]][ci].num;
+        sd[j] = 0;
+        vectors[j * p + z] = 1;
+        z += 1;
+    };
+    g.m = .{ .mean = mean, .std = sd, .corr = corr };
+    g.e = .{ .values = values, .vectors = vectors };
+}
+
+/// SAS prints an exact zero standard deviation, eigenvalue, difference or
+/// eigenvector element as "0" (SAS 9.4 runs with constant variables).
+fn num(a: A, value: f64, decimals: usize) ![]const u8 {
+    return if (value == 0) "0" else fixed(a, value, decimals);
+}
 
 fn pad(a: A, out: *Out, n: usize) !void {
     try out.appendNTimes(a, ' ', n);
@@ -474,24 +553,33 @@ fn layout(cx: proc.ProcCtx, l0: usize, s: Spec, names: []const []const u8, group
     // zeros as "0" and reduces decimals for wide means ("1000006"), neither
     // of which is reproduced here.
     for (groups) |g| {
+        if (g.fatal != .none) continue;
         const m = g.m.?;
         const e = g.e.?;
-        for (m.mean, m.std, names) |mean, sd, n| {
-            for ([_]f64{ mean, sd }) |v| {
+        for (m.mean, m.std, names, g.constant) |mean, sd, n, c| {
+            for ([_]f64{ mean, sd }, 0..) |v, which| {
+                // A constant variable's exact zero deviation prints "0".
+                if (which == 1 and c) continue;
                 const text = try fixed(a, v, 5);
                 if (@abs(v) < 1e-3 or text.len > 10) return gap(cx.diags, l0, "PROC HPPRINCOMP: the Simple Statistics number layout for variable {s} (magnitude below 0.001 or wider than 10 characters) is not verified against SAS output (STAT-HPPRINCOMP-007)", .{n});
             }
         }
-        for (e.values[0..ncomp]) |v| if (!(v >= 5e-7) or v >= 1000) return gap(cx.diags, l0, "PROC HPPRINCOMP: an eigenvalue that is zero, negative or at least 1000 is not verified against SAS output (STAT-HPPRINCOMP-007)", .{});
-        for (0..p) |j| for (0..ncomp) |k| if (@abs(e.vectors[j * p + k]) < 0.01) return gap(cx.diags, l0, "PROC HPPRINCOMP: an eigenvector element below 0.01 in magnitude (SAS widens its digits, \"0.00028496\") is not verified against SAS output (STAT-HPPRINCOMP-007)", .{});
+        // The exact zero eigenvalues of constant variables (k >= q) print "0",
+        // as does an exactly zero one of a singular correlation matrix (two
+        // observations: r = -1, eigenvalues 2 and 0; SAS 9.4 run).
+        for (e.values[0..@min(ncomp, g.q)]) |v| if (v != 0 and !(v >= 5e-7) or v >= 1000) return gap(cx.diags, l0, "PROC HPPRINCOMP: an eigenvalue that is zero, negative or at least 1000 is not verified against SAS output (STAT-HPPRINCOMP-007)", .{});
+        for (0..p) |j| for (0..ncomp) |k| {
+            const v = e.vectors[j * p + k];
+            if (v == 0 and (g.constant[j] or k >= g.q)) continue;
+            if (@abs(v) < 0.01) return gap(cx.diags, l0, "PROC HPPRINCOMP: an eigenvector element below 0.01 in magnitude (SAS widens its digits, \"0.00028496\") is not verified against SAS output (STAT-HPPRINCOMP-007)", .{});
+        };
     }
     return .{ .label = label, .upper = upper, .lower = lower, .width = width };
 }
 
-fn render(a: A, out: *Out, s: Spec, data: []const u8, names: []const []const u8, lay: Layout, g: Group, ncomp: usize) !void {
-    const p = names.len;
-    const m = g.m.?;
-    const e = g.e.?;
+/// Model Information, Number of Observations and the variable counts: what
+/// SAS prints before stopping on a VARDEF=WDF sum of weights of at most 1.
+fn renderModel(a: A, out: *Out, s: Spec, data: []const u8, p: usize, g: Group, ncomp: usize) !void {
     const c = g.counts;
     const mw = @max(24, data.len);
     try title(a, out, "Model Information", 27 + 4 + mw, false);
@@ -509,8 +597,16 @@ fn render(a: A, out: *Out, s: Spec, data: []const u8, names: []const []const u8,
         try pair(a, out, "Sum of Weights Used", 27, try best(a, c.weight_used), 11, false);
     }
     try out.appendSlice(a, "\n\n");
-    try pair(a, out, "Number of Variables", 30, try std.fmt.allocPrint(a, "{d}", .{p}), 6, false);
-    try pair(a, out, "Number of Principal Components", 30, try std.fmt.allocPrint(a, "{d}", .{ncomp}), 6, false);
+    // N=0: SAS omits the components row and narrows the label column.
+    try pair(a, out, "Number of Variables", if (ncomp == 0) 19 else 30, try std.fmt.allocPrint(a, "{d}", .{p}), 6, false);
+    if (ncomp > 0) try pair(a, out, "Number of Principal Components", 30, try std.fmt.allocPrint(a, "{d}", .{ncomp}), 6, false);
+}
+
+fn render(a: A, out: *Out, s: Spec, data: []const u8, names: []const []const u8, lay: Layout, g: Group, ncomp: usize) !void {
+    const p = names.len;
+    const m = g.m.?;
+    const e = g.e.?;
+    try renderModel(a, out, s, data, p, g, ncomp);
 
     try out.appendSlice(a, "\n\n");
     try title(a, out, "Simple Statistics", lay.label + 30, true);
@@ -521,7 +617,7 @@ fn render(a: A, out: *Out, s: Spec, data: []const u8, names: []const []const u8,
     for (names, m.mean, m.std) |n, mean, sd| {
         try left(a, out, n, lay.label);
         try right(a, out, try fixed(a, mean, 5), 15);
-        try right(a, out, try fixed(a, sd, 5), 15);
+        try right(a, out, try num(a, sd, 5), 15);
         try out.appendSlice(a, "\n");
     }
 
@@ -549,21 +645,24 @@ fn render(a: A, out: *Out, s: Spec, data: []const u8, names: []const []const u8,
         try out.appendSlice(a, "\n");
     }
 
-    // Fixed 64-column table; SAS indents this heading by 14.
-    try out.appendSlice(a, "\n\n");
-    try pad(a, out, 14);
-    try out.appendSlice(a, "Eigenvalues of the Correlation Matrix\n \n");
-    try out.appendSlice(a, "          Eigenvalue      Difference    Proportion    Cumulative\n\n");
+    // Fixed 64-column table; SAS indents this heading by 14. N=0 omits it.
+    // When every variable is constant (total 0) the proportions print 0.0000.
+    if (ncomp > 0) {
+        try out.appendSlice(a, "\n\n");
+        try pad(a, out, 14);
+        try out.appendSlice(a, "Eigenvalues of the Correlation Matrix\n \n");
+        try out.appendSlice(a, "          Eigenvalue      Difference    Proportion    Cumulative\n\n");
+    }
     var total: f64 = 0;
     for (e.values) |v| total += v;
     var cumulative: f64 = 0;
     for (e.values[0..ncomp], 0..) |v, k| {
         cumulative += v;
         try right(a, out, try std.fmt.allocPrint(a, "{d}", .{k + 1}), 4);
-        try right(a, out, try fixed(a, v, 6), 16);
-        try right(a, out, if (k + 1 < ncomp) try fixed(a, v - e.values[k + 1], 6) else "", 16);
-        try right(a, out, try fixed(a, v / total, 4), 14);
-        try right(a, out, try fixed(a, cumulative / total, 4), 14);
+        try right(a, out, try num(a, v, 6), 16);
+        try right(a, out, if (k + 1 < ncomp) try num(a, v - e.values[k + 1], 6) else "", 16);
+        try right(a, out, try fixed(a, if (total == 0) 0 else v / total, 4), 14);
+        try right(a, out, try fixed(a, if (total == 0) 0 else cumulative / total, 4), 14);
         try out.appendSlice(a, "\n");
     }
 
@@ -574,7 +673,7 @@ fn render(a: A, out: *Out, s: Spec, data: []const u8, names: []const []const u8,
     try out.appendSlice(a, "\n\n");
     for (names, 0..) |n, j| {
         try left(a, out, n, lay.label);
-        for (0..ncomp) |k| try right(a, out, try fixed(a, e.vectors[j * p + k], 5), 15);
+        for (0..ncomp) |k| try right(a, out, try num(a, e.vectors[j * p + k], 5), 15);
         try out.appendSlice(a, "\n");
     }
 }
@@ -602,8 +701,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.outstat != null) return gap(cx.diags, l0, "PROC HPPRINCOMP: the OUTSTAT= data set is not implemented (STAT-HPPRINCOMP-006)", .{});
     if (s.cov) return gap(cx.diags, l0, "PROC HPPRINCOMP: the COV analysis and its listing are not implemented (STAT-HPPRINCOMP-002)", .{});
     if (s.noint) return gap(cx.diags, l0, "PROC HPPRINCOMP: the NOINT analysis and its listing are not implemented (STAT-HPPRINCOMP-002)", .{});
-    if (s.n) |n| if (n == 0 or n > p) return gap(cx.diags, l0, "PROC HPPRINCOMP: N={d} outside 1 to the number of variables is not verified against SAS output (STAT-HPPRINCOMP-002)", .{n});
-    const ncomp = s.n orelse p;
+    // N=0 prints the information, Simple Statistics and Correlation Matrix
+    // tables and an Eigenvectors table without columns; N above the number of
+    // variables acts as N=p (SAS 9.4 runs, stat_hpprincomp001_boundaries.sas).
+    const ncomp = @min(s.n orelse p, p);
 
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     const groups = try a.alloc(Group, slices.len);
@@ -612,17 +713,34 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         g.* = .{ .rep = 0, .counts = .{}, .sel = undefined };
         g.sel = try select(a, s, slice.rows, &g.counts);
         if (g.sel.rows.len == 0 or !(g.sel.sum_weight > 0)) {
-            if (s.by_cols.len > 0) return gap(cx.diags, l0, "PROC HPPRINCOMP: a BY group without usable observations is not verified against SAS output", .{});
+            // A BY group without usable observations: the ERROR (recoverable)
+            // and its BY NOTE, no listing for that group; the other groups
+            // still print (SAS 9.4, stat_hpprincomp001_by_empty.sas).
+            if (s.by_cols.len > 0) {
+                g.fatal = .empty;
+                continue;
+            }
             all_missing = true;
             continue;
         }
-        if (g.sel.n < 2) return gap(cx.diags, l0, "PROC HPPRINCOMP: an analysis with fewer than two usable observations is not verified against SAS output", .{});
-        if (!(princomp.divisor(s.vardef, g.sel) > 0)) return gap(cx.diags, l0, "PROC HPPRINCOMP: a nonpositive VARDEF= divisor is not verified against SAS output", .{});
-        g.m = (try princomp.moments(a, kernelSpec(s), slice.rows, g.sel)) orelse
-            return gap(cx.diags, l0, "PROC HPPRINCOMP: a constant variable (zero variance) is not verified against SAS output", .{});
-        const e = try princomp.eigenSym(a, g.m.?.corr, p);
-        orient(e, p);
-        g.e = e;
+        // Too few observations (sum of frequencies below 2) and a VARDEF=WDF
+        // sum of weights of at most 1 (VARDEF=DF needs n >= 2 first): after
+        // the omission WARNINGs SAS writes its ERROR. Without BY the step
+        // stops (Performance and Data Access tables; for WDF also the
+        // information tables). In a BY group the ERROR is followed by the BY
+        // NOTE, the group gets no page (too few) or only its information
+        // tables (WDF), and later groups still print (SAS 9.4 runs,
+        // stat_hpprincomp001_too_few.sas, stat_hpprincomp001_by_errors.sas).
+        if (g.sel.n < 2) {
+            g.fatal = .too_few;
+            continue;
+        }
+        if (!(princomp.divisor(s.vardef, g.sel) > 0)) {
+            std.debug.assert(s.vardef == .wdf);
+            g.fatal = .wdf;
+            continue;
+        }
+        try analyze(cx, l0, s, slice.rows, g);
     }
     const names = try a.alloc([]const u8, p);
     for (s.vars, names) |ci, *n| n.* = ds.columns.items[ci].name;
@@ -635,26 +753,71 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try header(a, out, data);
         if (s.by_cols.len > 0) try emitFootnotes(cx, out);
     }
+    const has_by = s.by_cols.len > 0;
     for (slices, groups) |slice, g| {
         if (g.counts.missing > 0) try cx.diags.warnStatus(l0, "{d} observations omitted due to missing values.", .{g.counts.missing});
         if (g.counts.nonpositive > 0) try cx.diags.warnStatus(l0, "{d} observations omitted due to nonpositive weight or truncated frequency.", .{g.counts.nonpositive});
-        if (s.by_cols.len > 0 and g.counts.missing + g.counts.nonpositive > 0) try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
         if (all_missing) return cx.diags.fail(error.ParseError, l0, "All observations in the data set have missing values, or the sum of weights or frequencies is nonpositive.", .{});
+        switch (g.fatal) {
+            .none => {},
+            .empty, .too_few => {
+                const msg = if (g.fatal == .empty) "All observations in the data set have missing values, or the sum of weights or frequencies is nonpositive." else "There must be at least 2 observations in the data set.";
+                if (!has_by) return cx.diags.fail(error.ParseError, l0, "{s}", .{msg});
+                try cx.diags.recoverableErr(l0, "{s}", .{msg});
+                try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
+                continue;
+            },
+            .wdf => {
+                if (!s.noprint) {
+                    try pageStart(cx, out, s, ds, slice);
+                    try renderModel(a, out, s, data, p, g, ncomp);
+                    if (has_by) try emitFootnotes(cx, out);
+                }
+                const msg = "Sum of weights in the input data set must be greater than 1 when VARDEF=WDF is specified.";
+                if (!has_by) return cx.diags.fail(error.ParseError, l0, "{s}", .{msg});
+                try cx.diags.recoverableErr(l0, "{s}", .{msg});
+                try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
+                continue;
+            },
+        }
+        // Constant variables: after the omission WARNINGs, one WARNING per
+        // constant variable, then the positive-definiteness WARNING when a
+        // retained component has a zero eigenvalue (absent for N=1 with one
+        // constant of three variables); in a BY group one BY NOTE follows
+        // all of them (SAS 9.4 runs).
+        var noted = g.counts.missing + g.counts.nonpositive > 0;
+        for (g.constant, s.vars) |c, ci| if (c) {
+            try cx.diags.warnStatus(l0, "The variable {s} is constant.", .{ds.columns.items[ci].name});
+            noted = true;
+        };
+        var singular = ncomp > g.q;
+        for (g.e.?.values[0..ncomp]) |v| singular = singular or v == 0;
+        if (singular) {
+            try cx.diags.warnStatus(l0, "The matrix for eigenvalue decomposition is not positive definite.", .{});
+            noted = true;
+        }
+        if (has_by and noted) try by.reportNote(a, cx.diags, ds, slice.rows[0], s.by_cols);
         if (s.noprint) continue;
-        if (s.by_cols.len > 0) {
-            try emitTitles(cx, out);
-            var ln: Out = .empty;
-            try by.appendLine(a, &ln, ds, slice.rows[0], s.by_cols);
-            if (ln.items.len > 0) {
-                try out.append(a, '\n');
-                try out.appendSlice(a, std.mem.trimStart(u8, ln.items[1..], " "));
-                if (!std.mem.endsWith(u8, ln.items, "\n")) try out.append(a, '\n');
-            }
-            try out.appendSlice(a, "\nThe HPPRINCOMP Procedure\n\n");
-        } else try out.appendSlice(a, "\n\n");
+        try pageStart(cx, out, s, ds, slice);
         try render(a, out, s, data, names, lay.?, g, ncomp);
         try emitFootnotes(cx, out);
     }
+}
+
+/// The start of a group's tables: a new page with titles, BY line and
+/// procedure heading under BY; two blank lines otherwise.
+fn pageStart(cx: proc.ProcCtx, out: *Out, s: Spec, ds: *Dataset, slice: proc.BySlice) !void {
+    const a = cx.arena;
+    if (s.by_cols.len == 0) return out.appendSlice(a, "\n\n");
+    try emitTitles(cx, out);
+    var ln: Out = .empty;
+    try by.appendLine(a, &ln, ds, slice.rows[0], s.by_cols);
+    if (ln.items.len > 0) {
+        try out.append(a, '\n');
+        try out.appendSlice(a, std.mem.trimStart(u8, ln.items[1..], " "));
+        if (!std.mem.endsWith(u8, ln.items, "\n")) try out.append(a, '\n');
+    }
+    try out.appendSlice(a, "\nThe HPPRINCOMP Procedure\n\n");
 }
 
 test {

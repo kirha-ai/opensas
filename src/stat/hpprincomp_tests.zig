@@ -199,12 +199,10 @@ test "STAT-HPPRINCOMP-001 loud gaps for valid but unimplemented requests" {
         "proc hpprincomp data=sample out=o; var x y; run;",
         "proc hpprincomp data=sample outstat=o; var x y; run;",
         "proc hpprincomp data=sample method=itergs; var x y; run;",
-        "proc hpprincomp data=sample n=0; var x y; run;",
         "proc hpprincomp data=sample; var x; partial y; run;",
         "proc hpprincomp data=sample; var x y; code file='a.sas'; run;",
         "proc hpprincomp data=sample; var x y; output out=o; run;",
         "proc hpprincomp data=sample; var x y; performance nthreads=2; run;",
-        "proc hpprincomp data=sample; var x g; where g = 1; run;", // zero variance
     };
     for (cases) |c| {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
@@ -216,4 +214,49 @@ test "STAT-HPPRINCOMP-001 loud gaps for valid but unimplemented requests" {
         try expect(diag.gapHit());
         try expect(out.items.len == 0);
     }
+}
+
+test "STAT-HPPRINCOMP-001 constant variable, empty BY group and too few observations" {
+    // Constant g (= 1) among x and y over rows 0..3 and 5 of group 1:
+    // SAS 9.4 prints its deviation and the zero eigenvalue as "0", the unit
+    // eigenvector last, and writes both WARNINGs (stat_hpprincomp001_boundaries).
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    var out: std.ArrayList(u8) = .empty;
+    diag.resetGap();
+    try e.run(&out, "proc hpprincomp data=sample; var x g y; where g = 1 and x ne .; run;");
+    try expect(!diag.gapHit());
+    try expect(try e.logHas("The variable g is constant."));
+    try expect(try e.logHas("The matrix for eigenvalue decomposition is not positive definite."));
+    try expect(std.mem.indexOf(u8, out.items, "g               1.00000              0\n") != null);
+    try expect(std.mem.indexOf(u8, out.items, "   3               0                        0.0000        1.0000\n") != null);
+    try expect(std.mem.indexOf(u8, out.items, "g                     0              0        1.00000\n") != null);
+
+    // Group g=2 keeps only row 6 (negative WEIGHT): WARNING, recoverable
+    // ERROR, BY NOTE, no page for g=2 (stat_hpprincomp001_by_empty).
+    var e2: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e2.arena.deinit();
+    try e2.init();
+    var out2: std.ArrayList(u8) = .empty;
+    diag.resetGap();
+    try e2.run(&out2, "proc hpprincomp data=sample; by g; var x y; weight w; where g = 1 or w < 0; run;");
+    try expect(!diag.gapHit());
+    try expect(try e2.logHas("1 observations omitted due to nonpositive weight or truncated frequency."));
+    try expect(try e2.logHas("All observations in the data set have missing values, or the sum of weights or frequencies is nonpositive."));
+    try expect(try e2.logHas("The above message was for the following BY group:\n      g=2"));
+    try expect(e2.diags.hasErrors());
+    try expect(std.mem.indexOf(u8, out2.items, "g=1") != null and std.mem.indexOf(u8, out2.items, "g=2") == null);
+
+    // One usable observation: the information tables, then the ERROR.
+    var e3: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e3.arena.deinit();
+    try e3.init();
+    var out3: std.ArrayList(u8) = .empty;
+    diag.resetGap();
+    try std.testing.expectError(error.ParseError, e3.run(&out3, "proc hpprincomp data=sample; var x y; where x = 1; run;"));
+    try expect(!diag.gapHit());
+    try expect(try e3.logHas("There must be at least 2 observations in the data set."));
+    try expect(std.mem.indexOf(u8, out3.items, "Data Access Information") != null);
+    try expect(std.mem.indexOf(u8, out3.items, "Model Information") == null);
 }
