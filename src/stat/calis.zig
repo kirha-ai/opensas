@@ -839,21 +839,44 @@ fn fixed(a: A, x: f64, d: usize) ![]const u8 {
         else => std.fmt.allocPrint(a, "{d:.5}", .{x}),
     };
 }
-/// t value field: 4 decimals below 100 in magnitude, 1 decimal from 100 up
-/// to 99999.9 (reference runs: 92.2965, -93.0743, 138.6, -139.4, 5797.0,
-/// -93377.8). Larger values (SAS drops the decimals) and the rounding
-/// band just below 100 are unverified.
-fn tKnown(x: f64) bool {
+/// t value field (reference runs): 4 decimals below 100 in magnitude, 1
+/// decimal from 100 up to 99999.9 (92.2965, -93.0743, 138.6, -139.4,
+/// 5797.0, -93377.8), none from 1E5 (127878, 199854, 1278783); positive
+/// values below 0.01 keep 3 significant digits (0.00405, 0.000405).
+/// Rounding bands at the switches, negative |t| < 0.01 or >= 1E5, |t| <
+/// 1E-4 and |t| >= 1E7 are unverified (null).
+fn tValue(a: A, x: f64) !?[]const u8 {
     const m = @abs(x);
-    return m < 99.99995 or (m >= 100 and m < 99999.95);
-}
-fn tValue(a: A, x: f64) ![]const u8 {
-    return fixed(a, x, if (@abs(x) < 100) 4 else 1);
+    if (x == 0) return "0";
+    if (m >= 0.01 and m < 99.99995) return try fixed(a, x, 4);
+    if (m >= 100 and m < 99999.95) return try fixed(a, x, 1);
+    if (x >= 100000 and x < 9999999.5) return try std.fmt.allocPrint(a, "{d:.0}", .{x});
+    if (x >= 0.001 and x < 0.0099995) return try std.fmt.allocPrint(a, "{d:.5}", .{x});
+    if (x >= 0.0001 and x < 0.00099995) return try std.fmt.allocPrint(a, "{d:.6}", .{x});
+    return null;
 }
 /// An estimate cell: an exact zero prints as 0 (reference run: a zero
 /// exogenous covariance, `_Add6 0 0.30151 0 1.0000`).
 fn est5(a: A, x: f64) ![]const u8 {
-    return if (x == 0) "0" else fixed(a, x, 5);
+    return if (x == 0) "0" else (try small5(a, x)).?;
+}
+/// The 10-column estimate / standard error field (reference runs with
+/// NOBS= up to 1E9): 5 decimals from 0.001, 7 decimals from 1E-5
+/// (0.0007360, 0.0000102), a 6-digit mantissa below (7.72385E-6,
+/// 7.72385E-7). Negative values below 0.001, the rounding bands at the
+/// switches and values below 1E-9 are unverified (null).
+fn small5(a: A, x: f64) !?[]const u8 {
+    const m = @abs(x);
+    if (std.math.isNan(x) or m >= 0.001) return try fixed(a, x, 5);
+    if (x < 0 or x < 1e-9) return null;
+    if (x >= 1e-5 and x < 0.000995) return try std.fmt.allocPrint(a, "{d:.7}", .{x});
+    if (x >= 0.000995 or x >= 9.95e-6) return null;
+    var e: i32 = 0;
+    var mant = x;
+    while (mant < 1) : (e += 1) mant *= 10;
+    const text = try std.fmt.allocPrint(a, "{d:.5}E-{d}", .{ mant, e });
+    if (std.mem.startsWith(u8, text, "10.")) return null;
+    return text;
 }
 fn pvalue(a: A, p: f64) ![]const u8 {
     if (std.math.isNan(p)) return ".";
@@ -918,14 +941,12 @@ fn checks(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     const p = k + 1;
     for (0..f.nparm()) |q| {
         for ([_]f64{ f.theta[q], f.se[q], f.std[q], f.std_se[q] }) |x| if (!fits(try fixed(a, x, 5), 10)) return gap(cx, 0, "an estimate or standard error wider than the verified 10-column field is not verified", .{});
-        for ([_]f64{ f.theta[q] / f.se[q], f.std[q] / f.std_se[q] }) |x| if (!std.math.isNan(x) and !tKnown(x)) return gap(cx, 0, "a t value with |t| >= 99999.95 or within 5E-5 below 100 is not verified for the listing field", .{});
+        for ([_]f64{ f.theta[q] / f.se[q], f.std[q] / f.std_se[q] }) |x| if (!std.math.isNan(x) and (try tValue(a, x)) == null) return gap(cx, 0, "a t value of {d} is outside the verified listing field forms", .{x});
+        for ([_]f64{ f.se[q], f.std[q], f.std_se[q] }) |x| if (x != 0 and (try small5(a, x)) == null) return gap(cx, 0, "an estimate or standard error of {e} is outside the verified listing field forms", .{x});
+        // Reference runs: SAS starts a parameter estimate below 0.001 at
+        // 0.001 and iterates (GCONV2), Initial Estimates STAT-CALIS-020.
+        if (f.theta[q] != 0 and @abs(f.theta[q]) < 0.001) return gap(cx, 0, "a parameter estimate below 0.001 in magnitude (SAS starts it at 0.001 and iterates, STAT-CALIS-017/-020) is not implemented", .{});
     }
-    // Reference runs: SAS prints standard errors below 0.001 with more
-    // significant digits (0.0001725) and starts error variances below about
-    // 0.01 at 0.01 and iterates; neither is implemented.
-    for (0..f.nparm()) |q| for ([_]f64{ f.theta[q], f.se[q], f.std[q], f.std_se[q] }) |x| {
-        if (x != 0 and @abs(x) < 0.001) return gap(cx, 0, "an estimate or standard error below 0.001 in magnitude is not verified for the listing field", .{});
-    };
     if (s.corr) {
         // Raw Residual Matrix: verified for p <= 4 (p = 7 adds a residual
         // distribution page, STAT-CALIS-026) and without line wrapping.
@@ -1168,15 +1189,20 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit) diag.Error!void {
             .{ "", "Bollen Non-normed Index Delta2", "1.0000" },
             .{ "", "James et al. Parsimonious NFI", "0.0000" },
         };
+        // The value column widens to the longest value and the title
+        // re-centres (reference run NOBS=1E9: 3712150196.3339).
+        var vw: usize = 10;
+        for (rows) |r| if (!std.mem.eql(u8, r[0], "-")) {
+            vw = @max(vw, r[2].len);
+        };
         try out.append(a, '\n');
-        try centered(a, out, "Fit Summary", 66);
+        try centered(a, out, "Fit Summary", 56 + vw);
         try out.append(a, '\n');
         for (rows) |r| {
             if (std.mem.eql(u8, r[0], "-")) continue;
-            if (!fits(r[2], 10)) return gap(cx, 0, "a fit statistic wider than the verified field is not verified", .{});
             try pad(a, out, r[0], 21, false);
             try pad(a, out, r[1], 35, false);
-            try pad(a, out, r[2], 10, true);
+            try pad(a, out, r[2], vw, true);
             try out.append(a, '\n');
         }
     }
@@ -1396,8 +1422,8 @@ fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize) !void {
                 try out.appendNTimes(a, ' ', 38);
             } else {
                 const tv = est / se;
-                try pad(a, out, try fixed(a, se, 5), 14, true);
-                try pad(a, out, if (tv == 0) "0" else try tValue(a, tv), 12, true);
+                try pad(a, out, (try small5(a, se)).?, 14, true);
+                try pad(a, out, (try tValue(a, tv)).?, 12, true);
                 try pad(a, out, try pvalue(a, logit.chiTail(tv * tv, 1)), 12, true);
             }
         },

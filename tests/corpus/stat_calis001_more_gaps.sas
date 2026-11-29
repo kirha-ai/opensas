@@ -7,7 +7,9 @@
  * analysis with 7 variables (residual distribution page, STAT-CALIS-026),
  * TYPE=UCORR without USTD (SAS: negative corrected diagonals, constant
  * variables ERROR), NOBS=0 (a page, then an ERROR), a missing diagonal in
- * a TYPE=COV matrix (SAS names an unexpected variable), TYPE=EST input.
+ * a TYPE=COV matrix (SAS names an unexpected variable), TYPE=EST input,
+ * path coefficients of 5E-4 and 5E-5 (SAS starts them at 0.001 and
+ * iterates, STAT-CALIS-017/-020).
  * Invented data.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
@@ -58,3 +60,7 @@ data es(type=est);
 PARMS . 1 2
 ;
 proc calis data=es; path y <=== x; run;
+data sm1; set s; y = 3*w + 0.0005*x; run;
+proc calis data=sm1; path y <=== x; run;
+data sm2; set s; y = 3*w + 0.00005*x; run;
+proc calis data=sm2; path y <=== x; run;
