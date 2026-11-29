@@ -1,0 +1,64 @@
+p01: x a y b
+p02: a x
+p03: c a b
+p04: a c b
+p05: q p
+p06: p q r
+p07: q p
+p08: q p
+p09: p q r
+p10: q p
+p11: q p
+p12: q p
+p13: q p
+p16: p q z
+p17: r1 r2 k
+p18: k r2 r1
+p19: q p
+p20: p q r
+p21: x z i
+p22: z x i y
+p23: i x z y
+p24: z id v w
+p25: x id v w z y
+p26: a x b
+p27: x a b y z
+p28: j a x
+p29: a x b y c
+p30: a b x c
+p31: x y
+p32: y x z
+p35: q x p
+p36: q p
+p37: p q x
+p38: w1 w2 x k
+p39: q x p
+p40: q r p
+n01: x i y
+n02: x i
+n03: x
+n04: i x
+n05: i
+n07: i x
+n08: x q
+n09: q x
+n10: id v w x
+q=.
+r01: i/N x/N
+r02: q/N x/N y/N
+r03: q/N x/N
+r04: q/N x/N
+r05: q/N x/N y/N
+r06: q/C x/N
+r07: q/C x/N c/C
+r08: q/N r/N x/N
+r09: q/N x/N
+r10: x/N
+r11: x/N
+r12: q/N x/N
+r13: q/N x/N
+r14: q/N x/N
+r15: q/N r/N x/N
+r16: q/N x/N
+r17: q/N id/N v/N w/N x/N
+r18: p/N q/N x/N

@@ -164,6 +164,12 @@ pub const Var = struct {
     // The over-cap char-length ERROR (max_char_len) fires ONCE per var, not
     // per row — loadRow writes by slot on every row of every source.
     len_err_reported: bool = false,
+    // STAT-PDVORDER-001: slot held by a statement that positions but does not
+    // define a variable (LABEL, ATTRIB LABEL=, RETAIN without an initial value).
+    // SAS 9.4 runs: `label q='l'; x=1; input p q;` -> q x p, while `label q='l';
+    // x=1;` and `retain q; x=1;` output only x. The first defining mention
+    // (define/declare) clears it; a still-reserved var is not written out.
+    reserved: bool = false,
 };
 
 pub const Pdv = struct {
@@ -209,6 +215,7 @@ pub const Pdv = struct {
     pub fn define(self: *Pdv, name: []const u8, t: VarType) !usize {
         if (self.indexOf(name)) |i| {
             const vr = &self.vars.items[i];
+            vr.reserved = false; // STAT-PDVORDER-001: first defining mention
             if (vr.guessed) {
                 vr.type = t;
                 vr.value = missingOf(t);
@@ -234,9 +241,27 @@ pub const Pdv = struct {
     /// creates is marked `guessed` so the first runtime `set` can correct the
     /// type — a certain `define` (input/length/SET schema) is never disturbed.
     pub fn declare(self: *Pdv, name: []const u8, t: VarType) !usize {
-        if (self.indexOf(name)) |i| return i;
+        if (self.indexOf(name)) |i| {
+            const vr = &self.vars.items[i];
+            if (vr.reserved) { // STAT-PDVORDER-001: the reserving statement set no type
+                vr.reserved = false;
+                vr.type = t;
+                vr.value = missingOf(t);
+            }
+            return i;
+        }
         const i = try self.define(name, t);
         self.vars.items[i].guessed = true;
+        return i;
+    }
+
+    /// STAT-PDVORDER-001: hold `name`'s PDV position without defining it (LABEL,
+    /// ATTRIB LABEL=, RETAIN without an initial value). A later define/declare
+    /// keeps this slot; a var never defined stays `reserved` and is not output.
+    pub fn reserve(self: *Pdv, name: []const u8) !usize {
+        if (self.indexOf(name)) |i| return i;
+        const i = try self.declare(name, .num);
+        self.vars.items[i].reserved = true;
         return i;
     }
 
@@ -849,4 +874,22 @@ test "GH#27 slice: stampLiteralLen fixes an undeclared char width at the first l
     // absent var: a no-op, never a crash
     pdv.stampLiteralLen("ghost", "abc");
     try std.testing.expect(pdv.indexOf("ghost") == null);
+}
+
+test "STAT-PDVORDER-001: reserve holds a position, the first defining mention keeps it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var p = Pdv.init(arena.allocator());
+    // SAS 9.4: `label q='l'; x=1; q='abc';` -> q x with q character;
+    // `retain r; x=1;` never outputs r.
+    _ = try p.reserve("q");
+    _ = try p.reserve("r");
+    _ = try p.declare("x", .num);
+    _ = try p.declare("Q", .char);
+    try std.testing.expectEqual(@as(usize, 0), p.indexOf("q").?);
+    try std.testing.expect(!p.vars.items[0].reserved);
+    try std.testing.expectEqual(VarType.char, p.vars.items[0].type);
+    try std.testing.expect(p.vars.items[1].reserved);
+    _ = try p.define("r", .num);
+    try std.testing.expect(!p.vars.items[1].reserved);
 }

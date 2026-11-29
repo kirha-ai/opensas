@@ -964,7 +964,15 @@ pub const Executor = struct {
         // equivalent `retain y 1; set a;` ordered it before); one walk cannot drift
         // from itself. `declare_split` is 0 with no input statement, leaving the
         // datalines/INPUT case exactly as it was.
-        const declare_split = firstInputStmt(program) orelse 0;
+        // STAT-DATASET-003: a step with no SET-family read splits at its first
+        // top-level INPUT statement instead, so `_type_='corr'; input _name_ $ a;`
+        // orders _type_ first (S154 Figure A.3, Language Reference p.47); the
+        // walk then defines every INPUT statement's variables at its position.
+        // STAT-PDVORDER-001: an INPUT nested in IF/DO also defines in place
+        // (SAS 9.4 run: `x=1; if _n_>0 then do; input a b; y=1; end; z=1;` ->
+        // x a b y z; `do j=1 to 1; input a; end; x=1;` -> j a x).
+        const top_input_split = anyInput(program); // the walk defines INPUT vars in place
+        const declare_split = firstInputStmt(program) orelse firstTopInput(program) orelse 0;
         try self.declareVars(program[0..declare_split]);
 
         // Then the SET/MERGE input columns, in schema order — SAS orders output
@@ -1006,7 +1014,14 @@ pub const Executor = struct {
         // any retain_order/sum vars already seeded above, so those keep their lead)
         // so an empty datalines block (0 rows read) still yields a dataset with its
         // columns (BUG-emptycols). Define-only; the driver fills values per row.
-        if (self.in_items) |items| for (items) |it| {
+        // STAT-DATASET-003: with a top-level INPUT the declare walks define each
+        // INPUT statement's variables in place (SAS 9.4 run: `x=1; input a; y=2;
+        // input b;` -> x a y b; `set a; x=1; input z;` -> i x z; `input z; set a;`
+        // -> z i), so this accumulated pre-define is skipped. LABEL/RETAIN-only
+        // positioning is pdv.reserve (STAT-PDVORDER-001). ponytail: a LENGTH after
+        // another declaring statement still seeds after the walk (SAS: `x=1;
+        // length q 8; input p q;` -> x q p, opensas x p q) — disclosed gap.
+        if (!top_input_split) if (self.in_items) |items| for (items) |it| {
             // Pointer / position controls (`@n`, `+n`, `#n`, `/`, `@`, `@@`) carry an
             // empty name — they move the read cursor, they are NOT variables. Defining
             // them materialized a phantom blank-named column in the output dataset
@@ -1827,6 +1842,28 @@ pub const Executor = struct {
         return null;
     }
 
+    fn firstTopInput(program: ast.Program) ?usize {
+        for (program, 0..) |*s, i| if (s.* == .input) return i;
+        return null;
+    }
+
+    /// STAT-PDVORDER-001: true when any INPUT statement sits in the step,
+    /// top level or nested in IF/ELSE/DO bodies (the shapes declareStmt walks).
+    fn anyInput(program: ast.Program) bool {
+        for (program) |*s| if (stmtHasInput(s)) return true;
+        return false;
+    }
+
+    fn stmtHasInput(s: *const ast.Stmt) bool {
+        return switch (s.*) {
+            .input => true,
+            .if_ => |f| (if (f.then_branch) |b| stmtHasInput(b) else false) or
+                (if (f.else_branch) |b| stmtHasInput(b) else false),
+            .do_ => |d| anyInput(d.body),
+            else => false,
+        };
+    }
+
     fn hasInputStmt(s: *const ast.Stmt) bool {
         return switch (s.*) {
             .set, .merge, .update, .modify => true,
@@ -1844,6 +1881,11 @@ pub const Executor = struct {
             // `_infile_ = …` (BUG-infilevarnoop): an automatic, not an ordinary
             // PDV var — route through the ONE recogniser so refs_infile is set
             // even when the assignment sits on a dead branch.
+            // STAT-DATASET-003: INPUT defines its variables at its own position.
+            .input => |items| for (items) |it| {
+                if (it.name.len == 0) continue; // pointer controls (BUG-inputptrvar)
+                _ = try self.pdv.define(it.name, it.type);
+            },
             .assign => |aa| {
                 if (eqi(aa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(aa.target, self.staticType(aa.value));
             },
@@ -1877,7 +1919,12 @@ pub const Executor = struct {
                 // scan() kept the item; expandSpecialFormats maps it to the PDV
                 // members once the compile-time PDV is complete.
                 if (specialVarList(it.name) != null) continue;
-                if (it.fmt.len > 0 and it.fmt[0] == 0) continue;
+                // STAT-PDVORDER-001: LABEL / ATTRIB LABEL= positions the var
+                // without defining it (SAS: `label q='l'; x=1; input p q;` -> q x p).
+                if (it.fmt.len > 0 and it.fmt[0] == 0) {
+                    _ = try self.pdv.reserve(it.name);
+                    continue;
+                }
                 const spec = if (it.fmt.len > 0 and it.fmt[0] == 1) it.fmt[1..] else it.fmt;
                 const rides_informat = it.fmt.len > 0 and it.fmt[0] == 1; // ATTRIB informat= — read side, unchecked here
                 // NOTE-fmtnumoncharcoerce: a display format whose type
@@ -1911,7 +1958,13 @@ pub const Executor = struct {
                 // a special name LIST (`_numeric_` &c.) is not a variable —
                 // expandSpecialVarLists maps it to PDV members (BUG-retainspecial).
                 if (specialVarList(it.name) != null) continue;
-                _ = try self.pdv.declare(it.name, if (it.init) |e| self.staticType(e) else .num);
+                // STAT-PDVORDER-001: RETAIN without an initial value positions the
+                // var but does not define it (SAS: `retain q; x=1;` outputs x only).
+                if (it.init == null) {
+                    _ = try self.pdv.reserve(it.name);
+                    continue;
+                }
+                _ = try self.pdv.declare(it.name, self.staticType(it.init.?));
             },
             // an ARRAY declares all its members (scan() already hard-defines the
             // `$` ones; declare is a no-op there and guesses num for the rest)
@@ -2264,7 +2317,12 @@ pub const Executor = struct {
         // defined here (blank until the first INPUT publishes the buffer) so a
         // read never fabricates a bogus NUMERIC `.` + this NOTE.
         if (eqi(name, "_infile_")) return self.useInfileVar();
-        if (self.pdv.indexOf(name) != null) return; // assigned/INPUT/retained/SET/MERGE'd → known
+        if (self.pdv.indexOf(name)) |i| { // assigned/INPUT/retained/SET/MERGE'd → known
+            // STAT-PDVORDER-001: a read defines a var a LABEL/RETAIN only positioned
+            // (SAS 9.4: `retain q; x=1; y=q;` -> q x y; `label q='l'; x=1; put q=;` -> q x).
+            self.pdv.vars.items[i].reserved = false;
+            return;
+        }
         // Automatics never note: _N_, _ERROR_, _IORC_, the parser's _setobs_
         // helper, and the SET end=/point= option vars (populated at runtime, so
         // absent from the compile-time PDV this pass sees).
@@ -8024,6 +8082,7 @@ pub const Executor = struct {
         // ponytail: column order follows first-creation order, not SAS's
         // source-appearance order — cosmetic until PROC PRINT cares.
         for (self.pdv.vars.items) |v| {
+            if (v.reserved) continue; // STAT-PDVORDER-001: positioned, never defined
             if (self.included(v.name)) _ = try out.addColumn(v.name, v.type);
         }
         self.applyAttrs(); // ensure PDV vars carry their attrs before stamping columns
@@ -11284,6 +11343,30 @@ test "iterative DO with explicit output writes a row per pass" {
     try t.expectEqual(@as(f64, 1), out.row(0)[si].num);
     try t.expectEqual(@as(f64, 3), out.row(2)[ii].num);
     try t.expectEqual(@as(f64, 9), out.row(2)[si].num);
+}
+
+test "STAT-PDVORDER-001: assignments before INPUT keep their first-appearance order" {
+    // SAS 9.4 run: `x=1; input a; y=2; input b;` orders x a y b; S154 Figure A.3
+    // (`_type_='corr'; input _Name_ $ ...`) puts _type_ first.
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const ia = [_]ast.InputItem{.{ .name = "a", .type = .num }};
+    const ib = [_]ast.InputItem{.{ .name = "b", .type = .num }};
+    const lines = [_][]const u8{ "1", "2" };
+    const prog = [_]ast.Stmt{
+        .{ .assign = .{ .target = "x", .value = f.num(1) } },
+        .{ .input = &ia },
+        .{ .assign = .{ .target = "y", .value = f.num(2) } },
+        .{ .input = &ib },
+        .{ .datalines = &lines },
+    };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 4), out.columns.items.len);
+    for ([_][]const u8{ "x", "a", "y", "b" }, 0..) |name, i| try t.expectEqual(i, out.indexOf(name).?);
+    try t.expectEqual(@as(f64, 2), out.row(0)[3].num);
 }
 
 test "output columns order by first appearance: SET before a retained/sum var (BUG-varorder)" {
