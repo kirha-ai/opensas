@@ -1,8 +1,8 @@
 /* expect-rc: 2
    STAT-GENMOD-003 boundary: CLASS DESCENDING/ORDER=/REF= with the GLM
-   parameterization and the full-rank PARAM=REFERENCE/EFFECT are
-   implemented, but the other parameterizations (ORDINAL, POLYNOMIAL,
-   ORTH*, pp.3515-3516) are not. The step must fail
+   parameterization and PARAM=REFERENCE/EFFECT/ORDINAL/POLY/ORTHPOLY are
+   implemented, but ORTHREF/ORTHEFFECT/ORTHORDINAL/ORTHOTHERM
+   (pp.3515-3516) are not. The step must fail
    visibly (D-009 gap) and print no table at all. Data: invented. */
 options nocenter;
 title;
@@ -17,6 +17,6 @@ c 1 3 10
 c 2 7 12
 ;
 proc genmod data=t;
-class g(ref='a') / param=ordinal;
+class g(ref='a') / param=orthref;
 model r/n = x g / dist = bin;
 run;
