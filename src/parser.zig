@@ -2435,7 +2435,15 @@ pub const Parser = struct {
                 try names.append(self.p.arena, try std.fmt.allocPrint(self.p.arena, "{s}:", .{name}));
             } else if (vars and self.p.eat(.minus)) {
                 const last = try self.p.expect(.name, "name after '-' in " ++ kw ++ " range");
+                const at = names.items.len;
                 try expandRange(self.p.arena, &names, name, last.text);
+                // STAT-KEEPDROP-001: a KEEP numbered-range member carries a
+                // leading \x05 so the executor knows it was not written
+                // literally (exec.scan strips it; SAS 9.4 `keep x1-x3; drop x2;`
+                // draws no "never been referenced").
+                if (comptime std.mem.eql(u8, kw, "keep")) for (names.items[at..]) |*n| {
+                    n.* = try std.fmt.allocPrint(self.p.arena, "\x05{s}", .{n.*});
+                };
             } else {
                 try names.append(self.p.arena, name);
             }

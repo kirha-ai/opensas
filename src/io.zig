@@ -2363,14 +2363,68 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
     // GH#22 ISS-dkrocondwarn / GH#71: a keep/drop name — or a rename OLD name —
     // that matches NO column is a typo. Severity follows the DKRICOND=/DKROCOND=
     // system options (SAS 9.4 defaults: ERROR on INPUT, WARN on OUTPUT — a warn
-    // still runs the step, RC=4). Nonexistent names are simply ignored, never a
-    // halt of their own. GH#19 wrongly ERRORed+aborted unconditionally here.
+    // still runs the step, RC=4). GH#19 wrongly ERRORed+aborted unconditionally.
     // `ds` is the right set at each call site: input opts run against the
     // source dataset, output opts against the finalized one. (Statement RENAME
     // is validated in exec; the tokens it hands here only name present columns.)
-    try reportUnreferenced(a, ds, keep.items, diags, input, pdv_refs);
-    try reportUnreferenced(a, ds, drop.items, diags, input, pdv_refs);
-    try reportUnreferenced(a, ds, rn_old.items, diags, input, pdv_refs);
+    //
+    // STAT-KEEPDROP-001 (SAS 9.4 runs, 2026-11-29): keep= and drop= combine as
+    // keep AND NOT drop in either order, on input and output alike, and keep=/
+    // drop= see the OLD names whatever the rename= position. What differs is the
+    // log: on a DATA-step OUTPUT set every keep= name that drop= also names
+    // draws "never been referenced" (one per occurrence: `keep=x a a drop=a`
+    // warns twice), and so does every rename= old name keep=/drop= removed; a
+    // name the step held in its PDV but did not write (statement-dropped, end=/
+    // in= temp) warns too (`data b(drop=e); set a end=e;` warns in SAS). An
+    // INPUT set stays silent on keep=/drop= overlap, but a rename= of a removed
+    // variable is "Variable a is not on file" + "Invalid DROP, KEEP, or RENAME
+    // option" at DKRICOND=ERROR (step stops), both as WARNINGs at WARN, nothing
+    // at NOWARN. A PROC output set (`proc sort out=o(keep=x a drop=a)`) stays
+    // silent on the overlap but warns for a rename= of a removed variable
+    // (`out=o(drop=a rename=(a=b))`). ponytail: `pdv_refs` non-empty is the
+    // "DATA-step output" signal (only main.zig's DATA-step commit passes it).
+    const step_out = !input and pdv_refs.len > 0;
+    const lvl = if (input) global_dkricond else global_dkrocond;
+    var dkr_err = false;
+    for (keep.items) |name| {
+        if (try reportUnreferenced(ds, name, diags, input)) {
+            dkr_err = dkr_err or lvl == .err;
+        } else if (step_out and !isPrefixPattern(name) and nameIn(drop.items, name) and lvl != .nowarn) {
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            dkr_err = dkr_err or lvl == .err;
+        }
+    }
+    for (drop.items) |name| {
+        if (try reportUnreferenced(ds, name, diags, input)) dkr_err = dkr_err or lvl == .err;
+    }
+    for (rn_old.items) |name| {
+        if (try reportUnreferenced(ds, name, diags, input)) {
+            dkr_err = dkr_err or lvl == .err;
+            continue;
+        }
+        const removed = (keep.items.len > 0 and !nameIn(keep.items, name)) or nameIn(drop.items, name);
+        if (!removed or lvl == .nowarn) continue;
+        if (input) {
+            const sev: diag.Severity = if (lvl == .err) .err else .warning;
+            try diags.report(sev, 0, "Variable {s} is not on file {s}", .{ name, ds.name });
+            if (lvl == .err) {
+                try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}", .{ds.name});
+            } else {
+                try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            }
+            if (lvl == .err) {
+                ds.rows = .empty;
+                if (obs_out) |t| t.* = &.{};
+                return;
+            }
+        } else {
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            dkr_err = dkr_err or lvl == .err;
+        }
+    }
+    // DKROCOND=ERROR on a DATA-step output set: SAS stops the step and writes
+    // 0 observations (`options dkrocond=error; data d(keep=x a drop=a); …`).
+    if (step_out and dkr_err) ds.rows = .empty;
 
     // keep/drop: build a column mask, then rebuild the schema + every row.
     if (keep.items.len > 0 or drop.items.len > 0) {
@@ -2412,28 +2466,27 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
 }
 
 /// Report every `names` entry that resolves to no column of `ds` — the "never
-/// been referenced" case shared by keep=/drop= and the rename OLD names. SAS
-/// uppercases the name here. Severity follows the DKRICOND=/DKROCOND= system
+/// been referenced" case shared by keep=/drop= and the rename OLD names; true
+/// when `name` matches no column. The name is printed as written, as SAS 9.4
+/// does (STAT-KEEPDROP-001 runs: `zz`, not `ZZ`). Severity follows the DKRICOND=/DKROCOND= system
 /// options (Language Reference: Concepts pp.184-185; io.global_dkricond/global_dkrocond, SAS 9.4
 /// defaults ERROR on INPUT / WARN on OUTPUT, GH#71). This is NOT the
 /// rename-onto-an-existing-target case (always WARNs, BUG-renamedup).
-fn reportUnreferenced(a: std.mem.Allocator, ds: *const Dataset, names: []const []const u8, diags: *diag.Diagnostics, input: bool, pdv_refs: []const []const u8) std.mem.Allocator.Error!void {
+fn reportUnreferenced(ds: *const Dataset, name: []const u8, diags: *diag.Diagnostics, input: bool) std.mem.Allocator.Error!bool {
+    // `pfx:` name-prefix wildcard is a pattern, not a literal name — skip it.
+    if (isPrefixPattern(name)) return false;
+    if (ds.indexOf(name) != null) return false;
     const lvl = if (input) global_dkricond else global_dkrocond;
-    if (lvl == .nowarn) return;
-    for (names) |name| {
-        // `pfx:` name-prefix wildcard is a pattern, not a literal name — skip it.
-        if (name.len > 0 and name[name.len - 1] == ':') continue;
-        if (ds.indexOf(name) != null) continue;
-        // A var the producing step held in its PDV but excluded from the
-        // output schema (end=/in= temp, statement-dropped) WAS referenced —
-        // the statement path's PDV check (exec.assertReferenced) says so.
-        const in_pdv = for (pdv_refs) |r| {
-            if (eqi(r, name)) break true;
-        } else false;
-        if (in_pdv) continue;
-        const up = try std.ascii.allocUpperString(a, name);
-        try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{up});
-    }
+    if (lvl == .nowarn) return true;
+    // STAT-KEEPDROP-001: no PDV exemption. SAS 9.4 warns for an output-option
+    // name the step held but did not write (end=/in= temp, statement-dropped).
+    // SAS 9.4 prints the name as written (`zz`, `e`, `i` in the runs).
+    try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+    return true;
+}
+
+fn isPrefixPattern(name: []const u8) bool {
+    return name.len > 0 and name[name.len - 1] == ':';
 }
 
 /// Apply a `where=(expr)` input dataset option: keep only rows for which the

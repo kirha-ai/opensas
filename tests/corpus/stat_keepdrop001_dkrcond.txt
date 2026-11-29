@@ -1,0 +1,6 @@
+# corpus assertions
+# Column sets and messages from SAS 9.4 runs (STAT-KEEPDROP-001); opensas omits the final period.
+words d01 x=1 a=. b=. y=3 d02 x=1 a=. b=. y=. q26 x=1 a=. b=. y=3 q27 x=1 a=. b=. y=. q23 x=1 a=. b=. y=3
+stderr-count 0 has never been referenced
+stderr-count 1 ERROR: Variable a is not on file
+stderr-count 1 ERROR: Invalid DROP, KEEP, or RENAME option on file

@@ -738,6 +738,14 @@ pub const Executor = struct {
     keep_mode: bool = false, // a KEEP stmt was seen — stays on even if `_numeric_` expands to 0 names
     drops: std.ArrayList([]const u8) = .empty,
     keeps: std.ArrayList([]const u8) = .empty,
+    // STAT-KEEPDROP-001: the DROP-statement names alone (drops also carries
+    // executor temps: in=/end=/point= …) and the KEEP-statement names written
+    // literally (no special list, name range, numbered range or `pfx:`), deduped
+    // — the only KEEP names SAS 9.4 warns about when a DROP removes them.
+    stmt_drops: std.ArrayList([]const u8) = .empty,
+    keep_explicit: std.ArrayList([]const u8) = .empty,
+    // DKROCOND=ERROR hit by a statement name: the step writes 0 observations.
+    dkr_stop: bool = false,
     // PERF-arraydeclquad: lowercased-name membership sets backing drops/keeps/
     // retained — a linear nameIn scan per PDV var per row is O(N²) for a
     // `_temporary_` array of N (and O(C²) for a wide RETAIN reset). Built once
@@ -1487,7 +1495,7 @@ pub const Executor = struct {
         // PDV now holds every var the step ever created (never pruned mid-step),
         // so a var created LATER than the statement stays legal; only a true typo
         // resolves to no slot and fails loud.
-        try self.validateKeepDropRefs();
+        try self.validateKeepDropRefs(out);
 
         // A 0-row step never called output(), so the schema was never seeded —
         // SAS still defines the columns at compile time (BUG-emptycols). Seed now
@@ -1685,10 +1693,22 @@ pub const Executor = struct {
                         if (it.init) |e| try self.retain_inits.append(self.arena, .{ .name = it.name, .expr = e });
                     }
                 },
-                .drop => |names| try self.drops.appendSlice(self.arena, names),
+                .drop => |names| {
+                    try self.drops.appendSlice(self.arena, names);
+                    try self.stmt_drops.appendSlice(self.arena, names);
+                },
                 .keep => |names| {
                     self.keep_mode = true;
-                    try self.keeps.appendSlice(self.arena, names);
+                    for (names) |n0| {
+                        // parseNameList marks numbered-range members (`x1-x3`)
+                        // with \x05: SAS 9.4 does not warn for them
+                        // (`keep x1-x3; drop x2;` is silent).
+                        const implicit = n0.len > 0 and n0[0] == 5;
+                        const n = if (implicit) n0[1..] else n0;
+                        try self.keeps.append(self.arena, n);
+                        if (implicit or specialVarList(n) != null or (n.len > 0 and (n[0] == 3 or n[n.len - 1] == ':'))) continue;
+                        if (!nameIn(self.keep_explicit.items, n)) try self.keep_explicit.append(self.arena, n);
+                    }
                 },
                 .rename => |pairs| try self.renames.appendSlice(self.arena, pairs),
                 // The FIRST TOP-LEVEL SET drives the loop; any later SET is an
@@ -8651,10 +8671,43 @@ pub const Executor = struct {
     /// full PDV (superset of every var created), so a later-created var is legal;
     /// automatics are exempt. RENAME options are validated in
     /// io.applyDatasetOptions; only the statement OLD names come here.
-    fn validateKeepDropRefs(self: *Executor) Error!void {
+    fn validateKeepDropRefs(self: *Executor, out: *Dataset) Error!void {
         for (self.keeps.items) |name| try self.assertReferenced(name);
+        // STAT-KEEPDROP-001 (SAS 9.4 runs): DROP is applied before KEEP, so a
+        // literal KEEP name that a DROP statement removes "has never been
+        // referenced" — once per distinct name, in the KEEP spelling (`keep X A
+        // y; drop a;` warns `A`). Special lists, name ranges, numbered ranges
+        // and `pfx:` in KEEP are silent (`keep _numeric_; drop a;`).
+        for (self.keep_explicit.items) |name| {
+            if (self.pdv.indexOf(name) != null and nameIn(self.stmt_drops.items, name))
+                self.reportDkr(name);
+        }
         for (self.drops.items) |name| try self.assertReferenced(name);
-        for (self.renames.items) |p| try self.assertReferenced(p.old);
+        for (self.renames.items) |p| {
+            try self.assertReferenced(p.old);
+            // A RENAME of a variable the output does not carry warns, once per
+            // pair: removed by KEEP/DROP (`drop a; rename a=b a=c;` warns
+            // twice) or an executor temp (`set s end=e; rename e=z;`).
+            if (self.pdv.indexOf(p.old) == null) continue;
+            if (!self.included(p.old)) self.reportDkr(p.old);
+        }
+        // DKROCOND=ERROR: SAS stops the step — 0 observations, columns kept.
+        if (self.dkr_stop) {
+            out.rows = .empty;
+            for (self.extra_outs) |x| x.rows = .empty;
+        }
+    }
+
+    /// One DKROCOND-governed "never been referenced" message (statement path).
+    fn reportDkr(self: *Executor, name: []const u8) void {
+        switch (io.global_dkrocond) {
+            .nowarn => {},
+            .warn => self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {},
+            .err => {
+                self.diags.report(.err, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {};
+                self.dkr_stop = true;
+            },
+        }
     }
 
     fn assertReferenced(self: *Executor, name: []const u8) Error!void {
@@ -8669,9 +8722,10 @@ pub const Executor = struct {
         // the PDV (an unassigned point var) — not a typo (BUG-setpointtemp).
         if (self.set_point_var) |pv| if (eqi(name, pv)) return;
         if (self.nobs_var) |nv| if (eqi(name, nv)) return;
-        const up = try std.ascii.allocUpperString(self.arena, name);
-        // DKROCOND=WARN default: WARN and continue, do NOT poison later steps.
-        self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{up}) catch {};
+        // Printed as written, as SAS 9.4 does (`keep x zz;` warns `zz`).
+        // DKROCOND= governs it (SAS 9.4: NOWARN silent, ERROR stops the step);
+        // the WARN default continues and does NOT poison later steps.
+        self.reportDkr(name);
     }
 
     /// `_ALL_`/`_NUMERIC_`/`_CHARACTER_` in a RETAIN/KEEP/DROP list are SAS name
@@ -8683,9 +8737,13 @@ pub const Executor = struct {
     /// write can correct a guess) — move to live resolution in included()/
     /// isRetained() if a program ever depends on runtime-typed membership.
     fn expandSpecialVarLists(self: *Executor) Error!void {
-        try self.expandSpecialVarList(&self.keeps);
-        try self.expandSpecialVarList(&self.drops);
-        try self.expandSpecialVarList(&self.retained);
+        try self.expandSpecialVarList(&self.keeps, null);
+        // stmt_drops reuses the drops expansion of the same entries (a name
+        // range expands once, so its endpoint warnings are not repeated).
+        var cache: std.AutoHashMapUnmanaged(usize, []const []const u8) = .empty;
+        try self.expandSpecialVarList(&self.drops, &cache);
+        try self.expandSpecialVarList(&self.stmt_drops, &cache);
+        try self.expandSpecialVarList(&self.retained, null);
         for (self.special_retains.items) |sr| {
             for (self.special_snaps.get(sr.key) orelse try eval.specialArrayNames(self.arena, self.pdv, sr.kind)) |n| {
                 try self.retained.append(self.arena, n);
@@ -8694,17 +8752,25 @@ pub const Executor = struct {
         }
     }
 
-    fn expandSpecialVarList(self: *Executor, list: *std.ArrayList([]const u8)) Error!void {
+    fn expandSpecialVarList(self: *Executor, list: *std.ArrayList([]const u8), cache: ?*std.AutoHashMapUnmanaged(usize, []const []const u8)) Error!void {
         var special = false;
         for (list.items) |n| special = special or specialVarList(n) != null or (n.len > 0 and n[0] == 3);
         if (!special) return; // common case: no special names, list untouched
         var out: std.ArrayList([]const u8) = .empty;
         for (list.items) |n| {
-            if (n.len > 0 and n[0] == 3) {
-                try out.appendSlice(self.arena, try self.stmtRangeNames(n[1..]));
-            } else if (specialVarList(n)) |kind| {
-                try out.appendSlice(self.arena, try eval.specialArrayNames(self.arena, self.pdv, kind));
-            } else try out.append(self.arena, n);
+            const is_range = n.len > 0 and n[0] == 3;
+            const kind = specialVarList(n);
+            if (!is_range and kind == null) {
+                try out.append(self.arena, n);
+                continue;
+            }
+            if (cache) |c| if (c.get(@intFromPtr(n.ptr))) |hit| {
+                try out.appendSlice(self.arena, hit);
+                continue;
+            };
+            const names = if (is_range) try self.stmtRangeNames(n[1..]) else try eval.specialArrayNames(self.arena, self.pdv, kind.?);
+            if (cache) |c| try c.put(self.arena, @intFromPtr(n.ptr), names);
+            try out.appendSlice(self.arena, names);
         }
         list.* = out;
     }
@@ -8833,7 +8899,12 @@ pub const Executor = struct {
     fn included(self: *const Executor, name: []const u8) bool {
         // first./last., `_N_`, `_ERROR_`, `_IORC_` and `_INFILE_` are automatics — never written out.
         if (isByFlag(name) or eqi(name, "_n_") or eqi(name, "_error_") or eqi(name, "_iorc_") or eqi(name, "_infile_")) return false;
-        if (self.keep_mode) return self.nameInFast(&self.keeps_set, self.keeps.items, name);
+        // STAT-KEEPDROP-001: KEEP AND NOT DROP — SAS 9.4 applies a DROP even
+        // to a name KEEP also lists (`keep x a y; drop a;` writes x y).
+        // An explicit KEEP still overrides an executor temp drop (nobs=/point=
+        // vars: corpus sdtm_nobs_end, sdtm_point_access), so the KEEP branch
+        // subtracts the DROP-statement names only.
+        if (self.keep_mode) return self.nameInFast(&self.keeps_set, self.keeps.items, name) and !nameIn(self.stmt_drops.items, name);
         return !self.nameInFast(&self.drops_set, self.drops.items, name);
     }
 
@@ -9770,6 +9841,39 @@ fn diagsHave(d: *const diag.Diagnostics, needle: []const u8) bool {
 fn diagsWarn(d: *const diag.Diagnostics, needle: []const u8) bool {
     for (d.list.items) |x| if (x.severity == .warning and std.mem.indexOf(u8, x.message, needle) != null) return true;
     return false;
+}
+
+test "STAT-KEEPDROP-001: DROP beats KEEP; DKROCOND=ERROR stops the step with 0 observations" {
+    const saved = io.global_dkrocond;
+    defer io.global_dkrocond = saved;
+    inline for (.{ io.CondLevel.warn, io.CondLevel.err }) |lvl| {
+        io.global_dkrocond = lvl;
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const keepn = [_][]const u8{ "x", "a", "y" };
+        const dropn = [_][]const u8{"a"};
+        const prog = [_]ast.Stmt{
+            .{ .assign = .{ .target = "x", .value = f.num(1) } },
+            .{ .assign = .{ .target = "a", .value = f.num(2) } },
+            .{ .assign = .{ .target = "y", .value = f.num(3) } },
+            .{ .keep = &keepn },
+            .{ .drop = &dropn },
+        };
+        var out = Dataset.init(f.a(), "work.out");
+        try x.run(&prog, &out);
+        // SAS 9.4: `keep x a y; drop a;` writes x y and reports `a`.
+        try t.expect(out.indexOf("a") == null);
+        try t.expect(out.indexOf("x") != null and out.indexOf("y") != null);
+        if (lvl == .warn) {
+            try t.expect(diagsWarn(&f.diags, "The variable a in the DROP, KEEP, or RENAME list has never been referenced"));
+            try t.expect(out.rowCount() == 1);
+        } else {
+            try t.expect(diagsHave(&f.diags, "The variable a in the DROP, KEEP, or RENAME list has never been referenced"));
+            try t.expect(out.rowCount() == 0); // `options dkrocond=error;` stops the step
+        }
+    }
 }
 
 test "GH#22 ISS-dkrocondwarn: KEEP statement of a never-referenced var WARNs and continues; a later-created var stays legal" {
