@@ -1,6 +1,9 @@
 /* Read specific observations directly with POINT=. The point=/nobs= vars are
-   temporary — SAS drops them from the output schema (BUG-setpointtemp); an
-   explicit KEEP retains them (same override as keep-ing an end=/nobs= var). */
+   temporary — SAS drops them from the output schema (BUG-setpointtemp), even
+   when KEEP names them (STAT-KEEPEND-001, SAS 9.4 run of this program
+   2026-11-29: PICKED has 2 variables, and PROC PRINT's VAR i fails with
+   "ERROR: Variable I not found." and prints nothing).
+   expect-rc: 1 */
 data src;
   input USUBJID $ AVAL;
   datalines;
