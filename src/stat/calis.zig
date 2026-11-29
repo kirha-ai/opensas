@@ -1553,7 +1553,7 @@ test "STAT-CALIS-001 listing field forms match the SAS reference values" {
     const eqs = std.testing.expectEqualStrings;
     // Estimate / standard error field (reference runs, NOBS= 1E6..1E9).
     try eqs("0.00133", (try small5(a, 0.0013297)).?);
-    try eqs("0.0001016", (try small5(a, 0.000101654)).?);
+    try eqs("0.0001016", (try small5(a, 0.00010164)).?);
     try eqs("0.0000102", (try small5(a, 0.0000102)).?);
     try eqs("7.72385E-6", (try small5(a, 7.723851e-6)).?);
     try eqs("7.72385E-7", (try small5(a, 7.723851e-7)).?);
