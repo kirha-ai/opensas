@@ -9,9 +9,10 @@
  * keeping format and label (else labelled with the name);
  * the same holds for a BY variable used as a dependent and for a dependent
  * whose name a copy already took (MODEL y1 y1 y12 -> y1 y12 y123).
- * OUTPARM= CLASS columns: a character variable keeps its length, a numeric
- * one with an explicit format width (5.1) gets that length.
- * Expected listing: six SAS 9.4 (SAS/STAT 15.4) runs of exactly these
+ * OUTPARM= CLASS columns: a format with an explicit width (5.1, 3., $10.)
+ * sets the length, else a character variable keeps its length. A FREQ
+ * variable listed as a dependent keeps its raw value; its FREQ copy f2 is
+ * truncated. Expected listing: seven SAS 9.4 (SAS/STAT 15.4) runs of exactly these
  * steps, 2026-11-29, compared token by token (whitespace-normalised).
  * Invented data.
  */
@@ -166,3 +167,15 @@ proc print data=p3; run;
 data u; length c $ 3; set t; run;
 proc glmmod data=u outparm=p4 noprint; class c k; model y1 = c k; run;
 proc contents data=p4 varnum; ods select position; run;
+data t;
+input c $ n y1 f;
+format n 3.; format c $10.;
+datalines;
+a 1 3 1.7
+b 2 5 2
+a 2 2 1
+b 1 7 3.2
+;
+proc glmmod data=t outparm=p8 outdesign=d8 noprint; class c n; freq f; model y1 f = c n; run;
+proc contents data=p8 varnum; ods select position; run;
+proc print data=d8; run;

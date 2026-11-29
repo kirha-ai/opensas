@@ -823,7 +823,9 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
                         .ypass => .{ .num = @floatFromInt(pass_index + 1) },
                         .by, .weight => row[c],
                         .freq => if (row[c] == .num) .{ .num = roleValue(s, row, c) } else row[c],
-                        .dep => if (std.mem.indexOfScalar(usize, pass.deps, c) == null) Value.missing else if (s.freq == c and row[c] == .num) .{ .num = roleValue(s, row, c) } else row[c],
+                        // SAS 9.4 G004 probe 7: a FREQ variable listed as a
+                        // dependent keeps its raw value; only the FREQ copy is truncated.
+                        .dep => if (std.mem.indexOfScalar(usize, pass.deps, c) == null) Value.missing else row[c],
                     };
                 }
                 for (0..width_p) |j| cells[lead + j] = if (j < d.p) .{ .num = d.x[i * d.p + j] } else Value.missing;
@@ -850,10 +852,15 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         for (reference.classes) |class| {
             const original = ds.columns.items[class.column];
             _ = try outputColumn(cx, output, original.name, .char);
-            // SAS 9.4 G004 probe 6: a numeric CLASS variable with an explicit
-            // format width (5.1) is stored with that length, else 12.
+            // SAS 9.4 G004 probes 6-7: a CLASS variable whose format has an
+            // explicit width (5.1, 3., $10.) is stored with that width; without
+            // a format, a character variable keeps its length, a numeric one 12.
+            // ponytail: a width-less format takes the format's default width in
+            // SAS (WORDS. 10; a VALUE format its longest label); that table is
+            // not wired here: 12 (numeric) or the length, widened to the longest
+            // level label, stays (unverified, STAT-GLMMOD-004 PARK).
             const fw = if (original.format) |f| @import("../format.zig").parseSpec(f).w else 0;
-            var width = if (original.type == .char) original.len orelse 8 else if (fw > 0) fw else @as(usize, 12);
+            var width = if (fw > 0) fw else if (original.type == .char) original.len orelse 8 else @as(usize, 12);
             for (designs) |group_passes| for (group_passes) |pass| for (pass.design.classes) |c| if (c.column == class.column) {
                 for (c.map.levels) |level| width = @max(width, level.label.len);
             };
