@@ -1,0 +1,115 @@
+
+g=a
+
+The NLIN Procedure
+Dependent Variable y
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter           b           c     Squares
+
+    0      1.0000      1.0000     37.9000
+    1      2.9695      0.2223     33.3887
+    2      2.9302      0.8607     14.5643
+    3      3.0360      0.6747      0.4070
+    4      3.0702      0.6441      0.2295
+    5      3.0700      0.6438      0.2294
+    6      3.0700      0.6438      0.2294
+
+
+NOTE: Convergence criterion met.                                
+
+
+         Estimation Summary
+
+Method                  Gauss-Newton
+Iterations                         6
+R                           2.014E-7
+PPC(c)                       2.65E-8
+RPC(c)                       3.52E-6
+Object                      7.19E-10
+Objective                   0.229441
+Observations Read                  5
+Observations Used                  4
+Observations Missing               1
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2       163.5     81.7353     712.47    0.0014
+Error                      2      0.2294      0.1147                     
+Uncorrected Total          4       163.7                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+b                3.0700       0.2544      1.9752      4.1648
+c                0.6438       0.0599      0.3861      0.9016
+
+
+ Approximate Correlation Matrix
+                b               c
+
+b       1.0000000      -0.9475443
+c      -0.9475443       1.0000000
+
+g=b
+
+The NLIN Procedure
+Dependent Variable y
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter           b           c     Squares
+
+    0      1.0000      1.0000      0.1500
+    1      0.9812      1.0063      0.1449
+    2      0.9809      1.0067      0.1449
+    3      0.9809      1.0067      0.1449
+
+
+NOTE: Convergence criterion met.                                
+
+
+         Estimation Summary
+
+Method                  Gauss-Newton
+Iterations                         3
+R                           2.491E-6
+PPC(b)                       6.95E-7
+RPC(b)                      0.000018
+Object                      4.272E-9
+Objective                   0.144937
+Observations Read                  5
+Observations Used                  4
+Observations Missing               1
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2     50.0051     25.0025     345.01    0.0029
+Error                      2      0.1449      0.0725                     
+Uncorrected Total          4     50.1500                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+b                0.9809       0.1971      0.1329      1.8289
+c                1.0067       0.1391      0.4083      1.6050
+
+
+ Approximate Correlation Matrix
+                b               c
+
+b       1.0000000      -0.9818888
+c      -0.9818888       1.0000000

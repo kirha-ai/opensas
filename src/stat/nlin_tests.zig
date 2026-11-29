@@ -148,12 +148,20 @@ test "STAT-NLIN-001 missing values are excluded per BY group and BY groups fit s
     try e.init();
     const s = try e.parse("proc nlin data=sample method=marquardt; parms b=1; model y = b*x; by g; run;");
     const rows = s.input.ds.rows.items;
-    // Group 1 (hand least squares through the origin on (1,2) (2,3) (3,7)):
+    // A missing MODEL variable (row 1): SAS prints a missing-values NOTE in
+    // the listing that is not reproduced, so it is a loud gap.
+    try std.testing.expectError(error.ParseError, nlin.fit(e.cx(), s, rows[0..5]));
+    try expect(diag.gapHit());
+    diag.resetGap();
+    e.diags = diag.Diagnostics.init(e.arena.allocator());
+    // Group 1 without that row (hand least squares through the origin on
+    // (1,2) (2,3) (3,7), the y-missing row is dropped):
     // b = Sxy/Sxx = 29/14, SSE = Syy - Sxy^2/Sxx = 62 - 841/14, df = 2.
-    const f = try nlin.fit(e.cx(), s, rows[0..5]);
-    try expectEqual(@as(usize, 5), f.read);
+    const kept = [_][]const @import("../value.zig").Value{ rows[0], rows[2], rows[3], rows[4] };
+    const f = try nlin.fit(e.cx(), s, &kept);
+    try expectEqual(@as(usize, 4), f.read);
     try expectEqual(@as(usize, 3), f.used);
-    try expectEqual(@as(usize, 2), f.missing);
+    try expectEqual(@as(usize, 1), f.missing);
     try approx(@as(f64, 29.0 / 14.0), f.theta[0], 1e-6);
     try approx(@as(f64, 62.0 - 841.0 / 14.0), f.sse, 1e-6);
     try approx(@as(f64, 62), f.total_ss, 1e-12);
@@ -166,9 +174,9 @@ test "STAT-NLIN-001 missing values are excluded per BY group and BY groups fit s
     try approx(@as(f64, 29.0 / 14.0), g.theta[0], 1e-6);
 
     var out: std.ArrayList(u8) = .empty;
-    try nlin.run(e.cx(), &out, try e.tokens("proc nlin data=sample method=marquardt; parms b=1; model y = b*x; by g; run;"));
+    try nlin.run(e.cx(), &out, try e.tokens("proc nlin data=sample method=marquardt; where x > 0; parms b=1; model y = b*x; by g; run;"));
     try expectEqual(@as(usize, 2), std.mem.count(u8, out.items, "Estimation Summary"));
-    try expectEqual(@as(usize, 1), std.mem.count(u8, out.items, "Observations Missing            2"));
+    try expectEqual(@as(usize, 1), std.mem.count(u8, out.items, "Observations Missing            1"));
     try expectEqual(@as(usize, 1), std.mem.count(u8, out.items, "Observations Missing            0"));
     try expect(std.mem.indexOf(u8, out.items, "Grid Search") == null);
     try expect(std.mem.indexOf(u8, out.items, "Skewness") == null);
@@ -195,7 +203,7 @@ test "STAT-NLIN-001 user errors are rc 1 and unimplemented documented features a
         .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; id nosuch; run;", .rc = 1 },
         .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; by nosuch; run;", .rc = 1 },
         // Documented but not implemented: gaps.
-        .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; run;", .rc = 2 }, // default METHOD=GAUSS
+        .{ .src = "proc nlin data=sample; parms b=1; model y = b*x; run;", .rc = 2 }, // missing MODEL variable x (listing NOTE)
         .{ .src = "proc nlin data=sample method=newton; parms b=1; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=gradient; parms b=1; model y = b*x; run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt noitprint; parms b=1; model y = b*x; run;", .rc = 2 },
@@ -211,8 +219,8 @@ test "STAT-NLIN-001 user errors are rc 1 and unimplemented documented features a
         .{ .src = "proc nlin data=sample method=marquardt; parms a=0 to 1 b=0 to 1; model y = a + b*x; run;", .rc = 2 }, // two-parameter grid
         .{ .src = "proc nlin data=sample method=marquardt; parms b=1; model y = sin(b*x); run;", .rc = 2 },
         .{ .src = "proc nlin data=sample method=marquardt; parms b=1; model y = b*(x>1); run;", .rc = 2 },
-        .{ .src = "proc nlin data=sample method=marquardt; where g=1; parms a=1 b=1; model y = a + b*x; run;", .rc = 2 }, // intercept: corrected total
-        .{ .src = "proc nlin data=sample method=marquardt maxiter=0; parms b=1; model y = b*x; by g; run;", .rc = 2 }, // nonconvergence
+        .{ .src = "proc nlin data=sample data=sample; parms b=1; model y = b*x; run;", .rc = 2 }, // repeated DATA= (only METHOD/CONVERGE/MAXITER/ALPHA verified)
+        .{ .src = "proc nlin data=sample; where y > 6; parms b=1; model y = b*x; run;", .rc = 2 }, // one row (3,7): n <= p
         .{ .src = "proc nlin data=sample method=marquardt; where g=1 and x=1; parms b=1; model y = b*x; run;", .rc = 2 }, // n <= p
     };
     for (cases) |case| {
@@ -353,4 +361,45 @@ test "STAT-COMMON-032 scope, applicability and documented restrictions fail loud
     // Gauss-Newton is verified only with the corrected-total (intercept) listing.
     const g = try runCase("proc nlin data=sample; parms b=1; z = b*x; model y = z; by g; run;");
     try expectEqual(@as(u8, 2), g.rc);
+}
+
+test "STAT-NLIN-001 default METHOD=GAUSS, nonconvergence and zero iterations match SAS 9.4 runs" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    // Default method from theta=(155, 0.06): the SAS 9.4 listing has the same
+    // history and summary as the published Marquardt fit (3 iterations).
+    const s = try e.parse("proc nlin data=Enzyme; parms theta1=155 theta2=0.06; model Velocity = theta1*Concentration / (theta2 + Concentration); run;");
+    try expectEqual(nlin.Method.gauss, s.method);
+    const f = try nlin.fit(e.cx(), s, s.input.ds.rows.items);
+    try expect(f.converged);
+    try expectEqual(@as(usize, 3), f.iterations);
+    try expectEqual(@as(usize, 0), f.subiterations);
+    try approx(@as(f64, 5.861e-6), f.r, 5e-10);
+    try approx(@as(f64, 19.66059), f.sse, 5e-6);
+    // MAXITER=1 from (100, 0.5): two halvings, not converged; RPC uses the
+    // full Gauss-Newton step (SAS 9.4: RPC(theta2) 2.972107, R 0.999671).
+    const g = try e.parse("proc nlin data=Enzyme maxiter=1; parms theta1=100 theta2=0.5; model Velocity = theta1*Concentration / (theta2 + Concentration); run;");
+    const h = try nlin.fit(e.cx(), g, g.input.ds.rows.items);
+    try expect(!h.converged);
+    try expectEqual(@as(usize, 1), h.iterations);
+    try expectEqual(@as(usize, 2), h.subiterations);
+    try approx(@as(f64, 2.972107), h.rpc, 5e-7);
+    try approx(@as(f64, 0.999671), h.r, 5e-7);
+    try approx(@as(f64, 37595.28), h.sse, 5e-3);
+    // Repeated MAXITER=: the last one wins (SAS 9.4).
+    try expectEqual(@as(usize, 2), (try e.parse("proc nlin data=Enzyme maxiter=50 maxiter=2; parms t=1; model Velocity = t*Concentration; run;")).maxiter);
+    // Zero iterations: y = b*x on (1,1) (1,3) (2,3) (2,5) from b = 2, the
+    // least-squares value (Sxy/Sxx = 20/10): RPC and Object are missing.
+    var ds = Dataset.init(e.arena.allocator(), "z0");
+    _ = try ds.addColumn("x", .num);
+    _ = try ds.addColumn("y", .num);
+    for ([_][2]f64{ .{ 1, 1 }, .{ 1, 3 }, .{ 2, 3 }, .{ 2, 5 } }) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] } });
+    try e.lib.put("z0", &ds);
+    const z = try e.parse("proc nlin data=z0; parms b=2; model y = b*x; run;");
+    const zf = try nlin.fit(e.cx(), z, z.input.ds.rows.items);
+    try expectEqual(@as(usize, 0), zf.iterations);
+    try expect(std.math.isNan(zf.rpc) and std.math.isNan(zf.object));
+    try approx(@as(f64, 4), zf.sse, 1e-12);
+    try expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), e.diags.hasErrors()));
 }
