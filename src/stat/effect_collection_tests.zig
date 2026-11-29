@@ -405,9 +405,91 @@ test "STAT-COMMON-021 lag DETAILS: unverified shapes are D-009 gaps" {
     try t_.expectError(error.ParseError, details(a, &q, &.{3}, "effect Lg = lag(trt / within=(s w) period=period details);"));
     try t_.expect(diag.gapHit());
     diag.resetGap();
+    // Two numeric WITHIN= variables (relative column order unobserved).
+    diag.resetGap();
+    var two = try qData(a);
+    @constCast(two.rows.items[0])[1] = .{ .num = 10 };
+    try t_.expectError(error.ParseError, details(a, &two, &.{3}, "effect Lg = lag(trt / within=(s w ntrt) period=period details);"));
+    try t_.expect(diag.gapHit());
+    diag.resetGap();
     // A format on the lagged variable.
     var f = try qData(a);
     f.columns.items[3].format = "$5.";
     try t_.expectError(error.ParseError, details(a, &f, &.{3}, "effect Lg = lag(trt / within=(s w) period=period details);"));
     try t_.expect(diag.gapHit());
+}
+
+// Second SAS probe (batched): spanning-header centring over numeric period
+// columns for even and odd slack (rounds up) and over character columns
+// (rounds down), 5-digit numeric values, two Predict rows, a centred design
+// title and a centred information title. Expected text is the SAS listing.
+const want_N1 = "Information for Lag Effect L\n\nNumber of lags      1\nPeriod Variable    pd\nLagged Variable    nt\nWithin Variable     s\n\n\nDesign of nt for Lag Effect L\n \n     ------pd------\ns        1        2\n\na        1        2\nb        2        1\n";
+const want_N2 = "Information for Lag Effect L\n\nNumber of lags       1\nPeriod Variable    per\nLagged Variable     nt\nWithin Variable      s\n\n\nDesign of nt for Lag Effect L\n \n     ------per-----\ns        1        2\n\na        1        2\nb        2        1\n";
+const want_N3 = "Information for Lag Effect L\n\nNumber of lags      1\nPeriod Variable    pp\nLagged Variable    nt\nWithin Variable     s\n\n\nDesign of nt for Lag Effect L\n \n     -----------pp----------\ns        1        2        3\n\na        1        2        1\nb        2        1        2\n";
+const want_N4 = "Information for Lag Effect L\n\nNumber of lags            1\nPeriod Variable         per\nLagged Variable          nt\nDesign Role Variable      r\nWithin Variable           s\n\n\n          Design of nt for Lag Effect L\n \nDesign           ---------------per--------------\nRole        s        1        2        3        4\n\nFit         a        1        2        1        2\nFit         b        2        1        2        1\n-------------------------------------------------\nPredict     c                          1        2\nPredict     d                 2        1         \n";
+const want_N5 = "Information for Lag Effect L\n\nNumber of lags       1\nPeriod Variable    per\nLagged Variable    big\nWithin Variable      s\n\n\nDesign of big for Lag Effect L\n \n     ----------per----------\ns        1        2        3\n\na       10      200    12345\nb      200    12345       10\n";
+const want_C1 = "Information for Lag Effect L\n\nNumber of lags       1\nPeriod Variable    per\nLagged Variable     ct\nWithin Variable      s\n\n\nDesign of ct for Lag Effect L\n \n     -per--\ns    1    2\n\na    X    Y\nb    Y    X\n";
+const want_C2 = "Information for Lag Effect L\n\nNumber of lags       1\nPeriod Variable    per\nLagged Variable     ct\nWithin Variable      s\n\n\nDesign of ct for Lag Effect L\n \n     -----per------\ns    1     2     3\n\na    XA    YB    XA\nb    YB    XA    YB\n";
+const want_C3 = "  Information for Lag Effect L\n\nNumber of lags                 1\nPeriod Variable              per\nLagged Variable    treatmentcode\nWithin Variable                s\n\n\nDesign of treatmentcode for Lag Effect L\n \n     -----per------\ns    1     2     3\n\na    XA    YB    XA\nb    YB    XA    YB\n";
+
+/// s per nt ct y r (2 periods).
+fn d2(a: A, per: []const u8) !Dataset {
+    const r = [_][6]Cell{ .{ S("a"), N(1), N(1), S("X"), N(3), N(1) }, .{ S("a"), N(2), N(2), S("Y"), N(4), N(1) }, .{ S("b"), N(1), N(2), S("Y"), N(5), N(1) }, .{ S("b"), N(2), N(1), S("X"), N(6), N(1) } };
+    var rows: std.ArrayList([]const Cell) = .empty;
+    for (&r) |*x| try rows.append(a, x);
+    return table(a, &.{ "s", per, "nt", "ct", "y", "r" }, "cnncnn", rows.items);
+}
+/// s per nt ct y r big (3 periods).
+fn d3(a: A, per: []const u8, ct: []const u8) !Dataset {
+    const r = [_][7]Cell{
+        .{ S("a"), N(1), N(1), S("XA"), N(3), N(1), N(10) },  .{ S("a"), N(2), N(2), S("YB"), N(4), N(1), N(200) },
+        .{ S("a"), N(3), N(1), S("XA"), N(7), N(1), N(12345) }, .{ S("b"), N(1), N(2), S("YB"), N(5), N(1), N(200) },
+        .{ S("b"), N(2), N(1), S("XA"), N(6), N(1), N(12345) }, .{ S("b"), N(3), N(2), S("YB"), N(2), N(1), N(10) },
+    };
+    var rows: std.ArrayList([]const Cell) = .empty;
+    for (&r) |*x| try rows.append(a, x);
+    return table(a, &.{ "s", per, "nt", ct, "y", "r", "big" }, "cnncnnn", rows.items);
+}
+/// s per nt y r (4 periods, two scoring subjects).
+fn d4(a: A) !Dataset {
+    const r = [_][5]Cell{
+        .{ S("a"), N(1), N(1), N(3), N(1) }, .{ S("a"), N(2), N(2), N(4), N(1) },   .{ S("a"), N(3), N(1), N(7), N(1) },   .{ S("a"), N(4), N(2), N(5), N(1) },
+        .{ S("b"), N(1), N(2), N(5), N(1) }, .{ S("b"), N(2), N(1), N(6), N(1) },   .{ S("b"), N(3), N(2), N(2), N(1) },   .{ S("b"), N(4), N(1), N(8), N(1) },
+        .{ S("c"), N(3), N(1), N(nan), N(0) }, .{ S("c"), N(4), N(2), N(nan), N(0) }, .{ S("d"), N(2), N(2), N(nan), N(0) }, .{ S("d"), N(3), N(1), N(nan), N(0) },
+    };
+    var rows: std.ArrayList([]const Cell) = .empty;
+    for (&r) |*x| try rows.append(a, x);
+    return table(a, &.{ "s", "per", "nt", "y", "r" }, "cnnnn", rows.items);
+}
+
+test "STAT-COMMON-021 lag DETAILS: spanning-header centring and titles match SAS" {
+    var arena = std.heap.ArenaAllocator.init(t_.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const n1 = try d2(a, "pd");
+    try t_.expectEqualStrings(want_N1, try details(a, &n1, &.{2}, "effect L = lag(nt / within=s period=pd details);")); // slack 12
+    const n2 = try d2(a, "per");
+    try t_.expectEqualStrings(want_N2, try details(a, &n2, &.{2}, "effect L = lag(nt / within=s period=per details);")); // slack 11, up
+    try t_.expectEqualStrings(want_C1, try details(a, &n2, &.{3}, "effect L = lag(ct / within=s period=per details);")); // slack 3, down
+    const n3 = try d3(a, "pp", "ct");
+    try t_.expectEqualStrings(want_N3, try details(a, &n3, &.{2}, "effect L = lag(nt / within=s period=pp details);")); // slack 21, up
+    const d3p = try d3(a, "per", "ct");
+    try t_.expectEqualStrings(want_N5, try details(a, &d3p, &.{6}, "effect L = lag(big / within=s period=per details);")); // 5-digit values
+    try t_.expectEqualStrings(want_C2, try details(a, &d3p, &.{3}, "effect L = lag(ct / within=s period=per details);")); // slack 11, down
+    const c3 = try d3(a, "per", "treatmentcode");
+    try t_.expectEqualStrings(want_C3, try details(a, &c3, &.{3}, "effect L = lag(treatmentcode / within=s period=per details);"));
+    // Third probe: odd information-title slack (rounds down) and a missing
+    // numeric lagged value (blank cell).
+    const m = try d3(a, "per", "treatmentcod");
+    @constCast(m.rows.items[1])[2] = .{ .num = nan };
+    try t_.expectEqualStrings(" Information for Lag Effect L\n\nNumber of lags                1\nPeriod Variable             per\nLagged Variable    treatmentcod\nWithin Variable               s\n\n\nDesign of treatmentcod for Lag Effect L\n \n     -----per------\ns    1     2     3\n\na    XA    YB    XA\nb    YB    XA    YB\n", try details(a, &m, &.{3}, "effect L = lag(treatmentcod / within=s period=per details);"));
+    try t_.expectEqualStrings("Information for Lag Effect L\n\nNumber of lags       1\nPeriod Variable    per\nLagged Variable     nt\nWithin Variable      s\n\n\nDesign of nt for Lag Effect L\n \n     ----------per----------\ns        1        2        3\n\na        1                 1\nb        2        1        2\n", try details(a, &m, &.{2}, "effect L = lag(nt / within=s period=per details);"));
+    // Fourth probe: column widths set by the header (WITHIN= name, period labels).
+    const kr = [_][4]Cell{ .{ S("a"), N(100), S("X"), N(3) }, .{ S("a"), N(200), S("Y"), N(4) }, .{ S("a"), N(300), S("X"), N(7) }, .{ S("b"), N(100), S("Y"), N(5) }, .{ S("b"), N(200), S("X"), N(6) }, .{ S("b"), N(300), S("Y"), N(2) } };
+    var krows: std.ArrayList([]const Cell) = .empty;
+    for (&kr) |*x| try krows.append(a, x);
+    const k1 = try table(a, &.{ "subjectname", "per", "ct", "y" }, "cncn", krows.items);
+    try t_.expectEqualStrings(" Information for Lag Effect L\n\nNumber of lags               1\nPeriod Variable            per\nLagged Variable             ct\nWithin Variable    subjectname\n\n\n Design of ct for Lag Effect L\n \n               -------per-------\nsubjectname    100    200    300\n\na              X      Y      X  \nb              Y      X      Y  \n", try details(a, &k1, &.{2}, "effect L = lag(ct / within=subjectname period=per details);"));
+    const n4 = try d4(a);
+    try t_.expectEqualStrings(want_N4, try details(a, &n4, &.{2}, "effect L = lag(nt / within=s period=per designrole=r details);")); // slack 29, up
 }

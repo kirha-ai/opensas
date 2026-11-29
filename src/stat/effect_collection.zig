@@ -339,8 +339,12 @@ pub fn checkDesignRole(d: D, ds: *const Dataset, rows: []const []const Value, g:
 /// rows; a missing lagged value or an absent observation is a blank cell.
 /// ponytail: only the observed shapes render; a label or format on any
 /// involved variable, a numeric value or name wider than 5, a numeric WITHIN=
-/// variable whose formatted order differs from its numeric order, or a
-/// period span narrower than its spanning header is a D-009 gap.
+/// variable whose formatted order differs from its numeric order, more than
+/// one numeric WITHIN= variable (their relative column order is unobserved),
+/// or a period span narrower than its spanning header is a D-009 gap.
+/// Centring (titles, spanning header) was checked on odd and even slack in
+/// four batched probes: titles and character spans round down, numeric spans
+/// round up.
 pub fn renderLagDetails(a: A, d: D, ds: *const Dataset, rows: []const []const Value, name: []const u8, g: Lag, line: usize) diag.Error![]const u8 {
     const cols = ds.columns.items;
     const lag_built = try buildLag(a, d, ds, rows, name, g, line); // validates the design
@@ -397,6 +401,9 @@ pub fn renderLagDetails(a: A, d: D, ds: *const Dataset, rows: []const []const Va
     const Col = struct { head: []const u8, width: usize, right: bool };
     var table: std.ArrayList(Col) = .empty;
     if (g.designrole != null) try table.append(a, .{ .head = "Role", .width = 8, .right = false });
+    var numeric_within: usize = 0;
+    for (g.within) |ci| numeric_within += @intFromBool(cols[ci].type == .num);
+    if (numeric_within > 1) return gap(d, line, "lag DETAILS column order for more than one numeric WITHIN= variable is not verified", .{});
     var shown: std.ArrayList(usize) = .empty; // index into g.within
     for (g.within, 0..) |ci, k| if (cols[ci].type != .num) try shown.append(a, k);
     for (g.within, 0..) |ci, k| if (cols[ci].type == .num) try shown.append(a, k);
