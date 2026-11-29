@@ -727,14 +727,15 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         d.* = try buildPasses(cx, s, group.rows);
     }
     const reference = designs[0][0].design;
-    // ponytail: one OUTDESIGN/OUTPARM layout for all BY groups; groups whose
-    // observed levels give different columns would need per-group layouts.
-    if (s.outdesign != null or s.outparm != null) for (designs) |d| for (d) |pass| if (!sameColumns(reference, pass.design))
-        return proc.failGap(cx.diags, 0, "PROC GLMMOD: output data sets for BY groups or passes with different design columns are not implemented", .{});
-    // SAS renames a repeated dependent in OUTDESIGN= (y1 -> y12, S1 probe);
-    // that naming rule is not established, so it stays a visible gap.
-    if (s.outdesign != null) for (s.responses, 0..) |dep, k| if (std.mem.indexOfScalar(usize, s.responses[0..k], dep) != null)
-        return proc.failGap(cx.diags, 0, "PROC GLMMOD: OUTDESIGN= with a repeated dependent variable is not implemented", .{});
+    // SAS 9.4 G004 probes: when BY groups or passes give different design
+    // columns, OUTDESIGN= holds the widest matrix (shorter ones padded with
+    // missing) and the COLn variables carry no labels.
+    var uniform = true;
+    var width_p: usize = 0;
+    for (designs) |d| for (d) |pass| {
+        if (!sameColumns(reference, pass.design)) uniform = false;
+        width_p = @max(width_p, pass.design.p);
+    };
     var body: std.ArrayList(u8) = .empty;
     if (!s.noprint) for (groups, designs) |group, d| try render(cx, &body, s, d, group.rows);
 
@@ -751,36 +752,81 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         const output = try a.create(Dataset);
         output.* = Dataset.init(a, name);
         for (s.by_cols) |c| _ = try output.addColumnLike(ds.columns.items[c].name, ds.columns.items[c]);
-        if (ypass) _ = try outputColumn(cx, output, "_YPASS_", .num);
-        var roles: std.ArrayList(usize) = .empty;
-        try roles.appendSlice(a, s.responses);
-        if (s.freq) |c| try roles.append(a, c);
-        if (s.weight) |c| try roles.append(a, c);
-        for (roles.items) |c| if (output.indexOf(ds.columns.items[c].name) == null) {
-            _ = try output.addColumnLike(ds.columns.items[c].name, ds.columns.items[c]);
-        };
-        for (0..reference.p) |j| {
+        if (ypass) {
+            _ = try outputColumn(cx, output, "_YPASS_", .num);
+            output.setLabel("_YPASS_", "Dependent variable pass number");
+        }
+        // Source of each non-design output column, by role.
+        const Kind = enum { by, ypass, dep, freq, weight };
+        const Src = struct { col: usize, kind: Kind };
+        var sources: std.ArrayList(Src) = .empty;
+        for (s.by_cols) |c| try sources.append(a, .{ .col = c, .kind = .by });
+        if (ypass) try sources.append(a, .{ .col = 0, .kind = .ypass });
+        var roles: std.ArrayList(Src) = .empty;
+        for (s.responses) |c| try roles.append(a, .{ .col = c, .kind = .dep });
+        if (s.freq) |c| try roles.append(a, .{ .col = c, .kind = .freq });
+        if (s.weight) |c| try roles.append(a, .{ .col = c, .kind = .weight });
+        // SAS 9.4 G004 probes 1-5: after the BY variables (and _YPASS_), the
+        // dependents, FREQ and WEIGHT are written in that order; a name
+        // already written gets a copy <name><n>, the base cut so the name
+        // fits 32 characters, labelled with the variable's label, else its
+        // name, and keeping its format. The copy joins the counter of the
+        // variable it collided with; the counter starts at 1 and is
+        // advanced until the name is free (MODEL y1 y2 y1 y1 y2 -> y12 y13
+        // y22; y1 y12 y1 -> y13; y1 y1 y12 -> y12 y123; y1 y1 y12 y12 y1 ->
+        // y12 y123 y124 y15; y1 y13 y1 y1 y12 -> y12 y14 y125; FREQ f with
+        // MODEL y1 f f -> f2 f3; BY b with MODEL b b -> b2 b3).
+        var counter_of: std.ArrayList(usize) = .empty; // per output column
+        var counters: std.ArrayList(usize) = .empty;
+        for (output.columns.items) |_| {
+            try counter_of.append(a, counters.items.len);
+            try counters.append(a, 1);
+        }
+        for (roles.items) |role| {
+            const original = ds.columns.items[role.col];
+            const hit = output.indexOf(original.name) orelse {
+                _ = try output.addColumnLike(original.name, original);
+                try counter_of.append(a, counters.items.len);
+                try counters.append(a, 1);
+                try sources.append(a, role);
+                continue;
+            };
+            const g = counter_of.items[hit];
+            const copy = while (true) {
+                counters.items[g] += 1;
+                const suffix = try std.fmt.allocPrint(a, "{d}", .{counters.items[g]});
+                const base = original.name[0..@min(original.name.len, 32 - suffix.len)];
+                const candidate = try std.fmt.allocPrint(a, "{s}{s}", .{ base, suffix });
+                if (output.indexOf(candidate) == null) break candidate;
+            };
+            _ = try output.addColumnLike(copy, original);
+            try counter_of.append(a, g);
+            output.setLabel(copy, original.label orelse original.name);
+            try sources.append(a, role);
+        }
+        for (0..width_p) |j| {
             const colname = try std.fmt.allocPrint(a, "{s}{d}", .{ s.prefix, j + @as(usize, if (s.zerobased) 0 else 1) });
             if (colname.len > 32) return cx.diags.fail(error.ParseError, 0, "PROC GLMMOD: design column name exceeds 32 characters", .{});
             _ = try outputColumn(cx, output, colname, .num);
-            output.setLabel(colname, try columnLabel(a, reference, reference.columns[j]));
+            if (uniform) output.setLabel(colname, try columnLabel(a, reference, reference.columns[j]));
         }
         const width = output.columns.items.len;
+        const lead = width - width_p;
         const cells = try a.alloc(Value, width);
         for (designs) |group_passes| for (group_passes, 0..) |pass, pass_index| {
             const d = pass.design;
             for (d.source_rows, 0..) |source, i| {
                 const row = pass.rows[source];
-                for (output.columns.items[0 .. width - d.p], 0..) |col, k| {
-                    if (ypass and eq(col.name, "_YPASS_")) {
-                        cells[k] = .{ .num = @floatFromInt(pass_index + 1) };
-                        continue;
-                    }
-                    const c = ds.indexOf(col.name).?;
-                    const other_dep = std.mem.indexOfScalar(usize, s.responses, c) != null and std.mem.indexOfScalar(usize, pass.deps, c) == null;
-                    cells[k] = if (other_dep) Value.missing else if (s.freq == c and row[c] == .num) .{ .num = roleValue(s, row, c) } else row[c];
+                for (sources.items, 0..) |src, k| {
+                    const c = src.col;
+                    cells[k] = switch (src.kind) {
+                        .ypass => .{ .num = @floatFromInt(pass_index + 1) },
+                        .by, .weight => row[c],
+                        .freq => if (row[c] == .num) .{ .num = roleValue(s, row, c) } else row[c],
+                        .dep => if (std.mem.indexOfScalar(usize, pass.deps, c) == null) Value.missing else if (s.freq == c and row[c] == .num) .{ .num = roleValue(s, row, c) } else row[c],
+                    };
                 }
-                for (0..d.p) |j| cells[width - d.p + j] = .{ .num = d.x[i * d.p + j] };
+                for (0..width_p) |j| cells[lead + j] = if (j < d.p) .{ .num = d.x[i * d.p + j] } else Value.missing;
                 try output.appendRow(cells);
             }
         };
@@ -792,7 +838,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         output.* = Dataset.init(a, name);
         for (s.by_cols) |c| _ = try outputColumn(cx, output, ds.columns.items[c].name, ds.columns.items[c].type);
         for (s.by_cols, 0..) |c, k| output.columns.items[k] = ds.columns.items[c];
-        if (ypass) _ = try outputColumn(cx, output, "_YPASS_", .num);
+        if (ypass) {
+            _ = try outputColumn(cx, output, "_YPASS_", .num);
+            output.setLabel("_YPASS_", "Dependent variable pass number");
+        }
         _ = try outputColumn(cx, output, "_COLNUM_", .num);
         output.setLabel("_COLNUM_", "Design matrix column number");
         _ = try outputColumn(cx, output, "EFFNAME", .char);
@@ -801,7 +850,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         for (reference.classes) |class| {
             const original = ds.columns.items[class.column];
             _ = try outputColumn(cx, output, original.name, .char);
-            var width = if (original.type == .char) original.len orelse 8 else @as(usize, 12);
+            // SAS 9.4 G004 probe 6: a numeric CLASS variable with an explicit
+            // format width (5.1) is stored with that length, else 12.
+            const fw = if (original.format) |f| @import("../format.zig").parseSpec(f).w else 0;
+            var width = if (original.type == .char) original.len orelse 8 else if (fw > 0) fw else @as(usize, 12);
             for (designs) |group_passes| for (group_passes) |pass| for (pass.design.classes) |c| if (c.column == class.column) {
                 for (c.map.levels) |level| width = @max(width, level.label.len);
             };
@@ -911,8 +963,63 @@ test "GLMMOD bar polynomial expansion noint names prefix and visible unsupported
     try std.testing.expectEqual(@as(f64, 1), ordered.rows.items[1][2].num);
     diag.resetGap();
     defer diag.resetGap();
-    try std.testing.expectError(error.ParseError, run(cx, &sink, try lex.tokenize(a, "proc glmmod data=design_input outdesign=rep noprint; class group; model y y=group; run;", &d)));
-    try std.testing.expect(diag.gapHit());
+    try run(cx, &sink, try lex.tokenize(a, "proc glmmod data=design_input outdesign=rep noprint; by h notsorted; class group; model h h=group; run;", &d));
+    // SAS 9.4 G004 probe 4: BY b with MODEL b b writes b b2 b3.
+    const rep = lib.find("rep").?;
+    for ([_][]const u8{ "h", "h2", "h3" }, 0..) |nm, k| try std.testing.expectEqualStrings(nm, rep.columns.items[k].name);
+    try std.testing.expectEqualStrings("h", rep.columns.items[2].label.?);
+}
+
+test "STAT-GLMMOD-004 OUTDESIGN/OUTPARM layouts for differing designs and repeated dependents" {
+    // Expected values: SAS 9.4 G004 probes (tests/corpus/stat_glmmod004_*.sas
+    // carry the same listings) and hand construction of the 0/1 columns.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "t");
+    _ = try ds.addColumn("g", .num);
+    _ = try ds.addColumn("c", .char);
+    _ = try ds.addColumn("y1", .num);
+    _ = try ds.addColumn("y2", .num);
+    _ = try ds.addColumn("y12", .num);
+    const gs = [_]f64{ 1, 1, 2, 2, 2 };
+    const cs = [_][]const u8{ "a", "b", "a", "b", "c" };
+    const y2 = [_]f64{ 4, std.math.nan(f64), 3, 5, std.math.nan(f64) };
+    for (0..5) |i| try ds.appendRow(&.{ .{ .num = gs[i] }, .{ .str = cs[i] }, .{ .num = @floatFromInt(i + 1) }, .{ .num = y2[i] }, .{ .num = 9 } });
+    ds.setLabel("y2", "Second");
+    try lib.put("t", ds);
+    var d = diag.Diagnostics.init(a);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    var sink: std.ArrayList(u8) = .empty;
+    // BY groups with 3 and 4 columns: widest layout, padding, no COL labels.
+    try run(cx, &sink, try lex.tokenize(a, "proc glmmod data=t outdesign=bd outparm=bp noprint; by g; class c; model y1 = c; run;", &d));
+    const bd = lib.find("bd").?;
+    try std.testing.expectEqual(@as(usize, 6), bd.columns.items.len);
+    try std.testing.expectEqualStrings("Col4", bd.columns.items[5].name);
+    for (bd.columns.items[2..]) |col| try std.testing.expect(col.label == null);
+    try std.testing.expect(std.math.isNan(bd.rows.items[0][5].num));
+    try std.testing.expectEqual(@as(f64, 1), bd.rows.items[4][5].num);
+    try std.testing.expectEqual(@as(usize, 7), lib.find("bp").?.rowCount());
+    // Passes with different columns; _YPASS_ labelled in both data sets.
+    try run(cx, &sink, try lex.tokenize(a, "proc glmmod data=t outdesign=pd outparm=pp noprint; class c; model y1 y2 = c; run;", &d));
+    const pd = lib.find("pd").?;
+    try std.testing.expectEqualStrings("Dependent variable pass number", pd.columns.items[0].label.?);
+    try std.testing.expectEqualStrings("Dependent variable pass number", lib.find("pp").?.columns.items[0].label.?);
+    try std.testing.expectEqual(@as(usize, 8), pd.rowCount());
+    try std.testing.expectEqual(@as(usize, 7), pd.columns.items.len);
+    try std.testing.expect(std.math.isNan(pd.rows.items[7][6].num));
+    // Repeated dependents: y1 y12 y1 y2 y1 y2 -> y12 is taken, so y13 y14 y22.
+    try run(cx, &sink, try lex.tokenize(a, "proc glmmod data=t outdesign=rd noprint; class c; model y1 y12 y1 y2 y1 y2 = c; run;", &d));
+    const rd = lib.find("rd").?;
+    const names = [_][]const u8{ "_YPASS_", "y1", "y12", "y13", "y2", "y14", "y22", "Col1" };
+    for (names, 0..) |nm, k| try std.testing.expectEqualStrings(nm, rd.columns.items[k].name);
+    try std.testing.expectEqualStrings("y1", rd.columns.items[3].label.?);
+    try std.testing.expectEqualStrings("Second", rd.columns.items[6].label.?);
+    try std.testing.expect(rd.columns.items[2].label == null);
+    try std.testing.expect(rd.columns.items[7].label == null);
+    try std.testing.expectEqualStrings("", try d.render());
 }
 
 test "GLMMOD failures are captured before output publication" {
