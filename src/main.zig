@@ -3144,7 +3144,8 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const base_lists = for ([_][]const u8{ "print", "means", "summary", "sort", "transpose", "tabulate", "report", "compare", "rank", "standard", "export", "append", "datasets", "contents", "delete" }) |b| {
         if (eqi(proc, b)) break true;
     } else false;
-    try sas.parser.nameRangeGuard(toks, diags, !base_lists);
+    const resolved: []const []const u8 = if (eqi(proc, "print")) &.{ "var", "id" } else if (eqi(proc, "means")) &.{"var"} else &.{};
+    try sas.parser.nameRangeGuard(toks, diags, !base_lists, resolved);
     var discard: std.ArrayList(u8) = .empty;
     const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents");
     // STAT-CONTENTS-001: DATASETS' CONTENTS statement produces the same ODS
@@ -4403,6 +4404,11 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
     // variable-list statement here (scanByList owns its wire form).
     const pcols = ds.?.columns.items;
     if (opts.vars) |vs| opts.vars = try expandVarList(a, pcols, vs, diags) orelse return;
+    if (opts.sums) |ss| for (ss) |n| if (n.len > 0 and n[0] == 3) {
+        // STAT-NAMERANGE-001: a SUM-statement range is not SAS-verified.
+        sas.diag.markGap();
+        return userErr(diags, "PROC PRINT SUM with a name range list is not supported by opensas.", .{});
+    };
     if (opts.sums) |ss| opts.sums = try expandVarList(a, pcols, ss, diags) orelse return;
     if (opts.id) |ids| opts.id = try expandVarList(a, pcols, ids, diags) orelse return;
     // NOTE-fmtnumoncharcoerce: the PROC-step FORMAT statement gets the same
@@ -4445,6 +4451,13 @@ fn collectNames(a: std.mem.Allocator, toks: []const Token, i: *usize, list: *std
     i.* += 1; // skip the keyword
     while (i.* < toks.len and toks[i.*].tag != .semicolon) : (i.* += 1) {
         if (toks[i.*].tag != .name) continue;
+        // STAT-NAMERANGE-001: `var a--b;` / `a-numeric-b` — a marker
+        // (`\x03first\x00last\x00kind`) expandVarList resolves in data set order.
+        if (sas.parser.nameRangeAt(toks, i.*)) |r| {
+            try list.append(a, try std.fmt.allocPrint(a, "\x03{s}\x00{s}\x00{s}", .{ toks[i.*].text, toks[i.* + r.len - 1].text, r.kind }));
+            i.* += r.len - 1;
+            continue;
+        }
         if (i.* + 1 < toks.len and toks[i.* + 1].tag == .colon) {
             try list.append(a, try std.fmt.allocPrint(a, "{s}:", .{toks[i.*].text}));
             i.* += 1; // consume the colon
@@ -4467,6 +4480,37 @@ fn collectNames(a: std.mem.Allocator, toks: []const Token, i: *usize, list: *std
 fn expandVarList(a: std.mem.Allocator, cols: []const Column, names: []const []const u8, diags: *sas.diag.Diagnostics) !?[]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (names) |n| {
+        if (n.len > 0 and n[0] == 3) {
+            // STAT-NAMERANGE-001 (SAS 9.4 PROC PRINT): data set order; an
+            // unknown end is `Variable Q not found.`, a reversed range
+            // `Starting variable after ending variable in data set.`
+            var parts = std.mem.splitScalar(u8, n[1..], 0);
+            const first = parts.next() orelse "";
+            const last = parts.next() orelse "";
+            const kind = parts.next() orelse "all";
+            const lo = for (cols, 0..) |c, k| {
+                if (eqi(c.name, first)) break k;
+            } else {
+                varNotFound(a, diags, first);
+                return null;
+            };
+            const hi = for (cols, 0..) |c, k| {
+                if (eqi(c.name, last)) break k;
+            } else {
+                varNotFound(a, diags, last);
+                return null;
+            };
+            if (hi < lo) {
+                userErr(diags, "Starting variable after ending variable in data set.", .{});
+                return null;
+            }
+            for (cols[lo .. hi + 1]) |c| {
+                const num = c.type == .num;
+                if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                    try out.append(a, c.name);
+            }
+            continue;
+        }
         if (n.len > 0 and n[n.len - 1] == ':') {
             var matched = false;
             for (cols) |c| {

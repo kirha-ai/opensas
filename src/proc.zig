@@ -1312,8 +1312,16 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             // A repeated VAR statement REPLACES the prior list — SAS last-wins
             // (BUG-meansstmtreplace); the old append kept both → extra analysis vars.
             vars.clearRetainingCapacity();
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                // STAT-NAMERANGE-001: `var a--b;` — a `\x03first\x00last\x00kind`
+                // marker expandVarPrefixes resolves in data set order.
+                if (@import("parser.zig").nameRangeAt(toks, i)) |r| {
+                    try vars.append(arena, try std.fmt.allocPrint(arena, "\x03{s}\x00{s}\x00{s}", .{ toks[i].text, toks[i + r.len - 1].text, r.kind }));
+                    i += r.len - 1;
+                    continue;
+                }
                 if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &vars); // GAP-varcolonprefix-procs: keep `pfx:`
+            }
         } else if (tkKw(toks[i], "by")) {
             bys.clearRetainingCapacity(); // repeated BY replaces (BUG-meansstmtreplace)
             try parseProcBy(arena, diags, toks, &i, &bys);
@@ -8804,6 +8812,24 @@ fn appendVarListName(arena: std.mem.Allocator, toks: []const Token, i: *usize, l
 fn expandVarPrefixes(arena: std.mem.Allocator, ds: *Dataset, names: []const []const u8, diags: *diag.Diagnostics, line_no: usize, proc_name: []const u8) diag.Error![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (names) |n| {
+        if (n.len > 0 and n[0] == 3) {
+            // STAT-NAMERANGE-001 (SAS 9.4 PROC MEANS VAR): data set order;
+            // reversed -> `Starting variable after ending variable in data
+            // set.`; an unknown end is not SAS-verified here (loud gap).
+            var parts = std.mem.splitScalar(u8, n[1..], 0);
+            const first = parts.next() orelse "";
+            const last = parts.next() orelse "";
+            const kind = parts.next() orelse "all";
+            const lo = ds.indexOf(first) orelse return failGap(diags, line_no, "{s}: name range list {s}--{s} with an unknown variable is not supported by opensas", .{ proc_name, first, last });
+            const hi = ds.indexOf(last) orelse return failGap(diags, line_no, "{s}: name range list {s}--{s} with an unknown variable is not supported by opensas", .{ proc_name, first, last });
+            if (hi < lo) return diags.fail(error.ParseError, 0, "Starting variable after ending variable in data set.", .{});
+            for (ds.columns.items[lo .. hi + 1]) |c| {
+                const num = c.type == .num;
+                if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                    try out.append(arena, c.name);
+            }
+            continue;
+        }
         if (n.len > 0 and n[n.len - 1] == ':') {
             var matched = false;
             for (ds.columns.items) |c| {

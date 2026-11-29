@@ -242,7 +242,7 @@ pub const Parser = struct {
         // Expand the general `of` operator (`sum(of x1-x3)`, `mean(of a b c)`)
         // into a comma-separated argument list.
         self.p.toks = try expandOf(self.p.arena, self.p.toks, self.p.diags);
-        try nameRangeGuard(self.p.toks, self.p.diags, false);
+        try nameRangeGuard(self.p.toks, self.p.diags, false, &.{ "keep", "drop" });
         // Rewrite `vlabel(x)` → `vlabelx("x")` (and vname/vformat/vvalue) so the
         // variable's NAME reaches the function (the evaluator passes only its value).
         self.p.toks = try rewriteVMeta(self.p.arena, self.p.toks);
@@ -1812,6 +1812,7 @@ pub const Parser = struct {
         var elems: std.ArrayList([]const u8) = .empty;
         var temporary = false;
         var special: ?ast.SpecialArr = null;
+        var range_spec: ?[]const u8 = null;
         if (self.p.check(.name) and eqi(self.p.peek().text, "_temporary_")) {
             // anonymous members: <name>{1..dim}, referenced only by subscript
             temporary = true;
@@ -1826,6 +1827,21 @@ pub const Parser = struct {
             // is a runtime fact). Leave `elems` empty; the kind rides on the decl and
             // every reference, expanded against the live PDV at eval time (GH#48).
             special = specialArrName(self.p.advance().text);
+        } else if (nameRangeAt(self.p.toks, self.p.pos)) |r| {
+            // STAT-NAMERANGE-001: `array q{*} [$] a--b;` (also -numeric-/-character-)
+            // — members frozen at this statement by the declare walk (SAS 9.4:
+            // `x=1; y=2; array q{*} x--y; a=3;` dim 2). Only that verified shape:
+            // an explicit dimension, other members or initial values stay loud.
+            const first = self.p.toks[self.p.pos].text;
+            const last = self.p.toks[self.p.pos + r.len - 1].text;
+            const after = self.p.pos + r.len;
+            if (!inferred or after >= self.p.toks.len or self.p.toks[after].tag != .semicolon) {
+                diag.markGap();
+                return self.p.diags.fail(error.ParseError, dim_line, "ARRAY {s}: a name range list is supported by opensas only as the sole member list of a {{*}} array without initial values", .{name});
+            }
+            self.p.pos = after;
+            special = if (eqi(r.kind, "numeric")) .numeric else if (eqi(r.kind, "character")) .character else .all;
+            range_spec = try std.fmt.allocPrint(self.p.arena, "{s}\x00{s}\x00{s}", .{ first, last, r.kind });
         } else {
             while (self.p.check(.name)) {
                 const first = self.p.advance().text;
@@ -1908,7 +1924,7 @@ pub const Parser = struct {
             if (k >= elements.len) break;
             try self.explicit_init_vars.append(self.p.arena, elements[k]);
         }
-        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .special = special } };
+        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .special = special, .range = range_spec } };
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {
@@ -2009,6 +2025,23 @@ pub const Parser = struct {
             // a pointer emits just before the format that consumes a var; a
             // format-list of pointers only (no consuming spec) fails loud, since it
             // would never advance a variable.
+            if (t.tag == .lparen) if (nameRangeAt(self.p.toks, self.p.pos + 1)) |r| {
+                // STAT-NAMERANGE-001: `put (x--y) (=);` (SAS 9.4: `x=1 a=5 y=2`,
+                // members at this statement) — one `.named` marker item the
+                // declare walk snapshots into special_snaps. Any other shape
+                // (format lists, more names in the group) stays loud.
+                const at = self.p.pos;
+                const e = at + 1 + r.len;
+                const tk = self.p.toks;
+                if (e + 3 < tk.len and tk[e].tag == .rparen and tk[e + 1].tag == .lparen and tk[e + 2].tag == .eq and tk[e + 3].tag == .rparen) {
+                    const marker = try std.fmt.allocPrint(self.p.arena, "\x03{s}\x00{s}\x00{s}", .{ tk[at + 1].text, tk[at + r.len].text, r.kind });
+                    try items.append(self.p.arena, .{ .named = .{ .name = marker } });
+                    self.p.pos = e + 4;
+                    continue;
+                }
+                diag.markGap();
+                return self.p.diags.fail(error.ParseError, t.line, "put: a name range list is supported by opensas only as (a--b) (=)", .{});
+            };
             if (t.tag == .lparen) {
                 _ = self.p.advance(); // '(' of the variable group
                 var names: std.ArrayList([]const u8) = .empty;
@@ -3242,8 +3275,8 @@ pub fn nameRangeAt(toks: []const Token, i: usize) ?struct { len: usize, kind: []
 /// `keep=`/`drop=`; statements opening with an expression keyword and
 /// (`ds_options_only`: procedures that resolve their own lists, PROC SQL)
 /// only check the `keep=`/`drop=` shape.
-pub fn nameRangeGuard(toks: []const Token, diags: *diag.Diagnostics, ds_options_only: bool) Error!void {
-    const expr_kw = [_][]const u8{ "if", "then", "else", "where", "and", "or", "not", "eq", "ne", "lt", "gt", "le", "ge", "in", "when", "while", "until", "to", "return", "select", "do", "otherwise", "on", "having", "from", "as", "case", "end" };
+pub fn nameRangeGuard(toks: []const Token, diags: *diag.Diagnostics, ds_options_only: bool, resolved_stmts: []const []const u8) Error!void {
+    const expr_kw = [_][]const u8{ "if", "then", "else", "where", "and", "or", "not", "eq", "ne", "lt", "gt", "le", "ge", "in", "when", "while", "until", "to", "return", "select", "do", "otherwise", "on", "having", "from", "as", "case", "end", "min", "max" };
     var stmt_kw: []const u8 = "";
     var at_start = true;
     var i: usize = 0;
@@ -3273,19 +3306,21 @@ pub fn nameRangeGuard(toks: []const Token, diags: *diag.Diagnostics, ds_options_
                     for (expr_kw) |k| if (eqi(prev.text, k)) {
                         list_pos = false;
                     };
-                } else if (prev.tag == .rbrace) {
-                    list_pos = true;
-                } else if (prev.tag == .lparen and i >= 2 and toks[i - 2].tag == .name and eqi(toks[i - 2].text, "put")) {
-                    list_pos = true;
                 }
+                // PUT: any list item position except a `(` group, which the PUT
+                // parser resolves or rejects itself.
+                if (eqi(stmt_kw, "put") and prev.tag != .lparen and prev.tag != .plus and prev.tag != .at and prev.tag != .hash) list_pos = true;
             }
         }
-        // KEEP/DROP statements resolve ranges (parseNameList + exec).
-        if (list_pos and !ds_opt and prev.tag == .name and (eqi(stmt_kw, "keep") or eqi(stmt_kw, "drop"))) list_pos = false;
+        // Statements that resolve ranges themselves (DATA step KEEP/DROP:
+        // parseNameList + exec; PROC PRINT VAR/ID, PROC MEANS VAR).
+        if (list_pos and !ds_opt) for (resolved_stmts) |k| if (eqi(stmt_kw, k)) {
+            list_pos = false;
+        };
         if (list_pos) {
             diag.markGap();
             const r = nameRangeAt(toks, i).?;
-            return diags.fail(error.ParseError, t.line, "the name range list {s}{s}{s} is only supported by opensas in a function OF list, CALL MISSING and the KEEP/DROP statements (not in this statement or option).", .{ t.text, if (r.len == 4) "--" else if (eqi(r.kind, "numeric")) "-numeric-" else "-character-", toks[i + r.len - 1].text });
+            return diags.fail(error.ParseError, t.line, "the name range list {s}{s}{s} is only supported by opensas in a function OF list, CALL MISSING, ARRAY {{*}}, PUT (list) (=), the KEEP/DROP statements and PROC PRINT VAR/ID and PROC MEANS VAR (not in this statement or option).", .{ t.text, if (r.len == 4) "--" else if (eqi(r.kind, "numeric")) "-numeric-" else "-character-", toks[i + r.len - 1].text });
         }
     }
 }
@@ -5382,8 +5417,7 @@ test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arith
         "set one(keep=a--y);",
         "set one(drop=a-numeric-z);",
         "put x--y;",
-        "put (x--y) (=);",
-        "array q{*} x--y;",
+        "proc sort data=one; by a-character-y; run;",
         "retain x--y;",
         "format x--y 5.;",
         "length x-character-y $3;",
@@ -5391,11 +5425,13 @@ test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arith
         "proc means data=one; class x--a; var y; run;",
         "proc sort data=one; by x--a; run;",
         "proc freq data=one; tables x-numeric-a; run;",
+        "put 'lab' x--y;",
+        "put x-numeric-y;",
     };
     for (loud) |src| {
         var d = diag.Diagnostics.init(a);
         const toks = try lex.tokenize(a, src, &d);
-        try testing.expectError(error.ParseError, nameRangeGuard(toks, &d, false));
+        try testing.expectError(error.ParseError, nameRangeGuard(toks, &d, false, &.{ "keep", "drop" }));
         try testing.expect(d.hasErrors());
     }
     // Arithmetic and resolved contexts pass the guard.
@@ -5408,21 +5444,42 @@ test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arith
         "keep a--y;",
         "drop a-numeric-z b--c;",
         "s = sum(x--y);",
+        "g = -x--y;",
+        "h = (x)--y;",
+        "i = x--(y);",
+        "j = x - - y;",
+        "v = b max x--y;",
+        "u = b min x-numeric-y;",
+        "z = sum(x--y, 1);",
+        "else z = a--b;",
+        "when (1) z = a--b;",
+        "put (x--y) (=);",
+        "put +(a--b) x;",
+        "call symput('m', a--b);",
     };
     for (quiet) |src| {
         var d = diag.Diagnostics.init(a);
         const toks = try lex.tokenize(a, src, &d);
-        try nameRangeGuard(toks, &d, false);
+        try nameRangeGuard(toks, &d, false, &.{ "keep", "drop" });
         try testing.expect(!d.hasErrors());
+    }
+    // Procedure statements that resolve their lists are let through; others are not.
+    {
+        var d4 = diag.Diagnostics.init(a);
+        const t4 = try lex.tokenize(a, "proc print data=one; var a--y; id c--c; run;", &d4);
+        try nameRangeGuard(t4, &d4, false, &.{ "var", "id" });
+        var d5 = diag.Diagnostics.init(a);
+        const t5 = try lex.tokenize(a, "proc print data=one; sum a--y; run;", &d5);
+        try testing.expectError(error.ParseError, nameRangeGuard(t5, &d5, false, &.{ "var", "id" }));
     }
     // ds_options_only (PROC SQL, STAT procedures): only KEEP=/DROP= is checked.
     {
         var d = diag.Diagnostics.init(a);
         const toks = try lex.tokenize(a, "select a--b from one(keep=x--y);", &d);
-        try testing.expectError(error.ParseError, nameRangeGuard(toks, &d, true));
+        try testing.expectError(error.ParseError, nameRangeGuard(toks, &d, true, &.{}));
         var d2 = diag.Diagnostics.init(a);
         const t2 = try lex.tokenize(a, "select a--b from one;", &d2);
-        try nameRangeGuard(t2, &d2, true);
+        try nameRangeGuard(t2, &d2, true, &.{});
     }
     // OF ranges become one synthetic __ofrange("first","last","kind") argument.
     var d = diag.Diagnostics.init(a);
@@ -5434,6 +5491,14 @@ test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arith
     try testing.expectEqualStrings("y", sargs[0].call.args[1].str);
     try testing.expectEqualStrings("all", sargs[0].call.args[2].str);
     try testing.expectEqualStrings("character", p[1].assign.value.call.args[0].call.args[2].str);
+    // ARRAY: only `{*}` with the range as the sole member list; PUT: only `(range) (=)`.
+    for ([_][]const u8{ "array q{2} x--y;", "array q{*} x--y (1 2);", "array q{*} a x--y;", "put (x--y) (3.);", "put (a x--y) (=);" }) |src| {
+        var dg = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &dg, src));
+    }
+    const arr = try prog(a, &d, "array q{*} $ x-character-y; put (x--y) (=);");
+    try testing.expectEqualStrings("x\x00y\x00character", arr[0].array.range.?);
+    try testing.expectEqualStrings("\x03x\x00y\x00all", arr[1].put[0].named.name);
     // KEEP/DROP carry a \x03first\x00last\x00kind marker.
     const k = try prog(a, &d, "keep a--y q;");
     try testing.expectEqualStrings("\x03a\x00y\x00all", k[0].keep[0]);

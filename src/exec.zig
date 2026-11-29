@@ -2077,6 +2077,12 @@ pub const Executor = struct {
                 },
                 .named => |n| if (specialVarList(n.name)) |kind| {
                     try self.special_snaps.put(self.arena, @intFromPtr(n.name.ptr), try self.specialSnapshot(kind));
+                } else if (n.name.len > 0 and n.name[0] == 3) {
+                    // STAT-NAMERANGE-001: `put (a--b) (=);` at this statement.
+                    var parts = std.mem.splitScalar(u8, n.name[1..], 0);
+                    const first = parts.next() orelse "";
+                    const last = parts.next() orelse "";
+                    try self.special_snaps.put(self.arena, @intFromPtr(n.name.ptr), try self.rangeMembers(first, last, parts.next() orelse "all"));
                 },
                 .col_expr => |e| try self.freezeOfLists(e),
                 .array_elem => |ae| if (ae.index) |ix| try self.freezeOfLists(ix),
@@ -2180,7 +2186,9 @@ pub const Executor = struct {
             // `$` ones; declare is a no-op there and guesses num for the rest)
             .array => |decl| {
                 try self.checkArrayTypes(decl);
-                if (decl.special) |kind| try self.freezeSpecialArray(decl.name, kind);
+                if (decl.range) |spec| {
+                    try self.freezeRangeArray(decl.name, spec);
+                } else if (decl.special) |kind| try self.freezeSpecialArray(decl.name, kind);
                 for (decl.elements) |e| {
                     _ = try self.pdv.declare(e, decl.type);
                 }
@@ -2249,8 +2257,23 @@ pub const Executor = struct {
         return false;
     }
 
+    /// STAT-NAMERANGE-001: `array q{*} a--b;` — the range at this statement
+    /// (SAS 9.4: same errors as an OF list; a mixed-type `--` range is the
+    /// same-type ERROR; a failed range warns of zero elements).
+    fn freezeRangeArray(self: *Executor, name: []const u8, spec: []const u8) Error!void {
+        var it = std.mem.splitScalar(u8, spec, 0);
+        const first = it.next() orelse "";
+        const last = it.next() orelse "";
+        const kind = it.next() orelse "all";
+        const names = try self.rangeMembers(first, last, kind);
+        try self.freezeArrayNames(name, if (eqi(kind, "all")) .all else .numeric, names);
+    }
+
     fn freezeSpecialArray(self: *Executor, name: []const u8, kind: ast.SpecialArr) Error!void {
-        const names = try self.specialSnapshot(kind);
+        try self.freezeArrayNames(name, kind, try self.specialSnapshot(kind));
+    }
+
+    fn freezeArrayNames(self: *Executor, name: []const u8, kind: ast.SpecialArr, names: []const []const u8) Error!void {
         if (kind == .all) {
             var saw_num = false;
             var saw_char = false;
@@ -2300,9 +2323,10 @@ pub const Executor = struct {
     /// start, is `b does not follow a ...`; an unknown start is `Variable a
     /// cannot be found ...`; both compile ERRORs that stop the step).
     fn rangeSnapshot(self: *Executor, args: []const ast.Expr) Error![]const []const u8 {
-        const first = args[0].str;
-        const last = args[1].str;
-        const kind = args[2].str;
+        return self.rangeMembers(args[0].str, args[1].str, args[2].str);
+    }
+
+    fn rangeMembers(self: *Executor, first: []const u8, last: []const u8, kind: []const u8) Error![]const []const u8 {
         const all = try self.specialSnapshot(.all);
         // A compile ERROR: reported, and the hasStepErrors gate after the
         // declare walk stops this step before any observation (SAS 9.4 runs
@@ -2601,7 +2625,7 @@ pub const Executor = struct {
             .put => |items| for (items) |it| switch (it) {
                 .variable => |v| if (specialPutList(v.name) == null and !eqi(v.name, "_page_"))
                     try self.maybeNoteUninit(v.name, noted),
-                .named => |n| if (specialPutList(n.name) == null and !eqi(n.name, "_page_"))
+                .named => |n| if (specialPutList(n.name) == null and !eqi(n.name, "_page_") and !(n.name.len > 0 and n.name[0] == 3))
                     try self.maybeNoteUninit(n.name, noted),
                 .array_elem => |ae| if (ae.index) |ix| try self.uninitScanExpr(ix, noted),
                 else => {},
