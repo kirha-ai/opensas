@@ -2390,7 +2390,35 @@ pub fn appendByLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
         try label.appendSlice(arena, try cellText(arena, row[ci]));
     }
     try out.append(arena, '\n');
-    try appendCentered(arena, out, label.items);
+    // STAT-CENTER-001: SAS 9.4 prints the NOCENTER BY line flush left
+    // (PRINT, CANCORR runs, 2026-11-29). ponytail: the CENTER form (a dashed
+    // rule across LINESIZE) is not modelled; it keeps the old centring.
+    if (!io.global_center) {
+        try out.appendSlice(arena, label.items);
+        try out.append(arena, '\n');
+    } else try appendCentered(arena, out, label.items);
+}
+
+test "STAT-CENTER-001 the NOCENTER BY line is flush left" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("g", .num);
+    const saved = io.global_center;
+    defer io.global_center = saved;
+    // SAS 9.4 NOCENTER listings (oracle references, 2026-11-29 runs): `g=1`
+    // at column 1 after one blank line.
+    io.global_center = false;
+    var out: std.ArrayList(u8) = .empty;
+    try appendByLine(a, &out, ds, &.{numV(1)}, &.{0});
+    try std.testing.expectEqualStrings("\ng=1\n", out.items);
+    // CENTER keeps the earlier centring (the dashed rule is not modelled).
+    io.global_center = true;
+    out.clearRetainingCapacity();
+    try appendByLine(a, &out, ds, &.{numV(1)}, &.{0});
+    try std.testing.expect(std.mem.startsWith(u8, out.items, "\n      "));
 }
 
 pub fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
