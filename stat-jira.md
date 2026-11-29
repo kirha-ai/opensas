@@ -11,8 +11,9 @@ This section is the only current status summary; every section below it is a his
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue. Fourth round: concentrate on blocker tickets; a pilot with the Fable 5.2 model on exactly three of them (STAT-POWER-001, STAT-POWER-002 after it, STAT-CALIS-001), one 90-minute attempt each, cost reported; any further Fable use needs a new approval. Fifth round (supersedes the pilot's ticket list): one Fable 5.2 agent for STAT-POWER-001 and STAT-POWER-002 only (not STAT-CALIS-001), with the two scope decisions noted in those tickets. Sixth: the machine-specific thread-count difference is accepted in every ticket. Seventh: POWER tickets that share the STAT-POWER-001 original program are accepted with only its `plot` statement removed (owned by STAT-POWER-017). Eighth: (1) the STAT-CALIS-001 scope split recorded in that ticket; (2) STAT-REG-001 DONE, its four remaining shapes to STAT-REGTYPED-001; (3) for every blocker ticket held by a cycle with later tickets, the unchanged original's needed part of those later features may be implemented there without closing them; plot statements and graphs stay with the later graphics ticket as loud gaps, and acceptance replays the original with only those statements removed, listed in the ticket; (4) add STAT-KEEPDROP-001 and STAT-ODSSEL-001; (5) no further Fable use for now (Opus). Ninth: add STAT-KEEPEND-001; unpublished optimizer iteration histories may move to the later ticket; the CALIS PRINT option moves to STAT-CALIS-029. Tenth: CALIS TYPE=EST input moves to STAT-CALIS-028. Eleventh: rarely used loud forms may move to receiving tickets (applied to STAT-SURVEYLOGISTIC-001 and STAT-FMM-001, each listed to the user first); STAT-HP-001 task-timing values need not match. Twelfth: apply the same rule to STAT-SURVEYPHREG-001, STAT-CANCORR-001 and STAT-VARCLUS-001 and add STAT-CENTER-001 for the default-centring layout difference. Thirteenth: move the STAT-CALIS-006 acceptance program to STAT-CALIS-007; add the Base ticket STAT-INFILEEND-001. Fourteenth: close STAT-HP-001, STAT-STEPDISC-001 and STAT-SURVEYREG-001 with receiving tickets (items listed first); keep STAT-FMM-001 DONE; add the Base ticket STAT-PROCFMT-001. Fifteenth: add the default-centring disclosure NOTE (STAT-CENTER-001). Sixteenth (16:13Z): work about half an hour more, then stop the campaign gracefully.
 - **Dispatch resumed (2026-11-29, 12:07Z):** on AC power again; seven Opus dev slots, blocker tickets first after the newly startable ones. Coordinator keep-awake `caffeinate` PID 36875.
 - **Stop requested (user, 2026-11-29 16:13Z):** no new tickets beyond the already approved STAT-PROCFMT-001 fix; live devs report by about 16:36Z, then final verification, push and handoff.
-- **Live slots (auto):** dev1 STAT-CENTER-001, dev2 STAT-SURVEYMEANS-001, dev3 STAT-COMMON-032, dev3 STAT-GEE-001, dev3 STAT-SURVEYFREQ-001, dev4 STAT-NLIN-001, dev5 STAT-CORRESP-001, dev5 STAT-GLMPOWER-001, dev5 STAT-KRIGE2D-001, dev6 STAT-GENMOD-003, dev7 STAT-MI-001.
-- **Counts:** 126 DONE, 189 PARK, 11 DOING, 1123 TODO.
+- **Live slots (auto):** dev1 STAT-CENTER-001, dev2 STAT-SURVEYMEANS-001, dev3 STAT-PROCFMT-001, dev4 STAT-NLIN-001, dev5 STAT-CORRESP-001, dev5 STAT-GLMPOWER-001, dev5 STAT-KRIGE2D-001, dev6 STAT-GENMOD-003, dev7 STAT-MI-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-SURVEYFREQ-001 (PARK), STAT-GEE-001 (PARK), STAT-COMMON-032 (PARK).
+- **Counts:** 126 DONE, 192 PARK, 9 DOING, 1122 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `ae40fd57fc208339d1190aa097745753688bd8ac` (batch 143; batch 142 was `6c3254d006b3dadd91542d681e1b2b9cfc0838ed`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -1222,7 +1223,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-common-032"></a>
 
-### [DOING @dev3] STAT-COMMON-032 — Programming Statements
+### [PARK] STAT-COMMON-032 — Programming Statements
 
 - Source: S154 / Chapter 20 / `Programming Statements` (PDF pp. 547–549).
 - Scope: Implement shared semantics, defaults, and applicability checks for programming Statements; procedure-specific options and result integration belong to the corresponding PROC tickets.
@@ -5153,7 +5154,7 @@ Source: S154, Chapter 50, `The GEE Procedure`, PDF pp. 3421–3480. Tasks in thi
 
 <a id="stat-gee-001"></a>
 
-### [DOING @dev3] STAT-GEE-001 — GEE — Data input, variable roles, and basic options
+### [PARK] STAT-GEE-001 — GEE — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 50 / `PROC GEE Statement` (PDF pp. 3426–3428); S154 / Chapter 50 / `BY Statement` (PDF p. 3428); S154 / Chapter 50 / `FREQ Statement` (PDF pp. 3431–3432); S154 / Chapter 50 / `WEIGHT Statement` (PDF p. 3444).
 - Scope: Integrate PROC GEE declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -15256,7 +15257,7 @@ Source: S154, Chapter 118, `The SURVEYFREQ Procedure`, PDF pp. 9577–9694. Task
 
 <a id="stat-surveyfreq-001"></a>
 
-### [DOING @dev3] STAT-SURVEYFREQ-001 — SURVEYFREQ — Data input, variable roles, and basic options
+### [PARK] STAT-SURVEYFREQ-001 — SURVEYFREQ — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 118 / `PROC SURVEYFREQ Statement` (PDF pp. 9587–9598); S154 / Chapter 118 / `BY Statement` (PDF p. 9598); S154 / Chapter 118 / `CLUSTER Statement` (PDF pp. 9598–9599); S154 / Chapter 118 / `REPWEIGHTS Statement` (PDF pp. 9599–9601); S154 / Chapter 118 / `STRATA Statement` (PDF pp. 9601–9602); S154 / Chapter 118 / `WEIGHT Statement` (PDF pp. 9626–9627); S154 / Chapter 118 / `Missing Values` (PDF pp. 9630–9632).
 - Scope: Integrate PROC SURVEYFREQ declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLUSTER; REPWEIGHTS; STRATA; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -17846,7 +17847,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-infileend-001"></a>
 
-### [TODO] STAT-PROCFMT-001 — Base procedures: a `FORMAT` statement with `commaw.d` / `zw.d` is silently misread
+### [DOING @dev3] STAT-PROCFMT-001 — Base procedures: a `FORMAT` statement with `commaw.d` / `zw.d` is silently misread
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-SURVEYREG-001 and reproduced by the coordinator.
 - Scope: `proc.parseProcFormat` (shared by the procedures that call it) takes `format k comma8.2;` or `z10.2` as the variables `k` and `comma8` with the bare format `.2`, so `PROC MEANS` and `PROC FREQ` show `1234.57` where SAS shows `1,234.57` or `0001234.57`, with status 0 and no message (`PROC PRINT` is correct). Fix the statement scan for every format-name and width/decimals shape, check every caller, and fail loudly on anything not parsed.
