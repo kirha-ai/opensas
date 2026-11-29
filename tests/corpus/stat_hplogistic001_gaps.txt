@@ -7,10 +7,8 @@ stderr-count 1 the SELECTION statement is not implemented
 stderr-count 1 the OUTPUT statement is not implemented
 stderr-count 1 PERFORMANCE nthreads=2 is not implemented
 stderr-count 1 MODEL statement options are not implemented
-stderr-count 1 interaction, nested and polynomial effects are not implemented
+stderr-count 1 nested, bar and polynomial-degree effects are not implemented
 stderr-count 1 the events/trials response syntax is not implemented
 stderr-count 1 a response with more than two levels (multinomial models) is not implemented
-stderr-count 1 a character response variable is not verified
 stderr-count 1 the display of a chi-square of 10000000 or more is not verified
-stderr-count 1 a CLASS variable that is not in the MODEL statement is not verified
 stderr-count 1 a covariate with a weighted mean square below 1E-6 (an ill-scaled Newton path) is not verified

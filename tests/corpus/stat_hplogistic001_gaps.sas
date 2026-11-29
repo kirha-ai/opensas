@@ -1,10 +1,11 @@
 /* expect-rc: 2
  * STAT-HPLOGISTIC-001: valid PROC HPLOGISTIC requests outside the verified
  * scope fail visibly with no listing: optimization and output options,
- * SELECTION (STAT-HP-004), OUTPUT, PERFORMANCE, model options, interactions,
- * events/trials, a three-level response, a character response, an unused
- * CLASS variable, a chi-square of 10000000 or more and an ill-scaled
- * covariate. Invented data.
+ * SELECTION (STAT-HP-004), OUTPUT, PERFORMANCE, model options, nested
+ * effects, events/trials, a three-level response, a chi-square of 10000000
+ * or more and an ill-scaled covariate. Invented data. (A character response,
+ * an unused CLASS variable and CLASS*continuous interactions are verified
+ * against SAS 9.4 by STAT-HPLOGISTIC-003, stat_hplogistic003_*.sas.)
  */
 options nosyntaxcheck;
 data d;
@@ -31,14 +32,12 @@ proc hplogistic data=two; model y = x; selection method=forward; run;
 proc hplogistic data=two; model y = x; output out=o; run;
 proc hplogistic data=two; model y = x; performance nthreads=2; run;
 proc hplogistic data=two; model y = x / link=probit; run;
-proc hplogistic data=two; class c; model y = c*x; run;
+proc hplogistic data=two; class c; model y = x(c); run;
 proc hplogistic data=two; model y/t = x; run;
 proc hplogistic data=d; model y = x; run;
-proc hplogistic data=two; model r = x; run;
 proc hplogistic data=huge; model y = x; freq f; run;
 data tiny;
 set two;
 x = x / 100000;
 run;
 proc hplogistic data=tiny; model y = x; run;
-proc hplogistic data=two; class c; model y = x; run;
