@@ -80,7 +80,7 @@ test "STAT-STEPDISC-001 documented options owned by later tickets are loud gaps"
         "proc stepdisc data=plants method=bw; class grp; run;",
         "proc stepdisc data=plants include=1; class grp; run;",
         "proc stepdisc data=plants start=1; class grp; run;",
-        "proc stepdisc data=plants maxmacro=5; class grp; run;",
+        "proc stepdisc data=plants maxmacro=2.5; class grp; run;",
         "proc stepdisc data=plants pr2entry=0.2; class grp; run;",
         "proc stepdisc data=plants simple; class grp; run;",
     };
@@ -136,6 +136,64 @@ test "STAT-STEPDISC-001 selection: entry by partial F, stop at SLENTRY, removal 
     try std.testing.expectEqual(@as(usize, 2), rm.steps.len);
     try std.testing.expectEqual(@as(?usize, 0), rm.steps[1].removed);
     try std.testing.expectEqual(@as(usize, 0), rm.steps[1].set.len);
-    // MAXSTEP=1 stops before the selection ends: a gap in run().
-    try std.testing.expectError(error.MaxStep, stepdisc.select(a, c, .{ .base = undefined, .maxstep = 1 }));
+    // MAXSTEP=1 after an entry that leaves a candidate (SAS 9.4 run: "The
+    // number of steps equals MAXSTEP=1.").
+    const ms = try stepdisc.select(a, c, .{ .base = undefined, .maxstep = 1 });
+    try std.testing.expect(ms.maxstep_hit);
+    try std.testing.expectEqual(@as(usize, 1), ms.steps.len);
+    // MAXSTEP=2 reached as the last variable enters (SAS 9.4 run: message too).
+    const all = try stepdisc.select(a, c, .{ .base = undefined, .maxstep = 2 });
+    try std.testing.expect(all.maxstep_hit and all.steps.len == 2);
+}
+
+test "STAT-STEPDISC-001 close-out: singular candidate, MAXSTEP=0, typed CSSCP input and macro variables" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // x1 = 2 x0: given x0, x1 has tolerance 0 and is listed but cannot enter.
+    const e = [_]f64{ 4, 8, 8, 16 };
+    const t = [_]f64{ 10, 20, 20, 40 };
+    const c: stepdisc.Ctx = .{ .e = &e, .t = &t, .p = 2, .q = 2, .dfe = 20 };
+    const sel = try stepdisc.select(a, c, .{ .base = undefined });
+    try std.testing.expectEqual(@as(usize, 2), sel.steps.len);
+    const row = sel.steps[1].entry.?[0];
+    try std.testing.expect(std.math.isNan(row.f) and row.tol == 0);
+    try std.testing.expect(sel.steps[1].entered == null);
+
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    const cx = try setup(a, &d, &lib);
+    diag.resetGap();
+    try std.testing.expectError(error.ParseError, stepdisc.parse(cx, try lex.tokenize(a, "proc stepdisc data=plants maxstep=0; class grp; run;", &d)));
+    try std.testing.expect(!diag.gapHit());
+
+    // TYPE=CSSCP: per-class N, MEAN and CSSCP (the 12-row data of
+    // tests/corpus/stat_stepdisc_close.sas). Hand arithmetic: E_y1y1 =
+    // 2 + 2.75 + 2 = 6.75; grand mean y1 = (2 + 5.75 + 9)/3 = 5.5833; H_y1y1 =
+    // 4 (3.5833^2 + 0.1667^2 + 3.4167^2) = 98.0833, so R2 = 1 - 6.75/104.8333
+    // = 0.93566, shown 0.9357 (as the SAS 9.4 listing).
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "c1");
+    ds.ds_type = "CSSCP";
+    _ = try ds.addColumn("g", .num);
+    _ = try ds.addColumn("_TYPE_", .char);
+    _ = try ds.addColumn("_NAME_", .char);
+    _ = try ds.addColumn("y1", .num);
+    _ = try ds.addColumn("y2", .num);
+    const R = struct { f64, []const u8, []const u8, f64, f64 };
+    const rows = [_]R{
+        .{ 1, "CSSCP", "y1", 2, 1 },        .{ 1, "CSSCP", "y2", 1, 2.75 },     .{ 1, "MEAN", "", 2, 2.25 },  .{ 1, "N", "", 4, 4 },
+        .{ 2, "CSSCP", "y1", 2.75, -0.25 }, .{ 2, "CSSCP", "y2", -0.25, 2.75 }, .{ 2, "MEAN", "", 5.75, 4.75 }, .{ 2, "N", "", 4, 4 },
+        .{ 3, "CSSCP", "y1", 2, 0 },        .{ 3, "CSSCP", "y2", 0, 2 },        .{ 3, "MEAN", "", 9, 2 },     .{ 3, "N", "", 4, 4 },
+    };
+    for (rows) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .str = r[1] }, .{ .str = r[2] }, .{ .num = r[3] }, .{ .num = r[4] } });
+    try lib.put("c1", ds);
+    var out: std.ArrayList(u8) = .empty;
+    try stepdisc.run(cx, &out, try lex.tokenize(a, "proc stepdisc data=c1; class g; var y1 y2; run;", &d));
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "y1            0.9357      65.44    <.0001       1.0000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "Number of Observations Read") == null);
+    try std.testing.expectEqualStrings("y1 y2", lib.macro_vars.get("_stdvar").?);
+    try std.testing.expectEqualStrings("y1 y2", lib.macro_vars.get("_stdvar1").?);
+    try std.testing.expectEqualStrings("1", lib.macro_vars.get("_stdnumbys").?);
+    try std.testing.expectEqualStrings("1", lib.macro_vars.get("_stdnummacrobys").?);
 }

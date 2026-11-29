@@ -27,6 +27,7 @@ pub const Spec = struct {
     slstay: f64 = 0.15,
     singular: f64 = 1e-8,
     maxstep: ?usize = null,
+    maxmacro: usize = 100,
     short: bool = false,
 };
 
@@ -47,7 +48,7 @@ fn gap(cx: proc.ProcCtx, line: usize, comptime text: []const u8, args: anytype) 
 }
 
 /// Documented PROC STEPDISC options (Table 117.1) that this ticket does not implement.
-const option_gaps = [_][]const u8{ "maxmacro", "pr2entry", "pr2e", "pr2stay", "pr2s", "include", "start", "stop", "all", "bcorr", "bcov", "bsscp", "pcorr", "pcov", "psscp", "simple", "stdmean", "tcorr", "tcov", "tsscp", "wcorr", "wcov", "wsscp" };
+const option_gaps = [_][]const u8{ "pr2entry", "pr2e", "pr2stay", "pr2s", "include", "start", "stop", "all", "bcorr", "bcov", "bsscp", "pcorr", "pcov", "psscp", "simple", "stdmean", "tcorr", "tcov", "tsscp", "wcorr", "wcov", "wsscp" };
 
 /// A probability-valued option: 0 <= p <= 1 (SLENTRY=, SLSTAY=), or
 /// 0 < p < 1 (SINGULAR=, `open`).
@@ -95,8 +96,16 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (valued and eq(word, "maxstep")) {
             if (!at(t, i + 2, .number)) return invalid(cx, t, i + 2);
             const x = std.fmt.parseFloat(f64, t[i + 2].text) catch return invalid(cx, t, i + 2);
-            if (x != @floor(x) or x < 0) return invalid(cx, t, i + 2);
+            if (x != @floor(x)) return invalid(cx, t, i + 2);
+            // SAS 9.4 run: MAXSTEP=0 (or negative) is a parameter error.
+            if (x < 1) return user(cx, t[i + 2].line, "The parameter value {s} is less than the minimum allowed value of 1.", .{t[i + 2].text});
             s.maxstep = @intFromFloat(x);
+            i += 3;
+        } else if (valued and eq(word, "maxmacro")) {
+            if (!at(t, i + 2, .number)) return invalid(cx, t, i + 2);
+            const x = std.fmt.parseFloat(f64, t[i + 2].text) catch return invalid(cx, t, i + 2);
+            if (x != @floor(x) or x < 0 or x > 1e6) return gap(cx, t[i].line, "MAXMACRO={s} is not verified", .{t[i + 2].text});
+            s.maxmacro = @intFromFloat(x);
             i += 3;
         } else if (!valued and eq(word, "short")) {
             s.short = true;
@@ -115,13 +124,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             // CANDISC-only options are not STEPDISC syntax.
             return invalid(cx, t, i);
         } else {
-            for (option_gaps) |g| if (eq(word, g)) return gap(cx, t[i].line, "the {s} option is not implemented (owned by a later STEPDISC ticket)", .{try std.ascii.allocUpperString(a, word)});
-            // DATA= member names (and dotted librefs) pass through.
+            // DATA= member names (and dotted librefs) pass through first, so a
+            // member named like an option (TCOV) is not taken for it.
             if (kept.items.len > 0 and kept.items[kept.items.len - 1].tag == .eq or (kept.items.len > 0 and kept.items[kept.items.len - 1].tag == .dot)) {
                 try kept.append(a, t[i]);
                 i += 1;
                 continue;
             }
+            for (option_gaps) |g| if (eq(word, g)) return gap(cx, t[i].line, "the {s} option is not implemented (owned by a later STEPDISC ticket)", .{try std.ascii.allocUpperString(a, word)});
             return invalid(cx, t, i);
         }
     }
@@ -130,7 +140,16 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (sls_seen and !sle_seen) s.slentry = s.slstay;
     try kept.appendSlice(a, t[i..]);
     const sub = proc.ProcCtx{ .arena = a, .lib = cx.lib, .diags = cx.diags, .listing = cx.listing, .listing_titles = cx.listing_titles };
-    s.base = candisc.parse(sub, kept.items) catch |e| return e;
+    s.base = candisc.parseWith(sub, kept.items, true) catch |e| return e;
+    if (s.base.typed) {
+        var has_var = false;
+        for (t[1..], 1..) |tok, k| if (t[k - 1].tag == .semicolon and tok.tag == .name and eq(tok.text, "var")) {
+            has_var = true;
+        };
+        if (!has_var) return gap(cx, lineOf(t, 0), "a TYPE={s} input data set without a VAR statement is not verified", .{s.base.ds.ds_type.?});
+        if (s.base.freq != null or s.base.weight != null or s.base.by_cols.len > 0)
+            return gap(cx, lineOf(t, 0), "FREQ, WEIGHT or BY with a TYPE={s} input data set is not verified", .{s.base.ds.ds_type.?});
+    }
     return s;
 }
 
@@ -199,6 +218,8 @@ fn sortedWith(buf: []usize, set: []const usize, add: usize) []usize {
     }
     return buf[0..n];
 }
+
+const nan = std.math.nan(f64);
 
 pub const Partial = struct { v: usize, rsq: f64, f: f64, prob: f64, tol: f64 = 1 };
 
@@ -318,9 +339,9 @@ pub const Step = struct {
     chosen: ?Partial = null,
 };
 
-pub const Selection = struct { steps: []Step, done: bool };
+pub const Selection = struct { steps: []Step, done: bool, maxstep_hit: bool = false };
 
-pub const SelectError = error{ OutOfMemory, MaxStep, Removal };
+pub const SelectError = error{ OutOfMemory, MaxStep };
 
 /// METHOD=STEPWISE (p.9561): each step first tries to remove the weakest model
 /// variable (largest Pr > F above SLSTAY), otherwise enters the strongest
@@ -331,9 +352,14 @@ pub fn select(a: A, c: Ctx, s: Spec) SelectError!Selection {
     var set: std.ArrayList(usize) = .empty;
     const maxstep = s.maxstep orelse 2 * c.p;
     var b: [16]usize = undefined;
-    var last_entered: ?usize = null;
     while (true) {
-        if (steps.items.len >= maxstep) return error.MaxStep;
+        if (steps.items.len >= maxstep) {
+            // SAS 9.4 runs: after an entry step (also one entering the last
+            // variable) or a removal step, the step page ends "The number of
+            // steps equals MAXSTEP=k.". The default 2p limit is not verified.
+            if (s.maxstep == null) return error.MaxStep;
+            return .{ .steps = steps.items, .done = true, .maxstep_hit = true };
+        }
         var st: Step = .{ .removal = null, .set = &.{} };
         if (set.items.len > 0) {
             const rows = try a.alloc(Partial, set.items.len);
@@ -344,42 +370,52 @@ pub fn select(a: A, c: Ctx, s: Spec) SelectError!Selection {
             }
             st.removal = rows;
             if (worst) |k| {
-                // Verified against SAS 9.4 only for removing the variable just
-                // entered when it leaves an empty model: SAS then stops ("No
-                // further steps are possible."). Any other removal is a gap.
-                if (rows[k].v != last_entered or set.items.len != 1) return error.Removal;
+                // SAS 9.4 runs: a removal that empties the model ends the
+                // selection ("No further steps are possible."); otherwise the
+                // step lists the remaining model and its multivariate
+                // statistics, and the removed variable is a candidate again.
                 st.removed = rows[k].v;
                 st.chosen = rows[k];
                 _ = set.orderedRemove(k);
                 st.set = try a.dupe(usize, set.items);
+                if (set.items.len == 0) {
+                    try steps.append(a, st);
+                    return .{ .steps = steps.items, .done = true };
+                }
+                st.multi = c.multi(set.items);
                 try steps.append(a, st);
-                return .{ .steps = steps.items, .done = true };
+                continue;
             }
         }
         var cands: std.ArrayList(Partial) = .empty;
         for (0..c.p) |v| {
             if (std.mem.indexOfScalar(usize, set.items, v) != null) continue;
             const tol = c.tolerance(set.items, v);
-            if (!(tol > s.singular)) continue;
+            if (!(tol > s.singular)) {
+                // SAS 9.4 run: a candidate at or below SINGULAR= is listed with
+                // missing statistics and its tolerance, and cannot enter.
+                try cands.append(a, .{ .v = v, .rsq = nan, .f = nan, .prob = nan, .tol = if (tol > 0) tol else 0 });
+                continue;
+            }
             var row = c.partial(set.items, v);
             row.tol = tol;
             try cands.append(a, row);
         }
         if (cands.items.len > 0) {
             st.entry = cands.items;
-            var best: usize = 0;
-            for (cands.items, 0..) |row, k| if (row.f > cands.items[best].f) {
+            var best: ?usize = null;
+            for (cands.items, 0..) |row, k| if (!std.math.isNan(row.f) and (best == null or row.f > cands.items[best.?].f)) {
                 best = k;
             };
-            if (cands.items[best].prob <= s.slentry) {
-                const v = cands.items[best].v;
+            if (best != null and cands.items[best.?].prob <= s.slentry) {
+                const best_k = best.?;
+                const v = cands.items[best_k].v;
                 st.entered = v;
-                st.chosen = cands.items[best];
+                st.chosen = cands.items[best_k];
                 st.set = try a.dupe(usize, sortedWith(&b, set.items, v));
                 set.clearRetainingCapacity();
                 try set.appendSlice(a, st.set);
                 st.multi = c.multi(set.items);
-                last_entered = v;
                 try steps.append(a, st);
                 continue;
             }
@@ -403,6 +439,14 @@ fn fmt(a: A, x: f64, spec: []const u8) ![]const u8 {
 fn fixed(a: A, x: f64, d: usize) ![]const u8 {
     if (std.math.isNan(x)) return ".";
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ x, d });
+}
+/// A missing value sits on the decimal point of the column (SAS 9.4 run).
+fn dotted(a: A, x: f64, d: usize) ![]const u8 {
+    if (!std.math.isNan(x)) return fixed(a, x, d);
+    const buf = try a.alloc(u8, d + 1);
+    @memset(buf, ' ');
+    buf[0] = '.';
+    return buf;
 }
 fn centered(a: A, out: *Out, text: []const u8, width: usize) !void {
     if (text.len < width) try out.appendNTimes(a, ' ', (width - text.len) / 2);
@@ -522,9 +566,9 @@ fn partialTable(a: A, out: *Out, s: Spec, title: []const u8, rows: []const Parti
         for (rows) |row| {
             if (row.v != v) continue;
             try pad(a, out, name(s, v), w, true);
-            try pad(a, out, try fixed(a, row.rsq, 4), 12, false);
-            try pad(a, out, try fixed(a, row.f, 2), 11, false);
-            try pad(a, out, try pvalue(a, row.prob), 10, false);
+            try pad(a, out, try dotted(a, row.rsq, 4), 12, false);
+            try pad(a, out, try dotted(a, row.f, 2), 11, false);
+            try pad(a, out, if (std.math.isNan(row.prob)) ".    " else try pvalue(a, row.prob), 10, false);
             if (tol) try pad(a, out, try fixed(a, row.tol, 4), 13, false);
             try out.append(a, '\n');
         }
@@ -554,14 +598,30 @@ fn multiTable(a: A, out: *Out, m: Multi) !void {
     try out.append(a, '\n');
 }
 
-fn stepBody(a: A, out: *Out, s: Spec, c: Ctx, st: Step, prev: []const usize) !void {
+fn enteredList(a: A, out: *Out, s: Spec, set: []const usize) !void {
+    try out.appendSlice(a, "Variable(s) That Have Been Entered\n\n");
+    for (set, 0..) |x, k| {
+        if (k > 0) try out.append(a, ' ');
+        try out.appendSlice(a, name(s, x));
+    }
+    try out.append(a, '\n');
+}
+
+fn stepBody(a: A, out: *Out, s: Spec, c: Ctx, st: Step, prev: []const usize, maxstep_msg: bool) !void {
     if (st.removal) |rows| {
         try partialTable(a, out, s, try std.fmt.allocPrint(a, "Statistics for Removal, {s}", .{try dfText(a, c, prev.len - 1)}), rows, prev.len - 1, false);
         try out.append(a, '\n');
         if (st.removed) |v| {
             try message(a, out, try std.fmt.allocPrint(a, "Variable {s} will be removed.", .{name(s, v)}));
             try out.append(a, '\n');
-            try message(a, out, "No further steps are possible.");
+            if (st.set.len == 0) {
+                try message(a, out, "No further steps are possible.");
+                return;
+            }
+            try enteredList(a, out, s, st.set);
+            try out.appendSlice(a, "\n\n");
+            try multiTable(a, out, st.multi.?);
+            try maxstepMessage(a, out, s, maxstep_msg);
             return;
         }
         try message(a, out, "No variables can be removed.");
@@ -584,16 +644,16 @@ fn stepBody(a: A, out: *Out, s: Spec, c: Ctx, st: Step, prev: []const usize) !vo
     try out.append(a, '\n');
     if (st.set.len == c.p) {
         try message(a, out, "All variables have been entered.");
-    } else {
-        try out.appendSlice(a, "Variable(s) That Have Been Entered\n\n");
-        for (st.set, 0..) |x, k| {
-            if (k > 0) try out.append(a, ' ');
-            try out.appendSlice(a, name(s, x));
-        }
-        try out.append(a, '\n');
-    }
+    } else try enteredList(a, out, s, st.set);
     try out.appendSlice(a, "\n\n");
     try multiTable(a, out, st.multi.?);
+    try maxstepMessage(a, out, s, maxstep_msg);
+}
+
+fn maxstepMessage(a: A, out: *Out, s: Spec, on: bool) !void {
+    if (!on) return;
+    try out.append(a, '\n');
+    try message(a, out, try std.fmt.allocPrint(a, "The number of steps equals MAXSTEP={d}.", .{s.maxstep.?}));
 }
 
 fn summary(a: A, out: *Out, s: Spec, sel: Selection) !void {
@@ -672,15 +732,18 @@ pub fn render(a: A, cx: proc.ProcCtx, out: *Out, s: Spec, r: candisc.Result, c: 
     try page(a, cx, out, s, rep, null);
     try counts(a, out, s, r);
     try out.appendSlice(a, "\n\n");
-    try nobs(a, out, s, r);
-    try out.appendSlice(a, "\n\n");
+    // SAS 9.4 run: TYPE=CORR/COV/CSSCP/SSCP input has no observations table.
+    if (!s.base.typed) {
+        try nobs(a, out, s, r);
+        try out.appendSlice(a, "\n\n");
+    }
     try levelsTable(a, out, s, r);
     try footnotes(a, cx, out);
     var prev: []const usize = &.{};
     // SHORT (p.9562): the first page and the summary only (SAS 9.4 reference).
     if (!s.short) for (sel.steps, 0..) |st, k| {
         try page(a, cx, out, s, rep, k + 1);
-        try stepBody(a, out, s, c, st, prev);
+        try stepBody(a, out, s, c, st, prev, sel.maxstep_hit and k + 1 == sel.steps.len);
         try footnotes(a, cx, out);
         prev = st.set;
     };
@@ -691,6 +754,215 @@ pub fn render(a: A, cx: proc.ProcCtx, out: *Out, s: Spec, r: candisc.Result, c: 
         try summary(a, out, s, sel);
         try footnotes(a, cx, out);
     }
+}
+
+// ── TYPE=CORR/COV/CSSCP/SSCP input (Input Data Sets, p.9565) ───────────────
+
+const TypedError = error{ OutOfMemory, Typed };
+
+fn typedNum(row: []const Value, col: usize) TypedError!f64 {
+    return switch (row[col]) {
+        .num => |x| if (std.math.isNan(x)) error.Typed else x,
+        .str => error.Typed,
+    };
+}
+fn typedText(row: []const Value, col: usize) []const u8 {
+    return switch (row[col]) {
+        .str => |x| std.mem.trim(u8, x, " "),
+        .num => "",
+    };
+}
+
+/// Builds the class summaries and the E and T matrices from a typed data set:
+/// per class N and MEAN, then CSSCP, COV (times n-1) or CORR with STD; when
+/// no class has them, the pooled PSSCP, PCOV (times n-c) or PCORR with PSTD.
+/// TYPE=SSCP: N, the INTERCEPT row's sums and the uncorrected SSCP rows.
+/// Anything incomplete, missing or inconsistent is error.Typed (a gap).
+fn typedResult(a: A, s: Spec) TypedError!candisc.Result {
+    const ds = s.base.ds;
+    const p = s.base.vars.len;
+    const ty_col = ds.indexOf("_type_") orelse return error.Typed;
+    const name_col = ds.indexOf("_name_");
+    const kind = ds.ds_type.?;
+    const sscp = eq(kind, "SSCP");
+    var levels: std.ArrayList(candisc.Level) = .empty;
+    const Acc = struct { n: ?f64 = null, mean: ?[]f64 = null, m: []f64, mrows: usize = 0, std: ?[]f64 = null, icpt: ?f64 = null, sums: ?[]f64 = null };
+    var accs: std.ArrayList(Acc) = .empty;
+    var pooled = try a.alloc(f64, p * p);
+    var prows: usize = 0;
+    var pstd: ?[]f64 = null;
+    const within = if (sscp) "SSCP" else if (eq(kind, "CSSCP")) "CSSCP" else if (eq(kind, "COV")) "COV" else "CORR";
+    const pwithin = if (eq(kind, "CSSCP")) "PSSCP" else if (eq(kind, "COV")) "PCOV" else "PCORR";
+    for (ds.rows.items) |row| {
+        const ty = typedText(row, ty_col);
+        const key = row[s.base.class];
+        const missing_key = switch (key) {
+            .num => |x| std.math.isNan(x),
+            .str => |x| std.mem.trim(u8, x, " ").len == 0,
+        };
+        const nm = if (name_col) |c| typedText(row, c) else "";
+        if (missing_key) {
+            // Pooled rows carry a missing CLASS value.
+            if (sscp) return error.Typed;
+            if (eq(ty, pwithin)) {
+                const j = varIndex(s, nm) orelse return error.Typed;
+                for (0..p) |k| pooled[j * p + k] = try typedNum(row, s.base.vars[k]);
+                prows += 1;
+            } else if (eq(kind, "CORR") and eq(ty, "PSTD")) {
+                pstd = try a.alloc(f64, p);
+                for (0..p) |k| pstd.?[k] = try typedNum(row, s.base.vars[k]);
+            } else return error.Typed;
+            continue;
+        }
+        const text = try candisc.levelText(a, key);
+        var li: ?usize = null;
+        for (levels.items, 0..) |l, k| if (std.mem.eql(u8, l.text, text)) {
+            li = k;
+        };
+        if (li == null) {
+            try levels.append(a, .{ .key = key, .text = text, .mean = try a.alloc(f64, p) });
+            const m = try a.alloc(f64, p * p);
+            @memset(m, nan);
+            try accs.append(a, .{ .m = m });
+            li = levels.items.len - 1;
+        }
+        const acc = &accs.items[li.?];
+        if (eq(ty, "N")) {
+            const n = try typedNum(row, s.base.vars[0]);
+            for (s.base.vars) |c| if (try typedNum(row, c) != n) return error.Typed;
+            acc.n = n;
+        } else if (eq(ty, "MEAN") and !sscp) {
+            acc.mean = try a.alloc(f64, p);
+            for (0..p) |k| acc.mean.?[k] = try typedNum(row, s.base.vars[k]);
+        } else if (eq(ty, "STD") and eq(kind, "CORR")) {
+            acc.std = try a.alloc(f64, p);
+            for (0..p) |k| acc.std.?[k] = try typedNum(row, s.base.vars[k]);
+        } else if (eq(ty, within)) {
+            if (sscp and eq(nm, "intercept")) {
+                const ic = ds.indexOf("intercept") orelse return error.Typed;
+                acc.icpt = try typedNum(row, ic);
+                acc.sums = try a.alloc(f64, p);
+                for (0..p) |k| acc.sums.?[k] = try typedNum(row, s.base.vars[k]);
+                continue;
+            }
+            const j = varIndex(s, nm) orelse continue; // rows of non-VAR variables
+            for (0..p) |k| acc.m[j * p + k] = try typedNum(row, s.base.vars[k]);
+            acc.mrows += 1;
+        }
+        // Other _TYPE_ values (STD of a COV set, NOTE rows...) are not used.
+    }
+    const c = levels.items.len;
+    if (c < 2) return error.Typed;
+    const per_class = blk: {
+        var any = false;
+        for (accs.items) |acc| any = any or acc.mrows > 0;
+        break :blk any;
+    };
+    if (per_class and prows > 0) return error.Typed;
+    var nfreq: f64 = 0;
+    const e = try a.alloc(f64, p * p);
+    @memset(e, 0);
+    for (levels.items, accs.items) |*l, acc| {
+        const n = acc.n orelse return error.Typed;
+        if (!(n >= 1) or n != @floor(n)) return error.Typed;
+        l.freq = n;
+        l.weight = n;
+        nfreq += n;
+        if (sscp) {
+            const w = acc.icpt orelse return error.Typed;
+            if (w != n or acc.mrows != p) return error.Typed;
+            const sums = acc.sums.?;
+            for (0..p) |k| l.mean[k] = sums[k] / w;
+            for (0..p) |i| for (0..p) |j| {
+                e[i * p + j] += acc.m[i * p + j] - sums[i] * sums[j] / w;
+            };
+            continue;
+        }
+        const mean = acc.mean orelse return error.Typed;
+        @memcpy(l.mean, mean);
+        if (!per_class) continue;
+        if (acc.mrows != p) return error.Typed;
+        for (0..p) |i| for (0..p) |j| {
+            const v = acc.m[i * p + j];
+            e[i * p + j] += if (eq(kind, "CSSCP")) v else if (eq(kind, "COV")) (n - 1) * v else blk: {
+                const sd = acc.std orelse return error.Typed;
+                break :blk (n - 1) * sd[i] * sd[j] * v;
+            };
+        };
+    }
+    if (!sscp and !per_class) {
+        if (prows != p) return error.Typed;
+        const df = nfreq - @as(f64, @floatFromInt(c));
+        for (0..p) |i| for (0..p) |j| {
+            const v = pooled[i * p + j];
+            e[i * p + j] = if (eq(kind, "CSSCP")) v else if (eq(kind, "COV")) df * v else blk: {
+                const sd = pstd orelse return error.Typed;
+                break :blk df * sd[i] * sd[j] * v;
+            };
+        };
+    }
+    std.mem.sort(candisc.Level, levels.items, {}, candisc.lessValue);
+    const grand = try a.alloc(f64, p);
+    @memset(grand, 0);
+    for (levels.items) |l| for (0..p) |k| {
+        grand[k] += l.freq * l.mean[k] / nfreq;
+    };
+    const t = try a.alloc(f64, p * p);
+    for (0..p) |i| for (0..p) |j| {
+        var h: f64 = 0;
+        for (levels.items) |l| h += l.freq * (l.mean[i] - grand[i]) * (l.mean[j] - grand[j]);
+        t[i * p + j] = e[i * p + j] + h;
+    };
+    // Symmetrize exactly (upper triangle wins, as in the CANDISC kernel).
+    for (0..p) |i| for (0..i) |j| {
+        e[i * p + j] = e[j * p + i];
+        t[i * p + j] = t[j * p + i];
+    };
+    if (!(nfreq - @as(f64, @floatFromInt(c)) >= 1)) return error.Typed;
+    var r: candisc.Result = undefined;
+    r.p = p;
+    r.levels = levels.items;
+    r.n_read = ds.rows.items.len;
+    r.n_used = ds.rows.items.len;
+    r.freq_read = nfreq;
+    r.freq_used = nfreq;
+    r.wt_read = nfreq;
+    r.wt_used = nfreq;
+    r.n_missing_vars = 0;
+    r.n_missing_class = 0;
+    r.n_invalid = 0;
+    r.nfreq = nfreq;
+    r.grand = grand;
+    r.e = e;
+    r.t = t;
+    return r;
+}
+
+/// MAXMACRO= (p.9561): _StdVar (BY group 1), _StdVar1.._StdVarm with
+/// m = min(BY groups, MAXMACRO=), _StdNumBys and _StdNumMacroBys. The selected
+/// variables are listed in VAR order (SAS 9.4 run: "y1 y2").
+fn macroVars(cx: proc.ProcCtx, s: Spec, sels: []const Selection) !void {
+    const a = cx.arena;
+    const m = @min(sels.len, s.maxmacro);
+    // SAS 9.4 run: MAXMACRO=0 still sets _StdVar.
+    for (sels, 0..) |sel, g| {
+        if (g > 0 and g >= m) break;
+        var text: Out = .empty;
+        const set = if (sel.steps.len > 0) sel.steps[sel.steps.len - 1].set else &[_]usize{};
+        for (set, 0..) |v, k| {
+            if (k > 0) try text.append(a, ' ');
+            try text.appendSlice(a, name(s, v));
+        }
+        if (g == 0) try cx.lib.setMacroVar("_stdvar", text.items);
+        if (g < m) try cx.lib.setMacroVar(try std.fmt.allocPrint(a, "_stdvar{d}", .{g + 1}), text.items);
+    }
+    try cx.lib.setMacroVar("_stdnumbys", try std.fmt.allocPrint(a, "{d}", .{sels.len}));
+    try cx.lib.setMacroVar("_stdnummacrobys", try std.fmt.allocPrint(a, "{d}", .{m}));
+}
+
+fn varIndex(s: Spec, nm: []const u8) ?usize {
+    for (s.base.vars, 0..) |col, k| if (eq(s.base.ds.columns.items[col].name, nm)) return k;
+    return null;
 }
 
 fn warnings(cx: proc.ProcCtx, r: candisc.Result) !void {
@@ -705,28 +977,40 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
     if (s.base.vars.len > 16) return gap(cx, 0, "more than 16 quantitative variables are not implemented", .{});
-    if (s.base.ds.rows.items.len == 0) return gap(cx, 0, "an empty input data set ({s}) is not verified", .{try varlist.datasetName(a, s.base.ds)});
+    // SAS 9.4 run: an empty input data set gives this NOTE and no listing.
+    if (s.base.ds.rows.items.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try varlist.datasetName(a, s.base.ds)});
     const slices = try by.checkedSlices(a, s.base.ds, s.base.by_cols, s.base.by_desc, s.base.notsorted, cx.diags);
     const results = try a.alloc(candisc.Result, slices.len);
     const sels = try a.alloc(Selection, slices.len);
     const ctxs = try a.alloc(Ctx, slices.len);
     for (slices, results, sels, ctxs) |slice, *r, *sel, *c| {
-        r.* = candisc.analyze(a, s.base, slice.rows) catch |e| switch (e) {
+        r.* = if (s.base.typed) typedResult(a, s) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Typed => return gap(cx, 0, "this TYPE={s} input data set (incomplete, missing or inconsistent _TYPE_ rows) is not verified", .{s.base.ds.ds_type.?}),
+        } else candisc.analyzeWith(a, s.base, slice.rows, false) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Empty => return gap(cx, 0, "a BY group or data set without usable observations is not verified", .{}),
             error.OneLevel => return gap(cx, 0, "a CLASS variable with fewer than two levels is not verified", .{}),
             error.NoDf => return gap(cx, 0, "an analysis without within-class degrees of freedom is not verified", .{}),
             error.Singular => return gap(cx, 0, "a singular within-class SSCP matrix (or zero weights) is not implemented", .{}),
         };
-        for (r.levels) |l| if (l.freq == 1) return gap(cx, 0, "a CLASS level with a single observation is not verified", .{});
+        var single = false;
+        for (r.levels) |l| single = single or l.freq == 1;
+        if (single and (r.n_missing_vars + r.n_missing_class + r.n_invalid > 0 or s.base.by_cols.len > 0 or s.base.freq != null or s.base.weight != null))
+            return gap(cx, 0, "a CLASS level with a single observation together with excluded observations, BY, FREQ or WEIGHT is not verified", .{});
         c.* = .{ .e = r.e, .t = r.t, .p = r.p, .q = @floatFromInt(r.levels.len - 1), .dfe = r.nfreq - @as(f64, @floatFromInt(r.levels.len)) };
         sel.* = select(a, c.*, s) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.MaxStep => return gap(cx, 0, "stopping at MAXSTEP= before the selection ends is not verified", .{}),
-            error.Removal => return gap(cx, 0, "a stepwise removal step that keeps variables in the model is not verified against the SAS reference", .{}),
         };
     }
+    try macroVars(cx, s, sels);
     for (slices, results, sels, ctxs) |slice, r, sel, c| {
+        // SAS 9.4 run: a level with one observation still enters the analysis.
+        for (r.levels) |l| if (l.freq == 1) {
+            try cx.diags.warnStatus(0, "CLASS={s} has only 1 value in DATA= data set or BY group.", .{l.text});
+            try cx.diags.warnStatus(0, "Within-class covariance matrix cannot be evaluated for CLASS={s} in DATA= data set or BY group.", .{l.text});
+        };
         try warnings(cx, r);
         try render(a, cx, out, s, r, c, sel, slice.rep);
     }

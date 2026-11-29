@@ -37,6 +37,9 @@ pub const Spec = struct {
     /// PROC HPCANDISC WEIGHT rule (p.4489 of ch.57): a zero weight is
     /// invalid too. CANDISC keeps zero-weight observations (false).
     weight_positive: bool = false,
+    /// PROC STEPDISC (Input Data Sets, ch.117 p.9565): a TYPE=CORR, COV,
+    /// CSSCP or SSCP input with a _TYPE_ variable, read by the caller.
+    typed: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -77,6 +80,12 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, tok: lex.Token) diag.Error!usize
 }
 
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
+    return parseWith(cx, t, false);
+}
+
+/// `allow_typed`: PROC STEPDISC reads TYPE=CORR/COV/CSSCP/SSCP input itself;
+/// the parser then marks the Spec `typed` instead of raising the gap.
+pub fn parseWith(cx: proc.ProcCtx, t: []const lex.Token, allow_typed: bool) diag.Error!Spec {
     const a = cx.arena;
     var s: Spec = .{ .ds = undefined };
     var data: ?[]const u8 = null;
@@ -153,8 +162,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // type this procedure reads; SAS warns and analyses the rows as raw data.
     const ucov = if (s.ds.ds_type) |ty| std.ascii.eqlIgnoreCase(ty, "UCOV") else false;
     if (ucov) try @import("dataset_ucov.zig").treatAsOrdinary(cx.diags, lineOf(t, 0), s.ds);
-    if (!ucov and s.ds.indexOf("_type_") != null) return gap(cx, lineOf(t, 0), "input data sets with a _TYPE_ variable (TYPE=CORR, COV, CSSCP, SSCP) are not implemented", .{});
-    if (s.ds.ds_type) |ty| if (!ucov and !ordinary_type) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented", .{ty}); // STAT-DATASET-001
+    if (allow_typed and !ucov and s.ds.indexOf("_type_") != null) if (s.ds.ds_type) |ty| {
+        for ([_][]const u8{ "CORR", "COV", "CSSCP", "SSCP" }) |k| if (eq(ty, k)) {
+            s.typed = true;
+        };
+    };
+    if (!s.typed and !ucov and s.ds.indexOf("_type_") != null) return gap(cx, lineOf(t, 0), "input data sets with a _TYPE_ variable (TYPE=CORR, COV, CSSCP, SSCP) are not implemented", .{});
+    if (s.ds.ds_type) |ty| if (!ucov and !ordinary_type and !s.typed) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented", .{ty}); // STAT-DATASET-001
 
     var bys: ?by.Statements = null;
     var class: ?usize = null;
@@ -277,14 +291,14 @@ pub const Result = struct {
 
 pub const AnalysisError = error{ OutOfMemory, Empty, OneLevel, NoDf, Singular };
 
-fn levelText(a: A, v: Value) ![]const u8 {
+pub fn levelText(a: A, v: Value) ![]const u8 {
     return switch (v) {
         .str => |x| std.mem.trimEnd(u8, x, " "),
         .num => std.mem.trim(u8, try format.apply(a, v, "best12."), " "),
     };
 }
 
-fn lessValue(_: void, x: Level, y: Level) bool {
+pub fn lessValue(_: void, x: Level, y: Level) bool {
     return switch (x.key) {
         .num => |u| u < y.key.num,
         .str => std.mem.order(u8, x.text, y.text) == .lt,
@@ -292,6 +306,12 @@ fn lessValue(_: void, x: Level, y: Level) bool {
 }
 
 pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result {
+    return analyzeWith(a, s, rows, true);
+}
+
+/// `canonical` false: stop after the class summaries and the E, T and H
+/// matrices (PROC STEPDISC), so a singular within-class SSCP is not an error.
+pub fn analyzeWith(a: A, s: Spec, rows: []const []const Value, canonical: bool) AnalysisError!Result {
     const p = s.vars.len;
     var r: Result = undefined;
     r.p = p;
@@ -448,6 +468,7 @@ pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result 
     for (0..p) |i| for (0..p) |j| {
         if (j < i) r.h[i * p + j] = r.h[j * p + i];
     };
+    if (!canonical) return r;
     const dfe: usize = @intFromFloat(r.nfreq - @as(f64, @floatFromInt(c)));
     const ch = mtest.characteristic(a, r.e, r.h, p) catch return error.Singular;
     r.stats = mtest.statistics(a, r.e, r.h, p, c - 1, dfe, false) catch return error.Singular;
