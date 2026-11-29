@@ -706,31 +706,47 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
 /// N rows) is unverified and stays a disclosed gap of this ticket.
 fn sasLayout(s: Spec, g: Group) bool {
     const o = s.options;
-    if (!o.pearson or o.nocorr or o.noprob or o.nosimple or o.ranked or o.simple_median) return false;
+    const io = @import("../io.zig");
+    if (!o.pearson or o.ranked or o.simple_median) return false;
     if (o.spearman or o.kendall or o.hoeffding or o.alpha or o.polychoric != null or o.polyserial != null or o.fisher != null) return false;
     if (o.plots.requests.len > 0) return false;
     if (o.vardef != .df) return false;
-    if (s.with.len > 0 or s.partial.len > 0 or s.weight != null or s.freq != null or s.by.len > 0 or g.by_values != null) return false;
-    if (s.vars.len < 2) return false;
-    const ls = @import("../io.zig").global_linesize;
+    if (s.partial.len > 0) return false;
+    // ponytail: WITH and WEIGHT layouts are SAS-verified (fixture
+    // stat_corrprint001_roles) but kept on the older listing until the
+    // assertion fixtures that read that listing are re-pinned from SAS.
+    if (s.with.len > 0 or s.weight != null) return false;
+    // At most one of WITH / FREQ / WEIGHT (each verified alone).
+    const extras = @as(usize, @intFromBool(s.with.len > 0)) + @intFromBool(s.freq != null) + @intFromBool(s.weight != null);
+    if (extras > 1) return false;
+    if (s.with.len > 0 and (o.cov or o.csscp or o.sscp or o.nosimple or o.noprob or o.nocorr)) return false;
+    if (o.nosimple and (o.noprob or o.nocorr)) return false;
+    if (o.noprob and o.nocorr) return false;
+    if ((o.cov or o.csscp or o.sscp) and (o.nosimple or o.noprob or o.nocorr)) return false;
+    // BY: one unformatted variable, NOCENTER (SAS prints `g=A`), BYLINE.
+    if (s.by.len > 1) return false;
+    if (s.by.len == 1 and (io.global_center or io.global_nobyline or s.ds.columns.items[s.by[0]].format != null or s.ds.columns.items[s.by[0]].label != null)) return false;
+    if (s.vars.len < 1 or (s.with.len == 0 and s.vars.len < 2)) return false;
+    const ls = io.global_linesize;
     if (ls != 0 and ls < 90) return false;
-    for (s.vars) |c| {
+    for ([_][]const usize{ s.vars, s.with }) |list| for (list) |c| {
         const col = s.ds.columns.items[c];
         if (col.name.len > 8 or col.label != null) return false;
-    }
+    };
     if (stubWidth(s) + 18 * s.vars.len > 90) return false;
-    if (g.simple.len != s.vars.len) return false;
-    const n = g.simple[0].n;
-    if (n < 3 or n != @floor(n)) return false;
+    if (g.simple.len != s.vars.len + s.with.len) return false;
     for (g.simple) |v| {
-        if (v.n != n) return false;
+        if (v.n < 3 or v.n != @floor(v.n)) return false;
         for ([_]f64{ v.mean, v.stddev, v.sum, v.minimum, v.maximum }) |x| {
             if (!std.math.isFinite(x)) return false;
             if (x != 0 and (@abs(x) < 0.001 or @abs(x) >= 1000)) return false;
         }
     }
+    const equal = commonN(g) != null;
+    if (!equal and (o.cov or o.csscp or o.sscp or o.noprob or s.with.len > 0 or s.freq != null or s.weight != null)) return false;
+    if (o.noprob and stubWidth(s) + 14 * s.vars.len > 39) return false;
     for (g.pairs) |p| {
-        if (p.n != n or !std.math.isFinite(p.r) or !std.math.isFinite(p.covariance)) return false;
+        if (p.n < 3 or p.n != @floor(p.n) or !std.math.isFinite(p.r) or !std.math.isFinite(p.covariance)) return false;
         if (p.row != p.column and !std.math.isFinite(p.p)) return false;
     }
     inline for (.{ "sscp", "csscp", "cov" }) |kind| {
@@ -738,9 +754,15 @@ fn sasLayout(s: Spec, g: Group) bool {
     }
     return true;
 }
+fn commonN(g: Group) ?f64 {
+    if (g.pairs.len == 0) return null;
+    for (g.pairs) |p| if (p.n != g.pairs[0].n) return null;
+    return g.pairs[0].n;
+}
 fn stubWidth(s: Spec) usize {
     var w: usize = 1;
     for (s.vars) |c| w = @max(w, s.ds.columns.items[c].name.len);
+    for (s.with) |c| w = @max(w, s.ds.columns.items[c].name.len);
     return w;
 }
 fn matrixValue(p: Pair, comptime kind: []const u8) f64 {
@@ -770,7 +792,16 @@ fn padRight(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, wid
     try out.appendSlice(a, text);
     if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
 }
+fn varLine(a: std.mem.Allocator, out: *std.ArrayList(u8), count: ?usize, label: []const u8, width: usize, cols: []const usize, names: anytype) !void {
+    if (count) |k| try out.appendSlice(a, try std.fmt.allocPrint(a, "{d:>4}", .{k})) else try out.appendNTimes(a, ' ', 4);
+    try out.append(a, ' ');
+    try padLeft(a, out, label, width);
+    try out.appendNTimes(a, ' ', 4);
+    for (cols) |c| try padRight(a, out, names[c].name, 9);
+    try out.append(a, '\n');
+}
 fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
+    const o = s.options;
     const k = s.vars.len;
     const names = s.ds.columns.items;
     // The SAS page starts with one blank line; earlier opensas output already
@@ -779,20 +810,25 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
     // model's (not emitted here).
     const page_start = out.items.len;
     if (!std.mem.endsWith(u8, out.items, "\n\n")) try out.append(a, '\n');
+    if (g.by_values) |row| {
+        // SAS 9.4 with NOCENTER: `g=A`, blank, procedure title.
+        try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}={s}\n\n", .{ names[s.by[0]].name, std.mem.trim(u8, try proc.cellText(a, row[s.by[0]]), " ") }));
+    }
     try out.appendSlice(a, "The CORR Procedure\n\n");
     const header_end = out.items.len;
     defer if (out.items.len == header_end) out.shrinkRetainingCapacity(page_start);
     var start = out.items.len;
-    try out.appendSlice(a, try std.fmt.allocPrint(a, "{d:>4}  Variables:    ", .{k}));
-    for (s.vars) |c| {
-        try out.appendSlice(a, names[c].name);
-        try out.appendNTimes(a, ' ', 9 - names[c].name.len);
-    }
-    try out.append(a, '\n');
+    const freq_label = "Freq Variable: ";
+    const weight_label = "Weight Variable: ";
+    const lw: usize = if (s.with.len > 0) 15 else if (s.freq != null) freq_label.len else if (s.weight != null) weight_label.len else 11;
+    if (s.with.len > 0) try varLine(a, out, s.with.len, "With Variables:", lw, s.with, names);
+    try varLine(a, out, k, "Variables:", lw, s.vars, names);
+    if (s.freq) |c| try varLine(a, out, null, freq_label, lw, &.{c}, names);
+    if (s.weight) |c| try varLine(a, out, null, weight_label, lw, &.{c}, names);
     try tables.finish(a, out, start, "VarInformation");
     const stub = stubWidth(s);
     inline for (.{ "sscp", "csscp", "cov" }) |kind| {
-        if (@field(s.options, kind)) {
+        if (@field(o, kind)) {
             start = out.items.len;
             const width = stub + 18 * k;
             try out.appendSlice(a, "\n\n");
@@ -812,38 +848,57 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
         }
     }
     start = out.items.len;
-    try out.appendSlice(a, "\n\n");
-    try center(a, out, "Simple Statistics", 90);
-    try out.appendSlice(a, " \nVariable           N          Mean       Std Dev           Sum       Minimum       Maximum\n\n");
-    for (g.simple) |v| {
-        const nm = names[v.column].name;
-        try out.appendSlice(a, nm);
-        try out.appendNTimes(a, ' ', 8 - nm.len);
-        try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{v.n}), 12);
-        for ([_]f64{ v.mean, v.stddev, v.sum, v.minimum, v.maximum }) |x| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.5}", .{x}), 14);
-        try out.append(a, '\n');
+    if (!o.nosimple) {
+        try out.appendSlice(a, "\n\n");
+        try center(a, out, "Simple Statistics", 90);
+        try out.appendSlice(a, " \nVariable           N          Mean       Std Dev           Sum       Minimum       Maximum\n\n");
+        for (g.simple) |v| {
+            try padRight(a, out, names[v.column].name, 8);
+            try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{v.n}), 12);
+            for ([_]f64{ v.mean, v.stddev, v.sum, v.minimum, v.maximum }) |x| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.5}", .{x}), 14);
+            try out.append(a, '\n');
+        }
     }
     try tables.finish(a, out, start, "SimpleStats");
     start = out.items.len;
-    const width = stub + 14 * k;
-    try out.appendSlice(a, "\n\n");
-    const title = try std.fmt.allocPrint(a, "Pearson Correlation Coefficients, N = {d:.0} ", .{g.simple[0].n});
-    try center(a, out, title, width);
-    try center(a, out, "Prob > |r| under H0: Rho=0", @max(width, title.len));
-    try out.appendSlice(a, " \n");
-    try out.appendNTimes(a, ' ', stub);
-    for (s.vars) |c| try padLeft(a, out, names[c].name, 14);
-    try out.appendSlice(a, "\n\n");
-    for (0..k) |i| {
-        const ps = g.pairs[i * k ..][0..k];
-        try padRight(a, out, names[s.vars[i]].name, stub);
-        for (ps) |p| try padLeft(a, out, try number(a, p.r, false), 14);
-        try out.append(a, '\n');
-        try out.appendNTimes(a, ' ', stub);
-        for (ps, 0..) |p, j| try padLeft(a, out, if (i == j) "" else try number(a, p.p, true), 14);
+    if (!o.nocorr) {
+        const width = stub + 14 * k;
+        const n = commonN(g);
         try out.appendSlice(a, "\n\n");
+        // SAS centres the title as if it carried one trailing blank.
+        const title = if (n) |v| try std.fmt.allocPrint(a, "Pearson Correlation Coefficients, N = {d:.0}", .{v}) else "Pearson Correlation Coefficients";
+        const eff = if (o.noprob) title.len else title.len + 1;
+        const box = @max(width, eff);
+        try out.appendNTimes(a, ' ', (box - eff) / 2);
+        try out.appendSlice(a, title);
+        try out.append(a, '\n');
+        if (!o.noprob) try center(a, out, "Prob > |r| under H0: Rho=0", box);
+        if (n == null) try center(a, out, "Number of Observations", box);
+        try out.appendSlice(a, " \n");
+        try out.appendNTimes(a, ' ', stub);
+        for (s.vars) |c| try padLeft(a, out, names[c].name, 14);
+        try out.append(a, '\n');
+        const rows = if (s.with.len > 0) s.with else s.vars;
+        for (rows, 0..) |c, i| {
+            const ps = g.pairs[i * k ..][0..k];
+            try out.append(a, '\n');
+            try padRight(a, out, names[c].name, stub);
+            for (ps) |p| try padLeft(a, out, try number(a, p.r, false), 14);
+            try out.append(a, '\n');
+            if (!o.noprob) {
+                try out.appendNTimes(a, ' ', stub);
+                for (ps) |p| try padLeft(a, out, if (p.row == p.column) "" else try number(a, p.p, true), 14);
+                try out.append(a, '\n');
+            }
+            if (n == null) {
+                try out.appendNTimes(a, ' ', stub);
+                for (ps) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{p.n}), 14);
+                try out.append(a, '\n');
+            }
+        }
     }
     try tables.finish(a, out, start, "PearsonCorr");
+    try out.append(a, '\n');
 }
 /// BEST=/RANK change the listing for each response separately. OUTP/OUTS
 /// still consume the complete coefficient matrix in variable order.
