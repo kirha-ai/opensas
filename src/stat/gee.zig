@@ -120,6 +120,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var s: Spec = .{ .input = undefined };
     var name: ?[]const u8 = null;
     var qualified: ?usize = null;
+    var second_data: ?usize = null;
+    var proc_data_options = false;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var i: usize = 2;
     while (i < t.len and !at(t, i, .semicolon) and !at(t, i, .eof)) {
@@ -129,9 +131,18 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         // SAS documents no rule for a repeated PROC option. The batched SAS 9.4
         // reference run shows DESCENDING twice acts once and the last ORDER=
         // wins; any other repeated option is not verified.
-        const repeatable = eq(canonical, "descending") or eq(canonical, "order");
-        if ((try seen.getOrPut(a, canonical)).found_existing and !repeatable) return proc.failGap(cx.diags, t[i].line, "PROC GEE: repeated PROC statement option {s} is not verified", .{t[i].text});
-        if (eq(canonical, "data") and at(t, i + 1, .eq)) {
+        const repeatable = eq(canonical, "descending") or eq(canonical, "order") or eq(canonical, "data");
+        const repeated = (try seen.getOrPut(a, canonical)).found_existing;
+        if (repeated and !repeatable) return proc.failGap(cx.diags, t[i].line, "PROC GEE: repeated PROC statement option {s} is not verified", .{t[i].text});
+        if (repeated and eq(canonical, "data")) {
+            // SAS 9.4 reference run: "WARNING: Ignoring second data set
+            // reference." and the first DATA= is used. ponytail: only plain
+            // one-level names without data set options are verified.
+            if (qualified != null or name == null or !at(t, i + 1, .eq) or !at(t, i + 2, .name) or at(t, i + 3, .dot) or at(t, i + 3, .lparen) or proc_data_options) return proc.failGap(cx.diags, t[i].line, "PROC GEE: a repeated DATA= with a qualified name or data set options is not verified", .{});
+            try cx.diags.warn(t[i].line, "Ignoring second data set reference.", .{});
+            second_data = i;
+            i += 3;
+        } else if (eq(canonical, "data") and at(t, i + 1, .eq)) {
             i += 2;
             const first = i;
             if (!at(t, i, .name)) return invalid(cx, t, i);
@@ -143,14 +154,19 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 i += 2;
                 qualified = first;
             }
-            if (at(t, i, .lparen)) i = proc.skipParen(t, i);
+            if (at(t, i, .lparen)) {
+                proc_data_options = true;
+                i = proc.skipParen(t, i);
+            }
         } else if (eq(canonical, "descending")) {
             s.descending = true;
             i += 1;
         } else if (eq(canonical, "namelen") and at(t, i + 1, .eq)) {
             // p.3427: "The default and minimum value is 20."
             const n = positiveInt(t, i + 2);
-            if (n == null or n.? < 20) return cx.diags.fail(error.ParseError, t[i].line, "PROC GEE: NAMELEN= must be an integer of at least 20", .{});
+            // SAS 9.4 reference run: "The parameter value 10 is not within
+            // the required range of 20 and 128."
+            if (n == null or n.? < 20 or n.? > 128) return cx.diags.fail(error.ParseError, t[i].line, "The parameter value {s} is not within the required range of 20 and 128.", .{if (at(t, i + 2, .number)) t[i + 2].text else "?"});
             s.namelen = n.?;
             i += 3;
         } else if (eq(canonical, "order") and at(t, i + 1, .eq)) {
@@ -174,7 +190,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         try folded.appendSlice(a, t[q + 3 ..]);
     }
     s.data_name = name orelse raw.name;
-    s.input = try proc.procInputObs(a, raw, if (qualified != null) folded.items else t, cx.diags);
+    if (second_data) |d| {
+        try folded.appendSlice(a, t[0..d]);
+        try folded.appendSlice(a, t[d + 3 ..]);
+    }
+    s.input = try proc.procInputObs(a, raw, if (qualified != null or second_data != null) folded.items else t, cx.diags);
     const ds = s.input.ds;
 
     var bys: by.Statements = .{};
@@ -396,8 +416,9 @@ pub const PrepareError = diag.Error || error{ UnequalFrequency, TooManyResponseL
 /// over all rows read, including rows dropped for a missing response,
 /// covariate, FREQ or WEIGHT value; the design (parameters, reference level)
 /// uses the levels of the used rows only.
-/// SAS 9.4 reference run: under ORDER=FREQ, levels with equal frequencies
-/// follow their formatted values compared as text (numeric ID: 1 10 11 ... 2).
+/// SAS 9.4 reference runs: under ORDER=FREQ the levels start in the order of
+/// their formatted values compared as text (numeric ID: 1 10 11 ... 2) and are
+/// then Shell-sorted by descending frequency (ties may be reordered).
 fn freqTies(a: A, lv: classes.Levels) !classes.Levels {
     const n = lv.levels.len;
     const perm = try a.alloc(usize, n);
@@ -405,11 +426,24 @@ fn freqTies(a: A, lv: classes.Levels) !classes.Levels {
     const Ctx = struct {
         l: []const classes.Level,
         fn less(c: @This(), x: usize, y: usize) bool {
-            if (c.l[x].frequency != c.l[y].frequency) return c.l[x].frequency > c.l[y].frequency;
             return std.mem.lessThan(u8, std.mem.trim(u8, c.l[x].label, " "), std.mem.trim(u8, c.l[y].label, " "));
         }
     };
     std.mem.sort(usize, perm, Ctx{ .l = lv.levels }, Ctx.less);
+    // Shell's original sort (gaps n/2, n/4, ..., 1, strict comparison) by
+    // descending frequency, unstable for ties: the SAS GENMOD rule
+    // (STAT-GENMOD-001), confirmed for GEE on two held-out 5- and 6-level
+    // tie patterns predicted before the SAS run (stat_gee001_freq_ties).
+    var gap = n / 2;
+    while (gap > 0) : (gap /= 2) {
+        var i = gap;
+        while (i < n) : (i += 1) {
+            const item = perm[i];
+            var j = i;
+            while (j >= gap and lv.levels[item].frequency > lv.levels[perm[j - gap]].frequency) : (j -= gap) perm[j] = perm[j - gap];
+            perm[j] = item;
+        }
+    }
     const sorted = try a.alloc(classes.Level, n);
     const rank = try a.alloc(usize, n);
     for (perm, 0..) |old, new| {
@@ -421,19 +455,22 @@ fn freqTies(a: A, lv: classes.Levels) !classes.Levels {
     return .{ .levels = sorted, .row_to_level = map, .storage = lv.storage };
 }
 
-/// True when at least 4 levels have some, but not all, frequencies equal.
-fn partialTies(lv: classes.Levels) bool {
-    const l = lv.levels;
-    if (l.len < 4) return false;
-    var all_equal = true;
-    var any_tie = false;
-    for (l, 0..) |x, i| {
-        if (x.frequency != l[0].frequency) all_equal = false;
-        for (l[i + 1 ..]) |y| if (x.frequency == y.frequency) {
-            any_tie = true;
-        };
+/// `lv` restricted to the levels of rows with `mask` set, order kept.
+fn usedLevels(a: A, lv: classes.Levels, mask: []const bool) !classes.Levels {
+    const used = try a.alloc(bool, lv.levels.len);
+    @memset(used, false);
+    for (lv.row_to_level, mask) |r, m| if (m) if (r) |l| {
+        used[l] = true;
+    };
+    const rank = try a.alloc(?usize, lv.levels.len);
+    var kept: std.ArrayList(classes.Level) = .empty;
+    for (lv.levels, used, rank) |level, u, *r| {
+        r.* = if (u) kept.items.len else null;
+        if (u) try kept.append(a, level);
     }
-    return any_tie and !all_equal;
+    const map = try a.alloc(?usize, lv.row_to_level.len);
+    for (lv.row_to_level, mask, map) |r, m, *o| o.* = if (!m) null else if (r) |l| rank[l] else null;
+    return .{ .levels = kept.items, .row_to_level = map, .storage = lv.storage };
 }
 
 pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_count: *usize) PrepareError!Selection {
@@ -486,20 +523,13 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
     }
     const levels = try a.alloc(classes.Levels, s.class.len);
     const listing = try a.alloc(classes.Levels, s.class.len);
-    var dropped_class_level = false;
     for (s.class, 0..) |ci, k| {
-        const all = ci == s.subject;
-        levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order, .include_rows = if (all) null else mask });
-        listing[k] = if (all) levels[k] else try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order });
-        if (listing[k].levels.len != levels[k].levels.len) dropped_class_level = true;
-        if (s.order == .freq) {
-            // ponytail: GENMOD/LOGISTIC (STAT-GENMOD-001) break ORDER=FREQ ties
-            // with an unstable Shell sort; for GEE only all-tied levels and
-            // fewer than 4 levels (where both orders coincide) were replayed.
-            if (partialTies(levels[k]) or partialTies(listing[k])) return proc.failGap(cx.diags, 0, "PROC GEE: ORDER=FREQ with partly tied frequencies among 4 or more CLASS levels is not verified against SAS output", .{});
-            levels[k] = try freqTies(a, levels[k]);
-            listing[k] = if (all) levels[k] else try freqTies(a, listing[k]);
-        }
+        // SAS 9.4 reference runs (ORDER=FREQ): levels are ordered over all
+        // rows read (a level of dropped rows can outrank one of used rows);
+        // the design keeps that order, restricted to levels with used rows.
+        listing[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order });
+        if (s.order == .freq) listing[k] = try freqTies(a, listing[k]);
+        levels[k] = if (ci == s.subject) listing[k] else try usedLevels(a, listing[k], mask);
     }
     // Response levels: ORDER=FREQ orders them by frequency (reference run);
     // FORMATTED/INTERNAL coincide for the replayed numeric responses.
@@ -511,9 +541,6 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
     profile_count.* = profile_levels.levels.len;
     if (profile_levels.levels.len > 2) return error.TooManyResponseLevels;
     // Checked after the response (reference run: the response ERROR wins).
-    // ponytail: under ORDER=FREQ the listed order of such levels (counted
-    // over which rows) was not replayed.
-    if (dropped_class_level and s.order == .freq) return proc.failGap(cx.diags, 0, "PROC GEE: ORDER=FREQ with a CLASS level present only in observations dropped for missing values is not verified against SAS output", .{});
     if (profile_levels.levels.len != response.levels.len) return proc.failGap(cx.diags, 0, "PROC GEE: a response level present only in observations dropped for missing values is not verified against SAS output", .{});
     const level_weights = try a.alloc(f64, profile_levels.levels.len);
     @memset(level_weights, 0);
@@ -905,7 +932,16 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
     // Class Level Information: values wrap at 50 columns (reference listing).
     var name_width: usize = 5;
     for (s.class) |ci| name_width = @max(name_width, ds.columns.items[ci].name.len);
-    try centered(a, out, "Class Level Information", name_width + 16 + 50);
+    // SAS 9.4 reference run (13 short ID levels under BY): when no value
+    // list wraps, the Values column is as wide as the longest list.
+    var values_width: usize = 0;
+    for (sel.listing_levels) |levels| {
+        var w: usize = 0;
+        for (levels.levels) |level| w += std.mem.trim(u8, level.label, " ").len + @intFromBool(w > 0);
+        values_width = @max(values_width, w);
+    }
+    values_width = @min(values_width, 50);
+    try centered(a, out, "Class Level Information", name_width + 16 + values_width);
     try out.appendSlice(a, " \n");
     try padRight(a, out, "Class", name_width);
     try out.appendSlice(a, "      Levels    Values\n\n");
@@ -928,7 +964,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
             try out.appendSlice(a, text);
             width += text.len;
         }
-        try out.appendNTimes(a, ' ', 50 -| width);
+        try out.appendNTimes(a, ' ', values_width -| width);
         try out.append(a, '\n');
     }
     try out.appendSlice(a, "\n\n");
@@ -1096,6 +1132,20 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
 /// PROBIT(0.975) (ALPHA= is a gap, STAT-GEE-003).
 const z95: f64 = 1.959963984540054;
 
+/// The BY line, left-aligned: the whole GEE listing is laid out as under
+/// NOCENTER (ponytail: every replayed reference uses it).
+fn appendByLine(a: A, body: *Out, ds: anytype, row: []const Value, by_cols: anytype) !void {
+    var by_line: Out = .empty;
+    try by.appendLine(a, &by_line, ds, row, by_cols);
+    var it = std.mem.splitScalar(u8, by_line.items, '\n');
+    var first = true;
+    while (it.next()) |text| {
+        if (!first) try body.append(a, '\n');
+        first = false;
+        try body.appendSlice(a, std.mem.trimStart(u8, text, " "));
+    }
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
@@ -1125,7 +1175,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var body: Out = .empty;
     var notes: std.ArrayList([]const u8) = .empty;
     var unconverged: std.ArrayList(bool) = .empty;
-    for (groups) |group| {
+    for (groups, 0..) |group, group_index| {
         const rows = group.rows;
         var profile_count: usize = 0;
         const sel = prepare(cx, s, rows, &profile_count) catch |err| switch (err) {
@@ -1139,9 +1189,22 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 return cx.diags.fail(error.ExecError, l0, "A missing value was detected in the SUBJECT or WITHINSUBJECT effect. All values of variables in these effects must be non-missing.", .{});
             },
             error.TooManyResponseLevels => {
-                // Verified for a single BY group only (reference run: Model
-                // Information, then this ERROR, no further tables).
-                if (groups.len != 1) return proc.failGap(cx.diags, l0, "PROC GEE: a response with more than two levels under BY groups is not verified", .{});
+                defer if (s.by_cols.len > 0) by.reportNote(a, cx.diags, ds, rows[0], s.by_cols) catch {};
+                // SAS 9.4 reference runs: Model Information, then this ERROR,
+                // no further tables. Under BY, the earlier groups are listed
+                // in full (with their NOTEs), then the failing group's BY line
+                // and Model Information. ponytail: a failing group followed
+                // by further groups was not replayed.
+                if (s.by_cols.len > 0) {
+                    if (group_index + 1 != groups.len) return proc.failGap(cx.diags, l0, "PROC GEE: a response with more than two levels in a BY group other than the last is not verified", .{});
+                    try out.appendSlice(a, body.items);
+                    try appendByLine(a, out, ds, rows[0], s.by_cols);
+                    for (notes.items, groups[0..group_index], unconverged.items) |n, g, nc| {
+                        try cx.diags.note(0, "{s}", .{n});
+                        if (nc) try cx.diags.note(0, "No convergence of GEE parameter estimates after {d} iterations.", .{s.maxiter});
+                        try by.reportNote(a, cx.diags, ds, g.rows[0], s.by_cols);
+                    }
+                }
                 try renderInfo(a, out, s);
                 return cx.diags.fail(error.ExecError, l0, "The response variable {s} has more than two levels ({d}). Exactly two levels are expected.", .{ s.input.ds.columns.items[s.response].name, profile_count });
             },
@@ -1223,36 +1286,23 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         var max_size: usize = 0;
         var min_size: usize = std.math.maxInt(usize);
         var dimension: usize = 0;
-        for (members[0..counted], clusters, totals[0..counted]) |mb, *c, read| {
+        for (members[0..counted], clusters) |mb, *c| {
             c.* = mb.items;
             max_size = @max(max_size, mb.items.len);
             min_size = @min(min_size, mb.items.len);
-            dimension = @max(dimension, read);
         }
+        // SAS 9.4 reference run: rows of an uncounted trailing subject widen
+        // the dimension too.
+        for (totals) |read| dimension = @max(dimension, read);
         var missing_clusters: usize = 0;
         for (clusters) |c| missing_clusters += @intFromBool(c.len < dimension);
-        // ponytail: a trailing uncounted level with more rows than every
-        // counted cluster was not replayed (does it widen the dimension?).
-        for (totals[counted..]) |read| if (read > dimension) return proc.failGap(cx.diags, l0, "PROC GEE: a trailing subject without used observations and more rows than any cluster is not verified against SAS output", .{});
         const f = fitExchangeable(a, x, y, q, clusters, .{ .freq = sel.freq, .weight = sel.weight }, s.maxiter, s.converge) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Singular => return proc.failGap(cx.diags, l0, "PROC GEE: a singular GEE information or working covariance matrix is not implemented", .{}),
             error.NotConverged => return proc.failGap(cx.diags, l0, "PROC GEE: the independence (logistic) starting fit did not converge; that case is not verified against SAS output", .{}),
             error.Degenerate => return proc.failGap(cx.diags, l0, "PROC GEE: too few within-cluster pairs to estimate the exchangeable correlation are not verified", .{}),
         };
-        if (s.by_cols.len > 0) {
-            // ponytail: the whole GEE listing is laid out as under NOCENTER
-            // (every replayed reference uses it), so the BY line is too.
-            var by_line: Out = .empty;
-            try by.appendLine(a, &by_line, ds, rows[0], s.by_cols);
-            var it = std.mem.splitScalar(u8, by_line.items, '\n');
-            var first = true;
-            while (it.next()) |text| {
-                if (!first) try body.append(a, '\n');
-                first = false;
-                try body.appendSlice(a, std.mem.trimStart(u8, text, " "));
-            }
-        }
+        if (s.by_cols.len > 0) try appendByLine(a, &body, ds, rows[0], s.by_cols);
         try render(a, &body, s, sel, .{ .columns = columns.items, .alias = alias, .fit = f, .clusters = clusters.len, .subject_levels = subject_levels.levels.len, .missing_clusters = missing_clusters, .dimension = dimension, .max_size = max_size, .min_size = min_size, .event = event, .events = events });
         try unconverged.append(a, !f.converged);
         try notes.append(a, try modelingNote(a, s, sel));

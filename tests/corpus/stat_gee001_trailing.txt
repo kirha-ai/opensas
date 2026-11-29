@@ -1,0 +1,155 @@
+TS trailing empty subject with 5 rows
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.TS
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read         105
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+Number of Missing Values              5
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             26    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25 26                                 
+City            2    greenhil steelcit                                 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           43
+       2          0           62
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (26 levels)
+Number of Clusters                          25
+Clusters With Missing Values                25
+Correlation Matrix Dimension                 5
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+                      Working Correlation Matrix
+ 
+             Obs 1        Obs 2        Obs 3        Obs 4        Obs 5
+
+Obs 1       1.0000       0.0883       0.0883       0.0883       0.0883
+Obs 2       0.0883       1.0000       0.0883       0.0883       0.0883
+Obs 3       0.0883       0.0883       1.0000       0.0883       0.0883
+Obs 4       0.0883       0.0883       0.0883       1.0000       0.0883
+Obs 5       0.0883       0.0883       0.0883       0.0883       1.0000
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2173
+
+
+                           Parameter Estimates for Response Model
+                          with Empirical Standard Error Estimates
+ 
+                                     Standard       95% Confidence
+Parameter                Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept                  2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+City         greenhil      0.0418      0.5435     -1.0234      1.1070       0.08      0.9387
+City         steelcit      0.0000      0.0000      0.0000      0.0000        .         .    
+Age                       -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke                      0.6506      0.2821      0.0978      1.2035       2.31      0.0211
+RD DATA= twice
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.FW
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+City            2    greenhil steelcit                                 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           42
+       2          0           58
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2173
+
+
+                           Parameter Estimates for Response Model
+                          with Empirical Standard Error Estimates
+ 
+                                     Standard       95% Confidence
+Parameter                Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept                  2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+City         greenhil      0.0418      0.5435     -1.0234      1.1070       0.08      0.9387
+City         steelcit      0.0000      0.0000      0.0000      0.0000        .         .    
+Age                       -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke                      0.6506      0.2821      0.0978      1.2035       2.31      0.0211
