@@ -578,7 +578,9 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
     var increments: std.ArrayList(f64) = .empty;
     var left_w: f64 = 0;
     var failed_w: f64 = 0;
-    for (obs) |o| left_w += o.weight;
+    // With FREQ each observation stands for `freq` copies of its weight
+    // (SAS run, WEIGHT with FREQ: Number columns hold sums of freq x weight).
+    for (obs) |o| left_w += o.freq * o.weight;
     var st: Stratum = .{ .rows = &.{}, .total = obs.len, .failed = 0, .event_times = &.{}, .at_risk = &.{}, .deaths = &.{}, .survival = &.{}, .se = &.{} };
     var s: f64 = 1;
     var greenwood: f64 = 0;
@@ -611,9 +613,9 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
             var dw: f64 = 0;
             var squares: f64 = 0;
             for (obs[i..j]) |o| if (o.event) {
-                dw += o.weight;
+                dw += o.freq * o.weight;
             };
-            for (obs[i..]) |o| squares += o.weight * o.weight;
+            for (obs[i..]) |o| squares += o.freq * o.weight * o.weight;
             const ratio = dw / left_w;
             s *= 1 - ratio;
             var se: ?f64 = null;
@@ -628,10 +630,10 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
             for (obs[i .. i + event_rows], 0..) |o, k| {
                 left -= units(o);
                 st.failed += units(o);
-                left_w -= o.weight;
-                failed_w += o.weight;
+                left_w -= o.freq * o.weight;
+                failed_w += o.freq * o.weight;
                 const last = k + 1 == event_rows;
-                try rows.append(a, .{ .time = o.time, .censored = false, .survival = if (last) s else null, .se = if (last) se else null, .failed = st.failed, .left = left, .row = o.row, .failed_w = failed_w, .left_w = @max(left_w, 0), .weight = o.weight });
+                try rows.append(a, .{ .time = o.time, .censored = false, .survival = if (last) s else null, .se = if (last) se else null, .failed = st.failed, .left = left, .row = o.row, .failed_w = failed_w, .left_w = @max(left_w, 0), .weight = o.weight, .freq_f = o.freq });
             }
             try times.append(a, obs[i].time);
             try risk.append(a, n);
@@ -669,7 +671,7 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
         }
         for (obs[i + event_rows .. j]) |o| {
             left -= units(o);
-            left_w -= o.weight;
+            left_w -= o.freq * o.weight;
             left_f -= o.freq;
             try rows.append(a, .{ .time = o.time, .censored = true, .failed = st.failed, .left = left, .freq = units(o), .row = o.row, .failed_w = failed_w, .left_w = @max(left_w, 0), .weight = o.weight, .failed_f = failed_f, .left_f = @max(left_f, 0), .freq_f = o.freq });
         }
@@ -689,8 +691,8 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
     }
     // A single event time whose estimate is 0 (every other observation
     // censored earlier): no point is eligible and both limits are missing
-    // (SAS run, corpus stat_lifetest_multi_strata stratum 2).
-    const sole_zero = count == 1 and ses.items[0] == null;
+    // (SAS run, corpus stat_lifetest_multi_strata stratum 2); the general
+    // empty-set rule below covers it.
     for ([_]f64{ 0.75, 0.5, 0.25 }, 0..) |p, q| {
         const target = 1 - p;
         for (surv.items, 0..) |value, k| {
@@ -717,7 +719,9 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
             // shows the point does not rejoin a set that has already ended:
             // it only extends a set that reaches the preceding event time.
             const inside = if (se) |e| (e > 0 and @abs((@log(-@log(value)) - @log(-@log(target))) / (e / (value * @log(value)))) <= z975) else (k > 0 and last != null and last.? == k - 1);
-            if (se == null and first == null and !sole_zero) st.quartile_unverified = "quartile limits when the first eligible event time has survival 0";
+            // A survival-0 point never starts a set (SAS runs: integer FREQ
+            // and WEIGHT with FREQ, 75th percentile `.` `.` when no earlier
+            // event time is inside).
             if (inside) {
                 if (first == null) first = k;
                 last = k;
@@ -726,7 +730,9 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
         if (first) |k| {
             st.quartiles[q].lower = times.items[k];
             if (last.? + 1 < count) st.quartiles[q].upper = times.items[last.? + 1];
-        } else if (st.quartile_unverified == null and !sole_zero) st.quartile_unverified = "quartile limits with an empty confidence set";
+        }
+        // An empty confidence set lists both limits missing (SAS runs:
+        // integer FREQ 25th percentile, estimate 3, limits `.` `.`).
     }
     // Mean restricted to the largest event time; variance with m/(m-1).
     var previous_time: f64 = 0;
@@ -948,7 +954,19 @@ fn padLeft(a: A, out: *Out, text: []const u8, width: usize) !void {
 /// Survival-table probabilities: exact 0 prints as 0, otherwise 4 decimals.
 fn probability(a: A, out: *Out, value: ?f64) !void {
     const x = value orelse return padRight(a, out, ".", 12);
-    try padRight(a, out, if (x == 0) "0" else try fixed(a, x, 4), 12);
+    // Below 0.01 SAS keeps three significant digits (SAS run: Failure
+    // 0.5/85.5 = 0.005848 prints 0.00585); below 0.001 render() gaps.
+    try padRight(a, out, if (x == 0) "0" else if (@abs(x) < 0.01) try fixed(a, x, 5) else try fixed(a, x, 4), 12);
+}
+
+/// A listed survival, failure or standard error in (0, 0.001), whose
+/// display has no SAS listing.
+fn tinyProbability(st: Stratum) bool {
+    for (st.rows) |row| {
+        if (row.survival) |x| if ((x > 0 and x < 0.001) or (1 - x > 0 and 1 - x < 0.001)) return true;
+        if (!row.censored) if (row.se) |x| if (x > 0 and x < 0.001) return true;
+    }
+    return false;
 }
 /// Time-scale values share one decimal count per listing (see timeDecimals);
 /// a missing value puts its period under the decimal point.
@@ -1043,6 +1061,15 @@ fn weightCell(a: A, out: *Out, x: f64) !void {
 fn deletedNote(a: A, body: *Out, s: Spec, sel: Selected) !void {
     const dropped = sel.read - sel.obs.len;
     if (dropped == 0) return;
+    const list = try roleList(a, s);
+    if (dropped == 1)
+        try body.print(a, "\nNOTE: 1 observation with invalid {s} values was deleted.\n", .{list})
+    else
+        try body.print(a, "\nNOTE: {d} observations with invalid {s} values were deleted.\n", .{ dropped, list });
+}
+
+/// The roles named by the deleted-observation NOTE.
+fn roleList(a: A, s: Spec) ![]const u8 {
     var roles: [5][]const u8 = undefined;
     var n: usize = 0;
     for ([_]struct { on: bool, name: []const u8 }{
@@ -1060,10 +1087,7 @@ fn deletedNote(a: A, body: *Out, s: Spec, sel: Selected) !void {
         if (k > 0) try list.appendSlice(a, if (n == 2) " or " else if (k == n - 1) ", or " else ", ");
         try list.appendSlice(a, r);
     }
-    if (dropped == 1)
-        try body.print(a, "\nNOTE: 1 observation with invalid {s} values was deleted.\n", .{list.items})
-    else
-        try body.print(a, "\nNOTE: {d} observations with invalid {s} values were deleted.\n", .{ dropped, list.items });
+    return list.items;
 }
 
 /// Indent of the centred "Product-Limit Survival Estimates" title: the
@@ -1071,15 +1095,27 @@ fn deletedNote(a: A, body: *Out, s: Spec, sel: Selected) !void {
 /// each ID column; the title is centred with the odd space on the left
 /// (SAS listings: 17, 21, 23, 25, 27 and 29).
 fn titleIndent(s: Spec, weighted: bool) usize {
-    if (weighted) return 25;
+    if (weighted) return if (s.frequency != null and s.weight != null) 31 else 25;
     var w: usize = if (s.frequency != null) 73 else 65;
     for (s.ids) |c| w += 4 + idWidth(s.input.ds.columns.items[c]);
     return (w - 31) / 2;
 }
 
-/// ID column width: the length of a character variable, 8 for a numeric one.
+/// ID column width: the length of a character variable, 8 for a numeric
+/// one, 12 for a numeric one with a user VALUE format (SAS run).
 fn idWidth(info: anytype) usize {
+    if (info.type == .num and info.format != null) return 12;
     return if (info.type == .char) info.len orelse 8 else 8;
+}
+
+/// A numeric variable whose format is a user VALUE format named without a
+/// width (`idf.`), the only formatted ID shape with a SAS listing.
+fn userValueFormat(info: anytype) bool {
+    if (info.type != .num) return false;
+    const spec = format.parseSpec(info.format.?);
+    if (spec.is_char or spec.w != 0 or spec.name.len == 0) return false;
+    for (format.userFormats()) |uf| if (!uf.is_char and !uf.is_picture and std.ascii.eqlIgnoreCase(uf.name, spec.name)) return true;
+    return false;
 }
 
 /// The ID cells of one product-limit row (`row` null: the time-0 row, blank
@@ -1089,7 +1125,15 @@ fn idCells(a: A, body: *Out, s: Spec, sel: Selected, row: ?usize) !void {
     for (s.ids) |c| {
         const info = ds.columns.items[c];
         try body.appendSlice(a, "    ");
-        if (info.type == .num) {
+        if (info.type == .num and info.format != null) {
+            // Formatted numeric ID (SAS run, `idf.`): a matched label
+            // left-aligned in 12, an unmatched value (BEST text) and `.`
+            // right-aligned.
+            const x = if (row) |r| sel.rows[r][c].num else std.math.nan(f64);
+            const best = if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNum(a, x), " ");
+            const text = if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.apply(a, .{ .num = x }, info.format.?), " ");
+            if (std.mem.eql(u8, text, best)) try padRight(a, body, best, 12) else try padLeft(a, body, text, 12);
+        } else if (info.type == .num) {
             const x = if (row) |r| sel.rows[r][c].num else std.math.nan(f64);
             try padRight(a, body, if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNum(a, x), " "), idWidth(info));
         } else try padLeft(a, body, if (row) |r| std.mem.trimEnd(u8, sel.rows[r][c].str, " ") else "", idWidth(info));
@@ -1115,8 +1159,8 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
         // the Freq column 12 wide.
         try body.appendSlice(a, if (weighted) "                                     Survival          Weighted\n                                     Standard     Number      Number\n" else if (fractional) "                                     Survival\n                                     Standard     Number      Number\n" else "                                     Survival\n                                     Standard    Number    Number\n");
         try padRight(a, body, time_name, 8);
-        try body.appendSlice(a, if (weighted) "     Survival    Failure      Error       Failed       Left        Weight" else if (fractional) "     Survival    Failure      Error       Failed       Left          Freq" else "     Survival    Failure      Error      Failed     Left");
-        if (s.frequency != null and !fractional) try body.appendSlice(a, "     Freq");
+        try body.appendSlice(a, if (weighted and s.frequency != null) "     Survival    Failure      Error       Failed       Left          Freq      Weight" else if (weighted) "     Survival    Failure      Error       Failed       Left        Weight" else if (fractional) "     Survival    Failure      Error       Failed       Left          Freq" else "     Survival    Failure      Error      Failed     Left");
+        if (s.frequency != null and !fractional and !weighted) try body.appendSlice(a, "     Freq");
         for (s.ids, 0..) |c, n| {
             const info = ds.columns.items[c];
             // The header row's Left ends one place before the data column.
@@ -1127,11 +1171,12 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
         try body.appendSlice(a, "\n\n");
         if (weighted) {
             var sum: f64 = 0;
-            for (st.rows) |row| sum += row.weight;
+            for (st.rows) |row| sum += row.freq_f * row.weight;
             try padRight(a, body, try fixed(a, 0, tdec), 8);
             try body.appendSlice(a, "       1.0000           0           0");
             try weightCell(a, body, 0);
             try weightCell(a, body, sum);
+            if (s.frequency != null) try weightCell(a, body, 0);
             try weightCell(a, body, 0);
             try body.append(a, '\n');
         } else if (fractional) {
@@ -1164,6 +1209,7 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
             if (weighted) {
                 try weightCell(a, body, row.failed_w);
                 try weightCell(a, body, row.left_w);
+                if (s.frequency != null) try weightCell(a, body, row.freq_f);
                 try weightCell(a, body, row.weight);
                 try body.append(a, '\n');
                 continue;
@@ -1223,10 +1269,11 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
     const tdec = timeDecimals(sel.obs) orelse return gap(cx, 0, "survival time display outside [0, 10000) is not verified", .{});
     const st = if (weighted) try productLimitWeighted(a, sel.obs) else try productLimit(a, sel.obs);
     if (st.unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
+    if (!s.notable and tinyProbability(st)) return gap(cx, 0, "survival, failure or standard error display below 0.001 is not verified", .{});
     if (!s.notable) if (st.quartile_unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
     if (weighted) {
         var sum: f64 = 0;
-        for (sel.obs) |o| sum += o.weight;
+        for (sel.obs) |o| sum += o.freq * o.weight;
         if (!(sum < 100)) return gap(cx, 0, "weighted number display of 100 or more is not verified", .{});
     }
     const two_digit = try countColumns(cx, &.{st});
@@ -1372,7 +1419,9 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     // Execution boundary: only the listing shapes proven against SAS
     // reference listings and independent hand calculation are produced.
     const weighted = s.weight != null;
-    if (weighted and (s.frequency != null or s.ids.len > 0)) return gap(cx, 0, "WEIGHT together with FREQ or ID in the survival listing is not verified", .{});
+    // WEIGHT with FREQ: SAS listing without STRATA or ID (corpus
+    // stat_lifetest_weight_freq); the other combinations have none.
+    if (weighted and (s.ids.len > 0 or (s.frequency != null and s.strata.len > 0))) return gap(cx, 0, "WEIGHT together with ID, or with FREQ and STRATA, in the survival listing is not verified", .{});
     for (s.ids) |c| {
         const info = ds.columns.items[c];
         // SAS runs (unformatted character $8 and $12, numeric, two ID
@@ -1382,10 +1431,13 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         // formatted numeric one to 12), names wider than the column,
         // character lengths above 16 and numeric values whose BEST12. text
         // exceeds 8 characters have no SAS listing.
-        if (info.format != null) return gap(cx, 0, "formatted ID variables in the survival listing are not verified", .{});
+        if (info.format != null and !userValueFormat(info)) return gap(cx, 0, "this formatted ID variable in the survival listing is not verified", .{});
+        if (info.format != null) for (sel.rows) |row| {
+            if (!std.math.isNan(row[c].num) and (try format.apply(a, row[c], info.format.?)).len > 12) return gap(cx, 0, "formatted ID values wider than 12 characters are not verified", .{});
+        };
         if (info.name.len > idWidth(info)) return gap(cx, 0, "ID variable names wider than their column are not verified", .{});
         if (info.type == .char and idWidth(info) > 16) return gap(cx, 0, "character ID variables longer than 16 are not verified", .{});
-        if (info.type == .num) for (sel.rows) |row| {
+        if (info.type == .num and info.format == null) for (sel.rows) |row| {
             if (!std.math.isNan(row[c].num) and std.mem.trim(u8, try format.bestNum(a, row[c].num), " ").len > 8) return gap(cx, 0, "numeric ID values wider than 8 characters are not verified", .{});
         };
     }
@@ -1487,6 +1539,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         for (sel.obs) |o| if (o.stratum == k) try members.append(a, o);
         st.* = if (weighted) try productLimitWeighted(a, members.items) else try productLimit(a, members.items);
         if (st.unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
+        if (!s.notable and tinyProbability(st.*)) return gap(cx, 0, "survival, failure or standard error display below 0.001 is not verified", .{});
         if (!s.notable) if (st.quartile_unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
         if (weighted) {
             var sum: f64 = 0;
@@ -1684,13 +1737,17 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             return cx.diags.note(0, "The SAS System stopped processing this step because of errors.", .{});
         }
     }
-    // SAS run: when selection drops every observation (missing time,
-    // censoring or strata values) the step stops with an ERROR and no
-    // listing. FREQ/WEIGHT drops, NOTABLE and BY groups have other or
-    // unverified messages and stay gaps (render()).
-    if (s.input.ds.rows.items.len > 0 and groups.len == 1 and groups[0].obs.len == 0 and s.by_cols.len == 0 and s.frequency == null and s.weight == null and !s.notable and s.method != .lt) {
-        try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
-        try cx.diags.note(0, "{d} observations with invalid time, censoring, or strata values were deleted.", .{groups[0].read});
+    // SAS runs: when selection drops every observation the step stops with
+    // an ERROR and no listing; the NOTE names the roles present (with FREQ,
+    // WEIGHT, no STRATA, DATA= omitted), NOTABLE drops the LOGLOG NOTE. BY
+    // groups (an ERROR per group) have no opensas form yet and stay gaps.
+    if (s.input.ds.rows.items.len > 0 and groups.len == 1 and groups[0].obs.len == 0 and s.by_cols.len == 0 and s.method != .lt) {
+        if (!s.notable) try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
+        const list = try roleList(cx.arena, s);
+        if (groups[0].read == 1)
+            try cx.diags.note(0, "1 observation with invalid {s} values was deleted.", .{list})
+        else
+            try cx.diags.note(0, "{d} observations with invalid {s} values were deleted.", .{ groups[0].read, list });
         return cx.diags.fail(error.ParseError, 0, "No valid observations in the input data.", .{});
     }
     if (groups.len == 0) return gap(cx, 0, "the result for an empty input data set is not verified", .{});
