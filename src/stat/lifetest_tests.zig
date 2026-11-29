@@ -975,3 +975,43 @@ test "STAT-LIFETEST-001 a single event with survival 0 has missing quartile limi
     try expectEqual(@as(f64, 4), st.mean);
     try expect(st.mean_se == null);
 }
+
+test "STAT-LIFETEST-001 tied events with FREQ list the larger frequency first" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS run (integer FREQ, invented data): tied events at 3 with counts 7
+    // then 11 in data order list 11 first (Failed 15, 22); at 4 counts 4,
+    // 8 list 8 first (30, 34); equal counts keep data order.
+    const obs = [_]lifetest.Obs{
+        .{ .time = 1, .event = true, .freq = 1, .row = 0 },  .{ .time = 2, .event = false, .freq = 2, .row = 1 },
+        .{ .time = 2, .event = true, .freq = 3, .row = 2 },  .{ .time = 4, .event = true, .freq = 4, .row = 3 },
+        .{ .time = 5, .event = false, .freq = 5, .row = 4 }, .{ .time = 1, .event = false, .freq = 6, .row = 5 },
+        .{ .time = 3, .event = true, .freq = 7, .row = 6 },  .{ .time = 4, .event = true, .freq = 8, .row = 7 },
+        .{ .time = 6, .event = false, .freq = 9, .row = 8 }, .{ .time = 7, .event = true, .freq = 10, .row = 9 },
+        .{ .time = 3, .event = true, .freq = 11, .row = 10 },
+    };
+    const st = try lifetest.productLimit(a, &obs);
+    var rows: [11]usize = undefined;
+    var failed: [11]usize = undefined;
+    for (st.rows, &rows, &failed) |r, *x, *y| {
+        x.* = r.row;
+        y.* = r.failed;
+    }
+    try std.testing.expectEqualSlices(usize, &.{ 0, 5, 2, 1, 10, 6, 7, 3, 4, 8, 9 }, &rows);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 1, 4, 4, 15, 22, 30, 34, 34, 34, 44 }, &failed);
+    // Survival after time 3: (65/66)(56/59)(36/54) = 0.6232 in the listing.
+    try std.testing.expect(@abs(st.survival[2] - (65.0 / 66.0) * (56.0 / 59.0) * (36.0 / 54.0)) < 1e-12);
+    // Fractional counts enter as reals (corpus stat_lifetest_freq_fractional):
+    // 1 - 0.5/14.5 and Greenwood 0.5/(14.5*14).
+    const frac = [_]lifetest.Obs{
+        .{ .time = 1, .event = true, .freq = 0.5 }, .{ .time = 2, .event = false, .freq = 14 },
+    };
+    const f = try lifetest.productLimit(a, &frac);
+    try std.testing.expect(@abs(f.survival[0] - (1 - 0.5 / 14.5)) < 1e-15);
+    try std.testing.expect(@abs(f.se[0].? - f.survival[0] * @sqrt(0.5 / (14.5 * 14))) < 1e-15);
+    try std.testing.expectEqual(@as(f64, 14.5), f.total_f);
+    try std.testing.expectEqual(@as(f64, 0.5), f.failed_f);
+    try std.testing.expect(lifetest.censoredTieOrderUnverified(&.{ .{ .time = 2, .event = false, .freq = 1 }, .{ .time = 2, .event = false, .freq = 2 } }));
+    try std.testing.expect(!lifetest.censoredTieOrderUnverified(&.{ .{ .time = 2, .event = false, .freq = 2 }, .{ .time = 2, .event = false, .freq = 2 } }));
+}
