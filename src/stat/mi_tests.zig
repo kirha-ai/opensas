@@ -153,6 +153,8 @@ test "STAT-MI-001 invalid declarations are user errors and unimplemented ones ar
         .{ "proc mi seed=1 nimpute=0; em bogus;", 1 },
         .{ "proc mi seed=1 nimpute=0; bogus Height;", 1 },
         .{ "proc mi seed=1 nimpute=0; var Height Weight; by descending g;", 1 }, // not sorted descending
+        // SAS 9.4 (2026-11-29): ERROR: Duplicate variable name in VAR statement.
+        .{ "proc mi seed=1 nimpute=0; var Height Height;", 1 },
         // Valid SAS that is not implemented must fail as a gap.
         .{ "proc mi seed=1; var Height Weight;", 2 }, // default NIMPUTE imputes
         .{ "proc mi seed=1 nimpute=5; var Height Weight;", 2 },
@@ -174,17 +176,17 @@ test "STAT-MI-001 invalid declarations are user errors and unimplemented ones ar
         .{ "proc mi seed=1 nimpute=0; em initial=cc; var Height Weight;", 2 },
         .{ "proc mi seed=1 nimpute=0; em outiter=it; var Height Weight;", 2 },
         .{ "proc mi seed=1 nimpute=0; em outem=e(keep=Height); var Height Weight;", 2 },
-        .{ "proc mi seed=1 nimpute=0; var Height Weight; var g;", 2 },
-        .{ "proc mi seed=1 nimpute=0; var Height Height;", 2 },
+        .{ "proc mi seed=1 nimpute=0; var Height Weight; var Height;", 2 }, // repeated across VAR statements
         .{ "proc mi seed=1 nimpute=0; freq n; freq g;", 2 },
         .{ "proc mi seed=1 nimpute=0; em; em;", 2 },
         .{ "proc mi seed=1 nimpute=0; var Height n; freq n;", 2 },
         // The group mean of n over the complete rows is 0.52, outside the
         // verified display range.
         .{ "proc mi seed=1 nimpute=0; var Height Weight n;", 2 },
-        // SIMPLE and EM column widths are verified for 8-character names only.
-        .{ "proc mi seed=1 nimpute=0 simple; var Height Weight;", 2 },
-        .{ "proc mi seed=1 nimpute=0; em; var Height Weight;", 2 },
+        // Column headings SAS would split onto two lines are not verified.
+        .{ "proc mi data=sample(rename=(Height=Height_cm_x)) seed=1 nimpute=0 simple; var Height_cm_x Weight;", 2 },
+        .{ "proc mi data=sample(rename=(Weight=WeightKilo)) seed=1 nimpute=0; var Height WeightKilo;", 2 },
+        .{ "proc mi data=sample(rename=(Weight=weightinkilograms_)) seed=1 nimpute=0; var Height weightinkilograms_;", 2 },
     }) |case| {
         const got = try fx.outcome(case[0]);
         if (got.rc != case[1]) std.debug.print("unexpected rc {d} for: {s}\n", .{ got.rc, case[0] });
@@ -192,6 +194,20 @@ test "STAT-MI-001 invalid declarations are user errors and unimplemented ones ar
         // Nothing is printed for a failed step.
         try expectEqual(@as(usize, 0), got.out.len);
     }
+}
+
+test "STAT-MI-001 all-missing observations are counted but kept out of the statistics" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(roles);
+    var d = diag.Diagnostics.init(fx.a());
+    // Row 6 has Weight and n both missing.
+    const s = try fx.spec(&d, "proc mi; var Weight n;");
+    const sel = try mi.select(fx.a(), s, s.input.ds.rows.items);
+    try expectEqual(@as(usize, 1), sel.empty);
+    try expectEqual(@as(f64, 1), sel.empty_freq);
+    try expectEqual(@as(usize, 7), sel.x.len);
+    for (sel.x) |row| try expect(!(std.math.isNan(row[0]) and std.math.isNan(row[1])));
 }
 
 test "STAT-MI-001 FREQ selection and missing data patterns" {

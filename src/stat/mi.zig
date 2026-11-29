@@ -14,6 +14,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
+const io = @import("../io.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
@@ -38,6 +39,8 @@ pub const Spec = struct {
     nimpute: ?usize = null,
     seed: ?i64 = null,
     em: ?Em = null,
+    data_options: bool = false,
+    where_statement: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -91,7 +94,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 i += 2;
                 qualified = first;
             }
-            if (at(t, i, .lparen)) i = proc.skipParen(t, i);
+            if (at(t, i, .lparen)) {
+                s.data_options = true;
+                i = proc.skipParen(t, i);
+            }
         } else if (eq(word, "simple")) {
             s.simple = true;
             i += 1;
@@ -142,7 +148,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         while (end < t.len and !at(t, end, .semicolon) and !at(t, end, .eof)) end += 1;
         if (!at(t, end, .semicolon)) return invalid(cx, t, i);
         if (kw(t, i, "var")) {
-            if (var_seen) return gap(cx, t[i].line, "duplicate VAR statement policy is not verified", .{});
+            // SAS 9.4 (2026-11-29): VAR statements accumulate (VAR a; VAR b;
+            // analyses a and b, not every numeric variable).
+            const later = var_seen;
             var_seen = true;
             var j = i + 1;
             if (j == end) return invalid(cx, t, end);
@@ -150,7 +158,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 const line = t[j].line;
                 for (try lists.next(cx.arena, ds, t[0..end], &j, cx.diags)) |n| {
                     const c = ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, line, "Variable {s} not found.", .{n});
-                    if (std.mem.indexOfScalar(usize, vars.items, c) != null) return gap(cx, line, "repeated VAR variable policy is not verified", .{});
+                    if (std.mem.indexOfScalar(usize, vars.items, c) != null) {
+                        if (later) return gap(cx, line, "a variable repeated across VAR statements is not verified", .{});
+                        return cx.diags.fail(error.ParseError, line, "Duplicate variable name in VAR statement.", .{});
+                    }
                     try vars.append(cx.arena, c);
                 }
             }
@@ -200,7 +211,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
             try parser.noteUnexecuted(cx.diags, t[i..end]);
-        } else if (!kw(t, i, "where")) return invalid(cx, t, i);
+        } else if (kw(t, i, "where")) {
+            s.where_statement = true;
+        } else return invalid(cx, t, i);
         i = end + 1;
     }
     const pb = try bys.resolve(cx.arena, ds, cx.diags);
@@ -237,8 +250,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 pub const Selected = struct {
     x: []const []const f64,
     w: []const f64,
-    /// Observations whose analysis variables are all missing.
+    /// Observations whose analysis variables are all missing: kept out of
+    /// `x` (SAS leaves them out of every statistic and of EM, reference run
+    /// 2026-11-29) but counted in the pattern table and the missing counts.
     empty: usize,
+    empty_freq: f64 = 0,
 };
 
 /// Physical p.6436: only the integer part of FREQ is used and a value below 1
@@ -247,6 +263,7 @@ pub fn select(a: A, s: Spec, rows: []const []const Value) !Selected {
     var x: std.ArrayList([]const f64) = .empty;
     var w: std.ArrayList(f64) = .empty;
     var empty: usize = 0;
+    var empty_freq: f64 = 0;
     for (rows) |row| {
         var f: f64 = 1;
         if (s.frequency) |c| {
@@ -261,11 +278,15 @@ pub fn select(a: A, s: Spec, rows: []const []const Value) !Selected {
             v.* = if (std.math.isFinite(raw)) raw else std.math.nan(f64);
             any = any or std.math.isFinite(raw);
         }
-        if (!any) empty += 1;
+        if (!any) {
+            empty += 1;
+            empty_freq += f;
+            continue;
+        }
         try x.append(a, values);
         try w.append(a, f);
     }
-    return .{ .x = x.items, .w = w.items, .empty = empty };
+    return .{ .x = x.items, .w = w.items, .empty = empty, .empty_freq = empty_freq };
 }
 
 pub const Pattern = struct { mask: u64, freq: f64, means: []f64 };
@@ -552,30 +573,48 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
     const a = cx.arena;
     const sel = try select(a, s, rows);
     if (sel.x.len == 0) return gap(cx, 0, "the result for a group without usable observations is not verified", .{});
-    if (sel.empty > 0) return gap(cx, 0, "observations with every analysis variable missing are not verified", .{});
-    var c: Computed = .{ .sel = sel, .patterns = try patterns(a, s.vars.len, sel), .total = 0 };
+    var pats: std.ArrayList(Pattern) = .fromOwnedSlice(try patterns(a, s.vars.len, sel));
+    var c: Computed = .{ .sel = sel, .patterns = pats.items, .total = sel.empty_freq };
     for (sel.w) |f| c.total += f;
+    if (sel.empty > 0) {
+        // The all-missing group is listed last with O markers and no means
+        // (reference run 2026-11-29); mask 0 cannot arise otherwise.
+        const means = try a.alloc(f64, s.vars.len);
+        @memset(means, 0);
+        try pats.append(a, .{ .mask = 0, .freq = sel.empty_freq, .means = means });
+        c.patterns = pats.items;
+    }
     if (s.em) |em_options| {
         c.em = em(a, s.vars.len, sel, em_options.maxiter, em_options.converge) catch |err| switch (err) {
             error.Singular => return gap(cx, 0, "EM with a singular covariance or a variable with fewer than two distinct observed values is not implemented", .{}),
             else => |e| return e,
         };
-        if (!c.em.?.converged) return gap(cx, 0, "the EM result when the algorithm does not converge within MAXITER={d} iterations is not verified", .{em_options.maxiter});
+        if (!c.em.?.converged and em_options.outem != null) return gap(cx, 0, "OUTEM= when the EM algorithm does not converge within MAXITER={d} iterations is not verified", .{em_options.maxiter});
     }
     return c;
 }
 
-fn estimates(a: A, out: *Out, names: []const []const u8, mean: []const f64, cov: []const f64) !void {
+/// Column widths settled by batched SAS 9.4 runs (2026-11-29, names of 1 to
+/// 32 characters, held-out lengths 13, 14 and 17 predicted before the run): a
+/// numeric column is max(16, name length + 4) wide; a name (row label) column
+/// is max(8, longest name) wide, except in Pairwise Correlations where it is
+/// exactly the longest name.
+fn colWidth(name: []const u8) usize {
+    return @max(16, name.len + 4);
+}
+fn estimates(a: A, out: *Out, names: []const []const u8, nw: usize, mean: []const f64, cov: []const f64) !void {
     const p = names.len;
-    try out.appendSlice(a, "_TYPE_    _NAME_  ");
-    for (names) |n| try padRight(a, out, n, 16);
-    try out.appendSlice(a, "\n\nMEAN              ");
-    for (mean) |x| try padRight(a, out, try fixed(a, x, 6), 16);
+    try out.appendSlice(a, "_TYPE_    ");
+    try padLeft(a, out, "_NAME_", nw);
+    for (names) |n| try padRight(a, out, n, colWidth(n));
+    try out.appendSlice(a, "\n\nMEAN      ");
+    try out.appendNTimes(a, ' ', nw);
+    for (mean, names) |x, n| try padRight(a, out, try fixed(a, x, 6), colWidth(n));
     try out.append(a, '\n');
     for (names, 0..) |n, i| {
         try out.appendSlice(a, "COV       ");
-        try padLeft(a, out, n, 8);
-        for (0..p) |j| try padRight(a, out, if (cov[i * p + j] == 0) "0" else try fixed(a, cov[i * p + j], 6), 16);
+        try padLeft(a, out, n, nw);
+        for (0..p) |j| try padRight(a, out, if (cov[i * p + j] == 0) "0" else try fixed(a, cov[i * p + j], 6), colWidth(names[j]));
         try out.append(a, '\n');
     }
 }
@@ -591,20 +630,26 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         n.* = ds.columns.items[col].name;
         longest = @max(longest, n.len);
         h.* = heading(n.*) orelse return gap(cx, 0, "the Missing Data Patterns heading for variable {s} is not verified", .{n.*});
+        // ponytail: SAS splits a long column heading at '_' or a case
+        // boundary (e.g. run_pulse_ / rate_x); only the unsplit shapes are
+        // verified: no '_' beyond 7 characters, no case boundary beyond 8,
+        // and beyond 12 characters only names without '_' or capitals.
+        const underscore = std.mem.indexOfScalar(u8, n.*, '_') != null;
+        if ((underscore and n.len > 7) or (h.top.len > 0 and n.len > 8)) return gap(cx, 0, "the column heading layout for variable {s} is not verified", .{n.*});
+        if (n.len > 12) for (n.*) |ch| if (ch == '_' or std.ascii.isUpper(ch)) return gap(cx, 0, "the column heading layout for variable {s} is not verified", .{n.*});
     }
-    if (longest > 8) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
+    const nw = @max(8, longest);
     const data_set = try lists.datasetName(a, ds);
-    if (data_set.len > 23) return gap(cx, 0, "the Model Information layout for a data set name longer than 23 characters is not verified", .{});
+    // SAS 9.4 (2026-11-29, names of 6 to 32 characters): the value column is
+    // max(23, name) wide; a longer name is cut, which is a gap.
+    if (data_set.len > 32) return gap(cx, 0, "the Model Information layout for a data set name longer than 32 characters is not verified", .{});
+    const info_width = @max(23, data_set.len);
     for (c.patterns) |pat| for (pat.means, 0..) |m, j| {
         if (observed(pat.mask, j) and !shown(m)) return gap(cx, 0, "group mean display outside 1 <= |x| < 1000 is not verified", .{});
     };
     const stats = try a.alloc(Univariate, p);
     const corr = try a.alloc(f64, p * p);
     if (s.simple) {
-        // ponytail: the name column of the correlation and EM tables is 8
-        // wide in the reference, whose longest name has 8 characters; whether
-        // it shrinks for shorter names is not verified.
-        if (longest != 8) return gap(cx, 0, "SIMPLE listing columns are verified only when the longest analysis variable name has 8 characters", .{});
         for (stats, 0..) |*u, j| {
             u.* = univariate(c.sel, j);
             if (!(u.n > 1)) return gap(cx, 0, "SIMPLE statistics for a variable with fewer than two observed values are not verified", .{});
@@ -615,13 +660,6 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         };
     }
     if (c.em) |r| {
-        if (longest != 8) return gap(cx, 0, "EM listing columns are verified only when the longest analysis variable name has 8 characters", .{});
-        // ponytail: the reference iteration history gives its first mean
-        // column 15 characters and the others 16, for names of 6, 7 and 8
-        // characters; the rule behind the narrower column is unknown.
-        if (s.em.?.itprint) for (names, 0..) |n, j| {
-            if (if (j == 0) n.len != 6 else n.len < 7) return gap(cx, 0, "the EM iteration history column widths are not verified for these variable names", .{});
-        };
         for (r.initial_mean, r.mean) |x, y| if (!shown(x) or !shown(y)) return gap(cx, 0, "EM estimate display outside 1 <= |x| < 1000 is not verified", .{});
         for (r.initial_cov, r.cov) |x, y| if ((x != 0 and !shown(x)) or !shown(y)) return gap(cx, 0, "EM estimate display outside 1 <= |x| < 1000 is not verified", .{});
         for (r.history) |it| {
@@ -631,7 +669,9 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
     }
 
     var body: Out = .empty;
-    try body.appendSlice(a, "\nThe MI Procedure\n\n                     Model Information\n\n");
+    try body.appendSlice(a, "\nThe MI Procedure\n\n");
+    try body.appendNTimes(a, ' ', (37 + info_width - 17) / 2);
+    try body.appendSlice(a, "Model Information\n\n");
     const info = [_][2][]const u8{
         .{ "Data Set", data_set },
         .{ "Method", "MCMC" },
@@ -646,11 +686,13 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
     };
     for (info) |row| {
         try padLeft(a, &body, row[0], 37);
-        try padLeft(a, &body, row[1], 23);
+        try padLeft(a, &body, row[1], info_width);
         try body.append(a, '\n');
     }
 
-    var width: usize = 5 + 24 + 16 * p;
+    var means_width: usize = 0;
+    for (names) |n| means_width += colWidth(n);
+    var width: usize = 5 + 24 + means_width;
     for (heads) |h| width += 4 + h.width;
     try body.appendSlice(a, "\n\n");
     try title(a, &body, "Missing Data Patterns", width, true);
@@ -660,35 +702,37 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         try padLeft(a, &body, h.top, h.width);
     }
     try body.appendNTimes(a, ' ', 28);
-    try spanner(a, &body, "Group Means", 16 * p - 4);
+    try spanner(a, &body, "Group Means", means_width - 4);
     try body.appendSlice(a, "\nGroup");
     for (heads) |h| {
         try body.appendNTimes(a, ' ', 4);
         try padLeft(a, &body, h.bottom, h.width);
     }
     try body.appendSlice(a, "        Freq     Percent");
-    for (names) |n| try padRight(a, &body, n, 16);
+    for (names) |n| try padRight(a, &body, n, colWidth(n));
     try body.appendSlice(a, "\n\n");
     for (c.patterns, 1..) |pat, g| {
         try body.print(a, "{d:>5}", .{g});
         for (heads, 0..) |h, j| {
             try body.appendNTimes(a, ' ', 4);
-            try padLeft(a, &body, if (observed(pat.mask, j)) "X" else ".", h.width);
+            try padLeft(a, &body, if (pat.mask == 0) "O" else if (observed(pat.mask, j)) "X" else ".", h.width);
         }
         try body.print(a, "{d:>12}", .{@as(u64, @intFromFloat(pat.freq))});
         try padRight(a, &body, try fixed(a, 100 * pat.freq / c.total, 2), 12);
-        for (pat.means, 0..) |m, j| try padRight(a, &body, if (observed(pat.mask, j)) try fixed(a, m, 6) else ".", 16);
+        for (pat.means, names, 0..) |m, n, j| try padRight(a, &body, if (observed(pat.mask, j)) try fixed(a, m, 6) else ".", colWidth(n));
         try body.append(a, '\n');
     }
 
     if (s.simple) {
         try body.appendSlice(a, "\n\n");
-        try title(a, &body, "Univariate Statistics", 99, false);
-        try body.appendNTimes(a, ' ', 80);
+        try title(a, &body, "Univariate Statistics", 91 + nw, false);
+        try body.appendNTimes(a, ' ', 72 + nw);
         try spanner(a, &body, "Missing Values", 19);
-        try body.appendSlice(a, "\nVariable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent\n\n");
+        try body.append(a, '\n');
+        try padLeft(a, &body, "Variable", nw);
+        try body.appendSlice(a, "           N          Mean       Std Dev       Minimum       Maximum       Count    Percent\n\n");
         for (names, stats) |n, u| {
-            try padLeft(a, &body, n, 8);
+            try padLeft(a, &body, n, nw);
             try body.print(a, "{d:>12}", .{@as(u64, @intFromFloat(u.n))});
             for ([_]f64{ u.mean, u.sd, u.min, u.max }) |x| try padRight(a, &body, try fixed(a, x, 5), 14);
             try body.print(a, "{d:>12}", .{@as(u64, @intFromFloat(c.total - u.n))});
@@ -696,37 +740,40 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
             try body.append(a, '\n');
         }
         try body.appendSlice(a, "\n\n");
-        try title(a, &body, "Pairwise Correlations", 8 + 18 * p, false);
-        try body.appendNTimes(a, ' ', 8);
-        for (names) |n| try padRight(a, &body, n, 18);
+        try title(a, &body, "Pairwise Correlations", longest + means_width + 2 * p, false);
+        try body.appendNTimes(a, ' ', longest);
+        for (names) |n| try padRight(a, &body, n, 2 + colWidth(n));
         try body.appendSlice(a, "\n\n");
         for (names, 0..) |n, i| {
-            try padLeft(a, &body, n, 8);
-            for (0..p) |j| try padRight(a, &body, try fixed(a, corr[i * p + j], 9), 18);
+            try padLeft(a, &body, n, longest);
+            for (0..p) |j| try padRight(a, &body, try fixed(a, corr[i * p + j], 9), 2 + colWidth(names[j]));
             try body.append(a, '\n');
         }
     }
 
     if (c.em) |r| {
         try body.appendSlice(a, "\n\n");
-        try title(a, &body, "Initial Parameter Estimates for EM", 18 + 16 * p, false);
-        try estimates(a, &body, names, r.initial_mean, r.initial_cov);
+        try title(a, &body, "Initial Parameter Estimates for EM", 10 + nw + means_width, false);
+        try estimates(a, &body, names, nw, r.initial_mean, r.initial_cov);
         if (s.em.?.itprint) {
             try body.appendSlice(a, "\n\n");
-            try title(a, &body, "EM (MLE) Iteration History", 26 + 16 * p, false);
+            // The first mean column is one narrower than colWidth and the
+            // title rounds its odd margin up (verified for names of 1 to 32
+            // characters).
+            try title(a, &body, "EM (MLE) Iteration History", 26 + means_width, true);
             try body.appendSlice(a, "_Iteration_        -2 Log L");
-            for (names, 0..) |n, j| try padRight(a, &body, n, if (j == 0) 15 else 16);
+            for (names, 0..) |n, j| try padRight(a, &body, n, colWidth(n) - @intFromBool(j == 0));
             try body.appendSlice(a, "\n\n");
             for (r.history, 0..) |it, k| {
                 try body.print(a, "{d:>11}", .{k});
                 try padRight(a, &body, try fixed(a, it.neg2ll, 6), 16);
-                for (it.mean, 0..) |x, j| try padRight(a, &body, try fixed(a, x, 6), if (j == 0) 15 else 16);
+                for (it.mean, names, 0..) |x, n, j| try padRight(a, &body, try fixed(a, x, 6), colWidth(n) - @intFromBool(j == 0));
                 try body.append(a, '\n');
             }
         }
         try body.appendSlice(a, "\n\n");
-        try title(a, &body, "EM (MLE) Parameter Estimates", 18 + 16 * p, false);
-        try estimates(a, &body, names, r.mean, r.cov);
+        try title(a, &body, "EM (MLE) Parameter Estimates", 10 + nw + means_width, false);
+        try estimates(a, &body, names, nw, r.mean, r.cov);
     }
     try out.appendSlice(a, body.items);
 }
@@ -756,6 +803,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (seed <= 0) return gap(cx, 0, "the clock-generated seed used for SEED<=0 cannot be reproduced", .{});
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
+    if (ds.rows.items.len == 0 and s.by_cols.len == 0 and !s.data_options and !io.globalObsActive()) {
+        // SAS 9.4 (2026-11-29): no listing, rc 0, and one of these notes.
+        const dn = try lists.datasetName(a, ds);
+        if (s.where_statement) return cx.diags.note(0, "No observations were selected from data set {s}.", .{dn});
+        return cx.diags.note(0, "No observations in data set {s}.", .{dn});
+    }
     if (slices.len == 0 or ds.rows.items.len == 0) return gap(cx, 0, "the result for an empty input data set is not verified", .{});
     // Every group is computed and checked before anything is printed.
     const groups = try a.alloc(Computed, slices.len);
@@ -795,7 +848,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     };
     for (slices, groups) |slice, group| {
         const r = group.em orelse continue;
-        try cx.diags.note(0, "The EM algorithm (MLE) converges in {d} iterations.", .{r.iterations});
+        if (r.converged)
+            try cx.diags.note(0, "The EM algorithm (MLE) converges in {d} iterations.", .{r.iterations})
+        else
+            try cx.diags.warn(0, "The EM algorithm (MLE) fails to converge after {d} iterations. You can increase the number of iterations (MAXITER= option) or increase the value of the convergence criterion (CONVERGE= option).", .{r.iterations});
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, slice.rep.?, s.by_cols);
         if (outem) |created| try outemRows(a, created, s, slice.rep, r);
     }
