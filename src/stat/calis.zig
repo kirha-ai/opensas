@@ -142,9 +142,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             const v = std.fmt.parseFloat(f64, t[j].text) catch return invalid(cx, t, j);
             // Reference run: NOBS=-5 -> this ERROR, no listing.
             if (neg and v != 0) return cx.diags.fail(error.ParseError, t[i].line, "The parameter value -{s} is less than the minimum allowed value of 0.", .{t[j].text});
-            // Reference run NOBS=0: a page, then an ERROR about a too small
-            // discrepancy function; NOBS < 2 is not verified.
-            if (v < 2) return gap(cx, t[i].line, "NOBS= below 2 is not verified against SAS output", .{});
+            // NOBS= below 2: one page, then SAS's ERROR (see run).
             s.nobs = v;
             i = j + 1;
         } else if (eq(o, "vardef") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
@@ -446,7 +444,6 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
         .ucorr => "USTD",
         else => null,
     };
-    if (s.vardef != .df and (s.kind == .ucov or s.kind == .ucorr or s.kind == .sscp)) return gap(cx, 0, "VARDEF= with a TYPE=UCOV, UCORR or SSCP data set is not verified", .{});
     var n: ?f64 = null;
     var mean: ?[]f64 = null;
     var sd: ?[]f64 = null;
@@ -506,14 +503,29 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
     for (seen) |b| if (!b) return gap(cx, 0, "a TYPE= data set without a matrix row for every model variable is not verified", .{});
     // Half-stored matrices: a missing entry takes its mirror (reference
     // runs, lower and upper triangle); both missing is SAS's ERROR.
+    var miss_diag: ?usize = null;
+    for (0..p) |r| if (std.math.isNan(m[r * p + r])) {
+        if (miss_diag != null) return gap(cx, 0, "several missing diagonal elements in a TYPE= matrix are not verified", .{});
+        miss_diag = r;
+    };
+    if (miss_diag) |r| {
+        // ponytail: SAS names the variable of the missing diagonal, except
+        // that a missing first one names the second variable (reference
+        // runs: y -> x twice, x -> x, z -> z); verified for COV only, with
+        // the model order equal to the data order.
+        if (s.kind != .cov) return gap(cx, 0, "a missing diagonal element in a TYPE={s} matrix is not verified", .{mtype});
+        for (vars[0 .. p - 1], vars[1..]) |u, v| if (u > v) return gap(cx, 0, "a missing diagonal element with a model order that differs from the data order is not verified", .{});
+        return cx.diags.fail(error.ParseError, 0, "The COV matrix read from the input data set {s} has a missing diagonal element for variable {s}.", .{ dn, ds.columns.items[vars[@max(r, 1)]].name });
+    }
     for (0..p) |r| {
-        if (std.math.isNan(m[r * p + r])) return gap(cx, 0, "a missing diagonal element in a TYPE= matrix is not verified (SAS names an unexpected variable)", .{});
         for (0..p) |c| {
             const x = m[r * p + c];
             const y = m[c * p + r];
             if (std.math.isNan(x) and std.math.isNan(y)) {
-                if (s.kind != .cov) return gap(cx, 0, "an incomplete TYPE={s} matrix is not verified", .{mtype});
-                return cx.diags.fail(error.ParseError, 0, "COV matrix incomplete in data set {s}.", .{dn});
+                // Reference runs: "COV matrix incomplete ..." and "CORR
+                // matrix incomplete ...".
+                if (s.kind != .cov and s.kind != .corr) return gap(cx, 0, "an incomplete TYPE={s} matrix is not verified", .{mtype});
+                return cx.diags.fail(error.ParseError, 0, "{s} matrix incomplete in data set {s}.", .{ mtype, dn });
             }
             if (std.math.isNan(x)) m[r * p + c] = y else if (!std.math.isNan(y) and x != y) return gap(cx, 0, "an asymmetric matrix in a TYPE= data set is not verified", .{});
         }
@@ -521,14 +533,15 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
     var g: Group = .{ .read = 0, .used = 0, .nobs = 0, .n = 0, .mean = undefined, .cov = m };
     if (s.kind == .sscp) {
         const n0 = icept_n orelse return gap(cx, 0, "a TYPE=SSCP data set without an Intercept row is not verified", .{});
-        // Reference runs: N from the _TYPE_=N row or, without one, the
-        // Intercept-by-Intercept entry; mean = sum / N, divisor N - 1.
-        if (n) |nn| if (nn != n0) return gap(cx, 0, "a TYPE=SSCP N row that differs from the Intercept count is not verified", .{});
-        g.nobs = n0;
+        // Reference runs: mean = sum / Intercept count, CSSCP = SSCP -
+        // count m m'; N from the _TYPE_=N row (20 against a count of 12
+        // gives divisor 19) or the count; VARDEF= divisor of N (N, WDF).
+        g.nobs = n orelse n0;
         g.mean = try a.alloc(f64, p);
         for (0..p) |k| g.mean[k] = sums[k] / n0;
+        const div = typedDivisor(s.vardef, g.nobs);
         for (0..p) |r| for (0..p) |c| {
-            m[r * p + c] = (m[r * p + c] - n0 * g.mean[r] * g.mean[c]) / (n0 - 1);
+            m[r * p + c] = (m[r * p + c] - n0 * g.mean[r] * g.mean[c]) / div;
         };
     } else {
         if (n) |nn| g.nobs = nn else if (s.nobs) |v| {
@@ -548,10 +561,8 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
             v.* = 0;
             mean_missing = true;
         };
-        if (mean_missing and (s.kind == .ucov or s.kind == .ucorr)) {
-            if (s.kind == .ucorr) return gap(cx, 0, "a TYPE=UCORR data set without means is not verified", .{});
-            return cx.diags.fail(error.ParseError, 0, "The means of one or more variables in the input data set {s} are missing, hence the UCOV matrix cannot be corrected for the mean.", .{dn});
-        }
+        // Reference runs: the UCOV and UCORR texts.
+        if (mean_missing and (s.kind == .ucov or s.kind == .ucorr)) return cx.diags.fail(error.ParseError, 0, "The means of one or more variables in the input data set {s} are missing, hence the {s} matrix cannot be corrected for the mean.", .{ dn, mtype });
         if (mean_missing) try cx.diags.note(0, "The means of one or more variables in the input data set {s} are missing and are assumed to be 0.", .{dn});
         g.mean = mean orelse blk: {
             const z = try a.alloc(f64, p);
@@ -577,11 +588,12 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
         }
         if (s.kind == .ucov or s.kind == .ucorr) {
             // UCOV = X'X / N (STAT-DATASET-008): corrected covariance
-            // (U - m m') N / (N - 1) (reference run: 285 - 15^2 = 60 ->
-            // 65.45455).
+            // (U - m m') N / divisor (reference runs: 285 - 15^2 = 60 ->
+            // 65.45455 under DF, 60 under VARDEF=N and WGT).
             const nn = g.nobs;
+            const div = typedDivisor(s.vardef, nn);
             for (0..p) |r| for (0..p) |c| {
-                m[r * p + c] = (m[r * p + c] - g.mean[r] * g.mean[c]) * nn / (nn - 1);
+                m[r * p + c] = (m[r * p + c] - g.mean[r] * g.mean[c]) * nn / div;
             };
         }
     }
@@ -592,6 +604,14 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
     return g;
 }
 
+/// VARDEF= divisor for UCOV/UCORR/SSCP input: no weights, so WDF and WGT
+/// are DF and N (reference runs: SSCP WDF = DF, UCORR WGT = N).
+fn typedDivisor(v: Vardef, n: f64) f64 {
+    return switch (v) {
+        .df, .wdf => n - 1,
+        .n, .wgt => n,
+    };
+}
 fn badCase(s: Spec, row: []const Value) bool {
     if (s.freq) |c| if (selection.missing(row[c]) or !(@trunc(row[c].num) >= 1)) return true;
     if (s.weight) |c| if (selection.missing(row[c]) or !(row[c].num > 0)) return true;
@@ -972,7 +992,7 @@ fn residualWidths(c: Ctx) ResW {
 }
 
 /// Pages 1-2, then (when `fit` is non-null) the estimation pages.
-fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit) diag.Error!void {
+fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, two, all }) diag.Error!void {
     const a = c.a;
     const out = c.out;
     const s = c.s;
@@ -1049,6 +1069,7 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit) diag.Error!void {
     }
     // The initial tables print '.' only (no estimates used).
     try paramTables(c, fit_ orelse .{ .k = k, .theta = &.{}, .se = &.{}, .std = &.{}, .std_se = &.{}, .total_y = 0, .baseline_f = 0 }, .initial);
+    if (pages == .first) return;
     // ---- page 2: Descriptive Statistics
     try c.page("Descriptive Statistics");
     {
@@ -1475,20 +1496,34 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (g.missing > 0) try cx.diags.warnStatus(0, "{d} of {d} observations in data set {s} omitted due to missing values.", .{ g.missing, g.read, dn });
         if (g.dropped > 0) try cx.diags.warnStatus(0, "{d} of {d} observations in data set {s} omitted due to nonpositive weight or truncated frequency.", .{ g.dropped, g.read, dn });
         if (g.used == 0 and s.by_cols.len == 0) return cx.diags.fail(error.ParseError, 0, "All observations in data set {s} have missing values, or the sum of weights or frequencies is nonpositive.", .{dn});
-        if (g.used == 0) return gap(cx, 0, "a BY group without usable observations is not verified against SAS output", .{});
+        if (g.used == 0) {
+            // Reference run: a BY group without usable records gets the
+            // same ERROR and the next group is analysed.
+            try cx.diags.report(.err, 0, "All observations in data set {s} have missing values, or the sum of weights or frequencies is nonpositive.", .{dn});
+            try by.reportNote(cx.arena, cx.diags, ds, slice.rep.?, s.by_cols);
+            continue;
+        }
         const data_n = g.nobs;
         try finish(cx, s, &g);
         if (g.data_n) |d| try cx.diags.note(0, "The number of observations ({s}) specified in the NOBS= or EDF= option is different from the number of observations ({s}) in the input data set. The value specified in the NOBS= or EDF= option is used in computing the model fit chi-square statistic.", .{ try nText(cx.arena, cx, g.nobs), try nText(cx.arena, cx, d) });
         const c: Ctx = .{ .a = cx.arena, .out = out, .s = s, .ds = ds, .by_row = if (s.by_cols.len > 0) slice.rep else null, .titles = cx.listing_titles, .first = &first };
+        if (g.nobs < 2) {
+            // Reference runs NOBS=0 and 1: the first page, then this ERROR.
+            if (s.by_cols.len > 0) return gap(cx, 0, "NOBS= below 2 with BY groups is not verified against SAS output", .{});
+            if (s.nobs == null) return gap(cx, 0, "fewer than 2 usable observations is not verified against SAS output", .{});
+            if (!s.noprint) try render(cx, c, g, null, .first);
+            try cx.diags.report(.err, 0, "The number of observations, {s}, used in the analysis is too small to define the discrepancy function or the model fit chi-square test statistic. It should at least be 2.", .{try nText(cx.arena, cx, g.nobs)});
+            return;
+        }
         // Not positive definite (reference runs: N <= p, an exact linear
         // dependence, a residual variance ratio of 5E-13): Modeling and
         // Descriptive pages, then SAS's ERROR. Ratios between 1E-12 and
         // 1E-4 are not verified (SINGULAR= criterion, STAT-CALIS-033).
         const ratio = try pdRatio(cx.arena, g.anal, p);
         if (ratio <= 1e-12) {
-            if (s.by_cols.len > 0) return gap(cx, 0, "a BY group with a singular covariance matrix is not verified against SAS output", .{});
-            if (s.typed) return gap(cx, 0, "a singular TYPE= input matrix is not verified against SAS output", .{});
-            if (!s.noprint) try render(cx, c, g, null);
+            // Reference runs: also TYPE=COV input and the last BY group
+            // (the step stops there).
+            if (!s.noprint) try render(cx, c, g, null, .two);
             if (data_n <= @as(f64, @floatFromInt(p))) try cx.diags.warnStatus(0, "The number of complete observations {d} is not greater than the number of variables {d}.", .{ @as(u64, @intFromFloat(data_n)), p });
             try cx.diags.report(.err, 0, "The sample covariance or correlation matrix is not positive definite. ML or GLS estimates cannot be computed.", .{});
             return;
@@ -1497,15 +1532,40 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         // LEVMAR is the default only below 40 parameters (nloptions.zig).
         if (2 * s.xs.len + 1 + s.xs.len * (s.xs.len -| 1) / 2 >= 40) return gap(cx, 0, "40 or more parameters (QUANEW default optimizer) are not implemented (STAT-CALIS optimization tickets)", .{});
         const f = (try fit(cx.arena, g, s.xs.len)) orelse return gap(cx, 0, "a singular sample covariance matrix is not verified against SAS output", .{});
-        if (s.noprint) {
-            // Reference run: NOPRINT prints nothing; the checks of the
-            // listing do not apply.
-            continue;
-        }
-        try render(cx, c, g, f);
+        // Reference run: NOPRINT prints nothing; the checks of the
+        // listing do not apply.
+        if (!s.noprint) try render(cx, c, g, f, .all);
+        // Log: the convergence NOTE, then (BY) the group it belongs to,
+        // after each group's omission WARNINGs (reference runs).
+        try cx.diags.note(0, "Convergence criterion (ABSGCONV=0.00001) satisfied.", .{});
+        if (s.by_cols.len > 0) try by.reportNote(cx.arena, cx.diags, ds, slice.rep.?, s.by_cols);
     }
 }
 
 test {
     _ = @import("calis_tests.zig");
+}
+
+test "STAT-CALIS-001 listing field forms match the SAS reference values" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eqs = std.testing.expectEqualStrings;
+    // Estimate / standard error field (reference runs, NOBS= 1E6..1E9).
+    try eqs("0.00133", (try small5(a, 0.0013297)).?);
+    try eqs("0.0001016", (try small5(a, 0.000101654)).?);
+    try eqs("0.0000102", (try small5(a, 0.0000102)).?);
+    try eqs("7.72385E-6", (try small5(a, 7.723851e-6)).?);
+    try eqs("7.72385E-7", (try small5(a, 7.723851e-7)).?);
+    try std.testing.expect((try small5(a, -0.0005)) == null);
+    try std.testing.expect((try small5(a, 0.000997)) == null);
+    // t value field.
+    try eqs("2.3452", (try tValue(a, 2.34521)).?);
+    try eqs("1358.7", (try tValue(a, 1358.71)).?);
+    try eqs("127878", (try tValue(a, 127878.2)).?);
+    try eqs("1278783", (try tValue(a, 1278783.4)).?);
+    try eqs("0.00405", (try tValue(a, 0.0040490)).?);
+    try eqs("0.000405", (try tValue(a, 0.00040490)).?);
+    try std.testing.expect((try tValue(a, -127878)) == null);
+    try std.testing.expect((try tValue(a, 99.99997)) == null);
 }

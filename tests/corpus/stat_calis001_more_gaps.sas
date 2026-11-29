@@ -6,8 +6,8 @@
  * 0.01 (SAS starts it at 0.01 and iterates, STAT-CALIS-017), a CORR
  * analysis with 7 variables (residual distribution page, STAT-CALIS-026),
  * TYPE=UCORR without USTD (SAS: negative corrected diagonals, constant
- * variables ERROR), NOBS=0 (a page, then an ERROR), a missing diagonal in
- * a TYPE=COV matrix (SAS names an unexpected variable), TYPE=EST input,
+ * variables ERROR), TYPE=EST input (SAS: "COV matrix not found" or "One
+ * or more elements of the parameter vector ... is missing"),
  * path coefficients of 5E-4 and 5E-5 (SAS starts them at 0.001 and
  * iterates, STAT-CALIS-017/-020).
  * Invented data.
@@ -44,16 +44,6 @@ UCORR y  1 0.97618
 UCORR x  0.97618 1
 ;
 proc calis data=uc; path y <=== x; run;
-proc calis data=s nobs=0; path y <=== x; run;
-data c3(type=cov);
- input _type_ $ _name_ $ y x;
- datalines;
-N    .  12 12
-MEAN .  15 6.5
-COV  y  60 25
-COV  x  25 .
-;
-proc calis data=c3; path y <=== x; run;
 data es(type=est);
  input _type_ $ _name_ $ y x;
  datalines;
