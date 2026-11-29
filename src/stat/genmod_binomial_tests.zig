@@ -340,11 +340,11 @@ test "STAT-GENMOD-004 response options and effects: loud boundaries" {
         // rc 1: not a response option.
         .{ .source = "proc genmod; model r(frobnicate) = x / dist=bin; run;", .rc = 1 },
         // rc 2: valid SAS that stays a gap.
-        .{ .source = "proc genmod; model r(order=data) = x / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; model r(event=first) = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(order=data order=freq) = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(event=first ref=last) = x / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; model r(event='9') = x / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod descending; model r(event='3') = x / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; model r(descending event='3') = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(desc desc) = x / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r(event='3' event='6') = x / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; model r/n(descending) = x / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; model x(descending) = r; run;", .rc = 2 },
         .{ .source = "proc genmod rorder=data descending; model x = r; run;", .rc = 2 },
