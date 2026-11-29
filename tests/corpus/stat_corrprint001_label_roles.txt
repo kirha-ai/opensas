@@ -1,0 +1,330 @@
+
+The CORR Procedure
+
+   3  Variables:    abcd        longername1 z
+
+
+                             Covariance Matrix, DF = 7
+
+                                           abcd       longername1                 z
+
+abcd             Height in cm        6.00000000       11.64285714        5.57142857
+longername1      Weight             11.64285714       24.41071429       10.78571429
+z                                    5.57142857       10.78571429        6.00000000
+
+
+        Pearson Correlation Coefficients, N = 8
+               Prob > |r| under H0: Rho=0
+
+                      abcd      longername1             z
+
+abcd               1.00000          0.96204       0.92857
+Height in cm                         0.0001        0.0009
+
+longername1        0.96204          1.00000       0.89122
+Weight              0.0001                         0.0030
+
+z                  0.92857          0.89122       1.00000
+                    0.0009           0.0030
+
+The CORR Procedure
+
+   3  Variables:    x        y        z
+
+
+                               SSCP Matrix
+
+                                    x                 y                 z
+
+x      Height in cm       204.0000000       401.0000000       273.0000000
+y      Weight             401.0000000       801.0000000       537.0000000
+z                         273.0000000       537.0000000       380.0000000
+
+
+                              CSSCP Matrix
+
+                                    x                 y                 z
+
+x      Height in cm        42.0000000        81.5000000        39.0000000
+y      Weight              81.5000000       170.8750000        75.5000000
+z                          39.0000000        75.5000000        42.0000000
+
+
+       Pearson Correlation Coefficients, N = 8
+              Prob > |r| under H0: Rho=0
+
+                         x             y             z
+
+x                  1.00000       0.96204       0.92857
+Height in cm                      0.0001        0.0009
+
+y                  0.96204       1.00000       0.89122
+Weight              0.0001                      0.0030
+
+z                  0.92857       0.89122       1.00000
+                    0.0009        0.0030
+
+The CORR Procedure
+
+   1 With Variables:    z
+   2      Variables:    x        y
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+z                  8       6.50000       2.44949      52.00000       3.00000      10.00000    Zed variable
+x                  8       4.50000       2.44949      36.00000       1.00000       8.00000    Height in cm
+y                  8       8.87500       4.94072      71.00000       2.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 8
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+z                  0.92857       0.89122
+Zed variable        0.0009        0.0030
+
+The CORR Procedure
+
+   1 With Variables:    z
+   2      Variables:    x        y
+
+
+Pearson Correlation Coefficients, N = 8
+       Prob > |r| under H0: Rho=0
+
+              x             y
+
+z       0.92857       0.89122
+         0.0009        0.0030
+
+The CORR Procedure
+
+   1 With Variables:    z
+   2      Variables:    x        y
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+z                  8       6.50000       2.44949      52.00000       3.00000      10.00000
+x                  8       4.50000       2.44949      36.00000       1.00000       8.00000    Height in cm
+y                  8       8.87500       4.94072      71.00000       2.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 8
+
+              x             y
+
+z       0.92857       0.89122
+
+The CORR Procedure
+
+   2      Variables:    x        y
+     Freq Variable:     f
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                 11       4.45455       2.33939      49.00000       1.00000       8.00000    Height in cm
+y                 11       8.81818       4.42308      97.00000       2.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 11
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+x                  1.00000       0.95589
+Height in cm                      <.0001
+
+y                  0.95589       1.00000
+Weight              <.0001
+
+The CORR Procedure
+
+   2        Variables:    x        y
+     Weight Variable:     w
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                  8       4.61538       3.00183      60.00000       1.00000       8.00000    Height in cm
+y                  8       9.53846       6.13224     124.00000       2.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 8
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+x                  1.00000       0.96769
+Height in cm                      <.0001
+
+y                  0.96769       1.00000
+Weight              <.0001
+
+The CORR Procedure
+
+   1 With Variables:    z
+   2      Variables:    abcd        longername1
+
+
+                                              Simple Statistics
+
+Variable              N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+z                     8       6.50000       2.44949      52.00000       3.00000      10.00000
+abcd                  8       4.50000       2.44949      36.00000       1.00000       8.00000    Height in cm
+longername1           8       8.87500       4.94072      71.00000       2.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 8
+       Prob > |r| under H0: Rho=0
+
+           abcd      longername1
+
+z       0.92857          0.89122
+         0.0009           0.0030
+
+The CORR Procedure
+
+   1 With Variables:    z
+   2      Variables:    x        y
+
+
+               Covariance Matrix, DF = 7
+
+                                    x                 y
+
+z      Zed variable        5.57142857       10.78571429
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+z                  8       6.50000       2.44949      52.00000       3.00000      10.00000    Zed variable
+x                  8       4.50000       2.44949      36.00000       1.00000       8.00000    Height in cm
+y                  8       8.87500       4.94072      71.00000       2.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 8
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+z                  0.92857       0.89122
+Zed variable        0.0009        0.0030
+
+g=A
+
+The CORR Procedure
+
+   2  Variables:    x        y
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                  2       1.50000       0.70711       3.00000       1.00000       2.00000    Height in cm
+y                  2       3.50000       2.12132       7.00000       2.00000       5.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 2
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+x                  1.00000       1.00000
+Height in cm         .             .
+
+y                  1.00000       1.00000
+Weight               .             .
+
+g=B
+
+The CORR Procedure
+
+   2  Variables:    x        y
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                  2       3.50000       0.70711       7.00000       3.00000       4.00000    Height in cm
+y                  2       7.00000       2.82843      14.00000       5.00000       9.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 2
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+x                  1.00000       1.00000
+Height in cm         .             .
+
+y                  1.00000       1.00000
+Weight               .             .
+
+g=C
+
+The CORR Procedure
+
+   2  Variables:    x        y
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                  2       5.50000       0.70711      11.00000       5.00000       6.00000    Height in cm
+y                  2      10.50000       3.53553      21.00000       8.00000      13.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 2
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+x                  1.00000       1.00000
+Height in cm         .             .
+
+y                  1.00000       1.00000
+Weight               .             .
+
+g=D
+
+The CORR Procedure
+
+   2  Variables:    x        y
+
+
+                                            Simple Statistics
+
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                  2       7.50000       0.70711      15.00000       7.00000       8.00000    Height in cm
+y                  2      14.50000       3.53553      29.00000      12.00000      17.00000    Weight
+
+
+Pearson Correlation Coefficients, N = 2
+       Prob > |r| under H0: Rho=0
+
+                         x             y
+
+x                  1.00000       1.00000
+Height in cm         .             .
+
+y                  1.00000       1.00000
+Weight               .             .

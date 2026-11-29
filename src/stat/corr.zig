@@ -714,22 +714,23 @@ fn sasLayout(s: Spec, g: Group) bool {
     // Spearman / Kendall: verified alone and Pearson+Spearman, plain roles only.
     if ((o.spearman or o.kendall or o.hoeffding) and (s.with.len > 0 or s.freq != null or s.weight != null or matrices or o.nosimple or o.noprob or o.nocorr)) return false;
     if (o.plots.requests.len > 0) return false;
-    // VARDEF=WDF only changes the divisor (SAS 9.4: `Covariance Matrix, DF = 5`).
-    if (o.vardef != .df and !(o.vardef == .wdf and s.weight != null)) return false;
+    // VARDEF= only changes the divisor (SAS 9.4: `Covariance Matrix, DF = 5`
+    // for WDF; DF = 8 for N with and without WEIGHT, DF = 13 for WEIGHT).
+    if ((o.vardef == .wdf or o.vardef == .weight) and s.weight == null) return false;
     if (s.partial.len > 0) return false;
-    // WITH, FREQ and WEIGHT each verified alone; WITH together with WEIGHT
-    // verified (corr_moments); FREQ with another role is not.
-    if (s.freq != null and (s.with.len > 0 or s.weight != null)) return false;
-    if (s.with.len > 0 and (o.nocorr or (o.nosimple and o.noprob))) return false;
-    if (o.nosimple and o.nocorr) return false;
-    if (o.noprob and o.nocorr) return false;
-    if (matrices and (o.noprob or o.nocorr)) return false;
+    // WITH, FREQ and WEIGHT verified alone and pairwise (WITH+WEIGHT,
+    // WITH+FREQ, FREQ+WEIGHT); all three together is not.
+    if (s.freq != null and s.with.len > 0 and s.weight != null) return false;
+    if (s.freq != null and s.with.len > 0 and matrices) return false;
+    if (s.freq != null and s.weight != null and (matrices or o.nosimple or o.noprob or o.nocorr)) return false;
+    if (s.with.len > 0 and o.nocorr) return false;
+    // NOCORR / NOPROB with COV and NOSIMPLE NOCORR COV verified; NOSIMPLE
+    // NOCORR without a matrix prints nothing (unverified).
+    if (o.nosimple and o.nocorr and !matrices) return false;
     // BY: unformatted unlabelled variables, NOCENTER (SAS prints `g=A h=1`), BYLINE.
     if (s.by.len > 0 and (io.global_center or io.global_nobyline)) return false;
     for (s.by) |c| if (s.ds.columns.items[c].format != null or s.ds.columns.items[c].label != null) return false;
     if (s.vars.len < 1 or (s.with.len == 0 and s.vars.len < 2)) return false;
-    // Labels and names longer than 8: verified for the plain correlation and
-    // simple-statistics tables only (not the matrices, WITH, FREQ or WEIGHT).
     var labelled: usize = 0;
     var long = false;
     for ([_][]const usize{ s.vars, s.with }) |list| for (list) |c| {
@@ -740,15 +741,41 @@ fn sasLayout(s: Spec, g: Group) bool {
             labelled += 1;
         }
     };
-    if ((labelled > 0 or long) and (matrices or s.with.len > 0 or s.freq != null or s.weight != null)) return false;
-    if (labelled > 0 and o.noprob and labelled != s.vars.len) return false;
+    var with_labelled = false;
+    for (s.with) |c| if (s.ds.columns.items[c].label != null) {
+        with_labelled = true;
+    };
+    // Verified with labels (SAS 9.4 probe Q1-Q7): COV/CSSCP/SSCP with or
+    // without long names; WITH (labelled or not) with long VAR names; FREQ and
+    // WEIGHT alone with labels. Long names with FREQ/WEIGHT are not verified,
+    // nor WITH matrices whose row-only widths differ from the all-variable ones.
+    if (long and (s.freq != null or s.weight != null)) return false;
+    if (long and s.with.len > 0 and matrices) return false;
+    if (s.with.len > 0 and matrices and labelled > 0) {
+        if (!with_labelled or maxLabel(s) != rowLabelWidth(s)) return false;
+        for (s.with) |c| if (s.ds.columns.items[c].label == null) return false;
+    }
+    if (s.with.len > 0 and long) {
+        for (s.with) |c| if (s.ds.columns.items[c].name.len > 8) return false;
+    }
+    if ((labelled > 0 or long) and matrices and (s.freq != null or s.weight != null)) return false;
+    var row_labelled: usize = 0;
+    for (corrRows(s)) |c| if (s.ds.columns.items[c].label != null) {
+        row_labelled += 1;
+    };
+    if (row_labelled > 0 and o.noprob and row_labelled != corrRows(s).len) return false;
     if (stubWidth(s) + 18 * s.vars.len > 90) return false;
+    if (matrices and matrixStub(s) + 18 * s.vars.len > 90) return false;
     if (corrWidth(s) > 90 or simpleWidth(s) > 112) return false;
     const ls = io.global_linesize;
     if (ls != 0 and (ls < 90 or ls < simpleWidth(s))) return false;
     if (g.simple.len != s.vars.len + s.with.len) return false;
+    // N = 2 (SAS 9.4, BY groups of two): verified for the plain Pearson table
+    // only; its probabilities are missing and print as `.` on the 6.4 point.
+    const n2_ok = o.pearson and !o.spearman and !o.kendall and !o.hoeffding and !matrices and !o.noprob and !o.nocorr and s.with.len == 0 and s.freq == null and s.weight == null;
+    const min_n: f64 = if (n2_ok) 2 else 3;
     for (g.simple) |v| {
-        if (v.n < 3 or v.n != @floor(v.n)) return false;
+        if (v.n < min_n or v.n != @floor(v.n)) return false;
         for ([_]f64{ v.mean, v.stddev, if (o.simple_median) v.median else v.sum, v.minimum, v.maximum }) |x| {
             if (!std.math.isFinite(x)) return false;
             if (x != 0 and (@abs(x) < 0.001 or @abs(x) >= 1000)) return false;
@@ -767,10 +794,13 @@ fn sasLayout(s: Spec, g: Group) bool {
     }
     if (o.noprob and corrWidth(s) > 40) return false;
     for ([_][]const Pair{ if (o.pearson) g.pairs else &.{}, g.spearman, g.kendall, g.hoeffding }) |list| for (list) |p| {
-        if (p.n < 3 or p.n != @floor(p.n) or !std.math.isFinite(p.r)) return false;
-        if ((p.row != p.column or p.r != 1) and !std.math.isFinite(p.p)) return false;
+        if (p.n < min_n or p.n != @floor(p.n) or !std.math.isFinite(p.r)) return false;
+        if (p.n == 2) {
+            if (@abs(@abs(p.r) - 1) > 1e-9 or !std.math.isNan(p.p)) return false;
+        } else if ((p.row != p.column or p.r != 1) and !std.math.isFinite(p.p)) return false;
     };
     for (g.pairs) |p| if (!std.math.isFinite(p.covariance)) return false;
+    if (o.cov and equal and g.pairs[0].divisor != @floor(g.pairs[0].divisor)) return false;
     inline for (.{ "sscp", "csscp", "cov" }) |kind| {
         if (equal and @field(o, kind) and matrixDecimals(g, kind) == null) return false;
     }
@@ -789,12 +819,36 @@ fn maxName(s: Spec) usize {
 }
 /// Correlation-table stub: the longest name or label (SAS 9.4 prints the
 /// label under the name, on the probability line).
+/// Only the row variables' labels count: with WITH, the rows are the WITH
+/// variables (SAS 9.4: labelled VAR columns, unlabelled WITH row `z` -> stub 1).
+/// SAS 9.4 (WITH z; VAR abcd longername1): stub 1, so VAR names do not count.
 fn corrStub(s: Spec) usize {
-    var w = maxName(s);
-    for ([_][]const usize{ s.vars, s.with }) |list| for (list) |c| {
+    var w: usize = 1;
+    for (corrRows(s)) |c| {
+        w = @max(w, s.ds.columns.items[c].name.len);
         if (s.ds.columns.items[c].label) |l| w = @max(w, l.len);
+    }
+    return w;
+}
+fn rowLabelWidth(s: Spec) usize {
+    var w: usize = 0;
+    for (corrRows(s)) |c| if (s.ds.columns.items[c].label) |l| {
+        w = @max(w, l.len);
     };
     return w;
+}
+/// Moment-matrix stub. SAS 9.4 with labels: the name column (longest name)
+/// plus 6 blanks, then the label column (longest row label): `x      Height
+/// in cm`, `abcd             Height in cm` beside `longername1`.
+fn matrixStub(s: Spec) usize {
+    return if (rowLabel(s)) stubWidth(s) + 6 + rowLabelWidth(s) else stubWidth(s);
+}
+fn corrRows(s: Spec) []const usize {
+    return if (s.with.len > 0) s.with else s.vars;
+}
+fn rowLabel(s: Spec) bool {
+    for (corrRows(s)) |c| if (s.ds.columns.items[c].label != null) return true;
+    return false;
 }
 /// SAS 9.4: a correlation column is 14 wide, or the name plus 6.
 fn corrColumn(s: Spec, c: usize) usize {
@@ -882,6 +936,10 @@ fn varLine(a: std.mem.Allocator, out: *std.ArrayList(u8), count: ?usize, label: 
         // SAS 9.4 keeps `Variables:` aligned: `With   Variables:` beside WEIGHT.
         try out.appendSlice(a, "With");
         try padLeft(a, out, "Variables:", width - 4);
+    } else if (std.mem.eql(u8, label, "Freq Variable: ") and width > label.len) {
+        // SAS 9.4 beside WEIGHT: `Freq   Variable:     f`.
+        try out.appendSlice(a, "Freq");
+        try padLeft(a, out, "Variable: ", width - 4);
     } else try padLeft(a, out, label, width);
     try out.appendNTimes(a, ' ', 4);
     for (cols) |c| try padRight(a, out, names[c].name, pad);
@@ -916,7 +974,9 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
     if (s.freq) |c| try varLine(a, out, null, freq_label, lw, &.{c}, names, pad);
     if (s.weight) |c| try varLine(a, out, null, weight_label, lw, &.{c}, names, pad);
     try tables.finish(a, out, start, "VarInformation");
-    const stub = stubWidth(s);
+    const stub = matrixStub(s);
+    const name_width = stubWidth(s);
+    const matrix_labels = rowLabel(s);
     inline for (.{ "sscp", "csscp", "cov" }) |kind| {
         if (@field(o, kind)) {
             start = out.items.len;
@@ -959,7 +1019,10 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
                 try out.appendSlice(a, "\n\n");
                 const d = matrixDecimals(g, kind).?;
                 for (mrows, 0..) |c, i| {
-                    try padRight(a, out, names[c].name, stub);
+                    if (matrix_labels) {
+                        try padRight(a, out, names[c].name, name_width + 6);
+                        try padRight(a, out, names[c].label orelse "", stub - name_width - 6);
+                    } else try padRight(a, out, names[c].name, stub);
                     for (g.pairs[i * k ..][0..k]) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ matrixValue(p, kind), d }), 18);
                     try out.append(a, '\n');
                 }
@@ -1041,7 +1104,7 @@ fn corrTable(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, p
     for (s.vars) |c| try padLeft(a, out, names[c].name, corrColumn(s, c));
     try out.append(a, '\n');
     const rows = if (s.with.len > 0) s.with else s.vars;
-    const labels = hasLabel(s);
+    const labels = rowLabel(s);
     const hoeffding = std.mem.startsWith(u8, heading, "Hoeffding");
     for (rows, 0..) |c, i| {
         const ps = pairs[i * k ..][0..k];
@@ -1053,8 +1116,11 @@ fn corrTable(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, p
             try padRight(a, out, names[c].label orelse "", stub);
             for (ps, s.vars) |p, col| {
                 // SAS 9.4 Hoeffding: a diagonal D below 1 keeps its p-value.
-                const blank = p.row == p.column and (!hoeffding or p.r == 1);
-                try padLeft(a, out, if (blank) "" else try number(a, p.p, true), corrColumn(s, col));
+                const blank = p.row == p.column and (!hoeffding or p.r == 1) and p.n > 2;
+                // SAS 9.4 N = 2: missing probability `.` sits on the decimal
+                // point of the 6.4 field (`         .    `), the diagonal too.
+                const text = if (blank) "" else if (std.math.isNan(p.p)) ".    " else try number(a, p.p, true);
+                try padLeft(a, out, text, corrColumn(s, col));
             }
             try out.append(a, '\n');
         } else if (labels) {
@@ -1238,6 +1304,27 @@ test "STAT-CORRPRINT-001 moment matrix decimals and verified-shape gate" {
     // SAS switches to per-value text (1.0206E12, 3.3333333E-9): not in the gate.
     try std.testing.expectEqual(@as(?usize, null), matrixDecimals(mk.group(&.{ 1.0206e12, 166.0625 }), "sscp"));
     try std.testing.expectEqual(@as(?usize, null), matrixDecimals(mk.group(&.{ 3.3e-8, 1.6e-8 }), "cov"));
+}
+test "STAT-CORRPRINT-001 unverified label and N=2 shapes keep the older listing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ds = try Testing.dataset(a, &.{ "abcdefghij", "y", "f" }, &.{ &.{ 1, 2, 1 }, &.{ 2, 5, 2 }, &.{ 3, 5, 1 }, &.{ 4, 9, 2 } });
+    // Long name with FREQ: SAS layout not verified.
+    var r = try Testing.analyze(a, ds, "proc corr data=d; var abcdefghij y; freq f; run;");
+    try std.testing.expect(!sasLayout(r.spec, r.groups[0]));
+    // Long name alone: verified (labels_methods fixture).
+    r = try Testing.analyze(a, ds, "proc corr data=d; var abcdefghij y; run;");
+    try std.testing.expect(sasLayout(r.spec, r.groups[0]));
+    // N = 2: plain Pearson verified (label_roles fixture); Spearman, COV and
+    // NOPROB at N = 2 are not.
+    const two = try Testing.dataset(a, &.{ "x", "y" }, &.{ &.{ 1, 2 }, &.{ 2, 5 } });
+    r = try Testing.analyze(a, two, "proc corr data=d; var x y; run;");
+    try std.testing.expect(sasLayout(r.spec, r.groups[0]));
+    inline for (.{ "spearman", "cov", "noprob" }) |opt| {
+        r = try Testing.analyze(a, two, "proc corr data=d " ++ opt ++ "; var x y; run;");
+        try std.testing.expect(!sasLayout(r.spec, r.groups[0]));
+    }
 }
 test "CORR SAS reference Pearson, p-value, descriptions and variable order" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
