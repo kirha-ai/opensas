@@ -10,9 +10,11 @@
 //! piecewise linear through (0,1) and the input points, its hazard taken at
 //! t_i by linear interpolation. Loss curves are exponential from
 //! GROUPMEDLOSSTIMES= (Psi = log 2 / m).
-//! ponytail: TEST=GEHAN/TARONEWARE, GROUPNS=/GROUPWEIGHTS=/odd NTOTAL=, accrual
-//! rates, event counts, hazard-ratio/hazard/median parameterisations,
-//! REFSURVIVAL=, TOTALTIME=, MAX keywords, loss curves other than
+//! TEST=GEHAN/TARONEWARE use ranks N1+N2 / sqrt(N1+N2); GROUPMEDSURVTIMES=
+//! gives exponential curves, REFSURVIVAL= with HAZARDRATIO= proportional hazards.
+//! ponytail: GROUPNS=/GROUPWEIGHTS=/odd NTOTAL=, accrual
+//! rates, event counts, GROUPSURVEXPHAZARDS=/REFSURVEXPHAZARD=, lists of
+//! medians/ratios, TOTALTIME=, MAX keywords, loss curves other than
 //! GROUPMEDLOSSTIMES=, several survival-curve pairs, loss times varying in
 //! both groups and the TWOSAMPLEWILCOXON statement stay loud gaps.
 const std = @import("std");
@@ -26,15 +28,21 @@ const eq = std.ascii.eqlIgnoreCase;
 
 pub const Curve = struct {
     label: []const u8,
-    times: []const f64,
-    surv: []const f64,
+    times: []const f64 = &.{},
+    surv: []const f64 = &.{},
+    rate: ?f64 = null, // exponential hazard given directly (median form)
+    ratio: f64 = 1, // proportional-hazards multiplier (HAZARDRATIO=)
 
     fn exponential(c: Curve) bool {
-        return c.times.len == 1;
+        return c.rate != null or c.times.len == 1;
     }
     /// Hazard at t (S154 p.7913); piecewise curves start at (0,1).
     pub fn hazard(c: Curve, t: f64) f64 {
-        if (c.exponential()) return -@log(c.surv[0]) / c.times[0];
+        return c.ratio * c.base(t);
+    }
+    fn base(c: Curve, t: f64) f64 {
+        if (c.rate) |r| return r;
+        if (c.times.len == 1) return -@log(c.surv[0]) / c.times[0];
         var lo_t: f64 = 0;
         var lo_s: f64 = 1;
         for (c.times, c.surv) |x, s| {
@@ -49,6 +57,7 @@ pub const Curve = struct {
     }
 };
 
+pub const Rank = enum { logrank, gehan, taroneware };
 pub const Design = struct {
     curve1: Curve,
     curve2: Curve,
@@ -59,6 +68,7 @@ pub const Design = struct {
     sub: f64 = 12,
     sides: f64 = 2,
     alpha: f64 = 0.05,
+    rank: Rank = .logrank,
 
     /// E* per unit total sample size, balanced allocation.
     pub fn effect(d: Design) f64 {
@@ -75,8 +85,14 @@ pub const Design = struct {
             const deaths = (h1 * n1 + h2 * n2) / d.sub;
             const ph = h2 / h1;
             const th = n2 / n1;
-            num += deaths * (ph * th / (1 + ph * th) - th / (1 + th));
-            den += deaths * th / ((1 + th) * (1 + th));
+            // S154 p.7914 ranks; the N scale cancels between num and den.
+            const r: f64 = switch (d.rank) {
+                .logrank => 1,
+                .gehan => n1 + n2,
+                .taroneware => @sqrt(n1 + n2),
+            };
+            num += deaths * r * (ph * th / (1 + ph * th) - th / (1 + th));
+            den += deaths * r * r * th / ((1 + th) * (1 + th));
             const censor: f64 = if (t > d.followup) 1 / (d.sub * (total - t)) else 0;
             n1 *= 1 - h1 / d.sub - d.loss1 / d.sub - censor;
             n2 *= 1 - h2 / d.sub - d.loss2 / d.sub - censor;
@@ -205,6 +221,10 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
     i.* += 1;
     var curves: std.ArrayList(Curve) = .empty;
     var names: ?[2][]const u8 = null;
+    var rank: Rank = .logrank;
+    var medians: ?[2]f64 = null;
+    var ref: ?[]const u8 = null;
+    var hr: ?f64 = null;
     var accrual: ?f64 = null;
     var followup: ?f64 = null;
     var loss1: []const ?f64 = &.{};
@@ -237,7 +257,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             // that is not a test keyword.
             var count: usize = 0;
             while (at(t, i.*, .name) and listed(t[i.*].text, &.{ "logrank", "gehan", "taroneware" })) : (i.* += 1) {
-                if (!eq(t[i.*].text, "logrank")) return gap(cx, l, "TEST=GEHAN/TARONEWARE");
+                rank = if (eq(t[i.*].text, "gehan")) .gehan else if (eq(t[i.*].text, "taroneware")) .taroneware else .logrank;
                 count += 1;
             }
             if (count == 0) return invalid(cx, l, "unknown TEST= value");
@@ -247,6 +267,22 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             names = .{ t[i.*].text, t[i.* + 2].text };
             i.* += 3;
             if (at(t, i.*, .string)) return gap(cx, l, "GROUPSURVIVAL= curve lists");
+        } else if (eq(name, "groupmedsurvtimes") or eq(name, "gmedsurvtimes") or eq(name, "gmedst")) {
+            const g = try lists.groups(cx, t, i);
+            if (g.first.len != 1 or g.second.len != 1) return gap(cx, l, "GROUPMEDSURVTIMES= scenario lists");
+            const m1 = g.first[0] orelse return gap(cx, l, "solving for GROUPMEDSURVTIMES=");
+            const m2 = g.second[0] orelse return gap(cx, l, "solving for GROUPMEDSURVTIMES=");
+            if (!(m1 > 0 and m2 > 0)) return invalid(cx, l, "median survival times must be positive");
+            medians = .{ m1, m2 };
+        } else if (eq(name, "refsurvival") or eq(name, "refsurv")) {
+            if (!at(t, i.*, .string)) return invalid(cx, l, "REFSURVIVAL= expects a curve label");
+            ref = t[i.*].text;
+            i.* += 1;
+            if (at(t, i.*, .string)) return gap(cx, l, "REFSURVIVAL= curve lists");
+        } else if (eq(name, "hazardratio") or eq(name, "hr")) {
+            const v = (try scalar(cx, t, i, l)) orelse return gap(cx, l, "solving for HAZARDRATIO=");
+            if (!(v > 0)) return invalid(cx, l, "HAZARDRATIO= must be positive");
+            hr = v;
         } else if (eq(name, "accrualtime") or eq(name, "acctime")) {
             accrual = (try scalar(cx, t, i, l)) orelse return gap(cx, l, "solving for ACCRUALTIME=");
         } else if (eq(name, "followuptime") or eq(name, "futime")) {
@@ -281,21 +317,44 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
             sub = (try scalar(cx, t, i, l)) orelse return invalid(cx, l, "NSUBINTERVAL= must be nonmissing");
             if (!(sub >= 1) or sub != @floor(sub)) return invalid(cx, l, "NSUBINTERVAL= must be a positive integer");
             sub_explicit = true;
-        } else if (listed(name, &.{ "accrualratepergroup", "accrualrate", "eventstotal", "eventtotal", "groupaccrualrates", "groupevents", "grouploss", "grouplossexphazards", "gmedsurvtimes", "groupmedsurvtimes", "groupns", "gns", "groupsurvexphazards", "groupweights", "gweights", "hazardratio", "hr", "outputorder", "refsurvival", "refsurvexphazard", "totaltime" })) {
+        } else if (listed(name, &.{ "accrualratepergroup", "accrualrate", "eventstotal", "eventtotal", "groupaccrualrates", "groupevents", "grouploss", "grouplossexphazards", "groupns", "gns", "groupsurvexphazards", "groupweights", "gweights", "outputorder", "refsurvexphazard", "totaltime" })) {
             return proc.failGap(cx.diags, l, "PROC POWER: TWOSAMPLESURVIVAL option {s} is not implemented", .{name});
         } else return invalid(cx, l, "unknown option");
     }
     if (!at(t, i.*, .semicolon)) return invalid(cx, line, "missing statement semicolon");
     i.* += 1;
-    const pair = names orelse return gap(cx, line, "curve specifications without GROUPSURVIVAL=");
-    var c1: ?Curve = null;
-    var c2: ?Curve = null;
-    for (curves.items) |c| {
-        if (std.mem.eql(u8, c.label, pair[0])) c1 = c;
-        if (std.mem.eql(u8, c.label, pair[1])) c2 = c;
+    const forms: u8 = @as(u8, @intFromBool(names != null)) + @intFromBool(medians != null) + @intFromBool(ref != null or hr != null);
+    if (forms != 1) return if (forms == 0) invalid(cx, line, "requires a survival curve specification") else invalid(cx, line, "conflicting survival curve specifications");
+    if ((ref == null) != (hr == null)) return gap(cx, line, "REFSURVIVAL= or HAZARDRATIO= without its partner");
+    const Form = enum { curves, medians, ratio };
+    const form: Form = if (names != null) .curves else if (medians != null) .medians else .ratio;
+    var curve1: Curve = undefined;
+    var curve2: Curve = undefined;
+    switch (form) {
+        .curves => {
+            var c1: ?Curve = null;
+            var c2: ?Curve = null;
+            for (curves.items) |c| {
+                if (std.mem.eql(u8, c.label, names.?[0])) c1 = c;
+                if (std.mem.eql(u8, c.label, names.?[1])) c2 = c;
+            }
+            curve1 = c1 orelse return invalid(cx, line, "GROUPSURVIVAL= names an undefined curve");
+            curve2 = c2 orelse return invalid(cx, line, "GROUPSURVIVAL= names an undefined curve");
+        },
+        .medians => {
+            curve1 = .{ .label = "", .rate = @log(2.0) / medians.?[0] };
+            curve2 = .{ .label = "", .rate = @log(2.0) / medians.?[1] };
+        },
+        .ratio => {
+            var c1: ?Curve = null;
+            for (curves.items) |c| if (std.mem.eql(u8, c.label, ref.?)) {
+                c1 = c;
+            };
+            curve1 = c1 orelse return invalid(cx, line, "REFSURVIVAL= names an undefined curve");
+            curve2 = curve1;
+            curve2.ratio = hr.?;
+        },
     }
-    const curve1 = c1 orelse return invalid(cx, line, "GROUPSURVIVAL= names an undefined curve");
-    const curve2 = c2 orelse return invalid(cx, line, "GROUPSURVIVAL= names an undefined curve");
     const acc = accrual orelse return invalid(cx, line, "requires ACCRUALTIME=");
     const fu = followup orelse return invalid(cx, line, "requires FOLLOWUPTIME=");
     if (!(acc >= 0) or !(fu >= 0) or !(acc + fu > 0)) return invalid(cx, line, "accrual and follow-up times must be nonnegative with a positive total");
@@ -313,14 +372,25 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
     // weights); SAS 9.4 runs of 2026-11-29.
     const a = cx.arena;
     var text: std.ArrayList(u8) = .empty;
-    try text.appendSlice(a, "The POWER Procedure\nLog-Rank Test for Two Survival Curves\n\nFixed Scenario Elements\n\nMethod Lakatos normal approximation\n");
+    try text.appendSlice(a, switch (rank) {
+        .logrank => "The POWER Procedure\nLog-Rank Test for Two Survival Curves\n\nFixed Scenario Elements\n\nMethod Lakatos normal approximation\n",
+        .gehan => "The POWER Procedure\nGehan Rank Test for Two Survival Curves\n\nFixed Scenario Elements\n\nMethod Lakatos normal approximation\n",
+        .taroneware => "The POWER Procedure\nTarone-Ware Rank Test for Two Survival Curves\n\nFixed Scenario Elements\n\nMethod Lakatos normal approximation\n",
+    });
+    // SAS 9.4 (2026-11-29 run) lists the exponential forms first for
+    // GROUPMEDSURVTIMES=, as the derived elements precede supplied ones.
+    if (form == .medians) try text.appendSlice(a, "Form of Survival Curve 1 Exponential\nForm of Survival Curve 2 Exponential\n");
     if (sides_explicit) try field(a, &text, "Number of Sides", d_sides);
     try field(a, &text, "Accrual Time", acc);
     try field(a, &text, "Follow-up Time", fu);
     if (sub_explicit) try field(a, &text, "Number of Time Sub-Intervals", sub);
     if (alpha_explicit) try field(a, &text, "Alpha", alpha);
-    for ([_]Curve{ curve1, curve2 }, 1..) |c, k| {
-        try text.appendSlice(a, try std.fmt.allocPrint(a, "Group {d} Survival Curve {s}\nForm of Survival Curve {d} {s}\n", .{ k, c.label, k, if (c.exponential()) "Exponential" else "Piecewise Linear" }));
+    switch (form) {
+        .curves => for ([_]Curve{ curve1, curve2 }, 1..) |c, k| {
+            try text.appendSlice(a, try std.fmt.allocPrint(a, "Group {d} Survival Curve {s}\nForm of Survival Curve {d} {s}\n", .{ k, c.label, k, if (c.exponential()) "Exponential" else "Piecewise Linear" }));
+        },
+        .medians => try text.appendSlice(a, try std.fmt.allocPrint(a, "Group 1 Median Survival Time {d}\nGroup 2 Median Survival Time {d}\n", .{ medians.?[0], medians.?[1] })),
+        .ratio => try text.appendSlice(a, try std.fmt.allocPrint(a, "Reference Survival Curve {s}\nForm of Survival Curve 1 {s}\nForm of Survival Curve 2 Proportional Hazards\nHazard Ratio {d}\n", .{ curve1.label, if (curve1.exponential()) "Exponential" else "Piecewise Linear", hr.? })),
     }
     if (loss1.len == 1) try field(a, &text, "Group 1 Median Loss Time", loss1[0].?);
     if (loss2.len == 1) try field(a, &text, "Group 2 Median Loss Time", loss2[0].?);
@@ -346,7 +416,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
     for (0..rows) |row| {
         const m1: ?f64 = if (loss1.len == 0) null else loss1[if (varying == 1) row else 0];
         const m2: ?f64 = if (loss2.len == 0) null else loss2[if (varying == 2) row else 0];
-        const d: Design = .{ .curve1 = curve1, .curve2 = curve2, .accrual = acc, .followup = fu, .loss1 = if (m1) |m| @log(2.0) / m else 0, .loss2 = if (m2) |m| @log(2.0) / m else 0, .sub = sub, .sides = d_sides, .alpha = alpha };
+        const d: Design = .{ .curve1 = curve1, .curve2 = curve2, .accrual = acc, .followup = fu, .loss1 = if (m1) |m| @log(2.0) / m else 0, .loss2 = if (m2) |m| @log(2.0) / m else 0, .sub = sub, .sides = d_sides, .alpha = alpha, .rank = rank };
         const e = d.effect();
         if (!std.math.isFinite(e)) return invalid(cx, line, "survival scenario has no expected events");
         if (varying != 0) try text.appendSlice(a, try std.fmt.allocPrint(a, "{d} {d} ", .{ row + 1, if (varying == 1) m1.? else m2.? }));
@@ -388,6 +458,16 @@ test "STAT-POWER-007 Lakatos log-rank effect and N per group" {
     try std.testing.expectEqual(@as(f64, 0), same.effect());
     try std.testing.expectEqual(@as(?f64, null), same.solve(0, 0.8));
     try std.testing.expectApproxEqAbs(@as(f64, 0.05), same.power(0, 100), 1e-12);
+    // Proportional hazards with ratio 1 is the null; Gehan/Tarone-Ware ranks
+    // reduce to log-rank when the risk sets stay equal (identical curves).
+    var ph: Design = .{ .curve1 = c1, .curve2 = c1, .accrual = 2, .followup = 3, .rank = .gehan };
+    try std.testing.expectEqual(@as(f64, 0), ph.effect());
+    ph.curve2.ratio = 0.5;
+    ph.rank = .logrank;
+    const half: Curve = .{ .label = "H", .rate = 0.5 * -@log(0.5) / 5.0 };
+    var direct = ph;
+    direct.curve2 = half;
+    try std.testing.expectApproxEqAbs(direct.effect(), ph.effect(), 1e-14);
 }
 
 test "STAT-POWER-007 rejects bad curves and keeps gaps loud" {
@@ -398,8 +478,9 @@ test "STAT-POWER-007 rejects bad curves and keeps gaps loud" {
     const head = "twosamplesurvival curve(\"A\")=3:0.6 curve(\"B\")=1:0.9 2:0.8 3:0.72 4:0.66 groupsurvival=\"A\"|\"B\" accrualtime=1 followuptime=3 ";
     const Case = struct { tail: []const u8, gap: bool };
     for ([_]Case{
-        .{ .tail = "test=gehan power=. npergroup=10;", .gap = true },
-        .{ .tail = "hazardratio=0.5 power=. npergroup=10;", .gap = true },
+        .{ .tail = "groupsurvexphazards=0.1 | 0.2 power=. npergroup=10;", .gap = true },
+        .{ .tail = "totaltime=4 power=. npergroup=10;", .gap = true },
+        .{ .tail = "hazardratio=0.5 power=. npergroup=10;", .gap = false }, // two curve forms
         .{ .tail = "groupmedlosstimes=1 2 | 3 4 power=. npergroup=10;", .gap = true },
         .{ .tail = "power=. ntotal=11;", .gap = true },
         .{ .tail = "power=. npergroup=10 bogus=1;", .gap = false },
