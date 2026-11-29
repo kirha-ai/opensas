@@ -75,73 +75,87 @@ pub const difference_labels = [_][]const u8{
     "Percentage Eliminated",
 };
 
-/// `mstar` is the controlled mediator level (0 or 1) of the CDE.
+/// Treatment levels and mediator type (p.2389). A binary CLASS treatment is
+/// coded t1 = 1, t0 = 0; a continuous treatment uses t1 = mean + 0.5 and
+/// t0 = mean - 0.5. A continuous mediator follows the normal-identity
+/// mediator model M = eta0 + beta_a a + e, Var(e) = s2 (MEDIATOR, p.2388).
+pub const Design = struct {
+    t1: f64 = 1,
+    t0: f64 = 0,
+    mcont: bool = false,
+    /// Residual variance of a continuous mediator and its variance (only the
+    /// rare-outcome ratio scale uses it: Valeri and VanderWeele 2013).
+    s2: f64 = 0,
+    var_s2: f64 = 0,
+};
+
+/// `mstar` is the controlled mediator level of the CDE (0 or 1 for a binary
+/// mediator, a value of M for a continuous one).
 pub fn compute(q: [n_params]f64, mstar: f64) Values {
     return computeScaled(q, mstar, .ratio);
 }
 
-/// Difference scale: outcome mean differences of the linear outcome model
-/// (theta_a a + theta_m m + theta_am a m; intercept and covariates cancel)
-/// with the mediator distributed as under the mediator logit model.
-fn computeDifference(q: [n_params]f64, mstar: f64) Values {
-    const ta = q[0];
-    const tm = q[1];
-    const tam = q[2];
-    const pm = [2]f64{ expit(q[3]), expit(q[3] + q[4]) };
-    const E = struct {
-        fn f(qa: f64, qm: f64, qam: f64, a: f64, m: f64) f64 {
-            return qa * a + qm * m + qam * a * m;
-        }
-    };
-    var r: [2][2]f64 = undefined;
-    for (0..2) |ai| for (0..2) |aj| {
-        const a: f64 = @floatFromInt(ai);
-        r[ai][aj] = E.f(ta, tm, tam, a, 0) * (1 - pm[aj]) + E.f(ta, tm, tam, a, 1) * pm[aj];
-    };
-    const te = r[1][1] - r[0][0];
-    const nde = r[1][0] - r[0][0];
-    const nie = r[1][1] - r[1][0];
-    const cde = ta + tam * mstar;
-    const pie = r[0][1] - r[0][0];
-    const imd = nie - pie;
-    const irf = nde - cde;
-    const pai = irf + imd;
-    const pe = te - cde;
-    const tde = te - pie;
-    var v: Values = undefined;
-    v.summary = .{ te, cde, nde, nie, 100 * nie / te, 100 * pai / te, 100 * pe / te, 0, 0, 0, 0 };
-    v.comp = .{ nde, nie, cde, pe, tde, pie, imd, pai, irf, te };
-    for (v.comp, 0..) |c, k| v.pct[k] = 100 * c / te;
-    return v;
+pub fn computeScaled(q: [n_params]f64, mstar: f64, scale: Scale) Values {
+    return computeDesign(q, .{}, mstar, scale);
 }
 
-pub fn computeScaled(q: [n_params]f64, mstar: f64, scale: Scale) Values {
-    if (scale == .difference) return computeDifference(q, mstar);
+/// R(a, a'): the outcome mean (difference scale) or the relative outcome
+/// odds / mean (ratio scale; intercept and covariates cancel) at treatment a
+/// with the mediator distributed as under treatment a'. On the ratio scale a
+/// normal mediator gives E exp(k M) = exp(k mu + k^2 s2 / 2) (rare outcome).
+fn rFun(q: [n_params]f64, d: Design, scale: Scale, a: f64, ap: f64) f64 {
+    const ta = q[0];
+    const k = q[1] + q[2] * a;
+    const lin = q[3] + q[4] * ap;
+    if (d.mcont) return switch (scale) {
+        .difference => ta * a + k * lin,
+        .ratio => @exp(ta * a + k * lin + 0.5 * k * k * d.s2),
+    };
+    const p = expit(lin);
+    return switch (scale) {
+        .difference => ta * a + k * p,
+        .ratio => @exp(ta * a) * ((1 - p) + @exp(k) * p),
+    };
+}
+
+pub fn computeDesign(q: [n_params]f64, d: Design, mstar: f64, scale: Scale) Values {
     const ta = q[0];
     const tm = q[1];
     const tam = q[2];
-    const e0 = q[3];
-    const ba = q[4];
-    // Relative outcome odds (rare-outcome scale) at treatment a, mediator m.
+    const at = [2]f64{ d.t0, d.t1 };
+    var r: [2][2]f64 = undefined;
+    for (0..2) |ai| for (0..2) |aj| {
+        r[ai][aj] = rFun(q, d, scale, at[ai], at[aj]);
+    };
+    var v: Values = undefined;
+    const dt = d.t1 - d.t0;
+    if (scale == .difference) {
+        const te = r[1][1] - r[0][0];
+        const nde = r[1][0] - r[0][0];
+        const nie = r[1][1] - r[1][0];
+        const cde = (ta + tam * mstar) * dt;
+        const pie = r[0][1] - r[0][0];
+        const imd = nie - pie;
+        const irf = nde - cde;
+        const pai = irf + imd;
+        const pe = te - cde;
+        const tde = te - pie;
+        v.summary = .{ te, cde, nde, nie, 100 * nie / te, 100 * pai / te, 100 * pe / te, 0, 0, 0, 0 };
+        v.comp = .{ nde, nie, cde, pe, tde, pie, imd, pai, irf, te };
+        for (v.comp, 0..) |c, k| v.pct[k] = 100 * c / te;
+        return v;
+    }
     const E = struct {
         fn f(qa: f64, qm: f64, qam: f64, a: f64, m: f64) f64 {
             return @exp(qa * a + qm * m + qam * a * m);
         }
     };
-    const pm = [2]f64{ expit(e0), expit(e0 + ba) };
-    // R(a, a'): mean relative odds at treatment a with the mediator
-    // distributed as under treatment a'.
-    var r: [2][2]f64 = undefined;
-    for (0..2) |ai| for (0..2) |aj| {
-        const a: f64 = @floatFromInt(ai);
-        r[ai][aj] = E.f(ta, tm, tam, a, 0) * (1 - pm[aj]) + E.f(ta, tm, tam, a, 1) * pm[aj];
-    };
     const or_te = r[1][1] / r[0][0];
     const or_nde = r[1][0] / r[0][0];
     const or_nie = r[1][1] / r[1][0];
-    const or_cde = @exp(ta + tam * mstar);
+    const or_cde = @exp((ta + tam * mstar) * dt);
     const te = or_te - 1;
-    const cde = (E.f(ta, tm, tam, 1, mstar) - E.f(ta, tm, tam, 0, mstar)) / r[0][0];
+    const cde = (E.f(ta, tm, tam, d.t1, mstar) - E.f(ta, tm, tam, d.t0, mstar)) / r[0][0];
     const nde = or_nde - 1;
     const nie = or_te - or_nde;
     const pie = r[0][1] / r[0][0] - 1;
@@ -150,7 +164,6 @@ pub fn computeScaled(q: [n_params]f64, mstar: f64, scale: Scale) Values {
     const pai = irf + imd;
     const pe = te - cde;
     const tde = te - pie;
-    var v: Values = undefined;
     v.summary = .{ or_te, or_cde, or_nde, or_nie, te, cde, nde, nie, 100 * nie / te, 100 * pai / te, 100 * pe / te };
     v.comp = .{ nde, nie, cde, pe, tde, pie, imd, pai, irf, te };
     for (v.comp, 0..) |c, k| v.pct[k] = 100 * c / te;
@@ -165,6 +178,12 @@ pub fn standardErrors(q: [n_params]f64, mstar: f64, cov: [n_params * n_params]f6
 }
 
 pub fn standardErrorsScaled(q: [n_params]f64, mstar: f64, cov: [n_params * n_params]f64, scale: Scale) [Values.len]f64 {
+    return standardErrorsDesign(q, .{}, mstar, cov, scale);
+}
+
+/// The residual variance s2 of a continuous mediator enters as an extra
+/// parameter independent of q (normal ML: block-diagonal information).
+pub fn standardErrorsDesign(q: [n_params]f64, d: Design, mstar: f64, cov: [n_params * n_params]f64, scale: Scale) [Values.len]f64 {
     var grad: [n_params][Values.len]f64 = undefined;
     for (0..n_params) |j| {
         const h = 1e-5 * @max(1, @abs(q[j]));
@@ -172,13 +191,24 @@ pub fn standardErrorsScaled(q: [n_params]f64, mstar: f64, cov: [n_params * n_par
         var dn = q;
         up[j] += h;
         dn[j] -= h;
-        const fu = computeScaled(up, mstar, scale).flat();
-        const fd = computeScaled(dn, mstar, scale).flat();
+        const fu = computeDesign(up, d, mstar, scale).flat();
+        const fd = computeDesign(dn, d, mstar, scale).flat();
         for (0..Values.len) |k| grad[j][k] = (fu[k] - fd[k]) / (2 * h);
+    }
+    var gs = [_]f64{0} ** Values.len;
+    if (d.mcont and d.var_s2 > 0) {
+        const h = 1e-5 * @max(1, @abs(d.s2));
+        var du = d;
+        var dd = d;
+        du.s2 += h;
+        dd.s2 -= h;
+        const fu = computeDesign(q, du, mstar, scale).flat();
+        const fd = computeDesign(q, dd, mstar, scale).flat();
+        for (0..Values.len) |k| gs[k] = (fu[k] - fd[k]) / (2 * h);
     }
     var se: [Values.len]f64 = undefined;
     for (0..Values.len) |k| {
-        var s: f64 = 0;
+        var s: f64 = gs[k] * gs[k] * d.var_s2;
         for (0..n_params) |i| for (0..n_params) |j| {
             s += grad[i][k] * cov[i * n_params + j] * grad[j][k];
         };
@@ -222,4 +252,28 @@ test "STAT-CAUSALMED-004 difference scale: hand algebra of the continuous outcom
     try std.testing.expectApproxEqAbs(100 * (0.25 + (0.625 - 0.5)) / 2.375, v.summary[5], 1e-10);
     // CDE at m* = 1 adds the interaction.
     try std.testing.expectApproxEqAbs(@as(f64, 2), computeScaled(q, 1, .difference).summary[1], 1e-12);
+}
+
+test "STAT-CAUSALMED-003 continuous mediator and treatment: hand algebra" {
+    // theta = (1, 2, 0.5), mediator mean eta0 + beta_a a = 1 + 3a.
+    const q = [n_params]f64{ 1, 2, 0.5, 1, 3 };
+    // Difference scale: NDE = theta_a + theta_am mu(0) = 1.5; NIE =
+    // (theta_m + theta_am) beta_a = 7.5; CDE(m* = 2) = 1 + 0.5 * 2.
+    const v = computeDesign(q, .{ .mcont = true }, 2, .difference);
+    try std.testing.expectApproxEqAbs(@as(f64, 9), v.summary[0], 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 2), v.summary[1], 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.5), v.summary[2], 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 7.5), v.summary[3], 1e-12);
+    // Rare-outcome odds ratios (Valeri and VanderWeele 2013), s2 = 0.4:
+    // OR_NDE = exp(theta_a + theta_am (eta0 + theta_m s2) + theta_am^2 s2 / 2)
+    // = exp(1.95); OR_NIE = exp((theta_m + theta_am) beta_a) = exp(7.5).
+    const w = computeDesign(q, .{ .mcont = true, .s2 = 0.4 }, 0, .ratio);
+    try std.testing.expectApproxEqRel(@exp(@as(f64, 1.95)), w.summary[2], 1e-12);
+    try std.testing.expectApproxEqRel(@exp(@as(f64, 7.5)), w.summary[3], 1e-12);
+    // Continuous treatment: only t1 - t0 matters on the difference scale
+    // without interaction; t1 = 3.5, t0 = 2.5 equals the 1/0 coding.
+    const q0 = [n_params]f64{ 1, 2, 0, 1, 3 };
+    const u = computeDesign(q0, .{ .mcont = true, .t1 = 3.5, .t0 = 2.5 }, 0, .difference);
+    try std.testing.expectApproxEqAbs(@as(f64, 7), u.summary[0], 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 6), u.summary[3], 1e-12);
 }

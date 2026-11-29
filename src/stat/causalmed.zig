@@ -631,7 +631,9 @@ fn dfmt(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
     // ponytail: other values below 0.001 (positive ones, or negatives below
     // 0.000005), |x| >= 1000 and 0 are not verified against SAS.
     if (x < 0 and ax < 0.001 and ax >= 0.000005) return fixed(cx.arena, x, 5);
-    if (!(ax >= 0.001 and ax < 999.995)) return gap(cx, 0, "displaying an effect estimate, standard error or limit of {d} (outside 0.001 <= |x| < 1000) is not verified", .{x});
+    // SAS 9.4 probe 2026-11-29 (STAT-CAUSALMED-003): 1000 <= |x| < 10000
+    // prints two decimals (3513.41, -6344.57, -1209.20, 1042.82).
+    if (!(ax >= 0.001 and ax < 9999.995)) return gap(cx, 0, "displaying an effect estimate, standard error or limit of {d} (outside 0.001 <= |x| < 10000) is not verified", .{x});
     if (ax >= 99.99995) return fixed(cx.arena, x, 2);
     if (ax >= 0.99995) return fixed(cx.arena, x, 4);
     var d: usize = if (ax >= 0.1) 4 else if (ax >= 0.01) 5 else 6;
@@ -798,12 +800,12 @@ const decomp_note = "Note: NDE=CDE+IRF, NIE=PIE+IMD, PAI=IRF+IMD, PE=PAI+PIE, TD
 
 /// Summary of Effects, then (with decompositions) the two decomposition
 /// tables, each on its own page.
-fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset, by_row: ?[]const Value, q: [eff.n_params]f64, cov: [eff.n_params * eff.n_params]f64, mstar: f64, label: ?[]const u8, decomp: bool, kind: Kind) diag.Error!void {
+fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset, by_row: ?[]const Value, q: [eff.n_params]f64, cov: [eff.n_params * eff.n_params]f64, design: eff.Design, mstar: f64, label: ?[]const u8, decomp: bool, kind: Kind) diag.Error!void {
     const a = cx.arena;
     const scale: eff.Scale = if (kind == .normal) .difference else .ratio;
-    const v = eff.computeScaled(q, mstar, scale);
+    const v = eff.computeDesign(q, design, mstar, scale);
     const flat = v.flat();
-    const se = eff.standardErrorsScaled(q, mstar, cov, scale);
+    const se = eff.standardErrorsDesign(q, design, mstar, cov, scale);
     // Row labels (SAS 9.4 probe 2026-11-29): the Poisson outcome reads
     // "Mean Ratio" / "Excess Mean Ratio"; the normal outcome has seven rows.
     const labels: []const []const u8 = switch (kind) {
@@ -1025,7 +1027,8 @@ fn modelInfo(a: A, out: *Out, s: *const Spec, ds: *const Dataset, kind: Kind) !v
         .normal => .{ "Normal", "Identity" },
         .poisson => .{ "Poisson", "Log" },
     };
-    try values.appendSlice(a, &.{ od[0], od[1], "Binomial", "Logit" });
+    const md: [2][]const u8 = if (classIndex(s, s.mediator) == null) .{ "Normal", "Identity" } else .{ "Binomial", "Logit" };
+    try values.appendSlice(a, &.{ od[0], od[1], md[0], md[1] });
     var lw: usize = 0;
     var vw: usize = 0;
     for (labels.items, values.items) |lb, v| {
@@ -1256,8 +1259,20 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         if (s.decomp != null) return gap(cx, l0, "DECOMP with a continuous or count outcome is not implemented (STAT-CAUSALMED-004)", .{});
         if (s.evaluations.len > 0) return gap(cx, l0, "EVALUATE with a continuous or count outcome is not implemented (STAT-CAUSALMED-004/-007)", .{});
     }
-    for ([_]usize{ s.mediator, s.treatment }) |ci| if (classIndex(&s, ci) == null)
-        return gap(cx, l0, "a continuous outcome, mediator or treatment variable ({s}) is not implemented (STAT-CAUSALMED-002/-003/-004)", .{cols[ci].name});
+    // Continuous mediator (normal-identity mediator model, p.2388) and
+    // continuous treatment (t1/t0 = mean +- 0.5, p.2389): verified against
+    // SAS 9.4 (probe 2026-11-29) with the plain PROC statement only.
+    const m_cont = classIndex(&s, s.mediator) == null;
+    const t_cont = classIndex(&s, s.treatment) == null;
+    if (m_cont or t_cont) {
+        for ([_]usize{ s.mediator, s.treatment }) |ci| if (classIndex(&s, ci) == null and cols[ci].type != .num)
+            return gap(cx, l0, "a character mediator or treatment variable ({s}) that is not a CLASS variable is not verified", .{cols[ci].name});
+        if (kind == .poisson) return gap(cx, l0, "a continuous mediator or treatment with a Poisson outcome is not verified (STAT-CAUSALMED-003)", .{});
+        if (s.freq != null or s.weight != null) return gap(cx, l0, "FREQ or WEIGHT with a continuous mediator or treatment is not verified (STAT-CAUSALMED-003)", .{});
+        if (s.decomp != null) return gap(cx, l0, "DECOMP with a continuous mediator or treatment is not verified (STAT-CAUSALMED-003/-005)", .{});
+        if (s.evaluations.len > 0) return gap(cx, l0, "EVALUATE with a continuous mediator or treatment is not implemented (STAT-CAUSALMED-007)", .{});
+        if (s.vardef != .df) return gap(cx, l0, "VARDEF= other than DF with a continuous mediator or treatment is not verified (STAT-CAUSALMED-003)", .{});
+    }
     for (s.covars) |ci| if (classIndex(&s, ci) == null and cols[ci].type != .num)
         return cx.diags.fail(error.ParseError, l0, "Variable {s} in the COVAR statement must be numeric or a CLASS variable.", .{cols[ci].name});
     for (s.evaluations) |ev| if (ev.mstar_key) |key| {
@@ -1332,14 +1347,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         const roles = [_]usize{ s.outcome, s.mediator, s.treatment };
         var role_w: [3][]f64 = undefined;
         for (roles, 0..) |ci, k| {
-            if (k == 0 and kind != .binary) {
-                role_w[0] = &.{};
+            if ((k == 0 and kind != .binary) or (k == 1 and m_cont) or (k == 2 and t_cont)) {
+                role_w[k] = &.{};
                 continue;
             }
             const lv = class_lv[classIndex(&s, ci).?];
             // SAS 9.4 (probe 2026-11-29) prints Model Information and Class
-            // Level Information before this error; only the error is kept.
-            if (k == 0 and lv.levels.len > 2) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALMED does not support categorical response variable ({s}) with more than 2 class levels.", .{cols[ci].name});
+            // Level Information before these errors; only the error is kept.
+            const role_name = [_][]const u8{ "response", "mediator", "treatment" };
+            if (lv.levels.len > 2) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALMED does not support categorical {s} variable ({s}) with more than 2 class levels.", .{ role_name[k], cols[ci].name });
             if (lv.levels.len != 2) return gap(cx, l0, "a {s} variable with {d} levels is not implemented (only binary roles: STAT-CAUSALMED-002/-003)", .{ cols[ci].name, lv.levels.len });
             role_w[k] = try a.alloc(f64, 2);
             @memset(role_w[k], 0);
@@ -1373,8 +1389,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         }
         const cfull = try a.alloc(f64, n_fit * nc);
         const lo: levels.Levels = if (kind == .binary) class_lv[classIndex(&s, s.outcome).?] else undefined;
-        const lm = class_lv[classIndex(&s, s.mediator).?];
-        const lt = class_lv[classIndex(&s, s.treatment).?];
+        const lm: levels.Levels = if (m_cont) undefined else class_lv[classIndex(&s, s.mediator).?];
+        const lt: levels.Levels = if (t_cont) undefined else class_lv[classIndex(&s, s.treatment).?];
         const nbo: usize = if (s.interaction) 4 else 3;
         const bo = try a.alloc(f64, n_fit * nbo);
         const yo = try a.alloc(f64, n_fit);
@@ -1388,8 +1404,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                 if (!used[r] or !(wts[r] > 0)) continue;
                 const y: f64 = if (kind != .binary) row[s.outcome].num else if (lo.row_to_level[r].? == 0) 1 else 0;
                 if (kind == .poisson and y < 0) return gap(cx, l0, "a negative Poisson response value (outside the support) is not verified", .{});
-                const m: f64 = if (lm.row_to_level[r].? == 0) 1 else 0;
-                const t: f64 = if (lt.row_to_level[r].? == 0) 1 else 0;
+                const m: f64 = if (m_cont) row[s.mediator].num else if (lm.row_to_level[r].? == 0) 1 else 0;
+                const t: f64 = if (t_cont) row[s.treatment].num else if (lt.row_to_level[r].? == 0) 1 else 0;
                 const b = bo[n * nbo ..][0..nbo];
                 b[0] = 1;
                 b[1] = t;
@@ -1462,10 +1478,45 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             .normal => (try fitNormal(a, xo, yo, n_fit, po, ff, false)) orelse return gap(cx, l0, "an outcome model that cannot be fitted (singular) is not verified", .{}),
             .poisson => (try fitPoisson(a, xo, yo, n_fit, po, ff)) orelse return gap(cx, l0, "a Poisson outcome model that cannot be fitted (singular or not converged) is not verified", .{}),
         };
-        const fm = logit.fitWeighted(a, xm, ym, n_fit, pm, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
+        const fm: logit.Fit = if (m_cont) blk: {
+            const f = (try fitNormal(a, xm, ym, n_fit, pm, ff, false)) orelse return gap(cx, l0, "a mediator model that cannot be fitted (singular) is not verified", .{});
+            break :blk .{ .coefficients = f.coefficients, .covariance = f.covariance, .probabilities = &.{}, .log_likelihood = 0, .null_log_likelihood = 0, .score_test = 0, .iterations = 0 };
+        } else logit.fitWeighted(a, xm, ym, n_fit, pm, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return gap(cx, l0, "a mediator model that cannot be fitted (singular or separated) is not verified", .{}),
         };
+        // Treatment levels (p.2389) and the controlled mediator level
+        // (p.2389: the sample mean of a continuous mediator); the residual
+        // variance of a continuous mediator (ML, SSE / n) for the
+        // rare-outcome formulas.
+        var design: eff.Design = .{ .mcont = m_cont };
+        var mstar0: f64 = 0;
+        {
+            var tsum: f64 = 0;
+            var msum: f64 = 0;
+            var sse: f64 = 0;
+            for (0..n_fit) |r| {
+                tsum += ff[r] * xm[r * pm + 1];
+                msum += ff[r] * ym[r];
+                if (m_cont) {
+                    var e = ym[r];
+                    for (0..pm) |j| e -= xm[r * pm + j] * fm.coefficients[j];
+                    sse += ff[r] * e * e;
+                }
+            }
+            if (t_cont) {
+                design.t1 = tsum / fsum + 0.5;
+                design.t0 = tsum / fsum - 0.5;
+            }
+            if (m_cont) {
+                mstar0 = msum / fsum;
+                // SAS 9.4 probe 2026-11-29: the ML variance SSE / n with
+                // Var = 2 s2^2 / n matched every token of two binary-outcome
+                // runs; SSE / (n - p) or a fixed s2 did not.
+                design.s2 = sse / fsum;
+                design.var_s2 = 2 * design.s2 * design.s2 / fsum;
+            }
+        }
         const close = struct {
             fn f(r: logit.Fit) bool {
                 return r.converged or r.stop.metric < 1e-12;
@@ -1498,7 +1549,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         cov[4 * eff.n_params + 4] = fm.covariance[1 * pm + 1];
 
         if (kind == .binary) try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the outcome model.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) });
-        try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the mediator model.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) });
+        if (!m_cont) try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the mediator model.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) });
         if (s.noprint) continue;
         const by_row: ?[]const Value = if (s.by_cols.len > 0) rows[0] else null;
 
@@ -1534,12 +1585,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             // longest list ("White Native Hispanic Black Asian ").
             valw = @max(valw, b.items.len + 1);
         }
-        try out.appendSlice(a, "\n\n");
-        try centered(a, out, "Class Level Information", nw + 4 + 8 + 4 + valw, false);
-        try out.appendSlice(a, " \n");
-        try pad(a, out, "Class", nw + 4, false);
-        try pad(a, out, "Levels", 8, true);
-        try out.appendSlice(a, "    Values\n\n");
+        if (s.class.len > 0) {
+            try out.appendSlice(a, "\n\n");
+            try centered(a, out, "Class Level Information", nw + 4 + 8 + 4 + valw, false);
+            try out.appendSlice(a, " \n");
+            try pad(a, out, "Class", nw + 4, false);
+            try pad(a, out, "Levels", 8, true);
+            try out.appendSlice(a, "    Values\n\n");
+        }
         for (s.class, 0..) |ci, k| {
             try pad(a, out, cols[ci].name, nw + 4, false);
             try pad(a, out, try numText(a, @floatFromInt(class_lv[k].levels.len)), 8, true);
@@ -1549,13 +1602,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         }
         const weighted = s.weight != null;
         if (kind == .binary) try renderProfile(cx, out, "Response Profile", cols[s.outcome].name, .{ .lv = lo, .weight = role_w[0] }, weighted, try std.fmt.allocPrint(a, "Outcome probability modeled is {s}='{s}'.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) }));
-        try renderProfile(cx, out, "Mediator Profile", cols[s.mediator].name, .{ .lv = lm, .weight = role_w[1] }, weighted, try std.fmt.allocPrint(a, "Mediator probability modeled is {s}='{s}'.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) }));
-        try renderProfile(cx, out, "Treatment Profile", cols[s.treatment].name, .{ .lv = lt, .weight = role_w[2] }, weighted, null);
+        if (!m_cont) try renderProfile(cx, out, "Mediator Profile", cols[s.mediator].name, .{ .lv = lm, .weight = role_w[1] }, weighted, try std.fmt.allocPrint(a, "Mediator probability modeled is {s}='{s}'.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) }));
+        if (!t_cont) try renderProfile(cx, out, "Treatment Profile", cols[s.treatment].name, .{ .lv = lt, .weight = role_w[2] }, weighted, null);
 
         // p.2389: the default controlled mediator level is the last level
         // (indicator 0).
         const decomp = s.decomp != null;
-        try renderEffects(cx, out, &s, ds, by_row, q, cov, 0, null, decomp, kind);
+        try renderEffects(cx, out, &s, ds, by_row, q, cov, design, mstar0, null, decomp, kind);
         for (s.evaluations) |ev| {
             const mstar: f64 = switch (ev.mstar) {
                 .default, .last => 0,
@@ -1565,7 +1618,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                     return gap(cx, ev.line, "an EVALUATE mediator level '{s}' that is not a level of {s} is not verified", .{ want, cols[s.mediator].name });
                 },
             };
-            try renderEffects(cx, out, &s, ds, by_row, q, cov, mstar, ev.label, decomp and !ev.nodecomp, kind);
+            try renderEffects(cx, out, &s, ds, by_row, q, cov, design, mstar, ev.label, decomp and !ev.nodecomp, kind);
         }
     }
 }
