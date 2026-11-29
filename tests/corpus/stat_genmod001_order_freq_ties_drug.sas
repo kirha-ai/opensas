@@ -1,9 +1,9 @@
 /* STAT-GENMOD-001 close-out: ORDER=FREQ with tied CLASS level frequencies.
-   expect-rc: 2
-   SAS 9.4 (SAS/STAT 15.4), batched run 2026-11-29: with level counts
-   E 4, C 4, A 3, B 4, D 3 (data order E C A B D) SAS printed the levels
-   C B E D A; the tie rule is not identified, so opensas stops with a loud
-   gap and prints nothing. Data: the published SAS/STAT ch.51 Example 51.1
+   SAS 9.4 (SAS/STAT 15.4), runs of 2026-11-29: with level counts
+   E 4, C 4, A 3, B 4, D 3 (data order E C A B D) SAS prints the levels
+   C B E D A (Shell sort by descending frequency from formatted order; see
+   stat_genmod001_order_freq_ties.sas). Expected listing: the SAS listing of
+   this exact program. Data: the published SAS/STAT ch.51 Example 51.1
    rows (drug), reordered. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

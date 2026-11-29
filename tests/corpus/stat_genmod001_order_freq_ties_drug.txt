@@ -1,0 +1,67 @@
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+    Class Level Information
+ 
+Class      Levels    Values
+
+drug            5    C B E D A 
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -2.6163      0.6236     -3.8385     -1.3941         17.60        <.0001
+x                  1      1.9794      0.7660      0.4780      3.4808          6.68        0.0098
+drug         C     1     -0.8997      0.8149     -2.4969      0.6975          1.22        0.2696
+drug         B     1      0.8794      0.6203     -0.3363      2.0951          2.01        0.1563
+drug         E     1      2.8955      0.6092      1.7015      4.0896         22.59        <.0001
+drug         D     1      2.0407      0.6752      0.7173      3.3641          9.13        0.0025
+drug         A     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
