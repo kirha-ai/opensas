@@ -568,7 +568,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
 
     var totals: ?[]f64 = null;
     var rates: ?[]f64 = null;
-    if (s.rate_data) |rd| rates = try secondaryValues(cx, s, rd, "_rate_", stratum_rep.items, design_rows.items, n_strata);
+    if (s.rate_data) |rd| rates = try secondaryValues(cx, s, rd, "_rate_", stratum_rep.items, design_rows.items, n_strata, rep);
     switch (s.population) {
         .none => {},
         .rate => |r| {
@@ -579,7 +579,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
             totals = try a.alloc(f64, n_strata);
             @memset(totals.?, x);
         },
-        .total_data => |td| totals = try secondaryValues(cx, s, td, "_total_", stratum_rep.items, design_rows.items, n_strata),
+        .total_data => |td| totals = try secondaryValues(cx, s, td, "_total_", stratum_rep.items, design_rows.items, n_strata, rep),
     }
     if (totals) |list| {
         rates = try a.alloc(f64, n_strata);
@@ -860,12 +860,12 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         var widest: usize = 0;
         for (class_info.items) |ci| {
             vw = @max(vw, ds.columns.items[ci.col].name.len);
-            var len: usize = 0;
-            for (ci.levels) |text| len += text.len + 1;
-            widest = @max(widest, len);
+            // SAS-verified: each level takes the longest level plus one
+            // (`1.20 1.40 9.00 10.00` is 24 wide), at least the header's 6.
+            var longest: usize = 0;
+            for (ci.levels) |text| longest = @max(longest, text.len);
+            widest = @max(widest, ci.levels.len * (longest + 1));
         }
-        // The Values column is at least its six-character header wide
-        // (SAS-verified with the levels `a b` and ` a b`).
         widest = @max(widest, 6);
         try body.appendSlice(a, "\n\n");
         try centered(a, &body, "Class Level Information", vw + 16 + widest);
@@ -1118,18 +1118,38 @@ fn codeDesignRows(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.E
 /// Per-stratum values of a RATE= or TOTAL= secondary data set (`_RATE_`
 /// converted to a proportion). Without STRATA a one-observation data set
 /// applies to the whole sample (SAS-verified for TOTAL=).
-fn secondaryValues(cx: proc.ProcCtx, s: Spec, sd: *Dataset, comptime var_name: []const u8, reps: []const usize, rows: []const []const Value, n_strata: usize) diag.Error![]f64 {
+fn secondaryValues(cx: proc.ProcCtx, s: Spec, sd: *Dataset, comptime var_name: []const u8, reps: []const usize, rows: []const []const Value, n_strata: usize, by_rep: ?[]const Value) diag.Error![]f64 {
     const a = cx.arena;
     const ds = s.input.ds;
     const is_rate = comptime std.mem.eql(u8, var_name, "_rate_");
     const opt = if (is_rate) "RATE" else "TOTAL";
     const col = sd.indexOf(var_name) orelse return cx.diags.fail(error.ParseError, 0, "PROC SURVEYREG: the " ++ opt ++ "= data set {s} has no " ++ var_name ++ " variable", .{sd.name});
     if (sd.columns.items[col].type != .num) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYREG: " ++ var_name ++ " must be numeric", .{});
-    if (s.by_cols.len > 0) return gap(cx, 0, opt ++ "= data set with a BY statement is not implemented", .{});
+    // With BY, the secondary data set must carry the BY variables and only
+    // its observations of the current BY group count (SAS-verified, both the
+    // ERROR text and the per-group values).
+    var srows: []const []const Value = sd.rows.items;
+    if (s.by_cols.len > 0) {
+        const bym = try a.alloc(usize, s.by_cols.len);
+        for (s.by_cols, bym) |c, *m| {
+            const info = ds.columns.items[c];
+            m.* = sd.indexOf(info.name) orelse std.math.maxInt(usize);
+            if (m.* == std.math.maxInt(usize) or sd.columns.items[m.*].type != info.type)
+                return cx.diags.fail(error.ParseError, 0, "Not all BY variables from data set {s} are present in data set {s}; or some BY variables have different attributes in these two data sets.", .{ try memberName(a, ds.name), try memberName(a, sd.name) });
+        }
+        var kept: std.ArrayList([]const Value) = .empty;
+        for (sd.rows.items) |trow| {
+            var same = true;
+            for (s.by_cols, bym) |c, m| same = same and proc.cmpValue(by_rep.?[c], trow[m]) == .eq;
+            if (same) try kept.append(a, trow);
+        }
+        if (kept.items.len == 0) return gap(cx, 0, opt ++ "= data set without observations for a BY group is not verified", .{});
+        srows = kept.items;
+    }
     const out = try a.alloc(f64, n_strata);
     if (s.strata.len == 0) {
-        if (sd.rows.items.len != 1) return gap(cx, 0, opt ++ "= data set with several observations and no STRATA statement is not verified", .{});
-        out[0] = sd.rows.items[0][col].num;
+        if (srows.len != 1) return gap(cx, 0, opt ++ "= data set with several observations and no STRATA statement is not verified", .{});
+        out[0] = srows[0][col].num;
     } else {
         const match = try a.alloc(usize, s.strata.len);
         for (s.strata, match) |c, *m| {
@@ -1141,7 +1161,7 @@ fn secondaryValues(cx: proc.ProcCtx, s: Spec, sd: *Dataset, comptime var_name: [
         for (reps, out) |row_ix, *slot| {
             var found: ?f64 = null;
             // The first observation of a stratum counts (p.10131).
-            for (sd.rows.items) |trow| {
+            for (srows) |trow| {
                 var same = true;
                 for (s.strata, match) |c, m| same = same and proc.cmpValue(rows[row_ix][c], trow[m]) == .eq;
                 if (same) {
@@ -1170,19 +1190,26 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
     const a = cx.arena;
     const info = s.input.ds.columns.items[c];
     const spec = effectiveFormat(s, c);
+    var right_aligned = false;
     if (spec) |text| {
         const ps = format.parseSpec(text);
         var user = false;
         for (format.userFormats()) |uf| if (eq(uf.name, ps.name) and uf.is_char == ps.is_char and !uf.is_picture) {
             user = true;
         };
-        if (!user or ps.w > 0) return gap(cx, 0, "CLASS variable {s} with format {s} is not implemented (only width-less VALUE formats are verified)", .{ info.name, text });
+        // SAS-verified families: VALUE formats with or without a width,
+        // w.d / Fw.d, BESTw., DATEw., MONYYw. and $w. (levels are the
+        // formatted texts; the untrimmed text orders them, so right-aligned
+        // numbers sort by magnitude: `9 10 1.2 1.4` under BEST4.).
+        const builtin = if (ps.is_char) ps.name.len == 0 else (ps.name.len == 0 or oneOf(ps.name, &.{ "f", "best", "date", "monyy" }));
+        if (!user and !builtin) return gap(cx, 0, "CLASS variable {s} with format {s} is not implemented (verified: VALUE, w.d, BEST, DATE, MONYY, $w. formats)", .{ info.name, text });
         if ((info.type != .num) != ps.is_char) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYREG: format {s} does not match the type of variable {s}", .{ text, info.name });
+        right_aligned = builtin and !ps.is_char;
     }
     // ORDER=DATA / FREQ over the used observations only (SAS-verified: a
     // level first seen in an excluded observation, counts without them).
     _ = excluded;
-    const Lv = struct { text: []const u8, rep: Value, first: usize, count: usize, distinct: bool };
+    const Lv = struct { text: []const u8, key: []const u8, rep: Value, first: usize, count: usize, distinct: bool };
     var levels: std.ArrayList(Lv) = .empty;
     const of_row = try a.alloc(usize, rows.len);
     for (rows, 0..) |row, k| {
@@ -1191,7 +1218,9 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
             continue;
         }
         const v = row[c];
-        const text = if (spec) |f| std.mem.trim(u8, try format.apply(a, v, f), " ") else try levelText(a, v);
+        if (spec != null and isMissing(v)) return gap(cx, 0, "a formatted CLASS variable with missing levels under MISSING is not verified", .{});
+        const key = if (spec) |f| std.mem.trimEnd(u8, try format.apply(a, v, f), " ") else "";
+        const text = if (spec != null) std.mem.trim(u8, key, " ") else try levelText(a, v);
         var found: ?usize = null;
         for (levels.items, 0..) |l, li| {
             const same = if (spec == null and info.type == .num) proc.cmpValue(l.rep, v) == .eq else std.mem.eql(u8, l.text, text);
@@ -1208,7 +1237,7 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
             of_row[k] = li;
         } else {
             of_row[k] = levels.items.len;
-            try levels.append(a, .{ .text = text, .rep = v, .first = k, .count = 1, .distinct = false });
+            try levels.append(a, .{ .text = text, .key = if (right_aligned) key else text, .rep = v, .first = k, .count = 1, .distinct = false });
         }
     }
     for (levels.items) |l| if (s.truncate and l.text.len > 16) return gap(cx, 0, "TRUNCATE with a CLASS level longer than 16 characters is not implemented", .{});
@@ -1225,9 +1254,9 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
             return switch (self.order) {
                 .data => p.first < q.first,
                 // Ties in the formatted order (SAS-verified).
-                .freq => p.count > q.count or (p.count == q.count and (if (self.by_text) std.mem.order(u8, p.text, q.text) == .lt else proc.cmpValue(p.rep, q.rep) == .lt)),
+                .freq => p.count > q.count or (p.count == q.count and (if (self.by_text) std.mem.order(u8, p.key, q.key) == .lt else proc.cmpValue(p.rep, q.rep) == .lt)),
                 .internal => proc.cmpValue(p.rep, q.rep) == .lt,
-                .formatted => if (self.by_text) std.mem.order(u8, p.text, q.text) == .lt else proc.cmpValue(p.rep, q.rep) == .lt,
+                .formatted => if (self.by_text) std.mem.order(u8, p.key, q.key) == .lt else proc.cmpValue(p.rep, q.rep) == .lt,
             };
         }
     };
