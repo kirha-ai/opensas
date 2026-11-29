@@ -259,7 +259,7 @@ test "STAT-GENMOD-001 invalid declarations are user errors and valid unimplement
         .{ .source = "proc genmod; model y = x / dist=normal link=power; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x / dist=normal link=log type3; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x / offset=f; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c; model y = x c; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(desc); model y = x c; run;", .rc = 2 },
         .{ .source = "proc genmod; model y/f = x; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x x; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = g; by g; run;", .rc = 2 }, // constant regressor within a BY group
