@@ -517,7 +517,7 @@ fn within(old: f64, new: f64, criterion: f64) bool {
     return (if (@abs(old) > 0.01) change / @abs(old) else change) < criterion;
 }
 
-fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
+fn fixed(a: A, x: f64, decimals: usize) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
 }
 fn padRight(a: A, out: *Out, text: []const u8, width: usize) !void {
@@ -540,11 +540,36 @@ fn spanner(a: A, out: *Out, text: []const u8, width: usize) !void {
     try out.appendSlice(a, text);
     try out.appendNTimes(a, '-', room / 2);
 }
-/// ponytail: the reference shows fixed decimals for magnitudes in [1, 1000)
-/// (and a bare 0); how the listing formats react outside that range is not
-/// verified, so such values are a gap instead of a guessed layout.
-fn shown(x: f64) bool {
-    return @abs(x) >= 1 and @abs(x) < 1000;
+/// The display rule of the MI listing columns, derived from batched SAS 9.4
+/// runs (2026-11-29: Fitness1 columns scaled by 1e-9 to 1e15, both signs,
+/// BY groups of different magnitude; held-out values predicted first). A
+/// column has a width `w` and `d` decimals (12/6 for group means, EM
+/// estimates and the iteration history, 10/5 for the univariate statistics):
+///  - exact 0 is `0`;
+///  - `d` decimals when the integer part has at most w-d-2 digits and the
+///    rounded value keeps at least three significant digits;
+///  - otherwise, below 1, w-3 decimals when that keeps three significant
+///    digits (0.000046354, -0.000000172);
+///  - otherwise, at or above 1, the rounded integer when it fits in `w`
+///    (-17167, 293010775595);
+///  - otherwise BESTw. (4.635381E-8, 2.9301078E13).
+pub fn display(a: A, x: f64, w: usize, d: usize) error{OutOfMemory}!?[]const u8 {
+    if (x == 0) return "0";
+    const ax = @abs(x);
+    if (ax < std.math.pow(f64, 10, @floatFromInt(w - d - 2)) and @round(ax * std.math.pow(f64, 10, @floatFromInt(d))) >= 100) {
+        const text = try fixed(a, x, d);
+        // A value that rounds up to an extra integer digit is not verified.
+        const digits = (std.mem.indexOfScalar(u8, text, '.') orelse text.len) - @intFromBool(x < 0);
+        if (digits <= w - d - 2) return text;
+        return null;
+    }
+    if (ax < 1) {
+        if (@round(ax * std.math.pow(f64, 10, @floatFromInt(w - 3))) >= 100) return try fixed(a, x, w - 3);
+    } else if (ax < 1e15) {
+        const text = try std.fmt.allocPrint(a, "{d:.0}", .{x});
+        if (text.len <= w) return text;
+    }
+    return @import("../format.zig").bestNumW(a, x, w) catch null;
 }
 
 /// A pattern-table heading: a name with one lower-to-upper case boundary is
@@ -574,6 +599,18 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
     const sel = try select(a, s, rows);
     if (sel.x.len == 0) return gap(cx, 0, "the result for a group without usable observations is not verified", .{});
     var pats: std.ArrayList(Pattern) = .fromOwnedSlice(try patterns(a, s.vars.len, sel));
+    // SAS 9.4 (2026-11-29): without a partially observed observation the step
+    // stops with this ERROR and prints nothing (with or without EM/SIMPLE,
+    // also with all-missing observations added). Under BY the other groups
+    // are still printed; that per-group continuation is not implemented.
+    const full: u64 = if (s.vars.len >= 64) ~@as(u64, 0) else (@as(u64, 1) << @intCast(s.vars.len)) - 1;
+    const partial = for (pats.items) |pat| {
+        if (pat.mask != full) break true;
+    } else false;
+    if (!partial) {
+        if (s.by_cols.len > 0) return gap(cx, 0, "a BY group whose observations are all complete or all missing is not implemented", .{});
+        return cx.diags.fail(error.ParseError, 0, "Each observation has analysis variables either all missing or all observed in the data set.", .{});
+    }
     var c: Computed = .{ .sel = sel, .patterns = pats.items, .total = sel.empty_freq };
     for (sel.w) |f| c.total += f;
     if (sel.empty > 0) {
@@ -602,19 +639,24 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
 fn colWidth(name: []const u8) usize {
     return @max(16, name.len + 4);
 }
-fn estimates(a: A, out: *Out, names: []const []const u8, nw: usize, mean: []const f64, cov: []const f64) !void {
+fn cell(cx: proc.ProcCtx, x: f64, w: usize, d: usize) diag.Error![]const u8 {
+    if (try display(cx.arena, x, w, d)) |text| return text;
+    return gap(cx, 0, "the display of the value {e} (rounding up to an extra integer digit) is not verified", .{x});
+}
+fn estimates(cx: proc.ProcCtx, out: *Out, names: []const []const u8, nw: usize, mean: []const f64, cov: []const f64) !void {
+    const a = cx.arena;
     const p = names.len;
     try out.appendSlice(a, "_TYPE_    ");
     try padLeft(a, out, "_NAME_", nw);
     for (names) |n| try padRight(a, out, n, colWidth(n));
     try out.appendSlice(a, "\n\nMEAN      ");
     try out.appendNTimes(a, ' ', nw);
-    for (mean, names) |x, n| try padRight(a, out, try fixed(a, x, 6), colWidth(n));
+    for (mean, names) |x, n| try padRight(a, out, try cell(cx, x, 12, 6), colWidth(n));
     try out.append(a, '\n');
     for (names, 0..) |n, i| {
         try out.appendSlice(a, "COV       ");
         try padLeft(a, out, n, nw);
-        for (0..p) |j| try padRight(a, out, if (cov[i * p + j] == 0) "0" else try fixed(a, cov[i * p + j], 6), colWidth(names[j]));
+        for (0..p) |j| try padRight(a, out, try cell(cx, cov[i * p + j], 12, 6), colWidth(names[j]));
         try out.append(a, '\n');
     }
 }
@@ -631,11 +673,15 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         longest = @max(longest, n.len);
         h.* = heading(n.*) orelse return gap(cx, 0, "the Missing Data Patterns heading for variable {s} is not verified", .{n.*});
         // ponytail: SAS splits a long column heading at '_' or a case
-        // boundary (e.g. run_pulse_ / rate_x); only the unsplit shapes are
-        // verified: no '_' beyond 7 characters, no case boundary beyond 8,
-        // and beyond 12 characters only names without '_' or capitals.
+        // boundary (base_value -> base_ / value); the line-breaking rule for
+        // the longer shapes is not derived. Verified by SAS 9.4 runs
+        // (2026-11-29): names with '_' of at most 9 characters stay on one
+        // line (base_val, RUN_PULSE, A_B_C_D), one case boundary in at most
+        // 12 characters splits there only (abcdefgHi, BaseVal_X,
+        // OxygenUptake), and beyond 12 characters only names without '_' or
+        // capitals stay unsplit.
         const underscore = std.mem.indexOfScalar(u8, n.*, '_') != null;
-        if ((underscore and n.len > 7) or (h.top.len > 0 and n.len > 8)) return gap(cx, 0, "the column heading layout for variable {s} is not verified", .{n.*});
+        if ((underscore and n.len > 9) or (h.top.len > 0 and n.len > 12)) return gap(cx, 0, "the column heading layout for variable {s} is not verified", .{n.*});
         if (n.len > 12) for (n.*) |ch| if (ch == '_' or std.ascii.isUpper(ch)) return gap(cx, 0, "the column heading layout for variable {s} is not verified", .{n.*});
     }
     const nw = @max(8, longest);
@@ -644,28 +690,19 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
     // max(23, name) wide; a longer name is cut, which is a gap.
     if (data_set.len > 32) return gap(cx, 0, "the Model Information layout for a data set name longer than 32 characters is not verified", .{});
     const info_width = @max(23, data_set.len);
-    for (c.patterns) |pat| for (pat.means, 0..) |m, j| {
-        if (observed(pat.mask, j) and !shown(m)) return gap(cx, 0, "group mean display outside 1 <= |x| < 1000 is not verified", .{});
-    };
     const stats = try a.alloc(Univariate, p);
     const corr = try a.alloc(f64, p * p);
     if (s.simple) {
         for (stats, 0..) |*u, j| {
             u.* = univariate(c.sel, j);
             if (!(u.n > 1)) return gap(cx, 0, "SIMPLE statistics for a variable with fewer than two observed values are not verified", .{});
-            for ([_]f64{ u.mean, u.sd, u.min, u.max }) |x| if (!shown(x)) return gap(cx, 0, "univariate statistic display outside 1 <= |x| < 1000 is not verified", .{});
         }
         for (0..p) |i| for (0..p) |j| {
             corr[i * p + j] = if (i == j) 1 else pairwise(c.sel, i, j) orelse return gap(cx, 0, "an undefined pairwise correlation is not verified", .{});
+            // ponytail: correlations keep nine decimals; one that would show
+            // fewer than three significant digits has no verified display.
+            if (@round(@abs(corr[i * p + j]) * 1e9) < 100) return gap(cx, 0, "the display of the pairwise correlation {e} (below 1E-7 in magnitude) is not verified", .{corr[i * p + j]});
         };
-    }
-    if (c.em) |r| {
-        for (r.initial_mean, r.mean) |x, y| if (!shown(x) or !shown(y)) return gap(cx, 0, "EM estimate display outside 1 <= |x| < 1000 is not verified", .{});
-        for (r.initial_cov, r.cov) |x, y| if ((x != 0 and !shown(x)) or !shown(y)) return gap(cx, 0, "EM estimate display outside 1 <= |x| < 1000 is not verified", .{});
-        for (r.history) |it| {
-            if (!shown(it.neg2ll)) return gap(cx, 0, "-2 Log L display outside 1 <= |x| < 1000 is not verified", .{});
-            for (it.mean) |x| if (!shown(x)) return gap(cx, 0, "EM estimate display outside 1 <= |x| < 1000 is not verified", .{});
-        }
     }
 
     var body: Out = .empty;
@@ -719,7 +756,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         }
         try body.print(a, "{d:>12}", .{@as(u64, @intFromFloat(pat.freq))});
         try padRight(a, &body, try fixed(a, 100 * pat.freq / c.total, 2), 12);
-        for (pat.means, names, 0..) |m, n, j| try padRight(a, &body, if (observed(pat.mask, j)) try fixed(a, m, 6) else ".", colWidth(n));
+        for (pat.means, names, 0..) |m, n, j| try padRight(a, &body, if (observed(pat.mask, j)) try cell(cx, m, 12, 6) else ".", colWidth(n));
         try body.append(a, '\n');
     }
 
@@ -734,7 +771,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         for (names, stats) |n, u| {
             try padLeft(a, &body, n, nw);
             try body.print(a, "{d:>12}", .{@as(u64, @intFromFloat(u.n))});
-            for ([_]f64{ u.mean, u.sd, u.min, u.max }) |x| try padRight(a, &body, try fixed(a, x, 5), 14);
+            for ([_]f64{ u.mean, u.sd, u.min, u.max }) |x| try padRight(a, &body, try cell(cx, x, 10, 5), 14);
             try body.print(a, "{d:>12}", .{@as(u64, @intFromFloat(c.total - u.n))});
             try padRight(a, &body, try fixed(a, 100 * (c.total - u.n) / c.total, 2), 11);
             try body.append(a, '\n');
@@ -754,7 +791,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
     if (c.em) |r| {
         try body.appendSlice(a, "\n\n");
         try title(a, &body, "Initial Parameter Estimates for EM", 10 + nw + means_width, false);
-        try estimates(a, &body, names, nw, r.initial_mean, r.initial_cov);
+        try estimates(cx, &body, names, nw, r.initial_mean, r.initial_cov);
         if (s.em.?.itprint) {
             try body.appendSlice(a, "\n\n");
             // The first mean column is one narrower than colWidth and the
@@ -766,14 +803,14 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
             try body.appendSlice(a, "\n\n");
             for (r.history, 0..) |it, k| {
                 try body.print(a, "{d:>11}", .{k});
-                try padRight(a, &body, try fixed(a, it.neg2ll, 6), 16);
-                for (it.mean, names, 0..) |x, n, j| try padRight(a, &body, try fixed(a, x, 6), colWidth(n) - @intFromBool(j == 0));
+                try padRight(a, &body, try cell(cx, it.neg2ll, 12, 6), 16);
+                for (it.mean, names, 0..) |x, n, j| try padRight(a, &body, try cell(cx, x, 12, 6), colWidth(n) - @intFromBool(j == 0));
                 try body.append(a, '\n');
             }
         }
         try body.appendSlice(a, "\n\n");
         try title(a, &body, "EM (MLE) Parameter Estimates", 10 + nw + means_width, false);
-        try estimates(a, &body, names, nw, r.mean, r.cov);
+        try estimates(cx, &body, names, nw, r.mean, r.cov);
     }
     try out.appendSlice(a, body.items);
 }

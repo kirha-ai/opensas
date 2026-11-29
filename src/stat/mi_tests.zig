@@ -180,12 +180,11 @@ test "STAT-MI-001 invalid declarations are user errors and unimplemented ones ar
         .{ "proc mi seed=1 nimpute=0; freq n; freq g;", 2 },
         .{ "proc mi seed=1 nimpute=0; em; em;", 2 },
         .{ "proc mi seed=1 nimpute=0; var Height n; freq n;", 2 },
-        // The group mean of n over the complete rows is 0.52, outside the
-        // verified display range.
-        .{ "proc mi seed=1 nimpute=0; var Height Weight n;", 2 },
-        // Column headings SAS would split onto two lines are not verified.
+        // Column headings SAS would split onto two lines are not verified:
+        // '_' beyond 9 characters, two case boundaries, one beyond 12.
         .{ "proc mi data=sample(rename=(Height=Height_cm_x)) seed=1 nimpute=0 simple; var Height_cm_x Weight;", 2 },
-        .{ "proc mi data=sample(rename=(Weight=WeightKilo)) seed=1 nimpute=0; var Height WeightKilo;", 2 },
+        .{ "proc mi data=sample(rename=(Weight=WeightInKilo)) seed=1 nimpute=0; var Height WeightInKilo;", 2 },
+        .{ "proc mi data=sample(rename=(Weight=weightinKilograms)) seed=1 nimpute=0; var Height weightinKilograms;", 2 },
         .{ "proc mi data=sample(rename=(Weight=weightinkilograms_)) seed=1 nimpute=0; var Height weightinkilograms_;", 2 },
     }) |case| {
         const got = try fx.outcome(case[0]);
@@ -362,4 +361,43 @@ test "STAT-MI-001 OUTEM data set, NOPRINT and BY boundaries" {
     // Neither SIMPLE nor EM was requested.
     try expect(std.mem.indexOf(u8, shown.out, "Univariate") == null and std.mem.indexOf(u8, shown.out, "EM (MLE)") == null);
     try expect(std.mem.endsWith(u8, shown.out, "    5    .         X       .               2        6.45               .        9.885000               .\n"));
+}
+
+test "STAT-MI-001 listing display rule for any magnitude matches SAS samples" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Values and texts from SAS 9.4 listings (2026-11-29): w=12/d=6 columns
+    // (group means, EM estimates, iteration history) and w=10/d=5 columns
+    // (univariate statistics).
+    for ([_]struct { f64, usize, usize, []const u8 }{
+        .{ 0, 12, 6, "0" },
+        .{ 47.116179, 12, 6, "47.116179" },
+        .{ -3433.3333333, 12, 6, "-3433.333333" },
+        .{ -17166.666667, 12, 6, "-17167" },
+        .{ 293010775595.0, 12, 6, "293010775595" },
+        .{ 1028852813900.0, 12, 6, "1.0288528E12" },
+        .{ -171666666667.0, 12, 6, "-1.716667E11" },
+        .{ 0.00017186364, 12, 6, "0.000172" },
+        .{ 0.000046353810, 12, 6, "0.000046354" },
+        .{ -1.7166667e-7, 12, 6, "-0.000000172" },
+        .{ 1.80312983e-7, 12, 6, "0.000000180" },
+        .{ 4.6353810e-8, 12, 6, "4.635381E-8" },
+        .{ 2.930107756e-17, 12, 6, "2.930108E-17" },
+        .{ 942.32357143, 10, 5, "942.32357" },
+        .{ 1201.1, 10, 5, "1201" },
+        .{ -3437.2727273, 10, 5, "-3437" },
+        .{ -171863636.36, 10, 5, "-171863636" },
+        .{ -1718636363.6, 10, 5, "-1.71864E9" },
+        .{ 0.00054130470, 10, 5, "0.0005413" },
+        .{ -0.00017186364, 10, 5, "-0.0001719" },
+        .{ 0.0000054130470, 10, 5, "5.41305E-6" },
+        .{ 0.0010143238, 10, 5, "0.00101" },
+    }) |case| {
+        const got = (try mi.display(a, case[0], case[1], case[2])).?;
+        if (!std.mem.eql(u8, got, case[3])) std.debug.print("display {e}: got {s}, want {s}\n", .{ case[0], got, case[3] });
+        try std.testing.expectEqualStrings(case[3], got);
+    }
+    // A value that rounds up to an extra integer digit has no verified text.
+    try std.testing.expect((try mi.display(a, 9999.9999999, 12, 6)) == null);
 }
