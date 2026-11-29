@@ -25,9 +25,9 @@ Variables      4
 #  Variable  Type  Len  Format     Informat  Label
 1  t         Num     8
 2  name      Char   20
-3  id        Num     8
-4  v         Num     8  DOLLAR8.2            Value label
-Obs   ghost   id
+3  v         Num     8  DOLLAR8.2            Value label
+4  id        Num     8
+Obs   id
 
-  1       .    1
-  2       .    2
+  1    1
+  2    2

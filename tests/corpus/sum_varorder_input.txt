@@ -26,6 +26,6 @@ Obs   Runner   Pts   Total
 
   1   Mia        5       5
   2   Noah       8      13
-Obs   Runner   Pts   Cnt
+Obs   Cnt   Runner   Pts
 
-  1   Mia        5     1
+  1     1   Mia        5
