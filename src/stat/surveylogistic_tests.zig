@@ -88,7 +88,12 @@ test "STAT-SURVEYLOGISTIC-001 user errors are rc 1 and unimplemented features rc
         .{ "proc surveylogistic; model y=x; weight g;", 1 },
         .{ "proc surveylogistic; model y(event='7')=x; strata st; weight w;", 1 },
         .{ "proc surveylogistic varmethod=brr; model y=x;", 2 },
-        .{ "proc surveylogistic nomcar; model y=x;", 2 },
+        .{ "proc surveylogistic nomcar; model y=x; freq w;", 2 }, // NOMCAR with FREQ
+        .{ "proc surveylogistic nomcar missing; model y=x; strata st;", 2 },
+        .{ "proc surveylogistic nomcar rate=0.1; model y=x; strata st;", 2 },
+        .{ "proc surveylogistic nosort; model y=x; strata st; cluster x;", 2 }, // PSUs not grouped
+        .{ "proc surveylogistic namelen=10; model y=x;", 2 },
+        .{ "proc surveylogistic varmethod=jackknife; model y=x;", 2 },
         .{ "proc surveylogistic; model y=x / link=probit;", 2 },
         .{ "proc surveylogistic; model y=x / clodds;", 2 },
         .{ "proc surveylogistic; class g; model y=g;", 2 },
@@ -100,8 +105,6 @@ test "STAT-SURVEYLOGISTIC-001 user errors are rc 1 and unimplemented features rc
         .{ "proc surveylogistic; model y=x; domain st;", 2 },
         .{ "proc surveylogistic; model y=x*x;", 2 },
         .{ "proc surveylogistic; model y=x w; strata st; weight w;", 2 }, // two restrictions
-        .{ "proc surveylogistic missing; model y=x; strata st;", 2 },
-        .{ "proc surveylogistic; model y=x; cluster st cl;", 2 }, // several CLUSTER variables
         .{ "proc surveylogistic; model y=x; repweights w;", 2 },
     }) |case| {
         const r = try fx.rc(case[0]);
@@ -122,6 +125,10 @@ test "STAT-SURVEYLOGISTIC-001 user errors are rc 1 and unimplemented features rc
         "proc surveylogistic rate=0.1; model y=x; strata st; cluster cl; weight w;", // RATE=
         "proc surveylogistic; strata st; cluster cl; weight w; freq w; model y(event='1')=x;", // FREQ
         "proc surveylogistic; strata st; cluster cl; weight w; weight x; model y(event='1')=x;", // first WEIGHT used (p.9827)
+        "proc surveylogistic missing; model y=x; strata st;", // MISSING without missing design values
+        "proc surveylogistic; model y=x; cluster st cl;", // several CLUSTER variables
+        "proc surveylogistic nomcar; model y=x; strata st; cluster cl; weight w;", // NOMCAR
+        "proc surveylogistic nosort namelen=30; model y=x; strata st; cluster cl; weight w;", // grouped data
     }) |src| {
         const ok = try fx.rc(src);
         try expectEqual(@as(u8, 0), ok[0]);

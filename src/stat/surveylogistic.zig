@@ -48,6 +48,12 @@ pub const Spec = struct {
     freq: ?usize = null,
     by_desc: []const bool = &.{},
     notsorted: bool = false,
+    /// NOMCAR (p.9806): observations with missing MODEL values stay in the
+    /// variance design as the out-of-domain part.
+    nomcar: bool = false,
+    /// NOSORT (p.9806): accepted when the data are grouped by STRATA and
+    /// CLUSTER, where it cannot change the result.
+    nosort: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -218,6 +224,18 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "noprint") and !valued) {
             s.noprint = true;
             i += 1;
+        } else if (eq(word, "nomcar") and !valued) {
+            s.nomcar = true;
+            i += 1;
+        } else if (eq(word, "nosort") and !valued) {
+            s.nosort = true;
+            i += 1;
+        } else if (eq(word, "namelen") and valued) {
+            // Effect names longer than n are truncated (p.9806); every name
+            // this listing prints fits in 20 or the layout gap fires first.
+            i += 2;
+            const x = try number(cx, t, &i);
+            if (!(x >= 20 and x <= 200 and x == @trunc(x))) return gap(cx, t[i - 1].line, "NAMELEN= values outside 20 to 200 are not verified", .{});
         } else if (oneOf(word, &.{ "nomcar", "nosort", "namelen", "inest", "noprint", "plots", "plot", "ordinal" })) {
             return gap(cx, t[i].line, "option {s} is not implemented", .{word});
         } else if (eq(word, "order") and valued) {
@@ -466,8 +484,19 @@ fn sandwich(a: A, bread: []const f64, meat: []const f64, p: usize) ![]f64 {
     return v;
 }
 
-/// Fit and inference for one validated design. `rows` are the slice rows.
-pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: design.Design) diag.Error!Result {
+/// Rank correlation categorizes the predicted mean score (for a binary
+/// response, a predicted probability) into intervals of length 1/500
+/// (p.9872); pairs in one interval are tied.
+fn binned(a: A, probabilities: []const f64) ![]f64 {
+    const out = try a.alloc(f64, probabilities.len);
+    for (probabilities, out) |v, *o| o.* = @floor(v * 500);
+    return out;
+}
+
+/// Fit and inference for one validated design. `rows` are the slice rows;
+/// `dom` (NOMCAR) marks the rows in the analysis domain, the others only
+/// keep their place in the variance design with zero contributions.
+pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: design.Design, dom: ?[]const bool) diag.Error!Result {
     const a = cx.arena;
     const n = d0.kept.len;
     // FREQ (p.9820): each observation counts f times, so the analysis weight
@@ -494,8 +523,11 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: desig
     };
     const p = s.covariates.len + 1;
     const resp = s.response.?;
+    const inside = try a.alloc(bool, n);
+    for (d.kept, inside) |r, *v| v.* = if (dom) |m| m[r] else true;
     var levels: std.ArrayList(Level) = .empty;
-    for (d.kept, d.weight, fq) |r, w, f| {
+    for (d.kept, d.weight, fq, inside) |r, w, f, in| {
+        if (!in) continue;
         const v = rows[r][resp].num;
         const c: usize = @intFromFloat(f);
         for (levels.items) |*l| {
@@ -528,36 +560,71 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: desig
             event = found orelse return cx.diags.fail(error.ParseError, s.model_line, "PROC SURVEYLOGISTIC: the response level {s} specified in the EVENT= option is not found", .{text});
         },
     }
+    // Out-of-domain rows get x = y = mu = 0: no score contribution (p.9863).
     const x = try a.alloc(f64, n * p);
     const y = try a.alloc(f64, n);
-    for (d.kept, 0..) |r, k| {
+    @memset(x, 0);
+    @memset(y, 0);
+    var nd: usize = 0;
+    for (d.kept, inside, 0..) |r, in, k| {
+        if (!in) continue;
+        nd += 1;
         x[k * p] = 1;
         for (s.covariates, 1..) |c, j| x[k * p + j] = rows[r][c].num;
         y[k] = if (rows[r][resp].num == ordered[event].value) 1 else 0;
     }
-    const fit = kernel.fitWeighted(a, x, y, n, p, null, d.weight, .{ .technique = .fisher }) catch
+    // The fit and every domain total use the in-domain rows only.
+    const xd = try a.alloc(f64, nd * p);
+    const yd = try a.alloc(f64, nd);
+    const wd = try a.alloc(f64, nd);
+    const fd = try a.alloc(f64, nd);
+    var ndtot: f64 = 0;
+    var sum_wd: f64 = 0;
+    {
+        var m: usize = 0;
+        for (inside, 0..) |in, k| {
+            if (!in) continue;
+            @memcpy(xd[m * p .. (m + 1) * p], x[k * p .. (k + 1) * p]);
+            yd[m] = y[k];
+            wd[m] = d.weight[k];
+            fd[m] = fq[k];
+            ndtot += fq[k];
+            sum_wd += d.weight[k];
+            m += 1;
+        }
+    }
+    const fit = kernel.fitWeighted(a, xd, yd, nd, p, null, wd, .{ .technique = .fisher }) catch
         return gap(cx, s.model_line, "the listing for a model whose maximum likelihood fit does not converge or has separated or singular data is not implemented", .{});
     if (!fit.converged) return gap(cx, s.model_line, "the listing for a model without convergence is not implemented", .{});
-    const meat = try meatMatrix(a, d, x, y, fit.probabilities, p, ntot, copies);
+    const mu = try a.alloc(f64, n);
+    @memset(mu, 0);
+    {
+        var m: usize = 0;
+        for (inside, mu) |in, *v| if (in) {
+            v.* = fit.probabilities[m];
+            m += 1;
+        };
+    }
+    const meat = try meatMatrix(a, d, x, y, mu, p, ntot, copies);
     const cov = try sandwich(a, fit.covariance, meat, p);
     const df = if (s.roles.clusters.len > 0) d.clusters() - d.strata() else @as(usize, @intFromFloat(ntot)) - d.strata();
     // Wald, one restriction: F = b^2 / V (p.9856, r = 1).
     const wald_f = fit.coefficients[1] * fit.coefficients[1] / cov[p + 1];
     // Likelihood ratio with normalized weights (p.9854): Q = (n / sum w) LR.
-    const nf = ntot;
-    const lr = (nf / d.sum_weights) * 2 * (fit.log_likelihood - fit.null_log_likelihood);
+    const nf = ndtot;
+    const lr = (nf / sum_wd) * 2 * (fit.log_likelihood - fit.null_log_likelihood);
     // Design effect of the slope (p.9854): V_rr / V_rr^srs, V^srs the
     // Taylor-series covariance of the same fit under simple random sampling
     // (one stratum, every observation its own PSU, no FPC). It reproduces the
     // reference correction; the inverse normalized information does not.
-    const srs = try sandwich(a, fit.covariance, try srsMeat(a, d0.weight, fq, x, y, fit.probabilities, p), p);
+    const srs = try sandwich(a, fit.covariance, try srsMeat(a, d0.weight, fq, x, y, mu, p), p);
     const correction = cov[p + 1] / srs[p + 1];
     // Score at the intercept-only fit: g' G~^-1 g with g the weighted score
     // vector and G~ the design meat matrix, both evaluated at the null fit.
     var events: f64 = 0;
     for (y, d.weight) |v, w| events += v * w;
     const mu0 = try a.alloc(f64, n);
-    @memset(mu0, events / d.sum_weights);
+    for (inside, mu0) |in, *v| v.* = if (in) events / sum_wd else 0;
     const g = try a.alloc(f64, p);
     @memset(g, 0);
     for (0..n) |k| for (0..p) |j| {
@@ -572,22 +639,22 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: desig
         .d = d,
         .levels = ordered,
         .event = event,
-        .n = n,
+        .n = nd,
         .p = p,
         .coefficients = fit.coefficients,
         .covariance = cov,
         .neg2ll = -2 * fit.log_likelihood,
         .neg2ll_null = -2 * fit.null_log_likelihood,
-        .sum_weights = d.sum_weights,
+        .sum_weights = sum_wd,
         .df = df,
         .lr_f = if (s.roles.strata.len > 0 or s.roles.clusters.len > 0) lr / correction else lr,
         .correction = correction,
         .score_f = score,
         .wald_f = wald_f,
-        .assoc = kernel.associationWeighted(y, fit.probabilities, fq),
-        .freq_total = ntot,
+        .assoc = kernel.associationWeighted(yd, try binned(a, fit.probabilities), fd),
+        .freq_total = ndtot,
         .read = d.read,
-        .sum_weights_read = d.sum_weights,
+        .sum_weights_read = sum_wd,
         .rao_scott = s.roles.strata.len > 0 or s.roles.clusters.len > 0,
     };
 }
@@ -599,17 +666,25 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     if (rv.type != .num or rv.format != null) return gap(cx, s.model_line, "character or formatted response variables are not implemented", .{});
     if (s.covariates.len == 0) return gap(cx, s.model_line, "the intercept-only model listing is not implemented", .{});
     if (s.covariates.len > 1) return gap(cx, s.model_line, "global tests with more than one restriction (second-order Rao-Scott default) are not implemented", .{});
-    if (s.roles.clusters.len > 1) return gap(cx, 0, "Model Information for several CLUSTER variables is not verified", .{});
-    if (s.roles.missing and s.roles.fpc != .none) return gap(cx, 0, "the Variance Estimation table with MISSING and RATE= is not verified", .{});
+    if (s.nomcar) {
+        if (s.freq != null) return gap(cx, 0, "NOMCAR with FREQ is not verified", .{});
+        if (s.roles.missing) return gap(cx, 0, "NOMCAR with MISSING is not verified", .{});
+        if (s.roles.fpc != .none) return gap(cx, 0, "the Variance Estimation table with NOMCAR and RATE= is not verified", .{});
+    }
     if (s.roles.fpc == .total) return gap(cx, 0, "the listing with TOTAL= (finite population correction) is not verified", .{});
 }
 
-/// Missing design value, as in surveyfreq_design (blank text or missing number).
-fn designMissing(v: Value) bool {
-    return switch (v) {
-        .num => |x| std.math.isNan(x),
-        .str => |text| std.mem.trim(u8, text, " ").len == 0,
-    };
+/// True when every stratum and every PSU occupies one contiguous run of the
+/// valid observations, so NOSORT (no internal sort) cannot change the design.
+fn grouped(d: design.Design) bool {
+    // Strata and PSU ids are numbered by first appearance, so a run that is
+    // left and later re-entered shows up as a decreasing id.
+    var k: usize = 1;
+    while (k < d.psu.len) : (k += 1) {
+        if (d.psu[k] < d.psu[k - 1]) return false;
+        if (d.psu_stratum[d.psu[k]] < d.psu_stratum[d.psu[k - 1]]) return false;
+    }
+    return true;
 }
 
 /// Fit one BY group (or the whole input). Every check runs before any text.
@@ -620,6 +695,8 @@ pub fn planGroup(cx: proc.ProcCtx, s: Spec, all: []const []const Value) diag.Err
     // Missing response or covariate values exclude the observation (p.9839);
     // the sum of weights read counts every valid weight.
     var rows: std.ArrayList([]const Value) = .empty;
+    // Under NOMCAR: false for the out-of-domain rows (missing MODEL values).
+    var dom: std.ArrayList(bool) = .empty;
     var missing_model: usize = 0;
     var sum_read: f64 = 0;
     var freq_read: f64 = 0;
@@ -639,41 +716,40 @@ pub fn planGroup(cx: proc.ProcCtx, s: Spec, all: []const []const Value) diag.Err
         if (!invalid_freq and !invalid_weight) sum_read += w * f;
         var missing = std.math.isNan(obs[resp].num);
         for (s.covariates) |c| missing = missing or std.math.isNan(obs[c].num);
-        // ponytail: the reference counts each exclusion once; an observation
-        // excluded for several reasons is not verified.
-        if (@as(u8, @intFromBool(missing)) + @intFromBool(invalid_freq) + @intFromBool(invalid_weight) > 1)
-            return gap(cx, 0, "an observation excluded for several reasons is not verified", .{});
+        // Each exclusion is counted once (two batched SAS runs): a missing
+        // MODEL value first, then a nonpositive or missing FREQ or WEIGHT
+        // value, then a missing STRATA/CLUSTER value (no note).
+        if (missing) {
+            missing_model += 1;
+            // NOMCAR keeps it in the design when its weight is valid.
+            if (s.nomcar and !invalid_freq and !invalid_weight) {
+                try rows.append(a, obs);
+                try dom.append(a, false);
+            }
+            continue;
+        }
         if (invalid_freq) {
             bad_freq += 1;
             continue;
         }
-        if (missing) {
-            missing_model += 1;
-            continue;
-        }
         try rows.append(a, obs);
-    }
-    if (s.roles.missing) {
-        var any = false;
-        for (rows.items) |obs| {
-            for (s.roles.strata) |c| any = any or designMissing(obs[c]);
-            for (s.roles.clusters) |c| any = any or designMissing(obs[c]);
-        }
-        if (!any) return gap(cx, 0, "the MISSING option listing without missing STRATA or CLUSTER values is not verified", .{});
+        try dom.append(a, true);
     }
     const d = try design.build(a, rows.items, s.roles);
-    if (d.kept.len == 0) return gap(cx, 0, "the result for an input without valid observations is not verified", .{});
+    var used: usize = 0;
+    for (d.kept) |k| used += @intFromBool(dom.items[k]);
+    if (used == 0) return gap(cx, 0, "the result for an input without valid observations is not verified", .{});
+    if (s.nosort and !grouped(d)) return gap(cx, 0, "NOSORT with data not grouped by the STRATA and CLUSTER variables is not verified", .{});
     if (d.singlePsuStratum()) {
         if (d.strata() < 2) return gap(cx, 0, "variance estimation without any stratum of two or more clusters is not implemented", .{});
         try cx.diags.note(0, "Only one cluster in a stratum. The estimate of variance will omit this stratum.", .{});
     }
     const df = if (s.roles.clusters.len > 0) d.clusters() - d.strata() else d.kept.len - d.strata();
     if (df == 0) return gap(cx, 0, "inference with zero design degrees of freedom is not implemented", .{});
-    var r = try analyze(cx, s, rows.items, d);
+    var r = try analyze(cx, s, rows.items, d, if (s.nomcar) dom.items else null);
     r.read = all.len;
     r.sum_weights_read = sum_read;
     r.freq_read = freq_read;
-    if (s.freq != null and missing_model + d.bad_design > 0) return gap(cx, 0, "FREQ with observations excluded for missing MODEL or design values is not verified", .{});
     r.missing_model = missing_model;
     r.nonpositive_weight = d.bad_weight + bad_freq;
     return r;
@@ -688,6 +764,14 @@ fn fixed(a: A, x: f64, comptime decimals: u8) ![]const u8 {
     const text = try std.fmt.allocPrint(a, "{d:." ++ std.fmt.comptimePrint("{d}", .{decimals}) ++ "}", .{x});
     if (text[0] == '-' and std.mem.indexOfAny(u8, text, "123456789") == null) return text[1..];
     return text;
+}
+/// Estimate column: four decimals, five for 0.001 <= |x| < 0.01 (three
+/// significant digits; SAS 9.4 verified 0.00924, -0.00910, -0.0199).
+fn estimate(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
+    const ax = @abs(x);
+    if (ax >= 0.00995) return fixed(cx.arena, x, 4);
+    if (ax < 0.000995) return gap(cx, 0, "displaying an estimate below 0.001 in magnitude is not verified", .{});
+    return fixed(cx.arena, x, 5);
 }
 fn pvalue(a: A, p: f64) ![]const u8 {
     if (p < 0.0001) return "<.0001";
@@ -748,7 +832,8 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         try pair(cx, &b, "Number of Strata", try count(a, r.d.strata()), lw, mw);
     }
     if (s.roles.clusters.len > 0) {
-        try pair(cx, &b, "Cluster Variable", ds.columns.items[s.roles.clusters[0]].name, lw, mw);
+        // Several CLUSTER variables: "Cluster Variables", one name per line.
+        for (s.roles.clusters, 0..) |c, k| try pair(cx, &b, if (k > 0) "" else if (s.roles.clusters.len > 1) "Cluster Variables" else "Cluster Variable", ds.columns.items[c].name, lw, mw);
         try pair(cx, &b, "Number of Clusters", try count(a, r.d.clusters()), lw, mw);
     }
     if (s.roles.weight) |wc| try pair(cx, &b, "Weight Variable", ds.columns.items[wc].name, lw, mw);
@@ -760,12 +845,15 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     if (fpc) {
         try centered(a, &b, "Variance Estimation", 55);
         try b.append(a, '\n');
-        try b.appendSlice(a, "Method                                    Taylor Series\nVariance Adjustment             Degrees of Freedom (DF)\nFinite Population Correction                       Used\n\n\n");
+        try b.appendSlice(a, "Method                                    Taylor Series\n");
+        if (s.roles.missing) try b.appendSlice(a, "Missing Levels                       Included (MISSING)\n");
+        try b.appendSlice(a, "Variance Adjustment             Degrees of Freedom (DF)\nFinite Population Correction                       Used\n\n\n");
     } else {
         try centered(a, &b, "Variance Estimation", 46);
         try b.append(a, '\n');
         try b.appendSlice(a, "Method                           Taylor Series\n");
         if (s.roles.missing) try b.appendSlice(a, "Missing Levels              Included (MISSING)\n");
+        if (s.nomcar) try b.appendSlice(a, "Missing Values                          NOMCAR\n");
         try b.appendSlice(a, "Variance Adjustment    Degrees of Freedom (DF)\n\n\n");
     }
     try row(cx, &b, 39, "Number of Observations Read", &.{try count(a, r.read)}, &.{39});
@@ -794,8 +882,9 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     }
     try b.append(a, '\n');
     try b.print(a, "Probability modeled is {s}={s}.\n", .{ rname, try format.bestNum(a, r.levels[r.event].value) });
-    if (r.missing_model == 1) try b.appendSlice(a, "\nNOTE: 1 observation was deleted due to missing values for the response or explanatory variables.\n");
-    if (r.missing_model > 1) try b.print(a, "\nNOTE: {d} observations were deleted due to missing values for the response or explanatory variables.\n", .{r.missing_model});
+    // Under NOMCAR the missing-value deletions get no note (reference).
+    if (r.missing_model == 1 and !s.nomcar) try b.appendSlice(a, "\nNOTE: 1 observation was deleted due to missing values for the response or explanatory variables.\n");
+    if (r.missing_model > 1 and !s.nomcar) try b.print(a, "\nNOTE: {d} observations were deleted due to missing values for the response or explanatory variables.\n", .{r.missing_model});
     if (r.nonpositive_weight == 1) try b.appendSlice(a, "\nNOTE: 1 observation having nonpositive frequency or weight was excluded since it does not contribute to the analysis.\n");
     if (r.nonpositive_weight > 1) try b.print(a, "\nNOTE: {d} observations having nonpositive frequencies or weights were excluded since they do not contribute to the analysis.\n", .{r.nonpositive_weight});
     try b.appendSlice(a, "\n\n");
@@ -830,7 +919,9 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
         const name = if (j == 0) "Intercept" else ds.columns.items[s.covariates[j - 1]].name;
         const se = @sqrt(r.covariance[j * r.p + j]);
         const tv = r.coefficients[j] / se;
-        try row(cx, &b, 56, name, &.{ try fixed(a, r.coefficients[j], 4), try fixed(a, se, 4), try fixed(a, tv, 2), try pvalue(a, reg.tProbability(tv, r.df)) }, &.{ 21, 33, 44, 56 });
+        // ponytail: standard errors below 0.01 may need the extra decimal too.
+        if (se < 0.00995) return gap(cx, 0, "displaying a standard error below 0.01 is not verified", .{});
+        try row(cx, &b, 56, name, &.{ try estimate(cx, r.coefficients[j]), try fixed(a, se, 4), try fixed(a, tv, 2), try pvalue(a, reg.tProbability(tv, r.df)) }, &.{ 21, 33, 44, 56 });
     }
     try b.append(a, '\n');
     try centered(a, &b, try std.fmt.allocPrint(a, "NOTE: The degrees of freedom for the t tests is {d}.", .{r.df}), 56);
