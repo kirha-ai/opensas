@@ -588,6 +588,35 @@ fn columnLabel(a: A, d: matrix.Design, column: matrix.Column) ![]const u8 {
     return label.items;
 }
 
+/// Length of an OUTPARM= CLASS column (SAS 9.4 G004 probes 6-10): the format's
+/// width when it is explicit (5.1 -> 5, $10. -> 10); for a width-less format
+/// its default width: a VALUE format's longest label, used or not (lng. -> 24,
+/// $cf. -> 14); $CHAR./$UPCASE. the variable length; the probed numeric
+/// built-ins below. No format: the character length, numeric 12. Any other
+/// width-less format fails loud: its default was not checked against SAS.
+fn parmClassWidth(cx: proc.ProcCtx, col: @import("../dataset.zig").Column) diag.Error!usize {
+    const fmt = @import("../format.zig");
+    const f = col.format orelse return if (col.type == .char) col.len orelse 8 else 12;
+    const spec = fmt.parseSpec(f);
+    if (spec.w > 0) return spec.w;
+    for (fmt.userFormats()) |uf| if (uf.is_char == spec.is_char and std.ascii.eqlIgnoreCase(uf.name, spec.name)) {
+        if (uf.is_picture) break;
+        var w: usize = 0;
+        for (uf.entries) |e| w = @max(w, e.label.len);
+        return w;
+    };
+    if (spec.is_char) {
+        if (eq(spec.name, "char") or eq(spec.name, "upcase")) return col.len orelse 8;
+    } else {
+        const probed = [_]struct { []const u8, usize }{
+            .{ "words", 10 }, .{ "best", 12 },   .{ "date", 7 }, .{ "comma", 6 }, .{ "dollar", 6 },
+            .{ "z", 1 },      .{ "f", 1 },       .{ "percent", 6 }, .{ "e", 12 }, .{ "yymmdd", 8 },
+        };
+        for (probed) |entry| if (eq(spec.name, entry[0])) return entry[1];
+    }
+    return proc.failGap(cx.diags, 0, "PROC GLMMOD: OUTPARM= with CLASS variable {s} formatted {s} (no width) is not implemented", .{ col.name, f });
+}
+
 fn sameColumns(x: matrix.Design, y: matrix.Design) bool {
     if (x.p != y.p) return false;
     for (x.columns, y.columns) |l, r| if (!std.mem.eql(u8, l.effect_name, r.effect_name)) return false;
@@ -852,15 +881,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         for (reference.classes) |class| {
             const original = ds.columns.items[class.column];
             _ = try outputColumn(cx, output, original.name, .char);
-            // SAS 9.4 G004 probes 6-7: a CLASS variable whose format has an
-            // explicit width (5.1, 3., $10.) is stored with that width; without
-            // a format, a character variable keeps its length, a numeric one 12.
-            // ponytail: a width-less format takes the format's default width in
-            // SAS (WORDS. 10; a VALUE format its longest label); that table is
-            // not wired here: 12 (numeric) or the length, widened to the longest
-            // level label, stays (unverified, STAT-GLMMOD-004 PARK).
-            const fw = if (original.format) |f| @import("../format.zig").parseSpec(f).w else 0;
-            var width = if (fw > 0) fw else if (original.type == .char) original.len orelse 8 else @as(usize, 12);
+            var width = try parmClassWidth(cx, original);
             for (designs) |group_passes| for (group_passes) |pass| for (pass.design.classes) |c| if (c.column == class.column) {
                 for (c.map.levels) |level| width = @max(width, level.label.len);
             };
@@ -1027,6 +1048,16 @@ test "STAT-GLMMOD-004 OUTDESIGN/OUTPARM layouts for differing designs and repeat
     try std.testing.expect(rd.columns.items[2].label == null);
     try std.testing.expect(rd.columns.items[7].label == null);
     try std.testing.expectEqualStrings("", try d.render());
+    // Width-less CLASS formats: WORDS. -> 10 (SAS probe 9); MMDDYY. not probed -> loud gap.
+    ds.setFormat("g", "words.");
+    try run(cx, &sink, try lex.tokenize(a, "proc glmmod data=t outparm=wp noprint; class g; model y1 = g; run;", &d));
+    try std.testing.expectEqual(@as(?usize, 10), lib.find("wp").?.columns.items[2].len);
+    ds.setFormat("g", "mmddyy.");
+    diag.resetGap();
+    defer diag.resetGap();
+    try std.testing.expectError(error.ParseError, run(cx, &sink, try lex.tokenize(a, "proc glmmod data=t outparm=mp noprint; class g; model y1 = g; run;", &d)));
+    try std.testing.expect(diag.gapHit());
+    try std.testing.expect(lib.find("mp") == null);
 }
 
 test "GLMMOD failures are captured before output publication" {

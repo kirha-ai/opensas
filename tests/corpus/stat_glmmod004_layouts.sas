@@ -12,7 +12,11 @@
  * OUTPARM= CLASS columns: a format with an explicit width (5.1, 3., $10.)
  * sets the length, else a character variable keeps its length. A FREQ
  * variable listed as a dependent keeps its raw value; its FREQ copy f2 is
- * truncated. Expected listing: seven SAS 9.4 (SAS/STAT 15.4) runs of exactly these
+ * truncated. A width-less format gives its SAS default width: VALUE
+ * formats their longest label (used or not), $CHAR./$UPCASE. the variable
+ * length, WORDS. 10, BEST. 12, DATE. 7, COMMA. 6, DOLLAR. 6, Z. 1, F. 1,
+ * PERCENT. 6, E. 12, YYMMDD. 8 (the SAS run wrote k1-k12 as a list in
+ * CLASS/MODEL; spelled out here). Expected listing: nine SAS 9.4 (SAS/STAT 15.4) runs of exactly these
  * steps, 2026-11-29, compared token by token (whitespace-normalised).
  * Invented data.
  */
@@ -179,3 +183,25 @@ b 1 7 3.2
 proc glmmod data=t outparm=p8 outdesign=d8 noprint; class c n; freq f; model y1 f = c n; run;
 proc contents data=p8 varnum; ods select position; run;
 proc print data=d8; run;
+proc format;
+value lng 1='One' 2='Two' 3='A very long unused label';
+value $cf 'a'='Alpha' 'b'='Bee' 'z'='Zeta zeta zeta';
+run;
+data t;
+input c $ d $ e $ k1-k12 y1;
+format k1 words. k2 best. k3 date. k4 comma. k5 dollar. k6 z. k7 lng. k8 8. k9 f. k10 percent. k11 e. k12 yymmdd.;
+format c $cf. d $upcase. e $char.;
+datalines;
+a a a 1 1 1 1 1 1 1 1 1 1 1 1 3
+b b b 2 2 2 2 2 2 2 2 2 2 2 2 5
+a b a 1 2 1 2 1 2 1 2 1 2 1 2 2
+;
+proc glmmod data=t outparm=p noprint; class c d e k1 k2 k3 k4 k5 k6 k7 k8 k9 k10 k11 k12; model y1 = c d e k1 k2 k3 k4 k5 k6 k7 k8 k9 k10 k11 k12; run;
+proc contents data=p varnum; ods select position; run;
+data t; length d e $ 3; input d $ e $ y1; format d $upcase. e $char.;
+datalines;
+a a 3
+b b 5
+;
+proc glmmod data=t outparm=p noprint; class d e; model y1 = d e; run;
+proc contents data=p varnum; ods select position; run;

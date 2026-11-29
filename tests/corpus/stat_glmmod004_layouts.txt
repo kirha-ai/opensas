@@ -568,3 +568,40 @@ Obs   y1     f   f2   Col1   Col2   Col3   Col4   Col5
   2    5   2.0    2      1      0      1      0      1
   3    2   1.0    1      1      1      0      0      1
   4    7   3.2    3      1      0      1      1      0
+
+The CONTENTS Procedure
+
+                 Variables in Creation Order
+ 
+ #    Variable    Type    Len    Label
+
+ 1    _COLNUM_    Num       8    Design matrix column number
+ 2    EFFNAME     Char     20    Effect name                
+ 3    c           Char     14                               
+ 4    d           Char      8                               
+ 5    e           Char      8                               
+ 6    k1          Char     10                               
+ 7    k2          Char     12                               
+ 8    k3          Char      7                               
+ 9    k4          Char      6                               
+10    k5          Char      6                               
+11    k6          Char      1                               
+12    k7          Char     24                               
+13    k8          Char      8                               
+14    k9          Char      1                               
+15    k10         Char      6                               
+16    k11         Char     12                               
+17    k12         Char      8                               
+
+
+The CONTENTS Procedure
+
+                Variables in Creation Order
+ 
+#    Variable    Type    Len    Label
+
+1    _COLNUM_    Num       8    Design matrix column number
+2    EFFNAME     Char     20    Effect name                
+3    d           Char      3                               
+4    e           Char      3                               
+
