@@ -8,11 +8,11 @@ This section is the only current status summary; every section below it is a his
 - **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 36875. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
 - **Batch 124 verification at exact SHA `66c4af2f6f1a166c6b41d31db21a47b3f3c0579c` (2026-11-29):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3176/3176 unit tests**, **3278/3278 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. No new DONE. Integrated: STAT-GEE-001 and STAT-DISCRIM-001 first slices (both tickets continue), STAT-HPNLMOD-001 (PARK).
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
-- **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue. Fourth round: concentrate on blocker tickets; a pilot with the Fable 5.2 model on exactly three of them (STAT-POWER-001, STAT-POWER-002 after it, STAT-CALIS-001), one 90-minute attempt each, cost reported; any further Fable use needs a new approval.
+- **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue. Fourth round: concentrate on blocker tickets; a pilot with the Fable 5.2 model on exactly three of them (STAT-POWER-001, STAT-POWER-002 after it, STAT-CALIS-001), one 90-minute attempt each, cost reported; any further Fable use needs a new approval. Fifth round (supersedes the pilot's ticket list): one Fable 5.2 agent for STAT-POWER-001 and STAT-POWER-002 only (not STAT-CALIS-001), with the two scope decisions noted in those tickets.
 - **Dispatch resumed (2026-11-29, 08:38Z):** the computer is on AC power again; seven dev slots refilled. Coordinator keep-awake `caffeinate` PID 36875.
-- **Live slots (auto):** dev1 STAT-NAMERANGE-001, dev2 STAT-GENMOD-004, dev3 STAT-CONTENTS-001, dev4 STAT-DISCRIM-001, dev5 STAT-GEE-001, dev6 STAT-STDRATE-001.
+- **Live slots (auto):** dev1 STAT-NAMERANGE-001, dev2 STAT-GENMOD-004, dev3 STAT-CONTENTS-001, dev4 STAT-DISCRIM-001, dev5 STAT-GEE-001, dev6 STAT-STDRATE-001, dev7 STAT-POWER-001, dev7 STAT-POWER-002.
 - **Integrated locally, awaiting batch verification (auto):** STAT-HPPRINCOMP-001 (PARK).
-- **Counts:** 105 DONE, 193 PARK, 6 DOING, 1130 TODO.
+- **Counts:** 105 DONE, 191 PARK, 8 DOING, 1130 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `66c4af2f6f1a166c6b41d31db21a47b3f3c0579c` (batch 124; batch 123 was `40705580bea7da3651d635512975628632de7888`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -12282,7 +12282,7 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 
 <a id="stat-power-001"></a>
 
-### [PARK] STAT-POWER-001 — POWER — Data input, variable roles, and basic options
+### [DOING @dev7] STAT-POWER-001 — POWER — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 96 / `PROC POWER Statement` (PDF pp. 7745–7746).
 - Scope: Integrate PROC POWER declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement the default input data contract for this procedure; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -12297,10 +12297,11 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 - Acceptance criteria: Create positive and negative parsing cases for the documented declarations and basic options; verify defaults, explicit settings, documented duplicate/conflicting declarations, and locations; valid but unimplemented features must not silently succeed. Check execution prerequisites with empty, missing, and valid input.
 
 - Final partial receipt: exact integrated/pushed afceae40, whole oracle absent default1878/2346/11 and separate supplemental1113 direct0, restored unchanged. Original rc2/reference0,0/450 tokens; four explicit gaps remain, no acceptance claim. Subsequent existing POWER002 assigned.
+- Decision (user, 2026-11-29): (1) this ticket may implement the part of later POWER features that the unchanged original needs (scenario lists, grouped means and weights, `NFRACTIONAL`), without closing those tickets; (2) the `PLOT` statement and its graph move to [STAT-POWER-017](#stat-power-017): they stay a loud gap, and acceptance replays the original with only that statement removed. STAT-POWER-001 and STAT-POWER-002 share one program and are implemented by one agent.
 
 <a id="stat-power-002"></a>
 
-### [PARK] STAT-POWER-002 — POWER — Forward and inverse test power and sample size calculations
+### [DOING @dev7] STAT-POWER-002 — POWER — Forward and inverse test power and sample size calculations
 
 - Source: S154 / Chapter 96 / `Getting Started: POWER Procedure` (PDF pp. 7737–7744); S154 / Chapter 96 / `Overview: POWER Procedure` (PDF pp. 7735–7737).
 - Scope: Implement forward and inverse test power and sample size calculations using the documented default path and establish the computational state needed by later extensions; implement specialized models, methods, and diagnostics outside that default example in their corresponding feature tickets.
@@ -12316,6 +12317,7 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 - Acceptance criteria: Turn the smallest default analysis in Getting Started into a runnable case and verify its principal estimates, observation counts, and result status; add a smaller case with an independent manual calculation; meet the precision conventions.
 
 - Final partial receipt: cd3e4fda default1917/2352/11 + separate supplemental1113 direct0 with whole oracle absent/restored, pushed. Originalrc2/reference0,37/450 tokens with first scalar analysis exact; lists/GROUPMEANS/NFRACTIONAL remain. PARK; existing POWER008 now implements list interface.
+- Decision (user, 2026-11-29): (1) this ticket may implement the part of later POWER features that the unchanged original needs (scenario lists, grouped means and weights, `NFRACTIONAL`), without closing those tickets; (2) the `PLOT` statement and its graph move to [STAT-POWER-017](#stat-power-017): they stay a loud gap, and acceptance replays the original with only that statement removed. STAT-POWER-001 and STAT-POWER-002 share one program and are implemented by one agent.
 
 <a id="stat-power-003"></a>
 
@@ -12475,6 +12477,7 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 - Dependencies: [STAT-POWER-001](#stat-power-001), [STAT-POWER-002](#stat-power-002), [STAT-POWER-003](#stat-power-003), [STAT-POWER-004](#stat-power-004), [STAT-POWER-005](#stat-power-005), [STAT-POWER-006](#stat-power-006), [STAT-POWER-007](#stat-power-007), [STAT-POWER-008](#stat-power-008), [STAT-POWER-009](#stat-power-009), [STAT-POWER-010](#stat-power-010), [STAT-POWER-011](#stat-power-011), [STAT-POWER-012](#stat-power-012), [STAT-POWER-013](#stat-power-013), [STAT-POWER-014](#stat-power-014), [STAT-POWER-015](#stat-power-015), [STAT-GRAPHICS-001](#stat-graphics-001).
 - Oracle fixtures: [tests/STAT15.4-oracle/STAT-POWER-017/](tests/STAT15.4-oracle/STAT-POWER-017/).
 - Acceptance criteria: For PLOT / ODS Graphics, verify graph names, triggering conditions, curve/point data, axes, grouping, and legends; check the relevant PLOTS= and ODS GRAPHICS controls and visually inspect exported graphs.
+- Moved here with user approval (2026-11-29) from STAT-POWER-001 and STAT-POWER-002: the `plot x=n min=100 max=200;` step of their shared original program.
 
 <a id="stat-power-018"></a>
 
