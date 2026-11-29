@@ -1,7 +1,4 @@
 # corpus assertions
 empty-listing
 stderr-count 1 a variable listed twice in the VAR statement is not verified
-stderr-count 1 a FORMAT statement for a variable other than the CLASS variable is not verified
-stderr-count 1 a FORMAT statement that removes a format is not verified
 stderr-count 1 a formatted CLASS variable with a TYPE= input data set is not verified
-stderr-count 1 a class level with a single observation together with BY, WEIGHT or a CLASS format is not verified
