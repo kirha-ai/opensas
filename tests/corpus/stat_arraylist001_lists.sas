@@ -79,3 +79,7 @@ data _null_;
   put (_numeric_) (=);
   later = 7;
 run;
+data _null_; s='a'; length t $10; t=catx('-', of _character_); retain u 'zz'; put 'B16 ' t=; run;
+data _null_; set two; set one; array nn{*} _numeric_; n=dim(nn); put 'B18 ' n=; run;
+data _null_; a=1; length q 8; array nn{*} _numeric_; n=dim(nn); put 'B20 ' n=; run;
+data _null_; a=1; array nn{*} _numeric_; length q 8; n=dim(nn); put 'B21 ' n=; run;

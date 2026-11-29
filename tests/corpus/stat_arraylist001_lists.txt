@@ -57,3 +57,7 @@ C9 y=1
 name=Bob city=Rome age=42 later=. _ERROR_=0 _N_=1
 name=Bob city=Rome
 age=42
+B16 t=a
+B18 n=3
+B20 n=2
+B21 n=1

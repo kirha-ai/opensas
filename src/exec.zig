@@ -733,6 +733,8 @@ pub const Executor = struct {
     // non-null while the walk cannot place every variable at its statement
     // (a second SET, a late LENGTH/ATTRIB): a special list there is a loud gap.
     special_snap_gap: ?[]const u8 = null,
+    src_total: usize = 0, // source statements in a multi-source step (0 = single source)
+    src_seen: usize = 0, // source statements the declare walk has reached
     keep_mode: bool = false, // a KEEP stmt was seen — stays on even if `_numeric_` expands to 0 names
     drops: std.ArrayList([]const u8) = .empty,
     keeps: std.ArrayList([]const u8) = .empty,
@@ -996,7 +998,8 @@ pub const Executor = struct {
         const declare_split = firstInputStmt(program) orelse firstTopInput(program) orelse 0;
         // STAT-ARRAYLIST-001: a `.late` LENGTH/ATTRIB var is seeded only after
         // both walks, so a special list's snapshot would miss it — loud gap.
-        for (self.declared) |dv| if (dv.late) {
+        // A decl the walk places (STAT-PDVORDER-001 `.length_pos`) is exact.
+        for (self.declared, 0..) |dv, k| if (dv.late and !self.decl_walk[k]) {
             self.special_snap_gap = "a LENGTH or ATTRIB statement after another declaring statement";
         };
         try self.declareVars(program[0..declare_split]);
@@ -1074,8 +1077,14 @@ pub const Executor = struct {
         // remainder, so nothing is declared twice and no diagnostic is doubled.
         // STAT-ARRAYLIST-001: a second SET/MERGE's columns were seeded before
         // this walk (collectExtraSets), ahead of their statement — loud gap.
-        if (self.special_snap_gap == null and (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0))
-            self.special_snap_gap = "two or more SET/MERGE/UPDATE statements";
+        // Only a list textually BEFORE a later source statement can differ
+        // (SAS 9.4: `set two; set one; array` dim 3 = the seeded PDV), so the
+        // gap fires at a snapshot taken while a source statement is unwalked.
+        if (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0) {
+            var total: usize = 0;
+            for (program) |*ps| total += countSourceStmts(ps);
+            self.src_total = total;
+        }
         try self.declareVars(program[declare_split..]);
 
         // BUG-varorder: now seed the `.late` LENGTH/ATTRIB vars — SAS establishes a
@@ -1990,7 +1999,25 @@ pub const Executor = struct {
             if (self.decl_walk[k] and !self.decl_done[k] and eqi(dv.name, n)) try self.seedWalkDecl(k);
     }
 
+    fn countSourceStmts(s: *const ast.Stmt) usize {
+        return switch (s.*) {
+            .set, .merge, .update, .modify => 1,
+            .if_ => |f| (if (f.then_branch) |b| countSourceStmts(b) else 0) +
+                (if (f.else_branch) |b| countSourceStmts(b) else 0),
+            .do_ => |d| blk: {
+                var n: usize = 0;
+                for (d.body) |*b| n += countSourceStmts(b);
+                break :blk n;
+            },
+            else => 0,
+        };
+    }
+
     fn declareStmt(self: *Executor, s: *const ast.Stmt) Error!void {
+        switch (s.*) {
+            .set, .merge, .update, .modify => self.src_seen += 1,
+            else => {},
+        }
         switch (s.*) {
             .length_pos => |names| for (names) |n| try self.seedWalkName(n),
             // `_infile_ = …` (BUG-infilevarnoop): an automatic, not an ordinary
@@ -2187,6 +2214,8 @@ pub const Executor = struct {
     /// FORMAT, ARRAY members and a LABEL-positioned name count — the latter as
     /// numeric; `_N_`, `_ERROR_`, FIRST./LAST., IN= and END= flags do not).
     fn specialSnapshot(self: *Executor, kind: ast.SpecialArr) Error![]const []const u8 {
+        if (self.special_snap_gap == null and self.src_total > 0 and self.src_seen < self.src_total)
+            self.special_snap_gap = "a SET/MERGE/UPDATE statement after the list beside another source";
         if (self.special_snap_gap) |why| {
             diag.markGap();
             self.diags.report(.err, 0, "a _NUMERIC_/_CHARACTER_/_ALL_ list in a step with {s} is not supported by opensas (the list's members at its statement are not tracked there).", .{why}) catch {};
