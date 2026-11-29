@@ -146,3 +146,67 @@ test "STAT-DATASET-006 TYPE=QUAD/MIXED/LOGISMOD input to DISCRIM and CANDISC/STE
     }
     diag.resetGap();
 }
+
+test "STAT-DISCRIM-001 duplicate declarations, TYPE=CSSCP input by hand, typed gaps" {
+    // Duplicate-statement rules: SAS 9.4 runs (2026-11-29), see
+    // tests/corpus/stat_discrim_close.sas. Typed arithmetic: the tiny data
+    // as a TYPE=CSSCP set (N 3/4, MEAN 2/7, CSSCP 2/14) gives the raw rule.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    const raw = try tiny(a);
+    _ = try raw.addColumn("w", .num);
+    for (raw.rows.items, 0..) |*row, k| {
+        const values = try a.alloc(@TypeOf(row.*[0]), row.len + 1);
+        @memcpy(values[0..row.len], row.*);
+        values[row.len] = .{ .num = @floatFromInt(k + 1) };
+        row.* = values;
+    }
+    try lib.put("tiny", raw);
+    const cx = ctx(a, &d, &lib);
+    diag.resetGap();
+    const dup = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=tiny; class g; class tag; var x; var w; freq w; freq tag; weight w; weight tag; id tag; id w; by tag; by w; run;", &d));
+    try std.testing.expectEqual(@as(usize, 0), dup.class); // first CLASS
+    try std.testing.expectEqualSlices(usize, &.{ 1, 3 }, dup.vars); // VAR accumulates
+    try std.testing.expectEqual(@as(?usize, 3), dup.freq); // first FREQ
+    try std.testing.expectEqual(@as(?usize, 3), dup.weight); // first WEIGHT
+    try std.testing.expectEqual(@as(?usize, 2), dup.id); // first ID
+    try std.testing.expectEqualSlices(usize, &.{3}, dup.by_cols); // last BY
+    try std.testing.expect(!diag.gapHit());
+
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "cs");
+    ds.ds_type = "CSSCP";
+    _ = try ds.addColumn("g", .char);
+    _ = try ds.addColumn("_type_", .char);
+    _ = try ds.addColumn("_name_", .char);
+    _ = try ds.addColumn("x", .num);
+    const rows = [_]struct { []const u8, []const u8, []const u8, f64 }{
+        .{ "A", "N", "", 3 },  .{ "A", "MEAN", "", 2 },  .{ "A", "CSSCP", "x", 2 },
+        .{ "B", "N", "", 4 },  .{ "B", "MEAN", "", 7 },  .{ "B", "CSSCP", "x", 14 },
+    };
+    for (rows) |r| try ds.appendRow(&.{ .{ .str = r[0] }, .{ .str = r[1] }, .{ .str = r[2] }, .{ .num = r[3] } });
+    try lib.put("cs", ds);
+    const s = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; var x; run;", &d));
+    try std.testing.expect(s.typed);
+    const r = try discrim.analyzeTyped(a, s);
+    try std.testing.expect(!r.resub);
+    try std.testing.expectEqual(@as(f64, 7), r.base.nfreq);
+    try std.testing.expectApproxEqAbs(@as(f64, @log(3.2)), r.log_det, 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 7.8125), r.dist[1], 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, -7.65625), r.constant[1], 1e-12);
+    // Typed input without VAR, or with FREQ: not verified, loud gaps.
+    for ([_][]const u8{ "proc discrim data=cs; class g; run;", "proc discrim data=cs; class g; var x; freq x; run;" }) |src| {
+        diag.resetGap();
+        try std.testing.expectError(error.ParseError, discrim.parse(cx, try lex.tokenize(a, src, &d)));
+        try std.testing.expect(diag.gapHit());
+    }
+    // TYPE=LINEAR calibration input (STAT-DISCRIM-006): loud gap.
+    ds.ds_type = "LINEAR";
+    diag.resetGap();
+    try std.testing.expectError(error.ParseError, discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; var x; run;", &d)));
+    try std.testing.expect(diag.gapHit());
+    diag.resetGap();
+}

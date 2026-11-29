@@ -511,6 +511,193 @@ fn signOf(r: Result, v: []const f64) f64 {
 
 // ── Listing ─────────────────────────────────────────────────────────────────
 
+// ── TYPE=CORR/COV/CSSCP/SSCP input (STEPDISC Input Data Sets p.9565, DISCRIM pp.2675-2676) ───────────────
+
+pub const TypedError = error{ OutOfMemory, Typed };
+
+fn typedNum(row: []const Value, col: usize) TypedError!f64 {
+    return switch (row[col]) {
+        .num => |x| if (std.math.isNan(x)) error.Typed else x,
+        .str => error.Typed,
+    };
+}
+fn typedText(row: []const Value, col: usize) []const u8 {
+    return switch (row[col]) {
+        .str => |x| std.mem.trim(u8, x, " "),
+        .num => "",
+    };
+}
+
+/// Builds the class summaries and the E and T matrices from a typed data set:
+/// per class N and MEAN, then CSSCP, COV (times n-1) or CORR with STD; when
+/// no class has them, the pooled PSSCP, PCOV (times n-c) or PCORR with PSTD.
+/// TYPE=SSCP: N, the INTERCEPT row's sums and the uncorrected SSCP rows.
+/// Anything incomplete, missing or inconsistent is error.Typed (a gap).
+pub fn typedResult(a: A, s: Spec) TypedError!Result {
+    const ds = s.ds;
+    const p = s.vars.len;
+    const ty_col = ds.indexOf("_type_") orelse return error.Typed;
+    const name_col = ds.indexOf("_name_");
+    const kind = ds.ds_type.?;
+    const sscp = eq(kind, "SSCP");
+    var levels: std.ArrayList(Level) = .empty;
+    const Acc = struct { n: ?f64 = null, mean: ?[]f64 = null, m: []f64, mrows: usize = 0, std: ?[]f64 = null, icpt: ?f64 = null, sums: ?[]f64 = null };
+    var accs: std.ArrayList(Acc) = .empty;
+    var pooled = try a.alloc(f64, p * p);
+    var prows: usize = 0;
+    var pstd: ?[]f64 = null;
+    const within = if (sscp) "SSCP" else if (eq(kind, "CSSCP")) "CSSCP" else if (eq(kind, "COV")) "COV" else "CORR";
+    const pwithin = if (eq(kind, "CSSCP")) "PSSCP" else if (eq(kind, "COV")) "PCOV" else "PCORR";
+    for (ds.rows.items) |row| {
+        const ty = typedText(row, ty_col);
+        const key = row[s.class];
+        const missing_key = switch (key) {
+            .num => |x| std.math.isNan(x),
+            .str => |x| std.mem.trim(u8, x, " ").len == 0,
+        };
+        const nm = if (name_col) |c| typedText(row, c) else "";
+        if (missing_key) {
+            // Pooled rows carry a missing CLASS value.
+            if (sscp) return error.Typed;
+            if (eq(ty, pwithin)) {
+                const j = varIndex(s, nm) orelse return error.Typed;
+                for (0..p) |k| pooled[j * p + k] = try typedNum(row, s.vars[k]);
+                prows += 1;
+            } else if (eq(kind, "CORR") and eq(ty, "PSTD")) {
+                pstd = try a.alloc(f64, p);
+                for (0..p) |k| pstd.?[k] = try typedNum(row, s.vars[k]);
+            } else return error.Typed;
+            continue;
+        }
+        const text = try levelText(a, key);
+        var li: ?usize = null;
+        for (levels.items, 0..) |l, k| if (std.mem.eql(u8, l.text, text)) {
+            li = k;
+        };
+        if (li == null) {
+            try levels.append(a, .{ .key = key, .text = text, .mean = try a.alloc(f64, p) });
+            const m = try a.alloc(f64, p * p);
+            @memset(m, std.math.nan(f64));
+            try accs.append(a, .{ .m = m });
+            li = levels.items.len - 1;
+        }
+        const acc = &accs.items[li.?];
+        if (eq(ty, "N")) {
+            const n = try typedNum(row, s.vars[0]);
+            for (s.vars) |c| if (try typedNum(row, c) != n) return error.Typed;
+            acc.n = n;
+        } else if (eq(ty, "MEAN") and !sscp) {
+            acc.mean = try a.alloc(f64, p);
+            for (0..p) |k| acc.mean.?[k] = try typedNum(row, s.vars[k]);
+        } else if (eq(ty, "STD") and eq(kind, "CORR")) {
+            acc.std = try a.alloc(f64, p);
+            for (0..p) |k| acc.std.?[k] = try typedNum(row, s.vars[k]);
+        } else if (eq(ty, within)) {
+            if (sscp and eq(nm, "intercept")) {
+                const ic = ds.indexOf("intercept") orelse return error.Typed;
+                acc.icpt = try typedNum(row, ic);
+                acc.sums = try a.alloc(f64, p);
+                for (0..p) |k| acc.sums.?[k] = try typedNum(row, s.vars[k]);
+                continue;
+            }
+            const j = varIndex(s, nm) orelse continue; // rows of non-VAR variables
+            for (0..p) |k| acc.m[j * p + k] = try typedNum(row, s.vars[k]);
+            acc.mrows += 1;
+        }
+        // Other _TYPE_ values (STD of a COV set, NOTE rows...) are not used.
+    }
+    const c = levels.items.len;
+    if (c < 2) return error.Typed;
+    const per_class = blk: {
+        var any = false;
+        for (accs.items) |acc| any = any or acc.mrows > 0;
+        break :blk any;
+    };
+    if (per_class and prows > 0) return error.Typed;
+    var nfreq: f64 = 0;
+    const e = try a.alloc(f64, p * p);
+    @memset(e, 0);
+    for (levels.items, accs.items) |*l, acc| {
+        const n = acc.n orelse return error.Typed;
+        if (!(n >= 1) or n != @floor(n)) return error.Typed;
+        l.freq = n;
+        l.weight = n;
+        nfreq += n;
+        if (sscp) {
+            const w = acc.icpt orelse return error.Typed;
+            if (w != n or acc.mrows != p) return error.Typed;
+            const sums = acc.sums.?;
+            for (0..p) |k| l.mean[k] = sums[k] / w;
+            for (0..p) |i| for (0..p) |j| {
+                e[i * p + j] += acc.m[i * p + j] - sums[i] * sums[j] / w;
+            };
+            continue;
+        }
+        const mean = acc.mean orelse return error.Typed;
+        @memcpy(l.mean, mean);
+        if (!per_class) continue;
+        if (acc.mrows != p) return error.Typed;
+        for (0..p) |i| for (0..p) |j| {
+            const v = acc.m[i * p + j];
+            e[i * p + j] += if (eq(kind, "CSSCP")) v else if (eq(kind, "COV")) (n - 1) * v else blk: {
+                const sd = acc.std orelse return error.Typed;
+                break :blk (n - 1) * sd[i] * sd[j] * v;
+            };
+        };
+    }
+    if (!sscp and !per_class) {
+        if (prows != p) return error.Typed;
+        const df = nfreq - @as(f64, @floatFromInt(c));
+        for (0..p) |i| for (0..p) |j| {
+            const v = pooled[i * p + j];
+            e[i * p + j] = if (eq(kind, "CSSCP")) v else if (eq(kind, "COV")) df * v else blk: {
+                const sd = pstd orelse return error.Typed;
+                break :blk df * sd[i] * sd[j] * v;
+            };
+        };
+    }
+    std.mem.sort(Level, levels.items, {}, lessValue);
+    const grand = try a.alloc(f64, p);
+    @memset(grand, 0);
+    for (levels.items) |l| for (0..p) |k| {
+        grand[k] += l.freq * l.mean[k] / nfreq;
+    };
+    const t = try a.alloc(f64, p * p);
+    for (0..p) |i| for (0..p) |j| {
+        var h: f64 = 0;
+        for (levels.items) |l| h += l.freq * (l.mean[i] - grand[i]) * (l.mean[j] - grand[j]);
+        t[i * p + j] = e[i * p + j] + h;
+    };
+    // Symmetrize exactly (upper triangle wins, as in the CANDISC kernel).
+    for (0..p) |i| for (0..i) |j| {
+        e[i * p + j] = e[j * p + i];
+        t[i * p + j] = t[j * p + i];
+    };
+    if (!(nfreq - @as(f64, @floatFromInt(c)) >= 1)) return error.Typed;
+    var r: Result = undefined;
+    r.p = p;
+    r.levels = levels.items;
+    r.n_read = ds.rows.items.len;
+    r.n_used = ds.rows.items.len;
+    r.freq_read = nfreq;
+    r.freq_used = nfreq;
+    r.wt_read = nfreq;
+    r.wt_used = nfreq;
+    r.n_missing_vars = 0;
+    r.n_missing_class = 0;
+    r.n_invalid = 0;
+    r.nfreq = nfreq;
+    r.grand = grand;
+    r.e = e;
+    r.t = t;
+    return r;
+}
+
+fn varIndex(s: Spec, nm: []const u8) ?usize {
+    for (s.vars, 0..) |col, k| if (eq(s.ds.columns.items[col].name, nm)) return k;
+    return null;
+}
+
 pub fn pad(a: A, out: *Out, text: []const u8, width: usize, left: bool) !void {
     if (!left) if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
     try out.appendSlice(a, text);

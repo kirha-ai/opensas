@@ -34,6 +34,9 @@ pub const Spec = struct {
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
+    /// TYPE=CSSCP/CORR/COV/SSCP input (Input Data Sets, pp.2675-2676):
+    /// class summaries from `candisc.typedResult`, no resubstitution.
+    typed: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -150,8 +153,17 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // type this procedure reads; SAS warns and analyses the rows as raw data.
     const ucov = if (s.ds.ds_type) |ty| std.ascii.eqlIgnoreCase(ty, "UCOV") else false;
     if (ucov) try @import("dataset_ucov.zig").treatAsOrdinary(cx.diags, lineOf(t, 0), s.ds);
-    if (!ucov and s.ds.indexOf("_type_") != null) return gap(cx, lineOf(t, 0), "input data sets with a _TYPE_ variable (TYPE=CORR, COV, SSCP, LINEAR, QUAD, MIXED) are not implemented", .{});
-    if (s.ds.ds_type) |ty| if (!ucov and !ordinary_type) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented", .{ty}); // STAT-DATASET-001
+    // SAS 9.4 runs (2026-11-29): TYPE=CSSCP, CORR (+STD), COV, pooled PSSCP
+    // and SSCP input give the raw-data listing without the observations
+    // table and without the resubstitution summary. TYPE=LINEAR/QUAD/MIXED
+    // calibration input belongs to STAT-DISCRIM-006 and stays a gap.
+    if (!ucov and s.ds.indexOf("_type_") != null) if (s.ds.ds_type) |ty| {
+        for ([_][]const u8{ "csscp", "corr", "cov", "sscp" }) |k| if (eq(ty, k)) {
+            s.typed = true;
+        };
+    };
+    if (!s.typed and !ucov and s.ds.indexOf("_type_") != null) return gap(cx, lineOf(t, 0), "input data sets with a _TYPE_ variable (TYPE=LINEAR, QUAD, MIXED or untyped) are not implemented (owned by STAT-DISCRIM-006)", .{});
+    if (s.ds.ds_type) |ty| if (!ucov and !ordinary_type and !s.typed) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented", .{ty}); // STAT-DATASET-001
 
     var bys: ?by.Statements = null;
     var class: ?usize = null;
@@ -169,40 +181,48 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (!at(t, end, .semicolon)) return invalid(cx, t, i);
         if (kw(t, i, "class")) {
             if (end != i + 2 or !at(t, i + 1, .name)) return user(cx, lineOf(t, i + 2), "Expecting ;.", .{});
-            if (class != null) return gap(cx, t[i].line, "more than one CLASS statement is not verified", .{});
-            class = try column(cx, s.ds, t[i + 1]);
+            // SAS 9.4 run (2026-11-29): with two CLASS statements the first
+            // one is used.
+            const c = try column(cx, s.ds, t[i + 1]);
+            if (class == null) class = c;
         } else if (kw(t, i, "var")) {
-            if (var_names != null) return gap(cx, t[i].line, "more than one VAR statement is not verified", .{});
-            var names: std.ArrayList([]const u8) = .empty;
+            // SAS 9.4 run (2026-11-29): VAR statements accumulate.
+            var names: std.ArrayList([]const u8) = var_names orelse .empty;
+            const before = names.items.len;
             try varlist.append(a, s.ds, t[i + 1 .. end], &names, cx.diags);
-            if (names.items.len == 0) return invalid(cx, t, end);
+            if (names.items.len == before) return invalid(cx, t, end);
             var_names = names;
         } else if (kw(t, i, "by")) {
-            if (bys != null) return gap(cx, t[i].line, "more than one BY statement is not verified", .{});
+            // SAS 9.4 run (2026-11-29): with two BY statements the last one
+            // is used (the sort check names only its variables).
             var fresh: by.Statements = .{};
             var j = i;
             try fresh.read(a, t, &j);
             bys = fresh;
         } else if (kw(t, i, "freq")) {
-            if (freq_seen) return gap(cx, t[i].line, "more than one FREQ statement is not verified", .{});
+            // SAS 9.4 run (2026-11-29): with two FREQ statements the first
+            // one is used.
+            if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
+            const c = try column(cx, s.ds, t[i + 1]);
+            if (s.ds.columns.items[c].type != .num) return user(cx, t[i + 1].line, "Variable {s} in list does not match type prescribed for this list.", .{t[i + 1].text});
+            if (!freq_seen) s.freq = c;
             freq_seen = true;
-            if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
-            const c = try column(cx, s.ds, t[i + 1]);
-            if (s.ds.columns.items[c].type != .num) return user(cx, t[i + 1].line, "Variable {s} in list does not match type prescribed for this list.", .{t[i + 1].text});
-            s.freq = c;
         } else if (kw(t, i, "weight")) {
-            if (weight_seen) return gap(cx, t[i].line, "more than one WEIGHT statement is not verified", .{});
-            weight_seen = true;
+            // SAS 9.4 run (2026-11-29): with two WEIGHT statements the first
+            // one is used.
             if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
             const c = try column(cx, s.ds, t[i + 1]);
             if (s.ds.columns.items[c].type != .num) return user(cx, t[i + 1].line, "Variable {s} in list does not match type prescribed for this list.", .{t[i + 1].text});
-            s.weight = c;
+            if (!weight_seen) s.weight = c;
+            weight_seen = true;
         } else if (kw(t, i, "id")) {
             // ID (p.2662) labels LIST/LISTERR rows only; it changes nothing
             // in the default listing.
-            if (s.id != null) return gap(cx, t[i].line, "more than one ID statement is not verified", .{});
+            // SAS 9.4 run (2026-11-29): a second ID statement changes nothing
+            // in the default listing; the first one is kept.
             if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
-            s.id = try column(cx, s.ds, t[i + 1]);
+            const c = try column(cx, s.ds, t[i + 1]);
+            if (s.id == null) s.id = c;
         } else if (kw(t, i, "priors")) {
             // PRIORS (pp.2662-2663): EQUAL is the default; the others change
             // the distances and the linear function (later DISCRIM ticket).
@@ -246,6 +266,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (vars.items.len > 16) return gap(cx, lineOf(t, 0), "more than 16 quantitative variables are not implemented", .{});
     if (std.mem.indexOfScalar(usize, vars.items, s.class) != null) return gap(cx, lineOf(t, 0), "the CLASS variable in the VAR list is not verified", .{});
     s.vars = vars.items;
+    if (s.typed) {
+        if (var_names == null) return gap(cx, lineOf(t, 0), "a TYPE={s} input data set without a VAR statement is not verified", .{s.ds.ds_type.?});
+        if (s.freq != null or s.weight != null or s.by_cols.len > 0)
+            return gap(cx, lineOf(t, 0), "FREQ, WEIGHT or BY with a TYPE={s} input data set is not verified", .{s.ds.ds_type.?});
+    }
     return s;
 }
 
@@ -261,9 +286,10 @@ pub const Result = struct {
     classified: []f64, // c x c frequency counts: from i into j
     unknown: ?[]f64, // c counts of missing-CLASS observations classified into j
     prior: []f64,
+    resub: bool, // false for TYPE= input: no classification summary
 };
 
-pub const AnalysisError = candisc.AnalysisError || error{ MissingClass, Rank };
+pub const AnalysisError = candisc.AnalysisError || error{Rank};
 
 /// Cholesky inverse and log determinant of a symmetric positive definite
 /// p x p matrix; error.Rank when it is not of full rank.
@@ -314,16 +340,30 @@ fn classMissing(v: Value) bool {
     };
 }
 
+fn baseSpec(s: Spec) candisc.Spec {
+    return .{ .ds = s.ds, .class = s.class, .vars = s.vars, .freq = s.freq, .weight = s.weight };
+}
+
 pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result {
-    const cs: candisc.Spec = .{ .ds = s.ds, .class = s.class, .vars = s.vars, .freq = s.freq, .weight = s.weight };
+    return analyzeFrom(a, s, try candisc.analyze(a, baseSpec(s), rows), rows);
+}
+
+/// TYPE=CSSCP/CORR/COV/SSCP input: the same rule from the stored class
+/// summaries; there are no observations to resubstitute.
+pub fn analyzeTyped(a: A, s: Spec) (AnalysisError || error{Typed})!Result {
+    const base = candisc.typedResult(a, baseSpec(s)) catch |e| return e;
+    return analyzeFrom(a, s, base, null);
+}
+
+fn analyzeFrom(a: A, s: Spec, base: candisc.Result, rows_opt: ?[]const []const Value) AnalysisError!Result {
     var r: Result = undefined;
-    r.base = try candisc.analyze(a, cs, rows);
+    r.base = base;
     const b = r.base;
     // Missing Values (p.2664): an observation with a missing CLASS value is
     // left out of the calibration but still classified; the SAS 9.4
     // reference lists it as an unlabeled first row of the resubstitution
-    // table. Verified for a character CLASS variable only.
-    if (b.n_missing_class > 0 and s.ds.columns.items[s.class].type == .num) return error.MissingClass;
+    // table; for a numeric CLASS variable the row is labeled "." (SAS 9.4
+    // run 2026-11-29).
     const p = b.p;
     const c = b.levels.len;
     const dfe = b.nfreq - @as(f64, @floatFromInt(c));
@@ -354,6 +394,8 @@ pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result 
     r.classified = try a.alloc(f64, c * c);
     @memset(r.classified, 0);
     r.unknown = null;
+    r.resub = rows_opt != null;
+    const rows = rows_opt orelse return r;
     if (b.n_missing_class > 0) {
         const u = try a.alloc(f64, c);
         @memset(u, 0);
@@ -514,10 +556,29 @@ fn covInfo(a: A, out: *Out, r: Result) !void {
 
 fn levelHeader(a: A, out: *Out, s: Spec, r: candisc.Result, first: []const u8, w1: usize, widths: []const usize, total: ?[]const u8, total_w: usize) !void {
     try pad(a, out, first, w1, true);
+    try levelColumns(a, out, r, widths, total, total_w);
+    _ = s;
+}
+
+fn levelColumns(a: A, out: *Out, r: candisc.Result, widths: []const usize, total: ?[]const u8, total_w: usize) !void {
     for (r.levels, widths) |l, w| try pad(a, out, l.text, w, false);
     if (total) |tt| try pad(a, out, tt, total_w, false);
     try out.appendSlice(a, "\n\n");
-    _ = s;
+}
+
+/// The "From <class>" row header: one line when it fits the first column
+/// (SAS 9.4 run, numeric CLASS g: "From g"), otherwise "From" on its own
+/// line above the CLASS name (SAS 9.4 reference, CLASS Species).
+fn fromHeader(a: A, out: *Out, s: Spec, r: candisc.Result, cname: []const u8, w1: usize, widths: []const usize, total: ?[]const u8, total_w: usize) !void {
+    const one = try std.fmt.allocPrint(a, "From {s}", .{cname});
+    if (one.len <= w1) {
+        try out.appendSlice(a, " \n");
+        try pad(a, out, one, w1, true);
+        try levelColumns(a, out, r, widths, total, total_w);
+    } else {
+        try out.appendSlice(a, " \nFrom\n");
+        try levelHeader(a, out, s, r, cname, w1, widths, total, total_w);
+    }
 }
 
 fn sum(xs: []const usize) usize {
@@ -537,9 +598,12 @@ fn distances(a: A, out: *Out, s: Spec, r: Result) !void {
     const w1 = @max(levelWidth(s, b), "Priors".len);
     const widths = try a.alloc(usize, c);
     for (widths, b.levels) |*w, l| w.* = @max(14, l.text.len + 2);
-    try centered(a, out, try std.fmt.allocPrint(a, "Generalized Squared Distance to {s}", .{cname}), w1 + sum(widths));
-    try out.appendSlice(a, " \nFrom\n");
-    try levelHeader(a, out, s, b, cname, w1, widths, null, 0);
+    // ponytail: SAS 9.4 runs center this title over one more column for a
+    // numeric CLASS (g, w: 8 and 1 spaces) than for a character one (grp,
+    // Species: 6 and 34 spaces); calibrated on those four listings only.
+    const tw = w1 + sum(widths) + @intFromBool(isNumClass(s));
+    try centered(a, out, try std.fmt.allocPrint(a, "Generalized Squared Distance to {s}", .{cname}), tw);
+    try fromHeader(a, out, s, b, cname, w1, widths, null, 0);
     for (b.levels, 0..) |l, i| {
         try pad(a, out, l.text, w1, !isNumClass(s));
         for (0..c) |j| {
@@ -595,16 +659,17 @@ fn classification(a: A, out: *Out, s: Spec, r: Result) !void {
     const widths = try a.alloc(usize, c);
     for (widths, b.levels) |*w, l| w.* = @max(13, l.text.len + 6);
     const total_w = w1 + sum(widths) + 13;
-    try centered(a, out, try std.fmt.allocPrint(a, "Number of Observations and Percent Classified into {s}", .{cname}), total_w);
-    try out.appendSlice(a, " \nFrom\n");
-    try levelHeader(a, out, s, b, cname, w1, widths, "Total", 13);
+    // ponytail: one more column for a numeric CLASS, as the distance title
+    // (SAS 9.4 run: four numeric levels, 10 spaces).
+    try centered(a, out, try std.fmt.allocPrint(a, "Number of Observations and Percent Classified into {s}", .{cname}), total_w + @intFromBool(isNumClass(s)));
+    try fromHeader(a, out, s, b, cname, w1, widths, "Total", 13);
     const col_tot = try a.alloc(f64, c);
     @memset(col_tot, 0);
     var grand: f64 = 0;
     if (r.unknown) |u| {
         var row_tot: f64 = 0;
         for (u) |x| row_tot += x;
-        try out.appendNTimes(a, ' ', w1);
+        try pad(a, out, if (isNumClass(s)) "." else "", w1, false);
         for (u, widths, 0..) |x, w, j| {
             try pad(a, out, try fmt(a, x, "best12."), w, false);
             col_tot[j] += x;
@@ -633,7 +698,8 @@ fn classification(a: A, out: *Out, s: Spec, r: Result) !void {
         try out.appendSlice(a, "\n\n");
         grand += row_tot;
     }
-    try pad(a, out, "Total", w1, true);
+    // SAS 9.4 run: right-aligned like the levels of a numeric CLASS.
+    try pad(a, out, "Total", w1, !isNumClass(s));
     for (col_tot, widths) |x, w| try pad(a, out, try fmt(a, x, "best12."), w, false);
     try pad(a, out, try fmt(a, grand, "best12."), 13, false);
     try out.append(a, '\n');
@@ -642,7 +708,8 @@ fn classification(a: A, out: *Out, s: Spec, r: Result) !void {
     try pad(a, out, "100.00", 13, false);
     try out.appendSlice(a, "\n\n");
     try pad(a, out, "Priors", w1, true);
-    for (r.prior, widths) |x, w| try pad(a, out, try fixed(a, x, 5), w, false);
+    // SAS 9.4 runs: BEST7. (0.14286, 0.33333, 0.5).
+    for (r.prior, widths) |x, w| try pad(a, out, try fmt(a, x, "best7."), w, false);
     try out.appendNTimes(a, ' ', 13);
     try out.append(a, '\n');
     try out.appendNTimes(a, ' ', total_w);
@@ -704,6 +771,9 @@ pub fn render(a: A, cx: proc.ProcCtx, out: *Out, s: Spec, r: Result, rep: ?[]con
     const parts = [_]struct { usize, []const u8 }{ .{ 0, "Counts" }, .{ 0, "NObs" }, .{ 0, "ClassLevels" }, .{ 0, "PooledCovInfo" }, .{ 1, "Dist" }, .{ 1, "LinearDiscFunc" }, .{ 2, "ClassifiedResub" }, .{ 2, "ErrorResub" } };
     for (parts, 0..) |part, k| {
         if (!accepts(cx, part[1])) continue;
+        // SAS 9.4 runs: TYPE= input has neither the observations table nor
+        // the resubstitution summary.
+        if ((k == 1 or k >= 6) and !r.resub) continue;
         const pg = &pages[part[0]];
         // Page 1 separates tables by two blank lines, pages 2-3 by one; the
         // classification page starts right below the procedure name.
@@ -739,21 +809,33 @@ fn warnings(cx: proc.ProcCtx, r: candisc.Result) !void {
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
-    if (s.ds.rows.items.len == 0) return gap(cx, 0, "an empty input data set is not verified", .{});
+    // SAS 9.4 run (2026-11-29): an empty input data set gives this NOTE and
+    // no listing.
+    if (s.ds.rows.items.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try varlist.datasetName(a, s.ds)});
     const slices = try by.checkedSlices(a, s.ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     const results = try a.alloc(Result, slices.len);
     for (slices, results) |slice, *r| {
-        r.* = analyze(a, s, slice.rows) catch |e| switch (e) {
+        r.* = (if (s.typed) analyzeTyped(a, s) else analyze(a, s, slice.rows)) catch |e| switch (e) {
+            error.Typed => return gap(cx, 0, "this TYPE={s} input data set (incomplete, missing or inconsistent _TYPE_ rows) is not verified", .{s.ds.ds_type.?}),
             error.OutOfMemory => return error.OutOfMemory,
             error.Empty => return gap(cx, 0, "a BY group or data set without usable observations is not verified", .{}),
             error.OneLevel => return gap(cx, 0, "a CLASS variable with fewer than two levels is not verified", .{}),
             error.NoDf => return gap(cx, 0, "an analysis without within-class degrees of freedom is not verified", .{}),
             error.Singular, error.Rank => return gap(cx, 0, "a singular pooled covariance matrix (or zero weights) is not implemented (owned by a later DISCRIM ticket)", .{}),
-            error.MissingClass => return gap(cx, 0, "observations with a missing CLASS value are not implemented", .{}),
         };
-        for (r.base.levels) |l| if (l.freq == 1) return gap(cx, 0, "a class level with a single observation is not verified", .{});
+        // SAS 9.4 run (2026-11-29): a level with one observation is
+        // analysed with two WARNINGs; not verified together with excluded
+        // observations, BY, FREQ or WEIGHT.
+        var single = false;
+        for (r.base.levels) |l| single = single or l.freq == 1;
+        if (single and (r.base.n_missing_vars + r.base.n_missing_class + r.base.n_invalid > 0 or s.by_cols.len > 0 or s.freq != null or s.weight != null))
+            return gap(cx, 0, "a class level with a single observation together with excluded observations, BY, FREQ or WEIGHT is not verified", .{});
     }
     for (slices, results) |slice, r| {
+        for (r.base.levels) |l| if (l.freq == 1) {
+            try cx.diags.warnStatus(0, "CLASS={s} has only 1 value in DATA= data set or BY group.", .{l.text});
+            try cx.diags.warnStatus(0, "Within-class covariance matrix cannot be evaluated for CLASS={s} in DATA= data set or BY group.", .{l.text});
+        };
         try warnings(cx, r.base);
         if (!s.noprint) try render(a, cx, out, s, r, slice.rep);
     }
