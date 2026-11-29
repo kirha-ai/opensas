@@ -53,3 +53,29 @@ test "STAT-HPLOGISTIC-001 FREQ and WEIGHT: objective normalized by the frequency
     try std.testing.expectApproxEqAbs(@as(f64, 1.6876), r.beta[1], 5e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 1.8950), @sqrt(r.cov[0]), 5e-5);
 }
+
+test "STAT-HPLOGISTIC-001 display of large statistics follows the SAS 9.4 listing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eq = std.testing.expectEqualStrings;
+    // Strings printed by a batched SAS 9.4 run (2026-11-29, invented data).
+    try eq("-280.39", (try hp.estimateText(a, -280.3912)).?);
+    try eq("1625.62", (try hp.estimateText(a, 1625.6204)).?);
+    try eq("-33189", (try hp.estimateText(a, -33189.41)).?);
+    try eq("33.7606", (try hp.estimateText(a, 33.76061)).?);
+    try eq("0.003930", (try hp.estimateText(a, 0.0039301)).?);
+    try std.testing.expect((try hp.estimateText(a, 123456.0)) == null);
+    try eq("2300.93", (try hp.fitStatText(a, 2300.9312)).?);
+    try eq("137390", (try hp.fitStatText(a, 137390.2)).?);
+    try eq("13805590", (try hp.fitStatText(a, 13805590.3)).?);
+    try std.testing.expect((try hp.fitStatText(a, 123456789.0)) == null);
+    try eq("1175.99", (try hp.tValueText(a, 1175.9903)).?);
+    try eq("-1581.4", (try hp.tValueText(a, -1581.4302)).?);
+    try eq("-143.85", (try hp.tValueText(a, -143.8512)).?);
+    try std.testing.expect((try hp.tValueText(a, -12000.0)) == null);
+    try eq("25682.9182", (try hp.chiSqText(a, 25682.91824)).?);
+    try eq("256829.182", (try hp.chiSqText(a, 256829.18204)).?);
+    try eq("2501743.31", (try hp.chiSqText(a, 2501743.3104)).?);
+    try std.testing.expect((try hp.chiSqText(a, 12345678.0)) == null);
+}

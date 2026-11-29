@@ -12,6 +12,11 @@
 //! (SELECTION, OUTPUT, CODE, PARTITION, PERFORMANCE, model options,
 //! interactions, multinomial or character responses, the other optimization
 //! options) is a D-009 gap (rc 2) raised before any listing text.
+//! Settled by a batched SAS 9.4 run (2026-11-29): a missing FREQ value or one
+//! below 1 leaves the row read but unused and outside both frequency sums;
+//! an input with no usable observation lists the two HP tables, then
+//! "ERROR: Invalid or missing data." (rc 1), and such a BY group gets no
+//! page while the other groups are analyzed.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const hp = @import("hp_shared.zig");
@@ -502,10 +507,18 @@ fn fixed(a: A, x: f64, d: usize) ![]const u8 {
 /// decimals and 4 significant digits within 8 characters; BEST8. when fewer
 /// than two significant digits would remain.
 fn estimate(cx: proc.ProcCtx, x: f64) ![]const u8 {
-    const a = cx.arena;
+    return (try estimateText(cx.arena, x)) orelse gap(cx, 0, "the display of an estimate or standard error of 100000 or more is not verified", .{});
+}
+
+/// null: a display rule that is not verified (the caller's gap).
+pub fn estimateText(a: A, x: f64) !?[]const u8 {
     if (x == 0) return "0";
     const ax = @abs(x);
-    if (ax >= 100) return gap(cx, 0, "the display of an estimate or standard error of 100 or more is not verified", .{});
+    // SAS 9.4 batched run (STAT-HPLOGISTIC-001 close-out): 2 decimals from
+    // 100 to below 10000 (-280.39, 1625.62), none from 10000 (-33189).
+    if (ax >= 100000) return null;
+    if (ax >= 10000) return try fixed(a, x, 0);
+    if (ax >= 100) return try fixed(a, x, 2);
     const mag: i64 = @intFromFloat(@floor(std.math.log10(ax)));
     var d: usize = @intCast(@max(4, 3 - mag));
     var s = try fixed(a, x, d);
@@ -519,15 +532,48 @@ fn estimate(cx: proc.ProcCtx, x: f64) ![]const u8 {
     return s;
 }
 
-/// Fit statistics: 4 decimals below 100, 2 below 1000, none from 10000
-/// (reference listings); four integer digits and a million or more are not
-/// verified.
+/// Fit statistics: 4 decimals below 100, 2 below 10000, none from 10000
+/// (reference listings; SAS 9.4 batched run: 2300.93, 137390, 1373904,
+/// 13805590); nine integer digits or more are not verified.
 fn fitStat(cx: proc.ProcCtx, x: f64) ![]const u8 {
+    return (try fitStatText(cx.arena, x)) orelse gap(cx, 0, "the display of a fit statistic of 100000000 or more is not verified", .{});
+}
+
+pub fn fitStatText(a: A, x: f64) !?[]const u8 {
     const ax = @abs(x);
-    if (ax < 100) return fixed(cx.arena, x, 4);
-    if (ax < 1000) return fixed(cx.arena, x, 2);
-    if (ax >= 10000 and ax < 100000) return fixed(cx.arena, x, 0);
-    return gap(cx, 0, "the display of a fit statistic between 1000 and 10000 or of 100000 or more is not verified", .{});
+    if (ax < 100) return try fixed(a, x, 4);
+    if (ax < 10000) return try fixed(a, x, 2);
+    if (ax < 100000000) return try fixed(a, x, 0);
+    return null;
+}
+
+/// Chi-squares: 4 decimals within 10 characters (SAS 9.4 batched run:
+/// 25682.9182, 256829.182, 2501743.31); eight integer digits are not verified.
+fn chiSq(cx: proc.ProcCtx, x: f64) ![]const u8 {
+    return (try chiSqText(cx.arena, x)) orelse gap(cx, 0, "the display of a chi-square of 10000000 or more is not verified", .{});
+}
+
+pub fn chiSqText(a: A, x: f64) !?[]const u8 {
+    if (x >= 10000000) return null;
+    var d: usize = 4;
+    var s = try fixed(a, x, d);
+    while (s.len > 10) {
+        d -= 1;
+        s = try fixed(a, x, d);
+    }
+    return s;
+}
+
+/// t values: 2 decimals within 7 characters (SAS 9.4 batched run: 1175.99,
+/// -1581.4); five integer digits are not verified.
+fn tValue(cx: proc.ProcCtx, t: f64) ![]const u8 {
+    return (try tValueText(cx.arena, t)) orelse gap(cx, 0, "the display of a t value of 10000 or more in magnitude is not verified", .{});
+}
+
+pub fn tValueText(a: A, t: f64) !?[]const u8 {
+    if (@abs(t) >= 10000) return null;
+    const s = try fixed(a, t, 2);
+    return if (s.len > 7) try fixed(a, t, 1) else s;
 }
 
 /// BEST8. as the SAS 15.4 reference listings show it below 1: fixed notation
@@ -563,7 +609,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const slices = try by.checkedSlices(a, s.ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     const cols = s.ds.columns.items;
-    if (s.ds.rows.items.len == 0) return gap(cx, 0, "an input data set with no observations is not verified", .{});
+    if (s.ds.rows.items.len == 0) {
+        // SAS 9.4 batched runs: the two HP tables, then the error (rc 1);
+        // with a BY statement the two tables and no error (rc 0); NOPRINT
+        // prints nothing and keeps the error.
+        try cx.diags.note(0, "The HPLOGISTIC procedure is executing in single-machine mode.", .{});
+        if (!s.noprint) try opening(cx, out, s);
+        if (s.by_cols.len == 0) try cx.diags.recoverableErr(0, "Invalid or missing data.", .{});
+        return;
+    }
 
     // Validate and fit every group before any listing text.
     const Fitted = struct {
@@ -581,7 +635,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         rank: usize,
         null_ll: f64,
     };
-    const fits = try a.alloc(Fitted, slices.len);
+    // null: a group with no usable observation (SAS 9.4 batched run: no
+    // page for it, "ERROR: Invalid or missing data.", later groups go on).
+    const fits = try a.alloc(?Fitted, slices.len);
     var truncated = false;
     for (slices, fits) |slice, *ft| {
         var used: std.ArrayList(usize) = .empty;
@@ -594,9 +650,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             };
             if (s.freq) |fc| {
                 const fv = row[fc].num;
-                if (std.math.isNan(fv) or fv < 1) return gap(cx, 0, "the Sum of Frequencies Read with a missing or less-than-one FREQ value is not verified", .{});
-                if (fv != @floor(fv)) truncated = true;
-                freq_read += @floor(fv);
+                // SAS 9.4 batched run: a missing FREQ value or one below 1
+                // (0.5 included, without the truncation NOTE) leaves the row
+                // read but unused and out of both frequency sums.
+                if (std.math.isNan(fv) or fv < 1) {
+                    ok = false;
+                } else {
+                    if (fv != @floor(fv)) truncated = true;
+                    freq_read += @floor(fv);
+                }
             }
             if (s.weight) |wc| {
                 const wv = row[wc].num;
@@ -611,7 +673,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             freq_read = @floatFromInt(slice.rows.len);
             freq_used = @floatFromInt(used.items.len);
         }
-        if (used.items.len == 0) return gap(cx, 0, "a BY group or data set with no usable observations is not verified", .{});
+        if (used.items.len == 0) {
+            ft.* = null;
+            continue;
+        }
         const resp = try levels(a, slice.rows, used.items, s.response);
         if (resp.len == 1) return gap(cx, 0, "a response with a single level is not verified", .{});
         if (resp.len > 2) return gap(cx, 0, "a response with more than two levels (multinomial models) is not implemented", .{});
@@ -677,6 +742,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         };
         const orig = try a.alloc(f64, columns);
         for (0..columns) |j| orig[j] = xtx[j * columns + j];
+        // SAS 9.4 batched run: a covariate of magnitude ~1E-5 (weighted mean
+        // square ~5E-9) takes a different, non-scale-invariant Newton path
+        // (ridging) that opensas does not reproduce; mean squares of 6E-6
+        // and more match. Below 1E-6 is a visible gap.
+        for (1..columns) |j| if (orig[j] > 0 and orig[j] / orig[0] < 1e-6) return gap(cx, 0, "a covariate with a weighted mean square below 1E-6 (an ill-scaled Newton path) is not verified", .{});
         const aliased = try a.alloc(bool, columns);
         @memset(aliased, false);
         for (0..columns) |k| {
@@ -749,28 +819,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // no partial listing.
     var body: Out = .empty;
     const o = &body;
-    try pageStart(cx, o);
-    try o.appendSlice(a, "\nThe HPLOGISTIC Procedure\n\n");
-    // opensas computes on one thread (as PROC HPPRINCOMP, HPREG and
-    // HPGENSELECT report); thread semantics belong to STAT-HP-002.
-    try infoTable(a, o, "Performance Information", &.{
-        .{ .label = "Execution Mode", .value = "Single-Machine" },
-        .{ .label = "Number of Threads", .value = "1" },
-    });
-    {
-        const dw = @max(4, s.data_name.len);
-        const width = dw + 4 + 6 + 4 + 5 + 4 + 9;
-        try o.appendSlice(a, "\n\n");
-        try title(a, o, "Data Access Information", width);
-        try o.appendSlice(a, " \n");
-        try left(a, o, "Data", dw + 4);
-        try o.appendSlice(a, "Engine    Role     Path\n\n");
-        try left(a, o, s.data_name, dw + 4);
-        try o.appendSlice(a, "V9        Input    On Client\n");
-    }
-    for (slices, fits, 0..) |slice, ft, gi| {
+    try opening(cx, o, s);
+    for (slices, fits) |slice, maybe_ft| {
+        const ft = maybe_ft orelse {
+            try cx.diags.recoverableErr(0, "Invalid or missing data.", .{});
+            continue;
+        };
         if (s.by_cols.len > 0) {
-            if (gi > 0) try pageStart(cx, o);
+            try pageStart(cx, o);
             try o.append(a, '\n');
             var line: Out = .empty;
             try by.appendLine(a, &line, s.ds, slice.rep.?, s.by_cols);
@@ -900,7 +956,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try o.appendSlice(a, "\n\n");
             try title(a, o, "Testing Global Null Hypothesis: BETA=0", 55);
             try o.appendSlice(a, " \nTest                 Chi-Square       DF     Pr > ChiSq\n\nLikelihood Ratio");
-            try right(a, o, try fixed(a, @max(lr, 0), 4), 15);
+            try right(a, o, try chiSq(cx, @max(lr, 0)), 15);
             try right(a, o, try std.fmt.allocPrint(a, "{d}", .{df}), 9);
             try right(a, o, try pvalue(a, lf.chiTail(@max(lr, 0), df)), 15);
             try o.append(a, '\n');
@@ -933,7 +989,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 try right(a, o, try estimate(cx, b), ew + 4);
                 try right(a, o, try estimate(cx, se), 12);
                 try o.appendSlice(a, "    Infty");
-                try right(a, o, try fixed(a, tv, 2), 11);
+                try right(a, o, try tValue(cx, tv), 11);
                 try right(a, o, try pvalue(a, lf.chiTail(tv * tv, 1)), 12);
                 try o.append(a, '\n');
             }
@@ -943,6 +999,28 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     if (cx.listing_titles) |titles| try titles.emitFootnotes(a, o);
     if (!s.noprint) try out.appendSlice(a, body.items);
+}
+
+/// The first page: procedure title, Performance and Data Access Information.
+fn opening(cx: proc.ProcCtx, o: *Out, s: Spec) !void {
+    const a = cx.arena;
+    try pageStart(cx, o);
+    try o.appendSlice(a, "\nThe HPLOGISTIC Procedure\n\n");
+    // opensas computes on one thread (as PROC HPPRINCOMP, HPREG and
+    // HPGENSELECT report); thread semantics belong to STAT-HP-002.
+    try infoTable(a, o, "Performance Information", &.{
+        .{ .label = "Execution Mode", .value = "Single-Machine" },
+        .{ .label = "Number of Threads", .value = "1" },
+    });
+    const dw = @max(4, s.data_name.len);
+    const width = dw + 4 + 6 + 4 + 5 + 4 + 9;
+    try o.appendSlice(a, "\n\n");
+    try title(a, o, "Data Access Information", width);
+    try o.appendSlice(a, " \n");
+    try left(a, o, "Data", dw + 4);
+    try o.appendSlice(a, "Engine    Role     Path\n\n");
+    try left(a, o, s.data_name, dw + 4);
+    try o.appendSlice(a, "V9        Input    On Client\n");
 }
 
 /// A new listing page: SAS 15.4 reference runs separate pages by one blank
