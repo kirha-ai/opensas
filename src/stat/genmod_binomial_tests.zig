@@ -376,3 +376,104 @@ test "STAT-GENMOD-004 response options and effects: loud boundaries" {
         try expectEqual(@as(usize, 0), out.items.len);
     }
 }
+
+fn levelLabels(a: A, levels: anytype) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    for (levels.levels) |level| try text.appendSlice(a, level.label);
+    return text.items;
+}
+
+test "STAT-GENMOD-003 CLASS options: DESCENDING, ORDER=, REF= (GLM) level order and loud boundaries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    // Data order b, a; formatted order a, b. DESCENDING reverses the ORDER=
+    // order, then REF= puts the reference level last (pp.3514-3516).
+    const Order = struct { source: []const u8, labels: []const u8 };
+    const orders = [_]Order{
+        .{ .source = "proc genmod data=sample; class c; model r/n = c / dist=bin; run;", .labels = "ab" },
+        .{ .source = "proc genmod data=sample; class c(desc); model r/n = c / dist=bin; run;", .labels = "ba" },
+        .{ .source = "proc genmod data=sample; class c(order=data); model r/n = c / dist=bin; run;", .labels = "ba" },
+        .{ .source = "proc genmod data=sample; class c / order=data descending; model r/n = c / dist=bin; run;", .labels = "ab" },
+        .{ .source = "proc genmod data=sample; class c(ref='a'); model r/n = c / dist=bin; run;", .labels = "ba" },
+        .{ .source = "proc genmod data=sample; class c(ref=first); model r/n = c / dist=bin; run;", .labels = "ba" },
+        .{ .source = "proc genmod data=sample; class c / ref=first param=glm; model r/n = c / dist=bin; run;", .labels = "ba" },
+        .{ .source = "proc genmod data=sample; class c(ref=last) / desc; model r/n = c / dist=bin; run;", .labels = "ba" },
+        // The variable option overrides the global one; global DESCENDING still applies.
+        .{ .source = "proc genmod data=sample; class c(ref='b') / desc ref=first; model r/n = c / dist=bin; run;", .labels = "ab" },
+        // CLASS ORDER= overrides PROC ORDER=.
+        .{ .source = "proc genmod data=sample order=data; class c(order=internal); model r/n = c / dist=bin; run;", .labels = "ab" },
+    };
+    for (orders) |case| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+        try e.init(&sample);
+        const s = try genmod.parse(e.cx(), try e.tokens(case.source));
+        const sel = try genmod.prepare(e.cx(), s, s.input.ds.rows.items);
+        const got = try levelLabels(e.arena.allocator(), sel.levels[0]);
+        std.testing.expectEqualStrings(case.labels, got) catch |err| {
+            std.debug.print("level order for: {s}\n", .{case.source});
+            return err;
+        };
+        // row_to_level follows the new order: row 0 is level b.
+        try expectEqual(@as(usize, if (case.labels[0] == 'b') 0 else 1), sel.levels[0].row_to_level[0].?);
+    }
+    const Case = struct { source: []const u8, rc: u8 };
+    const cases = [_]Case{
+        // rc 1: not a CLASS option; a level value in a global REF=; empty global list.
+        .{ .source = "proc genmod; class c(frobnicate); model r/n = c / dist=bin; run;", .rc = 1 },
+        .{ .source = "proc genmod; class c / ref='a'; model r/n = c / dist=bin; run;", .rc = 1 },
+        .{ .source = "proc genmod; class c /; model r/n = c / dist=bin; run;", .rc = 1 },
+        // rc 2: documented, not implemented or not verified.
+        .{ .source = "proc genmod; class c(param=ref); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c / param=effect; model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=glm); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c / truncate; model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(cprefix=2); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(lprefix=2); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(ref='zz'); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(ref=a); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c; class c(desc); model r/n = c / dist=bin; run;", .rc = 2 },
+        // CLASS options and NOINT outside the binomial model stay gaps.
+        .{ .source = "proc genmod; class c(desc); model x = c; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r = x / noint; run;", .rc = 2 },
+    };
+    for (cases) |case| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+        try e.init(&sample);
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        const result = genmod.run(e.cx(), &out, try e.tokens(case.source));
+        std.testing.expectError(error.ParseError, result) catch |err| {
+            std.debug.print("unexpected result for: {s}\n", .{case.source});
+            return err;
+        };
+        expectEqual(case.rc, diag.exitCode(diag.gapHit(), e.diags.hasErrors())) catch |err| {
+            std.debug.print("unexpected exit class for: {s}\n", .{case.source});
+            return err;
+        };
+        try expectEqual(@as(usize, 0), out.items.len);
+    }
+}
+
+test "STAT-GENMOD-003 NOINT: zero intercept column, full first CLASS effect, Lagrange multiplier row" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init(&sample);
+    const s = try genmod.parse(e.cx(), try e.tokens("proc genmod data=sample; class c; model r/n = c / dist=bin noint; run;"));
+    try expect(s.noint);
+    const sel = try genmod.prepare(e.cx(), s, s.input.ds.rows.items);
+    const d = try logit.design(e.arena.allocator(), s, sel, s.input.ds.rows.items);
+    // Columns: (zero) Intercept, c=a, c=b; rows in data order b, a, a, b.
+    try std.testing.expectEqualSlices(f64, &.{ 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 1 }, d.x);
+    var out: std.ArrayList(u8) = .empty;
+    try genmod.run(e.cx(), &out, try e.tokens("proc genmod data=sample; class c; model r/n = c / dist=bin noint; run;"));
+    const text = out.items;
+    // Both levels are estimated: logit(0.3) = ln(3/7) = -0.8473, logit(0.6) = ln 1.5 = 0.4055;
+    // the fit is saturated over the two cells, deviance 0 on 4 - 2 = 2 DF.
+    try expect(std.mem.indexOf(u8, text, "Intercept          0      0.0000      0.0000      0.0000      0.0000           .           .") != null);
+    try expect(std.mem.indexOf(u8, text, "c            a     1     -0.8473") != null);
+    try expect(std.mem.indexOf(u8, text, "c            b     1      0.4055") != null);
+    try expect(std.mem.indexOf(u8, text, "Deviance                       2          0.0000") != null);
+    // The intercept is the sum of the c columns: its LM statistic is missing.
+    try expect(std.mem.indexOf(u8, text, "    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept          .             .    \n") != null);
+}
