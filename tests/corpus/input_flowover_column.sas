@@ -1,19 +1,18 @@
-/* BUG-flowovercolumn + NOTE-flowovernote (Language Reference: Concepts p.171): FLOWOVER — the DEFAULT
-   short-record mode — used to flow only for LIST input; COLUMN and FORMATTED
-   input silently behaved as TRUNCOVER (a different observation count AND
-   different values), and the doc-mandated NOTE "SAS went to a new line when
-   INPUT statement reached past the end of a line." was never emitted on ANY
-   path. Now all three styles flow to the next record (one observation each) and
-   the NOTE fires (stderr, so it is not in this golden).
-   ponytail: the post-flow resume column is needs-oracle (doc-finder-tick287 F5)
-   — column input re-reads the SAME absolute columns of the new record (3-4 →
-   EF), formatted input resumes at column 1 ($2. → CD). Both UNVERIFIED against
-   a real SAS; the flow and the NOTE themselves are doc-settled. The SHORT step
-   pins the boundary: a field that STARTS inside the record but ends past it
-   reads SHORT — no flow (datalines_char_informat pins the same rule). */
+/* BUG-flowovercolumn + NOTE-flowovernote (Language Reference: Concepts p.171):
+   FLOWOVER — the DEFAULT short-record mode — flows for LIST input when a
+   DATALINES record runs out of values. STAT-INPUT-001 corrected the COLUMN and
+   FORMATTED cases with real SAS 9.4 (2026-11-29): DATALINES records are
+   80-column card images, so `b $ 3-4` / `b $2.` past the text of `AB` read
+   BLANKS from the padding — no new line, two observations (n=1 b blank, n=2
+   reads CDEFGH: b=EF). The earlier expected flowed (one observation, b=EF /
+   b=CD), which was never verified. The flow rule for EXTERNAL files (a field
+   that does not fit goes to column 1 of the next record) is pinned by
+   stat_input_pointer.sas. SHORT: a field that starts inside the record and
+   ends past its text reads short, no flow. `b $char2.` prints the blank value
+   at its full width so the line is comparable. */
 data _null_;
   input a $ 1-2 b $ 3-4;
-  put 'COLUMN    n=' _n_ ' a=[' a '] b=[' b ']';
+  put 'COLUMN    n=' _n_ ' a=[' a '] b=[' b $char2. ']';
 datalines;
 AB
 CDEFGH
@@ -21,7 +20,7 @@ CDEFGH
 run;
 data _null_;
   input a $2. b $2.;
-  put 'FORMATTED n=' _n_ ' a=[' a '] b=[' b ']';
+  put 'FORMATTED n=' _n_ ' a=[' a '] b=[' b $char2. ']';
 datalines;
 AB
 CDEFGH

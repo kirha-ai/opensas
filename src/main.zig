@@ -7166,7 +7166,9 @@ test "GAP-filenameref: FILENAME fileref resolves for INFILE and FILE; PIPE fails
     try interpret(a, &out, &diags,
         "filename piomf \"/tmp/opensas_gap_filenameref.txt\";\n" ++
             "data _null_; file piomf; put \"via fileref\"; run;\n" ++
-            "data back; infile piomf; input line $20.; run;\n" ++
+            // STAT-INPUT-001: TRUNCOVER — real SAS 9.4 reads this 11-byte record
+            // with `$20.` under default FLOWOVER as LOST CARD (0 observations).
+            "data back; infile piomf truncover; input line $20.; run;\n" ++
             "proc print data=back; run;\n", io_);
     try std.testing.expect(!diags.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, out.items, "via fileref") != null);
