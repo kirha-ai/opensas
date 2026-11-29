@@ -194,7 +194,9 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     };
     var value_width: usize = 0;
     for (info) |row| value_width = @max(value_width, row[1].len);
-    try centered(a, out, "Model Information", 30 + value_width);
+    // SAS 9.4 (verified, STAT-GENMOD-001 2026-11-29, width 38 and 39): the
+    // Model Information title puts an odd remainder's extra blank on the right.
+    try centeredFloor(a, out, "Model Information", 30 + value_width);
     try out.append(a, '\n');
     for (info) |row| {
         try padRight(a, out, row[0], 26);
@@ -250,7 +252,12 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     const aic = -2 * f.full_loglik + 2 * k;
     for ([_][]const u8{ "Log Likelihood", "Full Log Likelihood", "AIC (smaller is better)", "AICC (smaller is better)", "BIC (smaller is better)" }, [_]f64{ f.loglik, f.full_loglik, aic, aic + 2 * k * (k + 1) / (n - k - 1), -2 * f.full_loglik + k * @log(n) }) |label, value| {
         try padRight(a, out, label, 32);
-        try number(a, out, value, 4, 16);
+        // SAS 9.4 (verified, STAT-GENMOD-001 2026-11-29: 6 observations, 5
+        // parameters): AICC with n - k - 1 = 0 prints a missing value.
+        if (std.math.isFinite(value)) try number(a, out, value, 4, 16) else {
+            try padLeft(a, out, ".", 12);
+            try out.appendNTimes(a, ' ', 4);
+        }
         try out.appendNTimes(a, ' ', 16);
         try out.append(a, '\n');
     }
@@ -402,6 +409,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, r
             if (side) upper[m] = v else lower[m] = v;
         }
     }
+    // AICC with fewer observations than parameters + 1 is not verified.
+    if (sel.used < f.q + 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: AICC with fewer observations than parameters plus one is not verified", .{});
     try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials });
     try cx.diags.note(0, "Algorithm converged.", .{});
     try cx.diags.note(0, "The scale parameter was held fixed.", .{});

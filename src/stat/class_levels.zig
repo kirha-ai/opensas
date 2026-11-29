@@ -15,6 +15,13 @@ const A = std.mem.Allocator;
 
 pub const Order = enum { data, internal, formatted, freq };
 pub const Missing = enum { exclude, include };
+/// Tie order for ORDER=FREQ. `internal` (default) is the SAS GLM and PROC FREQ
+/// order: ties ascend by internal value. `shell_formatted` is the SAS GENMOD
+/// order (STAT-GENMOD-001, 2026-11-29 probes of 4-16 levels, data orders and
+/// a reversing format): the levels start in ORDER=FORMATTED order and are then
+/// sorted by descending frequency with Shell's original gap sequence
+/// (n/2, n/4, ..., 1), which is unstable for ties.
+pub const FreqTies = enum { internal, shell_formatted };
 pub const Options = struct {
     order: Order = .formatted,
     missing: Missing = .exclude,
@@ -27,6 +34,7 @@ pub const Options = struct {
     /// CLASS / TRUNCATE (GLMMOD p.4238): levels use at most the first 16
     /// characters of the formatted value. Default keeps full labels.
     truncate: bool = false,
+    freq_ties: FreqTies = .internal,
 };
 pub const Level = struct {
     /// Minimum internal value of this formatted group (owned if character).
@@ -192,7 +200,9 @@ pub fn buildValues(a: A, values: []const Value, column: data.Column, o: Options)
             return x.first_row < y.first_row;
         }
     };
-    std.mem.sort(usize, order, Context{ .levels = discovered.items, .order = o.order, .raw_numeric = raw_numeric }, Context.less);
+    const shell = o.order == .freq and o.freq_ties == .shell_formatted;
+    std.mem.sort(usize, order, Context{ .levels = discovered.items, .order = if (shell) .formatted else o.order, .raw_numeric = raw_numeric }, Context.less);
+    if (shell) shellByFrequency(order, discovered.items);
     const sorted = try owned.alloc(Level, order.len);
     const inverse = try tmp.alloc(usize, order.len);
     for (order, 0..) |old, new| {
@@ -203,6 +213,21 @@ pub fn buildValues(a: A, values: []const Value, column: data.Column, o: Options)
         entry.* = inverse[old];
     };
     return .{ .levels = sorted, .row_to_level = row_map, .storage = storage };
+}
+
+/// Shell's original sort (gaps n/2, n/4, ..., 1; strict comparison inside
+/// each gapped insertion pass) by descending frequency.
+fn shellByFrequency(order: []usize, levels: []const Level) void {
+    var gap = order.len / 2;
+    while (gap > 0) : (gap /= 2) {
+        var i = gap;
+        while (i < order.len) : (i += 1) {
+            const item = order[i];
+            var j = i;
+            while (j >= gap and levels[item].frequency > levels[order[j - gap]].frequency) : (j -= gap) order[j] = order[j - gap];
+            order[j] = item;
+        }
+    }
 }
 
 const num_column: data.Column = .{ .name = "x", .type = .num };
@@ -375,4 +400,52 @@ test "CLASS_LEVELS formatted character frequency ties use raw order" {
     var formatted = try buildValues(std.testing.allocator, &values, col, .{ .order = .formatted });
     defer formatted.deinit();
     try expectLabels(&.{ "A", "Z" }, formatted);
+}
+
+test "STAT-GENMOD-001 CLASS_LEVELS ORDER=FREQ shell tie order (SAS GENMOD) and internal ties (SAS GLM)" {
+    // SAS 9.4 GENMOD Class Level Information, 2026-11-29 runs: each row is the
+    // CLASS value sequence in data order and the printed level order. The
+    // 3- and 5-level rows fitted the rule; the 4-16-level rows were predicted
+    // before they were run.
+    const cases = [_][2][]const u8{
+        .{ "ABCABC", "ABC" },
+        .{ "ACBACB", "ABC" },
+        .{ "BACBAC", "ABC" },
+        .{ "BCABCA", "ABC" },
+        .{ "CABCAB", "ABC" },
+        .{ "CBACBA", "ABC" },
+        .{ "BACBACC", "CAB" },
+        .{ "ECABDECABDECABDECB", "CBEDA" },
+        .{ "DCBADCBA", "ABCD" },
+        .{ "BADCBC", "CBAD" },
+        .{ "ABCDABDABD", "ABDC" },
+        .{ "CAEBD", "ABCDE" },
+        .{ "ABCDEACEACE", "ACEBD" },
+        .{ "FEDCBAFDB", "DBFAEC" },
+        .{ "CADBFECADBAB", "ABCDEF" },
+        .{ "ABCDEFGACEG", "AECGBFD" },
+        .{ "ABCDEFGHBDFH", "BDFHACEG" },
+        .{ "JIHGFEDCBAHGDC", "CGDHAEBFIJ" },
+        .{ "MLKJIHGFEDCBALJGEB", "GBLJECAHIDKFM" },
+        .{ "ABCDEFGHIJKLMNOPBCEFHIKLNOCFILO", "IFCLOBEHKNADMJGP" },
+        .{ "KAJBICHDGEFKAIDF", "ADIFKBCHEJG" },
+    };
+    for (cases) |case| {
+        const values = try std.testing.allocator.alloc(Value, case[0].len);
+        defer std.testing.allocator.free(values);
+        for (values, 0..) |*v, i| v.* = .{ .str = case[0][i .. i + 1] };
+        var r = try buildValues(std.testing.allocator, values, char_column, .{ .order = .freq, .freq_ties = .shell_formatted });
+        defer r.deinit();
+        try std.testing.expectEqual(case[1].len, r.levels.len);
+        for (case[1], r.levels) |c, level| try std.testing.expectEqualStrings(&.{c}, level.label);
+    }
+    // SAS 9.4 GLM (same runs) keeps ties ascending: the default stays.
+    for ([_][2][]const u8{ .{ "BADCBC", "BCAD" }, .{ "JIHGFEDCBAHGDC", "CDGHABEFIJ" } }) |case| {
+        const values = try std.testing.allocator.alloc(Value, case[0].len);
+        defer std.testing.allocator.free(values);
+        for (values, 0..) |*v, i| v.* = .{ .str = case[0][i .. i + 1] };
+        var r = try buildValues(std.testing.allocator, values, char_column, .{ .order = .freq });
+        defer r.deinit();
+        for (case[1], r.levels) |c, level| try std.testing.expectEqualStrings(&.{c}, level.label);
+    }
 }

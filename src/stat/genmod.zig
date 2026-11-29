@@ -587,7 +587,7 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     out.frequency = freqs.items;
     out.weight = weights.items;
     const levels = try a.alloc(classes.Levels, s.class.len);
-    for (s.class, 0..) |ci, k| levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order, .include_rows = mask, .frequencies = mask_freq });
+    for (s.class, 0..) |ci, k| levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order, .include_rows = mask, .frequencies = mask_freq, .freq_ties = .shell_formatted });
     out.levels = levels;
     return out;
 }
@@ -765,12 +765,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // are built) stops the step before any table is printed.
     if (format.g_fmt_error) return cx.diags.fail(error.ParseError, l0, "PROC GENMOD: the step stops because a CLASS format could not be applied", .{});
     format.g_fmt_error = format_error_before;
-    // SAS 9.4 orders tied ORDER=FREQ levels by a rule we could not identify
-    // (counts 4,4,4,3,3 for E,C,A,B,D in data order printed C B E D A): loud gap.
-    if (s.order == .freq) for (selections) |sel| for (sel.levels) |lv| for (lv.levels, 0..) |level, k| {
-        if (k > 0 and lv.levels[k - 1].frequency == level.frequency)
-            return proc.failGap(cx.diags, l0, "PROC GENMOD: ORDER=FREQ with tied CLASS level frequencies is not verified", .{});
-    };
+    // SAS 9.4 (verified, STAT-GENMOD-001): tied ORDER=FREQ levels follow the
+    // unstable Shell sort in class_levels (`freq_ties = .shell_formatted`).
     if (s.later.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: the {s} statement is not implemented", .{s.later[0]});
     if (s.exact or s.exact_only or s.strata.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: exact analysis is not implemented (STAT-GENMOD-010)", .{});
     // STAT-GENMOD-003: an option outside Table 51.7 is a user error everywhere.
