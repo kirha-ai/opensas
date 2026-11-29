@@ -701,9 +701,26 @@ fn applyFpcTable(cx: proc.ProcCtx, s: Spec, d: *design.Design, rows: []const []c
     const ft = s.fpc_table orelse return;
     const ds = s.input.ds;
     const fds = ft.ds;
-    if (s.roles.strata.len == 0) return gap(cx, 0, "RATE= or TOTAL= data set without a STRATA statement is not implemented", .{});
     const vname: []const u8 = if (ft.rate) "_rate_" else "_total_";
     const vc = fds.indexOf(vname) orelse return cx.diags.fail(error.ParseError, 0, "PROC SURVEYFREQ: the {s}= data set must contain the variable {s}", .{ if (ft.rate) @as([]const u8, "RATE") else "TOTAL", vname });
+    if (s.roles.strata.len == 0) {
+        // Without STRATA (p.9590) the first observation's value applies to
+        // the whole sample (SAS-verified: one-row RATE= and TOTAL= sets).
+        if (fds.rows.items.len != 1) return gap(cx, 0, "a RATE= or TOTAL= data set without STRATA and with other than one observation is not implemented", .{});
+        const x = fds.rows.items[0][vc].num;
+        const fpc = try cx.arena.alloc(f64, d.strata());
+        for (fpc, d.stratum_psus) |*f, n| {
+            if (ft.rate) {
+                if (!(x > 0 and x <= 100)) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYFREQ: _RATE_ values must be positive numbers not above 100", .{});
+                f.* = 1 - (if (x == 1) 1 else if (x > 1) x / 100 else x);
+            } else {
+                if (!(x > 0)) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYFREQ: _TOTAL_ values must be positive numbers", .{});
+                f.* = 1 - @as(f64, @floatFromInt(n)) / x;
+            }
+        }
+        d.stratum_fpc = fpc;
+        return;
+    }
     const keys = try cx.arena.alloc(usize, s.roles.strata.len);
     for (s.roles.strata, keys) |c, *k| {
         const n = ds.columns.items[c].name;
