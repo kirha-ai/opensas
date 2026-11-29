@@ -185,7 +185,8 @@ test "STAT-CAUSALMED-001 declarations: roles, order, duplicates, invalid values"
     // WEIGHT statement is not verified (gap).
     try env.fails("proc causalmed data=s; freq f; freq w;" ++ base, false);
     try expect(hasMsg(&env, "Only one FREQ statement is allowed."));
-    try env.fails("proc causalmed data=s; weight w; weight f;" ++ base, true);
+    try env.fails("proc causalmed data=s; weight w; weight f;" ++ base, false);
+    try expect(hasMsg(&env, "Only one WEIGHT statement is allowed."));
 }
 
 test "STAT-CAUSALMED-001 observation selection: missing, FREQ, WEIGHT, BY groups" {
@@ -287,7 +288,7 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     try env.runGap("proc causalmed data=s; class t(ref='0') m y;" ++ tail);
     try env.runGap("proc causalmed data=s; class t m y / param=ref;" ++ tail);
     try env.runGap("proc causalmed data=s pall; class t m y;" ++ tail);
-    try env.runGap("proc causalmed data=s alpha=0.1; class t m y;" ++ tail);
+    try env.runGap("proc causalmed data=s alpha=0.025; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s decomp=2; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s casecontrol; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m / dist=normal; covar c; run;");
