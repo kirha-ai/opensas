@@ -871,6 +871,7 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
         const box = @max(width, eff);
         try out.appendNTimes(a, ' ', (box - eff) / 2);
         try out.appendSlice(a, title);
+        if (!o.noprob) try out.append(a, ' ');
         try out.append(a, '\n');
         if (!o.noprob) try center(a, out, "Prob > |r| under H0: Rho=0", box);
         if (n == null) try center(a, out, "Number of Observations", box);
