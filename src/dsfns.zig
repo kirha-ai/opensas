@@ -262,6 +262,8 @@ pub fn attrc(dsid: f64, attr: []const u8) []const u8 {
     if (eqi(attr, "MEMNAME")) return o.ds.name;
     // STAT-DATASET-001: the data set TYPE= attribute, blank for an ordinary set (SAS).
     if (eqi(attr, "TYPE")) return o.ds.ds_type orelse "";
+    // STAT-DATASET-003: the data set label (S154 Figure A.2), blank when unset.
+    if (eqi(attr, "LABEL")) return o.ds.label orelse "";
     return "";
 }
 
@@ -542,6 +544,10 @@ test "SCL engine: open/exist/attrn/varnum/fetch/getvar/curobs/fetchobs/close" {
     ds.ds_type = "CORR";
     try t.expectEqualStrings("CORR", attrc(id, "TYPE")); // STAT-DATASET-001
     ds.ds_type = null;
+    try t.expectEqualStrings("", attrc(id, "LABEL")); // STAT-DATASET-003: no label → blank
+    ds.label = "Pearson Correlation Matrix";
+    try t.expectEqualStrings("Pearson Correlation Matrix", attrc(id, "LABEL")); // STAT-DATASET-003
+    ds.label = null;
     try t.expectEqual(@as(f64, 1), varnum(id, "name"));
     try t.expectEqual(@as(f64, 2), varnum(id, "age"));
     try t.expectEqual(@as(f64, 0), varnum(id, "missing"));

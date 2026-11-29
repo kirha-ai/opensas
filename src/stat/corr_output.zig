@@ -116,6 +116,17 @@ pub fn write(cx: proc.ProcCtx, result: corr.Result) diag.Error!void {
         // (SAS 9.4 ATTRC run). Without it PROC REG fitted the summary rows as
         // observations. A TYPE= data set option on the output still overrides.
         ds.ds_type = "CORR";
+        // STAT-DATASET-003: the member label (S154 Figure A.2; SAS 9.4 ATTRC LABEL
+        // run, also with COV/SSCP/CSSCP/WITH/WEIGHT/NOMISS/ALPHA/PARTIAL).
+        const partial = s.partial.len > 0;
+        ds.label = switch (output.kind) {
+            .outp => if (partial) "Pearson Partial Correlation Matrix" else "Pearson Correlation Matrix",
+            .outs => if (partial) "Spearman Partial Correlation Matrix" else "Spearman Correlation Matrix",
+            .outk => if (partial) "Kendall Partial Correlation Matrix" else "Kendall Correlation Matrix",
+            .outh => "Hoeffding Dependence Matrix",
+            .outplc => "Polychoric Correlation Matrix",
+            .outpls => "Polyserial Correlation Matrix",
+        };
         if (output.options.len > 0) try io.applyDatasetOptions(a, ds, output.options, cx.diags, false);
         try outputs.append(a, ds);
     }
