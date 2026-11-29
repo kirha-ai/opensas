@@ -516,10 +516,8 @@ pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag
         for (order, 0..) |col, k| {
             const r = std.mem.indexOfScalar(usize, vars, col).?;
             if (!std.math.isNan(m[r * p + r])) continue;
-            // With VAR SAS still uses data set order (reference run
-            // `var z x y`, z missing -> z); a missing first one in data
-            // order with VAR is unverified.
-            if (s.var_list != null and k == 0) return gap(cx, 0, "a missing first diagonal element with a VAR statement is not verified", .{});
+            // A VAR statement does not change this (reference runs `var z
+            // x y` / `var y x z` / `var x z y`: z -> z, y -> x, y and z -> x).
             return cx.diags.fail(error.ParseError, 0, "The {s} matrix read from the input data set {s} has a missing diagonal element for variable {s}.", .{ mtype, dn, ds.columns.items[order[@max(k, 1)]].name });
         }
     }
@@ -1571,10 +1569,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 nconst += 1;
                 try cx.diags.warnStatus(0, "Variable {s} is constant.", .{ds.columns.items[modelColumn(s, r)].name});
             };
-            if (nconst > 0 and s.by_cols.len > 0) return gap(cx, 0, "constant variables in a BY group are not verified against SAS output", .{});
+            // BY (reference runs, first and last group, raw and TYPE=COV):
+            // all constant -> first page, ERROR, BY NOTE, next group; some
+            // constant -> the not positive definite path (the step stops).
             if (nconst == p) {
                 if (!s.noprint) try render(cx, c, g, null, .first);
                 try cx.diags.report(.err, 0, "All variables are constant.", .{});
+                if (s.by_cols.len > 0) {
+                    try by.reportNote(cx.arena, cx.diags, ds, slice.rep.?, s.by_cols);
+                    continue;
+                }
                 return;
             }
         }
