@@ -8901,10 +8901,13 @@ pub const Executor = struct {
         if (isByFlag(name) or eqi(name, "_n_") or eqi(name, "_error_") or eqi(name, "_iorc_") or eqi(name, "_infile_")) return false;
         // STAT-KEEPDROP-001: KEEP AND NOT DROP — SAS 9.4 applies a DROP even
         // to a name KEEP also lists (`keep x a y; drop a;` writes x y).
-        // An explicit KEEP still overrides an executor temp drop (nobs=/point=
-        // vars: corpus sdtm_nobs_end, sdtm_point_access), so the KEEP branch
-        // subtracts the DROP-statement names only.
-        if (self.keep_mode) return self.nameInFast(&self.keeps_set, self.keeps.items, name) and !nameIn(self.stmt_drops.items, name);
+        // STAT-KEEPEND-001: a KEEP never writes an executor temporary either
+        // (END=, IN=, NOBS=, POINT=, INFILE END=, _TEMPORARY_ elements all
+        // live in `drops`). SAS 9.4 batched runs: `set s end=e; keep x e;`,
+        // `set s(in=f); keep x f;`, `set s nobs=n; keep x n;`,
+        // `set s point=i; keep i x;` and MERGE/UPDATE IN= write only the
+        // real variables, silently; even after `e=5;` the END= var stays out.
+        if (self.keep_mode) return self.nameInFast(&self.keeps_set, self.keeps.items, name) and !self.nameInFast(&self.drops_set, self.drops.items, name);
         return !self.nameInFast(&self.drops_set, self.drops.items, name);
     }
 
