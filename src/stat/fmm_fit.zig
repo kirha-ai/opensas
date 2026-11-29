@@ -17,7 +17,10 @@
 const std = @import("std");
 const A = std.mem.Allocator;
 
-pub const Obs = struct { y: f64, n: f64, f: f64, lc: f64 };
+/// `w` is the WEIGHT value: it multiplies each component log likelihood
+/// (p.3008, l(mu; y, w) = w l(mu; y)) inside the mixture, and the Pearson
+/// term (SAS 9.4 probes W2/W3, 2026-11-29).
+pub const Obs = struct { y: f64, n: f64, f: f64, w: f64 = 1, lc: f64 };
 pub const max_k = 2;
 pub const P = max_k * 2 - 1;
 
@@ -69,21 +72,21 @@ pub fn objective(k: usize, data: []const Obs, x: []const f64, g: ?[]f64) f64 {
     var f: f64 = 0;
     for (data) |o| {
         if (k == 1) {
-            f -= o.f * logDens(o, x[0]);
-            if (g) |gg| gg[0] -= o.f * (o.y - o.n * logistic(x[0]));
+            f -= o.f * o.w * logDens(o, x[0]);
+            if (g) |gg| gg[0] -= o.f * o.w * (o.y - o.n * logistic(x[0]));
             continue;
         }
         const w = logistic(x[2]);
-        const l1 = @log(w) + logDens(o, x[0]);
-        const l2 = @log(1 - w) + logDens(o, x[1]);
+        const l1 = @log(w) + o.w * logDens(o, x[0]);
+        const l2 = @log(1 - w) + o.w * logDens(o, x[1]);
         const mx = @max(l1, l2);
         const lse = mx + @log(@exp(l1 - mx) + @exp(l2 - mx));
         f -= o.f * lse;
         if (g) |gg| {
             const r1 = @exp(l1 - lse);
             const r2 = 1 - r1;
-            gg[0] -= o.f * r1 * (o.y - o.n * logistic(x[0]));
-            gg[1] -= o.f * r2 * (o.y - o.n * logistic(x[1]));
+            gg[0] -= o.f * o.w * r1 * (o.y - o.n * logistic(x[0]));
+            gg[1] -= o.f * o.w * r2 * (o.y - o.n * logistic(x[1]));
             gg[2] -= o.f * (r1 - w);
         }
     }
@@ -257,7 +260,7 @@ pub fn pearson(k: usize, data: []const Obs, x: [P]f64) f64 {
             m2 += w * (o.n * p * (1 - p) + mu * mu);
         }
         const v = m2 - mean * mean;
-        total += o.f * (o.y - mean) * (o.y - mean) / v;
+        total += o.f * o.w * (o.y - mean) * (o.y - mean) / v;
     }
     return total;
 }

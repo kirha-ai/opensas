@@ -217,6 +217,10 @@ test "STAT-FMM-001 invalid declarations stop the step (rc 1)" {
     try fx.expectFailure("proc fmm data=a seed=1; model y = / k=2; freq g; run;", 1, "The variable g in the FREQ statement must be numeric.");
     try fx.expectFailure("proc fmm data=a seed=1; run;", 1, "Invalid or missing MODEL statement.");
     try fx.expectFailure("proc fmm data=e seed=1; model y = / k=2; run;", 1, "No observations in input data set WORK.E.DATA.");
+    // SAS 9.4 probes X1/X3 (2026-11-29): rows that are all excluded, or an
+    // input emptied by (obs=0), give "No valid observations present.".
+    try fx.expectFailure("proc fmm data=a(obs=0) noitprint; model count/n = / k=1; run;", 1, "Aborting calculations because of problems with input data.");
+    try fx.expectFailure("proc fmm data=a(where=(n=0)) noitprint; model count/n = / k=1; run;", 1, "Aborting calculations because of problems with input data.");
     try fx.expectFailure("proc fmm data=a; model y = / k=0; run;", 1, "K= must be a positive integer");
     try fx.expectFailure("proc fmm data=a zeroprob=2; model y=; run;", 1, "ZEROPROB= must be between 0 and 1");
     try fx.expectFailure("proc fmm data=a maxiter=-1; model y=; run;", 1, "MAXITER= must be a nonnegative integer");
@@ -258,7 +262,11 @@ test "STAT-FMM-001 valid but unimplemented features gap visibly (rc 2)" {
     try fx.expectFailure("proc fmm data=a seed=1 noitprint itdetails; model count/n = / k=2; freq f; run;", 2, "ITDETAILS with maximum likelihood");
     try fx.expectFailure("proc fmm data=a noitprint gconv=1e-6; model count/n = / k=2; run;", 2, "convergence criteria with maximum likelihood");
     try fx.expectFailure("proc fmm data=a noitprint plots=none; model count/n = / k=2; run;", 2, "PLOTS= (ODS graphics, STAT-FMM-012)");
-    try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=2 dist=binomial; weight w; run;", 2, "WEIGHT in the maximum likelihood");
+    // SAS 9.4 probes W1/W5 (2026-11-29): a weighted K=1 fit's convergence
+    // line follows the undocumented optimizer path; FREQ = WEIGHT variable
+    // has an unexplained -2 Log Likelihood.
+    try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=1 dist=binomial; weight w; run;", 2, "weighted single-component fit");
+    try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=2; weight w; freq w; run;", 2, "the same variable in the FREQ and WEIGHT");
     try fx.expectFailure("proc fmm data=a noitprint; model count = / dist=poisson; run;", 2, "DIST=poisson");
     try fx.expectFailure("proc fmm data=a noitprint; model y = / k=2; run;", 2, "DIST=normal");
     try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=3; run;", 2, "starting values for K=3");

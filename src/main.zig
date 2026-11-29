@@ -3754,13 +3754,15 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
             try g.emitFootnotes(a, out);
         }
     } else if (eqi(proc, "fmm")) {
+        // Deferred: BY groups listed before a group that stops the step keep
+        // their output (STAT-FMM-001, SAS probe X2).
         var body: std.ArrayList(u8) = .empty;
+        defer if (body.items.len > 0) {
+            g.emitTitles(a, out) catch {};
+            out.appendSlice(a, body.items) catch {};
+            g.emitFootnotes(a, out) catch {};
+        };
         try sas.fmm.run(pcx, &body, toks);
-        if (body.items.len > 0) {
-            try g.emitTitles(a, out);
-            try out.appendSlice(a, body.items);
-            try g.emitFootnotes(a, out);
-        }
     } else if (eqi(proc, "causalmed")) {
         var body: std.ArrayList(u8) = .empty;
         try sas.causalmed.run(pcx, &body, toks);

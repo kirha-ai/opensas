@@ -50,6 +50,9 @@ pub const Model = struct {
 pub const Spec = struct {
     input: proc.ProcInput,
     data_name: []const u8 = "",
+    /// The DATA= member itself has no rows (as opposed to rows that options
+    /// or the selection rules remove).
+    raw_empty: bool = false,
     model: Model = undefined,
     frequency: ?usize = null,
     weight: ?usize = null,
@@ -204,8 +207,16 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (!at(t, i, .name)) return invalid(cx, t, i);
         const word = t[i].text;
         if (eq(word, "data") and at(t, i + 1, .eq)) {
-            if (name != null) return invalid(cx, t, i);
             i += 2;
+            if (name != null) {
+                // SAS 9.4 probe D3 (2026-11-29): `data=a data=b` keeps the
+                // first and logs "WARNING: Ignoring second data set reference."
+                try cx.diags.report(.warning, t[i - 2].line, "Ignoring second data set reference.", .{});
+                if (at(t, i, .name)) i += 1;
+                if (at(t, i, .dot) and at(t, i + 1, .name)) i += 2;
+                if (at(t, i, .lparen)) i = proc.skipParen(t, i);
+                continue;
+            }
             const first = i;
             if (!at(t, i, .name)) return invalid(cx, t, i);
             name = t[i].text;
@@ -336,6 +347,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         try folded.append(cx.arena, .{ .tag = .name, .text = name.?, .line = t[q].line });
         try folded.appendSlice(cx.arena, t[q + 3 ..]);
     }
+    s.raw_empty = raw.rows.items.len == 0;
     s.input = try proc.procInputObs(cx.arena, raw, if (qualified != null) folded.items else t, cx.diags);
     const ds = s.input.ds;
     const upper = try std.ascii.allocUpperString(cx.arena, name orelse raw.name);
@@ -513,8 +525,9 @@ pub fn classifyRow(s: Spec, row: []const Value) error{Unverified}!Status {
             if (y.num != @trunc(y.num)) return error.Unverified;
         },
         .binomial => {
+            // SAS 9.4 probe N1 (2026-11-29): non-integer events and trials
+            // are used as they are (log C(n, y) by lgamma).
             const n = row[m.trials.?].num;
-            if (y.num != @trunc(y.num) or n != @trunc(n)) return error.Unverified;
             if (n <= 0 or y.num < 0 or y.num > n) return .{ .excluded = .support };
         },
     }
@@ -782,25 +795,47 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     // SAS 9.4 (batched run, 2026-11-28): an empty input stops the step with
     // "ERROR: No observations in input data set WORK.E.DATA."
-    if (s.input.ds.rows.items.len == 0) return cx.diags.fail(error.ParseError, 0, "No observations in input data set {s}.DATA.", .{s.data_name});
+    // An input that options leave empty (`(obs=0)`) is "No valid
+    // observations present." instead (probe X3, 2026-11-29), see below.
+    if (s.raw_empty) return cx.diags.fail(error.ParseError, 0, "No observations in input data set {s}.DATA.", .{s.data_name});
     const groups = try plan(cx, s);
     const m = s.model;
     if (m.distribution() != .binomial) return gap(cx, 0, "maximum likelihood estimation for DIST={s} (STAT-FMM-002/006) is not implemented", .{@tagName(m.distribution())});
     if (m.k > fit_.max_k) return gap(cx, 0, "starting values for K={d} components (STAT-FMM-002/008) are not implemented", .{m.k});
-    if (s.weight != null) return gap(cx, 0, "WEIGHT in the maximum likelihood estimation (STAT-FMM-002) is not verified", .{});
+    // SAS 9.4 probes W1-W8 (2026-11-29): a weight multiplies each component
+    // log likelihood inside the mixture (p.3008), verified for K=2. For K=1
+    // SAS starts the weighted fit elsewhere (iteration 0 at logit(events/
+    // trials) without the offset) and its convergence line then varies
+    // (ABSGCONV in W1/W4/W6, GCONV in W5/W7) with the undocumented line
+    // search; the same variable in FREQ and WEIGHT gives a -2 Log
+    // Likelihood no documented formula reproduces (W5).
+    if (s.weight) |wc| {
+        if (m.k == 1) return gap(cx, 0, "the convergence status of a weighted single-component fit (optimizer path undocumented; STAT-FMM-002) is not reproduced", .{});
+        if (s.frequency == wc) return gap(cx, 0, "the same variable in the FREQ and WEIGHT statements (log likelihood constant not established) is not implemented", .{});
+    }
     if (unverifiedOption(s)) |o| return gap(cx, 0, "{s} with maximum likelihood estimation is not implemented", .{o});
     if (!s.noitprint and !s.noprint) return gap(cx, 0, "the Iteration History of SAS's dual quasi-Newton optimizer (line search undocumented; STAT-FMM-002) is not reproduced; NOITPRINT suppresses it", .{});
     const a = cx.arena;
     const slices = try by.checkedSlices(a, s.input.ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     var body: Out = .empty;
     for (slices, groups) |slice, g| {
+        if (g.used == 0) {
+            // SAS 9.4 probes X1-X3 (2026-11-29): earlier BY groups keep their
+            // listing; the empty group stops the step.
+            try out.appendSlice(a, body.items);
+            try cx.diags.report(.err, 0, "No valid observations present.", .{});
+            try cx.diags.report(.err, 0, "Aborting calculations because of problems with input data.", .{});
+            if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, s.input.ds, g.by_row.?, s.by_cols);
+            return error.ParseError;
+        }
         var data: std.ArrayList(fit_.Obs) = .empty;
         for (slice.rows) |row| switch (classifyRow(s, row) catch unreachable) {
             .excluded => {},
             .used => |f| {
                 const y = row[m.response].num;
                 const n = row[m.trials.?].num;
-                try data.append(a, .{ .y = y, .n = n, .f = f, .lc = fit_.logChoose(n, y) });
+                const w = if (s.weight) |wc| row[wc].num else 1;
+                try data.append(a, .{ .y = y, .n = n, .f = f, .w = w, .lc = fit_.logChoose(n, y) });
             },
         };
         const r = fit_.fit(m.k, data.items, g.events, g.trials, g.freq_used) catch |e| return switch (e) {
