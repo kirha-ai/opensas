@@ -1144,6 +1144,23 @@ const Testing = struct {
         const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
         return compute(cx, try parse(cx, try lex.tokenize(a, source, &d)));
     }
+    /// Listing with each non-blank line reduced to single-space tokens.
+    fn lines(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        try out.append(a, '\n');
+        var it = std.mem.splitScalar(u8, text, '\n');
+        while (it.next()) |line| {
+            var words = std.mem.tokenizeAny(u8, line, " \t\r");
+            var first = true;
+            while (words.next()) |w| {
+                if (!first) try out.append(a, ' ');
+                try out.appendSlice(a, w);
+                first = false;
+            }
+            if (!first) try out.append(a, '\n');
+        }
+        return out.items;
+    }
     fn near(expected: f64, actual: f64) !void {
         try std.testing.expectApproxEqAbs(expected, actual, 1e-10);
     }
@@ -2065,9 +2082,9 @@ test "CORR incompatible rank and ALPHA requests retain the SAS M9 listing and wa
     var lib = @import("../exec.zig").Library.init(a);
     try lib.put("d", ds);
     const cases = [_]struct { source: []const u8, warning: []const u8, output: []const u8, pearson: bool }{
-        .{ .source = "proc corr spearman; var x y; weight n;", .warning = "Nonparametric options not allowed with WEIGHT statement.", .output = "-0.75389", .pearson = true },
+        .{ .source = "proc corr spearman; var x y; weight n;", .warning = "Nonparametric options not allowed with WEIGHT statement.", .output = "\nx 1.00000 -0.75389\n0.0190\ny -0.75389 1.00000\n0.0190\n", .pearson = true },
         .{ .source = "proc corr hoeffding; var x y; partial z;", .warning = "HOEFFDING option not allowed with PARTIAL statement.", .output = "Median Minimum Maximum", .pearson = false },
-        .{ .source = "proc corr alpha; var x y; with z;", .warning = "ALPHA option not allowed with WITH statement.", .output = "0.34076 0.09129", .pearson = true },
+        .{ .source = "proc corr alpha; var x y; with z;", .warning = "ALPHA option not allowed with WITH statement.", .output = "\nz 0.34076 0.09129\n0.3695 0.8153\n", .pearson = true },
     };
     for (cases) |case| {
         var d = diag.Diagnostics.init(a);
@@ -2077,7 +2094,8 @@ test "CORR incompatible rank and ALPHA requests retain the SAS M9 listing and wa
         try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
         try std.testing.expectEqual(.warning, d.list.items[0].severity);
         try std.testing.expectEqualStrings(case.warning, d.list.items[0].message);
-        try std.testing.expect(std.mem.indexOf(u8, listing.items, case.output) != null);
+        // The SAS 9.4 layout pads cells; compare whitespace-normalised lines.
+        try std.testing.expect(std.mem.indexOf(u8, try Testing.lines(a, listing.items), case.output) != null);
         try std.testing.expectEqual(case.pearson, std.mem.indexOf(u8, listing.items, "Pearson") != null);
         for ([_][]const u8{ "spearman", "hoeffding", "Cronbach" }) |ignored| try std.testing.expect(std.mem.indexOf(u8, listing.items, ignored) == null);
     }
@@ -2899,9 +2917,14 @@ test "CORR Hoeffding listing suppresses perfect self-dependence but shows distin
     const g = try Testing.analyze(a, ds, "proc corr hoeffding;var x clone tied;run;");
     var listing: std.ArrayList(u8) = .empty;
     try render(a, &listing, g);
-    try std.testing.expect(std.mem.indexOf(u8, listing.items, "x x 1.00000 . 8") != null);
-    try std.testing.expect(std.mem.indexOf(u8, listing.items, "x clone 1.00000 <.0001 8") != null);
-    try std.testing.expect(std.mem.indexOf(u8, listing.items, "tied tied 0.87667 <.0001 8") != null);
+    // SAS 9.4 run of this exact data (STAT-CORRPRINT-001, 2026-11-29): the
+    // perfect self-dependence of x and clone has a blank p-value, x with clone
+    // shows <.0001, and the tied diagonal 0.87667 keeps its <.0001.
+    const text = try Testing.lines(a, listing.items);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nHoeffding Dependence Coefficients, N = 8\nProb > D under H0: D=0\nx clone tied\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nx 1.00000 1.00000 0.38839\n<.0001 0.0018\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nclone 1.00000 1.00000 0.38839\n<.0001 0.0018\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\ntied 0.38839 0.38839 0.87667\n0.0018 0.0018 <.0001\n") != null);
 }
 
 test "CORR reversed item uses eight columns for negative Cronbach alpha" {
