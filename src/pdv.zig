@@ -165,9 +165,8 @@ pub const Var = struct {
     // per row — loadRow writes by slot on every row of every source.
     len_err_reported: bool = false,
     // STAT-PDVORDER-001: slot held by a statement that positions but does not
-    // define a variable (LABEL, ATTRIB LABEL=, RETAIN without an initial value).
-    // SAS 9.4 runs: `label q='l'; x=1; input p q;` -> q x p, while `label q='l';
-    // x=1;` and `retain q; x=1;` output only x. The first defining mention
+    // define a variable (LABEL, ATTRIB LABEL=). SAS 9.4 runs: `label q='l'; x=1;
+    // input p q;` -> q x p, while `label q='l'; x=1;` outputs only x. The first defining mention
     // (define/declare) clears it; a still-reserved var is not written out.
     reserved: bool = false,
 };
@@ -256,7 +255,7 @@ pub const Pdv = struct {
     }
 
     /// STAT-PDVORDER-001: hold `name`'s PDV position without defining it (LABEL,
-    /// ATTRIB LABEL=, RETAIN without an initial value). A later define/declare
+    /// ATTRIB LABEL=). A later define/declare
     /// keeps this slot; a var never defined stays `reserved` and is not output.
     pub fn reserve(self: *Pdv, name: []const u8) !usize {
         if (self.indexOf(name)) |i| return i;
@@ -881,7 +880,7 @@ test "STAT-PDVORDER-001: reserve holds a position, the first defining mention ke
     defer arena.deinit();
     var p = Pdv.init(arena.allocator());
     // SAS 9.4: `label q='l'; x=1; q='abc';` -> q x with q character;
-    // `retain r; x=1;` never outputs r.
+    // `label r='m'; x=1;` never outputs r.
     _ = try p.reserve("q");
     _ = try p.reserve("r");
     _ = try p.declare("x", .num);

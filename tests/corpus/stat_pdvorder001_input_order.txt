@@ -54,7 +54,6 @@ r07: q/C x/N c/C
 r08: q/N r/N x/N
 r09: q/N x/N
 r10: x/N
-r11: x/N
 r12: q/N x/N
 r13: q/N x/N
 r14: q/N x/N

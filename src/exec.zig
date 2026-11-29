@@ -1958,13 +1958,11 @@ pub const Executor = struct {
                 // a special name LIST (`_numeric_` &c.) is not a variable —
                 // expandSpecialVarLists maps it to PDV members (BUG-retainspecial).
                 if (specialVarList(it.name) != null) continue;
-                // STAT-PDVORDER-001: RETAIN without an initial value positions the
-                // var but does not define it (SAS: `retain q; x=1;` outputs x only).
-                if (it.init == null) {
-                    _ = try self.pdv.reserve(it.name);
-                    continue;
-                }
-                _ = try self.pdv.declare(it.name, self.staticType(it.init.?));
+                // ponytail (STAT-PDVORDER-001): SAS does not output a RETAIN-only
+                // var (`retain q; x=1;` -> x) but outputs it once anything names
+                // it — VNAME/VLABEL/VVALUE args and `q:` lists included, which the
+                // reference walk does not see — so it stays declared (output) here.
+                _ = try self.pdv.declare(it.name, if (it.init) |e| self.staticType(e) else .num);
             },
             // an ARRAY declares all its members (scan() already hard-defines the
             // `$` ones; declare is a no-op there and guesses num for the rest)
@@ -2318,11 +2316,13 @@ pub const Executor = struct {
         // read never fabricates a bogus NUMERIC `.` + this NOTE.
         if (eqi(name, "_infile_")) return self.useInfileVar();
         if (self.pdv.indexOf(name)) |i| { // assigned/INPUT/retained/SET/MERGE'd → known
-            // STAT-PDVORDER-001: a read defines a var a LABEL/RETAIN only positioned
-            // (SAS 9.4: `retain q; x=1; y=q;` -> q x y; `label q='l'; x=1; put q=;` -> q x).
+            // STAT-PDVORDER-001: a read defines a var a LABEL only positioned
+            // (SAS 9.4: `label q='l'; x=1; y=q;` -> q x y) and, never assigned,
+            // it still gets SAS's uninitialized NOTE (same run) — fall through.
+            if (!self.pdv.vars.items[i].reserved) return;
             self.pdv.vars.items[i].reserved = false;
-            return;
         }
+
         // Automatics never note: _N_, _ERROR_, _IORC_, the parser's _setobs_
         // helper, and the SET end=/point= option vars (populated at runtime, so
         // absent from the compile-time PDV this pass sees).

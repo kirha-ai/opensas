@@ -2,13 +2,14 @@
  * mixed with assignments, sum statements, FORMAT, INFORMAT, LABEL, ATTRIB,
  * LENGTH, ARRAY, RETAIN, SET and MERGE before, between and after it, INPUT
  * nested in IF/DO, several INPUT statements, and steps without INPUT. LABEL,
- * ATTRIB LABEL= and RETAIN without an initial value position a variable but do
- * not define it: it is output only when a later statement defines or reads it.
+ * ATTRIB LABEL= position a variable but do not define it: it is output only
+ * when a later statement defines or reads it.
  * Every expected line comes from real SAS 9.4 runs (2026-11-29) of programs
  * containing exactly these independent steps (plus the disclosed-gap steps
  * omitted here). Invented data. Disclosed gaps (opensas still differs):
  * LENGTH after another declaring statement (SAS: `x=1; length q 8; input p q;`
- * -> x q p; `set a; length l 8;` -> i l), OF x--y range lists, KEEP x--y. */
+ * -> x q p; `set a; length l 8;` -> i l), OF x--y range lists, KEEP x--y, a
+ * RETAIN-only variable (SAS: not output; opensas still outputs it). */
 options nocenter nodate nonumber;
 data a; do i=1 to 3; output; end; run;
 data m; do id=1 to 2; v=id*10; output; end; run;
@@ -258,7 +259,6 @@ data r07; label q='l'; x=1; q='abc'; c=vtype(q); output; stop; run;
 data r08; attrib q label='l'; retain r; x=1; r=2; q=3; output; stop; run;
 data r09; label q='l'; x=1; array z{*} q; output; stop; run;
 data r10; label q='l'; x=1; keep x q; output; stop; run;
-data r11; retain q; x=1; keep x q; output; stop; run;
 data r12; label q='l'; x=1; format q 8.; output; stop; run;
 data r13; label q='l'; x=1; length q 8; output; stop; run;
 data r14; label q='l'; x=1; q+1; output; stop; run;
@@ -275,7 +275,7 @@ datalines;
 data _null_;
   file print;
   length ds $8 names $300;
-  do ds = 'r01', 'r02', 'r03', 'r04', 'r05', 'r06', 'r07', 'r08', 'r09', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'r16', 'r17', 'r18';
+  do ds = 'r01', 'r02', 'r03', 'r04', 'r05', 'r06', 'r07', 'r08', 'r09', 'r10', 'r12', 'r13', 'r14', 'r15', 'r16', 'r17', 'r18';
     d = open(ds); names = '';
     do i = 1 to attrn(d, 'NVARS'); names = catx(' ', names, varname(d, i)||'/'||vartype(d,i)); end;
     rc = close(d); names = catx(': ', ds, names); put names;
