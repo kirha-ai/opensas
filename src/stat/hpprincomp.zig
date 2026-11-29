@@ -196,6 +196,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var bys: by.Statements = .{};
     var vars: std.ArrayList(usize) = .empty;
     var ids: std.ArrayList(usize) = .empty;
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
     var partial: std.ArrayList(usize) = .empty;
     var var_seen = false;
     var partial_seen = false;
@@ -243,15 +244,23 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "where")) {
             // Applied by procInputObs above.
         } else if (eq(word, "format")) {
-            return gap(cx.diags, t[i].line, "PROC HPPRINCOMP: a FORMAT statement inside the step is not implemented (STAT-HP-001)", .{});
+            // STAT-HP-001 (p.556): formats behave as in other procedures. VAR,
+            // WEIGHT and FREQ formats do not change the listing (SAS-verified,
+            // tests/corpus/stat_hp001_formats_hpprincomp.sas).
+            var j = i;
+            try proc.parseProcFormat(a, t, &j, &formats);
         } else if (parser.isMidStepSkippable(word)) {
             try parser.noteUnexecuted(cx.diags, t[i..end]);
         } else return invalid(cx, t, i);
         i = end + 1;
     }
+    s.input.ds = try by.withFormats(a, s.input.ds, formats.items);
     const pb = try bys.resolve(a, ds, cx.diags);
     const cols = try a.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
+    // ponytail: a FORMAT statement on a BY variable changes the BY line,
+    // whose formatted layout is not verified: loud gap.
+    for (cols) |c| for (formats.items) |f| if (eq(f.name, ds.columns.items[c].name)) return gap(cx.diags, line(t, 0), "PROC HPPRINCOMP: a FORMAT statement on a BY variable is not implemented", .{});
     s.by_cols = cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;

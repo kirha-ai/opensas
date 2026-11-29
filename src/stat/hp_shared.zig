@@ -15,7 +15,10 @@
 //! - Output data sets (p.556) and formatted levels / FMTLIBXML= (pp.556-557)
 //!   are enforced by each procedure: until its OUTPUT / FORMAT ticket lands
 //!   the procedure gaps them, so no partially-formatted level or full-copy
-//!   output data set can be produced.
+//!   output data set can be produced. HPREG and HPGENSELECT levelize CLASS
+//!   variables by formatted value (shared class_levels.zig, SAS-verified in
+//!   tests/corpus/stat_hp001_formats*.sas); FMTLIBXML= stays a gap (its XML
+//!   stream needs the Base XML92 LIBNAME engine).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");

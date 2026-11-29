@@ -17,6 +17,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const reg_fit = @import("reg_fit.zig");
 const hp = @import("hp_shared.zig");
+const class_levels = @import("class_levels.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
@@ -140,6 +141,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var classes: std.ArrayList(usize) = .empty;
     var effects: std.ArrayList(usize) = .empty;
     var ids: std.ArrayList(usize) = .empty;
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -198,7 +200,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             // Shared single-machine PERFORMANCE contract (STAT-HP-001).
             try hp.parsePerformance(cx.diags, "HPREG", t, i, end, &s.performance);
         } else if (kw(t, i, "format")) {
-            return gap(cx, t[i].line, "FORMAT statement (formatted CLASS levels) is not implemented", .{});
+            // STAT-HP-001 (p.556 "Working with Formats"): formats behave as in
+            // other procedures; CLASS levels are the formatted values.
+            var j = i;
+            try proc.parseProcFormat(cx.arena, t, &j, &formats);
         } else if (at(t, i, .name) and oneOf(t[i].text, &later_statements)) {
             return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
@@ -207,6 +212,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         i = end + 1;
     }
     if (!model_seen) return cx.diags.fail(error.ParseError, 0, "PROC HPREG: MODEL statement required", .{});
+    s.input.ds = try by.withFormats(cx.arena, s.input.ds, formats.items);
     s.classes = classes.items;
     s.effects = effects.items;
     s.ids = ids.items;
@@ -229,9 +235,6 @@ fn missing(v: Value) bool {
         .num => |x| !std.math.isFinite(x),
         .str => |text| std.mem.trim(u8, text, " ").len == 0,
     };
-}
-fn textLess(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.order(u8, x, y) == .lt;
 }
 
 /// One analysis (BY group) after observation selection.
@@ -284,18 +287,23 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         result.freq_used += f;
     }
     result.used = used.items.len;
+    // STAT-HP-001 / p.561 ORDER=FORMATTED default: levels are formatted
+    // values (user or attached formats merge raw values); numeric variables
+    // without an explicit format sort by internal value (SAS-verified probe,
+    // tests/corpus/stat_hp001_formats.sas).
+    const used_rows = try a.alloc([]const Value, used.items.len);
+    for (used.items, used_rows) |r, *row| row.* = rows[r];
     const levels = try a.alloc([]const []const u8, s.classes.len);
-    for (s.classes, levels) |c, *out| {
-        if (ds.columns.items[c].type != .char or ds.columns.items[c].format != null) return gap(cx, 0, "numeric or formatted CLASS variables are not implemented", .{});
-        var list: std.ArrayList([]const u8) = .empty;
-        for (used.items) |r| {
-            const label = std.mem.trimEnd(u8, rows[r][c].str, " ");
-            var found = false;
-            for (list.items) |known| found = found or std.mem.eql(u8, known, label);
-            if (!found) try list.append(a, label);
-        }
-        std.mem.sort([]const u8, list.items, {}, textLess);
-        out.* = list.items;
+    const maps = try a.alloc([]const ?usize, s.classes.len);
+    for (s.classes, levels, maps) |c, *out, *map| {
+        const built = class_levels.build(a, ds, used_rows, c, .{}) catch return gap(cx, 0, "these CLASS levels cannot be formed", .{});
+        // ponytail: right-aligned formats (w., BESTw.) give leading blanks;
+        // their level display is not SAS-verified, so it stays a loud gap.
+        for (built.levels) |level| if (level.label.len > 0 and level.label[0] == ' ') return gap(cx, 0, "CLASS levels whose formatted value has leading blanks are not verified", .{});
+        const list = try a.alloc([]const u8, built.levels.len);
+        for (built.levels, list) |level, *label| label.* = level.label;
+        out.* = list;
+        map.* = built.row_to_level;
     }
     result.levels = levels;
     if (used.items.len == 0) return result;
@@ -315,16 +323,16 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     const y = try a.alloc(f64, total);
     const w = try a.alloc(f64, total);
     var row_ix: usize = 0;
-    for (used.items, freq.items) |r, f| {
+    for (used.items, freq.items, 0..) |r, f, u| {
         for (0..@as(usize, @intFromFloat(f))) |_| {
             const xr = x[row_ix * p ..][0..p];
             xr[0] = 1;
             var j: usize = 1;
             for (s.effects) |c| {
                 if (std.mem.indexOfScalar(usize, s.classes, c)) |k| {
-                    const v = std.mem.trimEnd(u8, rows[r][c].str, " ");
-                    for (levels[k]) |label| {
-                        xr[j] = if (std.mem.eql(u8, v, label)) 1 else 0;
+                    const level = maps[k][u] orelse return error.ExecError;
+                    for (0..levels[k].len) |l| {
+                        xr[j] = if (l == level) 1 else 0;
                         j += 1;
                     }
                 } else {
@@ -540,6 +548,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (slices.len == 0) return gap(cx, 0, "the result for an empty input data set is not verified", .{});
+    // ponytail: the BY line prints raw values; a formatted BY variable's
+    // line layout is not verified, so it stays a loud gap.
+    for (s.by_cols) |c| if (ds.columns.items[c].format != null) return gap(cx, 0, "formatted BY variables are not implemented", .{});
     try hp.noteSingleMachine(cx.diags, "HPREG");
     const results = try a.alloc(Analysis, slices.len);
     for (slices, results) |slice, *an| {

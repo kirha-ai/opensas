@@ -24,6 +24,7 @@
 const std = @import("std");
 const proc = @import("../proc.zig");
 const hp = @import("hp_shared.zig");
+const class_levels = @import("class_levels.zig");
 const diag = @import("../diag.zig");
 const parser = @import("../parser.zig");
 const lex = @import("../lexer.zig");
@@ -176,6 +177,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var classes: std.ArrayList(usize) = .empty;
     var effects: std.ArrayList(usize) = .empty;
     var ids: std.ArrayList(usize) = .empty;
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -246,7 +248,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var perf: hp.Performance = .{};
             try hp.parsePerformance(cx.diags, "HPGENSELECT", t, i, end, &perf);
         } else if (kw(t, i, "format")) {
-            return gap(cx, t[i].line, "FORMAT statement (formatted CLASS levels) is not implemented", .{});
+            // STAT-HP-001 (p.556 "Working with Formats"): CLASS levels are
+            // formatted values, as in other procedures.
+            var j = i;
+            try proc.parseProcFormat(cx.arena, t, &j, &formats);
         } else if (at(t, i, .name) and oneOf(t[i].text, &later_statements)) {
             return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
@@ -255,6 +260,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         i = end + 1;
     }
     if (!model_seen) return cx.diags.fail(error.ParseError, 0, "PROC HPGENSELECT: MODEL statement required", .{});
+    s.input.ds = try by.withFormats(cx.arena, s.input.ds, formats.items);
     s.classes = classes.items;
     s.effects = effects.items;
     s.ids = ids.items;
@@ -359,9 +365,25 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     result.used = used.items.len;
     result.n = result.freq_used;
     const levels = try a.alloc([]const Level, s.classes.len);
-    for (s.classes, levels) |c, *out| {
+    const maps = try a.alloc(?[]const ?usize, s.classes.len);
+    @memset(maps, null);
+    for (s.classes, levels, maps) |c, *out, *map| {
         const info = ds.columns.items[c];
-        if (info.format != null) return gap(cx, 0, "formatted CLASS variables are not implemented", .{});
+        if (info.format != null) {
+            // STAT-HP-001 / p.561: an explicit format levelizes and sorts by
+            // formatted value (SAS-verified, stat_hp001_formats.sas).
+            const used_rows = try a.alloc([]const Value, used.items.len);
+            for (used.items, used_rows) |r, *row| row.* = rows[r];
+            const built = class_levels.build(a, ds, used_rows, c, .{}) catch return gap(cx, 0, "these CLASS levels cannot be formed", .{});
+            // ponytail: right-aligned formats (w., BESTw.) give leading blanks;
+            // their level display is not SAS-verified, so it stays a loud gap.
+            for (built.levels) |level| if (level.label.len > 0 and level.label[0] == ' ') return gap(cx, 0, "CLASS levels whose formatted value has leading blanks are not verified", .{});
+            const list = try a.alloc(Level, built.levels.len);
+            for (built.levels, list) |level, *l| l.* = .{ .text = level.label };
+            out.* = list;
+            map.* = built.row_to_level;
+            continue;
+        }
         var list: std.ArrayList(Level) = .empty;
         for (used.items) |r| {
             const v = rows[r][c];
@@ -395,6 +417,14 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         var j: usize = 1;
         for (s.effects) |c| {
             if (std.mem.indexOfScalar(usize, s.classes, c)) |k| {
+                if (maps[k]) |map| {
+                    const level = map[row_ix] orelse return error.ExecError;
+                    for (0..levels[k].len) |l| {
+                        xr[j] = if (l == level) 1 else 0;
+                        j += 1;
+                    }
+                    continue;
+                }
                 const v = try levelText(a, rows[r][c]);
                 for (levels[k]) |level| {
                     xr[j] = if (std.mem.eql(u8, v, level.text)) 1 else 0;
@@ -702,6 +732,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (slices.len == 0) return gap(cx, 0, "the result for an empty input data set is not verified", .{});
+    // ponytail: the BY line prints raw values; a formatted BY variable's
+    // line layout is not verified, so it stays a loud gap.
+    for (s.by_cols) |c| if (ds.columns.items[c].format != null) return gap(cx, 0, "formatted BY variables are not implemented", .{});
     const results = try a.alloc(Analysis, slices.len);
     for (slices, results) |slice, *an| {
         an.* = try analyze(cx, s, slice.rows);

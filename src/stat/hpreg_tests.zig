@@ -144,7 +144,9 @@ test "STAT-HPREG-001 invalid declarations are user errors and unimplemented ones
         "proc hpreg; model y = x1; performance nodes=4;",
         "proc hpreg; model y = x1; code file='x.sas';",
         "proc hpreg; freq f; freq f; model y = x1;",
-        "proc hpreg; format g $1.; class g; model y = x1 g;",
+        // STAT-HP-001: FORMAT now levelizes CLASS (stat_hp001_formats.sas);
+        // a formatted BY variable's BY line is still unverified.
+        "proc hpreg; by b; format b 4.1; model y = x1;",
         // Mean squares below 0.01 switch display format in SAS: unverified.
         "proc hpreg; by b; freq f; weight w; model y = x1 x2;",
         // A constant regressor is a linear dependency with the intercept.
