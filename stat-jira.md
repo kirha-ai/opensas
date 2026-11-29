@@ -9,9 +9,9 @@ This section is the only current status summary; every section below it is a his
 - **Batch 118 verification at exact SHA `403536b31745c8b8956fd7cbea3b4c7722f7c6dc` (2026-11-29):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3162/3162 unit tests**, **3223/3223 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. No new DONE. Integrated PARK: STAT-GENMOD-001, STAT-HP-001, STAT-STDRATE-001.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue.
-- **Live slots (auto):** dev2 STAT-ARRAYLIST-001.
-- **Integrated locally, awaiting batch verification (auto):** STAT-MI-001 (PARK), STAT-CORRPRINT-001 (PARK), STAT-SURVEYFREQ-001 (PARK), STAT-GEE-001 (PARK), STAT-STEPDISC-001 (PARK), STAT-HPLOGISTIC-001 (PARK), STAT-PDVORDER-001 (PARK).
-- **Counts:** 102 DONE, 198 PARK, 1 DOING, 1131 TODO.
+- **Live slots (auto):** .
+- **Integrated locally, awaiting batch verification (auto):** STAT-MI-001 (PARK), STAT-CORRPRINT-001 (PARK), STAT-SURVEYFREQ-001 (PARK), STAT-GEE-001 (PARK), STAT-STEPDISC-001 (PARK), STAT-HPLOGISTIC-001 (PARK), STAT-PDVORDER-001 (PARK), STAT-ARRAYLIST-001 (PARK).
+- **Counts:** 102 DONE, 199 PARK, 0 DOING, 1131 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `403536b31745c8b8956fd7cbea3b4c7722f7c6dc` (batch 118; batch 117 was `3b3ef5e15a4371d35d217c03508cd82ca274f862`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -17429,7 +17429,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-setend-001"></a>
 
-### [DOING @dev2] STAT-ARRAYLIST-001 — Base DATA step: `_numeric_`, `_character_` and `_all_` include variables defined later in the step
+### [PARK] STAT-ARRAYLIST-001 — Base DATA step: `_numeric_`, `_character_` and `_all_` include variables defined later in the step
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-DATASET-007 and reproduced by the coordinator: `a=1; b=2; array nn{*} _numeric_; c=3; n=dim(nn);` gives 4, SAS 2, rc 0.
 - Scope: the special name lists in `ARRAY` and in the other statements and function `of` lists cover what SAS 9.4 includes at that point of the step.
