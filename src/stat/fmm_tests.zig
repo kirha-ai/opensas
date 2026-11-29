@@ -388,8 +388,12 @@ test "STAT-FMM-001 Model Information and Number of Observations tables" {
         \\Random Number Seed    1
         \\
     , try rstrip(fx.a(), out.items));
-    // A mixture without SEED= prints a clock seed: refused, not invented.
-    const clock = try fx.spec(&d, "proc fmm data=a; model y = / k=2;");
-    try std.testing.expectError(error.Unverified, fmm.renderModelInfo(fx.a(), &out, clock));
+    // SAS 9.4 probe (2026-11-29, P5): a mixture without SEED= has no seed
+    // row, since maximum likelihood draws no random numbers.
+    const noseed = try fx.spec(&d, "proc fmm data=a; model count/n = / k=2;");
+    out = .empty;
+    try fmm.renderModelInfo(fx.a(), &out, noseed);
+    try expect(std.mem.indexOf(u8, out.items, "Random Number Seed") == null);
+    try expect(std.mem.indexOf(u8, out.items, "Homogeneous Mixture") != null);
     try expect(!d.hasErrors());
 }
