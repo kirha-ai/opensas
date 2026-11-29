@@ -37,7 +37,7 @@ pub fn select(cx: proc.ProcCtx, spec: Spec, model: Model, rows: []const []const 
             if (!std.math.isFinite(v)) return cx.diags.fail(error.ExecError, 0, "PROC REG: nonfinite analysis value", .{});
         }
         if (!usable) continue;
-        const weight = if (spec.row_weights) |weights_override| weights_override[index] else if (spec.weight) |c| row[c].num else 1;
+        const weight = if (spec.row_weights) |weights_override| weights_override[index] else if (spec.weight) |c| row[c].num else if (spec.summary_weight) |c| row[c].num else 1;
         const frequency = if (spec.freq) |c| row[c].num else 1;
         if (std.math.isNan(weight) or weight <= 0 or std.math.isNan(frequency) or frequency < 1) continue;
         if (!std.math.isFinite(weight) or !std.math.isFinite(frequency)) return cx.diags.fail(error.ExecError, 0, "PROC REG: nonfinite frequency or weight", .{});
@@ -770,6 +770,11 @@ pub const Session = struct {
                 continue;
             }
             if (eq(t[i].text, "reweight")) {
+                // STAT-REG-001: summary input has no observations to reweight
+                // (SAS 9.4 bumps the label and refits unchanged; unverified
+                // beyond OBS.=1), so it stays loud instead of reweighting the
+                // moment-equivalent rows.
+                if (self.spec.summary) return proc.failGap(cx.diags, t[i].line, "PROC REG: REWEIGHT for TYPE= input is not implemented", .{});
                 try self.reweightStatement(cx, t[i..end]);
             } else if (eq(t[i].text, "restrict")) {
                 try self.restrictStatement(cx, t[i..end], &restricted_in_group);

@@ -83,7 +83,7 @@ test "STAT-DATASET-008 REG expands TYPE=UCOV to n*UCOV - n*mean*mean' and exact 
     try ds.appendRow(&.{ .{ .str = "UCOV" }, .{ .str = "x" }, .{ .num = 7.5 }, .{ .num = 11.75 } });
     try ds.appendRow(&.{ .{ .str = "UCOV" }, .{ .str = "y" }, .{ .num = 11.75 }, .{ .num = 18.5 } });
     try std.testing.expectEqual(typed.Kind.ucov, typed.kindOf("ucov").?);
-    const out = try typed.expand(a, &d, 1, &ds, .ucov);
+    const out = try typed.expand(a, &d, 1, &ds, .ucov, .{});
     try std.testing.expectEqual(@as(usize, 4), out.rowCount());
     var sx: f64 = 0;
     var sy: f64 = 0;
@@ -102,7 +102,7 @@ test "STAT-DATASET-008 REG expands TYPE=UCOV to n*UCOV - n*mean*mean' and exact 
     // Without MEAN (SAS 9.4 run: means 0): uncorrected = corrected = n*UCOV,
     // and every column sums to exactly 0.
     _ = ds.rows.orderedRemove(0);
-    const z = try typed.expand(a, &d, 1, &ds, .ucov);
+    const z = try typed.expand(a, &d, 1, &ds, .ucov, .{});
     sx = 0;
     sy = 0;
     sxx = 0;

@@ -130,7 +130,9 @@ test "STAT-REG-019 TYPE=SSCP CORR COV summary input gaps and STAT-DATASET-007 OU
     // The same rows without a TYPE= attribute are ordinary observations.
     lib.find("summary").?.ds_type = null;
     _ = try listing(cx, "proc reg data=summary; model y=x; run;");
-    try expectGap(cx, &d, "proc reg data=summary(type=sscp); model y=x; run;", "summary TYPE= input is not implemented");
+    // STAT-REG-001: DATA=(TYPE=) is now an override; these rows have no
+    // _TYPE_/_NAME_, which stays loud.
+    try expectGap(cx, &d, "proc reg data=summary(type=sscp); model y=x; run;", "TYPE=SSCP input data sets are not implemented without _TYPE_ and _NAME_ variables");
     // STAT-DATASET-007: OUTSSCP= is now written (TYPE=SSCP). Hand sums of
     // x=1,2,3 / y=2,3,5: n 3, sum x 6, sum y 10, x'x 14, x'y 23, y'y 38.
     _ = try listing(cx, "proc reg data=summary outsscp=s noprint; model y=x; run;");
@@ -138,4 +140,45 @@ test "STAT-REG-019 TYPE=SSCP CORR COV summary input gaps and STAT-DATASET-007 OU
     try std.testing.expectEqualStrings("SSCP", s.ds_type.?);
     const want = [_][3]f64{ .{ 3, 6, 10 }, .{ 6, 14, 23 }, .{ 10, 23, 38 }, .{ 3, 3, 3 } };
     for (want, s.rows.items) |w, row| for (w, 0..) |v, j| try std.testing.expectEqual(v, row[2 + j].num);
+}
+
+test "STAT-REG-001 typed input: remaining unverified forms stay loud" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    defer diag.resetGap();
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "c");
+    _ = try ds.addColumn("_TYPE_", .char);
+    _ = try ds.addColumn("_NAME_", .char);
+    for ([_][]const u8{ "x", "y" }) |n| _ = try ds.addColumn(n, .num);
+    try ds.appendRow(&.{ .{ .str = "MEAN" }, .{ .str = "" }, .{ .num = 3 }, .{ .num = 5 } });
+    try ds.appendRow(&.{ .{ .str = "STD" }, .{ .str = "" }, .{ .num = 2 }, .{ .num = 4 } });
+    try ds.appendRow(&.{ .{ .str = "N" }, .{ .str = "" }, .{ .num = 10 }, .{ .num = 10 } });
+    try ds.appendRow(&.{ .{ .str = "CORR" }, .{ .str = "x" }, .{ .num = 1 }, .{ .num = 0.5 } });
+    try ds.appendRow(&.{ .{ .str = "CORR" }, .{ .str = "y" }, .{ .num = 0.5 }, .{ .num = 1 } });
+    ds.ds_type = "CORR";
+    try lib.put("c", ds);
+    // Verified forms fit: hand slope 0.5 * 4 / 2 = 1, intercept 5 - 3 = 2.
+    const fit = try listing(cx, "proc reg data=c; weight x; id y; model y = x; restrict x = 1; run;");
+    try std.testing.expect(std.mem.indexOf(u8, fit, "Weight: x") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fit, "Intercept 1 2.00000") != null);
+    for ([_][2][]const u8{
+        .{ "proc reg data=c; model y = x; code; run;", "the code statement for TYPE=CORR input is not implemented" },
+        .{ "proc reg data=c; model y = x; reweight obs.=1; run;", "the reweight statement for TYPE=CORR input is not implemented" },
+        .{ "proc reg data=c; model y = x; paint x > 1; run;", "the paint statement for TYPE=CORR input is not implemented" },
+        .{ "proc reg data=c; model y = x; print all; run;", "PRINT all for TYPE=CORR input is not implemented" },
+        .{ "proc reg data=c noprint outest=e; model y = x / selection=forward; run;", "SELECTION=forward with TYPE= input is not implemented" },
+        .{ "proc reg data=c; freq zz; model y = x; run;", "freq zz for TYPE=CORR input is not implemented" },
+        .{ "proc reg data=c; freq x; weight y; model y = x; run;", "more than one FREQ or WEIGHT statement" },
+    }) |case| try expectGap(cx, &d, case[0], case[1]);
+    // Interactive REWEIGHT would reweight the moment-equivalent rows.
+    var session: reg.Session = .{ .spec = try reg.parse(cx, try lex.tokenize(a, "proc reg data=c; model y = x; run;", &d)) };
+    var out: std.ArrayList(u8) = .empty;
+    try reg.execute(cx, &out, session.spec);
+    try std.testing.expectError(error.ParseError, session.continuation(cx, &out, try lex.tokenize(a, "reweight obs.=1; run;", &d)));
+    try std.testing.expect(std.mem.indexOf(u8, d.list.items[d.list.items.len - 1].message, "REWEIGHT for TYPE= input is not implemented") != null);
 }

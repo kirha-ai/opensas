@@ -64,6 +64,11 @@ pub const Spec = struct {
     /// STAT-DATASET-004: a TYPE=CSSCP/DISTANCE member read as raw rows; SAS 9.4
     /// prints no Number of Observations table for it.
     typed_raw: bool = false,
+    /// STAT-REG-001: "Frequency: x" / "Weight: x" — SAS prints the FREQ or
+    /// WEIGHT variable of TYPE=CORR/COV/SSCP input but does not apply it.
+    typed_role: ?[]const u8 = null,
+    /// STAT-REG-001: per-row weight column of an expanded set with SUMWGT.
+    summary_weight: ?usize = null,
 };
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -136,13 +141,8 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
             if (at(t, i, .lparen)) {
                 const end = proc.skipParen(t, i);
                 if (!at(t, end - 1, .rparen)) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: unclosed dataset options", .{});
-                var depth: usize = 0;
-                for (t[i + 1 .. end - 1], i + 1..) |tok, k| {
-                    if (tok.tag == .lparen) depth += 1 else if (tok.tag == .rparen) {
-                        if (depth > 0) depth -= 1;
-                    }
-                    if (depth == 0 and tok.tag == .name and eq(tok.text, "type") and at(t, k + 1, .eq)) return proc.failGap(cx.diags, tok.line, "PROC REG: summary TYPE= input is not implemented", .{});
-                }
+                // STAT-REG-001 (SAS 9.4 runs): DATA=x(TYPE=CORR|COV|SSCP)
+                // overrides the member type; procInput sets it on the copy.
                 i = end;
             }
         } else if (kw(t, i, "outest")) {
@@ -239,9 +239,11 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     // is expanded to moment-equivalent observations; raw-only statements and
     // options are removed as SAS does. Any other TYPE stays loud (STAT-REG-019).
     var summary = false;
+    var typed_role: ?[]const u8 = null;
     // STAT-DATASET-004 (SAS 9.4 run): TYPE=CSSCP and TYPE=DISTANCE are not REG
     // input types (S154 Table A.1); REG reads their rows as raw observations.
-    const member_type = raw.ds_type orelse ds.ds_type;
+    // A DATA=x(TYPE=...) override lives on the procInput copy and wins.
+    const member_type = ds.ds_type orelse raw.ds_type;
     // STAT-DATASET-006 (SAS 9.4 runs): REG fits TYPE=QUAD/MIXED/LOGISMOD sets
     // from their observations without a message and without the Number of
     // Observations table (verified without _TYPE_/_NAME_).
@@ -252,12 +254,16 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     else
         false;
     if (ordinary_type) summary = true;
+    const typed_raw_summary = ordinary_type;
     const reg_raw_type = ordinary_type or if (member_type) |ty| eq(ty, "CSSCP") or eq(ty, "DISTANCE") else false;
     const typed_type: ?[]const u8 = if (reg_raw_type) null else member_type;
     if (typed_type) |ty| {
         const kind = typed.kindOf(ty) orelse return proc.failGap(cx.diags, t[0].line, "PROC REG: TYPE={s} input data sets are not implemented", .{ty});
-        ds = try typed.expand(cx.arena, cx.diags, t[0].line, ds, kind);
-        t = try typed.strip(cx, t, i, ty);
+        const source = ds;
+        ds = try typed.expand(cx.arena, cx.diags, t[0].line, ds, kind, try typed.usage(cx.arena, t, i));
+        const stripped = try typed.strip(cx, t, i, ty, source);
+        t = stripped.tokens;
+        typed_role = stripped.role;
         summary = true;
     } else if (ds.indexOf("_type_") != null or ds.indexOf("_name_") != null) {
         // SAS 9.4 run: logged for an ordinary set carrying either variable.
@@ -510,11 +516,22 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         if (model.hcc) return proc.failGap(cx.diags, 0, "PROC REG: heteroscedasticity-consistent hypothesis tests are not implemented", .{});
         if (model.restrictions.len > 0 or model.selection.method != .none or ridge.len > 0 or pcomit.len > 0) return proc.failGap(cx.diags, 0, "PROC REG: MTEST with RESTRICT, selection, RIDGE, or PCOMIT is not implemented", .{});
     };
-    if (summary and (freq != null or weight != null or ids.len > 0 or outest != null or outsscp != null or ridge.len > 0 or pcomit.len > 0 or code != null or mtests.items.len > 0)) return proc.failGap(cx.diags, t[0].line, "PROC REG: FREQ, WEIGHT, ID, OUTEST=, OUTSSCP=, RIDGE=, PCOMIT=, CODE or MTEST with TYPE= input is not implemented", .{});
-    if (summary) for (models.items) |model| if (model.restrictions.len > 0 or model.selection.method != .none) return proc.failGap(cx.diags, t[0].line, "PROC REG: RESTRICT or selection with TYPE= input is not implemented", .{});
+    // STAT-REG-001 (SAS 9.4 runs): OUTEST= (with COVOUT), OUTSSCP=, RIDGE=,
+    // PCOMIT=, MTEST, RESTRICT and FORWARD/RSQUARE selection on TYPE=CORR/COV/
+    // SSCP input are functions of the moments, so the expanded set reproduces
+    // them. typed_raw (QUAD/MIXED/LOGISMOD) keeps all of them loud, unverified.
+    if (summary and (freq != null or weight != null or ids.len > 0 or code != null)) return proc.failGap(cx.diags, t[0].line, "PROC REG: FREQ, WEIGHT, ID or CODE with this TYPE= input is not implemented", .{});
+    if (typed_raw_summary and (outest != null or outsscp != null or ridge.len > 0 or pcomit.len > 0 or mtests.items.len > 0)) return proc.failGap(cx.diags, t[0].line, "PROC REG: OUTEST=, OUTSSCP=, RIDGE=, PCOMIT= or MTEST with this TYPE= input is not implemented", .{});
+    // SAS 9.4 runs settle the FORWARD and RSQUARE listings on summary input,
+    // but the printed selection listing is not implemented (STAT-REG-008).
+    if (summary) for (models.items) |model| {
+        if (typed_raw_summary and model.restrictions.len > 0) return proc.failGap(cx.diags, t[0].line, "PROC REG: RESTRICT with this TYPE= input is not implemented", .{});
+        if (model.selection.method != .none) return proc.failGap(cx.diags, t[0].line, "PROC REG: SELECTION={s} with TYPE= input is not implemented", .{@tagName(model.selection.method)});
+    };
+    if (summary and ds.indexOf(typed.sumwgt_column) != null and (outsscp != null or ridge.len > 0 or pcomit.len > 0)) return proc.failGap(cx.diags, t[0].line, "PROC REG: OUTSSCP=, RIDGE= or PCOMIT= with a SUMWGT summary set is not implemented", .{});
     const by = try by_statements.resolve(cx.arena, ds, cx.diags);
     if (code != null and (by.names.len > 0 or models.items.len != 1 or ridge.len > 0 or pcomit.len > 0 or models.items[0].selection.method != .none)) return proc.failGap(cx.diags, code.?.line, "PROC REG CODE for BY, multiple models, selection, RIDGE or IPC is not implemented", .{});
     const bcols = try cx.arena.alloc(usize, by.names.len);
     for (by.names, 0..) |n, j| bcols[j] = ds.indexOf(n).?;
-    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type };
+    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type, .typed_role = typed_role, .summary_weight = if (summary and !typed_raw_summary) ds.indexOf(typed.sumwgt_column) else null };
 }

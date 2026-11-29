@@ -74,6 +74,8 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
     // ponytail: placement relative to a FREQ line is not SAS-verified.
     if (!model.intercept) try out.appendSlice(a, "\nNOTE: No intercept in model. R-Square is redefined.\n");
     if (spec.weight) |ci| try out.print(a, "\nWeight: {s}\n", .{spec.ds.columns.items[ci].name});
+    // STAT-REG-001 (SAS 9.4 runs): FREQ/WEIGHT named for summary input, not applied.
+    if (spec.typed_role) |role| try out.print(a, "\n{s}\n", .{role});
     try out.appendSlice(a, "\nAnalysis of Variance\n\nSum of Mean\nSource DF Squares Square F Value Pr > F\n\n");
     try out.print(a, "Model {s} {s} {s} {s} {s}\nError {s} {s} {s}\n{s} Total {s} {s}\n\n", .{ try number(a, r.df_model, 0), try statistic(a, r.ss_model), try statistic(a, r.ms_model), try fValue(a, r.f), try probability(a, r.p), try number(a, r.df_error, 0), try statistic(a, r.ss_error), try statistic(a, r.ms_error), if (model.intercept and !r.intercept_restricted) @as([]const u8, "Corrected") else "Uncorrected", try number(a, r.df_total, 0), try statistic(a, r.ss_total) });
     try out.print(a, "Root MSE {s} R-Square {s}\nDependent Mean {s} Adj R-Sq {s}\nCoeff Var {s}\n", .{ try statistic(a, r.root_mse), try number(a, r.r_square, 4), try statistic(a, r.mean), try number(a, r.adj_r_square, 4), try statistic(a, r.cv) });
@@ -119,6 +121,20 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
     if (r.restrictions.len > 0) try out.appendSlice(a, "\n* Probability computed using beta distribution.\n");
 }
 
+/// Sum of the residuals as printed. With an unrestricted intercept and
+/// unit weights the normal equations make it exactly 0; SAS prints 0 there
+/// (STAT-REG-001 original, MODEL1) or rounding residue of order 1e-11
+/// (MODEL1.1), and opensas's own summation leaves different residue. The
+/// exact value is printed (user decision 2026-11-29: an exact 0 where the
+/// true value is 0 is accepted). Weighted, frequency, NOINT and restricted
+/// fits keep the computed sum.
+pub fn residualSum(spec: parse.Spec, model: parse.Model, residuals: []const f64) f64 {
+    var sum: f64 = 0;
+    for (residuals) |r| sum += r;
+    const exact_zero = model.intercept and model.restrictions.len == 0 and spec.weight == null and spec.freq == null and spec.row_weights == null and spec.summary_weight == null;
+    return if (exact_zero) 0 else sum;
+}
+
 pub fn observations(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Model, y: []const f64, fit: @import("reg_fit.zig").Fit) !void {
     // ponytail: currently the combined R CLM CLI listing only; other column
     // combinations fail visibly in the caller until their layouts are covered.
@@ -142,6 +158,7 @@ pub fn observations(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: pars
         }
         try out.print(a, "{d} {d:.2} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.3} {d:.3} |{s}| {d:.3}\n", .{ i + 1, dep, pred, sem, pred - critical * sem, pred + critical * sem, pred - critical * sep, pred + critical * sep, res, ser, student, chart, cook });
     }
+    sum = residualSum(spec, model, fit.residuals);
     try out.print(a, "\nSum of Residuals {s}\nSum of Squared Residuals {s}\nPredicted Residual SS (PRESS) {s}\n", .{ std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = sum }, "best12."), " "), try statistic(a, fit.sse), try statistic(a, press) });
 }
 

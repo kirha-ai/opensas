@@ -34,8 +34,7 @@ pub fn influence(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.M
         for (row.dfbetas) |v| try out.print(a, " {s}", .{try fixed(a, v, 4)});
         try out.append(a, '\n');
     }
-    var residual_sum: f64 = 0;
-    for (fit.residuals) |r| residual_sum += r;
+    const residual_sum = @import("reg_render.zig").residualSum(spec, model, fit.residuals);
     try out.print(a, "\nSum of Residuals {s}\nSum of Squared Residuals {s}\nPredicted Residual SS (PRESS) {s}\n", .{ std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = residual_sum }, "best12."), " "), try statistic(a, fit.sse), if (result.press) |v| try statistic(a, v) else @as([]const u8, ".") });
 }
 
