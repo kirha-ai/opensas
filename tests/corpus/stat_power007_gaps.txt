@@ -3,5 +3,4 @@ empty-listing
 stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL option groupsurvexphazards is not implemented
 stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL option totaltime is not implemented
 stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL GROUPMEDLOSSTIMES= varying in both groups is not implemented
-stderr-count 1 PROC POWER: TWOSAMPLEWILCOXON VARDIST= distributions other than ORDINAL is not implemented
-stderr-count 4 ERROR
+stderr-count 3 ERROR
