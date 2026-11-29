@@ -62,3 +62,9 @@ r15: q/N r/N x/N
 r16: q/N x/N
 r17: q/N id/N v/N w/N x/N
 r18: p/N q/N x/N
+e1: q x
+e2: q x y
+e3: q x y
+e4: q x
+e5: q x z
+e6: q x

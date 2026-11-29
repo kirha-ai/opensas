@@ -282,3 +282,20 @@ data _null_;
   end;
   stop;
 run;
+/* A read (CALL MISSING, SELECT, IF, DO WHILE, function argument, array member)
+   defines a RETAIN/LABEL-positioned variable (real SAS 9.4 run). */
+data e1; retain q; x=1; call missing(q); output; stop; run;
+data e2; retain q; x=1; select (q); when (.) y=1; otherwise y=2; end; output; stop; run;
+data e3; retain q; x=1; if q=. then y=1; output; stop; run;
+data e4; retain q; x=1; do while (q>0); end; output; stop; run;
+data e5; retain q; x=1; z=ifn(q=.,1,0); output; stop; run;
+data e6; label q='l'; x=1; array aa{1} q; aa{1}=2; output; stop; run;
+data _null_; file print;
+  length ds $8 names $300;
+  do ds = 'e1','e2','e3','e4','e5','e6';
+    d = open(ds); names = '';
+    do i = 1 to attrn(d, 'NVARS'); names = catx(' ', names, varname(d, i)); end;
+    rc = close(d); names = catx(': ', ds, names); put names;
+  end;
+  stop;
+run;
