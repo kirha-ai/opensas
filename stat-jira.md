@@ -1,20 +1,43 @@
 # OpenSAS — SAS/STAT 15.4 implementation backlog
 
-## CURRENT STATE — ACTIVE (2026-11-28)
+## CURRENT STATE — STOPPED (2026-11-29, at the user's request)
 
 This section is the only current status summary; every section below it is a historical log. Update it after each integration, verification and handoff.
 
-- **State:** ACTIVE. Seven dev slots run the tickets under Live slots, one branch `stat-b7/<ticket>-devN` per worktree `../opensas-devN`. Selection rule from the user: tickets with no dependencies or with all dependencies DONE first; keep every slot busy until the board is DONE. New dev subagents run on Opus 5.5 at the user's request. Devs use only the default `.zig-cache` and stop building below 5 GiB free (24 GiB free after batch 9 verification).
-- **Resumed 2026-11-28 about 07:20Z** after the 06:31Z account usage limit stopped all dev contexts. At the user's direction devs may compare with real SAS via `/Users/thomas/sas/bin/sasrun foo.sas -f text -o - -l /dev/null`, only when truly blocked. Coordinator keep-awake `caffeinate` PID 36875. Coordinator scripts and dev brief live in the session scratchpad `stat/` directory.
+- **State:** STOPPED. The user asked at 16:13Z to work about half an hour more and stop gracefully. No dev is running and no ticket is DOING. No automatic resume, no PR, no merge; a new explicit request resumes the campaign. Inspect the handoff below before reusing worktrees.
+- **Resume notes:** user rules still in force are in the two "User approvals" bullets. Closing a ticket by moving items to a receiving ticket needs the user's explicit yes to the listed items. Devs may use real SAS via `/Users/thomas/sas/bin/sasrun` only when needed. Keep up to seven dev slots filled while running. Coordinator scripts were in a session scratchpad and may not survive; this file is the handoff.
 - **Batch 145 verification at exact SHA `04c925e05d08c54091899affed6df610e2e79876` (2026-11-29):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3265/3265 unit tests**, **3506/3506 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. No new DONE. Integrated PARK: STAT-CENTER-001, STAT-NLIN-001, STAT-MI-001, STAT-KRIGE2D-001, STAT-CORRESP-001, STAT-GLMPOWER-001, STAT-SURVEYMEANS-001.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue. Fourth round: concentrate on blocker tickets; a pilot with the Fable 5.2 model on exactly three of them (STAT-POWER-001, STAT-POWER-002 after it, STAT-CALIS-001), one 90-minute attempt each, cost reported; any further Fable use needs a new approval. Fifth round (supersedes the pilot's ticket list): one Fable 5.2 agent for STAT-POWER-001 and STAT-POWER-002 only (not STAT-CALIS-001), with the two scope decisions noted in those tickets. Sixth: the machine-specific thread-count difference is accepted in every ticket. Seventh: POWER tickets that share the STAT-POWER-001 original program are accepted with only its `plot` statement removed (owned by STAT-POWER-017). Eighth: (1) the STAT-CALIS-001 scope split recorded in that ticket; (2) STAT-REG-001 DONE, its four remaining shapes to STAT-REGTYPED-001; (3) for every blocker ticket held by a cycle with later tickets, the unchanged original's needed part of those later features may be implemented there without closing them; plot statements and graphs stay with the later graphics ticket as loud gaps, and acceptance replays the original with only those statements removed, listed in the ticket; (4) add STAT-KEEPDROP-001 and STAT-ODSSEL-001; (5) no further Fable use for now (Opus). Ninth: add STAT-KEEPEND-001; unpublished optimizer iteration histories may move to the later ticket; the CALIS PRINT option moves to STAT-CALIS-029. Tenth: CALIS TYPE=EST input moves to STAT-CALIS-028. Eleventh: rarely used loud forms may move to receiving tickets (applied to STAT-SURVEYLOGISTIC-001 and STAT-FMM-001, each listed to the user first); STAT-HP-001 task-timing values need not match. Twelfth: apply the same rule to STAT-SURVEYPHREG-001, STAT-CANCORR-001 and STAT-VARCLUS-001 and add STAT-CENTER-001 for the default-centring layout difference. Thirteenth: move the STAT-CALIS-006 acceptance program to STAT-CALIS-007; add the Base ticket STAT-INFILEEND-001. Fourteenth: close STAT-HP-001, STAT-STEPDISC-001 and STAT-SURVEYREG-001 with receiving tickets (items listed first); keep STAT-FMM-001 DONE; add the Base ticket STAT-PROCFMT-001. Fifteenth: add the default-centring disclosure NOTE (STAT-CENTER-001). Sixteenth (16:13Z): work about half an hour more, then stop the campaign gracefully.
-- **Dispatch resumed (2026-11-29, 12:07Z):** on AC power again; seven Opus dev slots, blocker tickets first after the newly startable ones. Coordinator keep-awake `caffeinate` PID 36875.
-- **Stop requested (user, 2026-11-29 16:13Z):** no new tickets beyond the already approved STAT-PROCFMT-001 fix; live devs report by about 16:36Z, then final verification, push and handoff.
-- **Live slots (auto):** dev3 STAT-PROCFMT-001.
-- **Counts:** 126 DONE, 200 PARK, 1 DOING, 1122 TODO.
-- **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
+- **Live slots (auto):** none.
+- **Counts:** 126 DONE, 201 PARK, 0 DOING, 1122 TODO.
+- **Next (on resume):** (1) decide STAT-PROCFMT-001 (silent wrong output still present); (2) ask the user about the close-out candidates below; (3) dispatch from the 26 startable TODO tickets and the large blockers.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `04c925e05d08c54091899affed6df610e2e79876` (batch 145; batch 144 was `fe0bb132d13521ad98d40dce2d4ada2820ed6f46`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
+
+## Stop handoff (2026-11-29)
+
+**Verification.** Last verified and pushed code SHA `04c925e05d08c54091899affed6df610e2e79876` (batch 145): `zig build gate` 0 with the oracle directory moved away (3265/3265 unit tests, 3506/3506 corpus, 11/11 programs), supplemental 1113/1113. Commits after it touch only this file.
+
+**Shutdown.** All dev and audit agents have reported; no build or test process is left; the coordinator keep-awake `caffeinate` (PID 36875) is stopped.
+
+**Last round, per ticket** (each ticket's latest status bullet holds the exact remainder and next steps; all integrated and verified unless noted):
+
+| Ticket | State | Dev branch @ tip (worktree) | What separates it from DONE |
+|---|---|---|---|
+| STAT-CENTER-001 | PARK | `center001note-dev1` @ `68891610` (dev1) | centred layout unimplemented; disclosure NOTE and BY-line fix are in |
+| STAT-SURVEYMEANS-001 | PARK | `surveymeans001c-dev2` @ `c3422a79` (dev2) | in-step LABEL/ATTRIB, partial-missing Missing column, CLASS formats, D12.3 data set |
+| STAT-PROCFMT-001 | PARK, not integrated | `procfmt-dev3` @ `f43323df` (dev3) | see its ticket |
+| STAT-NLIN-001 | PARK | `nlin001-dev4` @ `1a8dc910` (dev4) | Gauss-Newton step after halving; some missing-value shapes |
+| STAT-KRIGE2D-001, STAT-CORRESP-001, STAT-GLMPOWER-001 | PARK | `graphblock-dev5` @ `2b2ef44c` (dev5) | graphics held by later tickets; GLMPOWER also ORDER=FREQ, formatted CLASS, fractional weights |
+| STAT-GENMOD-003 | PARK | `genmod003c-dev6` @ `7b225ba5` (dev6) | only rarely used loud forms |
+| STAT-MI-001 | PARK | `mi001-dev7` @ `b54cfbd1` (dev7) | multi-line headings for longer names (`base_value`) |
+| STAT-SURVEYFREQ-001, STAT-GEE-001, STAT-COMMON-032 | PARK | `edgefix-dev3` @ `625ecd03` (dev3) | listed loud items |
+
+Branch names are under `stat-b7/`. `stat-b7/center001-dev1` (`de619530`) is superseded by the two split branches and was deliberately not integrated. Worktrees keep their untracked evidence directories; idle build caches were cleared to save disk.
+
+**Close-out candidates awaiting the user** (originals match; nothing was closed): STAT-GENMOD-003; STAT-SURVEYFREQ-001 (ATTRIB rejection is status 1); STAT-GEE-001 (finite-PAGESIZE pagination unverified, not loud); STAT-COMMON-032; STAT-STDRATE-001 (see the 2026-11-29 audit items: display bands, second STRATA, BY format and REFDATA forms, empty study, FOOTNOTE); STAT-KRIGE2D-001 (cycle rule: replay without `ods graphics on;`); STAT-CORRESP-001 (reference was captured with graphics on, so only the unchanged listing can be compared; it stops only at the graphics ERROR). Each needs its item list re-read and shown to the user first.
+
+**Found but without a ticket** (reported by devs; confirm before filing): a missing lower-numbered TITLE line loses SAS's blank line in every procedure (not loud); `put(x, d12.3)` differs from SAS (not loud); `PROC MEANS NOPRINT` prints the TITLE line (not loud); Base `PRINT`/`MEANS`/`FREQ` ignore `CENTER` (not loud, not covered by the new NOTE); about 70 STAT procedures reject a lone LABEL or ATTRIB, and about 36 FORMAT, as a user error (loud, wrong class); `PROC DISCRIM` may warn wrongly for a one-observation level with FREQ 2 (unverified).
 
 ## Batch receipts and notes (history, 2026-11-28 and earlier)
 
@@ -17882,13 +17905,14 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-infileend-001"></a>
 
-### [DOING @dev3] STAT-PROCFMT-001 — Base procedures: a `FORMAT` statement with `commaw.d` / `zw.d` is silently misread
+### [PARK] STAT-PROCFMT-001 — Base procedures: a `FORMAT` statement with `commaw.d` / `zw.d` is silently misread
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-SURVEYREG-001 and reproduced by the coordinator.
 - Scope: `proc.parseProcFormat` (shared by the procedures that call it) takes `format k comma8.2;` or `z10.2` as the variables `k` and `comma8` with the bare format `.2`, so `PROC MEANS` and `PROC FREQ` show `1234.57` where SAS shows `1,234.57` or `0001234.57`, with status 0 and no message (`PROC PRINT` is correct). Fix the statement scan for every format-name and width/decimals shape, check every caller, and fail loudly on anything not parsed.
 - Dependencies: none.
 - Oracle fixtures: none of its own.
 - Acceptance criteria: derive the displayed values and grouping from real SAS runs, never from opensas output; permanent fixtures cover each affected procedure family; existing expected results change only with SAS evidence, in a separate commit after the code commit.
+- Status (coordinator, stop of 2026-11-29): **PARK, NOT integrated; the silent misread is still on the working branch.** Branch `stat-b7/procfmt-dev3` (worktree `../opensas-dev3`, tip `f43323df`, base `2654b625`, clean): the shared scan reads `namew.d`, `PROC MEANS` gaps such formats on `CLASS` variables, ranges (`a-c`) and prefixes (`a:`) become loud. Dev results on the final binary: `zig build test` exit 0; full corpus 3496/3498, the two failures being its two new fixtures, then each passed alone; supplemental, gate and oracle-absent checks not run. Held back because some programs that now run correctly would stop with rc 2 (a range or prefix format where it does not change the listing, e.g. on a `PROC MEANS` `VAR` variable) in any of the 22 procedures using the scan, 20 of them with only the generic `unreported error (ParseError)` message. Next step: expand ranges and prefixes (or gap only where the display depends on them), give every caller a located message, then integrate and verify; or integrate as is with the user's approval.
 
 <a id="stat-procfmt-001"></a>
 
