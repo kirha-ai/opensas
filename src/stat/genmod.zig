@@ -41,6 +41,14 @@ const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
 
 pub const Stratum = struct { column: usize, missing: bool = false };
+/// STAT-GENMOD-003 CLASS options (pp.3514–3516) in effect for one CLASS
+/// variable, after the variable options have overridden the global ones.
+/// Only the GLM parameterization is implemented: REF= puts the level last.
+pub const ClassOption = struct {
+    order: ?classes.Order = null,
+    descending: bool = false,
+    ref: ?classes.Reference = null,
+};
 pub const Check = enum { covariates, none, all };
 
 pub const Spec = struct {
@@ -77,6 +85,10 @@ pub const Spec = struct {
     by_desc: []const bool = &.{},
     notsorted: bool = false,
     class: []const usize = &.{},
+    /// One entry per `class` variable (STAT-GENMOD-003).
+    class_options: []const ClassOption = &.{},
+    /// MODEL option NOINT (p.3551, STAT-GENMOD-003).
+    noint: bool = false,
     response: usize = 0,
     trials: ?usize = null,
     effects: []const usize = &.{},
@@ -147,6 +159,39 @@ fn orderValue(cx: proc.ProcCtx, t: []const lex.Token, i: usize) diag.Error!class
     if (kw(t, i, "internal")) return .internal;
     return cx.diags.fail(error.ParseError, line(t, i), "PROC GENMOD: ORDER=/RORDER= must be DATA, FORMATTED, FREQ or INTERNAL", .{});
 }
+/// One CLASS option at `i` (p.3514): DESCENDING, ORDER=, REF= and, as a
+/// global option, PARAM=GLM. The other documented options are loud gaps;
+/// anything else is a syntax error. Returns the index after the option.
+fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: usize, item: *ClassOption, global: bool) diag.Error!usize {
+    if (!at(t, i, .name)) return invalid(cx, t, i);
+    const option = t[i].text;
+    if (eq(option, "descending") or eq(option, "desc")) {
+        item.descending = true;
+        return i + 1;
+    }
+    if (eq(option, "order") and at(t, i + 1, .eq)) {
+        item.order = try orderValue(cx, t, i + 2);
+        return i + 3;
+    }
+    if (eq(option, "ref") and at(t, i + 1, .eq)) {
+        if (at(t, i + 2, .string)) {
+            // p.3516: a level value only as a variable option.
+            if (global) return invalid(cx, t, i + 2);
+            item.ref = .{ .label = std.mem.trimEnd(u8, t[i + 2].text, " ") };
+        } else if (kw(t, i + 2, "first")) item.ref = .first else if (kw(t, i + 2, "last")) item.ref = .last else {
+            return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS REF= with an unquoted level value is not verified (STAT-GENMOD-003)", .{});
+        }
+        return i + 3;
+    }
+    if (eq(option, "param") and at(t, i + 1, .eq)) {
+        if (global and kw(t, i + 2, "glm")) return i + 3;
+        return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS PARAM= other than the global PARAM=GLM is not implemented (STAT-GENMOD-003)", .{});
+    }
+    if (oneOf(option, &.{ "missing", "truncate", "cprefix", "lprefix" }))
+        return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: the CLASS option {s} is not implemented (STAT-GENMOD-003)", .{option});
+    return invalid(cx, t, i);
+}
+
 fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize, role: []const u8) diag.Error!usize {
     if (!at(t, i, .name)) return invalid(cx, t, i);
     return ds.indexOf(t[i].text) orelse cx.diags.fail(error.ParseError, t[i].line, "PROC GENMOD: variable {s} in the {s} statement is not on the input data set", .{ t[i].text, role });
@@ -309,6 +354,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 
     var bys: by.Statements = .{};
     var class: std.ArrayList(usize) = .empty;
+    var class_local: std.ArrayList(ClassOption) = .empty;
+    var class_global: ClassOption = .{};
     var effects: std.ArrayList(usize) = .empty;
     var model_options: std.ArrayList([]const u8) = .empty;
     var strata: std.ArrayList(Stratum) = .empty;
@@ -340,10 +387,31 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (model_seen) return cx.diags.fail(error.ParseError, t[i].line, "CLASS statement must precede the MODEL statement.", .{});
             if (end == i + 1) return invalid(cx, t, end);
             var j = i + 1;
-            while (j < end) : (j += 1) {
-                if (at(t, j, .lparen) or at(t, j, .slash)) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: CLASS options are not implemented (STAT-GENMOD-003)", .{});
+            while (j < end and !at(t, j, .slash)) {
                 const ci = try column(cx, ds, t, j, "CLASS");
-                if (!has(class.items, ci)) try class.append(a, ci);
+                j += 1;
+                var item: ClassOption = .{};
+                var given = false;
+                if (at(t, j, .lparen)) {
+                    j += 1;
+                    while (j < end and !at(t, j, .rparen)) {
+                        j = try classOption(cx, t, j, &item, false);
+                        given = true;
+                    }
+                    if (!at(t, j, .rparen)) return invalid(cx, t, j);
+                    j += 1;
+                }
+                if (has(class.items, ci)) {
+                    if (given) return proc.failGap(cx.diags, t[j - 1].line, "PROC GENMOD: options on a repeated CLASS variable are not verified (STAT-GENMOD-003)", .{});
+                    continue;
+                }
+                try class.append(a, ci);
+                try class_local.append(a, item);
+            }
+            if (at(t, j, .slash)) {
+                j += 1;
+                if (j >= end) return invalid(cx, t, j);
+                while (j < end) j = try classOption(cx, t, j, &class_global, true);
             }
         } else if (eq(word, "model")) {
             // SAS 9.4: "WARNING: Only the last MODEL statement is used."
@@ -353,6 +421,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 if (s.trials) |ci| try earlier.append(a, ci);
                 try earlier.appendSlice(a, effects.items);
                 s.trials = null;
+                s.noint = false;
                 s.dist = null;
                 s.link = null;
                 effects.clearRetainingCapacity();
@@ -432,7 +501,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                         const v = value orelse return proc.failGap(cx.diags, line(t, j - 1), "PROC GENMOD: MODEL {s}= with a parenthesized or missing value is not implemented (STAT-GENMOD-003)", .{option});
                         // SAS 9.4: a repeated DIST=/LINK= takes the last value.
                         if (is_dist) s.dist = v else s.link = v;
-                    } else try model_options.append(a, option);
+                    } else {
+                        if (eq(option, "noint") and value == null) s.noint = true;
+                        try model_options.append(a, option);
+                    }
                 }
             }
         } else if (eq(word, "freq") or eq(word, "frequency")) {
@@ -512,6 +584,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         item.missing = true;
     };
     s.class = class.items;
+    // p.3514: global options of any CLASS statement apply to all CLASS
+    // variables; variable options override them.
+    for (class_local.items) |*item| {
+        if (item.order == null) item.order = class_global.order;
+        if (item.ref == null) item.ref = class_global.ref;
+        item.descending = item.descending or class_global.descending;
+    }
+    s.class_options = class_local.items;
     s.effects = effects.items;
     s.model_options = model_options.items;
     s.strata = strata.items;
@@ -570,6 +650,34 @@ fn applyFormats(cx: proc.ProcCtx, s: *Spec, specs: []const proc.VarSpec, l: usiz
 /// an observation is used only if the response, trials, every MODEL effect
 /// variable and every CLASS variable are nonmissing, the FREQ value truncates
 /// to at least 1, and the WEIGHT value is positive. FREQ is truncated here.
+/// p.3514–3516: DESCENDING reverses the ORDER= order; with the GLM
+/// parameterization REF= then moves the reference level to the end.
+fn reorderLevels(cx: proc.ProcCtx, l: classes.Levels, o: ClassOption, name: []const u8) diag.Error!classes.Levels {
+    const n = l.levels.len;
+    if (!o.descending and o.ref == null) return l;
+    const a = cx.arena;
+    const perm = try a.alloc(usize, n); // perm[new] = old
+    for (perm, 0..) |*p, k| p.* = if (o.descending) n - 1 - k else k;
+    if (o.ref) |ref| if (n > 0) {
+        const ordered: classes.Levels = .{ .levels = try a.alloc(classes.Level, n), .row_to_level = &.{}, .storage = l.storage };
+        for (@constCast(ordered.levels), perm) |*lv, old| lv.* = l.levels[old];
+        const k = ordered.reference(ref) orelse
+            return proc.failGap(cx.diags, 0, "PROC GENMOD: a CLASS REF= value that is not a level of {s} is not verified (STAT-GENMOD-003)", .{name});
+        const moved = perm[k];
+        std.mem.copyForwards(usize, perm[k .. n - 1], perm[k + 1 .. n]);
+        perm[n - 1] = moved;
+    };
+    const new_levels = try a.alloc(classes.Level, n);
+    const inverse = try a.alloc(usize, n);
+    for (perm, 0..) |old, new| {
+        new_levels[new] = l.levels[old];
+        inverse[old] = new;
+    }
+    const map = try a.alloc(?usize, l.row_to_level.len);
+    for (l.row_to_level, map) |v, *m| m.* = if (v) |old| inverse[old] else null;
+    return .{ .levels = new_levels, .row_to_level = map, .storage = l.storage };
+}
+
 pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Selection {
     const a = cx.arena;
     var out: Selection = .{ .read = rows.len, .used = 0, .frequency_read = 0, .frequency_used = 0, .missing = 0, .bad_frequency = 0, .bad_weight = 0, .rows = &.{}, .frequency = &.{}, .weight = &.{}, .levels = &.{} };
@@ -619,7 +727,11 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     out.frequency = freqs.items;
     out.weight = weights.items;
     const levels = try a.alloc(classes.Levels, s.class.len);
-    for (s.class, 0..) |ci, k| levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order, .include_rows = mask, .frequencies = mask_freq, .freq_ties = .shell_formatted });
+    for (s.class, 0..) |ci, k| {
+        const o: ClassOption = if (s.class_options.len > k) s.class_options[k] else .{};
+        levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = o.order orelse s.order, .include_rows = mask, .frequencies = mask_freq, .freq_ties = .shell_formatted });
+        levels[k] = try reorderLevels(cx, levels[k], o, s.input.ds.columns.items[ci].name);
+    }
     out.levels = levels;
     return out;
 }

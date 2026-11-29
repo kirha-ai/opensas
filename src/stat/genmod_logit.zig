@@ -61,7 +61,7 @@ pub const model_options = [_]Option{
     .{ .name = "lognb", .owner = "STAT-GENMOD-005" },
     .{ .name = "maxiter", .owner = "STAT-GENMOD-012" },
     .{ .name = "maxit", .owner = "STAT-GENMOD-012" },
-    .{ .name = "noint", .owner = "STAT-GENMOD-004" },
+    .{ .name = "noint", .owner = "" },
     .{ .name = "nolognb", .owner = "STAT-GENMOD-005" },
     .{ .name = "noscale", .owner = "STAT-GENMOD-005" },
     .{ .name = "obstats", .owner = "STAT-GENMOD-012" },
@@ -120,7 +120,9 @@ pub fn design(a: A, s: genmod.Spec, sel: genmod.Selection, rows: []const []const
     const p = columns.items.len + 1;
     const x = try a.alloc(f64, sel.used * p);
     for (sel.rows, 0..) |ri, i| {
-        x[i * p] = 1;
+        // NOINT (p.3551): the intercept column is kept as zeros so it is
+        // aliased away and the column numbering stays the same.
+        x[i * p] = if (s.noint) 0 else 1;
         for (columns.items, 1..) |c, j| {
             const ci = s.effects[c.effect];
             x[i * p + j] = if (c.level) |level|
@@ -198,7 +200,37 @@ const Result = struct {
     events: f64,
     trials: f64,
     binary: ?Binary = null,
+    /// NOINT: the Lagrange multiplier statistic for the intercept (null:
+    /// the intercept lies in the span of the model columns, printed ".").
+    lm: ?f64 = null,
 };
+
+/// SAS 9.4 (verified, STAT-GENMOD-003 2026-11-29 runs): with NOINT the
+/// listing adds a "Lagrange Multiplier Statistics" table for the intercept,
+/// the score statistic U0^2 / (I00 - I0R I_RR^-1 I_R0) at the NOINT fit.
+fn lagrange(a: A, x: []const f64, r: []const f64, n: []const f64, f: kernel.Fit) error{OutOfMemory}!?f64 {
+    const q = f.q;
+    var u: f64 = 0;
+    var info00: f64 = 0;
+    const info0r = try a.alloc(f64, q);
+    @memset(info0r, 0);
+    for (r, n, 0..) |ri, ni, i| {
+        var eta: f64 = 0;
+        for (0..q) |m| eta += x[i * q + m] * f.beta[m];
+        const pr = 1 / (1 + @exp(-eta));
+        const w = ni * pr * (1 - pr);
+        u += ri - ni * pr;
+        info00 += w;
+        for (0..q) |m| info0r[m] += w * x[i * q + m];
+    }
+    var quad: f64 = 0;
+    for (0..q) |j| for (0..q) |k| {
+        quad += info0r[j] * f.cov[j * q + k] * info0r[k];
+    };
+    const d = info00 - quad;
+    if (!(d >= kernel.singular_default * info00)) return null;
+    return u * u / d;
+}
 
 fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits, r: Result) !void {
     const ds = s.input.ds;
@@ -371,6 +403,15 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try out.appendSlice(a, "     0      1.0000      0.0000      1.0000      1.0000");
     try out.appendNTimes(a, ' ', 28);
     try out.appendSlice(a, "\n\nNOTE: The scale parameter was held fixed.\n");
+    if (s.noint) {
+        try out.appendSlice(a, "\n\n    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept");
+        if (r.lm) |v| {
+            try number(a, out, v, 4, 15);
+            const pv = chiTail(v, 1);
+            if (pv < 0.0001) try padLeft(a, out, "<.0001", 14) else try number(a, out, pv, 4, 14);
+            try out.append(a, '\n');
+        } else try out.appendSlice(a, "          .             .    \n");
+    }
 }
 
 /// Runs the events/trials binomial step. The caller has parsed the step,
@@ -478,7 +519,7 @@ fn prelude(cx: proc.ProcCtx, s: genmod.Spec, l0: usize) diag.Error!Limits {
     for (s.model_options) |name| {
         const option = modelOption(name) orelse return cx.diags.fail(error.ParseError, l0, "PROC GENMOD: {s} is not a valid MODEL statement option", .{name});
         if (option.owner.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: MODEL option {s} is not implemented ({s})", .{ name, option.owner });
-        if (eq(option.name, "lrci")) lrci = true else waldci = true;
+        if (eq(option.name, "lrci")) lrci = true else if (eq(option.name, "waldci")) waldci = true;
     }
     // The section does not say which limits are printed when both are requested.
     if (lrci and waldci) return proc.failGap(cx.diags, l0, "PROC GENMOD: LRCI together with WALDCI is not verified", .{});
@@ -498,11 +539,18 @@ fn fitAndRender(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selecti
     // Only the documented GLM-parameterization dependence (the last level of a
     // CLASS main effect, given the intercept) is reported; any other linear
     // dependence has unverified notes and DF, so it stays loud.
+    // With NOINT the first CLASS main effect keeps all its levels (GLM
+    // parameterization, p.3580; SAS 9.4 verified, STAT-GENMOD-003).
+    var first_class: ?usize = null;
+    for (full.columns) |c| if (c.level != null) {
+        first_class = c.effect;
+        break;
+    };
     for (alias, 0..) |flag, j| {
-        var expected = false;
+        var expected = j == 0 and s.noint;
         if (j > 0) if (full.columns[j - 1].level) |level| {
             const k = classIndex(s, s.effects[full.columns[j - 1].effect]).?;
-            expected = level + 1 == sel.levels[k].levels.len;
+            expected = level + 1 == sel.levels[k].levels.len and !(s.noint and first_class == full.columns[j - 1].effect);
         };
         if (flag != expected) return proc.failGap(cx.diags, l0, "PROC GENMOD: linearly dependent model columns beyond the CLASS reference levels are not implemented (STAT-GENMOD-004)", .{});
     }
@@ -541,7 +589,8 @@ fn fitAndRender(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selecti
     }
     // AICC with fewer observations than parameters + 1 is not verified.
     if (sel.used < f.q + 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: AICC with fewer observations than parameters plus one is not verified", .{});
-    try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials, .binary = binary });
+    const lm = if (s.noint) try lagrange(a, x, r, n, f) else null;
+    try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials, .binary = binary, .lm = lm });
     if (binary) |b| {
         try cx.diags.note(0, "{s}", .{b.note});
         try cx.diags.note(0, "The Pearson chi-square and deviance are not computed since the AGGREGATE option is not specified.", .{});
