@@ -50,6 +50,8 @@ pub const Spec = struct {
     ids: []const usize = &.{},
     noprint: bool = false,
     outest: ?[]const u8 = null,
+    /// STAT-DATASET-007: OUTSSCP= member (TYPE=SSCP, reg_outsscp.zig).
+    outsscp: ?[]const u8 = null,
     covout: bool = false,
     output_variables: []const usize = &.{},
     ridge: []const f64 = &.{},
@@ -112,6 +114,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     var noprint = false;
     var plots_none = false;
     var outest: ?[]const u8 = null;
+    var outsscp: ?[]const u8 = null;
     var covout = false;
     var ridge: []const f64 = &.{};
     var pcomit: []const f64 = &.{};
@@ -152,6 +155,17 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
                 i += 2;
             }
             if (at(t, i, .lparen)) return proc.failGap(cx.diags, t[i].line, "PROC REG: OUTEST dataset options are not implemented", .{});
+        } else if (kw(t, i, "outsscp")) {
+            if (outsscp != null) return proc.failGap(cx.diags, t[i].line, "PROC REG: repeated OUTSSCP= declarations are not implemented", .{});
+            if (!at(t, i + 1, .eq) or !at(t, i + 2, .name)) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: OUTSSCP= requires a dataset", .{});
+            outsscp = t[i + 2].text;
+            i += 3;
+            if (at(t, i, .dot)) {
+                if (!at(t, i + 1, .name)) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: expected an OUTSSCP member name", .{});
+                outsscp = try std.fmt.allocPrint(cx.arena, "{s}.{s}", .{ outsscp.?, t[i + 1].text });
+                i += 2;
+            }
+            if (at(t, i, .lparen)) return proc.failGap(cx.diags, t[i].line, "PROC REG: OUTSSCP= data set options are not implemented", .{});
         } else if (kw(t, i, "covout")) {
             covout = true;
             i += 1;
@@ -481,11 +495,11 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         if (model.hcc) return proc.failGap(cx.diags, 0, "PROC REG: heteroscedasticity-consistent hypothesis tests are not implemented", .{});
         if (model.restrictions.len > 0 or model.selection.method != .none or ridge.len > 0 or pcomit.len > 0) return proc.failGap(cx.diags, 0, "PROC REG: MTEST with RESTRICT, selection, RIDGE, or PCOMIT is not implemented", .{});
     };
-    if (summary and (freq != null or weight != null or ids.len > 0 or outest != null or ridge.len > 0 or pcomit.len > 0 or code != null or mtests.items.len > 0)) return proc.failGap(cx.diags, t[0].line, "PROC REG: FREQ, WEIGHT, ID, OUTEST=, RIDGE=, PCOMIT=, CODE or MTEST with TYPE= input is not implemented", .{});
+    if (summary and (freq != null or weight != null or ids.len > 0 or outest != null or outsscp != null or ridge.len > 0 or pcomit.len > 0 or code != null or mtests.items.len > 0)) return proc.failGap(cx.diags, t[0].line, "PROC REG: FREQ, WEIGHT, ID, OUTEST=, OUTSSCP=, RIDGE=, PCOMIT=, CODE or MTEST with TYPE= input is not implemented", .{});
     if (summary) for (models.items) |model| if (model.restrictions.len > 0 or model.selection.method != .none) return proc.failGap(cx.diags, t[0].line, "PROC REG: RESTRICT or selection with TYPE= input is not implemented", .{});
     const by = try by_statements.resolve(cx.arena, ds, cx.diags);
     if (code != null and (by.names.len > 0 or models.items.len != 1 or ridge.len > 0 or pcomit.len > 0 or models.items[0].selection.method != .none)) return proc.failGap(cx.diags, code.?.line, "PROC REG CODE for BY, multiple models, selection, RIDGE or IPC is not implemented", .{});
     const bcols = try cx.arena.alloc(usize, by.names.len);
     for (by.names, 0..) |n, j| bcols[j] = ds.indexOf(n).?;
-    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type };
+    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type };
 }

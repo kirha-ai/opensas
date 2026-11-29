@@ -108,7 +108,7 @@ fn expectGap(cx: proc.ProcCtx, d: *diag.Diagnostics, source: []const u8, needle:
     diag.resetGap();
 }
 
-test "STAT-REG-019 TYPE=SSCP CORR COV summary input and OUTSSCP= are loud gaps" {
+test "STAT-REG-019 TYPE=SSCP CORR COV summary input gaps and STAT-DATASET-007 OUTSSCP=" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -131,5 +131,11 @@ test "STAT-REG-019 TYPE=SSCP CORR COV summary input and OUTSSCP= are loud gaps" 
     lib.find("summary").?.ds_type = null;
     _ = try listing(cx, "proc reg data=summary; model y=x; run;");
     try expectGap(cx, &d, "proc reg data=summary(type=sscp); model y=x; run;", "summary TYPE= input is not implemented");
-    try expectGap(cx, &d, "proc reg data=summary outsscp=s; model y=x; run;", "outsscp");
+    // STAT-DATASET-007: OUTSSCP= is now written (TYPE=SSCP). Hand sums of
+    // x=1,2,3 / y=2,3,5: n 3, sum x 6, sum y 10, x'x 14, x'y 23, y'y 38.
+    _ = try listing(cx, "proc reg data=summary outsscp=s noprint; model y=x; run;");
+    const s = lib.find("s").?;
+    try std.testing.expectEqualStrings("SSCP", s.ds_type.?);
+    const want = [_][3]f64{ .{ 3, 6, 10 }, .{ 6, 14, 23 }, .{ 10, 23, 38 }, .{ 3, 3, 3 } };
+    for (want, s.rows.items) |w, row| for (w, 0..) |v, j| try std.testing.expectEqual(v, row[2 + j].num);
 }

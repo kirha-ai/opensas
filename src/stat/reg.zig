@@ -116,6 +116,10 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
     const groups = try @import("by_groups.zig").checkedSlices(cx.arena, spec.ds, spec.by, spec.descending, spec.notsorted, cx.diags);
     if (groups.len == 0) return cx.diags.fail(error.ExecError, 0, "PROC REG: no observations", .{});
     const estimates = if (spec.outest != null) try @import("reg_outest.zig").Builder.init(cx.arena, spec, cx.diags) else null;
+    // STAT-DATASET-007: OUTSSCP= is written by the initial RUN only (SAS 9.4:
+    // a later interactive MODEL does not change it).
+    const sscp = if (spec.outsscp != null and prepared == null) try @import("reg_outsscp.zig").Builder.init(cx.arena, spec, spec.outsscp.?) else null;
+    if (sscp) |b| for (groups) |group| try b.group(cx.arena, cx.diags, spec, group.rows);
     for (groups) |group| {
         if (group.rep) |rep| if (!spec.noprint) {
             try @import("by_groups.zig").appendLine(cx.arena, out, spec.ds, rep, spec.by);
@@ -346,6 +350,7 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
         if (builder.ds.ds_type == null) builder.ds.ds_type = "EST";
         try cx.lib.put(spec.outest.?, builder.ds);
     }
+    if (sscp) |b| try cx.lib.put(spec.outsscp.?, b.ds);
 }
 
 test "REG selection keeps frequency, weight and source observations separate" {
@@ -924,6 +929,7 @@ test {
     _ = @import("reg_restrict_tests.zig");
     _ = @import("reg_ipc.zig");
     _ = @import("reg_outest.zig");
+    _ = @import("reg_outsscp.zig");
     _ = @import("reg_interactive_tests.zig");
     _ = @import("reg_persistence_tests.zig");
     _ = @import("reg_resources_tests.zig");

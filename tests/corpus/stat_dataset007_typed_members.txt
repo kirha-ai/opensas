@@ -1,0 +1,8 @@
+ss|SSCP|4
+uc|UCORR|4
+tr|TREE|5
+ucs|UCORR|4
+uccopy|4
+a|1|CL2
+b|1|CL2
+c|2|c
