@@ -234,7 +234,7 @@ test "STAT-GENMOD-003 MODEL option table and loud boundaries" {
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin; output out=o pred=p; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin; zeromodel x; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r(event='1') = c / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c(missing); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=ordinal); model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c*x / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r = c / dist=bin; run;", .rc = 2 }, // single-trial response
         .{ .source = "proc genmod; class c; model r = c; run;", .rc = 2 }, // CLASS in a Normal model
@@ -476,4 +476,60 @@ test "STAT-GENMOD-003 NOINT: zero intercept column, full first CLASS effect, Lag
     try expect(std.mem.indexOf(u8, text, "Deviance                       2          0.0000") != null);
     // The intercept is the sum of the c columns: its LM statistic is missing.
     try expect(std.mem.indexOf(u8, text, "    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept          .             .    \n") != null);
+}
+
+test "STAT-GENMOD-003 response options ORDER=, EVENT=/REF= FIRST|LAST and CLASS MISSING" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    // Response r: data order 6, 3; formatted order 3, 6. ORDER= overrides
+    // RORDER=, DESCENDING reverses, FIRST/LAST name the reversed order.
+    const Case = struct { source: []const u8, event: []const u8 };
+    const cases = [_]Case{
+        .{ .source = "proc genmod data=sample; model r(order=data) = / dist=bin; run;", .event = "6" },
+        .{ .source = "proc genmod data=sample; model r(event=first) = / dist=bin; run;", .event = "3" },
+        .{ .source = "proc genmod data=sample; model r(event=last) = / dist=bin; run;", .event = "6" },
+        .{ .source = "proc genmod data=sample; model r(ref=first) = / dist=bin; run;", .event = "6" },
+        .{ .source = "proc genmod data=sample; model r(order=data desc) = / dist=bin; run;", .event = "3" },
+        .{ .source = "proc genmod data=sample rorder=internal; model r(order=data) = / dist=bin; run;", .event = "6" },
+        .{ .source = "proc genmod data=sample descending; model r(event=last) = / dist=bin; run;", .event = "3" },
+        .{ .source = "proc genmod data=sample; model r(desc event='3') = / dist=bin; run;", .event = "3" },
+    };
+    for (cases) |case| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+        try e.init(&sample);
+        var out: std.ArrayList(u8) = .empty;
+        try genmod.run(e.cx(), &out, try e.tokens(case.source));
+        const want = try std.fmt.allocPrint(e.arena.allocator(), "modeling the probability that r='{s}'", .{case.event});
+        std.testing.expect(std.mem.indexOf(u8, out.items, want) != null) catch |err| {
+            std.debug.print("event for: {s}\n", .{case.source});
+            return err;
+        };
+    }
+    // CLASS MISSING: a blank level is kept (first in formatted order) and
+    // prints as one blank in Class Level Information.
+    const blank = [_]Row{
+        .{ .c = "", .x = 1, .r = 6, .n = 10 },
+        .{ .c = "a", .x = 2, .r = 3, .n = 10 },
+        .{ .c = "a", .x = 4, .r = 3, .n = 10 },
+        .{ .c = "", .x = 8, .r = 6, .n = 10 },
+    };
+    for ([_][]const u8{
+        "proc genmod data=sample; class c(missing); model r/n = c / dist=bin; run;",
+        "proc genmod data=sample; class c / missing; model r/n = c / dist=bin; run;",
+    }) |source| {
+        var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+        try e.init(&blank);
+        var out: std.ArrayList(u8) = .empty;
+        try genmod.run(e.cx(), &out, try e.tokens(source));
+        try expect(std.mem.indexOf(u8, out.items, "Number of Observations Used           4") != null);
+        try expect(std.mem.indexOf(u8, out.items, "c               2      a \n") != null);
+    }
+    // Without MISSING the blank rows are dropped (a Missing Values line: gap).
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };
+    try e.init(&blank);
+    diag.resetGap();
+    defer diag.resetGap();
+    var out: std.ArrayList(u8) = .empty;
+    try std.testing.expectError(error.ParseError, genmod.run(e.cx(), &out, try e.tokens("proc genmod data=sample; class c; model r/n = c / dist=bin; run;")));
+    try expect(diag.gapHit());
 }
