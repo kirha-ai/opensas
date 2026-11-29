@@ -748,6 +748,10 @@ pub const Executor = struct {
     keeps_set: std.StringHashMapUnmanaged(void) = .empty,
     retained_set: std.StringHashMapUnmanaged(void) = .empty,
     renames: std.ArrayList(ast.RenamePair) = .empty, // `rename a=b;` → output-var renames
+    // STAT-VARATTR-001: `target = src;` first textual assignments whose src had
+    // no compile-time length in stampTextualWidths (an INPUT variable) — the
+    // runtime assign site stamps target from src once src has its length.
+    copy_firsts: std.ArrayList(ast.RenamePair) = .empty, // .old = target, .new = src
     set_names: ?[]const []const u8 = null,
     extra_sets: std.ArrayList(ExtraSet) = .empty, // MULTISET-impl: 2nd/conditional SET nodes, each with its own cursor
     // BUG-nestedsetopts: non-driver SET nodes with their end=/point= sentinels
@@ -1142,7 +1146,7 @@ pub const Executor = struct {
         // literal — source order, dead branches included — before any store
         // runs (see stampTextualWidths). Must precede the retain-init loop so
         // a textually-first assignment's width truncates the init's own store.
-        self.stampTextualWidths(program);
+        try self.stampTextualWidths(program);
         for (self.retain_inits.items) |ri| {
             try self.pdv.set(ri.name, try self.ev.eval(ri.expr));
             // GH#27 (EPIC-charfixedwidth-slice1): the retain-store twin of the
@@ -2367,19 +2371,87 @@ pub const Executor = struct {
     /// runtime sites stay as the FALLBACK for shapes the walk cannot see: a
     /// var whose compile-time type GUESS says numeric, corrected to char only
     /// by an earlier runtime store.
-    fn stampTextualWidths(self: *Executor, program: ast.Program) void {
-        for (program) |*s| self.stampTextualStmt(s);
+    fn stampTextualWidths(self: *Executor, program: ast.Program) Error!void {
+        var w: TextualWalk = .{};
+        for (program) |*s| try self.stampTextualStmt(s, &w);
     }
 
-    fn stampTextualStmt(self: *Executor, s: *const ast.Stmt) void {
+    /// STAT-VARATTR-001: source-order state of stampTextualWidths' walk.
+    const TextualWalk = struct {
+        assigned: std.ArrayList([]const u8) = .empty, // assignment targets seen so far
+        mentioned: std.ArrayList([]const u8) = .empty, // vars a statement already created
+        // char FORMAT/INFORMAT statements that CREATE their variable (no earlier
+        // mention), name → spec width: `format q $5.; y=q;` → y $5 (SAS 9.4 run).
+        fmt_created: std.ArrayList(struct { name: []const u8, w: usize }) = .empty,
+
+        fn has(list: []const []const u8, name: []const u8) bool {
+            for (list) |n| if (eqi(n, name)) return true;
+            return false;
+        }
+        fn fmtWidth(self: *const TextualWalk, name: []const u8) ?usize {
+            for (self.fmt_created.items) |f| if (eqi(f.name, name)) return f.w;
+            return null;
+        }
+    };
+
+    /// FORMAT/INFORMAT arm of the walk: a char spec with a width creates a var
+    /// not mentioned by an earlier statement. Only in steps without SET/MERGE/
+    /// UPDATE/MODIFY: a source column is created by that statement, whatever
+    /// the textual order, and its length is the column's (ponytail: the walk
+    /// does not model which source columns exist, so it stays out).
+    fn walkFmtItems(self: *Executor, items: []const ast.FormatItem, w: *TextualWalk) Error!void {
+        const has_src = self.set_names != null or self.merge_names != null or
+            self.update_names != null or self.modify_names != null;
+        for (items) |it| {
+            if (!has_src and !TextualWalk.has(w.mentioned.items, it.name) and w.fmtWidth(it.name) == null) {
+                const ps = format.parseSpec(it.fmt);
+                if (ps.is_char and ps.w > 0) {
+                    try w.fmt_created.append(self.arena, .{ .name = it.name, .w = ps.w });
+                    // the created var's own storage length too: `format q $5.;
+                    // q='abcdefgh';` stores 'abcde', vlength 5 (SAS 9.4 run)
+                    if (self.pdv.indexOf(it.name)) |vi| {
+                        const vr = &self.pdv.vars.items[vi];
+                        if (vr.type == .char and vr.len == 0 and ps.w <= pdv_mod.max_char_len) vr.len = ps.w;
+                    }
+                }
+            }
+            try w.mentioned.append(self.arena, it.name);
+        }
+    }
+
+    fn stampTextualStmt(self: *Executor, s: *const ast.Stmt, w: *TextualWalk) Error!void {
         switch (s.*) {
             // The runtime assignment site's exact predicate, moved to compile
             // time: a BARE `.str` RHS to a named target. `a{i}='x'` rides
             // .array_assign (an ARRAY member's width comes from the ARRAY
             // statement's $w, never an init literal) and `_infile_`'s width
             // is the LRECL — both excluded there, both excluded here.
-            .assign => |a| if (a.value.* == .str and !eqi(a.target, "_infile_"))
-                self.pdv.stampLiteralLen(a.target, a.value.str),
+            .assign => |a| {
+                if (a.value.* == .str and !eqi(a.target, "_infile_")) {
+                    self.pdv.stampLiteralLen(a.target, a.value.str);
+                } else if (a.value.* == .variable and !eqi(a.target, "_infile_") and
+                    !TextualWalk.has(w.assigned.items, a.target))
+                {
+                    // STAT-VARATTR-001: `y = q;` (parentheses are transparent in the
+                    // AST) where q is a character variable with a known length — from
+                    // LENGTH/ATTRIB, a SET source, a literal, a creating char
+                    // FORMAT/INFORMAT or an earlier such copy — gives an undeclared y
+                    // q's length, and later stores truncate at it (SAS 9.4 runs:
+                    // `length q $3; y=q; y='abcdefgh';` → vlength 3, y='abc'; also
+                    // inside DO and a dead IF branch). Only the target's FIRST
+                    // textual assignment counts (SAS's first-reference rule): a
+                    // computed earlier RHS keeps its own (unmodelled) width.
+                    const src = a.value.variable;
+                    if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
+                        try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                }
+                try w.assigned.append(self.arena, a.target);
+                try w.mentioned.append(self.arena, a.target);
+            },
+            .format => |items| try self.walkFmtItems(items, w),
+            .informat => |items| try self.walkFmtItems(items, w),
+            .input => |items| for (items) |it| if (it.name.len > 0) try w.mentioned.append(self.arena, it.name),
+            .array => |ad| try w.mentioned.appendSlice(self.arena, ad.elements),
             // A char-literal RETAIN init stamps at its SOURCE position: ahead
             // of any assignment written before the statement (GH#31's p7),
             // behind any written after it (p5) — first textual occurrence
@@ -2390,13 +2462,14 @@ pub const Executor = struct {
             .retain => |items| for (items) |it| {
                 if (it.init) |e| if (e.* == .str and specialVarList(it.name) == null)
                     self.pdv.stampLiteralLen(it.name, e.str);
+                try w.mentioned.append(self.arena, it.name);
             },
             // then before else — the order the source spells them
             .if_ => |f| {
-                if (f.then_branch) |b| self.stampTextualStmt(b);
-                if (f.else_branch) |b| self.stampTextualStmt(b);
+                if (f.then_branch) |b| try self.stampTextualStmt(b, w);
+                if (f.else_branch) |b| try self.stampTextualStmt(b, w);
             },
-            .do_ => |d| for (d.body) |*b| self.stampTextualStmt(b),
+            .do_ => |d| for (d.body) |*b| try self.stampTextualStmt(b, w),
             else => {},
         }
     }
@@ -5448,6 +5521,16 @@ pub const Executor = struct {
                     // LRECL, and a short literal assignment must not shrink it.
                     if (a.value.* == .str and !eqi(a.target, "_infile_"))
                         self.pdv.stampLiteralLen(a.target, a.value.str);
+                    // STAT-VARATTR-001: the copy-length fallback for a source whose
+                    // length only exists at run time (an INPUT `$` variable: `input
+                    // r $; z=r;` → z $8, SAS 9.4 run) — only for the pair the
+                    // textual walk recorded as the target's first assignment.
+                    if (a.value.* == .variable) for (self.copy_firsts.items) |cf| {
+                        if (eqi(cf.old, a.target) and eqi(cf.new, a.value.variable)) {
+                            _ = self.pdv.stampCopyLen(a.target, a.value.variable, null);
+                            break;
+                        }
+                    };
                     // `_infile_ = …` also writes through to the held record
                     // (BUG-infilevarnoop). Read the stored cell back so a numeric
                     // RHS applies the PDV's own num→char rendering (compact BEST).

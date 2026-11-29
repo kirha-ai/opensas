@@ -2401,6 +2401,12 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             diags.report(.warning, 0, "Variable {s} already exists on dataset {s}", .{ n, ds.name }) catch {};
             continue;
         };
+        // STAT-VARATTR-001: a rename that changes only letter case keeps the
+        // stored spelling on OUTPUT — the RENAME statement and an output
+        // `rename=` (DATA step and PROC SORT OUT=) leave `Oxygen` as `Oxygen`
+        // for `Oxygen=OXYGEN` (SAS 9.4 runs) — while an INPUT `rename=` (and
+        // PROC DATASETS RENAME, proc.zig) stores the new spelling.
+        if (!input and std.ascii.eqlIgnoreCase(o, n)) continue;
         ds.columns.items[ci].name = try a.dupe(u8, n);
     }
 }

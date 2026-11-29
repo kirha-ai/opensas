@@ -420,6 +420,30 @@ pub const Pdv = struct {
         vr.len = lit.len;
     }
 
+    /// STAT-VARATTR-001: `target = src;` — an undeclared char `target` takes the
+    /// storage length of the char variable `src` (SAS 9.4: the length of a
+    /// variable first defined by assigning a character variable is that
+    /// variable's length). `src`'s length is its declared/stamped len, else
+    /// `fmt_w`, the width of the char FORMAT/INFORMAT statement that created it
+    /// (exec's textual walk decides creation: `format q $5.;` → 5, `informat q
+    /// $7.;` → 7, but `q='ab'; format q $10.;` → 2 — SAS 9.4 runs). Same no-op
+    /// guards as stampLiteralLen for the target. Returns false when src has no
+    /// length yet (the caller may retry at run time), true otherwise.
+    pub fn stampCopyLen(self: *Pdv, target: []const u8, src: []const u8, fmt_w: ?usize) bool {
+        const si = self.indexOf(src) orelse return false;
+        const sv = self.vars.items[si];
+        if (sv.type != .char) return true;
+        const w = if (sv.len != 0) sv.len else fmt_w orelse return false;
+        const ti = self.indexOf(target) orelse return true;
+        const vr = &self.vars.items[ti];
+        if (vr.type != .char or vr.len != 0) return true;
+        if (charSpecWidth(vr.format) != null) return true;
+        if (charSpecWidth(vr.informat) != null) return true;
+        if (w > max_char_len) return true;
+        vr.len = w;
+        return true;
+    }
+
     /// Keep the high `n` bytes (n=3..7) of the 8-byte IEEE double, zeroing the
     /// low 8−n (big-endian view: `bits & (~0 << 8*(8−n))`). len5 of 36.6 →
     /// 40424CCCCC000000 = 36.59999990463257 (validated GH#46). pub so PROC
@@ -899,4 +923,35 @@ test "STAT-PDVORDER-001: reserve holds a position, the first defining mention ke
     try std.testing.expect(p.vars.items[1].reserved);
     _ = try p.define("r", .num);
     try std.testing.expect(!p.vars.items[1].reserved);
+}
+
+test "STAT-VARATTR-001: stampCopyLen gives a copy target its char source's length" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pdv = Pdv.init(a);
+    // `length q $3; y=q; y='abcdefgh';` → y $3, 'abc' (SAS 9.4 run)
+    const qi = try pdv.define("q", .char);
+    pdv.vars.items[qi].len = 3;
+    _ = try pdv.define("y", .char);
+    try std.testing.expect(pdv.stampCopyLen("y", "q", null));
+    try pdv.set("y", .{ .str = "abcdefgh" });
+    try std.testing.expectEqualStrings("abc", pdv.get("y").?.str);
+    // first wins: a longer source cannot re-stamp
+    const wi = try pdv.define("w", .char);
+    pdv.vars.items[wi].len = 9;
+    try std.testing.expect(pdv.stampCopyLen("y", "w", null));
+    try std.testing.expectEqual(@as(usize, 3), pdv.vars.items[pdv.indexOf("y").?].len);
+    // a source with no length yet (INPUT var before its read) → retry later
+    _ = try pdv.define("r", .char);
+    _ = try pdv.define("z", .char);
+    try std.testing.expect(!pdv.stampCopyLen("z", "r", null));
+    // a creating `format r $5.;` width stands in for it
+    try std.testing.expect(pdv.stampCopyLen("z", "r", 5));
+    try std.testing.expectEqual(@as(usize, 5), pdv.vars.items[pdv.indexOf("z").?].len);
+    // numeric source: no stamp
+    _ = try pdv.define("n", .num);
+    _ = try pdv.define("c", .char);
+    try std.testing.expect(pdv.stampCopyLen("c", "n", null));
+    try std.testing.expectEqual(@as(usize, 0), pdv.vars.items[pdv.indexOf("c").?].len);
 }
