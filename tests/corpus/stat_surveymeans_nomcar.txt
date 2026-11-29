@@ -1,0 +1,115 @@
+N1 nomcar weight strata cluster
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Clusters                 5
+Number of Observations             7
+Sum of Weights                    12
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      6       13.900000        0.727118    11.5859873 16.2140127
+z                      5        4.555556        0.404215     3.2691632  5.8419479
+---------------------------------------------------------------------------------
+N2 nomcar no missing
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+w                      7        1.714286        0.285714    1.01516804 2.41340339
+---------------------------------------------------------------------------------
+N3 nomcar total
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                                Stratum Information
+
+Stratum                         Pop.       Samp
+ Index             s           Total       Rate       N Obs    Variable           N
+-----------------------------------------------------------------------------------
+   1               1              20      15.0%           3    y                  3
+                                                               z                  2
+   2               2              20      20.0%           4    y                  3
+                                                               z                  3
+-----------------------------------------------------------------------------------
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      6       13.500000        0.424373    12.4091140 14.5908860
+z                      5        4.200000        0.791943     2.1642463  6.2357537
+---------------------------------------------------------------------------------
+N4 nomcar categorical
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+
+
+   Class Level Information
+
+Variable      Levels    Values
+
+g                  2    a b
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+                                         Statistics
+
+                                                           Std Error
+Variable    Level                  N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------
+y                                  6       13.500000        0.753080    11.6572794 15.3427206
+g           a                      3        0.500000        0.220479     0.0000000  1.0000000
+            b                      3        0.500000        0.220479     0.0000000  1.0000000
+---------------------------------------------------------------------------------------------

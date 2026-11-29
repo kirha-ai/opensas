@@ -56,6 +56,29 @@ pub const Spec = struct {
     show_clm: bool = true,
     /// VARMETHOD= (physical p.9922); replication uses survey_design.zig.
     varmethod: enum { taylor, jk, brr } = .taylor,
+    /// True when VARMETHOD= was given (the REPWEIGHTS default NOTE).
+    varmethod_set: bool = false,
+    /// RATE=data set (`_RATE_` per stratum).
+    rate_data: ?*Dataset = null,
+    /// FORMAT statement entries (over the attached formats).
+    formats: []const proc.VarSpec = &.{},
+    /// STRATA / NOCOLLAPSE.
+    nocollapse: bool = false,
+    repweights: ?RepWeights = null,
+    /// NOMCAR (physical p.9935): missing analysis values form a domain.
+    nomcar: bool = false,
+    /// ORDER= for categorical levels (physical p.9915; default INTERNAL).
+    order: enum { internal, formatted, data } = .internal,
+};
+
+/// REPWEIGHTS statement, physical pp.9931-9932.
+pub const RepWeights = struct {
+    cols: []const usize,
+    /// DF= (default: the number of replicate weight variables).
+    df: ?f64 = null,
+    /// JKCOEFS= / REPCOEFS=: one value for all replicates or one each.
+    coefs: ?[]const f64 = null,
+    negative: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -84,8 +107,8 @@ fn oneOf(name: []const u8, list: []const []const u8) bool {
 const statistic_keywords = [_][]const u8{ "all", "clm", "clsum", "cv", "cvsum", "df", "geomean", "gmclm", "gmstderr", "lclm", "lclsum", "lgmclm", "max", "mean", "median", "min", "nmiss", "nobs", "q1", "q3", "range", "ratio", "std", "stderr", "sum", "sumwgt", "t", "uclm", "uclsum", "ugmclm", "var", "varsum", "deciles", "quartiles", "percentile", "quantile", "pctl" };
 /// The default listing's columns, in bit order of the selection mask.
 const shown_keywords = [_][]const u8{ "nobs", "mean", "stderr", "clm" };
-const later_options = [_][]const u8{ "nomcar", "nosparse", "stacking", "plots", "plot", "varheader", "nonsymcl", "symcl", "order", "varmethod", "ncluster", "nclu", "nstrata", "nstr", "nmiss" };
-const later_statements = [_][]const u8{ "domain", "subgroup", "poststrata", "ratio", "repweights" };
+const later_options = [_][]const u8{ "nosparse", "stacking", "plots", "plot", "varheader", "nonsymcl", "symcl", "varmethod", "ncluster", "nclu", "nstrata", "nstr", "nmiss" };
+const later_statements = [_][]const u8{ "domain", "subgroup", "poststrata", "ratio" };
 
 fn number(cx: proc.ProcCtx, t: []const lex.Token, i: usize) diag.Error!f64 {
     if (!at(t, i, .number)) return invalid(cx, t, i);
@@ -123,6 +146,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var qualified: ?usize = null;
     var total_name: ?[]const u8 = null;
     var total_line: usize = 0;
+    var rate_named = false;
     var chosen: u4 = 0;
     var i: usize = 2;
     while (i < t.len and !at(t, i, .semicolon) and !at(t, i, .eof)) {
@@ -161,7 +185,18 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             }
         } else if ((eq(word, "rate") or eq(word, "r")) and at(t, i + 1, .eq)) {
             if (s.population != .none or total_name != null) return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYMEANS: only one of TOTAL= and RATE= may be specified", .{});
-            if (at(t, i + 2, .name)) return gap(cx, t[i].line, "RATE= data set is not implemented", .{});
+            if (at(t, i + 2, .name)) {
+                total_name = t[i + 2].text;
+                total_line = t[i].line;
+                rate_named = true;
+                i += 3;
+                if (at(t, i, .dot)) {
+                    if (!at(t, i + 1, .name)) return invalid(cx, t, i + 1);
+                    total_name = try std.fmt.allocPrint(cx.arena, "{s}.{s}", .{ total_name.?, t[i + 1].text });
+                    i += 2;
+                }
+                continue;
+            }
             const x = try number(cx, t, i + 2);
             // Physical p.9916: a proportion in (0,1), or a percentage in
             // [1,100]; the value 1 means 100%.
@@ -175,6 +210,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             i += 3;
         } else if (eq(word, "missing")) {
             s.missing = true;
+            i += 1;
+        } else if (eq(word, "order") and at(t, i + 1, .eq)) {
+            if (!at(t, i + 2, .name)) return invalid(cx, t, i + 2);
+            const v = t[i + 2].text;
+            s.order = if (eq(v, "internal")) .internal else if (eq(v, "formatted")) .formatted else if (eq(v, "data")) .data else return invalid(cx, t, i + 2);
+            i += 3;
+        } else if (eq(word, "nomcar")) {
+            s.nomcar = true;
             i += 1;
         } else if (eq(word, "df") and at(t, i + 1, .eq)) {
             return gap(cx, t[i].line, "option DF= is not implemented", .{});
@@ -196,6 +239,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (eq(v, "taylor")) s.varmethod = .taylor else if (eq(v, "jk") or eq(v, "jackknife")) s.varmethod = .jk else if (eq(v, "brr")) s.varmethod = .brr else if (eq(v, "bootstrap")) {
                 return gap(cx, t[i].line, "VARMETHOD=BOOTSTRAP is not implemented", .{});
             } else return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYMEANS: VARMETHOD={s} is not a valid variance estimation method", .{v});
+            s.varmethod_set = true;
             i += 3;
         } else if (oneOf(word, &later_options)) {
             return gap(cx, t[i].line, "option {s} is not implemented", .{word});
@@ -210,7 +254,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         s.show_clm = chosen & 0b1000 != 0;
     }
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: input dataset not found", .{});
-    if (total_name) |n| s.population = .{ .total_data = cx.lib.find(n) orelse return cx.diags.fail(error.ParseError, total_line, "PROC SURVEYMEANS: TOTAL= data set {s} not found", .{n}) };
+    if (total_name) |n| {
+        const found = cx.lib.find(n) orelse return cx.diags.fail(error.ParseError, total_line, "PROC SURVEYMEANS: {s}= data set {s} not found", .{ if (rate_named) "RATE" else "TOTAL", n });
+        if (rate_named) s.rate_data = found else s.population = .{ .total_data = found };
+    }
     var folded: std.ArrayList(lex.Token) = .empty;
     if (qualified) |q| {
         try folded.appendSlice(cx.arena, t[0..q]);
@@ -223,6 +270,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var var_seen = false;
     var vars: std.ArrayList(usize) = .empty;
     var classes: std.ArrayList(usize) = .empty;
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -264,7 +312,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 var j = stop + 1;
                 if (j == end) return invalid(cx, t, j);
                 while (j < end) : (j += 1) {
-                    if (kw(t, j, "list")) s.list = true else if (kw(t, j, "nocollapse")) return gap(cx, t[j].line, "STRATA option NOCOLLAPSE is not implemented", .{}) else return invalid(cx, t, j);
+                    // NOCOLLAPSE is not documented for SURVEYMEANS but SAS 9.4
+                    // accepts it (same listing without single-unit strata).
+                    if (kw(t, j, "list")) s.list = true else if (kw(t, j, "nocollapse")) s.nocollapse = true else return invalid(cx, t, j);
                 }
             }
         } else if (kw(t, i, "cluster") or kw(t, i, "clusters")) {
@@ -277,7 +327,49 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var j = i;
             try bys.read(cx.arena, t, &j);
         } else if (kw(t, i, "format")) {
-            return gap(cx, t[i].line, "FORMAT statement (formatted levels) is not implemented", .{});
+            var j = i;
+            try proc.parseProcFormat(cx.arena, t[0 .. end + 1], &j, &formats);
+        } else if (kw(t, i, "repweights")) {
+            if (s.repweights != null) return gap(cx, t[i].line, "several REPWEIGHTS statements are not implemented", .{});
+            const cols = try columns(cx, ds, t, i + 1, end, &stop);
+            if (cols.len == 0) return invalid(cx, t, stop);
+            for (cols) |c| if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYMEANS: REPWEIGHTS variable {s} must be numeric", .{ds.columns.items[c].name});
+            var rw: RepWeights = .{ .cols = cols };
+            if (stop != end) {
+                var j = stop + 1;
+                if (j == end) return invalid(cx, t, j);
+                while (j < end) {
+                    if ((kw(t, j, "jkcoefs") or kw(t, j, "jkcoef") or kw(t, j, "repcoefs") or kw(t, j, "repcoef")) and at(t, j + 1, .eq)) {
+                        j += 2;
+                        if (at(t, j, .name)) return gap(cx, t[j].line, "REPWEIGHTS coefficient data set is not implemented", .{});
+                        const paren = at(t, j, .lparen);
+                        if (paren) j += 1;
+                        var list: std.ArrayList(f64) = .empty;
+                        while (j < end and (at(t, j, .number) or at(t, j, .comma))) : (j += 1) {
+                            if (at(t, j, .comma)) continue;
+                            const x = try number(cx, t, j);
+                            if (!(x >= 0)) return cx.diags.fail(error.ParseError, t[j].line, "PROC SURVEYMEANS: replicate coefficients must be nonnegative", .{});
+                            try list.append(cx.arena, x);
+                        }
+                        if (paren) {
+                            if (!at(t, j, .rparen)) return invalid(cx, t, j);
+                            j += 1;
+                        }
+                        if (list.items.len == 0) return invalid(cx, t, j);
+                        if (list.items.len != 1 and list.items.len != cols.len) return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYMEANS: the number of replicate coefficients must equal the number of REPWEIGHTS variables", .{});
+                        rw.coefs = list.items;
+                    } else if (kw(t, j, "df") and at(t, j + 1, .eq)) {
+                        const x = try number(cx, t, j + 2);
+                        if (!(x > 0)) return cx.diags.fail(error.ParseError, t[j].line, "PROC SURVEYMEANS: REPWEIGHTS DF= must be positive", .{});
+                        rw.df = x;
+                        j += 3;
+                    } else if (kw(t, j, "negative") or kw(t, j, "neg")) {
+                        rw.negative = true;
+                        j += 1;
+                    } else return invalid(cx, t, j);
+                }
+            }
+            s.repweights = rw;
         } else if (at(t, i, .name) and oneOf(t[i].text, &later_statements)) {
             return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
@@ -291,7 +383,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_cols = by_cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
-    for (classes.items) |c| if (ds.columns.items[c].type == .num and ds.columns.items[c].format != null) return gap(cx, 0, "formatted CLASS levels are not implemented", .{});
+    s.formats = formats.items;
     s.classes = classes.items;
     if (!var_seen) {
         // Physical p.9933: without VAR, every numeric variable that has no
@@ -300,13 +392,25 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             const role = (s.weight != null and s.weight.? == ci) or
                 std.mem.indexOfScalar(usize, s.strata, ci) != null or
                 std.mem.indexOfScalar(usize, s.clusters, ci) != null or
-                std.mem.indexOfScalar(usize, s.by_cols, ci) != null;
+                std.mem.indexOfScalar(usize, s.by_cols, ci) != null or
+                (if (s.repweights) |rw| std.mem.indexOfScalar(usize, rw.cols, ci) != null else false);
             if (role) continue;
             if (c.type == .num or std.mem.indexOfScalar(usize, s.classes, ci) != null) try vars.append(cx.arena, ci);
         }
         if (vars.items.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: no analysis variables", .{});
     }
     s.vars = vars.items;
+    if (s.repweights != null) {
+        // SAS 9.4 log texts (reference runs).
+        if (!s.varmethod_set) try cx.diags.note(0, "When you specify a REPWEIGHTS statement, VARMETHOD=JACKKNIFE is used by default (unless you specify VARMETHOD=BRR or VARMETHOD=BOOTSTRAP).", .{});
+        if (s.weight == null) try cx.diags.note(0, "There is a REPWEIGHTS statement but no WEIGHT statement. The average replicate weight is used as the weight.", .{});
+        if (s.population == .rate) {
+            if (s.varmethod == .brr) return gap(cx, 0, "RATE= with REPWEIGHTS and VARMETHOD=BRR is not verified", .{});
+            try cx.diags.note(0, "VARMETHOD=JACKKNIFE does not use the RATE= option.", .{});
+        }
+        if (s.strata.len > 0) try cx.diags.warn(0, "The STRATA statement is not used when there is a REPWEIGHTS statement.", .{});
+        if (s.clusters.len > 0) try cx.diags.warn(0, "The CLUSTER statement is not used when there is a REPWEIGHTS statement.", .{});
+    }
     return s;
 }
 
@@ -379,6 +483,7 @@ const Item = struct {
 };
 
 fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
+    if (std.math.isNan(x)) return ".";
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
 }
 fn right(a: A, out: *Out, text: []const u8, width: usize) !void {
@@ -410,6 +515,157 @@ fn levelText(a: A, v: Value) ![]const u8 {
     return std.mem.trim(u8, try proc.cellText(a, v), " ");
 }
 
+/// Observation weight: the WEIGHT value or, with REPWEIGHTS and no WEIGHT
+/// statement, the average replicate weight (physical p.9931).
+fn rowWeight(s: Spec, row: []const Value) f64 {
+    if (s.weight) |w| return row[w].num;
+    if (s.repweights) |rw| {
+        var total: f64 = 0;
+        for (rw.cols) |c| total += row[c].num;
+        return total / @as(f64, @floatFromInt(rw.cols.len));
+    }
+    return 1;
+}
+
+/// Replicate variance of the weighted mean of `y` over `rows` from the
+/// REPWEIGHTS variables: V = sum_r alpha_r (theta_r - theta)^2 with alpha_r
+/// = JKCOEFS/REPCOEFS, else (R-1)/R for the jackknife and 1/R for BRR
+/// (physical pp.9931-9932, 9955-9958; SAS 9.4 reference runs).
+fn replicateVariance(s: Spec, rows: []const []const Value, y: []const f64) f64 {
+    const rw = s.repweights.?;
+    var sw: f64 = 0;
+    var swy: f64 = 0;
+    for (rows, y) |row, v| {
+        const w = rowWeight(s, row);
+        sw += w;
+        swy += w * v;
+    }
+    const theta = swy / sw;
+    const r_count: f64 = @floatFromInt(rw.cols.len);
+    var total: f64 = 0;
+    for (rw.cols, 0..) |c, r| {
+        var wr: f64 = 0;
+        var wry: f64 = 0;
+        for (rows, y) |row, v| {
+            wr += row[c].num;
+            wry += row[c].num * v;
+        }
+        const alpha = if (rw.coefs) |cf| (if (cf.len == 1) cf[0] else cf[r]) else if (s.varmethod == .brr) 1 / r_count else (r_count - 1) / r_count;
+        total += alpha * (wry / wr - theta) * (wry / wr - theta);
+    }
+    return total;
+}
+
+/// The format of a variable: the FORMAT statement's over the attached one.
+fn effectiveFormat(s: Spec, c: usize) ?[]const u8 {
+    const info = s.input.ds.columns.items[c];
+    var spec: ?[]const u8 = info.format;
+    for (s.formats) |f| if (eq(f.name, info.name)) {
+        spec = if (f.spec.len == 0) null else f.spec;
+    };
+    return spec;
+}
+
+/// Only width-less user VALUE formats are verified for levels (SAS 9.4
+/// reference runs; the same rule as PROC SURVEYREG).
+fn checkLevelFormat(cx: proc.ProcCtx, s: Spec, c: usize) diag.Error!?[]const u8 {
+    const spec = effectiveFormat(s, c) orelse return null;
+    const info = s.input.ds.columns.items[c];
+    const ps = format.parseSpec(spec);
+    var user = false;
+    for (format.userFormats()) |uf| if (eq(uf.name, ps.name) and uf.is_char == ps.is_char and !uf.is_picture) {
+        user = true;
+    };
+    if (!user or ps.w > 0) return gap(cx, 0, "variable {s} with format {s} is not implemented (only width-less VALUE formats are verified)", .{ info.name, spec });
+    if ((info.type != .num) != ps.is_char) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: format {s} does not match the type of variable {s}", .{ spec, info.name });
+    return spec;
+}
+
+/// Rows whose formatted STRATA / CLUSTER values replace the internal ones
+/// (physical p.9933: formatted values determine the levels; missing values
+/// stay missing).
+fn codeDesignRows(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error![]const []const Value {
+    const a = cx.arena;
+    var any = false;
+    for ([_][]const usize{ s.strata, s.clusters }) |list| for (list) |c| {
+        if (try checkLevelFormat(cx, s, c) != null) any = true;
+    };
+    if (!any) return rows;
+    if (s.rate_data != null or s.population == .total_data) return gap(cx, 0, "RATE= or TOTAL= data set with formatted STRATA or CLUSTER variables is not implemented", .{});
+    // Each formatted value is replaced by the lowest internal value sharing
+    // its text: levels group by formatted value and sort by internal value
+    // (SAS 9.4 reference run: `1-2='low' 3-high='high'` lists low, high).
+    const out = try a.alloc([]const Value, rows.len);
+    for (rows, out) |row, *o| o.* = try a.dupe(Value, row);
+    for ([_][]const usize{ s.strata, s.clusters }) |list| for (list) |c| {
+        const spec = effectiveFormat(s, c) orelse continue;
+        const texts = try a.alloc([]const u8, rows.len);
+        for (rows, texts) |row, *t| t.* = if (isMissing(row[c])) "" else std.mem.trim(u8, try format.apply(a, row[c], spec), " ");
+        for (rows, 0..) |row, k| {
+            if (isMissing(row[c])) continue;
+            var low = row[c];
+            for (rows, texts) |other, t| {
+                if (!isMissing(other[c]) and std.mem.eql(u8, t, texts[k]) and proc.cmpValue(other[c], low) == .lt) low = other[c];
+            }
+            @constCast(out[k])[c] = low;
+        }
+    };
+    return out;
+}
+
+/// Per-stratum `_RATE_` of a RATE= data set, as proportions (values above 1
+/// are percentages, SAS 9.4 reference run). Without STRATA a one-observation
+/// data set applies to the whole sample.
+fn rateValues(cx: proc.ProcCtx, s: Spec, rd: *Dataset, reps: []const usize, rows: []const []const Value, n_strata: usize) diag.Error![]f64 {
+    const a = cx.arena;
+    const ds = s.input.ds;
+    const col = rd.indexOf("_rate_") orelse return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: the RATE= data set {s} has no _RATE_ variable", .{rd.name});
+    if (rd.columns.items[col].type != .num) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: _RATE_ must be numeric", .{});
+    const out = try a.alloc(f64, n_strata);
+    if (s.strata.len == 0) {
+        if (rd.rows.items.len != 1) return gap(cx, 0, "RATE= data set with several observations and no STRATA statement is not verified", .{});
+        out[0] = rd.rows.items[0][col].num;
+    } else {
+        const match = try a.alloc(usize, s.strata.len);
+        for (s.strata, match) |c, *m| {
+            const nm = ds.columns.items[c].name;
+            m.* = rd.indexOf(nm) orelse return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: the RATE= data set {s} has no stratum variable {s}", .{ rd.name, nm });
+            if (rd.columns.items[m.*].type != ds.columns.items[c].type) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: stratum variable {s} has different types in the RATE= data set", .{nm});
+        }
+        for (reps, out) |row_ix, *slot| {
+            var found: ?f64 = null;
+            for (rd.rows.items) |trow| {
+                var same = true;
+                for (s.strata, match) |c, m| same = same and sameValue(rows[row_ix][c], trow[m]);
+                if (same) {
+                    found = trow[col].num;
+                    break;
+                }
+            }
+            slot.* = found orelse return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: the RATE= data set {s} has no rate for a stratum of the input data", .{rd.name});
+        }
+    }
+    for (out) |*r| {
+        if (std.math.isNan(r.*) or r.* < 0 or r.* > 100) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: _RATE_ values must be nonnegative proportions or percentages", .{});
+        if (r.* == 0 or r.* == 1) return gap(cx, 0, "a sampling rate of 0 or 1 (100%) is not verified", .{});
+        if (r.* > 1) r.* /= 100;
+    }
+    return out;
+}
+
+/// Sampling rate display, SAS 9.4 reference runs (TOTAL= and RATE=): two
+/// decimals below 10% (6.00%), one from 10% (15.0%).
+fn rateText(a: A, rate: f64) ![]const u8 {
+    const pct = 100 * rate;
+    return if (pct < 10) std.fmt.allocPrint(a, "{d:.2}%", .{pct}) else std.fmt.allocPrint(a, "{d:.1}%", .{pct});
+}
+
+/// SAS listing member name: upper case without the WORK library.
+fn memberName(a: A, name: []const u8) ![]const u8 {
+    const bare = if (std.ascii.startsWithIgnoreCase(name, "work.")) name[5..] else name;
+    return std.ascii.allocUpperString(a, bare);
+}
+
 /// One BY group (or the whole input): design, estimates, listing, ODS.
 const Built = struct {
     d: design.Design,
@@ -424,7 +680,12 @@ const Built = struct {
 
 /// Strata, sampling units, weights and the finite population correction of
 /// `rows` (already selected).
-fn build(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Built {
+/// The design of an analysis variable's nonmissing subset keeps the sampling
+/// rates of the whole sample's strata (SAS 9.4 reference run: TOTAL=50 with
+/// a missing analysis value uses f_h = n_h / N_h of all observations).
+const Parent = struct { rows: []const []const Value, built: Built };
+
+fn build(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, parent: ?Parent) diag.Error!Built {
     const a = cx.arena;
     const ds = s.input.ds;
     const n = rows.len;
@@ -445,7 +706,7 @@ fn build(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Buil
         if (s.clusters.len == 0 or new_stratum or keys.compare(order[k - 1], row_ix, true) != .eq) n_clusters += 1;
         stratum[row_ix] = stratum_rep.items.len - 1;
         cluster[row_ix] = n_clusters - 1;
-        weight[row_ix] = if (s.weight) |w| sel.rows[row_ix][w].num else 1;
+        weight[row_ix] = rowWeight(s, sel.rows[row_ix]);
     }
     const n_strata = stratum_rep.items.len;
     const units = try a.alloc(usize, n_strata);
@@ -467,6 +728,24 @@ fn build(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Buil
     // Finite population correction, physical p.9916: f_h = n_h / N_h.
     var totals: ?[]f64 = null;
     var rates: ?[]f64 = null;
+    if (parent) |p| {
+        if (p.built.rates) |prates| {
+            rates = try a.alloc(f64, n_strata);
+            if (p.built.totals != null) totals = try a.alloc(f64, n_strata);
+            for (stratum_rep.items, 0..) |row_ix, h| {
+                const ph = for (p.built.stratum_rep, 0..) |prow, k| {
+                    var same = true;
+                    for (s.strata) |c| same = same and sameValue(sel.rows[row_ix][c], p.rows[prow][c]);
+                    if (same) break k;
+                } else unreachable;
+                rates.?[h] = prates[ph];
+                if (totals) |list| list[h] = p.built.totals.?[ph];
+            }
+        }
+        const d: design.Design = .{ .stratum = stratum, .cluster = cluster, .weight = weight, .n_strata = n_strata, .n_clusters = n_clusters, .rate = rates };
+        return .{ .d = d, .stratum_rep = stratum_rep.items, .obs = obs, .units = units, .totals = totals, .rates = rates };
+    }
+    if (s.rate_data) |rd| rates = try rateValues(cx, s, rd, stratum_rep.items, sel.rows, n_strata);
     switch (s.population) {
         .none => {},
         .rate => |r| {
@@ -512,9 +791,39 @@ fn build(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Buil
     return .{ .d = d, .stratum_rep = stratum_rep.items, .obs = obs, .units = units, .totals = totals, .rates = rates };
 }
 
-fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, rep: ?[]const Value) diag.Error!void {
+fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Value, rep: ?[]const Value) diag.Error!void {
     const a = cx.arena;
+    var s = spec;
     const ds = s.input.ds;
+    const rows = try codeDesignRows(cx, s, raw_rows);
+    if (s.repweights) |rw| {
+        // Physical p.9935: every REPWEIGHTS value must be nonmissing, and
+        // nonnegative unless NEGATIVE.
+        for (rows) |row| for (rw.cols) |c| {
+            if (std.math.isNan(row[c].num)) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: REPWEIGHTS variable {s} has missing values", .{ds.columns.items[c].name});
+            if (row[c].num < 0 and !rw.negative) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYMEANS: REPWEIGHTS variable {s} has negative values", .{ds.columns.items[c].name});
+        };
+        if (rw.negative) return gap(cx, 0, "REPWEIGHTS / NEGATIVE is not verified", .{});
+        if (rw.coefs != null and s.varmethod == .brr) return gap(cx, 0, "replicate coefficients with VARMETHOD=BRR are not implemented", .{});
+        // SAS 9.4: STRATA and CLUSTER are not used with REPWEIGHTS (log
+        // WARNING in parse); an observation they would exclude is unverified.
+        for (rows) |row| for ([_][]const usize{ s.strata, s.clusters }) |list| for (list) |c| {
+            if (isMissing(row[c])) return gap(cx, 0, "REPWEIGHTS with missing STRATA or CLUSTER values is not verified", .{});
+        };
+        if (s.list) return gap(cx, 0, "STRATA / LIST with REPWEIGHTS is not implemented", .{});
+        if (s.population == .total or s.population == .total_data or s.rate_data != null) return gap(cx, 0, "REPWEIGHTS with TOTAL= or a RATE= data set is not verified", .{});
+        if (cx.capture) |capture| if (capture.requests.items.len > 0) return gap(cx, 0, "ODS OUTPUT with REPWEIGHTS is not implemented", .{});
+        s.strata = &.{};
+        s.clusters = &.{};
+        s.population = .none;
+        if (s.weight == null) for (rows) |row| {
+            if (!(rowWeight(s, row) > 0)) return gap(cx, 0, "REPWEIGHTS without WEIGHT and a nonpositive average replicate weight is not verified", .{});
+        };
+    }
+    if (s.nomcar) {
+        if (s.missing) return gap(cx, 0, "NOMCAR together with MISSING is not verified", .{});
+        if (s.repweights != null or s.varmethod != .taylor) return gap(cx, 0, "NOMCAR with replication variance is not implemented", .{});
+    }
     const sel = try select(a, s, rows);
     const excluded = sel.read - sel.rows.len;
     // SAS 9.4 reference runs: with a nonpositive or missing weight the Data
@@ -534,12 +843,32 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         try cx.diags.note(0, "No observations.", .{});
         return;
     }
+    // SAS 9.4 reference run: without MISSING, Class Level Information gains
+    // a Missing column when a categorical variable has missing values.
+    var with_missing: usize = 0;
+    var categorical_count: usize = 0;
     for (s.vars) |c| {
         const categorical = ds.columns.items[c].type != .num or std.mem.indexOfScalar(usize, s.classes, c) != null;
         if (!categorical) continue;
-        for (sel.rows) |row| if (isMissing(row[c])) return gap(cx, 0, "missing values of categorical analysis variable {s} are not implemented", .{ds.columns.items[c].name});
+        categorical_count += 1;
+        for (sel.rows) |row| if (isMissing(row[c])) {
+            if (s.missing and effectiveFormat(s, c) != null) return gap(cx, 0, "MISSING with a formatted categorical variable ({s}) is not verified", .{ds.columns.items[c].name});
+            with_missing += 1;
+            break;
+        };
     }
-    const full = try build(cx, s, sel.rows);
+    // SAS 9.4 reference run: no Missing column under NOMCAR.
+    const missing_column = !s.missing and !s.nomcar and with_missing > 0;
+    if (missing_column and with_missing != categorical_count) return gap(cx, 0, "Class Level Information with missing values in only some categorical variables is not verified", .{});
+    // SAS 9.4 reference runs: a variable label adds a Label column to
+    // Class Level Information and Statistics; not implemented.
+    for (s.vars) |c| if (ds.columns.items[c].label != null) return gap(cx, 0, "labels of analysis variables (Label columns) are not implemented", .{});
+    const full = try build(cx, s, sel.rows, null);
+    if (s.weight == null and s.strata.len > 0) if (full.rates) |list| for (list) |r| if (r != list[0]) {
+        // SAS 9.4 log text (reference runs with TOTAL= and RATE=).
+        try cx.diags.note(0, "You are using unequal sampling rates in a stratified design but did not specify a WEIGHT statement.  Unless you also specify a WEIGHT statement, the analysis will assume equal weights for all observations.", .{});
+        break;
+    };
     const d = full.d;
     const stratum_rep = full.stratum_rep;
     const obs = full.obs;
@@ -556,9 +885,8 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
     // Analysis items: one per numeric variable, one per level of a
     // categorical (character or CLASS) variable, levels ascending.
     var items: std.ArrayList(Item) = .empty;
-    const ClassInfo = struct { col: usize, levels: []const []const u8 };
+    const ClassInfo = struct { col: usize, levels: []const []const u8, missing: usize };
     var class_info: std.ArrayList(ClassInfo) = .empty;
-    const y = try a.alloc(f64, n);
     var sum_weights: f64 = 0;
     for (weight) |w| sum_weights += w;
     for (s.vars) |c| {
@@ -569,15 +897,43 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
             // degrees of freedom are those of that subset.
             var kept: std.ArrayList([]const Value) = .empty;
             for (sel.rows) |row| if (!isMissing(row[c])) try kept.append(a, row);
-            const own = if (kept.items.len == n) full else blk: {
-                const name = ds.columns.items[c].name;
-                if (kept.items.len == 0) return gap(cx, 0, "an analysis variable ({s}) without nonmissing values is not implemented", .{name});
-                if (totals != null) return gap(cx, 0, "TOTAL= with missing values of analysis variable {s} is not verified", .{name});
-                break :blk try build(cx, s, kept.items);
-            };
+            if (kept.items.len == 0) {
+                // SAS 9.4 reference run: N 0 and missing statistics.
+                const per = try a.alloc(usize, n_strata);
+                @memset(per, 0);
+                const nan = std.math.nan(f64);
+                try items.append(a, .{ .col = c, .level = null, .n = 0, .stratum_n = per, .est = .{ .mean = nan, .stderr = nan, .sum_weights = 0, .single_unit_stratum = false }, .df = nan, .lower = nan, .upper = nan });
+                continue;
+            }
+            if (s.nomcar) {
+                // NOMCAR: the nonmissing observations are a domain of the
+                // whole design (zero weight elsewhere); strata, units and df
+                // are the whole sample's (SAS 9.4 reference run).
+                const dw = try a.alloc(f64, n);
+                const dv = try a.alloc(f64, n);
+                for (sel.rows, dw, dv, weight) |row, *ww, *vv, w0| {
+                    const miss = isMissing(row[c]);
+                    ww.* = if (miss) 0 else w0;
+                    vv.* = if (miss) 0 else row[c].num;
+                }
+                var dd = d;
+                dd.weight = dw;
+                if (d.df() > 0) for (full.units) |u| if (u < 2) {
+                    try single.append(a, ds.columns.items[c].name);
+                    break;
+                };
+                const per = try a.alloc(usize, n_strata);
+                @memset(per, 0);
+                for (sel.rows, stratum) |row, h| {
+                    if (!isMissing(row[c])) per[h] += 1;
+                }
+                try items.append(a, .{ .col = c, .level = null, .n = kept.items.len, .stratum_n = per, .est = try design.taylorMean(a, dd, dv), .df = d.df(), .lower = 0, .upper = 0 });
+                continue;
+            }
+            const own = if (kept.items.len == n) full else try build(cx, s, kept.items, .{ .rows = sel.rows, .built = full });
             const values = try a.alloc(f64, kept.items.len);
             for (kept.items, values) |row, *v| v.* = row[c].num;
-            for (own.units) |u| if (u < 2) {
+            if (s.repweights == null and own.d.df() > 0) for (own.units) |u| if (u < 2) {
                 try single.append(a, ds.columns.items[c].name);
                 break;
             };
@@ -588,43 +944,129 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
             for (sel.rows, stratum) |row, h| {
                 if (!isMissing(row[c])) per[h] += 1;
             }
-            try items.append(a, .{ .col = c, .level = null, .n = kept.items.len, .stratum_n = per, .est = try design.taylorMean(a, own.d, values), .df = own.d.df(), .lower = 0, .upper = 0 });
+            var est = try design.taylorMean(a, own.d, values);
+            var df = own.d.df();
+            if (s.repweights) |rw| {
+                est.stderr = @sqrt(replicateVariance(s, kept.items, values));
+                df = rw.df orelse @floatFromInt(rw.cols.len);
+            }
+            try items.append(a, .{ .col = c, .level = null, .n = kept.items.len, .stratum_n = per, .est = est, .df = df, .lower = 0, .upper = 0 });
             continue;
         }
-        for (full.units) |u| if (u < 2) {
+        // Levels: formatted texts (width-less VALUE formats) or values,
+        // ordered by their lowest internal value (SAS 9.4 reference run:
+        // `1='one' 2='two' other='many'` lists one two many). Without
+        // MISSING the variable's missing values are left out (MCAR, its
+        // own nonmissing design, as for numeric variables).
+        const fmt = try checkLevelFormat(cx, s, c);
+        var kept: std.ArrayList([]const Value) = .empty;
+        var kept_stratum: std.ArrayList(usize) = .empty;
+        for (sel.rows, stratum) |row, h| if (s.missing or !isMissing(row[c])) {
+            try kept.append(a, row);
+            try kept_stratum.append(a, h);
+        };
+        const m = kept.items.len;
+        if (m == 0) return gap(cx, 0, "a categorical analysis variable ({s}) without nonmissing values is not implemented", .{ds.columns.items[c].name});
+        const own = if (m == n or s.nomcar) full else try build(cx, s, kept.items, .{ .rows = sel.rows, .built = full });
+        if (s.repweights == null and own.d.df() > 0) for (own.units) |u| if (u < 2) {
             try single.append(a, ds.columns.items[c].name);
             break;
         };
-        if (ds.columns.items[c].format != null) return gap(cx, 0, "formatted categorical levels are not implemented", .{});
-        const by_value = try a.alloc(usize, n);
-        for (by_value, 0..) |*o, k| o.* = k;
-        const one: KeyOrder = .{ .rows = sel.rows, .strata = &.{c}, .clusters = &.{} };
-        std.mem.sort(usize, by_value, one, KeyOrder.less);
+        const Lv = struct { text: []const u8, low: Value, high: Value, first: usize };
+        var levels: std.ArrayList(Lv) = .empty;
+        const of_row = try a.alloc(usize, m);
+        for (kept.items, of_row) |row, *slot| {
+            const v = row[c];
+            const text = if (fmt) |f| std.mem.trim(u8, try format.apply(a, v, f), " ") else try levelText(a, v);
+            const found = for (levels.items, 0..) |l, li| {
+                const same = if (fmt == null) sameValue(l.low, v) else std.mem.eql(u8, l.text, text);
+                if (same) break li;
+            } else null;
+            if (found) |li| {
+                const l = &levels.items[li];
+                if (proc.cmpValue(v, l.low) == .lt) l.low = v;
+                if (proc.cmpValue(v, l.high) == .gt) l.high = v;
+                slot.* = li;
+            } else {
+                slot.* = levels.items.len;
+                try levels.append(a, .{ .text = text, .low = v, .high = v, .first = levels.items.len });
+            }
+        }
+        const perm = try a.alloc(usize, levels.items.len);
+        for (perm, 0..) |*q, k| q.* = k;
+        // SAS 9.4 reference runs: FORMATTED sorts formatted texts
+        // (many one two; unformatted numbers by value), DATA keeps first
+        // appearance (3 2 1, b a c), INTERNAL the lowest internal value.
+        const ByOrder = struct {
+            ls: []const Lv,
+            how: @TypeOf(s.order),
+            by_text: bool,
+            fn less(self: @This(), x: usize, z: usize) bool {
+                return switch (self.how) {
+                    .internal => proc.cmpValue(self.ls[x].low, self.ls[z].low) == .lt,
+                    .data => self.ls[x].first < self.ls[z].first,
+                    .formatted => if (self.by_text) std.mem.order(u8, self.ls[x].text, self.ls[z].text) == .lt else proc.cmpValue(self.ls[x].low, self.ls[z].low) == .lt,
+                };
+            }
+        };
+        if (s.order != .internal) {
+            if (s.missing) return gap(cx, 0, "ORDER=DATA or ORDER=FORMATTED with MISSING levels is not verified", .{});
+            if (s.list) return gap(cx, 0, "ORDER=DATA or ORDER=FORMATTED with STRATA / LIST is not verified", .{});
+            if (s.by_cols.len > 0 and s.order == .data) return gap(cx, 0, "ORDER=DATA with BY groups is not verified", .{});
+        }
+        std.mem.sort(usize, perm, ByOrder{ .ls = levels.items, .how = s.order, .by_text = fmt != null or ds.columns.items[c].type != .num }, ByOrder.less);
+        if (s.order == .internal) for (perm[0 .. perm.len -| 1], perm[@min(1, perm.len)..]) |p, q| {
+            if (proc.cmpValue(levels.items[p].high, levels.items[q].low) != .lt) return gap(cx, 0, "a format whose levels interleave internal values ({s}) is not verified", .{ds.columns.items[c].name});
+        };
         var names: std.ArrayList([]const u8) = .empty;
-        var first: usize = 0;
-        while (first < n) {
-            var next = first + 1;
-            while (next < n and one.compare(by_value[first], by_value[next], false) == .eq) next += 1;
-            @memset(y, 0);
+        const yk = try a.alloc(f64, m);
+        for (perm) |li| {
+            @memset(yk, 0);
             const per = try a.alloc(usize, n_strata);
             @memset(per, 0);
-            for (by_value[first..next]) |row_ix| {
-                y[row_ix] = 1;
-                per[stratum[row_ix]] += 1;
-            }
-            const text = try levelText(a, sel.rows[by_value[first]][c]);
+            var count_level: usize = 0;
+            for (of_row, yk, kept_stratum.items) |lv, *v, h| if (lv == li) {
+                v.* = 1;
+                per[h] += 1;
+                count_level += 1;
+            };
+            const text = levels.items[li].text;
             try names.append(a, text);
-            try items.append(a, .{ .col = c, .level = text, .n = next - first, .stratum_n = per, .est = try design.taylorMean(a, d, y), .df = d.df(), .lower = 0, .upper = 0 });
-            first = next;
+            var est = if (s.nomcar and m != n) blk: {
+                // NOMCAR domain over the whole design (SAS 9.4 reference run).
+                const dw = try a.alloc(f64, n);
+                const dv = try a.alloc(f64, n);
+                @memset(dw, 0);
+                @memset(dv, 0);
+                var kk: usize = 0;
+                for (sel.rows, 0..) |row, k| if (!isMissing(row[c])) {
+                    dw[k] = weight[k];
+                    dv[k] = yk[kk];
+                    kk += 1;
+                };
+                var dd = d;
+                dd.weight = dw;
+                break :blk try design.taylorMean(a, dd, dv);
+            } else try design.taylorMean(a, own.d, yk);
+            var df = own.d.df();
+            if (s.repweights) |rw| {
+                est.stderr = @sqrt(replicateVariance(s, kept.items, yk));
+                df = rw.df orelse @floatFromInt(rw.cols.len);
+            }
+            try items.append(a, .{ .col = c, .level = text, .n = count_level, .stratum_n = per, .est = est, .df = df, .lower = 0, .upper = 0 });
         }
-        try class_info.append(a, .{ .col = c, .levels = names.items });
+        var missing_count: usize = 0;
+        for (sel.rows) |row| {
+            if (isMissing(row[c])) missing_count += 1;
+        }
+        try class_info.append(a, .{ .col = c, .levels = names.items, .missing = if (s.missing) 0 else missing_count });
     }
     // Replication variance (STAT-COMMON-016): the shared JK / BRR kernels of
     // survey_design.zig. ponytail: verified for numeric analysis variables
     // without missing values, CLASS levels, population information, STRATA
     // LIST or ODS capture; each of those stays a gap.
     var replicate_count: usize = 0;
-    if (s.varmethod != .taylor) {
+    if (s.varmethod != .taylor and s.repweights == null) {
         const method = if (s.varmethod == .jk) "JK" else "BRR";
         if (class_info.items.len > 0) return gap(cx, 0, "VARMETHOD={s} with categorical analysis variables is not implemented", .{method});
         for (items.items) |it| if (it.n != n) return gap(cx, 0, "VARMETHOD={s} with missing analysis values is not implemented", .{method});
@@ -660,38 +1102,96 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
     }
     var lower_dec: usize = 8;
     var upper_dec: usize = 8;
+    var lower_zero = true;
+    var upper_zero = true;
+    var truncated = false;
     for (items.items) |*it| {
-        if (!(it.df > 0)) return gap(cx, 0, "confidence limits without positive degrees of freedom are not implemented", .{});
+        if (it.n == 0) continue;
+        if (!(it.df > 0)) {
+            // SAS 9.4 reference run (one cluster): no variance, missing
+            // standard error and limits.
+            it.est.stderr = std.math.nan(f64);
+            it.lower = std.math.nan(f64);
+            it.upper = std.math.nan(f64);
+            continue;
+        }
         const tq = tQuantile(1 - s.alpha / 2, it.df);
         it.lower = it.est.mean - tq * it.est.stderr;
         it.upper = it.est.mean + tq * it.est.stderr;
         if (!std.math.isFinite(it.lower) or !std.math.isFinite(it.upper)) return gap(cx, 0, "non-finite estimates are not verified", .{});
-        // ponytail: the 12.6 / 10-wide displays are verified for moderate
-        // magnitudes only (negative limits down to one integer digit).
-        if (@abs(it.est.mean) >= 1e5 or it.est.stderr >= 1e5 or it.upper >= 1e8) return gap(cx, 0, "display of estimates of this magnitude is not verified", .{});
-        if (it.lower <= -10 or it.upper < 0) return gap(cx, 0, "display of a negative confidence limit below -10 or a negative upper limit is not verified", .{});
-        // SAS 9.4 reference: proportion limits outside [0, 1] are truncated
-        // and displayed differently (a bare 0); not implemented.
-        if (it.level != null and (it.lower < 0 or it.upper > 1)) return gap(cx, 0, "truncated confidence limits of a proportion are not implemented", .{});
+        // ponytail: the 12.6 Mean / Std Error displays are verified below
+        // these magnitudes only (SAS prints 213425 and 50046 without
+        // decimals; rule not settled). Limits use the column rule below
+        // (SAS-verified down to -59.67 and up to 372693.339).
+        if (@abs(it.est.mean) >= 1e5 or it.est.stderr >= 1e4 or @abs(it.upper) >= 1e8 or it.lower <= -1e7) return gap(cx, 0, "display of estimates of this magnitude is not verified", .{});
+        // SAS 9.4 reference runs: proportion limits are truncated to [0, 1].
+        if (it.level != null) {
+            if (it.lower < 0) {
+                it.lower = 0;
+                truncated = true;
+            }
+            if (it.upper > 1) {
+                it.upper = 1;
+                truncated = true;
+            }
+        }
+        if (it.lower != 0) lower_zero = false;
+        if (it.upper != 0) upper_zero = false;
         lower_dec = @min(lower_dec, limitDecimals(it.lower));
         upper_dec = @min(upper_dec, limitDecimals(it.upper));
     }
+    // A limit column whose values are all exactly 0 prints a bare 0 (SAS
+    // 9.4 reference runs with truncated proportion limits).
+    if (lower_zero) lower_dec = 0;
+    if (upper_zero) upper_dec = 0;
+    if (truncated) if (cx.capture) |capture| if (capture.wants("Statistics")) return gap(cx, 0, "ODS OUTPUT of truncated proportion limits is not verified", .{});
     const percent = 100 * (1 - s.alpha);
-    // Verified headings: whole percentages and one decimal (97.5%).
-    if (@abs(10 * percent - @round(10 * percent)) > 1e-9) return gap(cx, 0, "confidence-level heading for a percentage with more than one decimal is not verified", .{});
+    // Headings: the percentage rounded to one decimal (SAS 9.4: ALPHA=0.123
+    // gives 87.7%).
     if (!s.show_n or !s.show_clm) if (cx.capture) |capture| if (capture.wants("Statistics")) return gap(cx, 0, "ODS OUTPUT of a Statistics table without NOBS is not implemented", .{});
+    if (s.nocollapse) for (items.items) |it| if (it.df > 0) for (full.units) |u| if (u < 2) return gap(cx, 0, "STRATA / NOCOLLAPSE with a single-unit stratum is not verified", .{});
     if (s.list) {
-        if (rates != null and totals == null) return gap(cx, 0, "STRATA / LIST with RATE= is not implemented", .{});
-        if (s.strata.len != 1 or ds.columns.items[s.strata[0]].type != .num or ds.columns.items[s.strata[0]].format != null) return gap(cx, 0, "STRATA / LIST for other than one unformatted numeric stratum variable is not implemented", .{});
-        if (s.clusters.len > 0) return gap(cx, 0, "STRATA / LIST with CLUSTER is not implemented", .{});
+        const simple = s.strata.len == 1 and ds.columns.items[s.strata[0]].type == .num and effectiveFormat(s, s.strata[0]) == null;
+        if (!simple) {
+            // SAS 9.4 reference runs: several, character and formatted
+            // STRATA variables, verified without TOTAL=/RATE=/CLUSTER.
+            if (rates != null or s.clusters.len > 0) return gap(cx, 0, "STRATA / LIST with several, character or formatted STRATA variables and TOTAL=, RATE= or CLUSTER is not implemented", .{});
+            for (s.strata) |c| for (sel.rows) |row| if (isMissing(row[c])) return gap(cx, 0, "STRATA / LIST with missing STRATA values is not verified", .{});
+        }
+        // SAS 9.4 reference run: a Clus column after N, shown for one
+        // analysis item; several items and CLUSTER with TOTAL=/RATE= are
+        // unverified.
+        if (s.clusters.len > 0 and (items.items.len != 1 or rates != null)) return gap(cx, 0, "STRATA / LIST with CLUSTER and several analysis items or TOTAL=/RATE= is not implemented", .{});
         if (totals) |list| for (list) |x| if (x != @round(x)) return gap(cx, 0, "display of a fractional population total is not verified", .{});
     }
 
     var vw: usize = 8;
+    // SAS 9.4 reference runs: numeric items are listed before categorical
+    // ones (VAR g k y lists y first), each group in VAR order.
+    {
+        var sorted: std.ArrayList(Item) = .empty;
+        for (items.items) |it| if (it.level == null) try sorted.append(a, it);
+        for (items.items) |it| if (it.level != null) try sorted.append(a, it);
+        items = sorted;
+    }
+    // Level column width, SAS 9.4 reference runs: at least 5; a formatted
+    // variable contributes its longest formatted level, an unformatted
+    // character variable its length ($8 -> 8), an unformatted numeric one
+    // its longest level, or 12 (BEST12.) when a character variable is
+    // also categorical. ponytail: a VALUE format's width is taken from the
+    // levels present, not from its longest label.
     var lw: usize = 5;
-    for (items.items) |it| {
-        vw = @max(vw, ds.columns.items[it.col].name.len);
-        if (it.level) |text| lw = @max(lw, text.len);
+    var any_char = false;
+    for (class_info.items) |ci| {
+        if (ds.columns.items[ci.col].type != .num) any_char = true;
+    }
+    for (items.items) |it| vw = @max(vw, ds.columns.items[it.col].name.len);
+    for (class_info.items) |ci| {
+        const info = ds.columns.items[ci.col];
+        var longest: usize = 0;
+        for (ci.levels) |text| longest = @max(longest, text.len);
+        const w = if (effectiveFormat(s, ci.col) != null) longest else if (info.type != .num) (info.len orelse longest) else if (any_char) @max(longest, 12) else longest;
+        lw = @max(lw, w);
     }
     const has_level = class_info.items.len > 0;
 
@@ -723,21 +1223,9 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         try right(a, &body, try count(a, nonpositive), 14);
         try body.append(a, '\n');
     }
-    if (s.weight != null) {
+    if (s.weight != null or s.repweights != null) {
         try left(a, &body, "Sum of Weights", label_w);
         try right(a, &body, std.mem.trim(u8, try format.apply(a, .{ .num = sum_weights }, "BEST12."), " "), 14);
-        try body.append(a, '\n');
-    }
-    if (replicate_count > 0) {
-        // SAS 9.4 reference listing (STAT-COMMON-016 replication runs).
-        try body.appendSlice(a, "\n\n");
-        try centered(a, &body, "Variance Estimation", 34);
-        try body.append(a, '\n');
-        try left(a, &body, "Method", 22);
-        try right(a, &body, if (s.varmethod == .jk) "Jackknife" else "BRR", 12);
-        try body.append(a, '\n');
-        try left(a, &body, "Number of Replicates", 22);
-        try right(a, &body, try count(a, replicate_count), 12);
         try body.append(a, '\n');
     }
     if (has_level) {
@@ -750,48 +1238,85 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
             cw = @max(cw, ds.columns.items[ci.col].name.len);
         }
         try body.appendSlice(a, "\n\n");
-        try centered(a, &body, "Class Level Information", cw + 16 + widest);
+        const miss_w: usize = if (missing_column) 12 else 0;
+        try centered(a, &body, "Class Level Information", cw + 16 + widest + miss_w);
         try body.appendSlice(a, " \n");
         try left(a, &body, "Variable", cw);
-        try body.appendSlice(a, "      Levels    Values\n\n");
+        try body.appendSlice(a, if (missing_column) "      Levels     Missing    Values\n\n" else "      Levels    Values\n\n");
         for (class_info.items) |ci| {
             try left(a, &body, ds.columns.items[ci.col].name, cw);
             try right(a, &body, try count(a, ci.levels.len), 12);
+            if (missing_column) try right(a, &body, try count(a, ci.missing), 12);
             try body.appendSlice(a, "   ");
             for (ci.levels) |text| try body.print(a, " {s}", .{text});
             try body.appendSlice(a, "  \n");
         }
     }
     if (s.list) {
-        const sc = s.strata[0];
+        // Stratum variable columns start at column 12, 4 apart; unformatted
+        // numeric values are right-aligned in 8, character values left in
+        // their length, formatted values left in their widest text (SAS 9.4
+        // reference runs; ponytail: the levels present, not the format's
+        // longest label).
+        const sw = try a.alloc(usize, s.strata.len);
+        const stexts = try a.alloc([]const []const u8, s.strata.len);
+        for (s.strata, sw, stexts) |c, *w, *tx| {
+            const info = ds.columns.items[c];
+            const fmt = effectiveFormat(s, c);
+            tx.* = try a.alloc([]const u8, stratum_rep.len);
+            var longest: usize = 0;
+            for (stratum_rep, @constCast(tx.*)) |row_ix, *t| {
+                const v = sel.rows[row_ix][c];
+                t.* = if (fmt) |f| std.mem.trim(u8, try format.apply(a, v, f), " ") else try levelText(a, v);
+                longest = @max(longest, t.len);
+            }
+            w.* = if (fmt != null) longest else if (info.type != .num) (info.len orelse longest) else 8;
+            if (info.name.len > w.*) return gap(cx, 0, "STRATA / LIST with a STRATA name wider than its column is not verified", .{});
+        }
+        var var_end: usize = 12;
+        for (sw, 0..) |w, k| var_end += w + @as(usize, if (k > 0) 4 else 0);
         const item_width = vw + (if (has_level) 4 + lw else 0) + 12;
         // Without TOTAL= the Pop. Total and Rate columns are absent (SAS 9.4
         // reference run).
-        const lead: usize = if (totals != null) 59 else 32;
-        const width = lead + 4 + item_width;
+        // With RATE= only the Samp Rate column (SAS 9.4 reference run).
+        const lead: usize = var_end + @as(usize, if (totals != null) 27 else if (rates != null) 11 else 0) + 12;
+        const clus_w: usize = if (s.clusters.len > 0) 10 else 0;
+        const width = lead + 4 + item_width + clus_w;
         try body.appendSlice(a, "\n\n");
         try centered(a, &body, "Stratum Information", width);
-        try body.appendSlice(a, if (totals != null) " \nStratum                         Pop.       Samp\n Index" else " \nStratum\n Index");
-        try right(a, &body, ds.columns.items[sc].name, 14);
-        try body.appendSlice(a, if (totals != null) "           Total       Rate       N Obs    " else "       N Obs    ");
+        try body.appendSlice(a, if (totals != null) " \nStratum                         Pop.       Samp\n Index" else if (rates != null) " \nStratum                    Samp\n Index" else " \nStratum\n Index");
+        try body.appendNTimes(a, ' ', 6);
+        for (s.strata, sw, 0..) |c, w, k| {
+            if (k > 0) try body.appendNTimes(a, ' ', 4);
+            const info = ds.columns.items[c];
+            if (info.type == .num and effectiveFormat(s, c) == null) try right(a, &body, info.name, w) else try left(a, &body, info.name, w);
+        }
+        try body.appendSlice(a, if (totals != null) "           Total       Rate       N Obs    " else if (rates != null) "       Rate       N Obs    " else "       N Obs    ");
         try left(a, &body, "Variable", vw);
         if (has_level) {
             try body.appendSlice(a, "    ");
             try left(a, &body, "Level", lw);
         }
         try right(a, &body, "N", 12);
+        if (clus_w > 0) try right(a, &body, "Clus", clus_w);
         try body.append(a, '\n');
         try body.appendNTimes(a, '-', width);
         try body.append(a, '\n');
-        for (stratum_rep, 0..) |row_ix, h| {
+        for (0..stratum_rep.len) |h| {
             var previous: ?usize = null;
             for (items.items, 0..) |it, k| {
                 if (k == 0) {
                     try right(a, &body, try count(a, h + 1), 4);
-                    try right(a, &body, try levelText(a, sel.rows[row_ix][sc]), 16);
+                    try body.appendNTimes(a, ' ', 8);
+                    for (s.strata, sw, stexts, 0..) |c, w, tx, sk| {
+                        if (sk > 0) try body.appendNTimes(a, ' ', 4);
+                        if (ds.columns.items[c].type == .num and effectiveFormat(s, c) == null) try right(a, &body, tx[h], w) else try left(a, &body, tx[h], w);
+                    }
                     if (totals) |list| {
                         try right(a, &body, try fixed(a, list[h], 0), 16);
-                        try right(a, &body, try std.fmt.allocPrint(a, "{d:.2}%", .{100 * rates.?[h]}), 11);
+                        try right(a, &body, try rateText(a, rates.?[h]), 11);
+                    } else if (rates) |list| {
+                        try right(a, &body, try rateText(a, list[h]), 11);
                     }
                     try right(a, &body, try count(a, obs[h]), 12);
                     try body.appendSlice(a, "    ");
@@ -803,11 +1328,39 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
                     try left(a, &body, it.level orelse "", lw);
                 }
                 try right(a, &body, try count(a, it.stratum_n[h]), 12);
+                if (clus_w > 0) try right(a, &body, try count(a, full.units[h]), clus_w);
                 try body.append(a, '\n');
             }
         }
         try body.appendNTimes(a, '-', width);
         try body.append(a, '\n');
+    }
+    if (replicate_count > 0 or s.repweights != null) {
+        // SAS 9.4 reference listings (STAT-COMMON-016 replication runs;
+        // REPWEIGHTS runs add the input data set's member name and follow
+        // Class Level Information).
+        try body.appendSlice(a, "\n\n");
+        try centered(a, &body, "Variance Estimation", 34);
+        try body.append(a, '\n');
+        try left(a, &body, "Method", 22);
+        try right(a, &body, if (s.varmethod == .brr) "BRR" else "Jackknife", 12);
+        try body.append(a, '\n');
+        if (s.repweights) |rw| {
+            try left(a, &body, "Replicate Weights", 22);
+            try right(a, &body, try memberName(a, ds.name), 12);
+            try body.append(a, '\n');
+            replicate_count = rw.cols.len;
+        }
+        try left(a, &body, "Number of Replicates", 22);
+        try right(a, &body, try count(a, replicate_count), 12);
+        try body.append(a, '\n');
+    }
+    if (s.nomcar) {
+        // SAS 9.4 reference runs (also without missing values).
+        try body.appendSlice(a, "\n\n");
+        try centered(a, &body, "Variance Estimation", 31);
+        try body.append(a, '\n');
+        try body.appendSlice(a, "Method            Taylor Series\nMissing Values           NOMCAR\n");
     }
     {
         const lead = vw + (if (has_level) 4 + lw else 0);
@@ -947,4 +1500,35 @@ test "STAT-SURVEYMEANS-001 confidence-limit columns fill ten characters" {
     // SAS 9.4 reference: -9.0191896 and 3.01918955 in one row.
     try std.testing.expectEqual(@as(usize, 7), limitDecimals(-9.01918955));
     try std.testing.expectEqual(@as(usize, 8), limitDecimals(3.01918955));
+}
+
+test "STAT-SURVEYMEANS-001 REPWEIGHTS replicate variance by hand" {
+    // Columns: y, weight, r1, r2. theta = 2, theta_1 = 1, theta_2 = 3.
+    const rows = [_][]const Value{
+        &.{ .{ .num = 1 }, .{ .num = 1 }, .{ .num = 2 }, .{ .num = 0 } },
+        &.{ .{ .num = 3 }, .{ .num = 1 }, .{ .num = 0 }, .{ .num = 2 } },
+    };
+    const y = [_]f64{ 1, 3 };
+    var s: Spec = .{ .input = undefined, .weight = 1, .repweights = .{ .cols = &.{ 2, 3 } } };
+    // Jackknife default alpha (R-1)/R = 1/2: V = (1 + 1) / 2.
+    try std.testing.expectApproxEqAbs(@as(f64, 1), replicateVariance(s, &rows, &y), 1e-12);
+    s.varmethod = .brr; // alpha 1/R = 1/2
+    try std.testing.expectApproxEqAbs(@as(f64, 1), replicateVariance(s, &rows, &y), 1e-12);
+    s.varmethod = .jk;
+    s.repweights.?.coefs = &.{0.25};
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), replicateVariance(s, &rows, &y), 1e-12);
+    s.repweights.?.coefs = &.{ 1, 0 };
+    try std.testing.expectApproxEqAbs(@as(f64, 1), replicateVariance(s, &rows, &y), 1e-12);
+    // Without WEIGHT the average replicate weight (1, 1) is the weight.
+    s.weight = null;
+    try std.testing.expectEqual(@as(f64, 1), rowWeight(s, rows[0]));
+}
+
+test "STAT-SURVEYMEANS-001 limit columns: all-zero column prints a bare 0" {
+    // SAS 9.4: truncated lower limits 0 next to 2.00210484 keep 8 decimals.
+    try std.testing.expectEqual(@as(usize, 8), @min(limitDecimals(0), limitDecimals(2.00210484)));
+    // SAS 9.4: -59.674232 / -5.554260 (6 decimals), 54157.1612 (4).
+    try std.testing.expectEqual(@as(usize, 6), limitDecimals(-59.674232));
+    try std.testing.expectEqual(@as(usize, 4), limitDecimals(54157.1612));
+    try std.testing.expectEqual(@as(usize, 3), limitDecimals(372693.339));
 }

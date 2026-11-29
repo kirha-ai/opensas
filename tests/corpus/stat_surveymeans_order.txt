@@ -1,0 +1,84 @@
+O1 order formatted
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             5
+
+
+       Class Level Information
+
+Variable      Levels    Values
+
+k                  3    many one two
+g                  3    a b c
+
+
+                                         Statistics
+
+                                                           Std Error
+Variable    Level                  N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------
+y                                  5        4.000000        0.707107    2.03675684 5.96324316
+k           many                   1        0.200000        0.200000    0.00000000 0.75528902
+            one                    2        0.400000        0.244949    0.00000000 1.00000000
+            two                    2        0.400000        0.244949    0.00000000 1.00000000
+g           a                      2        0.400000        0.244949    0.00000000 1.00000000
+            b                      2        0.400000        0.244949    0.00000000 1.00000000
+            c                      1        0.200000        0.200000    0.00000000 0.75528902
+---------------------------------------------------------------------------------------------
+O2 order data
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             5
+
+
+    Class Level Information
+
+Variable      Levels    Values
+
+k                  3    3 2 1
+g                  3    b a c
+
+
+                                           Statistics
+
+                                                               Std Error
+Variable    Level                      N            Mean         of Mean       95% CL for Mean
+-------------------------------------------------------------------------------------------------
+k           3                          1        0.200000        0.200000             0 0.75528902
+            2                          2        0.400000        0.244949             0 1.00000000
+            1                          2        0.400000        0.244949             0 1.00000000
+g           b                          2        0.400000        0.244949             0 1.00000000
+            a                          2        0.400000        0.244949             0 1.00000000
+            c                          1        0.200000        0.200000             0 0.75528902
+-------------------------------------------------------------------------------------------------
+O3 order internal
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             5
+
+
+       Class Level Information
+
+Variable      Levels    Values
+
+k                  3    one two many
+
+
+                                        Statistics
+
+                                                        Std Error
+Variable    Level               N            Mean         of Mean       95% CL for Mean
+------------------------------------------------------------------------------------------
+k           one                 2        0.400000        0.244949             0 1.00000000
+            two                 2        0.400000        0.244949             0 1.00000000
+            many                1        0.200000        0.200000             0 0.75528902
+------------------------------------------------------------------------------------------

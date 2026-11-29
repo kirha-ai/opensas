@@ -1,0 +1,57 @@
+F1 format statement class
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             5
+
+
+       Class Level Information
+
+Variable      Levels    Values
+
+k                  3    one two many
+j                  2    low high
+g                  2    Alpha Beta
+
+
+                                        Statistics
+
+                                                        Std Error
+Variable    Level               N            Mean         of Mean       95% CL for Mean
+------------------------------------------------------------------------------------------
+y                               5        4.000000        0.707107    2.03675684 5.96324316
+k           one                 2        0.400000        0.244949    0.00000000 1.00000000
+            two                 2        0.400000        0.244949    0.00000000 1.00000000
+            many                1        0.200000        0.200000    0.00000000 0.75528902
+j           low                 2        0.400000        0.244949    0.00000000 1.00000000
+            high                3        0.600000        0.244949    0.00000000 1.00000000
+g           Alpha               3        0.600000        0.244949    0.00000000 1.00000000
+            Beta                2        0.400000        0.244949    0.00000000 1.00000000
+------------------------------------------------------------------------------------------
+F2 attached format
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             5
+
+
+       Class Level Information
+
+Variable      Levels    Values
+
+k                  3    one two many
+
+
+                                        Statistics
+
+                                                        Std Error
+Variable    Level               N            Mean         of Mean       95% CL for Mean
+------------------------------------------------------------------------------------------
+k           one                 2        0.400000        0.244949             0 1.00000000
+            two                 2        0.400000        0.244949             0 1.00000000
+            many                1        0.200000        0.200000             0 0.75528902
+------------------------------------------------------------------------------------------
