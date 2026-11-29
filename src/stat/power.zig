@@ -419,7 +419,7 @@ test "STAT-POWER-001 prerequisites and locations stay visible under PLOTONLY" {
     for ([_]Case{
         .{ .source = "proc power\n data=missing; run;", .line = 2, .code = 1 },
         .{ .source = "proc power plotonly;\n twosamplemeans meandiff=2 stddev=. ntotal=100 power=.; run;", .line = 2, .code = 1 },
-        .{ .source = "proc power plotonly;\n onewayanova test=overall; run;", .line = 2, .code = 2 },
+        .{ .source = "proc power plotonly;\n pairedfreq dist=normal; run;", .line = 2, .code = 2 },
         .{ .source = "proc power plotonly;\n twosamplemeans meandiff=2 stddev=3 ntotal=100 power=.;\n plot x=n; run;", .line = 3, .code = 2 },
     }) |case| {
         diag.resetGap();
