@@ -1,5 +1,5 @@
 /* STAT-HPLOGISTIC-003: MODEL options CL, ALPHA= (MODEL and PROC), DDFM=
- * RESIDUAL (t tests with n - rank DF, alone and with CL) and NOCHECK
+ * RESIDUAL (t tests with n - rank DF, alone and with CL), STB and NOCHECK
  * (pp.4744-4746). Published Getting Started data (Chapter 61, first 47 rows)
  * with a derived invented CLASS variable. Expected = the SAS 9.4 listing of
  * a batched run of these steps (2026-11-29), "Number of Threads" 1 for the
@@ -65,6 +65,7 @@ proc format; value $gfm 'p'='Pe' 'q'='Qu' 'r'='Pe'; value nfm 1='one' 2='two' 3=
 title 'M01 cl'; proc hplogistic data=g4; class g; model y = g x2 / cl; run;
 title 'M02 cl alpha'; proc hplogistic data=g4; model y = x2 / cl alpha=0.1; run;
 title 'M03 ddfm'; proc hplogistic data=g4; model y = x2 x4 / ddfm=residual; run;
+title 'M05 stb'; proc hplogistic data=g4; class g; model y = g x2 / stb; run;
 title 'M06 nocheck'; proc hplogistic data=g4; model y = x2 / nocheck; run;
 title 'M07 proc alpha'; proc hplogistic data=g4 alpha=0.2; model y = x2 / cl; run;
 title 'M08 ddfm cl'; proc hplogistic data=g4; model y = x2 / ddfm=residual cl; run;

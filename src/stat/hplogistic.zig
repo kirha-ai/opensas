@@ -90,6 +90,7 @@ pub const Spec = struct {
     noint: bool = false,
     /// MODEL CL / ALPHA= / DDFM=RESIDUAL (pp.4744-4745), SAS 9.4 batched run.
     cl: bool = false,
+    stb: bool = false,
     ddfm_residual: bool = false,
     /// EVENT= (default FIRST); REF= is folded into it for a binary response.
     event: Pick = .first,
@@ -500,6 +501,9 @@ fn parseModel(cx: proc.ProcCtx, s: *Spec, t: []const lex.Token, start: usize, en
                 j += 1;
             } else if (kw(t, j, "cl")) {
                 s.cl = true;
+                j += 1;
+            } else if (kw(t, j, "stb")) {
+                s.stb = true;
                 j += 1;
             } else if (kw(t, j, "nocheck")) {
                 j += 1;
@@ -1038,6 +1042,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         /// entry is unused (it is not listed, SAS 9.4 batched run).
         cls_levels: [][]Value,
         cls_ref: []?usize,
+        col_sd: []f64,
         resp_freq: [2]f64,
         class_levels: [][]Value,
         names: [][]const u8,
@@ -1304,6 +1309,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             };
         }
         const res = (try fit(a, xr, y, m, n, rank, freq_used)) orelse return gap(cx, 0, "the optimization needs ridging, line search or more than 50 iterations, which is not verified", .{});
+        // STB (p.4747): sample standard deviation of each design column.
+        const col_sd = try a.alloc(f64, columns);
+        for (0..columns) |j| {
+            var sum: f64 = 0;
+            for (0..n) |i| sum += xfull[i * columns + j];
+            const mean = sum / @as(f64, @floatFromInt(n));
+            var ss: f64 = 0;
+            for (0..n) |i| ss += (xfull[i * columns + j] - mean) * (xfull[i * columns + j] - mean);
+            col_sd[j] = @sqrt(ss / @as(f64, @floatFromInt(n - 1)));
+        }
         const beta = try a.alloc(f64, columns);
         const se = try a.alloc(f64, columns);
         {
@@ -1333,6 +1348,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             .event_ix = event_ix,
             .cls_levels = cls_levels,
             .cls_ref = cls_ref,
+            .col_sd = col_sd,
             .resp_freq = resp_freq,
             .class_levels = class_levels,
             .names = pnames,
@@ -1532,7 +1548,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             // aliasing; the true rule is unknown, "aliased and >= 11 rows"
             // reproduces all 60 SAS 9.4 reference tables seen so far.
             const ew: usize = if (any_aliased and ft.names.len >= 11) 9 else 8;
-            const width = nw + 4 + ew + 4 + 8 + 4 + 5 + 4 + 7 + 4 + 8 + @as(usize, if (s.cl) 25 else 0);
+            const width = nw + 4 + ew + 4 + 8 + 4 + 5 + 4 + 7 + 4 + 8 + @as(usize, if (s.cl) 25 else 0) + @as(usize, if (s.stb) 16 else 0);
+            if (s.stb and (s.freq != null or s.weight != null or s.cl or s.ddfm_residual)) return gap(cx, 0, "STB together with FREQ, WEIGHT, CL or DDFM= is not verified", .{});
             const resid_df = ft.g.freq_used - @as(f64, @floatFromInt(ft.rank));
             if (s.ddfm_residual and !(resid_df > 0)) return gap(cx, 0, "DDFM=RESIDUAL with no residual degrees of freedom is not verified", .{});
             const pct = (1 - s.alpha) * 100;
@@ -1543,18 +1560,20 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try title(a, o, "Parameter Estimates", width);
             try o.appendSlice(a, " \n");
             try pad(a, o, nw + 4 + ew + 4);
-            try o.appendSlice(a, "Standard\n");
+            try o.appendSlice(a, if (s.stb) "Standard                                    Standardized\n" else "Standard\n");
             try left(a, o, "Parameter", nw);
             try right(a, o, "Estimate", ew + 4);
             try o.appendSlice(a, "       Error       DF    t Value    Pr > |t|");
             if (s.cl) try o.print(a, "    {d}% Confidence Limits", .{@as(u64, @intFromFloat(pct))});
+            if (s.stb) try o.appendSlice(a, "        Estimate");
             try o.appendSlice(a, "\n\n");
-            for (ft.names, ft.beta, ft.se, ft.aliased) |nm, b, se, al| {
+            for (ft.names, ft.beta, ft.se, ft.aliased, ft.col_sd, 0..) |nm, b, se, al, sd, col| {
                 try left(a, o, nm, nw);
                 if (al) {
                     try right(a, o, "0", ew + 4);
                     try o.appendSlice(a, "           .        .        .         .    ");
                     if (s.cl) try o.appendSlice(a, "           .            .");
+                    if (s.stb) try o.appendSlice(a, "               .");
                     try o.append(a, '\n');
                     continue;
                 }
@@ -1567,6 +1586,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 if (s.cl) {
                     try right(a, o, try estimate(cx, b - crit * se), 12);
                     try right(a, o, try estimate(cx, b + crit * se), 13);
+                }
+                if (s.stb) {
+                    // The intercept has no standardized estimate (blank).
+                    if (!s.noint and col == 0) try pad(a, o, 16) else try right(a, o, try estimate(cx, b * sd / (std.math.pi / @sqrt(3.0))), 16);
                 }
                 try o.append(a, '\n');
             }
