@@ -1,12 +1,45 @@
 # corpus assertions
+# VARDEF=DF and WDF: SAS 9.4 listing (run of this exact program, 2026-11-29);
+# N, WEIGHT and WGT keep the older one-row-per-pair listing (layout not yet
+# switched); their values were verified against the same SAS run.
 row Case corr_vardef_df
-row y x 8.666666666666666~5.1e-05 17.66667 5.66667 2~5.1e-05 3
+row The CORR Procedure
+row 1 With Variables: y
+row 1 Variables: x
+row Weight Variable: w
+row Covariance Matrix, DF = 2
+row x
+row y 8.666666667
+row Simple Statistics
+row Variable N Mean Std Dev Sum Minimum Maximum
+row y 3 3.66667 4.20317 22.00000 0 6.00000
+row x 3 2.66667 2.38048 16.00000 1.00000 4.00000
+row Pearson Correlation Coefficients, N = 3
+row Prob > |r| under H0: Rho=0
+row x
+row y 0.86619
+row 0.3331
 row Case corr_vardef_n
 row y x 5.777777777777778~5.1e-05 11.77778 3.77778 3~5.1e-05 3
 row Case corr_vardef_wdf
-row y x 3.466666666666667~5.1e-05 7.06667 2.26667 5~5.1e-05 3
+row The CORR Procedure
+row 1 With Variables: y
+row 1 Variables: x
+row Weight Variable: w
+row Covariance Matrix, DF = 5
+row x
+row y 3.466666667
+row Simple Statistics
+row Variable N Mean Std Dev Sum Minimum Maximum
+row y 3 3.66667 2.65832 22.00000 0 6.00000
+row x 3 2.66667 1.50555 16.00000 1.00000 4.00000
+row Pearson Correlation Coefficients, N = 3
+row Prob > |r| under H0: Rho=0
+row x
+row y 0.86619
+row 0.3331
 row Case corr_vardef_weight
 row y x 2.888888888888889~5.1e-05 5.88889 1.88889 6~5.1e-05 3
 row Case corr_vardef_wgt
 row y x 2.888888888888889~5.1e-05 5.88889 1.88889 6~5.1e-05 3
-row-count 5 y x {any} {any} {any} {any} {any}
+row-count 3 y x {any} {any} {any} {any} {any}
