@@ -11,6 +11,7 @@ const lex = @import("../lexer.zig");
 const Dataset = @import("../dataset.zig").Dataset;
 const Library = @import("../exec.zig").Library;
 const hp = @import("hpnlmod.zig");
+const io = @import("../io.zig");
 const expect = std.testing.expect;
 const expectEqual = std.testing.expectEqual;
 const approx = std.testing.expectApproxEqAbs;
@@ -52,6 +53,14 @@ const Env = struct {
         for (by_rows) |r| try b.appendRow(&.{ .{ .str = r.g }, .{ .num = r.x }, .{ .num = r.y } });
         try self.lib.put("e2", b);
         diag.resetGap();
+        // The SAS reference listings are NOCENTER; restored by deinit.
+        io.global_center = false;
+    }
+    fn deinit(self: *Env) void {
+        io.global_center = true;
+        io.global_linesize = 0;
+        io.global_nobyline = false;
+        self.arena.deinit();
     }
     fn cx(self: *Env) proc.ProcCtx {
         return .{ .arena = self.arena.allocator(), .lib = &self.lib, .diags = &self.diags };
@@ -66,7 +75,7 @@ const Env = struct {
 
 test "STAT-HPNLMOD-001 PROC statement defaults, explicit options and statement roles" {
     var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
-    defer e.arena.deinit();
+    defer e.deinit();
     try e.init();
     // Defaults: ALPHA=0.05, GCONV=1E-8, most recent data set (e2 was put last).
     const d = try e.parse("proc hpnlmod; parms t1=160 t2=0.1; model rate ~ residual(t1*conc/(t2+conc)); run;");
@@ -93,7 +102,7 @@ test "STAT-HPNLMOD-001 PROC statement defaults, explicit options and statement r
 
 test "STAT-HPNLMOD-001 iteration history and estimates match the SAS enzyme listing" {
     var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
-    defer e.arena.deinit();
+    defer e.deinit();
     try e.init();
     const s = try e.parse("proc hpnlmod data=enzyme; parms theta1=160 theta2=0.1; model rate ~ residual(theta1*conc/(theta2+conc)); run;");
     const f = try hp.fit(e.cx(), s, s.input.ds.rows.items);
@@ -130,7 +139,7 @@ test "STAT-HPNLMOD-001 iteration history and estimates match the SAS enzyme list
 
 test "STAT-HPNLMOD-001 BY groups and missing values match the SAS listing" {
     var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
-    defer e.arena.deinit();
+    defer e.deinit();
     try e.init();
     var out: std.ArrayList(u8) = .empty;
     try hp.run(e.cx(), &out, try e.tokens("proc hpnlmod data=e2; by g; parms theta1=160 theta2=0.1; model rate ~ residual(theta1*conc/(theta2+conc)); run;"));
@@ -153,7 +162,7 @@ test "STAT-HPNLMOD-001 BY groups and missing values match the SAS listing" {
 test "STAT-HPNLMOD-001 ALPHA, NOITPRINT, NOPRINT and GCONV follow the SAS listings" {
     const src_tail = "parms theta1=160 theta2=0.1; model rate ~ residual(theta1*conc/(theta2+conc)); run;";
     var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
-    defer e.arena.deinit();
+    defer e.deinit();
     try e.init();
     // SAS: ALPHA=0.1 leaves the 95% Parameter Estimates limits unchanged;
     // NOITPRINT drops only the Iteration History table.
@@ -218,7 +227,7 @@ test "STAT-HPNLMOD-001 invalid input and unimplemented features fail loudly" {
     };
     for (cases) |case| {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
-        defer e.arena.deinit();
+        defer e.deinit();
         try e.init();
         var out: std.ArrayList(u8) = .empty;
         const result = hp.run(e.cx(), &out, try e.tokens(case.src));
@@ -233,5 +242,35 @@ test "STAT-HPNLMOD-001 invalid input and unimplemented features fail loudly" {
         };
         try expectEqual(@as(usize, 0), out.items.len);
     }
+    diag.resetGap();
+}
+
+test "STAT-HPNLMOD-001 repeated options, DF=, CENTER blocks and the LINESIZE boundary" {
+    const tail = "parms theta1=160 theta2=0.1; model rate ~ residual(theta1*conc/(theta2+conc)); run;";
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.deinit();
+    try e.init();
+    // SAS: GCONV= and DF= last value wins; a second DATA= is ignored with a WARNING.
+    const s = try e.parse("proc hpnlmod data=e2 data=enzyme gconv=1e-3 gconv=1e-9 df=3 df=2.5 alpha=0.1 alpha=0.2 noprint noprint; " ++ tail);
+    try expectEqual(@as(f64, 1e-9), s.gconv);
+    try expectEqual(@as(f64, 2.5), s.df.?);
+    try expectEqual(@as(f64, 0.2), s.alpha);
+    try std.testing.expectEqualStrings("E2", s.member);
+    try expect(s.noprint);
+    try expect(e.diags.list.items.len == 1 and e.diags.list.items[0].severity == .warning);
+    // CENTER offsets (SAS LINESIZE=100: Parameter Estimates at column 7,
+    // Specifications at 19; LINESIZE=160: Parameter Estimates at 37).
+    const c100: hp.Layout = .{ .center = true, .ls = 100 };
+    try expectEqual(@as(usize, 6), c100.offset(88));
+    try expectEqual(@as(usize, 18), c100.offset(64));
+    try expectEqual(@as(usize, 36), (hp.Layout{ .center = true, .ls = 160 }).offset(88));
+    try expectEqual(@as(usize, 0), (hp.Layout{ .ls = 100 }).offset(88));
+    // A LINESIZE that would wrap the limits header below 26 columns is a gap.
+    io.global_center = true;
+    io.global_linesize = 95;
+    var out: std.ArrayList(u8) = .empty;
+    try std.testing.expectError(error.ParseError, hp.run(e.cx(), &out, try e.tokens("proc hpnlmod data=enzyme noitprint; " ++ tail)));
+    try expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), e.diags.hasErrors()));
+    try expectEqual(@as(usize, 0), out.items.len);
     diag.resetGap();
 }

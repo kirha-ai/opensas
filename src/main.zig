@@ -3782,10 +3782,12 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         try sas.discrim.run(discrim_context, &body, toks);
         try out.appendSlice(a, body.items);
     } else if (eqi(proc, "hpnlmod")) {
+        // Titles are emitted per BY page (and centered under CENTER) by the procedure.
+        var hpnlmod_context = pcx;
+        hpnlmod_context.listing_titles = g;
         var body: std.ArrayList(u8) = .empty;
-        try sas.hpnlmod.run(pcx, &body, toks);
+        try sas.hpnlmod.run(hpnlmod_context, &body, toks);
         if (body.items.len > 0) {
-            try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);
             try g.emitFootnotes(a, out);
         }

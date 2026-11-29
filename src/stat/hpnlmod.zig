@@ -28,6 +28,7 @@ const pe = @import("../parser_expr.zig");
 const eval = @import("../eval.zig");
 const functions = @import("../functions.zig");
 const fmt = @import("../format.zig");
+const io = @import("../io.zig");
 const Pdv = @import("../pdv.zig").Pdv;
 const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
@@ -51,6 +52,11 @@ pub const Spec = struct {
     gconv: f64 = 1e-8,
     noprint: bool = false,
     noitprint: bool = false,
+    /// DF= (p.4876): only the ESTIMATE statement (STAT-HPNLMOD-007) uses it;
+    /// SAS verified it leaves the default listing unchanged.
+    df: ?f64 = null,
+    /// OPTIONS CENTER and LINESIZE= in effect when the step runs.
+    layout: Layout = .{},
     params: []const Param = &.{},
     dependent: usize = 0,
     model: E = undefined,
@@ -60,6 +66,31 @@ pub const Spec = struct {
     by_desc: []const bool = &.{},
     notsorted: bool = false,
 };
+
+/// Listing placement. Under OPTIONS CENTER (the SAS default) every table is
+/// centered as a block in LINESIZE: offset (ls - table width) / 2, the blank
+/// line after a spaced title stays a single unshifted space, and the BY line
+/// becomes a dashed rule (SAS-verified at LINESIZE=100, 120, 160).
+pub const Layout = struct {
+    center: bool = false,
+    ls: usize = 160,
+    pub fn offset(l: Layout, width: usize) usize {
+        return if (l.center and l.ls > width) (l.ls - width) / 2 else 0;
+    }
+};
+
+/// Append `text` with every nonblank line shifted by the block offset.
+fn emit(a: A, out: *Out, lay: Layout, text: []const u8, width: usize) !void {
+    const off = lay.offset(width);
+    var it = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    while (it.next()) |ln| {
+        if (!first) try out.append(a, '\n');
+        first = false;
+        if (ln.len > 0 and !std.mem.eql(u8, ln, " ")) try out.appendNTimes(a, ' ', off);
+        try out.appendSlice(a, ln);
+    }
+}
 
 pub const Iter = struct { evals: usize, f: f64, change: f64, maxgrad: f64 };
 
@@ -79,7 +110,7 @@ pub const Fit = struct {
 };
 
 // Valid PROC statement options (pp.4863-4868) owned by later tickets.
-const valued_gap_options = [_][]const u8{ "absconv", "abstol", "absfconv", "absftol", "absgconv", "absgtol", "df", "fconv", "ftol", "maxiter", "maxit", "maxfunc", "maxfu", "maxtime", "miniter", "minit", "out", "singular", "technique", "tech", "fmtlibxml", "xmlformat" };
+const valued_gap_options = [_][]const u8{ "absconv", "abstol", "absfconv", "absftol", "absgconv", "absgtol", "fconv", "ftol", "maxiter", "maxit", "maxfunc", "maxfu", "maxtime", "miniter", "minit", "out", "singular", "technique", "tech", "fmtlibxml", "xmlformat" };
 const flag_gap_options = [_][]const u8{ "corr", "cov", "ecorr", "ecov" };
 // Valid statements owned by later tickets.
 const Later = struct { word: []const u8, owner: []const u8 };
@@ -131,15 +162,22 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var s: Spec = .{ .input = undefined };
     var name: ?[]const u8 = null;
     var qualified: ?usize = null;
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
     var i: usize = 2;
     while (i < t.len and !at(t, i, .semicolon) and !at(t, i, .eof)) {
         if (!at(t, i, .name)) return invalid(cx, t, i);
         const option = try std.ascii.allocLowerString(a, t[i].text);
-        // The chapter states no rule for a repeated PROC option; do not guess one.
-        if ((try seen.getOrPut(a, option)).found_existing) return gap(cx, t[i].line, "repeated PROC statement option {s} is not verified", .{t[i].text});
+        // Repeated options (SAS-verified): a second DATA= is ignored with a
+        // WARNING; ALPHA=, GCONV=, DF= are each validated and the last wins;
+        // NOPRINT/NOITPRINT repeat harmlessly.
         const valued = at(t, i + 1, .eq);
-        if (eq(option, "data") and valued) {
+        if (eq(option, "data") and valued and name != null) {
+            try cx.diags.warn(t[i].line, "Ignoring second data set reference.", .{});
+            i += 2;
+            if (!at(t, i, .name)) return invalid(cx, t, i);
+            if (at(t, i + 1, .dot) and at(t, i + 2, .name)) i += 2;
+            i += 1;
+            if (at(t, i, .lparen)) return gap(cx, t[i].line, "data set options on a second DATA= are not verified", .{});
+        } else if (eq(option, "data") and valued) {
             i += 2;
             if (!at(t, i, .name)) return invalid(cx, t, i);
             name = t[i].text;
@@ -162,6 +200,16 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 if (at(t, i, .number)) return gap(cx, t[i].line, "the GCONV= successive-iteration count n is not implemented (STAT-HPNLMOD-005)", .{});
                 s.gconv = v;
             }
+        } else if (eq(option, "df") and valued) {
+            i += 2;
+            const v = try number(cx, t, &i, "DF=");
+            // SAS: "The parameter value -1 is less than the minimum allowed value of 0."
+            if (v < 0) return cx.diags.fail(error.ParseError, line(t, i - 1), "PROC HPNLMOD: The parameter value {d} is less than the minimum allowed value of 0.", .{v});
+            s.df = v;
+        } else if (valued and (eq(option, "fmtlibxml") or eq(option, "xmlformat"))) {
+            // SAS loads the user-defined format stream named here (and errors
+            // when it is missing); no format-stream reader exists.
+            return gap(cx, t[i].line, "PROC statement option {s}= (user-defined format XML stream) is not implemented", .{t[i].text});
         } else if (valued and oneOf(option, &valued_gap_options)) {
             return gap(cx, t[i].line, "PROC statement option {s}= is not implemented (STAT-HPNLMOD-002/004/005/008)", .{t[i].text});
         } else if (valued) {
@@ -284,6 +332,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_cols = bcols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
+    // The SAS reference session's default LINESIZE is 120 (see STAT-GEE-001).
+    s.layout = .{ .center = io.global_center, .ls = if (io.global_linesize == 0) 120 else io.global_linesize };
     return s;
 }
 
@@ -580,6 +630,7 @@ fn checkLayout(cx: proc.ProcCtx, s: Spec, f: Fit) diag.Error!void {
     // its threshold is not documented.
     if (f.history[f.history.len - 1].maxgrad > 6e-5) return gap(cx, 0, "the Parameter Estimates Gradient column (final max gradient above 6E-5) is not implemented (STAT-HPNLMOD-008)", .{});
     if (f.p < 2 or f.p > 6) return gap(cx, 0, "the Initial Parameter Values layout for {d} parameters is not verified (STAT-HPNLMOD-008)", .{f.p});
+    if (limitsWidth(s.layout) < 26) return gap(cx, 0, "the Parameter Estimates header wrapped to fewer than 26 columns by LINESIZE={d} is not verified (STAT-HPNLMOD-008)", .{s.layout.ls});
     for (s.params) |q| if (q.name.len > 8) return gap(cx, 0, "parameter names longer than 8 characters are not verified in the listing (STAT-HPNLMOD-008)", .{});
     if (s.member.len > 20 or s.input.ds.columns.items[s.dependent].name.len > 20) return gap(cx, 0, "Specifications values longer than 20 characters are not verified (STAT-HPNLMOD-008)", .{});
     for ([_]f64{ f.sse, f.mse }) |v| if (!(v >= 0.01 and v < 100)) return gap(cx, 0, "Fit Statistics values outside [0.01, 100) are not verified (STAT-HPNLMOD-008)", .{});
@@ -587,48 +638,74 @@ fn checkLayout(cx: proc.ProcCtx, s: Spec, f: Fit) diag.Error!void {
 }
 
 fn header(a: A, out: *Out, s: Spec) !void {
-    try out.appendSlice(a, "\nThe HPNLMOD Procedure\n\n");
+    const lay = s.layout;
+    try emit(a, out, lay, "\nThe HPNLMOD Procedure\n\n", 21);
     // opensas computes on one thread, so it reports 1 where the SAS reference
     // machine reports its own thread count (STAT-HPNLMOD-010).
-    try out.appendSlice(a, "      Performance Information\n\nExecution Mode       Single-Machine\nNumber of Threads    1             \n\n\n");
+    try emit(a, out, lay, "      Performance Information\n\nExecution Mode       Single-Machine\nNumber of Threads    1             \n\n\n", 35);
+    var b: Out = .empty;
     const dw = s.data_name.len + 4;
-    try title(a, out, "Data Access Information", dw + 28, true);
-    try padRight(a, out, "Data", dw);
-    try out.appendSlice(a, "Engine    Role     Path\n\n");
-    try padRight(a, out, s.data_name, dw);
-    try out.appendSlice(a, "V9        Input    On Client\n\n\n");
-    try title(a, out, "Specifications", 64, false);
-    try padRight(a, out, "Data Source", 44);
-    try padRight(a, out, s.member, 20);
-    try out.appendSlice(a, "\n");
-    try padRight(a, out, "Dependent Variable", 44);
-    try padRight(a, out, s.input.ds.columns.items[s.dependent].name, 20);
-    try out.appendSlice(a, "\nDistribution                                None (Nonlinear     \n" ++
+    try title(a, &b, "Data Access Information", dw + 28, true);
+    try padRight(a, &b, "Data", dw);
+    try b.appendSlice(a, "Engine    Role     Path\n\n");
+    try padRight(a, &b, s.data_name, dw);
+    try b.appendSlice(a, "V9        Input    On Client\n\n\n");
+    try emit(a, out, lay, b.items, dw + 28);
+    b = .empty;
+    try title(a, &b, "Specifications", 64, false);
+    try padRight(a, &b, "Data Source", 44);
+    try padRight(a, &b, s.member, 20);
+    try b.appendSlice(a, "\n");
+    try padRight(a, &b, "Dependent Variable", 44);
+    try padRight(a, &b, s.input.ds.columns.items[s.dependent].name, 20);
+    try b.appendSlice(a, "\nDistribution                                None (Nonlinear     \n" ++
         "                                            Least Squares)      \n" ++
         "Optimization Technique                      Levenberg-Marquardt \n");
+    try emit(a, out, lay, b.items, 64);
 }
 
 fn render(a: A, out: *Out, s: Spec, f: Fit) !void {
     const p = f.p;
-    try out.print(a, "Number of Observations Read{d:>16}\nNumber of Observations Used{d:>16}\n\n\n", .{ f.read, f.used });
-    try title(a, out, "Dimensions", 40, false);
-    try out.print(a, "Parameters{d:>30}\n\n\n", .{p});
+    const lay = s.layout;
+    var b: Out = .empty;
+    try b.print(a, "Number of Observations Read{d:>16}\nNumber of Observations Used{d:>16}\n\n\n", .{ f.read, f.used });
+    try emit(a, out, lay, b.items, 43);
+    b = .empty;
+    try title(a, &b, "Dimensions", 40, false);
+    try b.print(a, "Parameters{d:>30}\n\n\n", .{p});
+    try emit(a, out, lay, b.items, 40);
 
     const iw = 8 + 12 * (p - 1) + 14;
-    try title(a, out, "Initial Parameter Values", iw, true);
-    for (s.params, 0..) |q, k| try padLeft(a, out, q.name, if (k == 0) 8 else 12);
-    try out.appendSlice(a, "     Objective\n\n");
-    for (s.params, 0..) |q, k| try padLeft(a, out, try bestText(a, q.start, 8), if (k == 0) 8 else 12);
-    try padLeft(a, out, try bestText(a, f.f0, 10), 14);
-    try out.appendSlice(a, if (s.noitprint) "\n" else "\n\n\n");
+    b = .empty;
+    try title(a, &b, "Initial Parameter Values", iw, true);
+    for (s.params, 0..) |q, k| try padLeft(a, &b, q.name, if (k == 0) 8 else 12);
+    try b.appendSlice(a, "     Objective\n\n");
+    for (s.params, 0..) |q, k| try padLeft(a, &b, try bestText(a, q.start, 8), if (k == 0) 8 else 12);
+    try padLeft(a, &b, try bestText(a, f.f0, 10), 14);
+    try b.appendSlice(a, if (s.noitprint) "\n" else "\n\n\n");
+    try emit(a, out, lay, b.items, iw);
 
-    if (!s.noitprint) try iterationTable(a, out, f);
+    if (!s.noitprint) {
+        b = .empty;
+        try iterationTable(a, &b, f);
+        try emit(a, out, lay, b.items, 68);
+    }
     const message = try std.fmt.allocPrint(a, "Convergence criterion (GCONV={s}) satisfied.", .{try bestText(a, s.gconv, 8)});
-    try out.append(a, '\n');
-    try out.appendNTimes(a, ' ', (64 - @min(64, message.len)) / 2);
-    try padRight(a, out, message, 64 - (64 - @min(64, message.len)) / 2);
-    try out.appendSlice(a, "\n\n\n");
+    b = .empty;
+    try b.append(a, '\n');
+    try b.appendNTimes(a, ' ', (64 - @min(64, message.len)) / 2);
+    try padRight(a, &b, message, 64 - (64 - @min(64, message.len)) / 2);
+    try b.appendSlice(a, "\n\n\n");
+    try emit(a, out, lay, b.items, 64);
     try fitTables(a, out, s, f);
+}
+
+/// Width of the Parameter Estimates "Approximate 95% Confidence Limits"
+/// header: it starts 4 columns after Pr > |t| and may run to LINESIZE, at
+/// most its own 33 characters (SAS-verified 33, 32 and 26 columns).
+fn limitsWidth(lay: Layout) usize {
+    const used = lay.offset(88) + 68;
+    return if (lay.ls > used) @min(33, lay.ls - used) else 0;
 }
 
 fn iterationTable(a: A, out: *Out, f: Fit) !void {
@@ -644,8 +721,11 @@ fn iterationTable(a: A, out: *Out, f: Fit) !void {
     }
 }
 
-fn fitTables(a: A, out: *Out, s: Spec, f: Fit) !void {
+fn fitTables(a: A, final: *Out, s: Spec, f: Fit) !void {
     const p = f.p;
+    const lay = s.layout;
+    var b: Out = .empty;
+    const out = &b;
 
     try title(a, out, "Fit Statistics", 42, false);
     try padRight(a, out, "SS(Error)", 32);
@@ -654,6 +734,8 @@ fn fitTables(a: A, out: *Out, s: Spec, f: Fit) !void {
     try padRight(a, out, "Error Variance", 32);
     try padLeft(a, out, try nlin.cell(a, f.mse), 10);
     try out.appendSlice(a, "\n\n\n");
+    try emit(a, final, lay, b.items, 42);
+    b = .empty;
 
     try out.appendSlice(a, "                          Analysis of Variance\n \n" ++
         "                                  Sum of        Mean               Approx\n" ++
@@ -677,11 +759,26 @@ fn fitTables(a: A, out: *Out, s: Spec, f: Fit) !void {
     try out.print(a, "\n{s:<18}{d:>10}", .{ "Uncorrected Total", f.used });
     try padLeft(a, out, try nlin.cell(a, f.total_ss), 12);
     try out.appendNTimes(a, ' ', 33);
-    try out.appendSlice(a, "\n\nAn intercept was not specified for this model.\n\n\n");
+    try out.appendSlice(a, "\n\n");
+    try emit(a, final, lay, b.items, 73);
+    try emit(a, final, lay, "An intercept was not specified for this model.\n\n\n", 46);
+    b = .empty;
 
-    try out.appendSlice(a, "                                  Parameter Estimates\n \n" ++
-        "                         Standard                         Approx\n" ++
-        "Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits\n\n");
+    try out.appendSlice(a, "                                  Parameter Estimates\n \n");
+    const head1 = "                         Standard                         Approx";
+    const head2 = "Parameter    Estimate       Error      DF    t Value    Pr > |t|";
+    const rw = limitsWidth(lay);
+    if (rw >= 33) {
+        try out.print(a, "{s}\n{s}    Approximate 95% Confidence Limits\n\n", .{ head1, head2 });
+    } else {
+        // Wrapped into the space left before LINESIZE, each line centered,
+        // bottom-aligned with the column names (checkLayout gaps rw < 26).
+        try out.print(a, "{s}    ", .{head1});
+        try out.appendNTimes(a, ' ', (rw - 26) / 2);
+        try out.print(a, "Approximate 95% Confidence\n{s}    ", .{head2});
+        try out.appendNTimes(a, ' ', (rw - 6) / 2);
+        try out.appendSlice(a, "Limits\n\n");
+    }
     for (s.params, 0..) |q, i| {
         try padRight(a, out, q.name, 9);
         try padLeft(a, out, try nlin.cell(a, f.theta[i]), 12);
@@ -697,20 +794,39 @@ fn fitTables(a: A, out: *Out, s: Spec, f: Fit) !void {
         try padLeft(a, out, try nlin.cell(a, f.upper[i]), 12);
         try out.append(a, '\n');
     }
+    try emit(a, final, lay, b.items, 88);
 }
 
-/// The BY line as the reference prints it under NOCENTER: flush left.
-/// ponytail: the CENTER system option is not modelled; every verified
-/// HPNLMOD listing is NOCENTER, so the line is never centered.
-fn byLine(a: A, out: *Out, ds: *const Dataset, row: []const Value, cols: []const usize) !void {
-    try out.append(a, '\n');
+/// The BY line as SAS prints it: flush left under NOCENTER; under CENTER a
+/// dashed rule of LINESIZE with " key=value " in the middle (extra dash on the
+/// right). Under NOBYLINE it is omitted (all SAS-verified).
+fn byLine(a: A, out: *Out, lay: Layout, ds: *const Dataset, row: []const Value, cols: []const usize) !void {
+    if (io.global_nobyline) return;
+    var keys: Out = .empty;
     for (cols, 0..) |ci, j| {
         const info = ds.columns.items[ci];
         const text = if (info.format) |f| try fmt.apply(a, row[ci], f) else try proc.cellText(a, row[ci]);
-        if (j > 0) try out.append(a, ' ');
-        try out.print(a, "{s}={s}", .{ info.name, std.mem.trim(u8, text, " ") });
+        if (j > 0) try keys.append(a, ' ');
+        try keys.print(a, "{s}={s}", .{ info.name, std.mem.trim(u8, text, " ") });
     }
     try out.append(a, '\n');
+    if (lay.center and keys.items.len + 2 <= lay.ls) {
+        const left = (lay.ls - keys.items.len - 2) / 2;
+        try out.appendNTimes(a, '-', left);
+        try out.print(a, " {s} ", .{keys.items});
+        try out.appendNTimes(a, '-', lay.ls - keys.items.len - 2 - left);
+    } else try out.appendSlice(a, keys.items);
+    try out.append(a, '\n');
+}
+
+/// TITLE lines: flush left under NOCENTER, centered in LINESIZE under CENTER.
+fn titleLines(a: A, out: *Out, lay: Layout, titles: ?*const @import("../sql.zig").Titles) !void {
+    const g = titles orelse return;
+    for (g.titles) |l| if (l) |text| {
+        try out.appendNTimes(a, ' ', lay.offset(text.len));
+        try out.appendSlice(a, text);
+        try out.append(a, '\n');
+    };
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
@@ -725,13 +841,27 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         f.* = try fit(cx, s, group.rows);
         try checkLayout(cx, s, f.*);
     }
+    const titles = cx.listing_titles;
+    if (titles) |g| {
+        var footnote = false;
+        for (g.footnotes) |l| footnote = footnote or l != null;
+        if (footnote and (s.layout.center or s.by_cols.len > 0)) return gap(cx, line(t, 0), "FOOTNOTE lines under OPTIONS CENTER or on BY-group pages are not verified", .{});
+        if (s.by_cols.len > 0 and g.hasBySubst()) return gap(cx, line(t, 0), "#BYVAL/#BYVAR title substitution is not implemented", .{});
+    }
     var body: Out = .empty;
+    try titleLines(a, &body, s.layout, titles);
     try header(a, &body, s);
     try cx.diags.note(0, "The HPNLMOD procedure is executing in single-machine mode.", .{});
     for (groups, fits) |group, f| {
         if (s.by_cols.len > 0) {
-            try byLine(a, &body, ds, group.rows[0], s.by_cols);
-            try body.appendSlice(a, "\nThe HPNLMOD Procedure\n\n");
+            // Each BY group starts a page: SAS repeats the titles there.
+            if (titles) |g| for (g.titles) |l| if (l != null) {
+                try body.append(a, '\n');
+                try titleLines(a, &body, s.layout, titles);
+                break;
+            };
+            try byLine(a, &body, s.layout, ds, group.rows[0], s.by_cols);
+            try emit(a, &body, s.layout, "\nThe HPNLMOD Procedure\n\n", 21);
         } else try body.appendSlice(a, "\n\n");
         try render(a, &body, s, f);
         try cx.diags.note(0, "Convergence criterion (GCONV={s}) satisfied.", .{try bestText(a, s.gconv, 8)});
