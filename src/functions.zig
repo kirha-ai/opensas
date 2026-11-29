@@ -515,7 +515,15 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     // ── SCL dataset access: OPEN → dsid, then FETCH/GETVAR read the current row
     if (eqi(name, "open")) {
         if (args.len < 1) return badArity(ev, name, "1 or 2", args.len);
-        return .{ .num = dsfns.open(try toStr(ev, args[0])) }; // mode arg (args[1]) ignored — read-only
+        const member = try toStr(ev, args[0]);
+        const id = dsfns.open(member); // mode arg (args[1]) ignored — read-only
+        // STAT-DATASET-001 (g): only a lone TYPE= option is honoured; TYPE=
+        // beside other data set options is a loud gap, never a silent dsid 0.
+        if (id == 0 and dsfns.typeAmongOtherOptions(member)) {
+            ev.diags.report(.err, 0, "OPEN(): data set options other than a lone TYPE= are not supported yet ({s})", .{member}) catch {};
+            diag.markGap();
+        }
+        return .{ .num = id };
     }
     if (eqi(name, "exist")) {
         if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);

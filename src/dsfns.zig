@@ -204,6 +204,25 @@ pub fn open(name: []const u8) f64 {
 
 const TypeOverride = struct { member: []const u8, type_name: []const u8 };
 
+/// STAT-DATASET-001 (g): `member(... type=x ...)` that is NOT a lone TYPE=
+/// option (other data set options beside it, or a malformed value). OPEN does
+/// not implement those, so the caller must fail loud instead of returning a
+/// silent dsid 0 that drops the TYPE= override.
+pub fn typeAmongOtherOptions(name: []const u8) bool {
+    if (typeOverride(name) != null) return false;
+    const lp = std.mem.indexOfScalar(u8, name, '(') orelse return false;
+    var i = lp + 1;
+    while (i + 4 <= name.len) : (i += 1) {
+        if (!std.ascii.eqlIgnoreCase(name[i..][0..4], "type")) continue;
+        if (i > 0 and (std.ascii.isAlphanumeric(name[i - 1]) or name[i - 1] == '_')) continue;
+        var j = i + 4;
+        while (j < name.len and name[j] == ' ') j += 1;
+        if (j < name.len and name[j] == '=') return true;
+    }
+    return false;
+}
+
+
 /// `member(type=name)` (blanks allowed, nothing else in the parentheses) →
 /// its parts; null for any other spelling.
 fn typeOverride(name: []const u8) ?TypeOverride {
@@ -624,6 +643,13 @@ test "STAT-DATASET-001: OPEN member(TYPE=name) overrides the type on the dsid on
     try t.expectEqualStrings("COV", attrc(id, "TYPE"));
     try t.expectEqual(@as(f64, 1), attrn(id, "NOBS"));
     try t.expect(ds.ds_type == null); // the member itself is unchanged
+    // (g) TYPE= beside other options is not the lone override: flagged so
+    // OPEN fails loud instead of dropping it.
+    try t.expect(typeAmongOtherOptions("c(type=cov keep=x)"));
+    try t.expect(typeAmongOtherOptions("c(keep=x TYPE = cov)"));
+    try t.expect(!typeAmongOtherOptions("c(type=cov)"));
+    try t.expect(!typeAmongOtherOptions("c(keep=x)"));
+    try t.expect(!typeAmongOtherOptions("c(keep=mytype)"));
     try t.expectEqualStrings("", attrc(open("raw"), "TYPE"));
     try t.expectEqual(@as(f64, 0), open("nope(type=cov)"));
     try t.expect(typeOverride("raw(type=1x)") == null); // not a SAS name
