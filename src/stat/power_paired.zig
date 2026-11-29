@@ -493,7 +493,7 @@ test "STAT-POWER-006 PAIREDMEANS user errors and loud gaps via captured diagnost
         .{ .source = "pairedmeans meandiff=3 stddev=5 corr=0.4 npairs=. power=.", .code = 1 },
         .{ .source = "pairedmeans meandif=3 stddev=5 corr=0.4 npairs=30 power=.", .code = 1 },
         .{ .source = "pairedmeans meandiff=3 4 stddev=5 corr=0.4 npairs=30 power=.", .code = 2 },
-        .{ .source = "pairedmeans test=ratio meanratio=1.2 cv=0.3 corr=0.4 npairs=30 power=.", .code = 2 },
+        .{ .source = "pairedmeans test=equiv_ratio lower=0.8 upper=1.25 meanratio=1 cv=0.3 corr=0.4 npairs=30 power=.", .code = 2 },
         .{ .source = "pairedmeans meandiff=. stddev=5 corr=0.4 npairs=30 power=.9", .code = 2 },
         .{ .source = "pairedmeans meandiff=3 stddev=5 corr=1 npairs=30 power=.", .code = 2 },
         .{ .source = "pairedmeans meandiff=3 stddev=5 corr=0.4 npairs=1 power=.", .code = 2 },
