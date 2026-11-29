@@ -1,5 +1,5 @@
 
-                                       g=1
+g=1
 
 The INBREED Procedure
 
@@ -13,7 +13,7 @@ B           A           A                 0.5000
 
 Number of Individuals    2
 
-                                       g=2
+g=2
 
 The INBREED Procedure
 

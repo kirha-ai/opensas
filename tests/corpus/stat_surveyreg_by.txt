@@ -1,7 +1,7 @@
 Ice Cream Spending Analysis
 Simple Random Sample Design
 
-                                  _oracle_by=1
+_oracle_by=1
 
 The SURVEYREG Procedure
  
@@ -61,7 +61,7 @@ NOTE: The degrees of freedom for the t tests is 39.
 Ice Cream Spending Analysis
 Simple Random Sample Design
 
-                                  _oracle_by=2
+_oracle_by=2
 
 The SURVEYREG Procedure
  

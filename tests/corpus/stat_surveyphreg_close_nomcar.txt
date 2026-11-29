@@ -367,7 +367,7 @@ Parameter       DF        Estimate           Error    t Value    Pr > |t|       
 
 age             45       -0.027118        0.018277      -1.48      0.1448       0.973
 
-                                    stratum=1
+stratum=1
 
 The SURVEYPHREG Procedure
 
@@ -441,7 +441,7 @@ Parameter       DF        Estimate           Error    t Value    Pr > |t|       
 
 age              2        0.017745        0.046233       0.38      0.7381       1.018
 
-                                    stratum=2
+stratum=2
 
 The SURVEYPHREG Procedure
 

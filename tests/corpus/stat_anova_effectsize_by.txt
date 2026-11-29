@@ -1,5 +1,5 @@
 
-                                      grp=1
+grp=1
 
 The ANOVA Procedure
 
@@ -16,7 +16,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=1
+grp=1
 
 The ANOVA Procedure
 
@@ -66,7 +66,7 @@ A 0.0094 -0.0852 0.0000 0.2792 0.0129 -0.0819 0.0000 0.2762
 B 0.2544 0.0429 0.0000 0.5245 0.2599 0.0368 0.0000 0.4958
 C 0.0118 -0.0830 0.0000 0.2908 0.0161 -0.0797 0.0000 0.2877
 
-                                      grp=2
+grp=2
 
 The ANOVA Procedure
 
@@ -83,7 +83,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=2
+grp=2
 
 The ANOVA Procedure
 
@@ -133,7 +133,7 @@ A 0.1872 0.1191 0.0000 0.5123 0.3055 0.1477 0.0000 0.5541
 B 0.3770 0.2408 0.0000 0.6140 0.4698 0.2594 0.0000 0.6419
 C 0.0105 -0.0474 0.0000 0.2845 0.0240 -0.0741 0.0000 0.3089
 
-                                      grp=3
+grp=3
 
 The ANOVA Procedure
 
@@ -150,7 +150,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=3
+grp=3
 
 The ANOVA Procedure
 
@@ -200,7 +200,7 @@ A 0.1080 -0.0050 0.0000 0.4433 0.1196 -0.0041 0.0000 0.4228
 B 0.0567 -0.1531 0.0000 0.3023 0.0665 -0.1430 0.0000 0.2942
 C 0.0405 -0.0656 0.0000 0.3607 0.0484 -0.0567 0.0000 0.3502
 
-                                      grp=4
+grp=4
 
 The ANOVA Procedure
 
@@ -217,7 +217,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=4
+grp=4
 
 The ANOVA Procedure
 
@@ -267,7 +267,7 @@ A 0.0113 -0.0731 0.0000 0.2884 0.0174 -0.0787 0.0000 0.2919
 B 0.3513 0.1550 0.0000 0.5962 0.3553 0.1340 0.0000 0.5651
 C 0.0000 -0.0834 0.0000 0.0000 0.0000 -0.0909 0.0000 0.0000
 
-                                      grp=5
+grp=5
 
 The ANOVA Procedure
 
@@ -284,7 +284,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=5
+grp=5
 
 The ANOVA Procedure
 
@@ -334,7 +334,7 @@ A 0.5273 0.4577 0.0562 0.7317 0.6120 0.4555 0.0322 0.7408
 B 0.1187 0.0221 0.0000 0.3967 0.2620 0.0389 0.0000 0.4975
 C 0.0197 -0.0268 0.0000 0.3174 0.0555 -0.0516 0.0000 0.3593
 
-                                      grp=6
+grp=6
 
 The ANOVA Procedure
 
@@ -351,7 +351,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=6
+grp=6
 
 The ANOVA Procedure
 
@@ -401,7 +401,7 @@ A 0.0171 -0.0526 0.0000 0.3099 0.0322 -0.0683 0.0000 0.3252
 B 0.2814 0.1251 0.0000 0.5455 0.3535 0.1321 0.0000 0.5638
 C 0.1868 0.1055 0.0000 0.5121 0.2663 0.1138 0.0000 0.5290
 
-                                      grp=7
+grp=7
 
 The ANOVA Procedure
 
@@ -418,7 +418,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=7
+grp=7
 
 The ANOVA Procedure
 
@@ -468,7 +468,7 @@ A 0.0002 -0.1046 0.0000 0.0457 0.0002 -0.0908 0.0000 0.0319
 B 0.1676 -0.0595 0.0000 0.4490 0.1699 -0.0497 0.0000 0.4204
 C 0.0130 -0.0932 0.0000 0.2954 0.0156 -0.0800 0.0000 0.2861
 
-                                      grp=8
+grp=8
 
 The ANOVA Procedure
 
@@ -485,7 +485,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=8
+grp=8
 
 The ANOVA Procedure
 
@@ -535,7 +535,7 @@ A 0.0078 -0.0996 0.0000 0.2693 0.0092 -0.0845 0.0000 0.2593
 B 0.1482 -0.0806 0.0000 0.4295 0.1508 -0.0673 0.0000 0.4021
 C 0.0097 -0.0978 0.0000 0.2805 0.0115 -0.0829 0.0000 0.2705
 
-                                      grp=9
+grp=9
 
 The ANOVA Procedure
 
@@ -552,7 +552,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=9
+grp=9
 
 The ANOVA Procedure
 
@@ -602,7 +602,7 @@ A 0.0328 -0.0740 0.0000 0.3471 0.0390 -0.0634 0.0000 0.3366
 B 0.1054 -0.1123 0.0000 0.3802 0.1154 -0.0996 0.0000 0.3640
 C 0.0546 -0.0545 0.0000 0.3820 0.0633 -0.0459 0.0000 0.3686
 
-                                     grp=10
+grp=10
 
 The ANOVA Procedure
 
@@ -619,7 +619,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=10
+grp=10
 
 The ANOVA Procedure
 
@@ -669,7 +669,7 @@ A 0.2809 0.2186 0.0000 0.5804 0.4398 0.2725 0.0000 0.6367
 B 0.0133 -0.0847 0.0000 0.1278 0.0357 -0.1696 0.0000 0.2206
 C 0.3479 0.2824 0.0000 0.6242 0.4930 0.3261 0.0000 0.6687
 
-                                     grp=11
+grp=11
 
 The ANOVA Procedure
 
@@ -686,7 +686,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=11
+grp=11
 
 The ANOVA Procedure
 
@@ -736,7 +736,7 @@ A 0.5378 0.5091 0.0632 0.7378 0.8016 0.6945 0.2320 0.8609
 B 0.1088 0.0695 0.0000 0.3846 0.4499 0.2368 0.0000 0.6288
 C 0.2202 0.1975 0.0000 0.5375 0.6233 0.4686 0.0384 0.7478
 
-                                     grp=12
+grp=12
 
 The ANOVA Procedure
 
@@ -753,7 +753,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=12
+grp=12
 
 The ANOVA Procedure
 
@@ -803,7 +803,7 @@ A 0.0042 -0.0477 0.0000 0.2381 0.0109 -0.0833 0.0000 0.2677
 B 0.5647 0.4321 0.0036 0.7344 0.5968 0.4106 0.0000 0.7243
 C 0.0496 -0.0046 0.0000 0.3749 0.1151 -0.0075 0.0000 0.4190
 
-                                     grp=13
+grp=13
 
 The ANOVA Procedure
 
@@ -820,7 +820,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=13
+grp=13
 
 The ANOVA Procedure
 
@@ -870,7 +870,7 @@ A 0.0224 -0.0792 0.0000 0.3248 0.0282 -0.0711 0.0000 0.3178
 B 0.1716 -0.0443 0.0000 0.4529 0.1817 -0.0386 0.0000 0.4313
 C 0.0329 -0.0698 0.0000 0.3474 0.0409 -0.0621 0.0000 0.3394
 
-                                     grp=14
+grp=14
 
 The ANOVA Procedure
 
@@ -887,7 +887,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=14
+grp=14
 
 The ANOVA Procedure
 
@@ -937,7 +937,7 @@ A 0.1746 0.0778 0.0000 0.5024 0.2173 0.0729 0.0000 0.4962
 B 0.1514 -0.0260 0.0000 0.4328 0.1940 -0.0270 0.0000 0.4422
 C 0.0450 -0.0412 0.0000 0.3680 0.0668 -0.0434 0.0000 0.3725
 
-                                     grp=15
+grp=15
 
 The ANOVA Procedure
 
@@ -954,7 +954,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=15
+grp=15
 
 The ANOVA Procedure
 
@@ -1004,7 +1004,7 @@ A 0.0894 -0.0186 0.0000 0.4241 0.1040 -0.0159 0.0000 0.4092
 B 0.0336 -0.1679 0.0000 0.2417 0.0419 -0.1644 0.0000 0.2393
 C 0.1068 -0.0029 0.0000 0.4421 0.1218 -0.0024 0.0000 0.4247
 
-                                     grp=16
+grp=16
 
 The ANOVA Procedure
 
@@ -1021,7 +1021,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=16
+grp=16
 
 The ANOVA Procedure
 
@@ -1071,7 +1071,7 @@ A 0.0039 -0.0641 0.0000 0.2348 0.0077 -0.0856 0.0000 0.2499
 B 0.1620 0.0154 0.0000 0.4435 0.2414 0.0186 0.0000 0.4814
 C 0.3251 0.2352 0.0000 0.6096 0.3897 0.2243 0.0000 0.6063
 
-                                     grp=17
+grp=17
 
 The ANOVA Procedure
 
@@ -1088,7 +1088,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=17
+grp=17
 
 The ANOVA Procedure
 
@@ -1138,7 +1138,7 @@ A 0.3254 0.2382 0.0000 0.6098 0.3977 0.2319 0.0000 0.6112
 B 0.0592 -0.0762 0.0000 0.3077 0.1073 -0.1068 0.0000 0.3542
 C 0.1227 0.0488 0.0000 0.4574 0.1993 0.0583 0.0000 0.4837
 
-                                     grp=18
+grp=18
 
 The ANOVA Procedure
 
@@ -1155,7 +1155,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=18
+grp=18
 
 The ANOVA Procedure
 
@@ -1205,7 +1205,7 @@ A 0.0317 -0.0544 0.0000 0.3450 0.0474 -0.0574 0.0000 0.3488
 B 0.3078 0.1153 0.0000 0.5652 0.3258 0.1033 0.0000 0.5444
 C 0.0236 -0.0618 0.0000 0.3276 0.0357 -0.0658 0.0000 0.3313
 
-                                     grp=19
+grp=19
 
 The ANOVA Procedure
 
@@ -1222,7 +1222,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=19
+grp=19
 
 The ANOVA Procedure
 
@@ -1272,7 +1272,7 @@ A 0.2261 0.1475 0.0000 0.5418 0.3205 0.1609 0.0000 0.5636
 B 0.2931 0.1461 0.0000 0.5543 0.3794 0.1596 0.0000 0.5816
 C 0.0014 -0.0628 0.0000 0.1788 0.0029 -0.0889 0.0000 0.1987
 
-                                     grp=20
+grp=20
 
 The ANOVA Procedure
 
@@ -1289,7 +1289,7 @@ C 2 1 2
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                     grp=20
+grp=20
 
 The ANOVA Procedure
 
@@ -1339,7 +1339,7 @@ A 0.1647 0.1481 0.0000 0.4943 0.6185 0.4631 0.0357 0.7448
 B 0.0539 0.0246 0.0000 0.2966 0.3468 0.1251 0.0000 0.5592
 C 0.6798 0.6557 0.2049 0.8181 0.8700 0.7925 0.3920 0.9069
 
-                                     grp=21
+grp=21
 
 The ANOVA Procedure
 
@@ -1356,7 +1356,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=21
+grp=21
 
 The ANOVA Procedure
 
@@ -1406,7 +1406,7 @@ A 0.0476 0.0062 0.0000 0.2755 0.0573 0.0065 0.0000 0.2794
 B 0.0608 -0.0208 0.0000 0.2548 0.0720 -0.0224 0.0000 0.2632
 C 0.1084 0.0645 0.0000 0.3552 0.1216 0.0636 0.0000 0.3541
 
-                                     grp=22
+grp=22
 
 The ANOVA Procedure
 
@@ -1423,7 +1423,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=22
+grp=22
 
 The ANOVA Procedure
 
@@ -1473,7 +1473,7 @@ A 0.0003 -0.0387 0.0000 0.0687 0.0003 -0.0432 0.0000 0.0727
 B 0.2191 0.1325 0.0000 0.4402 0.2213 0.1241 0.0000 0.4278
 C 0.0098 -0.0296 0.0000 0.1922 0.0126 -0.0326 0.0000 0.1961
 
-                                     grp=23
+grp=23
 
 The ANOVA Procedure
 
@@ -1490,7 +1490,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=23
+grp=23
 
 The ANOVA Procedure
 
@@ -1540,7 +1540,7 @@ A 0.1989 0.1590 0.0000 0.4454 0.2330 0.1658 0.0000 0.4551
 B 0.1462 0.0747 0.0000 0.3672 0.1825 0.0854 0.0000 0.3915
 C 0.0000 -0.0333 0.0000 0.0000 0.0000 -0.0435 0.0000 0.0000
 
-                                     grp=24
+grp=24
 
 The ANOVA Procedure
 
@@ -1557,7 +1557,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=24
+grp=24
 
 The ANOVA Procedure
 
@@ -1607,7 +1607,7 @@ A 0.0051 -0.0387 0.0000 0.1685 0.0058 -0.0384 0.0000 0.1682
 B 0.1002 0.0087 0.0000 0.3127 0.1037 0.0082 0.0000 0.3061
 C 0.0290 -0.0159 0.0000 0.2425 0.0324 -0.0154 0.0000 0.2409
 
-                                     grp=25
+grp=25
 
 The ANOVA Procedure
 
@@ -1624,7 +1624,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=25
+grp=25
 
 The ANOVA Procedure
 
@@ -1674,7 +1674,7 @@ A 0.0590 0.0122 0.0000 0.2928 0.0629 0.0114 0.0000 0.2868
 B 0.0582 -0.0328 0.0000 0.2505 0.0621 -0.0319 0.0000 0.2478
 C 0.0032 -0.0412 0.0000 0.1526 0.0036 -0.0404 0.0000 0.1518
 
-                                     grp=26
+grp=26
 
 The ANOVA Procedure
 
@@ -1691,7 +1691,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=26
+grp=26
 
 The ANOVA Procedure
 
@@ -1741,7 +1741,7 @@ A 0.1807 0.1395 0.0000 0.4287 0.2084 0.1429 0.0000 0.4345
 B 0.1119 0.0383 0.0000 0.3275 0.1402 0.0438 0.0000 0.3482
 C 0.0210 -0.0146 0.0000 0.2253 0.0297 -0.0177 0.0000 0.2361
 
-                                     grp=27
+grp=27
 
 The ANOVA Procedure
 
@@ -1758,7 +1758,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=27
+grp=27
 
 The ANOVA Procedure
 
@@ -1808,7 +1808,7 @@ A 0.1589 0.1176 0.0000 0.4080 0.1848 0.1211 0.0000 0.4140
 B 0.0796 0.0057 0.0000 0.2843 0.1020 0.0066 0.0000 0.3039
 C 0.0610 0.0232 0.0000 0.2955 0.0801 0.0265 0.0000 0.3084
 
-                                     grp=28
+grp=28
 
 The ANOVA Procedure
 
@@ -1825,7 +1825,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=28
+grp=28
 
 The ANOVA Procedure
 
@@ -1875,7 +1875,7 @@ A 0.0022 -0.0304 0.0000 0.1407 0.0034 -0.0405 0.0000 0.1504
 B 0.2102 0.1382 0.0000 0.4320 0.2474 0.1503 0.0000 0.4509
 C 0.1479 0.1106 0.0000 0.3972 0.1878 0.1239 0.0000 0.4167
 
-                                     grp=29
+grp=29
 
 The ANOVA Procedure
 
@@ -1892,7 +1892,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=29
+grp=29
 
 The ANOVA Procedure
 
@@ -1942,7 +1942,7 @@ A 0.0019 -0.0465 0.0000 0.1350 0.0019 -0.0418 0.0000 0.1313
 B 0.0325 -0.0656 0.0000 0.1975 0.0326 -0.0600 0.0000 0.1901
 C 0.0028 -0.0456 0.0000 0.1482 0.0029 -0.0410 0.0000 0.1445
 
-                                     grp=30
+grp=30
 
 The ANOVA Procedure
 
@@ -1959,7 +1959,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=30
+grp=30
 
 The ANOVA Procedure
 
@@ -2009,7 +2009,7 @@ A 0.0015 -0.0431 0.0000 0.1284 0.0017 -0.0420 0.0000 0.1274
 B 0.1122 0.0181 0.0000 0.3279 0.1124 0.0167 0.0000 0.3166
 C 0.0001 -0.0444 0.0000 0.0430 0.0002 -0.0433 0.0000 0.0418
 
-                                     grp=31
+grp=31
 
 The ANOVA Procedure
 
@@ -2026,7 +2026,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=31
+grp=31
 
 The ANOVA Procedure
 
@@ -2076,7 +2076,7 @@ A 0.0003 -0.0299 0.0000 0.0673 0.0004 -0.0431 0.0000 0.0809
 B 0.1466 0.0820 0.0000 0.3678 0.1990 0.1019 0.0000 0.4073
 C 0.2631 0.2250 0.0165 0.5002 0.3084 0.2374 0.0202 0.5146
 
-                                     grp=32
+grp=32
 
 The ANOVA Procedure
 
@@ -2093,7 +2093,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=32
+grp=32
 
 The ANOVA Procedure
 
@@ -2143,7 +2143,7 @@ A 0.2398 0.1999 0.0088 0.4810 0.2752 0.2057 0.0097 0.4890
 B 0.0184 -0.0466 0.0000 0.1533 0.0283 -0.0642 0.0000 0.1787
 C 0.1103 0.0746 0.0000 0.3573 0.1487 0.0881 0.0000 0.3808
 
-                                     grp=33
+grp=33
 
 The ANOVA Procedure
 
@@ -2160,7 +2160,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=33
+grp=33
 
 The ANOVA Procedure
 
@@ -2210,7 +2210,7 @@ A 0.0105 -0.0215 0.0000 0.1949 0.0166 -0.0291 0.0000 0.2078
 B 0.0620 -0.0033 0.0000 0.2568 0.0907 -0.0044 0.0000 0.2893
 C 0.3059 0.2646 0.0340 0.5344 0.3299 0.2582 0.0283 0.5308
 
-                                     grp=34
+grp=34
 
 The ANOVA Procedure
 
@@ -2227,7 +2227,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=34
+grp=34
 
 The ANOVA Procedure
 
@@ -2277,7 +2277,7 @@ A 0.0469 0.0150 0.0000 0.2743 0.0729 0.0202 0.0000 0.2997
 B 0.2650 0.1961 0.0000 0.4812 0.3078 0.2117 0.0000 0.5015
 C 0.0919 0.0586 0.0000 0.3359 0.1335 0.0743 0.0000 0.3661
 
-                                     grp=35
+grp=35
 
 The ANOVA Procedure
 
@@ -2294,7 +2294,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=35
+grp=35
 
 The ANOVA Procedure
 
@@ -2344,7 +2344,7 @@ A 0.6186 0.5892 0.3128 0.7535 0.6377 0.5748 0.2812 0.7471
 B 0.0124 -0.0241 0.0000 0.1248 0.0342 -0.0586 0.0000 0.1938
 C 0.0176 -0.0009 0.0000 0.2168 0.0477 -0.0020 0.0000 0.2656
 
-                                     grp=36
+grp=36
 
 The ANOVA Procedure
 
@@ -2361,7 +2361,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=36
+grp=36
 
 The ANOVA Procedure
 
@@ -2411,7 +2411,7 @@ A 0.0163 -0.0074 0.0000 0.2131 0.0347 -0.0134 0.0000 0.2449
 B 0.0836 0.0351 0.0000 0.2901 0.1559 0.0592 0.0000 0.3649
 C 0.4477 0.4140 0.1270 0.6383 0.4973 0.4258 0.1315 0.6508
 
-                                     grp=37
+grp=37
 
 The ANOVA Procedure
 
@@ -2428,7 +2428,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=37
+grp=37
 
 The ANOVA Procedure
 
@@ -2478,7 +2478,7 @@ A 0.0176 -0.0160 0.0000 0.2169 0.0264 -0.0206 0.0000 0.2297
 B 0.3295 0.2524 0.0146 0.5346 0.3362 0.2411 0.0057 0.5242
 C 0.0025 -0.0307 0.0000 0.1448 0.0038 -0.0402 0.0000 0.1539
 
-                                     grp=38
+grp=38
 
 The ANOVA Procedure
 
@@ -2495,7 +2495,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=38
+grp=38
 
 The ANOVA Procedure
 
@@ -2545,7 +2545,7 @@ A 0.0961 0.0503 0.0000 0.3410 0.1040 0.0478 0.0000 0.3356
 B 0.0755 -0.0112 0.0000 0.2782 0.0835 -0.0113 0.0000 0.2796
 C 0.0000 -0.0417 0.0000 0.0032 0.0001 -0.0434 0.0000 0.0048
 
-                                     grp=39
+grp=39
 
 The ANOVA Procedure
 
@@ -2562,7 +2562,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=39
+grp=39
 
 The ANOVA Procedure
 
@@ -2612,7 +2612,7 @@ A 0.0033 -0.0264 0.0000 0.1543 0.0057 -0.0386 0.0000 0.1673
 B 0.3327 0.2635 0.0161 0.5372 0.3641 0.2701 0.0182 0.5460
 C 0.0829 0.0508 0.0000 0.3249 0.1249 0.0666 0.0000 0.3575
 
-                                     grp=40
+grp=40
 
 The ANOVA Procedure
 
@@ -2629,7 +2629,7 @@ C 2 1 2
 Number of Observations Read 24
 Number of Observations Used 24
 
-                                     grp=40
+grp=40
 
 The ANOVA Procedure
 

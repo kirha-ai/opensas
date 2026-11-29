@@ -125,7 +125,7 @@ Obs    y   Col1   Col2
   7   19      0      1
 Q
 
-                                       g=A
+g=A
 
 The GLMMOD Procedure
 
@@ -140,7 +140,7 @@ Number of Observations Read 3
 Number of Observations Used 2
 Q
 
-                                       g=A
+g=A
 
 The GLMMOD Procedure
 
@@ -155,7 +155,7 @@ Number Effect h
 3 h 2
 Q
 
-                                       g=A
+g=A
 
 The GLMMOD Procedure
 
@@ -168,7 +168,7 @@ Number y 1 2 3
 2 6 1 0 1
 Q
 
-                                       g=B
+g=B
 
 The GLMMOD Procedure
 
@@ -183,7 +183,7 @@ Number of Observations Read 4
 Number of Observations Used 4
 Q
 
-                                       g=B
+g=B
 
 The GLMMOD Procedure
 
@@ -198,7 +198,7 @@ Number Effect h
 3 h 2
 Q
 
-                                       g=B
+g=B
 
 The GLMMOD Procedure
 

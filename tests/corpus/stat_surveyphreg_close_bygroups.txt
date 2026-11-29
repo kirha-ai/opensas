@@ -1,5 +1,5 @@
 
-                                    stratum=1
+stratum=1
 
 The SURVEYPHREG Procedure
 
@@ -40,7 +40,7 @@ Summary of the Weighted Number of Event and Censored Values
 
       60          45          15       25.00
 
-                                    stratum=2
+stratum=2
 
 The SURVEYPHREG Procedure
 
@@ -152,7 +152,7 @@ Summary of the Weighted Number of Event and Censored Values
      16.5           8.5          2.75
      16.8          5.75           2.5
 
-                                    stratum=1
+stratum=1
 
 The SURVEYPHREG Procedure
 
@@ -225,7 +225,7 @@ Parameter       DF        Estimate           Error    t Value    Pr > |t|       
 
 age              2        0.004564        0.047506       0.10      0.9322       1.005
 
-                                    stratum=1
+stratum=1
 
 The SURVEYPHREG Procedure
 

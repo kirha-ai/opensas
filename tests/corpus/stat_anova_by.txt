@@ -1,6 +1,6 @@
 Nitrogen Content of Red Clover Plants
 
-                                  _oracle_by=1
+_oracle_by=1
 
 The ANOVA Procedure
 
@@ -14,7 +14,7 @@ Number of Observations Read 30
 Number of Observations Used 30
 Nitrogen Content of Red Clover Plants
 
-                                  _oracle_by=1
+_oracle_by=1
 
 The ANOVA Procedure
 
@@ -38,7 +38,7 @@ Source DF Anova SS Mean Square F Value Pr > F
 Strain 5                      847.0466667                      169.4093333                            14.37 <.0001
 Nitrogen Content of Red Clover Plants
 
-                                  _oracle_by=2
+_oracle_by=2
 
 The ANOVA Procedure
 
@@ -52,7 +52,7 @@ Number of Observations Read 30
 Number of Observations Used 30
 Nitrogen Content of Red Clover Plants
 
-                                  _oracle_by=2
+_oracle_by=2
 
 The ANOVA Procedure
 

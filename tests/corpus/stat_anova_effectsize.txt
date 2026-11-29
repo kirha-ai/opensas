@@ -732,7 +732,7 @@ g . . . . . . . .
 h 0.8130 0.7582 0.2466 0.8999 0.8130 0.7582 0.2466 0.8999
 e13 by
 
-                                       u=1
+u=1
 
 The ANOVA Procedure
 
@@ -746,7 +746,7 @@ Number of Observations Read 8
 Number of Observations Used 8
 e13 by
 
-                                       u=1
+u=1
 
 The ANOVA Procedure
 
@@ -793,7 +793,7 @@ Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
 A 0.8963 0.8641 0.4839 0.9437 0.8963 0.8641 0.4839 0.9437
 e13 by
 
-                                       u=2
+u=2
 
 The ANOVA Procedure
 
@@ -807,7 +807,7 @@ Number of Observations Read 8
 Number of Observations Used 8
 e13 by
 
-                                       u=2
+u=2
 
 The ANOVA Procedure
 
@@ -854,7 +854,7 @@ Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
 A 0.4444 0.3220 0.0000 0.7106 0.4444 0.3220 0.0000 0.7106
 e14 by unbalanced warning
 
-                                       u=1
+u=1
 
 The ANOVA Procedure
 
@@ -870,7 +870,7 @@ Number of Observations Read 5
 Number of Observations Used 5
 e14 by unbalanced warning
 
-                                       u=1
+u=1
 
 The ANOVA Procedure
 
@@ -895,7 +895,7 @@ A 1                       9.63333333                       9.63333333           
 B 1                       4.80000000                       4.80000000                            26.18                           0.0361
 e14 by unbalanced warning
 
-                                       u=2
+u=2
 
 The ANOVA Procedure
 
@@ -911,7 +911,7 @@ Number of Observations Read 4
 Number of Observations Used 4
 e14 by unbalanced warning
 
-                                       u=2
+u=2
 
 The ANOVA Procedure
 
@@ -936,7 +936,7 @@ A 1                       0.00000000                       0.00000000           
 B 1                       4.00000000                       4.00000000                             4.00                           0.2952
 e14 by unbalanced warning
 
-                                       u=3
+u=3
 
 The ANOVA Procedure
 
@@ -952,7 +952,7 @@ Number of Observations Read 5
 Number of Observations Used 5
 e14 by unbalanced warning
 
-                                       u=3
+u=3
 
 The ANOVA Procedure
 
@@ -976,7 +976,7 @@ Source DF Anova SS Mean Square F Value Pr > F
 A 1                       0.83333333                       0.83333333                             0.05                           0.8415
 B 1                       0.83333333                       0.83333333                             0.05                           0.8415
 
-                                      grp=1
+grp=1
 
 The ANOVA Procedure
 
@@ -989,7 +989,7 @@ g 3 1 2 3
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=1
+grp=1
 
 The ANOVA Procedure
 
@@ -1035,7 +1035,7 @@ Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
 
 g 0.9320 0.9100 0.7223 0.9575 0.9320 0.9100 0.7223 0.9575
 
-                                      grp=2
+grp=2
 
 The ANOVA Procedure
 
@@ -1048,7 +1048,7 @@ g 3 1 2 3
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=2
+grp=2
 
 The ANOVA Procedure
 
@@ -1094,7 +1094,7 @@ Source Eta-Square Square Limits Eta-Square Square 95% Confidence Limits
 
 g 0.9929 0.9906 0.9688 0.9955 0.9929 0.9906 0.9688 0.9955
 
-                                      grp=3
+grp=3
 
 The ANOVA Procedure
 
@@ -1107,7 +1107,7 @@ g 3 1 2 3
 Number of Observations Read 12
 Number of Observations Used 12
 
-                                      grp=3
+grp=3
 
 The ANOVA Procedure
 

@@ -146,7 +146,7 @@ Parameter       DF        Estimate           Error    t Value    Pr > |t|       
 
 x                4       -0.131824        0.614145      -0.21      0.8405       0.876
 
-                                       g=1
+g=1
 
 The SURVEYPHREG Procedure
 
@@ -221,7 +221,7 @@ Parameter       DF        Estimate           Error    t Value    Pr > |t|       
 
 x                4       -0.131824        0.614145      -0.21      0.8405       0.876
 
-                                       g=2
+g=2
 
 The SURVEYPHREG Procedure
 

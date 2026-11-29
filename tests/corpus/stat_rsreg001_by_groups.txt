@@ -1,6 +1,6 @@
 Response Surface with a Simple Optimum
 
-                                       g=1
+g=1
 
 The RSREG Procedure
 
@@ -63,7 +63,7 @@ R 4 11045 2761.150641 5.46 0.0454 Gas-Liquid Ratio
 H 4 3813.016026 953.254006 1.89 0.2510 Packing Height
 Response Surface with a Simple Optimum
 
-                                       g=1
+g=1
 
 The RSREG Procedure
 Canonical Analysis of Response Surface Based on Coded Data
@@ -88,7 +88,7 @@ Eigenvalues T R H
 Stationary point is a minimum.
 Response Surface with a Simple Optimum
 
-                                       g=2
+g=2
 
 The RSREG Procedure
 
@@ -151,7 +151,7 @@ R 4 11045 2761.150641 5.46 0.0454 Gas-Liquid Ratio
 H 4 3813.016026 953.254006 1.89 0.2510 Packing Height
 Response Surface with a Simple Optimum
 
-                                       g=2
+g=2
 
 The RSREG Procedure
 Canonical Analysis of Response Surface Based on Coded Data

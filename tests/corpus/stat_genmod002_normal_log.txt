@@ -42,7 +42,7 @@ Scale         1      1.8080      0.3196      1.2786      2.5566
 
 NOTE: The scale parameter was estimated by maximum likelihood.
 
-                                  _oracle_by=1
+_oracle_by=1
 
 The GENMOD Procedure
 
@@ -87,7 +87,7 @@ Scale         1      1.8080      0.3196      1.2786      2.5566
 
 NOTE: The scale parameter was estimated by maximum likelihood.
 
-                                  _oracle_by=2
+_oracle_by=2
 
 The GENMOD Procedure
 

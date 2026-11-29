@@ -137,7 +137,7 @@ Obs   _YPASS_   _COLNUM_   EFFNAME     h
   9         3          3   h           2
 S2 by with passes
 
-                                       b=1
+b=1
 
 The GLMMOD Procedure
 
@@ -164,7 +164,7 @@ Number of Observations Used 4
 NOTE: Variables in each group are consistent with respect to the presence or absence of missing values.
 S2 by with passes
 
-                                       b=1
+b=1
 
 The GLMMOD Procedure
 Dependent Variables: y1
@@ -180,7 +180,7 @@ Number Effect h
 3 h 2
 S2 by with passes
 
-                                       b=1
+b=1
 
 The GLMMOD Procedure
 Dependent Variables: y1
@@ -197,7 +197,7 @@ Number y1 1 2 3
 5 8 1 1 0
 S2 by with passes
 
-                                       b=1
+b=1
 
 The GLMMOD Procedure
 Dependent Variables: y2
@@ -213,7 +213,7 @@ Number Effect h
 3 h 2
 S2 by with passes
 
-                                       b=1
+b=1
 
 The GLMMOD Procedure
 Dependent Variables: y2
@@ -229,7 +229,7 @@ Number y2 1 2 3
 4 9 1 1 0
 S2 by with passes
 
-                                       b=2
+b=2
 
 The GLMMOD Procedure
 
@@ -244,7 +244,7 @@ Number of Observations Read 3
 Number of Observations Used 3
 S2 by with passes
 
-                                       b=2
+b=2
 
 The GLMMOD Procedure
 
@@ -259,7 +259,7 @@ Number Effect h
 3 h 2
 S2 by with passes
 
-                                       b=2
+b=2
 
 The GLMMOD Procedure
 

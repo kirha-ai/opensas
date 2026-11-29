@@ -1,5 +1,5 @@
 
-                                    cohort=1
+cohort=1
 
 The CATMOD Procedure
 
@@ -63,7 +63,7 @@ sex           female            0.0832     0.0244       11.57        0.0007
 residence     rural             0.0197     0.0244        0.65        0.4202
 sex*residence female rural    -0.00749     0.0244        0.09        0.7594
 
-                                    cohort=2
+cohort=2
 
 The CATMOD Procedure
 

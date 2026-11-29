@@ -1,5 +1,5 @@
 
-                                  _oracle_by=1
+_oracle_by=1
 
 The Probit Procedure
 
@@ -59,7 +59,7 @@ MU             0.001158         -0.000493          0.000954
 SIGMA         -0.000493          0.002394         -0.000999
 _C_            0.000954         -0.000999          0.002731
 
-                                  _oracle_by=2
+_oracle_by=2
 
 The Probit Procedure
 

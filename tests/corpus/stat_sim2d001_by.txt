@@ -1,5 +1,5 @@
 
-                                       g=1
+g=1
 
 The SIM2D Procedure
 Simulation: SIM1, Dependent Variable: z
@@ -23,7 +23,7 @@ Range                      1
 Effective Range    1.7320508
 Nugget Effect              0
 
-                                       g=2
+g=2
 
 The SIM2D Procedure
 Simulation: SIM1, Dependent Variable: z

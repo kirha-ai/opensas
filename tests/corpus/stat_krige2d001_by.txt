@@ -1,6 +1,6 @@
 Spatial Prediction With Kriging
 
-                                       g=1
+g=1
 
 The KRIGE2D Procedure
 Dependent Variable: z
@@ -23,7 +23,7 @@ Maximum Neighbors                              3
 
 Spatial Prediction With Kriging
 
-                                       g=1
+g=1
 
 The KRIGE2D Procedure
 Dependent Variable: z
@@ -39,7 +39,7 @@ Nugget Effect              0
 
 Spatial Prediction With Kriging
 
-                                       g=2
+g=2
 
 The KRIGE2D Procedure
 Dependent Variable: z
@@ -60,7 +60,7 @@ Maximum Neighbors                              3
 
 Spatial Prediction With Kriging
 
-                                       g=2
+g=2
 
 The KRIGE2D Procedure
 Dependent Variable: z

@@ -156,7 +156,7 @@ Number y 1 2 3
 10 10 1 0 1
 R
 
-                                       g=A
+g=A
 
 The GLMMOD Procedure
 
@@ -171,7 +171,7 @@ Number of Observations Read 6
 Number of Observations Used 6
 R
 
-                                       g=A
+g=A
 
 The GLMMOD Procedure
 
@@ -185,7 +185,7 @@ Number Effect g
 2 g A
 R
 
-                                       g=A
+g=A
 
 The GLMMOD Procedure
 
@@ -202,7 +202,7 @@ Number y 1 2
 6 6 1 1
 R
 
-                                       g=B
+g=B
 
 The GLMMOD Procedure
 
@@ -217,7 +217,7 @@ Number of Observations Read 4
 Number of Observations Used 4
 R
 
-                                       g=B
+g=B
 
 The GLMMOD Procedure
 
@@ -231,7 +231,7 @@ Number Effect g
 2 g B
 R
 
-                                       g=B
+g=B
 
 The GLMMOD Procedure
 

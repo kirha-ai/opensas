@@ -11,7 +11,7 @@ Select Criterion               SBC
 Stop Criterion                 SBC
 Choose Criterion               SBC
 
-                                       g=.
+g=.
 
 The QUANTSELECT Procedure
 
