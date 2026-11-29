@@ -6,5 +6,5 @@ stderr-count 1 the INCLUDE option is not implemented
 stderr-count 1 the PR2ENTRY option is not implemented
 stderr-count 1 the SIMPLE option is not implemented
 stderr-count 1 input data sets with a _TYPE_ variable
-stderr-count 1 without a VAR statement is not verified
-stderr-count 1 incomplete, missing or inconsistent _TYPE_ rows
+stderr-count 1 TYPE=COV input data set (incomplete, missing or inconsistent _TYPE_ rows)
+stderr-count 1 a TYPE=CSSCP class level with several missing _TYPE_ rows is not verified
