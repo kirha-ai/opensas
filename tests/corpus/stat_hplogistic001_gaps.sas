@@ -2,9 +2,9 @@
  * STAT-HPLOGISTIC-001: valid PROC HPLOGISTIC requests outside the verified
  * scope fail visibly with no listing: optimization and output options,
  * SELECTION (STAT-HP-004), OUTPUT, PERFORMANCE, model options, interactions,
- * events/trials, a three-level response, a character response, a FREQ
- * value below one, an unused CLASS variable and an empty data set.
- * Invented data.
+ * events/trials, a three-level response, a character response, an unused
+ * CLASS variable, a chi-square of 10000000 or more and an ill-scaled
+ * covariate. Invented data.
  */
 options nosyntaxcheck;
 data d;
@@ -20,9 +20,9 @@ data two;
 set d;
 if y < 2;
 run;
-data none;
-set d;
-stop;
+data huge;
+set two;
+f = 20000000;
 run;
 proc hplogistic data=two gconv=1e-10; model y = x; run;
 proc hplogistic data=two technique=newrap; model y = x; run;
@@ -35,6 +35,10 @@ proc hplogistic data=two; class c; model y = c*x; run;
 proc hplogistic data=two; model y/t = x; run;
 proc hplogistic data=d; model y = x; run;
 proc hplogistic data=two; model r = x; run;
-proc hplogistic data=two; model y = x; freq f; run;
+proc hplogistic data=huge; model y = x; freq f; run;
+data tiny;
+set two;
+x = x / 100000;
+run;
+proc hplogistic data=tiny; model y = x; run;
 proc hplogistic data=two; class c; model y = x; run;
-proc hplogistic data=none; model y = x; run;
