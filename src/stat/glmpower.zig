@@ -233,6 +233,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             var have_sd = false;
             var have_n = false;
             while (j < body.len) {
+                // pp.4258-4259 (Table 55.5): documented POWER options whose
+                // value is not a number list, or that take no value
+                // (NFRACTIONAL, DEPENDENT, bare EFFECTS), are valid SAS: a
+                // D-009 gap, not a user error.
+                if (at(body, j, .name)) for ([_][]const u8{ "mtest", "uepsdef", "effects", "corrxy", "ncovariates", "propvarreduction", "corrmat", "corrs", "covmat", "matrix", "sqrtvar", "nfractional", "method", "dependent", "outputorder" }) |o| {
+                    if (eq(body[j].text, o)) return gap(cx.diags, body[j].line, "PROC GLMPOWER: POWER statement option {s} is not implemented", .{o});
+                };
                 if (!at(body, j, .name) or !at(body, j + 1, .eq)) return invalid(cx, body, j);
                 const opt = body[j].text;
                 const ol = body[j].line;
@@ -273,7 +280,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const Tok) diag.Error!Spec {
             if (s.plot_line == null) s.plot_line = l;
         } else if (eq(w, "manova") or eq(w, "repeated")) {
             return gap(cx.diags, l, "PROC GLMPOWER: the {s} statement (multivariate models) is not implemented", .{w});
-        } else if (eq(w, "freq") or eq(w, "where")) {
+        } else if (eq(w, "freq") or eq(w, "where") or eq(w, "format") or eq(w, "label") or eq(w, "attrib")) {
+            // FORMAT/LABEL/ATTRIB are valid in any PROC step; their effect on
+            // CLASS levels and labels is not verified here (D-009 gap).
             return gap(cx.diags, l, "PROC GLMPOWER: the {s} statement is not implemented", .{w});
         } else return invalid(cx, t, i);
         i = end + 1;

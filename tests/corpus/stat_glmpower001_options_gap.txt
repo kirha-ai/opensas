@@ -1,0 +1,12 @@
+# corpus assertions
+stdout-count 0 The GLMPOWER Procedure
+stderr-count 1 POWER statement option effects is not implemented
+stderr-count 1 POWER statement option outputorder is not implemented
+stderr-count 1 POWER statement option nfractional is not implemented
+stderr-count 1 POWER statement option dependent is not implemented
+stderr-count 1 POWER statement option mtest is not implemented
+stderr-count 1 POWER statement option method is not implemented
+stderr-count 1 POWER statement option matrix is not implemented
+stderr-count 1 the format statement is not implemented
+stderr-count 1 the label statement is not implemented
+stderr-count 0 invalid statement or token

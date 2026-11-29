@@ -703,7 +703,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const rp = try points(a, res, true, s.dimens, s.mininertia);
         const cp = try points(a, res, false, s.dimens, s.mininertia);
         const sup: ?Supplementary = if (sup_names.items.len > 0) try supplementary(a, res, sup_cells.items, sup_names.items, s.dimens) else null;
-        if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, group.rows[0], s.by_cols);
+        // No per-group "above message was for the following BY group" NOTE:
+        // nothing above it in this loop logs a message, and the SAS 9.4 log
+        // of a plain two-group BY run has none.
 
         if (!s.noprint) {
             if (gi > 0) if (cx.listing_titles) |titles| try titles.emitTitles(a, &body);
