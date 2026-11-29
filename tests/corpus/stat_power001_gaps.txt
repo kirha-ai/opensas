@@ -1,0 +1,8 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: statement plot is not implemented
+stderr-count 4 PROC POWER: NTOTAL allocation adjustment (nominal versus actual total sample size) is not implemented
+stderr-count 5 PROC POWER: an invalid-input scenario (SAS prints the row with Error = Invalid input and a WARNING) is not implemented
+stderr-count 1 PROC POWER: a zero standard deviation scenario (SAS prints a degenerate row with a WARNING) is not implemented
+stderr-count 1 PROC POWER: procedure option gout is not implemented
+stderr-count 12 ERROR
