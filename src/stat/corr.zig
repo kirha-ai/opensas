@@ -982,7 +982,8 @@ fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, t
         for (g.simple) |v| {
             try padRight(a, out, names[v.column].name, vw);
             try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{v.n}), 12);
-            for ([_]f64{ v.mean, v.stddev, if (o.simple_median) v.median else v.sum, v.minimum, v.maximum }) |x| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.5}", .{x}), 14);
+            // SAS 9.4 prints an exact zero as `0` (supplemental stat_option_corr_*).
+            for ([_]f64{ v.mean, v.stddev, if (o.simple_median) v.median else v.sum, v.minimum, v.maximum }) |x| try padLeft(a, out, if (x == 0) "0" else try std.fmt.allocPrint(a, "{d:.5}", .{x}), 14);
             if (labels) {
                 try out.appendNTimes(a, ' ', 4);
                 try padRight(a, out, names[v.column].label orelse "", lwid);
@@ -1185,6 +1186,23 @@ test "STAT-CORRPRINT-001 pair values the SAS listing does not print" {
         try near5(n, xy.n);
         try near5(e[0], g.pairs[0].covariance);
         try near5(e[2], g.pairs[3].covariance);
+    }
+}
+test "STAT-CORRPRINT-001 weighted WITH marginals the SAS matrices do not print" {
+    // Pinned from the older listing of supplemental stat_option_corr_vardef_contrasts
+    // (VARDEF=DF and WDF now print only the covariance and DF).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const d = try Testing.dataset(a, &.{ "x", "y", "w" }, &.{ &.{ 1, 2, 2 }, &.{ 2, 0, 1 }, &.{ 4, 6, 3 } });
+    for ([_][]const u8{ "df", "wdf" }, [_][4]f64{ .{ 8.666666666666666, 17.66667, 5.66667, 2 }, .{ 3.466666666666667, 7.06667, 2.26667, 5 } }) |v, e| {
+        const src = try std.fmt.allocPrint(a, "proc corr cov vardef={s}; var x; with y; weight w; run;", .{v});
+        const p = (try Testing.analyze(a, d, src)).groups[0].pairs[0];
+        try std.testing.expectApproxEqAbs(e[0], p.covariance, 5.1e-5);
+        try std.testing.expectApproxEqAbs(e[1], p.variance_y, 5.1e-5);
+        try std.testing.expectApproxEqAbs(e[2], p.variance_x, 5.1e-5);
+        try std.testing.expectApproxEqAbs(e[3], p.divisor, 5.1e-5);
+        try std.testing.expectApproxEqAbs(@as(f64, 3), p.n, 0);
     }
 }
 test "STAT-CORRPRINT-001 moment matrix decimals and verified-shape gate" {
