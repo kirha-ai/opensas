@@ -112,6 +112,23 @@ fn walkExpr(a: std.mem.Allocator, e: *const ast.Expr, ds: *const Dataset, out: *
     }
 }
 
+/// LAG, LAGn, DIF, DIFn. SAS 9.4 runs (2026-11-29, PROC NLIN) differ from
+/// the DATA step: the queue restarts with every pass over the data (the first
+/// n observations get a missing value in every iteration and are excluded as
+/// Observations Missing) and a LAG under a false IF still advances (z=lag(x)
+/// in `if x>2` gets the previous observation's x at x=3). The listing then
+/// carries a "Missing values were generated" NOTE with statement/line:column
+/// positions that this interpreter cannot reproduce, so the family is a gap.
+fn isLagDif(name: []const u8) bool {
+    for ([_][]const u8{ "lag", "dif" }) |stem| {
+        if (name.len < stem.len or !eq(name[0..stem.len], stem)) continue;
+        const rest = name[stem.len..];
+        for (rest) |ch| if (!std.ascii.isDigit(ch)) return false;
+        return true;
+    }
+    return false;
+}
+
 /// DATA-step-only statements: not programming statements in a PROC step.
 const data_step_only = [_][]const u8{ "set", "merge", "update", "modify", "input", "infile", "file", "output", "datalines", "cards", "lines", "retain", "keep", "drop", "rename", "length", "format", "informat", "label", "attrib", "by", "where" };
 /// Documented programming statements this module does not implement yet.
@@ -159,7 +176,10 @@ const Parser = struct {
                 try self.checkOperands(st, b.lhs);
                 try self.checkOperands(st, b.rhs);
             },
-            .call => |c| for (c.args) |*arg| try self.checkOperands(st, arg),
+            .call => |c| {
+                if (isLagDif(c.name)) return self.gap(st, "the {s} function in programming statements (a per-pass queue over the observations; SAS also lists a missing-values NOTE with source positions)", .{c.name});
+                for (c.args) |*arg| try self.checkOperands(st, arg);
+            },
             .array_ref => return self.gap(st, "an array reference in a programming statement", .{}),
         }
     }

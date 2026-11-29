@@ -347,6 +347,13 @@ test "STAT-COMMON-032 scope, applicability and documented restrictions fail loud
         .{ .src = pre ++ "select; when (x > 1) z = 1; end; model y = b*x; run;", .rc = 2 },
         .{ .src = pre ++ "call streaminit(1); model y = b*x; run;", .rc = 2 },
         .{ .src = pre ++ "delete; model y = b*x; run;", .rc = 2 },
+        // LAG/DIF family: SAS per-pass queue + listing NOTE positions (gap).
+        .{ .src = pre ++ "z = lag(x); model y = b*z; run;", .rc = 2 },
+        .{ .src = pre ++ "z = LAG3(x); model y = b*z; run;", .rc = 2 },
+        .{ .src = pre ++ "z = dif(x); model y = b*x + z; run;", .rc = 2 },
+        .{ .src = pre ++ "z = x; if dif2(x) > 0 then z = x + 1; model y = b*z; run;", .rc = 2 },
+        .{ .src = pre ++ "if x > 2 then z = lag(x); else z = x; model y = b*z; run;", .rc = 2 },
+        .{ .src = pre ++ "z = exp(lag(x)); model y = b*z; run;", .rc = 2 },
     };
     for (cases) |case| {
         const r = try runCase(case.src);
