@@ -2495,6 +2495,14 @@ pub const Parser = struct {
                     // diagnostic, never the generic unknown-option arm (and never a
                     // silent sequential read).
                     return failGap(self.p.diags, self.p.peek().line, "{s} KEY= (indexed access) is not supported yet", .{kw});
+                } else if (optvar.len > 0 and std.mem.eql(u8, kw, "set") and
+                    (std.ascii.eqlIgnoreCase(base, "indsname") or std.ascii.eqlIgnoreCase(base, "curobs")))
+                {
+                    // STAT-SETEND-001: INDSNAME= and CUROBS= are valid SAS 9.4 SET
+                    // options (verified: `set one indsname=d curobs=k;` gives
+                    // d=WORK.ONE, k=1,2,3) that opensas does not implement — a
+                    // gap (rc 2, D-009), not a user error.
+                    return failGap(self.p.diags, self.p.peek().line, "SET {s}= is not supported yet", .{base});
                 } else
                     // Any other `name=var` statement option (CUROBS=, …) would be
                     // silently DROPPED here (BUG-setunknownopt) — `set m curobs=c;`
@@ -4315,6 +4323,15 @@ test "SET/MERGE unknown option (KEY=/CUROBS=) fails LOUD; supported ones stay qu
     var diags2 = diag.Diagnostics.init(a);
     try testing.expectError(error.ParseError, prog(a, &diags2, "merge a b curobs=c;"));
     try testing.expect(diags2.hasErrors());
+
+    // STAT-SETEND-001: SET INDSNAME=/CUROBS= are valid SAS → gap (rc 2), not rc 1.
+    for ([_][]const u8{ "set a indsname=d;", "set a curobs=k;" }) |src| {
+        diag.resetGap();
+        var dg = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &dg, src));
+        try testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), dg.hasErrors()));
+    }
+    diag.resetGap();
 
     // Supported statement options (nobs=/end=/point=) + parenthesized dataset
     // options (keep=/where= route through serializeParens) are untouched.

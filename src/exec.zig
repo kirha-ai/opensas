@@ -596,6 +596,11 @@ const ExtraSet = struct {
     di: usize = 0, // current source dataset
     ri: usize = 0, // current row within `di`
     slots: []const []usize = &.{}, // per-source column→PDV-slot maps for loadRow (PERF-loadrowdual)
+    // STAT-SETEND-001: THIS statement's own END= variable. SAS gives every
+    // SET statement its own end flag (`set one end=e1; set two end=e2;` —
+    // e1 tracks one, e2 tracks two); the single shared set_end_var let the
+    // second statement's END= silently replace the first's.
+    end_var: ?[]const u8 = null,
 };
 
 /// `modify master trans; by k;` input. TRANSACTION-driven (BUG-modifybymasterdriven):
@@ -750,7 +755,13 @@ pub const Executor = struct {
     // 20.3: LINK "return[s] control of the program to the next statement
     // following the LINK statement", so it can never skip or re-run the read.
     link_stack: std.ArrayList(usize) = .empty,
-    set_end_var: ?[]const u8 = null, // `set a end=e;` → 1 on the last obs (BUG-setend)
+    set_end_var: ?[]const u8 = null, // `set a end=e;` → 1 on the last obs (BUG-setend) — the DRIVER's END= only
+    // STAT-SETEND-001: END= variables of the NON-driver source statements
+    // (extra SETs, nested MERGE/UPDATE). Each is a retained automatic that
+    // starts at 0 (a never-executed `if 0 then set b end=e;` leaves e=0 —
+    // SAS 9.4 verified) and is written only by its own statement's reads.
+    extra_end_vars: std.ArrayList([]const u8) = .empty,
+    extra_end_by_node: std.AutoHashMapUnmanaged(*const ast.Stmt, []const u8) = .empty,
     set_point_var: ?[]const u8 = null, // `set a point=i;` → direct-access obs i (BUG-setpoint)
     // BUG-pointredefinesnobs: ALL the datasets point= reads from, in statement
     // order, addressed as ONE concatenation — `set a b point=p;` reaches obs
@@ -959,6 +970,15 @@ pub const Executor = struct {
         // if-guarded `set summary;`) as an executable node with its own cursor, and
         // seed its columns AFTER the driver's so output var order stays source order.
         try self.collectExtraSets(program);
+        // STAT-SETEND-001: NOBS= is a per-statement compile-time count in SAS
+        // (`if _n_=1 then set two nobs=n2; set one nobs=n1;` keeps n2=2 on every
+        // iteration — SAS 9.4 verified), but opensas desugars every NOBS= to
+        // `v = _setobs_`, ONE helper stamped by whichever source read last, so a
+        // second source statement silently rewrote it (n2 became 3). Until NOBS=
+        // is per-statement, a step with NOBS= and two or more source statements
+        // is a loud gap (D-009), never a wrong count.
+        if (self.nobs_var != null and (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0))
+            return failGap(self.diags, "NOBS= in a step with more than one SET, MERGE or UPDATE statement is not supported yet", .{});
 
         // A fatal error while seeding input columns halts the step before any row
         // runs — a char/numeric type conflict (GH#69/#70) or an INPUT-side
@@ -1164,6 +1184,7 @@ pub const Executor = struct {
         for (self.first_names) |nm| try self.keepReadFlag(nm);
         for (self.last_names) |nm| try self.keepReadFlag(nm);
         if (self.set_end_var) |ev| try self.keepReadFlag(ev);
+        for (self.extra_end_vars.items) |ev| try self.keepReadFlag(ev);
         switch (driver) {
             .sets => |*sd| for (sd.in_vars) |iv| {
                 if (iv) |v| try self.keepReadFlag(v);
@@ -2266,6 +2287,7 @@ pub const Executor = struct {
             // not a BY var's flag → fall through to the uninitialized NOTE
         }
         if (self.set_end_var) |ev| if (eqi(name, ev)) return;
+        for (self.extra_end_vars.items) |ev| if (eqi(name, ev)) return;
         if (self.set_point_var) |pv| if (eqi(name, pv)) return;
         for (self.uninit_exempt.items) |x| if (eqi(name, x)) return; // in= flags + hash targets (BUG-spuriousnote)
         for (noted.items) |n| if (eqi(n, name)) return; // once per var
@@ -2358,9 +2380,15 @@ pub const Executor = struct {
     /// SET-only: on MERGE/UPDATE the sentinel stays in the list so it still
     /// fails loud downstream (POINT=+BY is not meaningful SAS).
     fn extractSetOptions(self: *Executor, program: ast.Program) Error!void {
-        self.set_names = try self.stripSourceOpts(self.set_names, true);
-        self.merge_names = try self.stripSourceOpts(self.merge_names, false);
-        self.update_names = try self.stripSourceOpts(self.update_names, false);
+        // STAT-SETEND-001: only the DRIVER's END= lands in set_end_var. A
+        // top-level SET beside a MERGE/UPDATE/MODIFY driver is an extra (it is
+        // re-stripped per node in the walk below), so its END= must not become
+        // the driver's flag.
+        const set_drives = self.merge_names == null and self.update_names == null and self.modify_names == null;
+        var throwaway: ?[]const u8 = null;
+        self.set_names = try self.stripSourceOpts(self.set_names, true, if (set_drives) &self.set_end_var else &throwaway);
+        self.merge_names = try self.stripSourceOpts(self.merge_names, false, &self.set_end_var);
+        self.update_names = try self.stripSourceOpts(self.update_names, false, &self.set_end_var);
         // BUG-nestedsetopts: a NESTED (IF-branch) source never registers in
         // set_names (BUG-nestedsetdriver), so its end=/point= sentinels were
         // never extracted — `do until(e); if 1 then set a end=e; end;` never
@@ -2513,10 +2541,16 @@ pub const Executor = struct {
                         return self.diags.fail(error.ExecError, 0, "END= cannot be used with POINT=", .{});
                     self.set_point_node = s;
                 }
-                const clean = (try self.stripSourceOpts(expanded, true)).?; // non-null in, non-null out
+                var node_end: ?[]const u8 = null;
+                const clean = (try self.stripSourceOpts(expanded, true, &node_end)).?; // non-null in, non-null out
                 if (self.set_names == null and (in_dow or self.set_point_var != null)) {
                     self.set_names = clean; // nested-only source that must drive
+                    if (node_end) |ev| self.set_end_var = ev;
                     return;
+                }
+                if (node_end) |ev| {
+                    try self.extra_end_vars.append(self.arena, ev);
+                    try self.extra_end_by_node.put(self.arena, s, ev);
                 }
                 try self.extra_src_names.put(self.arena, s, clean);
             },
@@ -2543,7 +2577,7 @@ pub const Executor = struct {
         try self.drops.append(self.arena, name);
     }
 
-    fn stripSourceOpts(self: *Executor, maybe: ?[]const []const u8, is_set: bool) Error!?[]const []const u8 {
+    fn stripSourceOpts(self: *Executor, maybe: ?[]const []const u8, is_set: bool, end_out: *?[]const u8) Error!?[]const []const u8 {
         const names = maybe orelse return maybe;
         var real: std.ArrayList([]const u8) = .empty;
         for (names) |nm| {
@@ -2551,7 +2585,7 @@ pub const Executor = struct {
                 const body = nm[1..]; // "end=e" or "point=i"
                 const eq = std.mem.indexOfScalar(u8, body, '=') orelse continue;
                 if (eqi(body[0..eq], "end")) {
-                    self.set_end_var = body[eq + 1 ..];
+                    end_out.* = body[eq + 1 ..];
                     try self.drops.append(self.arena, body[eq + 1 ..]); // end= var is temporary
                     continue;
                 }
@@ -3044,6 +3078,11 @@ pub const Executor = struct {
                 const names = self.extra_src_names.get(s) orelse node_names;
                 var dss: std.ArrayList(*Dataset) = .empty;
                 for (names) |name| {
+                    // STAT-SETEND-001: the extra cursor never sets an IN= flag
+                    // (SAS 9.4 sets `set two(in=b);` to 1 on its reads and
+                    // retains it); leaving it missing is silent-wrong — loud gap.
+                    if (try self.inVarOf(name) != null)
+                        return failGap(self.diags, "IN= on a second or conditional SET statement is not supported yet", .{});
                     if (try self.resolveDataset(name, true, null)) |src| {
                         try dss.append(self.arena, src);
                         try self.seedColumnsOf(src);
@@ -3055,7 +3094,7 @@ pub const Executor = struct {
                         return error.ExecError;
                     }
                 }
-                try self.extra_sets.append(self.arena, .{ .node = s, .dss = dss.items, .slots = try self.slotsOf(dss.items) });
+                try self.extra_sets.append(self.arena, .{ .node = s, .dss = dss.items, .slots = try self.slotsOf(dss.items), .end_var = self.extra_end_by_node.get(s) });
             },
             // Recurse into IF branches and DO bodies so a conditional SET is
             // found. A source inside a DO body is NESTED (never the driver),
@@ -3103,7 +3142,12 @@ pub const Executor = struct {
             .modify => |n| n,
             else => return,
         };
-        names = (try self.stripSourceOpts(names, false)).?; // end= shares the one end flag
+        // STAT-SETEND-001: a nested MERGE/UPDATE's END= is its OWN flag (0
+        // until that node reads — and reaching the node fails loud today,
+        // BUG-mergebesideset), never the driver's.
+        var node_end: ?[]const u8 = null;
+        names = (try self.stripSourceOpts(names, false, &node_end)).?;
+        if (node_end) |ev| try self.extra_end_vars.append(self.arena, ev);
         const needs_by = s.* == .update or (s.* == .modify and names.len >= 2);
         if (needs_by and self.by_vars == null)
             return self.diags.fail(error.ExecError, 0, "The BY statement is required for the UPDATE statement", .{});
@@ -3133,7 +3177,8 @@ pub const Executor = struct {
                 try self.stampObs(ds);
                 es.ri += 1;
                 // end= (BUG-nestedsetopts): 1 when this read was the last obs.
-                if (self.set_end_var != null) try self.setEndFlag(!extraHasMore(es));
+                // STAT-SETEND-001: the statement's OWN END= variable.
+                if (es.end_var) |ev| try self.pdv.set(ev, .{ .num = if (extraHasMore(es)) 0 else 1 });
                 // BUG-nestedsetopts: when the nested SET is the step's ONLY source
                 // the driver is the single-pass .once — `if 1 then set d end=e;`
                 // must iterate until d is exhausted (2 obs), while `if 0 then
@@ -16169,4 +16214,85 @@ test "D-009 §5c: an unwritten CALL routine exits 2; a misspelled one still exit
         try t.expectEqual(@as(u8, 1), rcOf(&f));
     }
     diag.resetGap(); // leave the process-global clean for whatever test runs next
+}
+
+test "STAT-SETEND-001: each SET statement keeps its own END= flag; NOBS=/IN= beside a second source fail loud (rc 2)" {
+    // 1. `set a end=e1; if 0 then set b end=e2;` — e1 tracks a (1 on the last
+    // obs, SAS 9.4 verified), e2 is never written and stays 0.
+    {
+        diag.resetGap();
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const aa = f.newDs("a");
+        _ = try aa.addColumn("x", .num);
+        try aa.appendRow(&.{.{ .num = 1 }});
+        try aa.appendRow(&.{.{ .num = 2 }});
+        try f.lib.put("a", aa);
+        const bb = f.newDs("b");
+        _ = try bb.addColumn("y", .num);
+        try bb.appendRow(&.{.{ .num = 9 }});
+        try f.lib.put("b", bb);
+        const na = [_][]const u8{ "a", "\x00end=e1" };
+        const nb = [_][]const u8{ "b", "\x00end=e2" };
+        const inner = [_]ast.Stmt{.{ .set = &nb }};
+        const prog = [_]ast.Stmt{
+            .{ .set = &na },
+            .{ .if_ = .{ .cond = f.num(0), .then_branch = &inner[0], .else_branch = null } },
+            .{ .assign = .{ .target = "f1", .value = f.vbl("e1") } },
+            .{ .assign = .{ .target = "f2", .value = f.vbl("e2") } },
+        };
+        var out = Dataset.init(f.a(), "o");
+        try x.run(&prog, &out);
+        try t.expectEqual(@as(usize, 2), out.rowCount());
+        const c1 = out.indexOf("f1").?;
+        const c2 = out.indexOf("f2").?;
+        try t.expectEqual(@as(f64, 0), out.rows.items[0][c1].num);
+        try t.expectEqual(@as(f64, 1), out.rows.items[1][c1].num);
+        try t.expectEqual(@as(f64, 0), out.rows.items[1][c2].num);
+        try t.expect(out.indexOf("e1") == null); // END= vars are temporary
+        try t.expectEqual(@as(u8, 0), rcOf(&f));
+    }
+    // 2. NOBS= with a second SET statement: one shared `_setobs_` helper would
+    // give the wrong count → loud gap.
+    {
+        diag.resetGap();
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const aa = f.newDs("a");
+        _ = try aa.addColumn("x", .num);
+        try aa.appendRow(&.{.{ .num = 1 }});
+        try f.lib.put("a", aa);
+        const na = [_][]const u8{"a"};
+        const prog = [_]ast.Stmt{
+            .{ .set = &na },
+            .{ .assign = .{ .target = "n", .value = f.vbl("_setobs_") } },
+            .{ .set = &na },
+        };
+        var out = Dataset.init(f.a(), "o");
+        try t.expectError(error.ExecError, x.run(&prog, &out));
+        try t.expectEqual(@as(u8, 2), rcOf(&f));
+    }
+    // 3. IN= on the second SET statement: the extra cursor sets no flag → gap.
+    {
+        diag.resetGap();
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const aa = f.newDs("a");
+        _ = try aa.addColumn("x", .num);
+        try aa.appendRow(&.{.{ .num = 1 }});
+        try f.lib.put("a", aa);
+        const na = [_][]const u8{"a"};
+        const nb = [_][]const u8{"a(in=ib)"};
+        const prog = [_]ast.Stmt{ .{ .set = &na }, .{ .set = &nb } };
+        var out = Dataset.init(f.a(), "o");
+        try t.expectError(error.ExecError, x.run(&prog, &out));
+        try t.expectEqual(@as(u8, 2), rcOf(&f));
+    }
+    diag.resetGap();
 }

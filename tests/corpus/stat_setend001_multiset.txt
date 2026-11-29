@@ -1,0 +1,47 @@
+C1 LAST BLOCK RAN x=3 last2=0
+C2 _N_=1 x=1 y=10 e1=0 e2=0
+C2 _N_=2 x=2 y=10 e1=0 e2=0
+C2 _N_=3 x=3 y=10 e1=1 e2=0
+C3 _N_=1 x=1 y=10 e1=0 e2=0
+C3 _N_=2 x=2 y=20 e1=0 e2=1
+C4 _N_=1 x=1 y=10 e1=0 e2=0
+C4 _N_=2 x=2 y=20 e1=0 e2=1
+C5 _N_=1 x=1 y=10 e=0
+C5 _N_=2 x=2 y=20 e=1
+C8 _N_=1 x=1 e1=0 e2=0
+C8 _N_=2 x=2 e1=0 e2=0
+C8 _N_=3 x=3 e1=1 e2=1
+C10 _N_=1 e1=0 e1b=0
+C10 _N_=2 e1=0 e1b=0
+C10 _N_=3 e1=1 e1b=0
+C11 _N_=1 id=1 x=1 ia=1 ib=1 me=0 se=0
+C11 _N_=2 id=2 x=2 ia=1 ib=1 me=0 se=0
+C11 _N_=3 id=3 x=3 ia=0 ib=1 me=1 se=1
+C12 _N_=1 id=1 v=5 w=7 x=1 se=0 ue=0
+C12 _N_=2 id=2 v=6 w=8 x=2 se=0 ue=0
+C12 _N_=3 id=3 v=. w=9 x=3 se=1 ue=1
+C13 x=3 x2=3 e1=1 e2=1
+C14 _N_=1 x=1 e1=0
+C14 _N_=2 x=2 e1=0
+C14 _N_=3 x=3 e1=1
+C15 LAST id=2 FIRST.id=1 LAST.id=1 lastb=0
+C16 n3=2
+C17 x=2 y=20 z=1
+D2 _N_=1 x=1 y=. e1=0 e2=0
+D2 _N_=2 x=2 y=10 e1=0 e2=0
+D2 _N_=3 x=3 y=10 e1=1 e2=0
+D4 _N_=1 x=1 y=20 e1=0 e2=1
+D5 _N_=1 x=1 y=. e=0 f=0
+D5 _N_=2 x=2 y=. e=0 f=0
+D5 _N_=3 x=3 y=. e=0 f=0
+D5 _N_=4 x=. y=10 e=0 f=0
+D5 _N_=5 x=. y=20 e=1 f=0
+D6 _N_=1 x=1 y=. e1=0 e2=0
+D6 _N_=2 x=2 y=. e1=0 e2=0
+D6 _N_=3 x=3 y=. e1=0 e2=1
+D7 _N_=1 x=1 y=10 e1=0
+D7 _N_=2 x=2 y=10 e1=0
+D7 _N_=3 x=3 y=10 e1=1
+D8 _N_=1 x=1 y=. e1=0 e2=0
+D8 _N_=2 x=2 y=. e1=0 e2=0
+D8 _N_=3 x=3 y=10 e1=1 e2=0
