@@ -172,18 +172,17 @@ test "STAT-SURVEYFREQ-001 invalid declarations are user errors and unimplemented
     });
     try fx.expectRc(2, &.{
         "proc surveyfreq data=clean page; weight w; tables a*b / chisq;",
-        "proc surveyfreq data=clean order=formatted; tables a*b;",
-        "proc surveyfreq data=dirty order=freq; strata h; cluster c; weight w; tables a*b;", // exclusions
-        "proc surveyfreq data=clean; strata h s / list; cluster c; weight w; tables a*b;",
+        "proc surveyfreq data=level_hole order=formatted missing; weight w; tables a*b;",
+        "proc surveyfreq data=clean; strata h / list; cluster c; weight w; tables a*b; format h 3.;", // formatted LIST
+        "proc surveyfreq data=clean; weight w; tables a*b; format a best.;", // width-less built-in format
+        "proc surveyfreq data=clean total=totals; strata h; cluster c; weight w; tables a*b; format c 3.;",
         "proc surveyfreq data=clean nomcar; weight w; tables a*b / chisq;",
-        "proc surveyfreq data=clean; format a 3.; weight w; tables a*b;",
         "proc surveyfreq data=clean varmethod=brr; tables a*b;",
         "proc surveyfreq data=clean varmethod=jackknife; tables a*b;",
         "proc surveyfreq data=clean varmethod=bootstrap; tables a*b;",
         "proc surveyfreq data=clean varmethod=taylor(x); tables a*b;",
         "proc surveyfreq data=clean total=totals; weight w; tables a*b;", // no STRATA
         "proc surveyfreq data=clean; repweights w; tables a*b;",
-        "proc surveyfreq data=clean; strata h / list; weight w; tables a*b;",
         "proc surveyfreq data=clean; weight w; tables a*b; tables a*b;",
         "proc surveyfreq data=clean; weight w; tables a*b b*a;",
         "proc surveyfreq data=clean; weight w; tables a*(b h);",
@@ -196,10 +195,6 @@ test "STAT-SURVEYFREQ-001 invalid declarations are user errors and unimplemented
         "proc surveyfreq data=clean rate=.5; weight w; tables a*b / chisq;",
         // The Rao-Scott test proper (positive correction) is a later ticket.
         "proc surveyfreq data=clean; strata h; cluster c; weight w; tables a*b / chisq;",
-        // ROW percentages with a zero-frequency cell (BY group h=2 of `clean`
-        // has no a=1, b=2 observation): not verified.
-        "proc surveyfreq data=clean; weight w; by h; tables a*b / row;",
-        "proc surveyfreq data=level_hole missing; strata h; cluster c; weight w; tables a*b / row;",
         // CHISQ with excluded observations or single-cluster strata.
         "proc surveyfreq data=holes; strata h; cluster c; weight w; tables a*b / chisq;",
         "proc surveyfreq data=clean; strata h c; cluster c; weight w; tables a*b / chisq;",
@@ -412,4 +407,33 @@ test "STAT-SURVEYFREQ-001 TOTAL= data set and PAGE" {
     try expectEqual(@as(u8, 0), pg.rc);
     try expectEqual(@as(usize, 2), std.mem.count(u8, pg.out, "The SURVEYFREQ Procedure\n"));
     try expect(std.mem.indexOf(u8, pg.out, "Sum of Weights                    20\n\n") != null);
+}
+
+test "STAT-SURVEYFREQ-001 formatted levels, level order, LIST and PAGE forms run" {
+    var fx = try fixture();
+    defer fx.arena.deinit();
+    try fx.init();
+    // Formerly loud gaps, now SAS-verified (corpus fixtures formats,
+    // level_order, list_page, page_chisq hold the reference listings).
+    for ([_][]const u8{
+        "proc surveyfreq data=clean order=formatted; tables a*b;",
+        "proc surveyfreq data=dirty order=freq; strata h; cluster c; weight w; tables a*b;",
+        "proc surveyfreq data=clean; strata h s / list; cluster c; weight w; tables a*b;",
+        "proc surveyfreq data=clean; strata h / list; weight w; tables a*b;",
+        "proc surveyfreq data=clean page nosummary; strata h / list; cluster c; weight w; tables a*b;",
+        "proc surveyfreq data=clean; weight w; by h; tables a*b / row;",
+        "proc surveyfreq data=level_hole missing order=data; strata h; cluster c; weight w; tables a*b / row;",
+    }) |source| try expectEqual(@as(u8, 0), (try fx.outcome(source)).rc);
+    // `3.` keeps its field padding, left-aligned in a 5-wide column.
+    const f = try fx.outcome("proc surveyfreq data=clean; weight w; tables a*b; format a 3.;");
+    try expectEqual(@as(u8, 0), f.rc);
+    try expect(std.mem.indexOf(u8, f.out, "\n  1          1") != null);
+    // ORDER=FREQ over the observations used: in BY group h=2, a=2 (3 obs)
+    // precedes a=1 (1 obs).
+    const q = try fx.outcome("proc surveyfreq data=clean order=freq; by h; weight w; tables a*b;");
+    const second = std.mem.lastIndexOf(u8, q.out, "Table of").?;
+    try expect(std.mem.indexOf(u8, q.out[second..], "\n    2").? < std.mem.indexOf(u8, q.out[second..], "\n    1").?);
+    // ROW with a zero-frequency cell: missing row percent and its error.
+    const z = try fx.outcome("proc surveyfreq data=clean; weight w; by h; tables a*b / row;");
+    try expect(std.mem.indexOf(u8, z.out, "0             .             .       .             .           .              .") != null);
 }
