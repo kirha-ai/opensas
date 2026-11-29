@@ -34,6 +34,6 @@ proc hplogistic data=cell; class c k; model y = c*k; run;
 proc hplogistic data=two; class c; model y = c*x x*c; run;
 proc hplogistic data=two; model y(event='1' ref='0') = x; run;
 proc hplogistic data=two; model y(order=freq) = x; run;
-proc hplogistic data=two; model y = x / stb; run;
+proc hplogistic data=two; model y = x / offset=z; run;
 proc hplogistic data=two; model y/f = x; run;
 proc hplogistic data=fmt; model y(order=internal) = x; run;
