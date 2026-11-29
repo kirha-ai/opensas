@@ -9,9 +9,9 @@ This section is the only current status summary; every section below it is a his
 - **Batch 120 verification at exact SHA `30e1d6d6f4416134a8758d9df5726e53f7e27d5a` (2026-11-29):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3169/3169 unit tests**, **3250/3250 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. No new DONE. Integrated PARK: STAT-MI-001, STAT-SURVEYFREQ-001, STAT-GEE-001, STAT-STEPDISC-001, STAT-HPLOGISTIC-001, STAT-PDVORDER-001 (LENGTH placement), STAT-ARRAYLIST-001, STAT-CORRPRINT-001. Batch 119 (`b73902a7`) failed 2 of 3169 unit tests (outdated PROC CORR assertions), was not pushed on its own, and the assertions were corrected on SAS evidence before this batch.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue.
-- **Dispatch paused (2026-11-29):** the computer is on battery (16% at 08:36Z), not enough for a full round; the user said to continue, and dispatch resumes when it is on AC power. No dev is running and nothing is unintegrated; all work through batch 120 is verified and pushed. STAT-PDVORDER-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001 are PARK with exact remainders in their status bullets. Idle dev worktrees `../opensas-dev1` to `dev7` are kept.
-- **Live slots (auto):** none.
-- **Counts:** 103 DONE, 198 PARK, 0 DOING, 1133 TODO.
+- **Dispatch resumed (2026-11-29, 08:38Z):** the computer is on AC power again; seven dev slots refilled. Coordinator keep-awake `caffeinate` PID 36875.
+- **Live slots (auto):** dev1 STAT-NAMERANGE-001, dev2 STAT-VARATTR-001, dev3 STAT-CORRPRINT-001, dev4 STAT-DISCRIM-001, dev5 STAT-GEE-001, dev6 STAT-SURVEYFREQ-001, dev7 STAT-GENMOD-001.
+- **Counts:** 103 DONE, 193 PARK, 7 DOING, 1131 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `30e1d6d6f4416134a8758d9df5726e53f7e27d5a` (batch 120; the previous green batch was 118, `403536b31745c8b8956fd7cbea3b4c7722f7c6dc`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -3881,7 +3881,7 @@ Source: S154, Chapter 42, `The DISCRIM Procedure`, PDF pp. 2647–2738. Tasks in
 
 <a id="stat-discrim-001"></a>
 
-### [PARK] STAT-DISCRIM-001 — DISCRIM — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-DISCRIM-001 — DISCRIM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 42 / `PROC DISCRIM Statement` (PDF pp. 2652–2660); S154 / Chapter 42 / `BY Statement` (PDF pp. 2660–2661); S154 / Chapter 42 / `CLASS Statement` (PDF p. 2661); S154 / Chapter 42 / `FREQ Statement` (PDF pp. 2661–2662); S154 / Chapter 42 / `ID Statement` (PDF p. 2662); S154 / Chapter 42 / `VAR Statement` (PDF pp. 2663–2664); S154 / Chapter 42 / `WEIGHT Statement` (PDF p. 2664); S154 / Chapter 42 / `Missing Values` (PDF p. 2664); S154 / Chapter 42 / `Input Data Sets` (PDF pp. 2675–2676).
 - Scope: Integrate PROC DISCRIM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLASS; FREQ; ID; VAR; WEIGHT; Missing Values; Input Data Sets; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -5034,7 +5034,7 @@ Source: S154, Chapter 50, `The GEE Procedure`, PDF pp. 3421–3480. Tasks in thi
 
 <a id="stat-gee-001"></a>
 
-### [PARK] STAT-GEE-001 — GEE — Data input, variable roles, and basic options
+### [DOING @dev5] STAT-GEE-001 — GEE — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 50 / `PROC GEE Statement` (PDF pp. 3426–3428); S154 / Chapter 50 / `BY Statement` (PDF p. 3428); S154 / Chapter 50 / `FREQ Statement` (PDF pp. 3431–3432); S154 / Chapter 50 / `WEIGHT Statement` (PDF p. 3444).
 - Scope: Integrate PROC GEE declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -5175,7 +5175,7 @@ Source: S154, Chapter 51, `The GENMOD Procedure`, PDF pp. 3481–3686. Tasks in 
 
 <a id="stat-genmod-001"></a>
 
-### [PARK] STAT-GENMOD-001 — GENMOD — Data input, variable roles, and basic options
+### [DOING @dev7] STAT-GENMOD-001 — GENMOD — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 51 / `PROC GENMOD Statement` (PDF pp. 3509–3514); S154 / Chapter 51 / `BY Statement` (PDF pp. 3525–3526); S154 / Chapter 51 / `FREQ Statement` (PDF p. 3541); S154 / Chapter 51 / `STRATA Statement` (PDF pp. 3565–3567); S154 / Chapter 51 / `WEIGHT Statement` (PDF p. 3567); S154 / Chapter 51 / `Missing Values` (PDF p. 3616).
 - Scope: Integrate PROC GENMOD declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; STRATA; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -14993,7 +14993,7 @@ Source: S154, Chapter 118, `The SURVEYFREQ Procedure`, PDF pp. 9577–9694. Task
 
 <a id="stat-surveyfreq-001"></a>
 
-### [PARK] STAT-SURVEYFREQ-001 — SURVEYFREQ — Data input, variable roles, and basic options
+### [DOING @dev6] STAT-SURVEYFREQ-001 — SURVEYFREQ — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 118 / `PROC SURVEYFREQ Statement` (PDF pp. 9587–9598); S154 / Chapter 118 / `BY Statement` (PDF p. 9598); S154 / Chapter 118 / `CLUSTER Statement` (PDF pp. 9598–9599); S154 / Chapter 118 / `REPWEIGHTS Statement` (PDF pp. 9599–9601); S154 / Chapter 118 / `STRATA Statement` (PDF pp. 9601–9602); S154 / Chapter 118 / `WEIGHT Statement` (PDF pp. 9626–9627); S154 / Chapter 118 / `Missing Values` (PDF pp. 9630–9632).
 - Scope: Integrate PROC SURVEYFREQ declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLUSTER; REPWEIGHTS; STRATA; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -17442,7 +17442,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-arraylist-001"></a>
 
-### [PARK] STAT-CORRPRINT-001 — Base `PROC CORR` displayed tables differ from the SAS listing layout
+### [DOING @dev3] STAT-CORRPRINT-001 — Base `PROC CORR` displayed tables differ from the SAS listing layout
 
 - Source: added 2026-11-29 with the user's approval; blocks the originals of STAT-DATASET-003, STAT-DATASET-004 and STAT-DATASET-007, whose other output matches.
 - Scope: the SAS 9.4 listing of `PROC CORR`: variable list line, simple statistics, `SSCP`, `CSSCP` and `COV` matrices, correlation tables with p-values and observation counts, for the options opensas already computes (`WITH`, `PARTIAL`, `WEIGHT`, `FREQ`, `BY`, Spearman, Kendall, Hoeffding and the rest), including column splitting at the line size, long names and labels. Computations that do not exist yet stay loud gaps.
@@ -17455,7 +17455,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-corrprint-001"></a>
 
-### [TODO] STAT-NAMERANGE-001 — Base DATA step: name range lists (`x--y`) give wrong values or are rejected
+### [DOING @dev1] STAT-NAMERANGE-001 — Base DATA step: name range lists (`x--y`) give wrong values or are rejected
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-PDVORDER-001 and reproduced by the coordinator: `x=1; a=1; y=2; s=sum(of x--y);` gives 3, SAS 4, rc 0; `keep a--y;` is a parse ERROR.
 - Scope: name range lists (`a--b`, `a-numeric-b`, `a-character-b`) in function and CALL `of` lists and in the statements and data set options that accept variable lists, following the order of definition.
@@ -17465,7 +17465,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-namerange-001"></a>
 
-### [TODO] STAT-VARATTR-001 — Base DATA step: character length taken from a character variable, and `RENAME` that changes only letter case
+### [DOING @dev2] STAT-VARATTR-001 — Base DATA step: character length taken from a character variable, and `RENAME` that changes only letter case
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-PDVORDER-001 and STAT-MI-001 and reproduced by the coordinator on the opensas side: `x=1; length q $3; y=q;` gives `vlength(y)` 0 (SAS 3), and `rename Oxygen=OXYGEN;` renames the variable to `OXYGEN` (SAS keeps `Oxygen`), both rc 0.
 - Scope: the length (and type) of a variable first defined by assigning a character variable, however that source got its length; the stored name of a variable after a rename that differs only in case, in the `RENAME` statement and data set option.
