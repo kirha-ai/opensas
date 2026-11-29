@@ -184,7 +184,11 @@ test "STAT-LIFETEST-001 invalid declarations are user errors and unimplemented o
         .{ "proc lifetest; time t*c(0); strata g; weight w; id id;", 2 },
         .{ "proc lifetest; time t*c(0); id n; format n 4.;", 2 }, // formatted numeric ID
         .{ "proc lifetest; time t*c(0); id id; format id $4.;", 2 }, // formatted character ID
-        .{ "proc lifetest; time t*c(0); strata g; freq f / notruncate;", 2 }, // fractional FREQ
+        // Fractional FREQ values execute without WEIGHT/ID/BY (corpus
+        // stat_lifetest_freq_fractional); these combinations stay loud.
+        .{ "proc lifetest; time t*c(0); strata g; freq f / notruncate; weight w;", 2 },
+        .{ "proc lifetest; time t*c(0); freq f / notruncate; id id;", 2 },
+        .{ "proc lifetest; time t*c(0); freq f / notruncate; by b;", 2 },
         .{ "proc lifetest; time t*c(0, 1); strata g;", 2 }, // every stratum fully censored
     }) |case| {
         const result = try fx.outcome(case[0]);
