@@ -25,18 +25,21 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
+const format = @import("../format.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
 
 pub const Method = enum { euclid, sqeuclid, size, cityblock, chebychev, minkowski, power };
 pub const VarDef = enum { df, n, wdf, weight };
-pub const Level = enum { interval, ratio };
+pub const Level = enum { interval, ratio, ordinal };
+/// VAR ORDER= for ordinal variables (p.2745); DATA = DSORDER.
+pub const Order = enum { asc, desc, ascfmt, desfmt, data };
 /// STD= methods with a closed-form scale. Location never matters for the
 /// implemented (translation-invariant) distances, so only scales are kept.
 pub const Std = enum { none, std, mean, range, midrange, sum, euclen, ustd, maxabs };
 
-pub const Variable = struct { col: usize, level: Level, std: Std, weight: f64 };
+pub const Variable = struct { col: usize, level: Level, std: Std, weight: f64, order: Order = .asc };
 
 pub const Spec = struct {
     input: proc.ProcInput,
@@ -53,6 +56,8 @@ pub const Spec = struct {
     vardef: VarDef = .df,
     mult: f64 = 1,
     add: f64 = 0,
+    /// RANKSCORE=INDEX (default MIDRANK, p.2741).
+    rank_index: bool = false,
     vars: []const Variable = &.{},
     id: ?usize = null,
     copy: []const usize = &.{},
@@ -161,7 +166,7 @@ fn parseVar(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: u
         const l = line(t, i);
         if (!at(t, i, .name)) return invalid(cx, t, i);
         const word = t[i].text;
-        const level: Level = if (eq(word, "interval")) .interval else if (eq(word, "ratio")) .ratio else if (eq(word, "ordinal") or eq(word, "nominal") or eq(word, "anominal"))
+        const level: Level = if (eq(word, "interval")) .interval else if (eq(word, "ratio")) .ratio else if (eq(word, "ordinal")) .ordinal else if (eq(word, "nominal") or eq(word, "anominal"))
             return gap(cx.diags, l, "PROC DISTANCE: the {s} level of measurement is not implemented (STAT-DISTANCE-003)", .{word})
         else
             return cx.diags.fail(error.ParseError, l, "PROC DISTANCE: {s} is not a level of measurement (ANOMINAL, NOMINAL, ORDINAL, INTERVAL or RATIO)", .{word});
@@ -178,13 +183,14 @@ fn parseVar(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: u
             const nl = names[j].line;
             for (try lists.next(a, ds, names, &j, cx.diags)) |n| {
                 const ci = ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, nl, "PROC DISTANCE: variable {s} in the VAR statement is not on the input data set", .{n});
-                if (ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, nl, "PROC DISTANCE: variable {s} has the {s} level of measurement and must be numeric", .{ n, word });
+                if (level != .ordinal and ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, nl, "PROC DISTANCE: variable {s} has the {s} level of measurement and must be numeric", .{ n, word });
                 for (into.items) |v| if (v.col == ci) return cx.diags.fail(error.ParseError, nl, "PROC DISTANCE: variable {s} appears more than once in the VAR statement", .{n});
                 if (has(cols.items, ci)) return cx.diags.fail(error.ParseError, nl, "PROC DISTANCE: variable {s} appears more than once in the VAR statement", .{n});
                 try cols.append(a, ci);
             }
         }
         var std_m: Std = .none;
+        var order: ?Order = null;
         var weights: std.ArrayList(f64) = .empty;
         if (slash < close) {
             var k = slash + 1;
@@ -220,7 +226,12 @@ fn parseVar(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: u
                         k = next;
                     }
                     if (weights.items.len == 0) return cx.diags.fail(error.ParseError, ol, "PROC DISTANCE: WEIGHTS= needs at least one weight", .{});
-                } else if (eq(opt, "missing") or eq(opt, "absent") or eq(opt, "order")) {
+                } else if (eq(opt, "order")) {
+                    if (level != .ordinal) return gap(cx.diags, ol, "PROC DISTANCE: ORDER= on a non-ordinal variable list is not verified against SAS output", .{});
+                    const ow = if (at(t, k + 2, .name)) t[k + 2].text else return invalid(cx, t, k + 2);
+                    order = if (eq(ow, "asc") or eq(ow, "ascending")) .asc else if (eq(ow, "desc") or eq(ow, "descending")) .desc else if (eq(ow, "ascfmt") or eq(ow, "ascformatted")) .ascfmt else if (eq(ow, "desfmt") or eq(ow, "desformatted")) .desfmt else if (eq(ow, "data") or eq(ow, "dsorder")) .data else return cx.diags.fail(error.ParseError, ol, "PROC DISTANCE: ORDER={s} is not ASCENDING, DESCENDING, ASCFORMATTED, DESFORMATTED or DSORDER", .{ow});
+                    k += 3;
+                } else if (eq(opt, "missing") or eq(opt, "absent")) {
                     return gap(cx.diags, ol, "PROC DISTANCE: the VAR {s}= option is not implemented (STAT-DISTANCE-003)", .{opt});
                 } else return invalid(cx, t, k);
             }
@@ -229,10 +240,15 @@ fn parseVar(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: u
             .sum, .euclen, .ustd, .maxabs => return cx.diags.fail(error.ParseError, l, "Standardization methods such as SUM, EUCLEN, USTD or MAXABS are invalid for standardizing variables with interval level of measurement.", .{}),
             else => {},
         };
+        // Verified (SAS 9.4 run): the ordinal ERROR text.
+        if (level == .ordinal) switch (std_m) {
+            .sum, .euclen, .ustd, .maxabs => return cx.diags.fail(error.ParseError, l, "Standardization method such as SUM, EUCLEN, USTD, MAXABS, AGK and SPACING are invalid for standardizing variables with ordinal level of measurement.", .{}),
+            else => {},
+        };
         for (cols.items, 0..) |ci, k| {
             // p.2746: the last weight serves the remaining variables; extra weights are discarded.
             const w: f64 = if (weights.items.len == 0) 1 else weights.items[@min(k, weights.items.len - 1)];
-            try into.append(a, .{ .col = ci, .level = level, .std = std_m, .weight = w });
+            try into.append(a, .{ .col = ci, .level = level, .std = std_m, .weight = w, .order = order orelse .asc });
         }
         i = close + 1;
     }
@@ -294,7 +310,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(option, "vardef") and valued) {
             s.vardef = if (kw(t, i + 2, "df")) .df else if (kw(t, i + 2, "n")) .n else if (kw(t, i + 2, "wdf")) .wdf else if (kw(t, i + 2, "weight") or kw(t, i + 2, "wgt")) .weight else return cx.diags.fail(error.ParseError, l, "PROC DISTANCE: VARDEF= must be DF, N, WDF, WEIGHT or WGT", .{});
             i += 3;
-        } else if (valued and (eq(option, "absent") or eq(option, "initial") or eq(option, "rankscore") or eq(option, "outsdz"))) {
+        } else if (eq(option, "rankscore") and valued) {
+            if (kw(t, i + 2, "midrank")) s.rank_index = false else if (kw(t, i + 2, "index")) s.rank_index = true else return cx.diags.fail(error.ParseError, l, "PROC DISTANCE: RANKSCORE= must be MIDRANK or INDEX", .{});
+            i += 3;
+        } else if (valued and (eq(option, "absent") or eq(option, "initial") or eq(option, "outsdz"))) {
             return gap(cx.diags, l, "PROC DISTANCE: the {s}= option is not implemented (STAT-DISTANCE-003/004)", .{t[i].text});
         } else if (valued) {
             return invalid(cx, t, i);
@@ -405,7 +424,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 
 /// Scale of one variable over the selected observations (p.2748 formulas).
 /// Returns null when the scale is zero or undefined.
-fn scale(s: Spec, v: Variable, rows: []const []const Value, use: []const bool) ?f64 {
+fn scale(s: Spec, v: Variable, xs: []const f64, rows: []const []const Value, use: []const bool) ?f64 {
     var n: f64 = 0;
     var sw: f64 = 0;
     var swx: f64 = 0;
@@ -413,9 +432,8 @@ fn scale(s: Spec, v: Variable, rows: []const []const Value, use: []const bool) ?
     var lo = std.math.inf(f64);
     var hi = -std.math.inf(f64);
     var maxabs: f64 = 0;
-    for (rows, use) |row, u| {
+    for (rows, use, xs) |row, u, x| {
         if (!u) continue;
-        const x = row[v.col].num;
         if (std.math.isNan(x)) continue;
         const f: f64 = if (s.freq) |ci| @floor(row[ci].num) else 1;
         const w: f64 = if (s.weight) |ci| row[ci].num else 1;
@@ -439,11 +457,11 @@ fn scale(s: Spec, v: Variable, rows: []const []const Value, use: []const bool) ?
         .std => blk: {
             const mean = swx / sw;
             var css: f64 = 0;
-            for (rows, use) |row, u| {
-                if (!u or std.math.isNan(row[v.col].num)) continue;
+            for (rows, use, xs) |row, u, x| {
+                if (!u or std.math.isNan(x)) continue;
                 const f: f64 = if (s.freq) |ci| @floor(row[ci].num) else 1;
                 const w: f64 = if (s.weight) |ci| row[ci].num else 1;
-                const dx = row[v.col].num - mean;
+                const dx = x - mean;
                 css += f * w * dx * dx;
             }
             if (!(d > 0)) return null;
@@ -490,6 +508,90 @@ pub fn proximity(s: Spec, x: []const f64, y: []const f64) ?f64 {
         .chebychev => acc,
         .minkowski, .power => std.math.pow(f64, acc * adj, 1 / s.r),
     };
+}
+
+fn isMissing(v: Value) bool {
+    return switch (v) {
+        .num => |x| std.math.isNan(x),
+        .str => |text| std.mem.trim(u8, text, " ").len == 0,
+    };
+}
+
+/// Rank scores of one ORDINAL variable (pp.2741, 2745, 2747), all verified
+/// against SAS 9.4 runs on invented data:
+/// - missing values (blank character values) get a missing score;
+/// - an observation with FREQ < 1 / missing gets a missing score and does not
+///   count, even when its category also occurs with FREQ >= 1; FREQ is
+///   truncated; WEIGHT never affects the scores;
+/// - MIDRANK: cumulative FREQ count before the category + (count + 1) / 2;
+///   INDEX: 1, 2, ... per category present;
+/// - ASCFMT/DESFMT group and order character values by formatted value;
+///   numeric variables always use unformatted values;
+/// - ORDER=DATA scores every observation by its observation number (ties,
+///   FREQ and RANKSCORE= do not matter).
+fn rankScores(cx: proc.ProcCtx, l0: usize, s: Spec, v: Variable, ds: *const Dataset, rows: []const []const Value, col: []f64) diag.Error!void {
+    const a = cx.arena;
+    const info = ds.columns.items[v.col];
+    const counts = try a.alloc(f64, rows.len);
+    for (rows, counts, col) |row, *f, *x| {
+        f.* = if (s.freq) |ci| (if (std.math.isNan(row[ci].num)) 0 else @floor(row[ci].num)) else 1;
+        x.* = std.math.nan(f64);
+        if (f.* < 1) f.* = 0;
+    }
+    if (v.order == .data) {
+        for (rows, counts, col, 0..) |row, f, *x, r| {
+            if (isMissing(row[v.col])) return proc.failGap(cx.diags, l0, "PROC DISTANCE: ORDER=DATA with missing values of {s} is not verified against SAS output", .{info.name});
+            if (f >= 1) x.* = @floatFromInt(r + 1);
+        }
+        return;
+    }
+    // Category keys: unformatted numbers, or trailing-trimmed text.
+    const fmt_char = info.type != .num and (v.order == .ascfmt or v.order == .desfmt);
+    const keys = try a.alloc([]const u8, rows.len);
+    for (rows, keys) |row, *k| {
+        k.* = "";
+        if (info.type != .num) {
+            const raw = row[v.col];
+            k.* = if (fmt_char and info.format != null) try format.apply(a, raw, info.format.?) else raw.str;
+            k.* = std.mem.trimEnd(u8, k.*, " ");
+        }
+    }
+    const desc = v.order == .desc or v.order == .desfmt;
+    const Ctx = struct {
+        rows: []const []const Value,
+        keys: []const []const u8,
+        col: usize,
+        num: bool,
+        fn cmp(c: @This(), i: usize, j: usize) std.math.Order {
+            if (c.num) return std.math.order(c.rows[i][c.col].num, c.rows[j][c.col].num);
+            return std.mem.order(u8, c.keys[i], c.keys[j]);
+        }
+    };
+    const ctx: Ctx = .{ .rows = rows, .keys = keys, .col = v.col, .num = info.type == .num };
+    var idx: std.ArrayList(usize) = .empty;
+    for (rows, counts, 0..) |row, f, r| if (f >= 1 and !isMissing(row[v.col])) try idx.append(a, r);
+    const Sorter = struct {
+        fn less(c: Ctx, i: usize, j: usize) bool {
+            return c.cmp(i, j) == .lt;
+        }
+        fn more(c: Ctx, i: usize, j: usize) bool {
+            return c.cmp(i, j) == .gt;
+        }
+    };
+    if (desc) std.mem.sort(usize, idx.items, ctx, Sorter.more) else std.mem.sort(usize, idx.items, ctx, Sorter.less);
+    var before: f64 = 0;
+    var category: f64 = 0;
+    var k: usize = 0;
+    while (k < idx.items.len) {
+        var e = k;
+        var cnt: f64 = 0;
+        while (e < idx.items.len and ctx.cmp(idx.items[k], idx.items[e]) == .eq) : (e += 1) cnt += counts[idx.items[e]];
+        category += 1;
+        const score = if (s.rank_index) category else before + (cnt + 1) / 2;
+        for (idx.items[k..e]) |r| col[r] = score;
+        before += cnt;
+        k = e;
+    }
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
@@ -567,11 +669,28 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var carried: std.ArrayList(usize) = .empty;
     for (s.by_cols) |ci| try carried.append(a, ci);
     for (s.copy) |ci| if (!has(carried.items, ci)) try carried.append(a, ci);
-    for ([_]?usize{ s.id, s.freq, s.weight }) |opt| if (opt) |ci| if (!has(carried.items, ci)) try carried.append(a, ci);
+    // Verified (SAS 9.4 run, ordinal variables): an ignored WEIGHT statement
+    // (no standardization) does not carry the WEIGHT variable to OUT=.
+    var ord_unstd = false;
+    for (s.vars) |v| if (v.level == .ordinal) {
+        ord_unstd = true;
+    };
+    for (s.vars) |v| if (v.std != .none) {
+        ord_unstd = false;
+    };
+    const carry_weight: ?usize = if (ord_unstd) null else s.weight;
+    for ([_]?usize{ s.id, s.freq, carry_weight }) |opt| if (opt) |ci| if (!has(carried.items, ci)) try carried.append(a, ci);
     const o = try a.create(Dataset);
     o.* = Dataset.init(a, member);
     for (carried.items) |ci| _ = try o.addColumnLike(ds.columns.items[ci].name, ds.columns.items[ci]);
-    for (names.items) |nm| {
+    for (names.items) |nm0| {
+        var nm = nm0;
+        // Verified (SAS 9.4 run): an ID-named distance variable equal to the
+        // FREQ variable's name gets the suffix 2 (FREQ f, ID value f -> f2).
+        if (s.freq) |fc| if (s.id != null and eq(nm, ds.columns.items[fc].name)) {
+            nm = try std.fmt.allocPrint(a, "{s}2", .{nm});
+            for (names.items) |other| if (eq(other, nm)) return gap(cx.diags, l0, "PROC DISTANCE: distance variable {s} collides with another; the rule is not verified", .{nm});
+        };
         if (o.indexOf(nm) != null) return gap(cx.diags, l0, "PROC DISTANCE: distance variable {s} collides with a carried variable; the rule is not verified", .{nm});
         _ = try o.addColumn(nm, .num);
     }
@@ -581,6 +700,21 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     o.ds_type = "DISTANCE";
 
     const p = s.vars.len;
+    var any_ordinal = false;
+    for (s.vars) |v| if (v.level == .ordinal) {
+        any_ordinal = true;
+        const vn = ds.columns.items[v.col].name;
+        // Verified (SAS 9.4 run): a later BY group reuses the first group's
+        // scores by position instead of ranking its own values; not emulated.
+        if (s.by_cols.len > 0) return gap(cx.diags, l0, "PROC DISTANCE: ORDINAL variables with a BY statement are not implemented (SAS reuses the first BY group's rank scores)", .{});
+        if (v.std != .none and s.weight != null) return gap(cx.diags, l0, "PROC DISTANCE: standardizing ORDINAL variable {s} with a WEIGHT statement is not verified against SAS output", .{vn});
+        if (s.nomiss and (v.std != .none or s.freq != null)) return gap(cx.diags, l0, "PROC DISTANCE: NOMISS with a standardized or FREQ-weighted ORDINAL variable is not verified against SAS output", .{});
+        if (v.order == .data and s.input.srcobs != null) return gap(cx.diags, l0, "PROC DISTANCE: ORDER=DATA on a filtered input (WHERE, OBS=, FIRSTOBS=) is not verified against SAS output", .{});
+        if ((v.order == .ascfmt or v.order == .desfmt) and ds.columns.items[v.col].type == .num)
+            try cx.diags.warnStatus(l0, "Because Variable {s} is numeric, it will be sorted by unformatted values.", .{vn});
+    };
+    // Verified (SAS 9.4 run, ordinal variable, no standardization).
+    if (any_ordinal and !any_std and s.weight != null) try cx.diags.warnStatus(l0, "No standardization is required. The WEIGHT Statement will be ignored.", .{});
     for (groups) |g| {
         const n = g.rows.len;
         // Observations entering location/scale estimates (pp.2748, 2756).
@@ -588,20 +722,31 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const complete = try a.alloc(bool, n);
         for (g.rows, use, complete) |row, *u, *c| {
             c.* = true;
-            for (s.vars) |v| if (std.math.isNan(row[v.col].num)) {
+            for (s.vars) |v| if (isMissing(row[v.col])) {
                 c.* = false;
             };
             const f: f64 = if (s.freq) |ci| row[ci].num else 1;
             const w: f64 = if (s.weight) |ci| row[ci].num else 1;
             u.* = f >= 1 and w > 0 and (!s.nomiss or c.*);
         }
+        // Raw values per variable (column-major): ordinal variables carry
+        // their rank scores.
+        const xs = try a.alloc(f64, n * p);
+        for (s.vars, 0..) |v, j| {
+            const col = xs[j * n .. (j + 1) * n];
+            if (v.level == .ordinal) {
+                try rankScores(cx, l0, s, v, ds, g.rows, col);
+            } else for (g.rows, col) |row, *x| {
+                x.* = row[v.col].num;
+            }
+        }
         const scales = try a.alloc(f64, p);
-        for (s.vars, scales) |v, *sc| {
+        for (s.vars, scales, 0..) |v, *sc, j| {
             if (v.std == .none) {
                 sc.* = 1 / nostd_mult;
                 continue;
             }
-            sc.* = scale(s, v, g.rows, use) orelse {
+            sc.* = scale(s, v, xs[j * n .. (j + 1) * n], g.rows, use) orelse {
                 // Verified (SAS 9.4 run, STD=STD on a constant variable): two
                 // WARNINGs and no OUT= data set. ponytail: the scale is treated
                 // as undefined when zero or not computable, like the constant case.
@@ -615,8 +760,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             if (v.std != .none) sc.* /= s.mult;
         }
         const z = try a.alloc(f64, n * p);
-        for (g.rows, 0..) |row, r| for (s.vars, 0..) |v, j| {
-            z[r * p + j] = row[v.col].num / scales[j];
+        for (0..n) |r| for (0..p) |j| {
+            z[r * p + j] = xs[j * n + r] / scales[j];
         };
         for (g.rows, 0..) |row, r| {
             const values = try a.alloc(Value, o.columns.items.len);

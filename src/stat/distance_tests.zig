@@ -186,6 +186,9 @@ test "STAT-DISTANCE-001 user errors and loud gaps via captured diagnostics" {
         "proc distance data=s out=o; var interval(x); id x; run;", // ID must be character
         "proc distance data=s out=o; var interval(x); freq c; run;",
         "proc distance data=s out=o method=l(0); var interval(x); run;",
+        "proc distance data=s out=o; var ordinal(x / std=sum); run;", // SAS ERROR: SUM invalid for ordinal
+        "proc distance data=s out=o rankscore=bogus; var ordinal(x); run;",
+        "proc distance data=s out=o; var ordinal(x / order=bogus); run;",
     };
     for (user) |src| {
         diag.resetGap();
@@ -196,7 +199,11 @@ test "STAT-DISTANCE-001 user errors and loud gaps via captured diagnostics" {
         "proc distance data=s out=o stdonly; var interval(x); run;",
         "proc distance data=s out=o method=gower; var interval(x); run;",
         "proc distance data=s out=o method=djaccard; var interval(x); run;",
-        "proc distance data=s out=o; var ordinal(x); run;",
+        "proc distance data=s out=o; var ordinal(x); by g; run;", // SAS reuses the first group's scores
+        "proc distance data=s out=o; var ordinal(x / std=std); weight w; run;",
+        "proc distance data=s out=o nomiss; var ordinal(x / std=range); run;",
+        "proc distance data=s out=o; var ordinal(x / order=data); run;", // ORDER=DATA with a missing value
+        "proc distance data=s(where=(x>1)) out=o; var ordinal(z / order=data); run;", // ORDER=DATA on filtered input
         "proc distance data=s out=o; var nominal(c); run;",
         "proc distance data=s out=o; var interval(x / std=mad); run;",
         "proc distance data=s out=o; var interval(x / missing=0); run;",
@@ -205,7 +212,7 @@ test "STAT-DISTANCE-001 user errors and loud gaps via captured diagnostics" {
         "proc distance data=s(where=(g='B' or x=1)) out=o; var interval(x); by g; id id; run;", // ID with a later BY group larger than the first
         "proc distance data=s(where=(x=1 or g='B')) out=o; var interval(x / std=std); by g; run;", // undefined scale inside a BY group (group A has one obs)
         "proc distance data=s out=o; var interval(x / std=std weights=2 to 1 by 1); run;", // non-increasing TO/BY list
-        "proc distance data=s out=o rankscore=index; var interval(x); run;",
+        "proc distance data=s out=o; var ordinal(x) nominal(c); run;",
         "proc distance data=s out=o; var interval(x / order=desc); run;",
         "proc distance data=s out=o absent=0; var interval(x); run;",
         "proc distance data=s out=o; var anominal(c / absent='NA'); run;",
@@ -357,4 +364,23 @@ test "STAT-COMMON-019 proximity kernel: symmetry, zero diagonal, hand-calculated
     const eu: distance.Spec = .{ .input = undefined, .method = .euclid, .vars = &vars };
     try expectEqual(distance.proximity(cb, &pts[0], &pts[1]).?, distance.proximity(cb, &pts[2], &pts[3]).?);
     try expect(distance.proximity(eu, &pts[0], &pts[1]).? < distance.proximity(eu, &pts[2], &pts[3]).?);
+}
+
+test "STAT-DISTANCE-001 ORDINAL midrank scores with FREQ (hand mathematics, rules from SAS 9.4 runs)" {
+    var e: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer e.arena.deinit();
+    try e.init();
+    // x = 1,2,4,7,3,.,6,8 with f = 1,2,0,1,1,1,1.7,. : counted values 1(1) 2(2)
+    // 3(1) 6(1) 7(1) -> midranks 1, 2.5, 4, 5, 6; f < 1 / missing and a
+    // missing x score missing.
+    const o = try e.run("proc distance data=s out=o method=cityblock shape=square; var ordinal(x); freq f; run;");
+    const want = [_]f64{ 1, 2.5, nan, 6, 4, nan, 5, nan };
+    for (want, 0..) |wr, r| for (want, 0..) |wc, c| {
+        const got = o.rows.items[r][1 + c].num;
+        if (std.math.isNan(wr) or std.math.isNan(wc)) try expect(std.math.isNan(got)) else try std.testing.expectApproxEqAbs(@abs(wr - wc), got, 1e-12);
+    };
+    // RANKSCORE=INDEX numbers the five counted categories 1..5.
+    const oi = try e.run("proc distance data=s out=o method=cityblock shape=square rankscore=index; var ordinal(x / order=desc); freq f; run;");
+    try std.testing.expectApproxEqAbs(@as(f64, 4), oi.rows.items[0][1 + 3].num, 1e-12); // x=1 (5) vs x=7 (1)
+    try std.testing.expectApproxEqAbs(@as(f64, 1), oi.rows.items[4][1 + 6].num, 1e-12); // x=3 (3) vs x=6 (2)
 }
