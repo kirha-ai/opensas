@@ -27,3 +27,7 @@ proc power; twosamplemeans meandiff=1 groupweights=(-1 2) stddev=1.2 ntotal=30 p
 /* SAS: syntax errors for an unknown option and an unknown statement */
 proc power; onesamplemeans mean=1 stddev=1 ntotal=10 power=. bogus=3; run;
 proc power; bogusstatement mean=1; run;
+/* SAS: The GROUPMEANS option must contain exactly 2 groups. (a repeated crossing) */
+proc power; twosamplemeans groupmeans=13 | 14 groupmeans=13 | 15 stddev=1.2 ntotal=30 power=.; run;
+/* SAS: The two varieties of the GROUPMEANS option cannot be used simultaneously. */
+proc power; twosamplemeans groupmeans=(13 14) groupmeans=12 | 15 16 stddev=1.2 ntotal=30 power=.; run;

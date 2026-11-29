@@ -22,3 +22,5 @@ proc power; onesamplemeans nfrac nfractional mean=8 stddev=40 ntotal=. power=.8;
 proc power; twosamplemeans groupmeans=(13 14.5) nulldiff=0.5 stddev=1.2 ntotal=30 power=.; run;
 proc power; onesamplemeans mean=8 nullmean=0 2 stddev=40 ntotal=150 power=.; run;
 proc power; twosamplemeans groupmeans=(13 15) (12 15) nulldiff=0 0.5 stddev=1.2 1.7 groupweights=(1 1) (2 3) alpha=0.05 0.01 power=0.8 0.9 ntotal=.; run;
+proc power; twosamplemeans groupmeans=(13, 14) stddev=1.2 ntotal=30 power=.; run;
+proc power; twosamplemeans test=diff dist=normal sides=2 nulldiff=0 alpha=0.05 groupmeans=(13 14) stddev=1.2 groupweights=(1 1) ntotal=30 power=.; run;

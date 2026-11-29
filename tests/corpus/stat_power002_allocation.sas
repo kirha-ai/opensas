@@ -35,3 +35,6 @@ proc power; twosamplemeans meandiff=100 stddev=1 ntotal=. power=.9; run;
 proc power; twosamplemeans nfractional meandiff=100 stddev=1 ntotal=. power=.9; run;
 proc power; onesamplemeans nfractional mean=100 stddev=1 ntotal=. power=.9; run;
 proc power; twosamplemeans nfractional groupmeans=(10 12) stddev=3 groupweights=(1.5 2.5) ntotal=20 40.5 power=.; run;
+proc power; onesamplemeans nfractional mean=1 stddev=1 ntotal=10.5 power=.; run;
+proc power; twosamplemeans meandiff=1 stddev=1.2 groupweights=1 2 | 1 3 ntotal=. power=.9; run;
+proc power; twosamplemeans nfractional meandiff=1 stddev=1.2 groupweights=(1 2) ntotal=. power=.9; run;
