@@ -308,3 +308,106 @@ test "STAT-COMMON-021 DESIGNROLE: a zero role with a nonmissing response is a us
     // SAS/STAT 15.4 log text (GLMSELECT probe).
     try t_.expect(std.mem.indexOf(u8, r, "In the EFFECT L2 = LAG statement, zero values of the DESIGNROLE variable role must correspond to observations where the response value is missing.") != null);
 }
+
+// Lag DETAILS tables. Expected text is transcribed verbatim from SAS/STAT 15.4
+// PROC GLMSELECT listings (LINESIZE=160) of the same invented data; the
+// probe programs are described in the COMMON-021 tracker note.
+const want_P2 = "Information for Lag Effect L2\n\nNumber of lags               2\nPeriod Variable         period\nLagged Variable      treatment\nWithin Variable 1            g\nWithin Variable 2      subject\n\n\nDesign of treatment for Lag Effect L2\n \n                    --period---\nsubject        g    1    2    3\n\nJoey           1    A    A    C\nSheila         1    B    C    B\nAthena         2    A         A\nGelindo        2    A    B    B\n";
+const want_P3 = "Information for Lag Effect MyLongLagName\n\nNumber of lags                  1\nPeriod Variable            period\nLagged Variable         treatment\nDesign Role Variable            r\nWithin Variable           subject\n\n\nDesign of treatment for Lag Effect MyLongLagName\n \nDesign                 -----period-----\nRole        subject    1    2    3    4\n\nFit         Athena     A         A     \nFit         Gelindo    A    B    B     \nFit         Joey       A    A    C     \nFit         Sheila     B    C    B     \n---------------------------------------\nPredict     Joey                      A\n";
+const want_P4 = "Information for Lag Effect Lag\n\nNumber of lags             1\nPeriod Variable       period\nLagged Variable    treatment\nWithin Variable      subject\n\n\nDesign of treatment for Lag Effect Lag\n \n           --period---\nsubject    1    2    3\n\nAthena     A         A\nGelindo    A    B    B\nJoey       A    A    C\nSheila     B    C    B\n";
+const want_Q1 = "Information for Lag Effect Lg\n\nNumber of lags            1\nPeriod Variable      period\nLagged Variable         trt\nWithin Variable 1         s\nWithin Variable 2         w\n\n\nDesign of trt for Lag Effect Lg\n \n               -----period------\ns         w    10     20     30\n\nAl       10    Ctl    Trt    A  \nAl      200    A      Ctl    Trt\nBo       10    A      Ctl    Trt\nCy      200    Trt    A      Ctl\n";
+const want_Q2 = "Information for Lag Effect Lg\n\nNumber of lags               1\nPeriod Variable         period\nLagged Variable           ntrt\nDesign Role Variable         r\nWithin Variable 1            w\nWithin Variable 2            c\nWithin Variable 3            s\n\n\n           Design of ntrt for Lag Effect Lg\n \nDesign                          ---------period--------\nRole        c    s         w       10       20       30\n\nFit         x    Al       10        1        3        2\nFit         y    Bo       10        2        1        3\nFit         x    Al      200        1        2        3\nFit         z    Cy      200        1        2        3\n";
+
+const Cell = union(enum) { s: []const u8, n: f64 };
+fn table(a: A, names: []const []const u8, types: []const u8, data: []const []const Cell) !Dataset {
+    var ds = Dataset.init(a, "lagd");
+    for (names, types) |nm, ty| _ = try ds.addColumn(nm, if (ty == 'n') .num else .char);
+    for (data) |row| {
+        const vals = try a.alloc(Value, row.len);
+        for (row, vals) |c, *v| v.* = switch (c) {
+            .s => |x| .{ .str = x },
+            .n => |x| .{ .num = x },
+        };
+        try ds.appendRow(vals);
+    }
+    return ds;
+}
+fn S(x: []const u8) Cell {
+    return .{ .s = x };
+}
+fn N(x: f64) Cell {
+    return .{ .n = x };
+}
+/// subject period treatment y g (+ r): the p.427 design with a two-level g.
+fn pData(a: A, predict: bool) !Dataset {
+    const base = [_][6]Cell{
+        .{ S("Sheila"), N(1), S("B"), N(3), N(1), N(1) }, .{ S("Joey"), N(1), S("A"), N(4), N(1), N(1) },
+        .{ S("Athena"), N(1), S("A"), N(5), N(2), N(1) }, .{ S("Gelindo"), N(1), S("A"), N(2), N(2), N(1) },
+        .{ S("Sheila"), N(2), S("C"), N(6), N(1), N(1) }, .{ S("Joey"), N(2), S("A"), N(3), N(1), N(1) },
+        .{ S("Athena"), N(2), S(""), N(7), N(2), N(1) },  .{ S("Gelindo"), N(2), S("B"), N(5), N(2), N(1) },
+        .{ S("Sheila"), N(3), S("B"), N(8), N(1), N(1) }, .{ S("Joey"), N(3), S("C"), N(2), N(1), N(1) },
+        .{ S("Athena"), N(3), S("A"), N(6), N(2), N(1) }, .{ S("Gelindo"), N(3), S("B"), N(9), N(2), N(1) },
+    };
+    var rows: std.ArrayList([]const Cell) = .empty;
+    for (&base) |*r| try rows.append(a, r);
+    if (predict) try rows.append(a, &.{ S("Joey"), N(4), S("A"), N(nan), N(1), N(0) });
+    return table(a, &.{ "subject", "period", "treatment", "y", "g", "r" }, "cncnnn", rows.items);
+}
+/// s w period trt ntrt y r c.
+fn qData(a: A) !Dataset {
+    const base = [_][8]Cell{
+        .{ S("Al"), N(10), N(10), S("Ctl"), N(1), N(3), N(1), S("x") },  .{ S("Bo"), N(10), N(10), S("A"), N(2), N(4), N(1), S("y") },
+        .{ S("Al"), N(10), N(20), S("Trt"), N(3), N(5), N(1), S("x") },  .{ S("Bo"), N(10), N(20), S("Ctl"), N(1), N(2), N(1), S("y") },
+        .{ S("Al"), N(10), N(30), S("A"), N(2), N(6), N(1), S("x") },    .{ S("Bo"), N(10), N(30), S("Trt"), N(3), N(3), N(1), S("y") },
+        .{ S("Al"), N(200), N(10), S("A"), N(1), N(7), N(1), S("x") },   .{ S("Al"), N(200), N(20), S("Ctl"), N(2), N(5), N(1), S("x") },
+        .{ S("Al"), N(200), N(30), S("Trt"), N(3), N(8), N(1), S("x") }, .{ S("Cy"), N(200), N(10), S("Trt"), N(1), N(2), N(1), S("z") },
+        .{ S("Cy"), N(200), N(20), S("A"), N(2), N(9), N(1), S("z") },   .{ S("Cy"), N(200), N(30), S("Ctl"), N(3), N(4), N(1), S("z") },
+    };
+    var rows: std.ArrayList([]const Cell) = .empty;
+    for (&base) |*r| try rows.append(a, r);
+    return table(a, &.{ "s", "w", "period", "trt", "ntrt", "y", "r", "c" }, "cnncnnnc", rows.items);
+}
+fn details(a: A, ds: *const Dataset, classes: []const usize, src: []const u8) ![]const u8 {
+    var d = diag.Diagnostics.init(a);
+    const s = try parseSrc(a, &d, ds, classes, src);
+    try t_.expect(s.body.lag.details);
+    return ce.renderLagDetails(a, &d, ds, ds.rows.items, s.name, s.body.lag, 1);
+}
+
+test "STAT-COMMON-021 lag DETAILS: information and design tables match SAS" {
+    var arena = std.heap.ArenaAllocator.init(t_.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const p = try pData(a, false);
+    try t_.expectEqualStrings(want_P4, try details(a, &p, &.{2}, "effect Lag = lag(treatment / within=subject period=period details);"));
+    // NLAG=2, WITHIN=(g subject): sorted by g then subject, character column shown first.
+    try t_.expectEqualStrings(want_P2, try details(a, &p, &.{2}, "effect L2 = lag(treatment / within=(g subject) period=period nlag=2 details);"));
+    // DESIGNROLE= with a scoring row at a period only the Predict group has.
+    const pr = try pData(a, true);
+    try t_.expectEqualStrings(want_P3, try details(a, &pr, &.{2}, "effect MyLongLagName = lag(treatment / within=subject period=period designrole=r details);"));
+    const q = try qData(a);
+    // Wider character values, numeric WITHIN= and PERIOD= values.
+    try t_.expectEqualStrings(want_Q1, try details(a, &q, &.{3}, "effect Lg = lag(trt / within=(s w) period=period details);"));
+    // Numeric lagged variable, three WITHIN= variables, DESIGNROLE= without Predict rows.
+    try t_.expectEqualStrings(want_Q2, try details(a, &q, &.{4}, "effect Lg = lag(ntrt / within=(w c s) period=period designrole=r details);"));
+}
+
+test "STAT-COMMON-021 lag DETAILS: unverified shapes are D-009 gaps" {
+    var arena = std.heap.ArenaAllocator.init(t_.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var q = try qData(a);
+    diag.resetGap();
+    defer diag.resetGap();
+    // A numeric WITHIN= value wider than the observed width 5.
+    @constCast(q.rows.items[0])[1] = .{ .num = 123456 };
+    @constCast(q.rows.items[2])[1] = .{ .num = 123456 };
+    try t_.expectError(error.ParseError, details(a, &q, &.{3}, "effect Lg = lag(trt / within=(s w) period=period details);"));
+    try t_.expect(diag.gapHit());
+    diag.resetGap();
+    // A format on the lagged variable.
+    var f = try qData(a);
+    f.columns.items[3].format = "$5.";
+    try t_.expectError(error.ParseError, details(a, &f, &.{3}, "effect Lg = lag(trt / within=(s w) period=period details);"));
+    try t_.expect(diag.gapHit());
+}

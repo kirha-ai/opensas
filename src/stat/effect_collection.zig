@@ -7,9 +7,10 @@
 //! Parsing and column construction only; the column block is the shared
 //! `effect_constructed.Built` type so a consuming PROC appends every
 //! constructed effect the same way.
-//! ponytail: standalone like effect_constructed.zig (COMMON-022); the DETAILS
-//! tables are parsed into the spec but not rendered (their layout is not on
-//! the cited pages) — a consumer must gap a DETAILS request.
+//! ponytail: standalone like effect_constructed.zig (COMMON-022). The lag
+//! DETAILS tables render through `renderLagDetails` (layout observed in real
+//! SAS); the collection DETAILS table is rendered by its consumer. A consumer
+//! that does not render a DETAILS request must gap it.
 //! ponytail: behaviour the cited pages do not state (a repeated option, a
 //! repeated variable, a numeric PERIOD= whose formatted order differs from
 //! its numeric order, missing WITHIN=/PERIOD=/DESIGNROLE= values, a non-CLASS
@@ -321,6 +322,206 @@ pub fn checkDesignRole(d: D, ds: *const Dataset, rows: []const []const Value, g:
         if (row[ci].num == 0 and !missingValue(row[response]))
             return d.fail(error.ParseError, line, "In the EFFECT {s} = LAG statement, zero values of the DESIGNROLE variable {s} must correspond to observations where the response value is missing.", .{ name, ds.columns.items[ci].name });
     }
+}
+
+/// Lag DETAILS (p.428: "a table that shows the lag design matrix"): the
+/// "Information for Lag Effect" and "Design of <var> for Lag Effect" tables
+/// in the LINESIZE listing layout SAS/STAT 15.4 prints under PROC GLMSELECT
+/// (ODS LagInfo / LagDesign; probed with real SAS, recorded in the COMMON-021
+/// tracker note). Returns the text after the consumer's page header, ending
+/// with the last design row's newline. Observed rules: WITHIN= columns show
+/// the character variables first, then the numeric ones (each group in
+/// WITHIN= order) while subjects sort by the WITHIN= list in its own order;
+/// character columns are left-aligned at max(name, values) width, numeric
+/// columns right-aligned at width 5; columns are 4 apart; data rows are padded
+/// to the table width, header rows are trimmed; DESIGNROLE= adds a width-8
+/// "Design Role" column (Fit/Predict) and a dashed rule before the Predict
+/// rows; a missing lagged value or an absent observation is a blank cell.
+/// ponytail: only the observed shapes render; a label or format on any
+/// involved variable, a numeric value or name wider than 5, a numeric WITHIN=
+/// variable whose formatted order differs from its numeric order, or a
+/// period span narrower than its spanning header is a D-009 gap.
+pub fn renderLagDetails(a: A, d: D, ds: *const Dataset, rows: []const []const Value, name: []const u8, g: Lag, line: usize) diag.Error![]const u8 {
+    const cols = ds.columns.items;
+    const lag_built = try buildLag(a, d, ds, rows, name, g, line); // validates the design
+    const fit_row = lag_built.fit_row;
+    var involved: std.ArrayList(usize) = .empty;
+    try involved.appendSlice(a, &.{ g.variable, g.period });
+    try involved.appendSlice(a, g.within);
+    if (g.designrole) |ci| try involved.append(a, ci);
+    for (involved.items) |ci| if (cols[ci].label != null or cols[ci].format != null)
+        return gap(d, line, "lag DETAILS for variable {s} with a label or format is not verified", .{cols[ci].name});
+    const lv = try levels.build(a, ds, rows, g.variable, .{ .order = .formatted, .missing = .exclude });
+    const per = try levels.build(a, ds, rows, g.period, .{ .order = .formatted, .missing = .exclude });
+    const wl = try a.alloc(levels.Levels, g.within.len);
+    for (g.within, wl) |ci, *m| {
+        m.* = try levels.build(a, ds, rows, ci, .{ .order = .formatted, .missing = .exclude });
+        if (cols[ci].type == .num) {
+            for (m.levels, 0..) |level, k| if (k > 0 and !(level.value.num > m.levels[k - 1].value.num))
+                return gap(d, line, "WITHIN= variable {s}: formatted order differs from numeric order; SAS subject ordering is not verified", .{cols[ci].name});
+        }
+    }
+    const num_lag = cols[g.variable].type == .num;
+    var o: std.ArrayList(u8) = .empty;
+
+    // Information for Lag Effect.
+    const nlag_text = try std.fmt.allocPrint(a, "{d}", .{g.nlag});
+    var labels: std.ArrayList([]const u8) = .empty;
+    var values: std.ArrayList([]const u8) = .empty;
+    try labels.appendSlice(a, &.{ "Number of lags", "Period Variable", "Lagged Variable" });
+    try values.appendSlice(a, &.{ nlag_text, cols[g.period].name, cols[g.variable].name });
+    if (g.designrole) |ci| {
+        try labels.append(a, "Design Role Variable");
+        try values.append(a, cols[ci].name);
+    }
+    for (g.within, 1..) |ci, k| {
+        try labels.append(a, if (g.within.len == 1) "Within Variable" else try std.fmt.allocPrint(a, "Within Variable {d}", .{k}));
+        try values.append(a, cols[ci].name);
+    }
+    var lw: usize = 0;
+    var vw: usize = 0;
+    for (labels.items, values.items) |l, v| {
+        lw = @max(lw, l.len);
+        vw = @max(vw, v.len);
+    }
+    try center(a, &o, try std.fmt.allocPrint(a, "Information for Lag Effect {s}", .{name}), lw + vw + 4);
+    try o.appendSlice(a, "\n\n");
+    for (labels.items, values.items) |l, v| {
+        try pad(a, &o, l, lw, false);
+        try pad(a, &o, v, vw + 4, true);
+        try o.append(a, '\n');
+    }
+
+    // Design of <var> for Lag Effect: columns are role?, WITHIN= (character
+    // first), then one per period level.
+    const Col = struct { head: []const u8, width: usize, right: bool };
+    var table: std.ArrayList(Col) = .empty;
+    if (g.designrole != null) try table.append(a, .{ .head = "Role", .width = 8, .right = false });
+    var shown: std.ArrayList(usize) = .empty; // index into g.within
+    for (g.within, 0..) |ci, k| if (cols[ci].type != .num) try shown.append(a, k);
+    for (g.within, 0..) |ci, k| if (cols[ci].type == .num) try shown.append(a, k);
+    for (shown.items) |k| {
+        const c = cols[g.within[k]];
+        if (c.type == .num) {
+            if (c.name.len > 5) return gap(d, line, "lag DETAILS for a numeric WITHIN= variable name longer than 5 characters is not verified", .{});
+            for (wl[k].levels) |level| if (level.label.len > 5) return gap(d, line, "lag DETAILS for numeric WITHIN= values wider than 5 characters is not verified", .{});
+            try table.append(a, .{ .head = c.name, .width = 5, .right = true });
+        } else {
+            var w = c.name.len;
+            for (wl[k].levels) |level| w = @max(w, level.label.len);
+            try table.append(a, .{ .head = c.name, .width = w, .right = false });
+        }
+    }
+    const first_period = table.items.len;
+    var vmax: usize = 0;
+    for (lv.levels) |level| vmax = @max(vmax, level.label.len);
+    for (per.levels) |level| {
+        if (num_lag) {
+            if (vmax > 5 or level.label.len > 5) return gap(d, line, "lag DETAILS for numeric lagged values or periods wider than 5 characters is not verified", .{});
+            try table.append(a, .{ .head = level.label, .width = 5, .right = true });
+        } else try table.append(a, .{ .head = level.label, .width = @max(vmax, level.label.len), .right = false });
+    }
+    var start: usize = 0; // column of the first period
+    var total: usize = 0;
+    for (table.items, 0..) |c, k| {
+        if (k == first_period) start = total + (if (k > 0) @as(usize, 4) else 0);
+        total += c.width + (if (k > 0) @as(usize, 4) else 0);
+    }
+    const span = total - start;
+    const pname = cols[g.period].name;
+    if (span < pname.len + 2) return gap(d, line, "lag DETAILS whose period columns are narrower than the spanning header are not verified", .{});
+    try o.appendSlice(a, "\n\n");
+    try center(a, &o, try std.fmt.allocPrint(a, "Design of {s} for Lag Effect {s}", .{ cols[g.variable].name, name }), total);
+    try o.appendSlice(a, "\n \n");
+    // Spanning header; centring rounds down over character columns and up
+    // over numeric ones (both observed).
+    var head1: std.ArrayList(u8) = .empty;
+    if (g.designrole != null) try head1.appendSlice(a, "Design");
+    try head1.appendNTimes(a, ' ', start - head1.items.len);
+    const free = span - pname.len;
+    const lead = if (num_lag) (free + 1) / 2 else free / 2;
+    try head1.appendNTimes(a, '-', lead);
+    try head1.appendSlice(a, pname);
+    try head1.appendNTimes(a, '-', free - lead);
+    try o.appendSlice(a, head1.items);
+    try o.append(a, '\n');
+    var head2: std.ArrayList(u8) = .empty;
+    for (table.items, 0..) |c, k| {
+        if (k > 0) try head2.appendSlice(a, "    ");
+        try pad(a, &head2, c.head, c.width, c.right);
+    }
+    try o.appendSlice(a, std.mem.trimEnd(u8, head2.items, " "));
+    try o.appendSlice(a, "\n\n");
+
+    // Subjects per design role group, sorted by the WITHIN= list.
+    const n = rows.len;
+    const key = try a.alloc([]const usize, n);
+    for (0..n) |i| {
+        const kk = try a.alloc(usize, g.within.len);
+        for (wl, kk) |m, *x| x.* = m.row_to_level[i].?;
+        key[i] = kk;
+    }
+    const Ctx = struct {
+        key: []const []const usize,
+        fn less(cx: @This(), x: usize, y: usize) bool {
+            return std.mem.order(usize, cx.key[x], cx.key[y]) == .lt;
+        }
+    };
+    for ([_]bool{ true, false }) |group| {
+        var subjects: std.ArrayList(usize) = .empty; // representative row
+        for (0..n) |i| {
+            if (fit_row[i] != group) continue;
+            var seen = false;
+            for (subjects.items) |j| if (std.mem.eql(usize, key[i], key[j])) {
+                seen = true;
+                break;
+            };
+            if (!seen) try subjects.append(a, i);
+        }
+        if (subjects.items.len == 0) continue;
+        std.mem.sort(usize, subjects.items, Ctx{ .key = key }, Ctx.less);
+        if (!group) {
+            try o.appendNTimes(a, '-', total);
+            try o.append(a, '\n');
+        }
+        for (subjects.items) |i| {
+            var k: usize = 0;
+            if (g.designrole != null) {
+                try pad(a, &o, if (group) "Fit" else "Predict", 8, false);
+                k = 1;
+            }
+            for (shown.items) |wk| {
+                try o.appendSlice(a, if (k > 0) "    " else "");
+                const c = table.items[k];
+                try pad(a, &o, wl[wk].levels[key[i][wk]].label, c.width, c.right);
+                k += 1;
+            }
+            for (0..per.levels.len) |p| {
+                const c = table.items[k];
+                var cell: []const u8 = "";
+                for (0..n) |j| {
+                    if (fit_row[j] != group or per.row_to_level[j].? != p or !std.mem.eql(usize, key[i], key[j])) continue;
+                    if (lv.row_to_level[j]) |l| cell = lv.levels[l].label;
+                    break;
+                }
+                try o.appendSlice(a, if (k > 0) "    " else "");
+                try pad(a, &o, cell, c.width, c.right);
+                k += 1;
+            }
+            try o.append(a, '\n');
+        }
+    }
+    return o.items;
+}
+
+fn pad(a: A, o: *std.ArrayList(u8), text: []const u8, width: usize, right: bool) !void {
+    if (right and text.len < width) try o.appendNTimes(a, ' ', width - text.len);
+    try o.appendSlice(a, text);
+    if (!right and text.len < width) try o.appendNTimes(a, ' ', width - text.len);
+}
+fn center(a: A, o: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    if (width > text.len) try o.appendNTimes(a, ' ', (width - text.len) / 2);
+    try o.appendSlice(a, text);
 }
 
 test {
