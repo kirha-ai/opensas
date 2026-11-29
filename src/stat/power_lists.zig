@@ -81,14 +81,23 @@ pub fn keywords(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error![]
     return result.toOwnedSlice(cx.arena);
 }
 
-pub const Dimension = enum(usize) { sides, null_value, alpha, effect, sigma, n, power };
-pub const dimension_count = 7;
+/// Internal option order of the mean analyses (S154 OUTPUTORDER=INTERNAL):
+/// SIDES, NULL, ALPHA, GROUPMEANS/MEAN/MEANDIFF, STDDEV, GROUPWEIGHTS, NTOTAL, POWER.
+pub const Dimension = enum(usize) { sides, null_value, alpha, mean1, effect, sigma, weight1, weight2, n, power };
+pub const dimension_count = 10;
 pub const Grid = struct {
-    axes: [dimension_count][]const ?f64 = .{ &.{2}, &.{0}, &.{0.05}, &.{null}, &.{null}, &.{null}, &.{null} },
+    axes: [dimension_count][]const ?f64 = .{ &.{2}, &.{0}, &.{0.05}, &.{null}, &.{null}, &.{null}, &.{1}, &.{1}, &.{null}, &.{null} },
+    /// link[j]=k: axis j is the first member of a matched group list whose
+    /// second member is axis k; both advance together (one scenario per group).
+    link: [dimension_count]?usize = .{null} ** dimension_count,
+    /// A matched list of several groups is tabulated member by member even
+    /// when one member is constant (SAS 9.4 reference: Weight1 = 1 in all rows).
+    column: [dimension_count]bool = .{false} ** dimension_count,
     pub fn size(g: Grid, cx: proc.ProcCtx) diag.Error!usize {
         var n: usize = 1;
-        for (g.axes) |axis| {
+        for (g.axes, 0..) |axis, j| {
             if (axis.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC POWER: empty scenario axis", .{});
+            if (g.link[j] != null) continue;
             if (axis.len > maximum_scenarios / n) return proc.failGap(cx.diags, 0, "PROC POWER: Cartesian scenario count exceeds the implemented size limit", .{});
             n *= axis.len;
         }
@@ -98,21 +107,54 @@ pub const Grid = struct {
     /// option order in source. Duplicates are retained as distinct scenarios.
     pub fn row(g: Grid, index: usize) [dimension_count]?f64 {
         var result: [dimension_count]?f64 = undefined;
+        var at_index: [dimension_count]usize = undefined;
         var n = index;
         var j: usize = dimension_count;
         while (j > 0) {
             j -= 1;
-            result[j] = g.axes[j][n % g.axes[j].len];
+            if (g.link[j] != null) continue;
+            at_index[j] = n % g.axes[j].len;
+            result[j] = g.axes[j][at_index[j]];
             n /= g.axes[j].len;
         }
+        for (g.link, 0..) |partner, k| if (partner) |p| {
+            result[k] = g.axes[k][at_index[p]];
+        };
         return result;
     }
     pub fn varying(g: Grid) [dimension_count]bool {
         var result: [dimension_count]bool = undefined;
-        for (g.axes, 0..) |axis, j| result[j] = axis.len > 1;
+        for (g.axes, 0..) |axis, j| result[j] = axis.len > 1 or g.column[j];
         return result;
     }
 };
+pub const Groups = struct { first: []const ?f64, second: []const ?f64, matched: bool };
+/// Two-group grouped-number-list (S154 physical p.7851): matched
+/// `(a b) (c d)` groups, or crossed `a-list | b-list`.
+pub fn groups(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error!Groups {
+    if (at(t, i.*, .lparen)) {
+        var first: std.ArrayList(?f64) = .empty;
+        var second: std.ArrayList(?f64) = .empty;
+        while (at(t, i.*, .lparen)) {
+            i.* += 1;
+            if (first.items.len == maximum_scenarios) return proc.failGap(cx.diags, 0, "PROC POWER: scenario list exceeds the implemented size limit", .{});
+            try first.append(cx.arena, try scalar(cx, t, i));
+            if (at(t, i.*, .comma)) i.* += 1;
+            try second.append(cx.arena, try scalar(cx, t, i));
+            if (!at(t, i.*, .rparen)) return invalid(cx, t, i.*, "a two-group analysis needs exactly two values in each parenthesized group");
+            i.* += 1;
+        }
+        return .{ .first = try first.toOwnedSlice(cx.arena), .second = try second.toOwnedSlice(cx.arena), .matched = true };
+    }
+    if (!numeric(t, i.*)) return invalid(cx, t, i.*, "expected a grouped number list");
+    const first = try numbers(cx, t, i);
+    if (!at(t, i.*, .pipe)) return invalid(cx, t, i.*, "a grouped number list needs (a b) groups or a | b crossing with one list per group");
+    i.* += 1;
+    if (!numeric(t, i.*)) return invalid(cx, t, i.*, "expected a number list after |");
+    const second = try numbers(cx, t, i);
+    if (at(t, i.*, .pipe)) return invalid(cx, t, i.*, "a two-group analysis takes exactly two crossed lists");
+    return .{ .first = first, .second = second, .matched = false };
+}
 
 test "STAT-POWER-008 DOLIST endpoints ordering missing and keyword boundaries" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

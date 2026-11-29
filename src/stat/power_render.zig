@@ -6,33 +6,67 @@ const engine = @import("power.zig");
 const Scenario = engine.Scenario;
 const Result = engine.Result;
 const lists = @import("power_lists.zig");
-fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, result: Result, varying: [lists.dimension_count]bool) diag.Error!void {
-    const n = result.sample_size;
+const D = lists.Dimension;
+fn label(s: Scenario, dimension: D) []const u8 {
+    return switch (dimension) {
+        .sides => "Number of Sides",
+        .null_value => if (s.kind == .one_sample) "Null Mean" else "Null Difference",
+        .alpha => "Alpha",
+        .mean1 => "Group 1 Mean",
+        .effect => if (s.kind == .one_sample) "Mean" else if (s.group_means) "Group 2 Mean" else "Mean Difference",
+        .sigma => "Standard Deviation",
+        .weight1 => "Group 1 Weight",
+        .weight2 => "Group 2 Weight",
+        .n => "Total Sample Size",
+        .power => "Nominal Power",
+    };
+}
+fn fixedValue(s: Scenario, dimension: D) ?f64 {
+    return switch (dimension) {
+        .sides => 2,
+        .null_value => s.null_difference,
+        .alpha => s.alpha,
+        .mean1 => if (s.group_means) s.mean1 else null,
+        .effect => s.difference,
+        .sigma => s.sigma,
+        .weight1 => if (s.kind == .two_sample) s.weight1 else null,
+        .weight2 => if (s.kind == .two_sample) s.weight2 else null,
+        .n => s.n,
+        .power => s.power,
+    };
+}
+fn supplied(s: Scenario, dimension: D) bool {
+    return switch (dimension) {
+        .sides => s.sides_explicit,
+        .null_value => s.null_explicit,
+        .alpha => s.alpha_explicit,
+        .weight1, .weight2 => s.weights_explicit,
+        else => true,
+    };
+}
+/// Fixed elements list supplied parameters before defaults, each in the
+/// documented internal order (S154 physical pp.7824 and 7855; SAS 9.4 runs
+/// place supplied group weights between STDDEV and NTOTAL/POWER).
+fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists.dimension_count]bool) diag.Error!void {
     try out.appendSlice(cx.arena, "The POWER Procedure\n");
     try out.appendSlice(cx.arena, if (s.kind == .one_sample) "One-Sample t Test for Mean\n" else "Two-Sample t Test for Mean Difference\n");
     try out.appendSlice(cx.arena, "\nFixed Scenario Elements\n\nDistribution Normal\nMethod Exact\n");
-    const mean_label = if (s.kind == .one_sample) "Mean" else "Mean Difference";
-    const null_label = if (s.kind == .one_sample) "Null Mean" else "Null Difference";
-    // Fixed elements list supplied parameters before defaults, each in the
-    // documented internal order (S154 physical pp.7824 and 7855).
-    if (s.sides_explicit and !varying[@intFromEnum(lists.Dimension.sides)]) try out.appendSlice(cx.arena, "Number of Sides 2\n");
-    if (s.null_explicit and !varying[@intFromEnum(lists.Dimension.null_value)]) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {d}\n", .{ null_label, s.null_difference }));
-    if (s.alpha_explicit and !varying[@intFromEnum(lists.Dimension.alpha)]) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Alpha {d}\n", .{s.alpha}));
-    if (!varying[@intFromEnum(lists.Dimension.effect)]) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {d}\n", .{ mean_label, s.difference.? }));
-    if (!varying[@intFromEnum(lists.Dimension.sigma)]) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Standard Deviation {d}\n", .{s.sigma.?}));
-    if (!(if (s.n == null) varying[@intFromEnum(lists.Dimension.power)] else varying[@intFromEnum(lists.Dimension.n)])) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {d}\n", .{ if (s.n == null) "Nominal Power" else "Total Sample Size", if (s.n == null) s.power.? else n }));
-    if (!s.sides_explicit and !varying[@intFromEnum(lists.Dimension.sides)]) try out.appendSlice(cx.arena, "Number of Sides 2\n");
-    if (!s.null_explicit and !varying[@intFromEnum(lists.Dimension.null_value)]) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {d}\n", .{ null_label, s.null_difference }));
-    if (!s.alpha_explicit and !varying[@intFromEnum(lists.Dimension.alpha)]) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Alpha {d}\n", .{s.alpha}));
-    if (s.kind == .two_sample) try out.appendSlice(cx.arena, "Group 1 Weight 1\nGroup 2 Weight 1\n");
+    for ([_]bool{ true, false }) |pass| for (0..lists.dimension_count) |j| {
+        const dimension: D = @enumFromInt(j);
+        if (varying[j] or supplied(s, dimension) != pass) continue;
+        const v = fixedValue(s, dimension) orelse continue;
+        try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{s} {d}\n", .{ label(s, dimension), v }));
+    };
     try out.appendSlice(cx.arena, "\n");
 }
-
-pub fn scalar(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, result: Result) diag.Error!void {
-    try fixed(cx, out, s, result, .{false} ** lists.dimension_count);
-    const n = result.sample_size;
-    const power = result.power;
-    if (s.n == null) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Computed N Total\n\nActual N\nPower Total\n\n{d:.3} {d:.0}\n\n", .{ power, n })) else try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Computed Power\n\nPower\n\n{d:.3}\n", .{power}));
+/// SAS 9.4 prints powers outside [0.001, 0.999] as bounds (2026-11-29 runs):
+/// one-sample mean=1 stddev=1 gives 0.999 at N=27 and >.999 at N=28, whose
+/// exact power still rounds to 0.999, so the comparison is on the unrounded
+/// value; at the null, alpha=0.0005 gives <.001 and alpha=0.0012 gives 0.001.
+pub fn probability(a: std.mem.Allocator, p: f64) ![]const u8 {
+    if (p > 0.999) return ">.999";
+    if (p < 0.001) return "<.001";
+    return std.fmt.allocPrint(a, "{d:.3}", .{p});
 }
 
 fn precision(values: []const ?f64) usize {
@@ -60,35 +94,42 @@ fn numeric(a: std.mem.Allocator, x: ?f64, digits: usize) ![]const u8 {
         else => std.fmt.allocPrint(a, "{d}", .{v}),
     };
 }
-pub fn scenarios(cx: proc.ProcCtx, out: *std.ArrayList(u8), rows: []const Scenario, results: []const Result, grid: lists.Grid) diag.Error!void {
+/// One listing for one analysis statement: scalar when nothing varies.
+pub fn listing(cx: proc.ProcCtx, out: *std.ArrayList(u8), rows: []const Scenario, results: []const Result, grid: lists.Grid) diag.Error!void {
     const varying = grid.varying();
     const s = rows[0];
-    try fixed(cx, out, s, results[0], varying);
-    try out.appendSlice(cx.arena, if (s.n == null) "Computed N Total\n\n" else "Computed Power\n\n");
-    const upper = [lists.dimension_count][]const u8{ "Number", "Null", "", if (s.kind == .one_sample) "" else "Mean", "Std", "N", "Nominal" };
-    const lower = [lists.dimension_count][]const u8{ "Sides", if (s.kind == .one_sample) "Mean" else "Diff", "Alpha", if (s.kind == .one_sample) "Mean" else "Diff", "Dev", "Total", "Power" };
+    var table = false;
+    for (varying) |v| table = table or v;
+    try fixed(cx, out, s, varying);
+    const inverse = s.n == null;
+    const fractional = inverse and s.nfractional;
+    try out.appendSlice(cx.arena, if (fractional) "Computed Ceiling N Total\n\n" else if (inverse) "Computed N Total\n\n" else "Computed Power\n\n");
+    const upper = [lists.dimension_count][]const u8{ "", "Null", "", "", if (s.kind == .one_sample or s.group_means) "" else "Mean", "Std", "", "", "N", "Nominal" };
+    const lower = [lists.dimension_count][]const u8{ "Sides", if (s.kind == .one_sample) "Mean" else "Diff", "Alpha", "Mean1", if (s.kind == .one_sample) "Mean" else if (s.group_means) "Mean2" else "Diff", "Dev", "Weight1", "Weight2", "Total", "Power" };
     for (varying, 0..) |include, j| if (include and upper[j].len > 0) {
         try out.appendSlice(cx.arena, upper[j]);
         try out.appendSlice(cx.arena, " ");
     };
-    if (s.n == null) try out.appendSlice(cx.arena, "Actual N");
-    try out.appendSlice(cx.arena, "\nIndex ");
+    if (inverse) try out.appendSlice(cx.arena, if (fractional) "Fractional Actual Ceiling" else "Actual N");
+    try out.appendSlice(cx.arena, "\n");
+    if (table) try out.appendSlice(cx.arena, "Index ");
     for (varying, 0..) |include, j| if (include) {
         try out.appendSlice(cx.arena, lower[j]);
         try out.appendSlice(cx.arena, " ");
     };
-    try out.appendSlice(cx.arena, if (s.n == null) "Power Total\n\n" else "Power\n\n");
+    try out.appendSlice(cx.arena, if (fractional) "N Total Power N Total\n\n" else if (inverse) "Power Total\n\n" else "Power\n\n");
     var digits: [lists.dimension_count]usize = undefined;
     for (grid.axes, 0..) |axis, j| digits[j] = precision(axis);
     for (results, 0..) |result, index| {
-        try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{d} ", .{index + 1}));
+        if (table) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{d} ", .{index + 1}));
         const row = grid.row(index);
         for (varying, 0..) |include, j| if (include) {
             try out.appendSlice(cx.arena, try numeric(cx.arena, row[j], digits[j]));
             try out.appendSlice(cx.arena, " ");
         };
-        try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{d:.3}", .{result.power}));
-        if (s.n == null) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, " {d:.0}", .{result.sample_size}));
+        if (result.fractional) |x| try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "{d:.6} ", .{x}));
+        try out.appendSlice(cx.arena, try probability(cx.arena, result.power));
+        if (inverse) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, " {d:.0}", .{result.sample_size}));
         try out.appendSlice(cx.arena, "\n");
     }
     try out.appendSlice(cx.arena, "\n");
@@ -114,5 +155,20 @@ test "STAT-POWER-008 tiny signed scenario values survive mixed zero columns" {
         const restored = try std.fmt.parseFloat(f64, text);
         try t.expectEqual(value.?, restored);
         if (value.? != 0) try t.expect(restored != 0);
+    }
+}
+
+test "STAT-POWER-002 probabilities outside the three-decimal range print as bounds" {
+    const t = std.testing;
+    const means = @import("power_means.zig");
+    const d: means.Design = .{ .kind = .one_sample, .difference = 1, .sigma = 1 };
+    // SAS 9.4 listing: N=27 0.999, N=28 >.999 (exact value below 0.9995).
+    try t.expect(d.power(27) <= 0.999 and d.power(27) >= 0.9985);
+    try t.expect(d.power(28) > 0.999 and d.power(28) < 0.9995);
+    const Case = struct { p: f64, text: []const u8 };
+    for ([_]Case{ .{ .p = d.power(27), .text = "0.999" }, .{ .p = d.power(28), .text = ">.999" }, .{ .p = 1, .text = ">.999" }, .{ .p = 0.0005, .text = "<.001" }, .{ .p = 0.0012, .text = "0.001" }, .{ .p = 0.05, .text = "0.050" } }) |c| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        try t.expectEqualStrings(c.text, try probability(arena.allocator(), c.p));
     }
 }

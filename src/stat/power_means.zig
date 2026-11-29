@@ -11,14 +11,24 @@ pub const Design = struct {
     difference: f64,
     sigma: f64,
     alpha: f64 = 0.05,
+    /// Two-sample allocation: fraction of the total sample in group 1.
+    /// Pooled t noncentrality is N*w1*w2*(difference/sigma)^2 (S154 physical
+    /// p.7903, TEST=DIFF); w1=w2=1/2 gives the balanced N/4 factor exactly.
+    weight1: f64 = 0.5,
+    /// Multiple of the reduced integer group-weight sum that an executable
+    /// total sample size must be (2 when balanced); one sample ignores it.
+    multiple: f64 = 2,
     pub fn valid(d: Design) bool {
-        return std.math.isFinite(d.difference) and std.math.isFinite(d.sigma) and d.sigma > 0 and std.math.isFinite(d.alpha) and d.alpha > 0 and d.alpha < 1;
+        return std.math.isFinite(d.difference) and std.math.isFinite(d.sigma) and d.sigma > 0 and std.math.isFinite(d.alpha) and d.alpha > 0 and d.alpha < 1 and d.weight1 > 0 and d.weight1 < 1 and d.multiple >= 2;
+    }
+    fn factor(d: Design) f64 {
+        return if (d.kind == .one_sample) 1 else d.weight1 * (1 - d.weight1);
     }
     pub fn minimumN(d: Design) f64 {
         return if (d.kind == .one_sample) 2 else 4;
     }
     pub fn executable(d: Design, n: f64) f64 {
-        return if (d.kind == .one_sample) @ceil(n) else executableN(n);
+        return if (d.kind == .one_sample) @ceil(n) else d.multiple * @ceil(n / d.multiple);
     }
     pub fn power(d: Design, n: f64) f64 {
         if (!d.valid() or !std.math.isFinite(n) or n <= (if (d.kind == .one_sample) @as(f64, 1) else 2)) return std.math.nan(f64);
@@ -30,9 +40,10 @@ pub const Design = struct {
         // contains the requested critical value before using its result.
         if (1 - d.alpha == 1 or f.betaI(df / (df + 1e7), df / 2, 0.5) > d.alpha) return std.math.nan(f64);
         const critical = f.bisectCdf(.f, 1 - d.alpha, 1, df, 0, 1e7);
-        const nc = n * std.math.pow(f64, d.difference / d.sigma, 2) / (if (d.kind == .one_sample) @as(f64, 1) else 4);
-        if (!std.math.isFinite(nc) or nc > 1000) return std.math.nan(f64); // explicit numerical domain, never fabricated power=1
+        const nc = n * std.math.pow(f64, d.difference / d.sigma, 2) * d.factor();
+        if (!std.math.isFinite(nc) or nc > 2e6) return std.math.nan(f64); // explicit numerical domain, never fabricated power=1
         const z = df / (df + critical);
+        if (nc > 1000) return centred(z, df, nc / 2);
         if (nc == 0) return f.betaI(z, df / 2, 0.5);
         const lambda = nc / 2;
         var weight = @exp(-lambda);
@@ -49,13 +60,41 @@ pub const Design = struct {
         return std.math.nan(f64);
     }
     pub fn sampleSize(d: Design, target: f64) solver.Result {
-        const minimum = d.minimumN();
+        // SAS 9.4 searches fractional totals down to 0.9 error degrees of
+        // freedom: a huge effect reports Fractional N Total 1.900000 (one
+        // sample) or 2.900000 (two samples) (2026-11-29 runs). A target met
+        // at this bound is `target_below_range` with x at the bound.
+        const minimum: f64 = if (d.kind == .one_sample) 1.9 else 2.9;
         if (!d.valid() or !std.math.isFinite(target) or target <= 0 or target >= 1) return .{ .status = .invalid_input, .x = minimum, .value = std.math.nan(f64), .lower = minimum, .upper = minimum, .iterations = 0 };
         var upper: f64 = minimum;
         while (upper < 1e7 and d.power(upper) < target) upper *= 2;
         return solver.invert(d, Design.power, target, minimum, upper, .{});
     }
 };
+/// The same Poisson mixture summed outward from its mode, for noncentrality
+/// whose leading weight exp(-lambda) underflows. Weights are evaluated in
+/// logarithms; each direction stops when a weight falls below 1e-18 of the
+/// modal weight, past which the neglected mass is below 1e-15.
+fn centred(z: f64, df: f64, lambda: f64) f64 {
+    const mode = @floor(lambda);
+    const log_mode = -lambda + mode * @log(lambda) - f.lgammaOf(mode + 1);
+    var total: f64 = 0;
+    var j = mode;
+    var weight = @exp(log_mode);
+    const floor_weight = weight * 1e-18;
+    while (weight > floor_weight) : (j += 1) {
+        total += weight * f.betaI(z, df / 2, 0.5 + j);
+        weight *= lambda / (j + 1);
+    }
+    j = mode;
+    weight = @exp(log_mode);
+    while (j >= 1 and weight > floor_weight) {
+        weight *= j / lambda;
+        j -= 1;
+        total += weight * f.betaI(z, df / 2, 0.5 + j);
+    }
+    return @min(1, total);
+}
 pub fn executableN(continuous: f64) f64 {
     return 2 * @ceil(continuous / 2);
 }
@@ -89,7 +128,7 @@ test "STAT-COMMON-018 exact power null, symmetry, continuous inversion and execu
 fn conditionalPower(d: Design, n: f64, intervals: usize) f64 {
     const df = n - (if (d.kind == .one_sample) @as(f64, 1) else 2);
     const c = @sqrt(f.bisectCdf(.f, 1 - d.alpha, 1, df, 0, 1e7));
-    const delta = @sqrt(n) * d.difference / ((if (d.kind == .one_sample) @as(f64, 1) else 2) * d.sigma);
+    const delta = @sqrt(n * d.factor()) * d.difference / d.sigma;
     const upper = @sqrt(df) + 12;
     const h = upper / @as(f64, @floatFromInt(intervals));
     var sum: f64 = if (df == 1) @sqrt(@as(f64, 2) / std.math.pi) else 0;
@@ -154,4 +193,68 @@ test "STAT-POWER-002 one-sample inverse preserves executable rounding and direct
     try t.expectEqual(@ceil(root.x), n);
     try t.expectApproxEqAbs(d.power(150), (Design{ .kind = .one_sample, .difference = -8, .sigma = 40 }).power(150), 1e-14);
     try t.expectApproxEqAbs(d.power(150), (Design{ .kind = .one_sample, .difference = 4, .sigma = 20 }).power(150), 1e-14);
+}
+
+test "STAT-POWER-002 small unequal-allocation and one-sample cases agree with independent integration" {
+    const t = std.testing;
+    // Smaller cases with a manual calculation that shares no code with the
+    // noncentral F series: condition on the chi variate and integrate two
+    // normal tails (conditionalPower). SAS 9.4 prints 0.537 for
+    // twosamplemeans meandiff=2 stddev=1 groupweights=(1 3) ntotal=8 and
+    // 0.179 for onesamplemeans mean=1 stddev=1 ntotal=3 (2026-11-29 run).
+    const Case = struct { d: Design, n: f64, printed: f64 };
+    for ([_]Case{
+        .{ .d = .{ .difference = 2, .sigma = 1, .weight1 = 0.25, .multiple = 4 }, .n = 8, .printed = 0.537 },
+        .{ .d = .{ .kind = .one_sample, .difference = 1, .sigma = 1 }, .n = 3, .printed = 0.179 },
+        .{ .d = .{ .difference = 1, .sigma = 1.2, .weight1 = 1.0 / 3.0, .multiple = 3 }, .n = 30, .printed = 0.547 },
+        .{ .d = .{ .difference = 1, .sigma = 1.2, .weight1 = 1.0 / 3.0, .multiple = 3 }, .n = 31.5, .printed = 0.569 },
+    }) |c| {
+        const coarse = conditionalPower(c.d, c.n, 16384);
+        const fine = conditionalPower(c.d, c.n, 32768);
+        try t.expectApproxEqAbs(coarse, fine, 1e-10);
+        try t.expectApproxEqAbs(fine, c.d.power(c.n), 2e-10);
+        try t.expect(@abs(c.d.power(c.n) - c.printed) < 0.0005);
+    }
+    // Allocation enters only through w1*w2: swapping the groups changes nothing,
+    // and equal weights reproduce the balanced design bit for bit.
+    const a: Design = .{ .difference = 1, .sigma = 1.2, .weight1 = 0.25 };
+    const b: Design = .{ .difference = 1, .sigma = 1.2, .weight1 = 0.75 };
+    try t.expectApproxEqAbs(a.power(40), b.power(40), 1e-14);
+    try t.expectEqual((Design{ .difference = 2, .sigma = 3 }).power(100), (Design{ .difference = 2, .sigma = 3, .weight1 = 1.0 / (1.0 + 1.0) }).power(100));
+    // Executable totals are multiples of the reduced weight sum.
+    try t.expectEqual(@as(f64, 72), (Design{ .difference = 1, .sigma = 1.2, .weight1 = 1.0 / 3.0, .multiple = 3 }).executable(70.065711));
+    try t.expectEqual(@as(f64, 84), (Design{ .difference = 1, .sigma = 1.2, .weight1 = 0.25, .multiple = 4 }).executable(82.665772));
+    // Fractional solutions of the SAS 15.4 reference listing (six decimals).
+    const root = (Design{ .difference = 1, .sigma = 1.2 }).sampleSize(0.9);
+    try t.expectEqual(solver.Status.converged, root.status);
+    try t.expect(@abs(root.x - 62.507429) < 5e-7);
+    const unequal = (Design{ .difference = 1, .sigma = 1.2, .weight1 = 1.0 / 3.0 }).sampleSize(0.9);
+    try t.expect(@abs(unequal.x - 70.065711) < 5e-7);
+}
+
+test "STAT-POWER-002 large noncentrality is summed from the Poisson mode and agrees across the switch" {
+    const t = std.testing;
+    // The two summation orders are the same series: compare them on both
+    // sides of the nc=1000 switch against the independent integration.
+    // N=2, alpha=0.01: noncentrality 2*effect^2 is 994.58 and 1003.52, and
+    // the power is near P(|Z| < 31.6/63.66) = 0.38, far from both 0 and 1.
+    for ([_]f64{ 22.3, 22.4 }) |effect| {
+        const d: Design = .{ .kind = .one_sample, .difference = effect, .sigma = 1, .alpha = 0.01 };
+        const direct = conditionalPower(d, 2, 65536);
+        try t.expectApproxEqAbs(direct, d.power(2), 1e-9);
+        try t.expect(d.power(2) > 0.3 and d.power(2) < 0.45);
+    }
+    const z: f64 = 0.3;
+    var series: f64 = 0;
+    var weight: f64 = @exp(-@as(f64, 40));
+    for (0..400) |j| {
+        const jf: f64 = @floatFromInt(j);
+        series += weight * f.betaI(z, 4.5, 0.5 + jf);
+        weight *= 40 / (jf + 1);
+    }
+    try t.expectApproxEqAbs(series, centred(z, 9, 40), 1e-13);
+    // Huge effects: power is one to working precision, never NaN or a gap.
+    try t.expect((Design{ .difference = 100, .sigma = 1 }).power(2.9) > 0.999);
+    try t.expect((Design{ .kind = .one_sample, .difference = 100, .sigma = 1 }).power(1.9) > 0.999);
+    try t.expect(std.math.isNan((Design{ .difference = 1e6, .sigma = 1 }).power(10)));
 }
