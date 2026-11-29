@@ -1,6 +1,4 @@
 # corpus assertions
 empty-listing
 stderr-count 1 input data sets with a _TYPE_ variable (TYPE=LINEAR, QUAD, MIXED or untyped) are not implemented
-stderr-count 1 a TYPE=CSSCP input data set without a VAR statement is not verified
-stderr-count 1 FREQ, WEIGHT or BY with a TYPE=CSSCP input data set is not verified
 stderr-count 1 this TYPE=CSSCP input data set (incomplete, missing or inconsistent _TYPE_ rows) is not verified

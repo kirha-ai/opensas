@@ -1,8 +1,9 @@
 /* expect-rc: 2
  * STAT-DISCRIM-001 close-out: what stays a loud D-009 gap (rc 2, no
- * listing). TYPE=LINEAR calibration input (STAT-DISCRIM-006); a TYPE=CSSCP
- * set without a VAR statement or with FREQ (not verified); an incomplete
- * TYPE=CSSCP set (a class without N). Invented data.
+ * listing). TYPE=LINEAR calibration input (STAT-DISCRIM-006); an incomplete
+ * TYPE=CSSCP set (a class without N). Typed input without VAR or with FREQ
+ * is analysed since close-out 2 (SAS 9.4 run; stat_discrim_format.sas).
+ * Invented data.
  */
 options nosyntaxcheck;
 data c1(type=csscp);
@@ -19,7 +20,5 @@ data c1(type=csscp);
 ;
 data lin(type=linear); set c1; run;
 proc discrim data=lin; class g; var y1 y2; run;
-proc discrim data=c1; class g; run;
-proc discrim data=c1; class g; var y1 y2; freq y1; run;
 data part(type=csscp); set c1; if g = 2 and _type_ = 'N' then delete; run;
 proc discrim data=part; class g; var y1 y2; run;

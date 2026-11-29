@@ -196,12 +196,18 @@ test "STAT-DISCRIM-001 duplicate declarations, TYPE=CSSCP input by hand, typed g
     try std.testing.expectApproxEqAbs(@as(f64, @log(3.2)), r.log_det, 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 7.8125), r.dist[1], 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, -7.65625), r.constant[1], 1e-12);
-    // Typed input without VAR, or with FREQ: not verified, loud gaps.
-    for ([_][]const u8{ "proc discrim data=cs; class g; run;", "proc discrim data=cs; class g; var x; freq x; run;" }) |src| {
-        diag.resetGap();
-        try std.testing.expectError(error.ParseError, discrim.parse(cx, try lex.tokenize(a, src, &d)));
-        try std.testing.expect(diag.gapHit());
-    }
+    // SAS 9.4 run (2026-11-29): without VAR the numeric variables are used;
+    // FREQ is ignored with a WARNING. Without VAR together with FREQ: gap.
+    diag.resetGap();
+    const nv = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; run;", &d));
+    try std.testing.expectEqualSlices(usize, &.{3}, nv.vars);
+    const before = d.count();
+    const fq = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; var x; freq x; run;", &d));
+    try std.testing.expectEqual(@as(?usize, null), fq.freq);
+    try std.testing.expectEqualStrings("FREQ statement is not allowed when DATA= data set is TYPE=CSSCP.", d.list.items[before].message);
+    try std.testing.expect(!diag.gapHit());
+    try std.testing.expectError(error.ParseError, discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; freq x; run;", &d)));
+    try std.testing.expect(diag.gapHit());
     // TYPE=LINEAR calibration input (STAT-DISCRIM-006): loud gap.
     ds.ds_type = "LINEAR";
     diag.resetGap();
