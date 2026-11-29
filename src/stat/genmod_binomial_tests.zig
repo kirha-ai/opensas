@@ -433,7 +433,7 @@ test "STAT-GENMOD-003 CLASS options: DESCENDING, ORDER=, REF= (GLM) level order 
         .{ .source = "proc genmod; class c; class c(desc); model r/n = c / dist=bin; run;", .rc = 2 },
         // CLASS options and NOINT outside the binomial model stay gaps.
         .{ .source = "proc genmod; class c(desc); model x = c; run;", .rc = 2 },
-        .{ .source = "proc genmod; model r = x / noint; run;", .rc = 2 },
+        .{ .source = "proc genmod; model r = x / noint; weight n; run;", .rc = 2 },
     };
     for (cases) |case| {
         var e: Env = .{ .arena = std.heap.ArenaAllocator.init(arena.allocator()) };

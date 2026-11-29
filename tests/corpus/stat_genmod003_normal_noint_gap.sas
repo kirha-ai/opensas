@@ -1,9 +1,9 @@
 /* expect-rc: 2
-   STAT-GENMOD-003 boundary: NOINT in the Normal model is implemented only
-   with a GLM CLASS main effect. With covariates only, SAS 9.4 prints a
-   Lagrange multiplier statistic whose rule is not established (2026-11-29:
-   "." for one covariate, 19.48 for two), so the step fails visibly (D-009
-   gap) and prints nothing. Data: invented. */
+   STAT-GENMOD-003 boundary: NOINT in the Normal model is implemented
+   (with a CLASS effect or covariates only), but not together with a WEIGHT
+   (or BY, FREQ, OUTPUT, EFFECTPLOT, LINK=LOG) statement, whose Lagrange
+   statistic is not verified. The step must fail visibly (D-009 gap) and
+   print nothing. Data: invented. */
 data t;
 input x r n;
 datalines;
@@ -16,4 +16,5 @@ datalines;
 ;
 proc genmod data=t;
 model x = r n / noint;
+weight n;
 run;
