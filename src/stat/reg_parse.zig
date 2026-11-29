@@ -69,6 +69,9 @@ pub const Spec = struct {
     typed_role: ?[]const u8 = null,
     /// STAT-REG-001: per-row weight column of an expanded set with SUMWGT.
     summary_weight: ?usize = null,
+    /// STAT-REGTYPED-001: per-BY-group moments fitted by reg_moment.zig (the
+    /// set then holds one placeholder row per group).
+    moments: []const typed.Moment = &.{},
 };
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -257,10 +260,13 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     const typed_raw_summary = ordinary_type;
     const reg_raw_type = ordinary_type or if (member_type) |ty| eq(ty, "CSSCP") or eq(ty, "DISTANCE") else false;
     const typed_type: ?[]const u8 = if (reg_raw_type) null else member_type;
+    var moments: []const typed.Moment = &.{};
     if (typed_type) |ty| {
         const kind = typed.kindOf(ty) orelse return proc.failGap(cx.diags, t[0].line, "PROC REG: TYPE={s} input data sets are not implemented", .{ty});
         const source = ds;
-        ds = try typed.expand(cx.arena, cx.diags, t[0].line, ds, kind, try typed.usage(cx.arena, t, i, ds));
+        var moment_list: std.ArrayList(typed.Moment) = .empty;
+        ds = try typed.expandMoments(cx.arena, cx.diags, t[0].line, ds, kind, try typed.usage(cx.arena, t, i, ds), &moment_list);
+        moments = moment_list.items;
         const stripped = try typed.strip(cx, t, i, ty, source);
         t = stripped.tokens;
         typed_role = stripped.role;
@@ -534,5 +540,5 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     if (code != null and (by.names.len > 0 or models.items.len != 1 or ridge.len > 0 or pcomit.len > 0 or models.items[0].selection.method != .none)) return proc.failGap(cx.diags, code.?.line, "PROC REG CODE for BY, multiple models, selection, RIDGE or IPC is not implemented", .{});
     const bcols = try cx.arena.alloc(usize, by.names.len);
     for (by.names, 0..) |n, j| bcols[j] = ds.indexOf(n).?;
-    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type, .typed_role = typed_role, .summary_weight = if (summary and !typed_raw_summary) ds.indexOf(typed.sumwgt_column) else null };
+    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type, .typed_role = typed_role, .summary_weight = if (summary and !typed_raw_summary) ds.indexOf(typed.sumwgt_column) else null, .moments = moments };
 }

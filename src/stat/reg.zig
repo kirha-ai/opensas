@@ -112,6 +112,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
 }
 
 fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepared: ?[]const FittedModel) diag.Error!void {
+    if (spec.moments.len > 0) return @import("reg_moment.zig").execute(cx, out, spec, prepared != null);
     if (prepared) |fits| if (spec.by.len != 0 or fits.len != spec.models.len) return cx.diags.fail(error.ExecError, 0, "PROC REG: inconsistent prepared model results", .{});
     const groups = try @import("by_groups.zig").checkedSlices(cx.arena, spec.ds, spec.by, spec.descending, spec.notsorted, cx.diags);
     if (groups.len == 0) return cx.diags.fail(error.ExecError, 0, "PROC REG: no observations", .{});
@@ -500,6 +501,7 @@ pub const Session = struct {
     /// from that statement. Crossproduct/missingness variables remain frozen.
     fn current(self: *Session, cx: proc.ProcCtx) diag.Error!Spec {
         if (self.spec.models.len == 0) return cx.diags.fail(error.ParseError, 0, "PROC REG: no current MODEL", .{});
+        if (self.spec.moments.len > 0) return proc.failGap(cx.diags, 0, "PROC REG: interactive statements on TYPE= input fitted from moments are not implemented", .{});
         for (self.spec.models) |model| if (model.selection.method != .none) return proc.failGap(cx.diags, 0, "PROC REG: interactive subset selection is not implemented", .{});
         if (self.spec.by.len > 0) return cx.diags.fail(error.ParseError, 0, "PROC REG: interactivity is disabled with BY processing", .{});
         const group = self.spec.models[self.spec.models.len - 1].statement_index;
@@ -939,4 +941,5 @@ test {
     _ = @import("reg_persistence_tests.zig");
     _ = @import("reg_resources_tests.zig");
     _ = @import("reg_typed.zig");
+    _ = @import("reg_moment.zig");
 }

@@ -17,10 +17,11 @@
 //! weight column `sumwgt_column`, applied by REG without a Weight line. Unequal N
 //! uses the smallest N of the variables the step names, with a NOTE; a
 //! CORR/COV set without MEAN takes every mean as 0, with a NOTE.
-//! ponytail: non-integer N, N below the number of variables plus one and
-//! an indefinite (pairwise) matrix cannot be expanded to observations (SAS
-//! prints fractional / zero error DF and `.` cells); a zero-mean set with
-//! N = 2k whose anchored mean is inexact, and SUMWGT in TYPE=UCOV, stay loud.
+//! STAT-REGTYPED-001: non-integer N, N below the number of variables plus
+//! one, an indefinite (pairwise) matrix and a zero-mean set with N = 2k whose
+//! anchored mean is inexact cannot be expanded to observations; for CORR/COV
+//! sets without SUMWGT they are collected as `Moment`s and fitted directly
+//! (reg_moment.zig). ponytail: SUMWGT in TYPE=UCOV stays loud (no SAS run).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -147,7 +148,30 @@ fn numbered(a: std.mem.Allocator, first: []const u8, last: []const u8) !?[]const
 
 const Notes = struct { zero_means: bool = false, unequal_n: bool = false };
 
+/// STAT-REGTYPED-001: the moments of one BY group that the observation
+/// expansion cannot represent (non-integer N, N below the number of variables
+/// plus one, an indefinite matrix, zero means with N = 2k and an inexact
+/// anchored mean). reg_moment.zig fits these directly; the expanded set then
+/// carries one placeholder row per group (BY keys and means). Matrix variable
+/// j is column `offset + j` of the expanded set.
+pub const Moment = struct {
+    n: f64,
+    offset: usize,
+    mean: []const f64,
+    /// Corrected crossproducts, k*k row-major.
+    cssp: []const f64,
+    /// The matrix has a Cholesky factor (positive semidefinite).
+    definite: bool,
+};
+
 pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *const Dataset, kind: Kind, use: Usage) diag.Error!*Dataset {
+    return expandMoments(a, d, line, ds, kind, use, null);
+}
+
+/// As `expand`; with `moments` the shapes the expansion cannot represent are
+/// collected there instead of failing (every group then goes through the
+/// moment path, so a BY set is never fitted two ways).
+pub fn expandMoments(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *const Dataset, kind: Kind, use: Usage, collected: ?*std.ArrayList(Moment)) diag.Error!*Dataset {
     const ti = ds.indexOf("_TYPE_") orelse return proc.failGap(d, line, "PROC REG: TYPE={s} input data sets are not implemented without _TYPE_ and _NAME_ variables", .{ds.ds_type orelse ""});
     const ni = ds.indexOf("_NAME_") orelse return proc.failGap(d, line, "PROC REG: TYPE={s} input data sets are not implemented without _TYPE_ and _NAME_ variables", .{ds.ds_type orelse ""});
     // Matrix variables: numeric columns named by a matrix row's _NAME_.
@@ -205,10 +229,26 @@ pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *cons
     var by_cols: std.ArrayList(usize) = .empty;
     for (use.by) |name| if (ds.indexOf(name)) |c| try by_cols.append(a, c);
     const member = try memberName(a, ds);
+    // First pass expands; a group that needs the moment path switches every
+    // group to it. The first pass is quiet; the second gives the diagnostics.
+    var force = false;
+    if (collected) |list| {
+        for (0..groups) |g| {
+            var notes: Notes = .{};
+            const slice = rows[bounds.items[g]..bounds.items[g + 1]];
+            try group(a, d, line, out, slice, keys.items, vars.items, ti, ni, icol, kind, ds, use, &notes, list, false, true);
+            if (list.items.len > 0) {
+                force = true;
+                break;
+            }
+        }
+        out.rows.clearRetainingCapacity();
+        list.clearRetainingCapacity();
+    }
     for (0..groups) |g| {
         var notes: Notes = .{};
         const slice = rows[bounds.items[g]..bounds.items[g + 1]];
-        try group(a, d, line, out, slice, keys.items, vars.items, ti, ni, icol, kind, ds, use, &notes);
+        try group(a, d, line, out, slice, keys.items, vars.items, ti, ni, icol, kind, ds, use, &notes, collected, force, false);
         // SAS 9.4 runs: each NOTE once per BY group, followed by the BY-group
         // NOTE when there are several groups.
         if (notes.unequal_n) try d.note(line, "N not equal across variables in data set {s}. This may not be appropriate. The smallest value will be used.", .{member});
@@ -293,7 +333,7 @@ fn smallestN(d: *diag.Diagnostics, line: usize, ds: *const Dataset, vars: []cons
     return over.min(use.all, ds, vars, ns) orelse gapAt(d, line, "unequal N without MODEL variables is not implemented", .{});
 }
 
-fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset, rows: []const []const Value, keys: []const usize, vars: []const usize, ti: usize, ni: usize, icol: ?usize, kind: Kind, ds: *const Dataset, use: Usage, notes: *Notes) diag.Error!void {
+fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset, rows: []const []const Value, keys: []const usize, vars: []const usize, ti: usize, ni: usize, icol: ?usize, kind: Kind, ds: *const Dataset, use: Usage, notes: *Notes, collected: ?*std.ArrayList(Moment), force: bool, quiet: bool) diag.Error!void {
     const k = vars.len;
     const mean = try a.alloc(f64, k);
     const sd = try a.alloc(f64, k);
@@ -368,11 +408,16 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
     const count = n orelse if (kind == .sscp and sscp_n != null) sscp_n.? else blk: {
         // SAS 9.4 run: TYPE=COV without an N observation (the same rule covers
         // CORR); a TYPE=SSCP set takes N from its Intercept total silently.
-        try d.warnStatus(line, "The data set {s} does not indicate how many observations were used to compute the {s} matrix. The number of observations has been set to 10000. Statistics that depend on the number of observations (such as p-values) are not interpretable.", .{ try memberName(a, ds), matrix_tag });
+        if (!quiet) try d.warnStatus(line, "The data set {s} does not indicate how many observations were used to compute the {s} matrix. The number of observations has been set to 10000. Statistics that depend on the number of observations (such as p-values) are not interpretable.", .{ try memberName(a, ds), matrix_tag });
         break :blk default_n;
     };
-    if (!std.math.isFinite(count) or count != @trunc(count) or count < @as(f64, @floatFromInt(k + 1))) return gapAt(d, line, "N={d} (not an integer of at least the number of variables plus one) is not implemented", .{count});
-    const nn: usize = @intFromFloat(count);
+    // STAT-REGTYPED-001: the moment path takes CORR/COV groups without SUMWGT.
+    const weight_column = out.columns.items.len > keys.len + k;
+    const momentable = collected != null and (kind == .corr or kind == .cov) and sumwgt == null and !weight_column and std.math.isFinite(count) and count > 1;
+    const odd_n = !std.math.isFinite(count) or count != @trunc(count) or count < @as(f64, @floatFromInt(k + 1));
+    if (odd_n and !momentable) return gapAt(d, line, "N={d} (not an integer of at least the number of variables plus one) is not implemented", .{count});
+    if (force and !momentable) return gapAt(d, line, "BY groups that need different fitting methods are not implemented", .{});
+    const nn: usize = if (odd_n) 0 else @intFromFloat(count);
     if (nn > 10_000_000) return gapAt(d, line, "N above 10000000 is not implemented", .{});
     // Corrected crossproducts and means.
     const cssp = try a.alloc(f64, k * k);
@@ -417,13 +462,14 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
     // Semidefinite Cholesky: cssp = L L', zero columns for dependent pivots.
     const l = try a.alloc(f64, k * k);
     @memset(l, 0);
-    for (0..k) |j| {
+    const definite = for (0..k) |j| {
         var s = cssp[j * k + j];
         for (0..j) |p| s -= l[j * k + p] * l[j * k + p];
         const tol = 1e-12 * @max(1.0, @abs(cssp[j * k + j]));
         // SAS 9.4 run (pairwise PROC CORR OUTP=): fits anyway, prints `.` for
-        // the negative SSE and "WARNING: R-Square is computed incorrectly".
-        if (s < -tol) return gapAt(d, line, "a matrix that is not positive semidefinite is not implemented", .{});
+        // the negative SSE and "WARNING: R-Square is computed incorrectly"
+        // (STAT-REGTYPED-001: the moment path).
+        if (s < -tol) break false;
         if (s <= tol) continue;
         const pivot = @sqrt(s);
         l[j * k + j] = pivot;
@@ -432,7 +478,9 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
             for (0..j) |p| t -= l[i * k + p] * l[j * k + p];
             l[i * k + j] = t / pivot;
         }
-    }
+    } else true;
+    if (!definite and !momentable) return gapAt(d, line, "a matrix that is not positive semidefinite is not implemented", .{});
+    if (odd_n or !definite or force) return momentGroup(a, out, rows[0], keys, k, count, mean, cssp, definite, collected.?);
     // SUMWGT: weight W/N per row, deviations scaled by sqrt(N/W), so the
     // weighted CSSCP is unchanged while the weights sum to W.
     const weight_cell = out.columns.items.len > keys.len + k;
@@ -477,6 +525,10 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
             }
             if (lead == 1 or anchoredExact(out.rows.items[first..], keys.len, k, row_weight)) return;
         }
+        if (momentable) {
+            out.rows.shrinkRetainingCapacity(first);
+            return momentGroup(a, out, rows[0], keys, k, count, mean, cssp, definite, collected.?);
+        }
         return gapAt(d, line, "zero means with N equal to twice the number of variables and an inexact anchored mean are not implemented", .{});
     }
     for (0..nn) |r| {
@@ -494,6 +546,14 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
         }
         try out.appendRow(cells);
     }
+}
+
+fn momentGroup(a: std.mem.Allocator, out: *Dataset, first: []const Value, keys: []const usize, k: usize, count: f64, mean: []const f64, cssp: []const f64, definite: bool, list: *std.ArrayList(Moment)) diag.Error!void {
+    const cells = try a.alloc(Value, keys.len + k);
+    for (keys, 0..) |c, j| cells[j] = first[c];
+    for (mean, 0..) |v, j| cells[keys.len + j] = .{ .num = v };
+    try out.appendRow(cells);
+    try list.append(a, .{ .n = count, .offset = keys.len, .mean = try a.dupe(f64, mean), .cssp = try a.dupe(f64, cssp), .definite = definite });
 }
 
 test "STAT-REG-001 typed expansion reproduces means and crossproducts" {

@@ -45,6 +45,13 @@ fn fValue(a: A, x: f64) ![]const u8 {
     if (fixed.len <= 7) return fixed;
     return std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = x }, "best7."), " ");
 }
+/// STAT-REGTYPED-001 (SAS 9.4 run, TYPE=CORR with N=10.5): a fractional
+/// ANOVA DF prints its decimals (Error 7.5, Corrected Total 9.5); integral
+/// DF print as before. reg_moment.zig admits only N with one decimal.
+fn degrees(a: A, x: f64) ![]const u8 {
+    if (std.math.isFinite(x) and x != @trunc(x)) return std.fmt.allocPrint(a, "{d:.1}", .{x});
+    return number(a, x, 0);
+}
 fn statistic(a: A, x: f64) ![]const u8 {
     if (!std.math.isFinite(x)) return ".";
     if (x == 0) return "0"; // STAT-REG-001: SAS 9.4 prints an exact zero as 0
@@ -77,7 +84,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
     // STAT-REG-001 (SAS 9.4 runs): FREQ/WEIGHT named for summary input, not applied.
     if (spec.typed_role) |role| try out.print(a, "\n{s}\n", .{role});
     try out.appendSlice(a, "\nAnalysis of Variance\n\nSum of Mean\nSource DF Squares Square F Value Pr > F\n\n");
-    try out.print(a, "Model {s} {s} {s} {s} {s}\nError {s} {s} {s}\n{s} Total {s} {s}\n\n", .{ try number(a, r.df_model, 0), try statistic(a, r.ss_model), try statistic(a, r.ms_model), try fValue(a, r.f), try probability(a, r.p), try number(a, r.df_error, 0), try statistic(a, r.ss_error), try statistic(a, r.ms_error), if (model.intercept and !r.intercept_restricted) @as([]const u8, "Corrected") else "Uncorrected", try number(a, r.df_total, 0), try statistic(a, r.ss_total) });
+    try out.print(a, "Model {s} {s} {s} {s} {s}\nError {s} {s} {s}\n{s} Total {s} {s}\n\n", .{ try degrees(a, r.df_model), try statistic(a, r.ss_model), try statistic(a, r.ms_model), try fValue(a, r.f), try probability(a, r.p), try degrees(a, r.df_error), try statistic(a, r.ss_error), try statistic(a, r.ms_error), if (model.intercept and !r.intercept_restricted) @as([]const u8, "Corrected") else "Uncorrected", try degrees(a, r.df_total), try statistic(a, r.ss_total) });
     try out.print(a, "Root MSE {s} R-Square {s}\nDependent Mean {s} Adj R-Sq {s}\nCoeff Var {s}\n", .{ try statistic(a, r.root_mse), try number(a, r.r_square, 4), try statistic(a, r.mean), try number(a, r.adj_r_square, 4), try statistic(a, r.cv) });
     if (r.dependencies.len > 0) try out.print(a, "\nNOTE: Model is not full rank. Least-squares solutions for the parameters are not unique. Some statistics will be misleading. A reported DF of 0 or B means that\n      the estimate is biased.\nNOTE: The following parameters have been set to 0, since the variables are a linear combination of other variables as shown.\n\n{s}\n", .{r.dependencies});
     try out.appendSlice(a, "\nParameter Estimates\n\nParameter Standard");
