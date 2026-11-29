@@ -96,7 +96,8 @@ test "STAT-LIFETEST-001 declarations defaults and explicit settings" {
     try expectEqual(@as(?usize, 1), full.censor);
     try std.testing.expectEqualSlices(f64, &.{ 0, -1, 2 }, full.censor_values);
     try std.testing.expectEqualSlices(usize, &.{ 2, 6 }, full.strata);
-    try std.testing.expectEqualSlices(usize, &.{ 7, 2, 5 }, full.ids);
+    // Numeric ID columns are listed first (SAS run, corpus stat_lifetest_id_forms).
+    try std.testing.expectEqualSlices(usize, &.{ 5, 7, 2 }, full.ids);
     try expectEqual(@as(?usize, 3), full.frequency);
     try expectEqual(@as(?usize, 4), full.weight);
     try expect(full.missing and full.noprint and full.notable and full.notruncate and full.notsorted);
@@ -159,11 +160,13 @@ test "STAT-LIFETEST-001 invalid declarations are user errors and unimplemented o
         .{ "proc lifetest; time t; freq f; freq f / notruncate;", 2 },
         .{ "proc lifetest; time t; freq f; freq g;", 1 },
         .{ "proc lifetest; time t; weight w; weight g;", 1 },
-        // STRATA / ORDER=INTERNAL|FORMATTED execute; other options stay loud.
-        .{ "proc lifetest; time t; strata g / order=data;", 2 },
-        .{ "proc lifetest; time t; strata g / order=freq;", 2 },
+        // STRATA / ORDER=INTERNAL|FORMATTED and / MISSING execute (corpus
+        // stat_lifetest_strata_options, stat_lifetest_strata_missing);
+        // ORDER=DATA|FREQ are SAS syntax errors (SAS run: "expecting one
+        // of the following: FORMATTED, INTERNAL").
+        .{ "proc lifetest; time t; strata g / order=data;", 1 },
+        .{ "proc lifetest; time t; strata g / order=freq;", 1 },
         .{ "proc lifetest; time t; strata g / order=bogus;", 1 },
-        .{ "proc lifetest; time t; strata g / missing;", 2 },
         // Execution boundaries: valid roles whose results are not implemented.
         // NOTABLE without STRATA, noninteger numeric levels and a repeated
         // STRATA statement execute (stat_lifetest_single_roles,
@@ -175,11 +178,12 @@ test "STAT-LIFETEST-001 invalid declarations are user errors and unimplemented o
         // BY, FREQ, WEIGHT, ID and MISSING each execute (corpus fixtures
         // stat_lifetest_{by,freq,weight,id,missing_level}); their
         // combinations and shapes without a SAS listing stay loud.
-        .{ "proc lifetest; time t*c(0); strata g; freq f; id id;", 2 },
+        // Unformatted ID variables, several of them and ID with FREQ
+        // execute (corpus stat_lifetest_id_forms).
         .{ "proc lifetest; time t*c(0); strata g; freq f; weight w;", 2 },
         .{ "proc lifetest; time t*c(0); strata g; weight w; id id;", 2 },
-        .{ "proc lifetest; time t*c(0); strata g; id id g;", 2 },
-        .{ "proc lifetest; time t*c(0); strata g; id n;", 2 }, // numeric ID
+        .{ "proc lifetest; time t*c(0); id n; format n 4.;", 2 }, // formatted numeric ID
+        .{ "proc lifetest; time t*c(0); id id; format id $4.;", 2 }, // formatted character ID
         .{ "proc lifetest; time t*c(0); strata g; freq f / notruncate;", 2 }, // fractional FREQ
         .{ "proc lifetest; time t*c(0, 1); strata g;", 2 }, // every stratum fully censored
     }) |case| {
