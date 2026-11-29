@@ -48,7 +48,11 @@ pub const Stratum = struct { column: usize, missing: bool = false };
 /// GLM: REF= puts the level last. REFERENCE/EFFECT (full rank, SAS 9.4
 /// verified 2026-11-29): the level order is kept and the reference level
 /// codes 0 (REFERENCE) or -1 (EFFECT) in every design column.
-pub const Param = enum { glm, reference, effect };
+pub const Param = enum { glm, reference, effect, ordinal, poly, orthpoly };
+/// STAT-GENMOD-003 decimal codings (ORDINAL/THERMOMETER, POLYNOMIAL,
+/// ORTHPOLY; SAS 9.4 verified 2026-11-29): `x` is levels*m row-major, one
+/// row per level; `labels` name the m parameters.
+pub const Coding = struct { m: usize, x: []const f64, labels: []const []const u8 };
 pub const ClassOption = struct {
     order: ?classes.Order = null,
     param: ?Param = null,
@@ -145,7 +149,72 @@ pub const Selection = struct {
     /// Per CLASS variable: the reference level index under a full-rank
     /// PARAM= (REFERENCE, EFFECT), null under GLM.
     refs: []const ?usize = &.{},
+    /// Per CLASS variable: the decimal coding (ORDINAL, POLY, ORTHPOLY), else null.
+    codings: []const ?Coding = &.{},
 };
+
+/// The decimal coding of one CLASS variable (SAS 9.4 verified 2026-11-29):
+/// ORDINAL/THERMOMETER: level l has 1 in columns 0..l-1 (the first level is
+/// all zeros; parameters named by levels 2..n). POLY: column j holds v^(j+1),
+/// v the numeric value of a numeric CLASS variable, else the level index
+/// 1..n (parameters POLYj). ORTHPOLY: the polynomials in v orthogonal over the
+/// levels (equal weights), monic three-term recurrence, each column scaled
+/// to a sum of squares n (parameters OPOLYj).
+fn decimalCoding(a: A, l: classes.Levels, param: Param, numeric: bool) !Coding {
+    const n = l.levels.len;
+    const m = n - 1;
+    const x = try a.alloc(f64, n * m);
+    const labels = try a.alloc([]const u8, m);
+    const v = try a.alloc(f64, n);
+    for (v, 0..) |*vi, k| vi.* = if (numeric) l.levels[k].value.num else @floatFromInt(k + 1);
+    switch (param) {
+        .ordinal => {
+            for (0..n) |r| for (0..m) |j| {
+                x[r * m + j] = if (r > j) 1 else 0;
+            };
+            for (labels, 1..) |*lab, k| lab.* = std.mem.trim(u8, l.levels[k].label, " ");
+        },
+        .poly => {
+            for (0..n) |r| {
+                var pw: f64 = 1;
+                for (0..m) |j| {
+                    pw *= v[r];
+                    x[r * m + j] = pw;
+                }
+            }
+            for (labels, 1..) |*lab, k| lab.* = try std.fmt.allocPrint(a, "POLY{d}", .{k});
+        },
+        .orthpoly => {
+            const prev = try a.alloc(f64, n);
+            const cur = try a.alloc(f64, n);
+            const next = try a.alloc(f64, n);
+            @memset(prev, 0);
+            @memset(cur, 1);
+            var prev_ss: f64 = 0;
+            var cur_ss: f64 = @floatFromInt(n);
+            for (0..m) |j| {
+                var num: f64 = 0;
+                for (0..n) |r| num += v[r] * cur[r] * cur[r];
+                const alpha = num / cur_ss;
+                const beta = if (j == 0) 0 else cur_ss / prev_ss;
+                var ss: f64 = 0;
+                for (0..n) |r| {
+                    next[r] = (v[r] - alpha) * cur[r] - beta * prev[r];
+                    ss += next[r] * next[r];
+                }
+                const scale = @sqrt(@as(f64, @floatFromInt(n)) / ss);
+                for (0..n) |r| x[r * m + j] = next[r] * scale;
+                @memcpy(prev, cur);
+                @memcpy(cur, next);
+                prev_ss = cur_ss;
+                cur_ss = ss;
+            }
+            for (labels, 1..) |*lab, k| lab.* = try std.fmt.allocPrint(a, "OPOLY{d}", .{k});
+        },
+        else => unreachable,
+    }
+    return .{ .m = m, .x = x, .labels = labels };
+}
 
 const later_statements = [_][]const u8{ "assess", "assessment", "bayes", "code", "contrast", "deviance", "estimate", "exactoptions", "fwdlink", "invlink", "lsmeans", "lsmestimate", "repeated", "slice", "store", "variance", "zeromodel" };
 
@@ -200,7 +269,7 @@ fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: usize, item: *ClassOpt
         return i + 3;
     }
     if (eq(option, "param") and at(t, i + 1, .eq)) {
-        if (kw(t, i + 2, "glm")) item.param = .glm else if (kw(t, i + 2, "ref") or kw(t, i + 2, "reference")) item.param = .reference else if (kw(t, i + 2, "effect")) item.param = .effect else if (at(t, i + 2, .name) and oneOf(t[i + 2].text, &.{ "ordinal", "thermometer", "poly", "polynomial", "orthpoly", "orthref", "orthordinal", "orthotherm", "ortheffect" })) {
+        if (kw(t, i + 2, "glm")) item.param = .glm else if (kw(t, i + 2, "ref") or kw(t, i + 2, "reference")) item.param = .reference else if (kw(t, i + 2, "effect")) item.param = .effect else if (kw(t, i + 2, "ordinal") or kw(t, i + 2, "thermometer")) item.param = .ordinal else if (kw(t, i + 2, "poly") or kw(t, i + 2, "polynomial")) item.param = .poly else if (kw(t, i + 2, "orthpoly")) item.param = .orthpoly else if (at(t, i + 2, .name) and oneOf(t[i + 2].text, &.{ "orthref", "orthordinal", "orthotherm", "ortheffect" })) {
             return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS PARAM={s} is not implemented (STAT-GENMOD-003)", .{t[i + 2].text});
         } else return invalid(cx, t, i + 2);
         return i + 3;
@@ -766,6 +835,7 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     out.weight = weights.items;
     const levels = try a.alloc(classes.Levels, s.class.len);
     const refs = try a.alloc(?usize, s.class.len);
+    const codings = try a.alloc(?Coding, s.class.len);
     for (s.class, 0..) |ci, k| {
         const o: ClassOption = if (s.class_options.len > k) s.class_options[k] else .{};
         if (o.missing) {
@@ -777,11 +847,23 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         levels[k] = try reorderLevels(cx, levels[k], o, s.input.ds.columns.items[ci].name);
         // Full rank (SAS 9.4 verified: REF=FIRST, REF='C', default LAST,
         // after DESCENDING): the reference keeps its place in the order.
-        refs[k] = if ((o.param orelse .glm) == .glm) null else levels[k].reference(o.ref orelse .last) orelse
+        const param = o.param orelse .glm;
+        codings[k] = null;
+        if (param == .ordinal or param == .poly or param == .orthpoly) {
+            // SAS 9.4 verified: REF=LAST changes nothing for ORDINAL; other
+            // REF= values, DESCENDING and single-level variables are unverified.
+            if ((o.ref != null and !(param == .ordinal and o.ref.? == .last)) or o.descending or levels[k].levels.len < 3)
+                return proc.failGap(cx.diags, 0, "PROC GENMOD: CLASS PARAM= ORDINAL/POLY/ORTHPOLY with REF=, DESCENDING or fewer than three levels is not verified (STAT-GENMOD-003)", .{});
+            codings[k] = try decimalCoding(a, levels[k], param, s.input.ds.columns.items[ci].type == .num);
+            refs[k] = null;
+            continue;
+        }
+        refs[k] = if (param == .glm) null else levels[k].reference(o.ref orelse .last) orelse
             return proc.failGap(cx.diags, 0, "PROC GENMOD: a CLASS REF= value that is not a level of {s} is not verified (STAT-GENMOD-003)", .{s.input.ds.columns.items[ci].name});
     }
     out.levels = levels;
     out.refs = refs;
+    out.codings = codings;
     return out;
 }
 
@@ -973,6 +1055,13 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, 
     try number(a, out, r.scale * spread, 4, 12);
     try out.appendNTimes(a, ' ', 28);
     try out.appendSlice(a, "\n\nNOTE: The scale parameter was estimated by maximum likelihood.\n");
+    if (s.noint) {
+        // Only reached with a GLM CLASS main effect, whose indicators sum to
+        // the intercept column: the statistic prints missing (SAS 9.4 verified).
+        try out.appendSlice(a, "\n\n");
+        try marks.mark(a, out, "LagrangeStatistics");
+        try out.appendSlice(a, "    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept          .             .    \n");
+    }
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
@@ -1037,15 +1126,25 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.dist) |d| if (!eq(d, "normal") and !eq(d, "nor") and !eq(d, "n"))
         return proc.failGap(cx.diags, l0, "PROC GENMOD: DIST={s} estimation is not implemented (only DIST=NORMAL; STAT-GENMOD-005)", .{d});
     const link: fit.Link = if (s.link) |v| (if (eq(v, "log")) .log else if (eq(v, "identity") or eq(v, "id")) .identity else return proc.failGap(cx.diags, l0, "PROC GENMOD: LINK={s} is not implemented for DIST=NORMAL (STAT-GENMOD-005)", .{v})) else .identity;
-    if (s.model_options.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: MODEL option {s} is not implemented (STAT-GENMOD-003)", .{s.model_options[0]});
+    // STAT-GENMOD-003 (SAS 9.4 verified 2026-11-29): NOINT with a GLM CLASS
+    // main effect (the intercept lies in its span; Lagrange row "."). NOINT
+    // with covariates only prints a statistic whose rule is not established.
+    for (s.model_options) |name| {
+        if (!eq(name, "noint")) return proc.failGap(cx.diags, l0, "PROC GENMOD: MODEL option {s} is not implemented (STAT-GENMOD-003)", .{name});
+        var glm_class = false;
+        for (s.effects) |ci| glm_class = glm_class or has(s.class, ci);
+        if (!glm_class) return proc.failGap(cx.diags, l0, "PROC GENMOD: NOINT without a CLASS effect in the Normal model is not verified (STAT-GENMOD-003)", .{});
+    }
     // STAT-GENMOD-003 (SAS 9.4 verified 2026-11-29): CLASS main effects in
     // the GLM parameterization with the identity link; other combinations
     // have no replayed listing and stay loud.
     if (s.class.len > 0) {
         for (s.class_options) |o| if ((o.param orelse .glm) != .glm)
             return proc.failGap(cx.diags, l0, "PROC GENMOD: a full-rank CLASS PARAM= with DIST=NORMAL is not verified (STAT-GENMOD-003)", .{});
-        for (s.class_options) |o| if (o.order != null or o.ref != null or o.descending or o.missing)
-            return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS options (DESCENDING, ORDER=, REF=, MISSING) with DIST=NORMAL are not verified (STAT-GENMOD-003)", .{});
+        // SAS 9.4 (2026-11-29): ORDER=FREQ with DESCENDING orders tied
+        // frequencies by a rule not reproduced (A D C B E for 3,4,4,3,4).
+        for (s.class_options) |o| if (o.descending and (o.order orelse s.order) == .freq)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS ORDER=FREQ with DESCENDING in the Normal model is not verified (STAT-GENMOD-003)", .{});
         for (s.class) |ci| if (!has(s.effects, ci))
             return proc.failGap(cx.diags, l0, "PROC GENMOD: a CLASS variable that is not in the MODEL with DIST=NORMAL is not verified (STAT-GENMOD-003)", .{});
         if (s.by_cols.len > 0 or s.frequency != null or s.weight != null or s.output != null or link != .identity or s.effectplots.len > 0)
@@ -1137,11 +1236,18 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             const alias = try kernel.aliased(a, full.x, sel.used, full.p, kernel.singular_default);
             // Only the documented GLM dependence (the last level of each CLASS
             // main effect, given the intercept) is verified.
+            // NOINT (SAS 9.4 verified): the intercept is aliased and the
+            // first CLASS main effect keeps all its levels.
+            var first_class: ?usize = null;
+            for (full.columns) |col| if (col.level != null) {
+                first_class = col.effect;
+                break;
+            };
             for (alias, 0..) |flag, j| {
-                var expected = false;
+                var expected = j == 0 and s.noint;
                 if (j > 0) if (full.columns[j - 1].level) |level| {
                     const k = std.mem.indexOfScalar(usize, s.class, s.effects[full.columns[j - 1].effect]).?;
-                    expected = level + 1 == sel.levels[k].levels.len;
+                    expected = level + 1 == sel.levels[k].levels.len and !(s.noint and first_class == full.columns[j - 1].effect);
                 };
                 if (flag != expected) return proc.failGap(cx.diags, l0, "PROC GENMOD: linearly dependent model columns beyond the CLASS reference levels are not implemented (STAT-GENMOD-004)", .{});
             }

@@ -605,3 +605,28 @@ test "STAT-GENMOD-003 PARAM= and REF= loud boundaries" {
         try expectEqual(@as(usize, 0), out.items.len);
     }
 }
+
+test "STAT-GENMOD-003 decimal design values print as SAS 9.4 does" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4 listings (2026-11-29): POLY powers and ORTHPOLY values, e.g.
+    // sqrt(2) = 1.414 for levels 1..5 (centred index scaled to a sum of squares 5).
+    const Case = struct { v: f64, text: ?[]const u8 };
+    for ([_]Case{
+        .{ .v = 0, .text = "0" },
+        .{ .v = 1e-17, .text = "0" }, // true zero with rounding residue
+        .{ .v = 1, .text = "1.000" },
+        .{ .v = -@sqrt(2.0), .text = "-1.414" },
+        .{ .v = -0.5 * @sqrt(2.0), .text = "-0.707" },
+        .{ .v = 16, .text = "16.00" },
+        .{ .v = 256, .text = "256.0" },
+        .{ .v = 1024, .text = "1024" },
+        .{ .v = 16384, .text = "16384" },
+        .{ .v = 2097152, .text = null }, // SAS: 2.1E6 (not implemented)
+        .{ .v = 0.0001, .text = null },
+    }) |case| {
+        const got = try logit.designNumber(a, case.v);
+        if (case.text) |t| try std.testing.expectEqualStrings(t, got.?) else try expect(got == null);
+    }
+}
