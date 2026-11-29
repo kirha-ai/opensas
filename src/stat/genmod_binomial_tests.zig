@@ -223,7 +223,7 @@ test "STAT-GENMOD-003 MODEL option table and loud boundaries" {
         // rc 2: documented, not implemented or not verified.
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin type3; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin alpha=0.1 lrci; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c / param=ref; model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c / param=poly; model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin lrci waldci; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin link=probit; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=poisson; run;", .rc = 2 },
@@ -423,14 +423,13 @@ test "STAT-GENMOD-003 CLASS options: DESCENDING, ORDER=, REF= (GLM) level order 
         .{ .source = "proc genmod; class c / ref='a'; model r/n = c / dist=bin; run;", .rc = 1 },
         .{ .source = "proc genmod; class c /; model r/n = c / dist=bin; run;", .rc = 1 },
         // rc 2: documented, not implemented or not verified.
-        .{ .source = "proc genmod; class c(param=ref); model r/n = c / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c / param=effect; model r/n = c / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c(param=glm); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=orthref); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c / param=ortheffect; model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(param=thermometer); model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c / truncate; model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c(cprefix=2); model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c(lprefix=2); model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c(ref='zz'); model r/n = c / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c(ref=a); model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; class c(desc); model r/n = c / dist=bin; run;", .rc = 2 },
         // CLASS options and NOINT outside the binomial model stay gaps.
         .{ .source = "proc genmod; class c(desc); model x = c; run;", .rc = 2 },
