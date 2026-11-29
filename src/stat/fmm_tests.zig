@@ -253,8 +253,16 @@ test "STAT-FMM-001 valid but unimplemented features gap visibly (rc 2)" {
     try fx.expectFailure("proc fmm data=a; model y(descending) = ; run;", 2, "MODEL response options");
     try fx.expectFailure("proc fmm data=a; model y = / dist=binomial; run;", 2, "response syntax and distribution");
     try fx.expectFailure("proc fmm data=a; model g = ; run;", 2, "a character response");
-    // The default path itself stops at estimation, before any listing.
-    try fx.expectFailure("proc fmm data=a seed=1; model count/n = / k=2; freq f; run;", 2, "maximum likelihood estimation of the mixture model (STAT-FMM-002) is not implemented");
+    // The default listing needs the dual quasi-Newton Iteration History.
+    try fx.expectFailure("proc fmm data=a seed=1; model count/n = / k=2; freq f; run;", 2, "the Iteration History of SAS's dual quasi-Newton optimizer");
+    try fx.expectFailure("proc fmm data=a seed=1 noitprint itdetails; model count/n = / k=2; freq f; run;", 2, "ITDETAILS with maximum likelihood");
+    try fx.expectFailure("proc fmm data=a noitprint gconv=1e-6; model count/n = / k=2; run;", 2, "convergence criteria with maximum likelihood");
+    try fx.expectFailure("proc fmm data=a noitprint plots=none; model count/n = / k=2; run;", 2, "PLOTS= (ODS graphics, STAT-FMM-012)");
+    try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=2 dist=binomial; weight w; run;", 2, "WEIGHT in the maximum likelihood");
+    try fx.expectFailure("proc fmm data=a noitprint; model count = / dist=poisson; run;", 2, "DIST=poisson");
+    try fx.expectFailure("proc fmm data=a noitprint; model y = / k=2; run;", 2, "DIST=normal");
+    try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=3; run;", 2, "starting values for K=3");
+    try fx.expectFailure("proc fmm data=a noitprint maxiter=5; model count/n = / k=2; run;", 2, "iteration limits with maximum likelihood");
 }
 
 fn groupsOf(fx: *Fixture, source: []const u8) ![]fmm.Selected {

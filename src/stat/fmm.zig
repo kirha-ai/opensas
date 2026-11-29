@@ -5,11 +5,12 @@
 //! per-BY-group selection behind the "Number of Observations" table and the
 //! renderers for the two estimation-independent tables.
 //!
-//! Nothing is listed yet: every listing continues with the maximum likelihood
-//! iteration history of SAS's dual quasi-Newton optimizer started from
-//! seed-dependent values (STAT-FMM-002), which opensas does not reproduce.
-//! `run` therefore raises a D-009 gap (rc 2) after the specification and the
-//! data rules have been checked, before any listing text is produced.
+//! The homogeneous binomial model without effects (K=1 or 2, the shape of
+//! the ticket's originals) is estimated by `fmm_fit.zig` and listed in the
+//! SAS 9.4 layout when NOITPRINT is given. The default listing also carries
+//! the "Iteration History" of SAS's dual quasi-Newton optimizer, whose line
+//! search is undocumented and not reproduced: that listing is a D-009 gap
+//! (rc 2) raised before any text, as is every other unverified path.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -18,6 +19,9 @@ const lex = @import("../lexer.zig");
 const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
+const fit_ = @import("fmm_fit.zig");
+const polychoric = @import("corr_polychoric.zig");
+const format = @import("../format.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
@@ -574,12 +578,11 @@ fn labelTable(a: A, out: *Out, title: []const u8, rows: []const [2][]const u8) !
     }
 }
 
-/// "Model Information" (ODS ModelInfo), p.3019. Rows that no SAS listing
-/// shows yet (a mixture without SEED=, whose clock seed is machine-specific,
-/// or a single component with SEED=) are refused with error.Unverified.
+/// "Model Information" (ODS ModelInfo), p.3019.
 pub fn renderModelInfo(a: A, out: *Out, s: Spec) error{ OutOfMemory, Unverified }!void {
     const m = s.model;
-    if ((m.k > 1) != (s.seed != null)) return error.Unverified;
+    // SAS 9.4 probes 2026-11-29: the seed row appears exactly when SEED= is
+    // given (K=1 and K=2); maximum likelihood draws no random numbers.
     const ds = s.input.ds;
     var rows: std.ArrayList([2][]const u8) = .empty;
     try rows.append(a, .{ "Data Set", s.data_name });
@@ -632,18 +635,208 @@ pub fn renderNObs(a: A, out: *Out, s: Spec, g: Selected) !void {
     }
 }
 
+/// "Optimization Information" (ODS OptInfo), p.3020. "Number of Threads" is
+/// opensas's truthful single thread (SAS prints its machine's count).
+pub fn renderOptInfo(a: A, out: *Out, k: usize) !void {
+    var rows: std.ArrayList([2][]const u8) = .empty;
+    try rows.append(a, .{ "Optimization Technique", "Dual Quasi-Newton" });
+    try rows.append(a, .{ "Parameters in Optimization", try std.fmt.allocPrint(a, "{d}", .{2 * k - 1}) });
+    try rows.append(a, .{ "Mean Function Parameters", try std.fmt.allocPrint(a, "{d}", .{k}) });
+    try rows.append(a, .{ "Scale Parameters", "0" });
+    if (k > 1) try rows.append(a, .{ "Mixing Prob Parameters", try std.fmt.allocPrint(a, "{d}", .{k - 1}) });
+    try rows.append(a, .{ "Number of Threads", "1" });
+    try labelTable(a, out, "Optimization Information", rows.items);
+}
+
+/// Estimates, standard errors and probabilities: four decimals, five below
+/// 0.1 (four significant digits), as every SAS 9.4 FMM listing seen shows
+/// (-2.2316, 0.09695, -0.04731, 0.06513). Other magnitudes are unverified.
+fn est(a: A, v: f64) error{ OutOfMemory, Unverified }![]const u8 {
+    const m = @abs(v);
+    if (!(m < 100) or m < 0.01) return error.Unverified;
+    return if (m >= 0.1) std.fmt.allocPrint(a, "{d:.4}", .{v}) else std.fmt.allocPrint(a, "{d:.5}", .{v});
+}
+fn pval(a: A, p: f64) ![]const u8 {
+    return std.mem.trim(u8, try format.apply(a, .{ .num = p }, "pvalue6.4"), " ");
+}
+fn pad(a: A, out: *Out, text: []const u8, width: usize) !void {
+    if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
+    try out.appendSlice(a, text);
+}
+
+/// "Fit Statistics" (ODS FitStatistics), p.3020: one decimal when the
+/// largest statistic is in [100,1000), four when it is in [10,100) (SAS 9.4
+/// listings of the yeast, H and G probes); other magnitudes are unverified.
+pub fn renderFitStats(a: A, out: *Out, r: fit_.Fit, n: f64) error{ OutOfMemory, Unverified }!void {
+    const p: f64 = @floatFromInt(r.nparm);
+    if (!(n - p - 1 > 0)) return error.Unverified;
+    const vals = [_]f64{ r.m2ll, r.m2ll + 2 * p, r.m2ll + 2 * p * n / (n - p - 1), r.m2ll + p * @log(n), r.pearson };
+    const labels = [_][]const u8{ "-2 Log Likelihood", "AIC  (Smaller is Better)", "AICC (Smaller is Better)", "BIC  (Smaller is Better)", "Pearson Statistic" };
+    var big: f64 = 0;
+    for (vals) |v| big = @max(big, @abs(v));
+    const dec: usize = if (big >= 100 and big < 1000) 1 else if (big >= 10 and big < 100) 4 else return error.Unverified;
+    const Row = struct { []const u8, []const u8 };
+    var rows: std.ArrayList(Row) = .empty;
+    for (labels, vals) |l, v| try rows.append(a, .{ l, try std.fmt.allocPrint(a, "{d:.[1]}", .{ v, dec }) });
+    if (r.k > 1) {
+        try rows.append(a, .{ "Effective Parameters", try std.fmt.allocPrint(a, "{d}", .{r.nparm}) });
+        try rows.append(a, .{ "Effective Components", try std.fmt.allocPrint(a, "{d}", .{r.k}) });
+    }
+    try out.appendSlice(a, "           Fit Statistics\n\n");
+    for (rows.items) |row| {
+        try out.appendSlice(a, row[0]);
+        try out.appendNTimes(a, ' ', 28 - row[0].len);
+        try pad(a, out, row[1], 8);
+        try out.append(a, '\n');
+    }
+}
+
+/// "Parameter Estimates for Binomial Model" (ODS ParameterEstimates) and,
+/// for a mixture, "Parameter Estimates for Mixing Probabilities" (ODS
+/// MixingProbs), p.3021; column layout copied from the SAS 9.4 listings.
+pub fn renderEstimates(a: A, out: *Out, r: fit_.Fit) error{ OutOfMemory, Unverified }!void {
+    const Cells = struct { est: []const u8, se: []const u8, z: []const u8, p: []const u8 };
+    const wald = struct {
+        fn cells(al: A, x: f64, v: f64) error{ OutOfMemory, Unverified }!Cells {
+            const se = @sqrt(v);
+            const z = x / se;
+            return .{ .est = try est(al, x), .se = try est(al, se), .z = try std.fmt.allocPrint(al, "{d:.2}", .{z}), .p = try pval(al, 2 * polychoric.normalTail(@abs(z))) };
+        }
+    };
+    if (r.k == 1) {
+        const c = try wald.cells(a, r.x[0], r.cov[0][0]);
+        try out.appendSlice(a, "               Parameter Estimates for Binomial Model\n \n" ++
+            "                                                             Inverse\n" ++
+            "                         Standard                             Linked\n" ++
+            "Effect       Estimate       Error    z Value    Pr > |z|    Estimate\n\n");
+        try out.appendSlice(a, "Intercept");
+        try pad(a, out, c.est, 12);
+        try pad(a, out, c.se, 12);
+        try pad(a, out, c.z, 11);
+        try pad(a, out, c.p, 12);
+        try pad(a, out, try est(a, fit_.inverseLink(r.x[0])), 12);
+        try out.append(a, '\n');
+        return;
+    }
+    try out.appendSlice(a, "                        Parameter Estimates for Binomial Model\n \n" ++
+        "                                                                              Inverse\n" ++
+        "                                          Standard                             Linked\n" ++
+        "   Component    Parameter     Estimate       Error    z Value    Pr > |z|    Estimate\n\n");
+    for (0..r.k) |j| {
+        const c = try wald.cells(a, r.x[j], r.cov[j][j]);
+        try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{j + 1}), 12);
+        try out.appendSlice(a, "    Intercept");
+        try pad(a, out, c.est, 13);
+        try pad(a, out, c.se, 12);
+        try pad(a, out, c.z, 11);
+        try pad(a, out, c.p, 12);
+        try pad(a, out, try est(a, fit_.inverseLink(r.x[j])), 12);
+        try out.append(a, '\n');
+    }
+    try out.appendSlice(a, "\n\n               Parameter Estimates for Mixing Probabilities\n \n" ++
+        "                            -----------------Linked Scale-----------------\n" ++
+        "                  Mixing                   Standard\n" ++
+        "Component    Probability    Logit(Prob)       Error    z Value    Pr > |z|\n\n");
+    const w = fit_.inverseLink(r.x[2]);
+    const c = try wald.cells(a, r.x[2], r.cov[2][2]);
+    try out.appendSlice(a, "        1");
+    try pad(a, out, try est(a, w), 15);
+    try pad(a, out, c.est, 15);
+    try pad(a, out, c.se, 12);
+    try pad(a, out, c.z, 11);
+    try pad(a, out, c.p, 12);
+    try out.appendSlice(a, "\n        2");
+    try pad(a, out, try est(a, 1 - w), 15);
+    try pad(a, out, try est(a, -r.x[2]), 15);
+    try out.appendNTimes(a, ' ', 35);
+    try out.append(a, '\n');
+}
+
+/// The first option of the PROC statement whose effect on the estimation
+/// listing is not verified, if any.
+fn unverifiedOption(s: Spec) ?[]const u8 {
+    if (s.itdetails) return "ITDETAILS";
+    if (s.componentinfo) return "COMPONENTINFO";
+    if (s.corr) return "CORR";
+    if (s.cov) return "COV";
+    if (s.covi) return "COVI";
+    if (s.fitdetails) return "FITDETAILS";
+    if (s.plots) return "PLOTS= (ODS graphics, STAT-FMM-012)";
+    if (s.parmstyle == .effect) return "PARMSTYLE=EFFECT";
+    if (s.technique != .quanew) return "TECHNIQUE=";
+    if (s.absconv != null or s.absfconv != 0 or s.absgconv != 1e-5 or s.fconv != null or s.fconv2 != null or s.gconv != 1e-8) return "convergence criteria";
+    if (s.maxiter != null or s.maxfunc != null or s.maxtime != null or s.miniter != 0) return "iteration limits";
+    if (s.invalidlogl != -1e20 or s.singchol != null or s.singres != null or s.singular != null or s.zeroprob != null) return "singularity tolerances";
+    return null;
+}
+
+/// FMM listing per BY group: Model Information, Number of Observations,
+/// Optimization Information, the convergence status, Fit Statistics and the
+/// Wald tables (layout of the SAS 9.4 reference and probe listings).
+///
+/// The "Iteration History" (on unless NOITPRINT) is not reproduced: SAS's
+/// dual quasi-Newton line search is undocumented, so the default listing is a
+/// D-009 gap before anything is printed; with NOITPRINT the listing is the
+/// SAS one (probe P4, 2026-11-29).
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
-    _ = out;
     const s = try parse(cx, t);
     // SAS 9.4 (batched run, 2026-11-28): an empty input stops the step with
     // "ERROR: No observations in input data set WORK.E.DATA."
     if (s.input.ds.rows.items.len == 0) return cx.diags.fail(error.ParseError, 0, "No observations in input data set {s}.DATA.", .{s.data_name});
-    _ = try plan(cx, s);
-    // Every listing continues after "Number of Observations" with the
-    // optimization of STAT-FMM-002, started from seed-dependent values.
-    return gap(cx, 0, "maximum likelihood estimation of the mixture model (STAT-FMM-002) is not implemented", .{});
+    const groups = try plan(cx, s);
+    const m = s.model;
+    if (m.distribution() != .binomial) return gap(cx, 0, "maximum likelihood estimation for DIST={s} (STAT-FMM-002/006) is not implemented", .{@tagName(m.distribution())});
+    if (m.k > fit_.max_k) return gap(cx, 0, "starting values for K={d} components (STAT-FMM-002/008) are not implemented", .{m.k});
+    if (s.weight != null) return gap(cx, 0, "WEIGHT in the maximum likelihood estimation (STAT-FMM-002) is not verified", .{});
+    if (unverifiedOption(s)) |o| return gap(cx, 0, "{s} with maximum likelihood estimation is not implemented", .{o});
+    if (!s.noitprint and !s.noprint) return gap(cx, 0, "the Iteration History of SAS's dual quasi-Newton optimizer (line search undocumented; STAT-FMM-002) is not reproduced; NOITPRINT suppresses it", .{});
+    const a = cx.arena;
+    const slices = try by.checkedSlices(a, s.input.ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
+    var body: Out = .empty;
+    for (slices, groups) |slice, g| {
+        var data: std.ArrayList(fit_.Obs) = .empty;
+        for (slice.rows) |row| switch (classifyRow(s, row) catch unreachable) {
+            .excluded => {},
+            .used => |f| {
+                const y = row[m.response].num;
+                const n = row[m.trials.?].num;
+                try data.append(a, .{ .y = y, .n = n, .f = f, .lc = fit_.logChoose(n, y) });
+            },
+        };
+        const r = fit_.fit(m.k, data.items, g.events, g.trials, g.freq_used) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.Boundary => gap(cx, 0, "a BY group whose estimates or data lie on the parameter boundary is not implemented", .{}),
+            else => gap(cx, 0, "the optimization did not converge (failure listing not implemented)", .{}),
+        };
+        if (s.noprint) continue;
+        if (s.by_cols.len > 0) {
+            var tmp: Out = .empty;
+            try by.appendLine(a, &tmp, s.input.ds, g.by_row.?, s.by_cols);
+            const text = std.mem.trim(u8, tmp.items, " \n");
+            try body.print(a, "\n{s}\n", .{text});
+        }
+        try body.appendSlice(a, "\nThe FMM Procedure\n\n");
+        renderModelInfo(a, &body, s) catch |e| return unverified(cx, e, "this Model Information table");
+        try body.appendSlice(a, "\n\n");
+        try renderNObs(a, &body, s, g);
+        try body.appendSlice(a, "\n\n");
+        try renderOptInfo(a, &body, m.k);
+        try body.appendSlice(a, "\n         Convergence criterion (GCONV=1E-8) satisfied.          \n\n\n");
+        renderFitStats(a, &body, r, g.freq_used) catch |e| return unverified(cx, e, "Fit Statistics of this magnitude");
+        try body.appendSlice(a, "\n\n");
+        renderEstimates(a, &body, r) catch |e| return unverified(cx, e, "estimates of this magnitude");
+    }
+    try out.appendSlice(a, body.items);
+}
+
+fn unverified(cx: proc.ProcCtx, e: error{ OutOfMemory, Unverified }, comptime what: []const u8) diag.Error {
+    return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.Unverified => gap(cx, 0, "the listing layout of " ++ what ++ " is not verified", .{}),
+    };
 }
 
 test {
     _ = @import("fmm_tests.zig");
+    _ = @import("fmm_fit.zig");
 }
