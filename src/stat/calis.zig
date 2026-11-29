@@ -32,10 +32,16 @@
 //! pages, then SAS's ERROR), VAR order of exogenous variables, a BY
 //! variable in the model (ERROR), exact zero estimates printed as 0.
 //!
+//! STAT-CALIS-006 (MODEL statement pp.1605-1607, naming pp.1728-1729,
+//! reference runs 2026-11-29): `MODEL i < / LABEL=|NAME= >` in a
+//! single-group analysis (titles, Modeling Information rows, the range,
+//! several-model and GROUP= ERRORs), PATH parameter names (named, root__,
+//! __, shorter lists, the 32-character ERROR, a wider Parameter column).
+//!
 //! Everything else (PRINT, the other PROC options owned by later tickets,
-//! other model statements, two-headed or right arrows, parameter names,
-//! non-saturated models, METHOD=FIML missing-pattern analysis) is a D-009
-//! gap.
+//! other model statements, two-headed or right arrows, fixed or initial
+//! values and repeated parameter names, non-saturated models, METHOD=FIML
+//! missing-pattern analysis) is a D-009 gap.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -73,6 +79,13 @@ pub const Spec = struct {
     noprint: bool = false,
     /// CORR option: analyse the correlation matrix (p.1495).
     corr: bool = false,
+    /// MODEL i (p.1605, STAT-CALIS-006): the model number and its
+    /// LABEL=/NAME= label; null without a MODEL statement.
+    model: ?u32 = null,
+    model_label: ?[]const u8 = null,
+    /// Path coefficient parameter names in PATH order (p.1728 rules:
+    /// named, `root__` -> root1.., `__` and unnamed -> _Parm1..).
+    path_names: []const []const u8 = &.{},
 };
 
 /// Input TYPE= forms read as previously computed statistics (p.1650-1652).
@@ -206,6 +219,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var bys: by.Statements = .{};
     var path: ?[2]usize = null;
     var var_seen = false;
+    // MODEL statements (p.1605): number, and whether a main model
+    // statement (PATH) follows inside its scope.
+    var models: std.ArrayList(struct { num: u32, has_spec: bool }) = .empty;
+    var path_outside = false;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -223,6 +240,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (kw(t, i, "path")) {
             if (path != null) return cx.diags.fail(error.ParseError, line, "You cannot use the PATH statement more than once.", .{});
             path = .{ i, end };
+            if (models.items.len == 0) path_outside = true else models.items[models.items.len - 1].has_spec = true;
+        } else if (kw(t, i, "model")) {
+            const num = try parseModel(cx, t, i, end, &s);
+            try models.append(cx.arena, .{ .num = num, .has_spec = false });
+        } else if (models.items.len > 0 and !(kw(t, i, "run") or kw(t, i, "quit"))) {
+            // ponytail: group-level statements after a MODEL statement
+            // were not probed against SAS; loud until STAT-CALIS-003.
+            return gap(cx, line, "the {s} statement after a MODEL statement is not verified (STAT-CALIS-003)", .{t[i].text});
         } else if (kw(t, i, "var")) {
             if (var_seen) return cx.diags.fail(error.ParseError, line, "You cannot specify the VAR statement more than once without defining a new group using the GROUP statement.", .{});
             var_seen = true;
@@ -262,6 +287,20 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     }
     // Reference runs: FREQ and WEIGHT are ignored with TYPE= input (the
     // listing equals the run without them); BY reads one matrix per group.
+    if (models.items.len > 1) {
+        // Reference run (one group, `model 1; model 2; path ...` and
+        // `model 1; path ...; model 1;`): a NOTE per model without a main
+        // model statement, then this ERROR, no listing.
+        for (models.items) |m| if (!m.has_spec) try cx.diags.note(0, "Model {d}. The input model is assumed to be an MSTRUCT model with a saturated covariance structure.", .{m.num});
+        return cx.diags.fail(error.ParseError, 0, "Too many models or mixtures are defined for the single-sample analysis.", .{});
+    }
+    if (models.items.len == 1 and path_outside) {
+        // Reference run `path ...; model 1;`: this WARNING, then model 1 is
+        // a saturated MSTRUCT model (STAT-CALIS-011).
+        try cx.diags.warnStatus(0, "When you use the MODEL statements, model specifications with the PATH statement outside the scope of the MODEL statements are ignored.", .{});
+        return gap(cx, 0, "a MODEL without a main model statement (saturated MSTRUCT model) is not implemented (STAT-CALIS-011)", .{});
+    }
+    if (models.items.len == 1 and !models.items[0].has_spec) return gap(cx, 0, "a MODEL without a main model statement (saturated MSTRUCT model) is not implemented (STAT-CALIS-011)", .{});
     const p = path orelse return gap(cx, 0, "a model without a PATH statement (default or other model types) is not implemented (STAT-CALIS-002/-006)", .{});
     try parsePath(cx, ds, t, p[0], p[1], &s);
     if (s.var_list) |vl| {
@@ -281,6 +320,45 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.notsorted = pb.notsorted;
     for (cols) |c| if (c == s.y or std.mem.indexOfScalar(usize, s.xs, c) != null) return cx.diags.fail(error.ParseError, 0, "Variable {s} cannot serve as a BY variable and an observed variable in the associated model at the same time.", .{ds.columns.items[c].name});
     return s;
+}
+
+/// `MODEL i < / LABEL=|NAME= label >` (p.1605-1606) in a single-group
+/// analysis. GROUP= needs GROUP statements (STAT-CALIS-003); the other
+/// model options belong to their feature tickets and stay loud.
+fn parseModel(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: usize, s: *Spec) diag.Error!u32 {
+    var i = start + 1;
+    const line = t[start].line;
+    if (!at(t, i, .number)) return invalid(cx, t, i);
+    const v = std.fmt.parseFloat(f64, t[i].text) catch return invalid(cx, t, i);
+    if (v != @trunc(v)) return gap(cx, line, "a fractional MODEL number is not verified", .{});
+    // Reference runs `model 0` / `model 10000`: this ERROR, no listing.
+    if (v < 1 or v > 9999) return cx.diags.fail(error.ParseError, line, "The parameter value {s} is not within the required range of 1 and 9999.", .{t[i].text});
+    const num: u32 = @intFromFloat(v);
+    i += 1;
+    var label: ?[]const u8 = null;
+    if (i < end) {
+        if (!at(t, i, .slash)) return invalid(cx, t, i);
+        i += 1;
+        while (i < end) {
+            if (!at(t, i, .name)) return invalid(cx, t, i);
+            const o = t[i].text;
+            if ((eq(o, "label") or eq(o, "name")) and at(t, i + 1, .eq) and (at(t, i + 2, .name) or at(t, i + 2, .string))) {
+                const raw = t[i + 2].text;
+                label = raw;
+                if (label.?.len > 256) return gap(cx, line, "a MODEL label longer than 256 characters is not verified", .{});
+                i += 3;
+            } else if (eq(o, "group") or eq(o, "groups")) {
+                // Reference runs `model 1 / group=1` and `group=2` without
+                // GROUP statements: this ERROR, no listing.
+                return cx.diags.fail(error.ParseError, line, "No unique model is defined for the analysis.", .{});
+            } else return gap(cx, t[i].line, "MODEL statement option {s} is not implemented (later STAT-CALIS tickets)", .{o});
+        }
+    }
+    if (s.model == null) {
+        s.model = num;
+        s.model_label = label;
+    }
+    return num;
 }
 
 fn parsePath(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *Spec) diag.Error!void {
@@ -304,7 +382,7 @@ fn parsePath(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: 
     });
     if (!std.mem.eql(u8, arrow.items, "<===")) return gap(cx, lineOf(t, start), "PATH arrow '{s}' is not implemented; only '<===' is verified (STAT-CALIS-012)", .{arrow.items});
     var xs: std.ArrayList(usize) = .empty;
-    while (i < end) : (i += 1) {
+    while (i < end and !at(t, i, .eq)) : (i += 1) {
         if (!at(t, i, .name)) return gap(cx, t[i].line, "PATH parameter specifications are not implemented (STAT-CALIS-012)", .{});
         const c = try column(cx, ds, t, i);
         if (c == s.y) return gap(cx, t[i].line, "a PATH from a variable to itself is not implemented", .{});
@@ -313,6 +391,71 @@ fn parsePath(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: 
     }
     if (xs.items.len == 0) return invalid(cx, t, end);
     s.xs = xs.items;
+    s.path_names = try pathNames(cx, ds, t, i, end, s);
+}
+
+/// The `= parameter-list` of the PATH entry (p.1728-1729 naming rules):
+/// a name, `root__` (root1, root2, ... per root) or `__` (_Parm1, ...);
+/// paths without a name get the next _Parm number (reference runs `= b1`,
+/// `= g__ __`, `= __ b2`). Initial values, fixed values and repeated
+/// names (equality constraints) make the model non-saturated or iterate:
+/// loud gaps for STAT-CALIS-012/-017/-020.
+fn pathNames(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *const Spec) diag.Error![]const []const u8 {
+    _ = ds;
+    const a = cx.arena;
+    const k = s.xs.len;
+    const names = try a.alloc([]const u8, k);
+    var given: std.ArrayList([]const u8) = .empty;
+    if (start < end) {
+        var i = start + 1;
+        if (i >= end) return invalid(cx, t, i);
+        while (i < end) : (i += 1) {
+            if (!at(t, i, .name)) return gap(cx, t[i].line, "fixed values or initial values in a PATH parameter list are not implemented (STAT-CALIS-012/-020)", .{});
+            // Reference run: a 33-character name -> this ERROR, no listing.
+            if (t[i].text.len > 32) return cx.diags.fail(error.ParseError, t[i].line, "\"{s}\" contains more than 32 characters.", .{t[i].text});
+            if (at(t, i + 1, .lparen)) return gap(cx, t[i].line, "initial values in a PATH parameter list are not implemented (STAT-CALIS-020)", .{});
+            if (at(t, i + 1, .comma)) return gap(cx, t[i].line, "more than one PATH entry is not implemented (STAT-CALIS-012)", .{});
+            try given.append(a, t[i].text);
+        }
+        if (given.items.len > k) return gap(cx, t[start].line, "a PATH parameter list longer than its path list is not verified", .{});
+    }
+    var parm: usize = 0;
+    var roots: std.StringHashMapUnmanaged(usize) = .empty;
+    for (0..k) |j| {
+        if (j < given.items.len and !std.mem.eql(u8, given.items[j], "__")) {
+            const g = given.items[j];
+            if (g.len > 2 and std.mem.endsWith(u8, g, "__")) {
+                const root = g[0 .. g.len - 2];
+                const key = try std.ascii.allocLowerString(a, root);
+                const e = try roots.getOrPut(a, key);
+                if (!e.found_existing) e.value_ptr.* = 0;
+                e.value_ptr.* += 1;
+                names[j] = try std.fmt.allocPrint(a, "{s}{d}", .{ root, e.value_ptr.* });
+            } else {
+                // p.1729: names starting with `_` may clash with the _Parm
+                // and _Add names PROC CALIS generates.
+                if (g[0] == '_') return gap(cx, t[start].line, "a parameter name starting with '_' is not verified", .{});
+                names[j] = g;
+            }
+        } else {
+            parm += 1;
+            names[j] = try std.fmt.allocPrint(a, "_Parm{d}", .{parm});
+        }
+    }
+    for (names, 0..) |n, j| {
+        // A root__ name past 32 characters was not probed.
+        if (n.len > 32) return gap(cx, t[start].line, "a generated parameter name longer than 32 characters is not verified", .{});
+        for (names[0..j]) |m| if (eq(n, m)) return gap(cx, t[start].line, "a repeated parameter name (equality constraint, non-saturated model) is not implemented (STAT-CALIS-019)", .{});
+    }
+    if (given.items.len > 0 and given.items.len < k) {
+        // Reference run `path y <=== x z = b1;` (log NOTE).
+        const ix = given.items.len;
+        try cx.diags.note(t[start].line, "The parameter list is shorter than the path list that contains {s} <=== {s} in the PATH statement. The path {s} <=== {s} and all the remaining paths are free parameters.", .{ ds_name(s, s.y), ds_name(s, s.xs[ix]), ds_name(s, s.y), ds_name(s, s.xs[ix]) });
+    }
+    return names;
+}
+fn ds_name(s: *const Spec, c: usize) []const u8 {
+    return s.input.ds.columns.items[c].name;
 }
 
 /// One analysed group: counts and the moment matrices of the model
@@ -952,6 +1095,22 @@ const Ctx = struct {
     fn name(self: Ctx, c: usize) []const u8 {
         return self.ds.columns.items[c].name;
     }
+    /// A model table title (reference runs, STAT-CALIS-006): with a MODEL
+    /// statement `Model i. ` prefixes the title; with a label a first line
+    /// `Model i. label` comes above the plain title. Both lines are
+    /// centered in max(w, label line + 1, title) (fitted to labels of 12,
+    /// 17, 19 and 67 characters over every CALIS table).
+    fn title(self: Ctx, text: []const u8, w: usize) !void {
+        const a = self.a;
+        const num = self.s.model orelse return centered(a, self.out, text, w);
+        if (self.s.model_label) |l| {
+            const first = try std.fmt.allocPrint(a, "Model {d}. {s}", .{ num, l });
+            const w2 = @max(w, first.len + 1, text.len);
+            try centered(a, self.out, first, w2);
+            return centered(a, self.out, text, w2);
+        }
+        try centered(a, self.out, try std.fmt.allocPrint(a, "Model {d}. {s}", .{ num, text }), w);
+    }
     fn page(self: Ctx, subtitle: []const u8) !void {
         const a = self.a;
         if (!self.first.*) if (self.titles) |titles| {
@@ -1054,6 +1213,8 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
             .{ "N Records Used", try std.fmt.allocPrint(a, "{d}", .{g.used}) },
             .{ if (split) "N Obs in Dataset" else "N Obs", try nText(a, cx, g.data_n orelse g.nobs) },
             .{ if (split) "N Obs Used" else "", try nText(a, cx, g.nobs) },
+            .{ if (s.model != null) "Model" else "", if (s.model) |m| try std.fmt.allocPrint(a, "Model {d}", .{m}) else "" },
+            .{ if (s.model_label != null) "Model Label" else "", s.model_label orelse "" },
             .{ "Model Type", "PATH" },
             .{ "Analysis", if (s.corr) "Correlations" else "Covariances" },
         };
@@ -1090,7 +1251,7 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
         const vw = @max(12, 1 + @max(exo_text.len, endo_text.len));
         const cw = 27 + vw;
         try out.appendSlice(a, "\n\n");
-        try centered(a, out, "Variables in the Model", cw);
+        try c.title("Variables in the Model", cw);
         try out.append(a, '\n');
         const lines = [_][3][]const u8{ .{ "Endogenous", "Manifest", endo_text }, .{ "", "Latent", "" }, .{ "Exogenous", "Manifest", exo_text }, .{ "", "Latent", "" } };
         for (lines) |l| {
@@ -1147,20 +1308,26 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
         \\       3    Two-Stage Least Squares      @
         \\
         \\
-        \\              Optimization Start
-        \\              Parameter Estimates
-        \\ @
-        \\    N    Parameter      Estimate      Gradient
-        \\
         \\
     );
+    // The Parameter column widens to the longest name (reference run,
+    // names of 12 and 31 characters); titles centered in 38 + width.
+    const pw = parmWidth(s);
+    try centered(a, out, "Optimization Start", 38 + pw);
+    try centered(a, out, "Parameter Estimates", 38 + pw);
+    try out.appendSlice(a, " \n    N    ");
+    try pad(a, out, "Parameter", pw, false);
+    try out.appendSlice(a, "      Estimate      Gradient\n\n");
     for (try display(a, s), 0..) |q, d| {
         try out.print(a, "{d:>5}    ", .{d + 1});
-        try pad(a, out, try parmName(a, k, d), 9, false);
+        try pad(a, out, try parmName(a, s, d), pw, false);
         try pad(a, out, try est5(a, f.theta[q]), 14, true);
         try out.appendSlice(a, "             0\n");
     }
-    try out.appendSlice(a, "\n        Value of Objective Function = 0\n");
+    // Reference runs: 8 leading blanks, one more per two extra columns.
+    try out.append(a, '\n');
+    try out.appendNTimes(a, ' ', 8 + (pw - 9) / 2);
+    try out.appendSlice(a, "Value of Objective Function = 0\n");
     // ---- page 4: Levenberg-Marquardt (the CALIS default below 40
     // parameters, nloptions.zig). Zero iterations: the start satisfies
     // ABSGCONV; the call counts are those of every such reference run.
@@ -1296,7 +1463,7 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
         nw = @max(nw, c.name(s.y).len);
         const w = nw + 40;
         try out.appendSlice(a, "\n\n");
-        try centered(a, out, "Squared Multiple Correlations", w);
+        try c.title("Squared Multiple Correlations", w);
         try out.appendSlice(a, " \n");
         try out.appendNTimes(a, ' ', nw);
         try out.appendSlice(a, "         Error         Total\n");
@@ -1342,8 +1509,16 @@ fn modelIndex(s: Spec, col: usize) usize {
 fn modelColumn(s: Spec, m: usize) usize {
     return if (m == 0) s.y else s.xs[m - 1];
 }
-fn parmName(a: A, k: usize, d: usize) ![]const u8 {
-    if (d < k) return std.fmt.allocPrint(a, "_Parm{d}", .{d + 1});
+/// Width of the Parameter column of the PATH and Optimization Start
+/// tables: 9 or the longest path parameter name (reference runs).
+fn parmWidth(s: Spec) usize {
+    var w: usize = 9;
+    for (s.path_names) |n| w = @max(w, n.len);
+    return w;
+}
+fn parmName(a: A, s: Spec, d: usize) ![]const u8 {
+    const k = s.xs.len;
+    if (d < k) return if (s.path_names.len == k) s.path_names[d] else std.fmt.allocPrint(a, "_Parm{d}", .{d + 1});
     return std.fmt.allocPrint(a, "_Add{d}", .{d - k + 1});
 }
 /// Path positions of the exogenous variables in data set order, or in VAR
@@ -1396,27 +1571,30 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
     var w2: usize = 4;
     for (s.xs) |x| w2 = @max(w2, c.name(x).len);
     const span = w1 + 12 + w2;
+    const pw = parmWidth(s);
     {
-        const w = span + 4 + 9 + 4 + 10 + extra;
+        const w = span + 4 + pw + 4 + 10 + extra;
         try out.appendSlice(a, if (kind == .initial) "\n\n" else "\n");
-        try centered(a, out, try std.fmt.allocPrint(a, "{s}PATH List", .{prefix}), w);
+        try c.title(try std.fmt.allocPrint(a, "{s}PATH List", .{prefix}), w);
         try out.appendSlice(a, " \n");
         if (kind != .initial) {
-            try out.appendNTimes(a, ' ', span + 4 + 9 + 4 + 10 + 6);
+            try out.appendNTimes(a, ' ', span + 4 + pw + 4 + 10 + 6);
             try out.appendSlice(a, "Standard\n");
         }
         const dashes = span - 4;
         try out.appendNTimes(a, '-', dashes / 2);
         try out.appendSlice(a, "Path");
         try out.appendNTimes(a, '-', dashes - dashes / 2);
-        try out.appendSlice(a, "    Parameter      Estimate");
+        try out.appendSlice(a, "    ");
+        try pad(a, out, "Parameter", pw, false);
+        try out.appendSlice(a, "      Estimate");
         if (kind != .initial) try out.appendSlice(a, "         Error     t Value    Pr > |t|");
         try out.appendSlice(a, "\n\n");
         for (0..k) |j| {
             try pad(a, out, c.name(s.y), w1 + 4, false);
             try out.appendSlice(a, "<===    ");
             try pad(a, out, c.name(s.xs[j]), w2 + 4, false);
-            try cells(c, f, kind, j, j);
+            try cells(c, f, kind, j, j, pw);
         }
     }
     // Variance table.
@@ -1426,7 +1604,7 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
         for (s.xs) |x| vw = @max(vw, c.name(x).len);
         const w = 9 + 4 + vw + 4 + 9 + 4 + 10 + extra;
         try out.appendSlice(a, "\n\n");
-        try centered(a, out, try std.fmt.allocPrint(a, "{s}Variance Parameters", .{prefix}), w);
+        try c.title(try std.fmt.allocPrint(a, "{s}Variance Parameters", .{prefix}), w);
         try out.appendSlice(a, " \n");
         try out.appendSlice(a, "Variance");
         if (kind != .initial) {
@@ -1442,7 +1620,7 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
             const label: []const u8 = if (j == 0) "Exogenous" else if (j == k) "Error" else "";
             try pad(a, out, label, 13, false);
             try pad(a, out, c.name(if (j < k) s.xs[ex[j]] else s.y), vw + 4, false);
-            try cells(c, f, kind, if (j < k) k + ex[j] else 2 * k, k + j);
+            try cells(c, f, kind, if (j < k) k + ex[j] else 2 * k, k + j, 9);
         }
         if (kind == .initial) try out.appendSlice(a, "\nNOTE: Parameters with prefix '_Add' are added by PROC CALIS.\n");
     }
@@ -1456,7 +1634,7 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
         for (0..k - 1) |r| cw2 = @max(cw2, c.name(s.xs[ex[r]]).len);
         const w = cw1 + 4 + cw2 + 4 + 9 + 4 + 10 + extra;
         try out.appendSlice(a, "\n\n");
-        try centered(a, out, try std.fmt.allocPrint(a, "{s}Covariances Among Exogenous Variables", .{prefix}), w);
+        try c.title(try std.fmt.allocPrint(a, "{s}Covariances Among Exogenous Variables", .{prefix}), w);
         try out.appendSlice(a, " \n");
         if (kind != .initial) {
             try out.appendNTimes(a, ' ', cw1 + 4 + cw2 + 4 + 9 + 4 + 10 + 6);
@@ -1471,7 +1649,7 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
         for (1..k) |r| for (0..r) |cc| {
             try pad(a, out, c.name(s.xs[ex[r]]), cw1 + 4, false);
             try pad(a, out, c.name(s.xs[ex[cc]]), cw2 + 4, false);
-            try cells(c, f, kind, 2 * k + 1 + covIndex(k, @max(ex[r], ex[cc]), @min(ex[r], ex[cc])), d);
+            try cells(c, f, kind, 2 * k + 1 + covIndex(k, @max(ex[r], ex[cc]), @min(ex[r], ex[cc])), d, 9);
             d += 1;
         };
         if (kind == .initial) try out.appendSlice(a, "\nNOTE: Parameters with prefix '_Add' are added by PROC CALIS.\n");
@@ -1480,10 +1658,10 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
 
 /// One parameter row's cells: `q` is the theta index, `d` the listing
 /// position that names it.
-fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize) !void {
+fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize, pw: usize) !void {
     const a = c.a;
     const out = c.out;
-    try pad(a, out, try parmName(a, c.s.xs.len, d), 9, false);
+    try pad(a, out, try parmName(a, c.s, d), pw, false);
     switch (kind) {
         .initial => try out.appendSlice(a, "             ."),
         .final, .standardized => {

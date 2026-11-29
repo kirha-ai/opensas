@@ -76,3 +76,85 @@ test "STAT-CALIS-001 fit multiplier n scales standard errors (VARDEF=N, NOBS=)" 
     try std.testing.expectApproxEqAbs(25.0 / 13.0, f12.theta[0], 1e-12);
     try std.testing.expectApproxEqAbs(60.0 - 625.0 / 13.0, f12.theta[2], 1e-12);
 }
+
+const diag = @import("../diag.zig");
+const lex = @import("../lexer.zig");
+const proc = @import("../proc.zig");
+const Library = @import("../exec.zig").Library;
+const Dataset = @import("../dataset.zig").Dataset;
+
+fn sample006(a: std.mem.Allocator) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "sample");
+    for ([_][]const u8{ "x", "z", "y" }) |n| _ = try ds.addColumn(n, .num);
+    const rows = [_][3]f64{ .{ 1, 1, 4 }, .{ 2, 1, 6 }, .{ 3, 2, 7 }, .{ 4, 1, 9 }, .{ 5, 3, 13 }, .{ 6, 2, 12 } };
+    for (rows) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] }, .{ .num = r[2] } });
+    return ds;
+}
+
+fn lastMessage(d: *diag.Diagnostics, sev: diag.Severity) []const u8 {
+    var i = d.list.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (d.list.items[i].severity == sev) return d.list.items[i].message;
+    }
+    return "";
+}
+
+// Error texts are the SAS 9.4 log lines of the 2026-11-29 reference runs
+// (invented data); parameter names follow pp.1728-1729 and those runs.
+test "STAT-CALIS-006 MODEL statement and PATH parameter names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    try lib.put("sample", try sample006(a));
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    const P = struct {
+        fn run(c: proc.ProcCtx, dd: *diag.Diagnostics, src: []const u8) !calis.Spec {
+            return calis.parse(c, try lex.tokenize(c.arena, src, dd));
+        }
+    };
+    // MODEL number and label.
+    const m = try P.run(cx, &d, "proc calis data=sample; model 3 / label='My Model'; path y <=== x z; run;");
+    try std.testing.expectEqual(@as(?u32, 3), m.model);
+    try std.testing.expectEqualStrings("My Model", m.model_label.?);
+    const n = try P.run(cx, &d, "proc calis data=sample; model 2 / name=abc; path y <=== x z; run;");
+    try std.testing.expectEqualStrings("abc", n.model_label.?);
+    const none = try P.run(cx, &d, "proc calis data=sample; path y <=== x z; run;");
+    try std.testing.expectEqual(@as(?u32, null), none.model);
+    // Parameter names: named, root__, __ and unnamed.
+    const cases = [_]struct { []const u8, [2][]const u8 }{
+        .{ "= b1 b2", .{ "b1", "b2" } },
+        .{ "= g__ g__", .{ "g1", "g2" } },
+        .{ "= __ __", .{ "_Parm1", "_Parm2" } },
+        .{ "= g__ __", .{ "g1", "_Parm1" } },
+        .{ "= __ b2", .{ "_Parm1", "b2" } },
+        .{ "= y b2", .{ "y", "b2" } },
+        .{ "", .{ "_Parm1", "_Parm2" } },
+    };
+    for (cases) |c| {
+        const s = try P.run(cx, &d, try std.fmt.allocPrint(a, "proc calis data=sample; path y <=== x z {s}; run;", .{c[0]}));
+        try std.testing.expectEqualStrings(c[1][0], s.path_names[0]);
+        try std.testing.expectEqualStrings(c[1][1], s.path_names[1]);
+    }
+    const short = try P.run(cx, &d, "proc calis data=sample; path y <=== x z = b1; run;");
+    try std.testing.expectEqualStrings("_Parm1", short.path_names[1]);
+    try std.testing.expectEqualStrings("The parameter list is shorter than the path list that contains y <=== z in the PATH statement. The path y <=== z and all the remaining paths are free parameters.", lastMessage(&d, .note));
+    // SAS ERRORs (rc 1).
+    const errs = [_][2][]const u8{
+        .{ "model 0; path y <=== x z;", "The parameter value 0 is not within the required range of 1 and 9999." },
+        .{ "model 10000; path y <=== x z;", "The parameter value 10000 is not within the required range of 1 and 9999." },
+        .{ "model 1; model 2; path y <=== x z;", "Too many models or mixtures are defined for the single-sample analysis." },
+        .{ "model 1 / group=2; path y <=== x z;", "No unique model is defined for the analysis." },
+        .{ "model 1 / group=1; path y <=== x z;", "No unique model is defined for the analysis." },
+        .{ "path y <=== x z = abcdefghijabcdefghijabcdefghijabc b2;", "\"abcdefghijabcdefghijabcdefghijabc\" contains more than 32 characters." },
+    };
+    for (errs) |e| {
+        try std.testing.expectError(error.ParseError, P.run(cx, &d, try std.fmt.allocPrint(a, "proc calis data=sample; {s} run;", .{e[0]})));
+        try std.testing.expectEqualStrings(e[1], lastMessage(&d, .err));
+    }
+    try std.testing.expectError(error.ParseError, P.run(cx, &d, "proc calis data=sample; model 1; model 2; path y <=== x z; run;"));
+    try std.testing.expectEqualStrings("Model 1. The input model is assumed to be an MSTRUCT model with a saturated covariance structure.", lastMessage(&d, .note));
+}
