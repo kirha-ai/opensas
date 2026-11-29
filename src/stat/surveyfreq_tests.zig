@@ -169,20 +169,26 @@ test "STAT-SURVEYFREQ-001 invalid declarations are user errors and unimplemented
         "proc surveyfreq data=clean total=short; strata h; cluster c; weight w; tables a*b;", // stratum 2 absent
         // TOTAL= below the two sampled clusters of a stratum.
         "proc surveyfreq data=clean total=1; strata h; cluster c; weight w; tables a*b / row;",
+        // SAS-verified: TAYLOR takes no method-options (ERROR 22-322).
+        "proc surveyfreq data=clean varmethod=taylor(x); tables a*b;",
+        "proc surveyfreq data=clean varmethod=taylor(); tables a*b;",
+        // SAS-verified REPWEIGHTS checks.
+        "proc surveyfreq data=clean varmethod=taylor; repweights w; weight w; tables a*b;",
+        "proc surveyfreq data=clean; repweights s; weight w; tables a*b;", // character
+        "proc surveyfreq data=dirty; repweights w; tables a*b;", // missing / negative
     });
     try fx.expectRc(2, &.{
         "proc surveyfreq data=clean page; weight w; tables a*b / chisq;",
-        "proc surveyfreq data=level_hole order=formatted missing; weight w; tables a*b;",
         "proc surveyfreq data=clean; strata h / list; cluster c; weight w; tables a*b; format h 3.;", // formatted LIST
-        "proc surveyfreq data=clean; weight w; tables a*b; format a best.;", // width-less built-in format
+        "proc surveyfreq data=clean; weight w; tables a*b; format a f.;", // width-less F. (unpadded text, unverified)
+        "proc surveyfreq data=clean; weight w; tables a*b; format a z.;", // width-less, one sample only
         "proc surveyfreq data=clean total=totals; strata h; cluster c; weight w; tables a*b; format c 3.;",
         "proc surveyfreq data=clean nomcar; weight w; tables a*b / chisq;",
         "proc surveyfreq data=clean varmethod=brr; tables a*b;",
         "proc surveyfreq data=clean varmethod=jackknife; tables a*b;",
         "proc surveyfreq data=clean varmethod=bootstrap; tables a*b;",
-        "proc surveyfreq data=clean varmethod=taylor(x); tables a*b;",
-        "proc surveyfreq data=clean total=totals; weight w; tables a*b;", // no STRATA
-        "proc surveyfreq data=clean; repweights w; tables a*b;",
+        "proc surveyfreq data=clean; repweights w; tables a*b;", // jackknife: STAT-SURVEYFREQ-007
+        "proc surveyfreq data=dirty; repweights w / negative; tables a*b;",
         "proc surveyfreq data=clean; weight w; tables a*b; tables a*b;",
         "proc surveyfreq data=clean; weight w; tables a*b b*a;",
         "proc surveyfreq data=clean; weight w; tables a*(b h);",
@@ -423,6 +429,12 @@ test "STAT-SURVEYFREQ-001 formatted levels, level order, LIST and PAGE forms run
         "proc surveyfreq data=clean page nosummary; strata h / list; cluster c; weight w; tables a*b;",
         "proc surveyfreq data=clean; weight w; by h; tables a*b / row;",
         "proc surveyfreq data=level_hole missing order=data; strata h; cluster c; weight w; tables a*b / row;",
+        // Close-out 3 (SAS-verified, corpus list_formats, fmt_widths,
+        // order_fmt_missing, fpc_multi).
+        "proc surveyfreq data=level_hole order=formatted missing; weight w; tables a*b;",
+        "proc surveyfreq data=clean total=totals; weight w; tables a*b;", // first observation
+        "proc surveyfreq data=clean; weight w; tables a*b; format a best. b dollar.;",
+        "proc surveyfreq data=clean; strata h / list; cluster c; weight w; tables a*b; format h z3.;",
     }) |source| try expectEqual(@as(u8, 0), (try fx.outcome(source)).rc);
     // `3.` keeps its field padding, left-aligned in a 5-wide column.
     const f = try fx.outcome("proc surveyfreq data=clean; weight w; tables a*b; format a 3.;");

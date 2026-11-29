@@ -41,6 +41,8 @@ pub const Spec = struct {
     order_freq: bool = false,
     /// ORDER=FORMATTED: ascending formatted text.
     order_formatted: bool = false,
+    /// VARMETHOD=TAYLOR given explicitly (REPWEIGHTS is then an error).
+    taylor_explicit: bool = false,
     /// FORMAT statement pairs (over the attached formats).
     formats: []const proc.VarSpec = &.{},
     nomcar: bool = false,
@@ -147,7 +149,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (oneOf(v, &.{ "brr", "jackknife", "jk", "bootstrap" })) return gap(cx, t[i].line, "VARMETHOD={s} is not implemented", .{v});
             if (!eq(v, "taylor")) return invalid(cx, t, i + 2);
             i += 3;
-            if (at(t, i, .lparen)) return gap(cx, t[i].line, "VARMETHOD=TAYLOR method options are not implemented", .{});
+            // SAS-verified: TAYLOR has no method-options (Table 118.2);
+            // `taylor()` / `taylor(dfadj)` is ERROR 22-322, the step stops.
+            if (at(t, i, .lparen)) return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYFREQ: syntax error: VARMETHOD=TAYLOR takes no method-options", .{});
+            s.taylor_explicit = true;
         } else if (oneOf(word, &.{ "rate", "r", "total", "n" }) and valued) {
             const is_rate = eq(word[0..1], "r");
             // RATE= and TOTAL= cannot both be specified (p.9596).
@@ -258,7 +263,28 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "cluster") or kw(t, i, "clusters")) {
             s.roles.clusters = try std.mem.concat(cx.arena, usize, &.{ s.roles.clusters, try roleColumns(cx, ds, t, i + 1, end, "CLUSTER") });
         } else if (kw(t, i, "repweights") or kw(t, i, "repweight")) {
-            return gap(cx, t[i].line, "REPWEIGHTS statement (replication variance estimation) is not implemented", .{});
+            // SAS-verified checks before any analysis (rc 1): REPWEIGHTS
+            // with VARMETHOD=TAYLOR, character variables, missing or
+            // negative values (without NEGATIVE). The replication variance
+            // itself (default VARMETHOD=JACKKNIFE) is STAT-SURVEYFREQ-007/-005.
+            const line = t[i].line;
+            var stop = end;
+            for (i + 1..end) |j| if (at(t, j, .slash)) {
+                stop = j;
+                break;
+            };
+            const cols = try roleColumns(cx, ds, t, i + 1, stop, "REPWEIGHTS");
+            if (s.taylor_explicit) return cx.diags.fail(error.ParseError, line, "PROC SURVEYFREQ: The REPWEIGHTS statement is not used with VARMETHOD=TAYLOR.", .{});
+            for (cols) |c| if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, line, "PROC SURVEYFREQ: Variable {s} in list does not match type prescribed for this list.", .{ds.columns.items[c].name});
+            var negative = false;
+            for (@min(stop + 1, end)..end) |j| if (kw(t, j, "negative") or kw(t, j, "neg")) {
+                negative = true;
+            };
+            if (!negative) for (cols) |c| for (ds.rows.items) |row| {
+                const x = row[c].num;
+                if (std.math.isNan(x) or x < 0) return cx.diags.fail(error.ParseError, line, "PROC SURVEYFREQ: The REPWEIGHTS variable {s} contains missing or negative values.", .{ds.columns.items[c].name});
+            };
+            return gap(cx, line, "REPWEIGHTS statement (replication variance estimation, STAT-SURVEYFREQ-007) is not implemented", .{});
         } else if (kw(t, i, "by")) {
             var j = i;
             try bys.read(cx.arena, t, &j);
@@ -474,6 +500,8 @@ pub const Group = struct {
     /// (character variables, ORDER=DATA), else null (unformatted numbers).
     labels: [2][]const []const u8,
     fmts: [2]VarFmt,
+    /// The uncoded rows of the group (internal STRATA values).
+    raw: []const []const Value = &.{},
 };
 
 /// One level of a TABLES variable: its grouping key, display text and the
@@ -518,6 +546,11 @@ fn varFmt(cx: proc.ProcCtx, s: Spec, c: usize) diag.Error!VarFmt {
         }
         return .{ .spec = text, .width = w };
     };
+    // SAS-verified (two tables each): BEST., DOLLAR. and COMMA. render at
+    // their default widths (12, 6, 6), field padding kept. (F. does not:
+    // its text is unpadded, so other width-less formats stay a gap.)
+    const defaults = [_]struct { []const u8, usize }{ .{ "best", 12 }, .{ "dollar", 6 }, .{ "comma", 6 } };
+    if (ps.d == 0 and !ps.is_char) for (defaults) |dw| if (eq(ps.name, dw[0])) return .{ .spec = try std.fmt.allocPrint(cx.arena, "{s}{d}.", .{ dw[0], dw[1] }), .width = dw[1] };
     return gap(cx, 0, "the width-less format {s} on a TABLES variable is not implemented (default width not verified)", .{text});
 }
 
@@ -706,7 +739,8 @@ fn applyFpcTable(cx: proc.ProcCtx, s: Spec, d: *design.Design, rows: []const []c
     if (s.roles.strata.len == 0) {
         // Without STRATA (p.9590) the first observation's value applies to
         // the whole sample (SAS-verified: one-row RATE= and TOTAL= sets).
-        if (fds.rows.items.len != 1) return gap(cx, 0, "a RATE= or TOTAL= data set without STRATA and with other than one observation is not implemented", .{});
+        // SAS-verified: with several observations the first one is used.
+        if (fds.rows.items.len == 0) return gap(cx, 0, "an empty RATE= or TOTAL= data set is not implemented", .{});
         const x = fds.rows.items[0][vc].num;
         const fpc = try cx.arena.alloc(f64, d.strata());
         for (fpc, d.stratum_psus) |*f, n| {
@@ -763,14 +797,22 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error![]Group {
         dict.* = try levelDict(a, ds, c, vf.*, s.roles.missing);
         if (s.order_formatted) for (ds.rows.items) |row| {
             if (try levelOf(a, row[c], .{}, true)) |lv| if (lv.miss != 0) {
-                if (s.roles.missing and s.order_formatted) return gap(cx, req.line, "ORDER=FORMATTED with MISSING levels is not implemented", .{});
+                // SAS-verified (seven tables): ORDER=FORMATTED orders missing
+                // levels by their formatted text too. Missing values that
+                // share a formatted text (OTHER=) form one level in SAS.
+                if (s.roles.missing) for (dict.*, 0..) |l, k| for (dict.*[0..k]) |l2| {
+                    if ((l.miss != 0 or l2.miss != 0) and std.mem.eql(u8, std.mem.trim(u8, l.display, " "), std.mem.trim(u8, l2.display, " "))) return gap(cx, req.line, "ORDER=FORMATTED with missing values sharing a formatted level is not implemented", .{});
+                };
             };
         };
     }
     if (s.strata_list) {
         // SAS-verified: one or several numeric or character STRATA
         // variables, with or without CLUSTER, NOSUMMARY or PAGE.
-        for (s.roles.strata) |c| if (effectiveFormat(s, c) != null) return gap(cx, 0, "STRATA / LIST with formatted STRATA variables is not implemented", .{});
+        // SAS-verified (batched runs): formatted STRATA variables too.
+        for (s.roles.strata) |c| if (effectiveFormat(s, c) != null) {
+            _ = try varFmt(cx, s, c);
+        };
     }
     if (s.nomcar and s.chisq) return gap(cx, 0, "CHISQ with NOMCAR is not implemented", .{});
     if (s.chisq and (s.roles.fpc != .none or s.fpc_table != null)) return gap(cx, 0, "CHISQ with RATE= or TOTAL= is not implemented", .{});
@@ -823,7 +865,7 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error![]Group {
             // table (test not computable) is verified here.
             if (rs.?.positive) return gap(cx, 0, "the Rao-Scott chi-square test with a positive design correction is not implemented", .{});
         }
-        group.* = .{ .d = d, .table = tb, .rs = rs, .freq_missing = freq_missing, .single_psu = single, .rep = slice.rep, .labels = labels, .fmts = vfs, .rows = group_rows };
+        group.* = .{ .d = d, .table = tb, .rs = rs, .freq_missing = freq_missing, .single_psu = single, .rep = slice.rep, .labels = labels, .fmts = vfs, .rows = group_rows, .raw = slice.rows };
     }
     return groups;
 }
@@ -908,10 +950,25 @@ fn stratumInfo(cx: proc.ProcCtx, a: A, out: *Out, s: Spec, g: Group) !void {
     const H = g.d.strata();
     const order = try a.alloc(usize, H);
     for (order, 0..) |*o, h| o.* = h;
-    for (g.d.stratum_rep) |rep| for (s.roles.strata) |c| switch (rows[rep][c]) {
-        // SAS-verified: a missing numeric stratum (MISSING) shows "." first.
-        .num => |x| if (std.math.isNan(x) and Value.missingChar(x) != '.') return gap(cx, 0, "STRATA / LIST with a special missing STRATA value is not implemented", .{}),
+    const raw = g.raw;
+    for (g.d.stratum_rep) |rep| for (s.roles.strata) |c| switch (raw[rep][c]) {
+        // SAS-verified: missing numeric strata (MISSING) come first in the
+        // order _ . A..Z, shown as "." or the letter, right-aligned.
+        .num => |x| if (std.math.isNan(x) and effectiveFormat(s, c) != null) return gap(cx, 0, "STRATA / LIST with a missing formatted STRATA value is not implemented", .{}),
         .str => |t| if (std.mem.trimEnd(u8, t, " ").len == 0) return gap(cx, 0, "STRATA / LIST with a missing STRATA value is not implemented", .{}),
+    };
+    // SAS-verified: formatted strata are listed in the order of their
+    // internal values; a format grouping several values into one stratum
+    // has no verified order.
+    for (s.roles.strata) |c| if (effectiveFormat(s, c)) |spec| {
+        // Only unpadded formatted texts are verified (VALUE labels, Z3.).
+        for (raw) |r| if (!r[c].isMissing()) {
+            const text = try format.apply(a, r[c], spec);
+            if (text.len > 0 and text[0] == ' ') return gap(cx, 0, "STRATA / LIST with a padded formatted STRATA value is not implemented", .{});
+        };
+        for (raw, rows) |r, k| for (raw, rows) |r2, k2| {
+            if (design.sameValue(k[c], k2[c]) and !design.sameValue(r[c], r2[c])) return gap(cx, 0, "STRATA / LIST with a format grouping several STRATA values is not implemented", .{});
+        };
     };
     const Ctx = struct {
         rows: []const []const Value,
@@ -922,7 +979,9 @@ fn stratumInfo(cx: proc.ProcCtx, a: A, out: *Out, s: Spec, g: Group) !void {
                 const vx = k.rows[k.reps[x]][c];
                 const vy = k.rows[k.reps[y]][c];
                 const o: std.math.Order = switch (vx) {
-                    .num => |p| if (std.math.isNan(p) or std.math.isNan(vy.num))
+                    .num => |p| if (std.math.isNan(p) and std.math.isNan(vy.num))
+                        std.math.order(missRank(Value.missingChar(p)), missRank(Value.missingChar(vy.num)))
+                    else if (std.math.isNan(p) or std.math.isNan(vy.num))
                         std.math.order(@intFromBool(!std.math.isNan(p)), @intFromBool(!std.math.isNan(vy.num)))
                     else
                         std.math.order(p, vy.num),
@@ -933,17 +992,27 @@ fn stratumInfo(cx: proc.ProcCtx, a: A, out: *Out, s: Spec, g: Group) !void {
             return false;
         }
     };
-    std.mem.sort(usize, order, Ctx{ .rows = rows, .reps = g.d.stratum_rep, .cols = s.roles.strata }, Ctx.lt);
+    std.mem.sort(usize, order, Ctx{ .rows = raw, .reps = g.d.stratum_rep, .cols = s.roles.strata }, Ctx.lt);
     const obs = try a.alloc(usize, H);
     @memset(obs, 0);
     for (g.d.psu) |p| obs[g.d.psu_stratum[p]] += 1;
-    const Col = struct { h1: []const u8, h2: []const u8, end: usize, left: bool };
+    const Col = struct { h1: []const u8, h2: []const u8, end: usize, left: bool, head_left: ?bool = null };
     var cols: std.ArrayList(Col) = .empty;
     try cols.append(a, .{ .h1 = "Stratum", .h2 = " Index", .end = 7, .left = true });
     var edge: usize = 7;
     for (s.roles.strata) |c| {
         const info = ds.columns.items[c];
         const char = info.type != .num;
+        // SAS-verified: a formatted STRATA variable is max(name, format
+        // width) wide, values left-aligned, the header right-aligned for a
+        // numeric and left-aligned for a character variable.
+        if (effectiveFormat(s, c) != null) {
+            const fw = (try varFmt(cx, s, c)).width;
+            const w = @max(info.name.len, fw);
+            try cols.append(a, .{ .h1 = "", .h2 = info.name, .end = edge + 4 + w, .left = true, .head_left = char });
+            edge += 4 + w;
+            continue;
+        }
         const w = @max(info.name.len, if (char) info.len orelse 8 else 12);
         try cols.append(a, .{ .h1 = "", .h2 = info.name, .end = edge + 4 + w, .left = char });
         edge += 4 + w;
@@ -969,7 +1038,9 @@ fn stratumInfo(cx: proc.ProcCtx, a: A, out: *Out, s: Spec, g: Group) !void {
         const b = try proc.line(a, width);
         var prev: usize = 0;
         for (cols.items) |col| {
-            put(b, col, col.end - prev - (if (prev == 0) 0 else @as(usize, 4)), if (n == 0) col.h1 else col.h2);
+            var hc = col;
+            if (col.head_left) |hl| hc.left = hl;
+            put(b, hc, col.end - prev - (if (prev == 0) 0 else @as(usize, 4)), if (n == 0) col.h1 else col.h2);
             prev = col.end;
         }
         try out.appendSlice(a, b);
@@ -986,7 +1057,7 @@ fn stratumInfo(cx: proc.ProcCtx, a: A, out: *Out, s: Spec, g: Group) !void {
         for (s.roles.strata, cols.items[1 .. 1 + s.roles.strata.len]) |c, col| {
             const v = rows[g.d.stratum_rep[h]][c];
             const text = switch (v) {
-                .num => |x| if (std.math.isNan(x)) "." else try format.bestNum(a, x),
+                .num => |x| if (std.math.isNan(x)) (if (Value.missingChar(x) == '.') "." else try a.dupe(u8, &.{Value.missingChar(x)})) else try format.bestNum(a, x),
                 .str => |t| std.mem.trimEnd(u8, t, " "),
             };
             put(b, col, col.end - prev - 4, text);
@@ -1035,8 +1106,9 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, g: Group) diag.Error!void {
             t.* = if (std.math.isNan(x)) "." else dict[@intFromFloat(x)];
             v.width = @max(v.width, t.len);
         }
-        // SAS-verified: a longer header wraps over a formatted column.
-        if (vf.spec != null and v.header.len > v.width) return gap(cx, req.line, "a TABLES header wider than its formatted column (wrapped header) is not implemented", .{});
+        // SAS-verified: a name header widens a formatted column (three
+        // shapes); a label with blanks wraps (one sample, not implemented).
+        if (vf.spec != null and v.header.len > v.width and std.mem.indexOfScalar(u8, v.header, ' ') != null) return gap(cx, req.line, "a TABLES header wider than its formatted column (wrapped header) is not implemented", .{});
         v.width = @max(v.width, v.header.len);
         texts.* = tx;
     }

@@ -1,8 +1,9 @@
 /* expect-rc: 2
-   STAT-SURVEYFREQ-001 boundary: STRATA / LIST with a formatted STRATA
-   variable has an unverified column rule (one SAS sample only) and must fail
-   visibly (D-009 gap) without printing any table. (Several and character
-   STRATA variables are now SAS-verified: stat_surveyfreq_list_page.)
+   STAT-SURVEYFREQ-001 boundary: STRATA / LIST with a format that groups
+   several STRATA values into one stratum has no verified listing order and
+   must fail visibly (D-009 gap) without printing any table. (Several and
+   character STRATA variables: stat_surveyfreq_list_page; formatted ones with
+   one value per stratum: stat_surveyfreq_list_formats, both SAS-verified.)
    Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
