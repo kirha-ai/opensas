@@ -37,6 +37,10 @@ pub const Spec = struct {
     /// TYPE=CSSCP/CORR/COV/SSCP input (Input Data Sets, pp.2675-2676):
     /// class summaries from `candisc.typedResult`, no resubstitution.
     typed: bool = false,
+    /// FORMAT statement or attached format of the CLASS variable: levels are
+    /// the formatted values (SAS 9.4 run 2026-11-29: ordered, grouped and
+    /// shown left-aligned by formatted value).
+    class_fmt: ?[]const u8 = null,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -131,8 +135,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         }
     }
     if (!at(t, i, .semicolon)) return invalid(cx, t, i);
-    const name = data orelse return gap(cx, lineOf(t, 0), "DATA= omitted (most recently created data set) is not implemented", .{});
-    const raw = cx.lib.find(name) orelse return user(cx, lineOf(t, 0), "File {s} does not exist.", .{try std.ascii.allocUpperString(a, name)});
+    // DATA= omitted (p.2654): the most recently created data set (SAS 9.4
+    // run 2026-11-29).
+    const raw = (if (data) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse
+        return user(cx, lineOf(t, 0), "File {s} does not exist.", .{try std.ascii.allocUpperString(a, data orelse "_last_")});
+    const name = data orelse raw.name;
     s.ds = try proc.procInput(a, raw, t[0..@min(t.len, i + 1)], cx.diags);
     // STAT-DATASET-006 (SAS 9.4 runs): TYPE=QUAD/MIXED calibration input
     // without _TYPE_ is a user ERROR; TYPE=LOGISMOD is read as ordinary data
@@ -170,6 +177,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var var_names: ?std.ArrayList([]const u8) = null;
     var freq_seen = false;
     var weight_seen = false;
+    var formats: std.ArrayList(struct { toks: []const lex.Token, line: usize }) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -223,6 +231,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
             const c = try column(cx, s.ds, t[i + 1]);
             if (s.id == null) s.id = c;
+        } else if (kw(t, i, "format")) {
+            try formats.append(a, .{ .toks = t[i + 1 .. end], .line = t[i].line });
         } else if (kw(t, i, "priors")) {
             // PRIORS (pp.2662-2663): EQUAL is the default; the others change
             // the distances and the linear function (later DISCRIM ticket).
@@ -244,7 +254,30 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         s.notsorted = resolved.notsorted;
     }
     s.class = class orelse return user(cx, lineOf(t, 0), "A CLASS statement must be specified.", .{});
-    if (s.ds.columns.items[s.class].format != null) return gap(cx, lineOf(t, 0), "a formatted CLASS variable is not implemented", .{});
+    s.class_fmt = s.ds.columns.items[s.class].format;
+    for (formats.items) |f| {
+        // FORMAT var-list format. [var-list format. ...]; only the CLASS
+        // variable's format changes the default listing.
+        var names: std.ArrayList([]const u8) = .empty;
+        var k: usize = 0;
+        while (k < f.toks.len) {
+            const spec = formatSpec(a, f.toks, &k) catch return invalid(cx, f.toks, k);
+            if (spec) |fs| {
+                if (names.items.len == 0) return invalid(cx, f.toks, k);
+                for (names.items) |n| {
+                    const c = s.ds.indexOf(n) orelse return user(cx, f.line, "Variable {s} not found.", .{try std.ascii.allocUpperString(a, n)});
+                    if (c != s.class) return gap(cx, f.line, "a FORMAT statement for a variable other than the CLASS variable is not verified", .{});
+                    s.class_fmt = fs;
+                }
+                names.clearRetainingCapacity();
+            } else if (at(f.toks, k, .name)) {
+                try names.append(a, f.toks[k].text);
+                k += 1;
+            } else return invalid(cx, f.toks, k);
+        }
+        if (names.items.len > 0) return gap(cx, f.line, "a FORMAT statement that removes a format is not verified", .{});
+    }
+    if (s.class_fmt != null and s.typed) return gap(cx, lineOf(t, 0), "a formatted CLASS variable with a TYPE= input data set is not verified", .{});
     var vars: std.ArrayList(usize) = .empty;
     if (var_names) |names| {
         for (names.items) |n| {
@@ -267,9 +300,17 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (std.mem.indexOfScalar(usize, vars.items, s.class) != null) return gap(cx, lineOf(t, 0), "the CLASS variable in the VAR list is not verified", .{});
     s.vars = vars.items;
     if (s.typed) {
-        if (var_names == null) return gap(cx, lineOf(t, 0), "a TYPE={s} input data set without a VAR statement is not verified", .{s.ds.ds_type.?});
-        if (s.freq != null or s.weight != null or s.by_cols.len > 0)
-            return gap(cx, lineOf(t, 0), "FREQ, WEIGHT or BY with a TYPE={s} input data set is not verified", .{s.ds.ds_type.?});
+        const ty = s.ds.ds_type.?;
+        // SAS 9.4 run (2026-11-29): without VAR the numeric variables of a
+        // TYPE=CSSCP set are analysed; FREQ and WEIGHT are ignored with a
+        // WARNING; BY groups are analysed separately.
+        if (var_names == null and (eq(ty, "sscp") or s.freq != null or s.weight != null))
+            return gap(cx, lineOf(t, 0), "a TYPE={s} input data set without a VAR statement (with FREQ/WEIGHT or TYPE=SSCP) is not verified", .{ty});
+        const up = try std.ascii.allocUpperString(a, ty);
+        if (s.freq != null) try cx.diags.warnStatus(lineOf(t, 0), "FREQ statement is not allowed when DATA= data set is TYPE={s}.", .{up});
+        if (s.weight != null) try cx.diags.warnStatus(lineOf(t, 0), "WEIGHT statement is not allowed when DATA= data set is TYPE={s}.", .{up});
+        s.freq = null;
+        s.weight = null;
     }
     return s;
 }
@@ -350,8 +391,8 @@ pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result 
 
 /// TYPE=CSSCP/CORR/COV/SSCP input: the same rule from the stored class
 /// summaries; there are no observations to resubstitute.
-pub fn analyzeTyped(a: A, s: Spec) (AnalysisError || error{Typed})!Result {
-    const base = candisc.typedResult(a, baseSpec(s)) catch |e| return e;
+pub fn analyzeTyped(a: A, s: Spec, rows: []const []const Value) (AnalysisError || error{Typed})!Result {
+    const base = candisc.typedResultRows(a, baseSpec(s), rows) catch |e| return e;
     return analyzeFrom(a, s, base, null);
 }
 
@@ -464,13 +505,58 @@ fn centered(a: A, out: *Out, text: []const u8, width: usize) !void {
     try out.append(a, '\n');
 }
 
+/// Numeric CLASS shown by value (right-aligned); a formatted CLASS is shown
+/// like a character one.
 fn isNumClass(s: Spec) bool {
-    return s.ds.columns.items[s.class].type == .num;
+    return s.ds.columns.items[s.class].type == .num and s.class_fmt == null;
+}
+
+/// FORMAT statement format token(s) at `k` (`name.`, `name.d`, `$name.`,
+/// `w.d`); null when the token is a variable name.
+fn formatSpec(a: A, t: []const lex.Token, k: *usize) !?[]const u8 {
+    var buf: Out = .empty;
+    var j = k.*;
+    if (at(t, j, .dollar)) {
+        try buf.append(a, '$');
+        j += 1;
+    }
+    if (at(t, j, .name)) {
+        const dotted = at(t, j + 1, .dot) or (at(t, j + 1, .number) and std.mem.startsWith(u8, t[j + 1].text, "."));
+        if (buf.items.len == 0 and !dotted) return null;
+        try buf.appendSlice(a, t[j].text);
+        j += 1;
+    }
+    if (at(t, j, .number)) {
+        try buf.appendSlice(a, t[j].text);
+        j += 1;
+    }
+    if (at(t, j, .dot)) {
+        try buf.append(a, '.');
+        j += 1;
+    }
+    if (buf.items.len == 0) return null;
+    if (std.mem.indexOfScalar(u8, buf.items, '.') == null) return error.Invalid;
+    k.* = j;
+    return buf.items;
+}
+
+/// Rows with the CLASS value replaced by its trimmed formatted value
+/// (missing values stay missing: SAS 9.4 run, a format labeling . is not
+/// a level).
+fn formattedRows(a: A, s: Spec, rows: []const []const Value) ![]const []const Value {
+    const fs = s.class_fmt orelse return rows;
+    const out = try a.alloc([]const Value, rows.len);
+    for (rows, out) |row, *o| {
+        const copy = try a.dupe(Value, row);
+        if (!classMissing(row[s.class])) copy[s.class] = .{ .str = std.mem.trim(u8, try format.apply(a, row[s.class], fs), " ") };
+        o.* = copy;
+    }
+    return out;
 }
 
 fn levelWidth(s: Spec, r: candisc.Result) usize {
     const col = s.ds.columns.items[s.class];
-    if (col.type == .num) return @max(6, col.name.len);
+    if (isNumClass(s)) return @max(6, col.name.len);
     var w: usize = col.name.len;
     for (r.levels) |l| w = @max(w, l.text.len);
     return w;
@@ -669,7 +755,8 @@ fn classification(a: A, out: *Out, s: Spec, r: Result) !void {
     if (r.unknown) |u| {
         var row_tot: f64 = 0;
         for (u) |x| row_tot += x;
-        try pad(a, out, if (isNumClass(s)) "." else "", w1, false);
+        // SAS 9.4 runs: "." for a numeric CLASS (left-aligned when formatted).
+        try pad(a, out, if (s.ds.columns.items[s.class].type == .num) "." else "", w1, !isNumClass(s));
         for (u, widths, 0..) |x, w, j| {
             try pad(a, out, try fmt(a, x, "best12."), w, false);
             col_tot[j] += x;
@@ -815,7 +902,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const slices = try by.checkedSlices(a, s.ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     const results = try a.alloc(Result, slices.len);
     for (slices, results) |slice, *r| {
-        r.* = (if (s.typed) analyzeTyped(a, s) else analyze(a, s, slice.rows)) catch |e| switch (e) {
+        r.* = (if (s.typed) analyzeTyped(a, s, slice.rows) else analyze(a, s, try formattedRows(a, s, slice.rows))) catch |e| switch (e) {
             error.Typed => return gap(cx, 0, "this TYPE={s} input data set (incomplete, missing or inconsistent _TYPE_ rows) is not verified", .{s.ds.ds_type.?}),
             error.OutOfMemory => return error.OutOfMemory,
             error.Empty => return gap(cx, 0, "a BY group or data set without usable observations is not verified", .{}),
@@ -828,15 +915,17 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         // observations, BY, FREQ or WEIGHT.
         var single = false;
         for (r.base.levels) |l| single = single or l.freq == 1;
-        if (single and (r.base.n_missing_vars + r.base.n_missing_class + r.base.n_invalid > 0 or s.by_cols.len > 0 or s.freq != null or s.weight != null))
-            return gap(cx, 0, "a class level with a single observation together with excluded observations, BY, FREQ or WEIGHT is not verified", .{});
+        // SAS 9.4 runs: verified with excluded observations and FREQ.
+        if (single and (s.by_cols.len > 0 or s.weight != null or s.class_fmt != null))
+            return gap(cx, 0, "a class level with a single observation together with BY, WEIGHT or a CLASS format is not verified", .{});
     }
     for (slices, results) |slice, r| {
+        // SAS 9.4 run: the exclusion WARNINGs come first.
+        try warnings(cx, r.base);
         for (r.base.levels) |l| if (l.freq == 1) {
             try cx.diags.warnStatus(0, "CLASS={s} has only 1 value in DATA= data set or BY group.", .{l.text});
             try cx.diags.warnStatus(0, "Within-class covariance matrix cannot be evaluated for CLASS={s} in DATA= data set or BY group.", .{l.text});
         };
-        try warnings(cx, r.base);
         if (!s.noprint) try render(a, cx, out, s, r, slice.rep);
     }
 }

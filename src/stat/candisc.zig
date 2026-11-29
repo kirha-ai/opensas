@@ -534,6 +534,11 @@ fn typedText(row: []const Value, col: usize) []const u8 {
 /// TYPE=SSCP: N, the INTERCEPT row's sums and the uncorrected SSCP rows.
 /// Anything incomplete, missing or inconsistent is error.Typed (a gap).
 pub fn typedResult(a: A, s: Spec) TypedError!Result {
+    return typedResultRows(a, s, s.ds.rows.items);
+}
+
+/// `typedResult` over the rows of one BY group (PROC DISCRIM).
+pub fn typedResultRows(a: A, s: Spec, rows: []const []const Value) TypedError!Result {
     const ds = s.ds;
     const p = s.vars.len;
     const ty_col = ds.indexOf("_type_") orelse return error.Typed;
@@ -548,7 +553,7 @@ pub fn typedResult(a: A, s: Spec) TypedError!Result {
     var pstd: ?[]f64 = null;
     const within = if (sscp) "SSCP" else if (eq(kind, "CSSCP")) "CSSCP" else if (eq(kind, "COV")) "COV" else "CORR";
     const pwithin = if (eq(kind, "CSSCP")) "PSSCP" else if (eq(kind, "COV")) "PCOV" else "PCORR";
-    for (ds.rows.items) |row| {
+    for (rows) |row| {
         const ty = typedText(row, ty_col);
         const key = row[s.class];
         const missing_key = switch (key) {
@@ -677,8 +682,8 @@ pub fn typedResult(a: A, s: Spec) TypedError!Result {
     var r: Result = undefined;
     r.p = p;
     r.levels = levels.items;
-    r.n_read = ds.rows.items.len;
-    r.n_used = ds.rows.items.len;
+    r.n_read = rows.len;
+    r.n_used = rows.len;
     r.freq_read = nfreq;
     r.freq_used = nfreq;
     r.wt_read = nfreq;

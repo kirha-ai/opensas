@@ -190,7 +190,7 @@ test "STAT-DISCRIM-001 duplicate declarations, TYPE=CSSCP input by hand, typed g
     try lib.put("cs", ds);
     const s = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; var x; run;", &d));
     try std.testing.expect(s.typed);
-    const r = try discrim.analyzeTyped(a, s);
+    const r = try discrim.analyzeTyped(a, s, ds.rows.items);
     try std.testing.expect(!r.resub);
     try std.testing.expectEqual(@as(f64, 7), r.base.nfreq);
     try std.testing.expectApproxEqAbs(@as(f64, @log(3.2)), r.log_det, 1e-12);
