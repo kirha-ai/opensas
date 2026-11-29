@@ -158,3 +158,53 @@ test "STAT-CALIS-006 MODEL statement and PATH parameter names" {
     try std.testing.expectError(error.ParseError, P.run(cx, &d, "proc calis data=sample; model 1; model 2; path y <=== x z; run;"));
     try std.testing.expectEqualStrings("Model 1. The input model is assumed to be an MSTRUCT model with a saturated covariance structure.", lastMessage(&d, .note));
 }
+
+// PVAR/PCOV parameter layout (pp.1638-1643) as in the SAS 9.4 reference
+// runs of 2026-11-29: names, Optimization Start order, table rows.
+test "STAT-CALIS-004 PVAR and PCOV parameter layout" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    try lib.put("sample", try sample006(a));
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
+    const P = struct {
+        fn run(c: proc.ProcCtx, dd: *diag.Diagnostics, src: []const u8) !calis.Spec {
+            return calis.parse(c, try lex.tokenize(c.arena, src, dd));
+        }
+        fn ordered(al: std.mem.Allocator, s: calis.Spec) ![]const u8 {
+            var o: std.ArrayList(u8) = .empty;
+            for (s.order) |q| try o.print(al, "{s} ", .{s.names[q]});
+            return o.items;
+        }
+    };
+    // Theta indices: paths 0..k-1, exogenous variances k.., error 2k,
+    // covariance 2k+1 (k = 2).
+    const cases = [_][2][]const u8{
+        .{ "", "_Parm1 _Parm2 _Add1 _Add2 _Add3 _Add4 " },
+        .{ "pvar y = ev, x = vx;", "_Parm1 _Parm2 ev vx _Add1 _Add2 " },
+        .{ "pvar z x y;", "_Parm1 _Parm2 _Parm3 _Parm4 _Parm5 _Add1 " },
+        .{ "pcov x z = cxz;", "_Parm1 _Parm2 _Add1 _Add2 _Add3 cxz " },
+        .{ "pvar y x z; pcov x z;", "_Parm1 _Parm2 _Parm3 _Parm4 _Parm5 _Parm6 " },
+        .{ "pvar x y = vx;", "_Parm1 _Parm2 vx _Parm3 _Add1 _Add2 " },
+        .{ "pvar x z = v__;", "_Parm1 _Parm2 v1 _Parm3 _Add1 _Add2 " },
+    };
+    for (cases) |c| {
+        const s = try P.run(cx, &d, try std.fmt.allocPrint(a, "proc calis data=sample; path y <=== x z; {s} run;", .{c[0]}));
+        try std.testing.expectEqualStrings(c[1], try P.ordered(a, s));
+    }
+    // Variance rows: PVAR order first (`pvar y = ev, x = vx`: y, x, z).
+    const v = try P.run(cx, &d, "proc calis data=sample; path y <=== x z; pvar y = ev, x = vx; run;");
+    try std.testing.expectEqualSlices(usize, &.{ 4, 2, 3 }, v.var_rows);
+    try std.testing.expectEqualStrings("The parameter list is shorter than the variable list that contains variable x in the PVAR statement. The remaining specifications are free parameters.", blk: {
+        _ = try P.run(cx, &d, "proc calis data=sample; path y <=== x z; pvar x y = vx; run;");
+        break :blk lastMessage(&d, .note);
+    });
+    // PCOV keeps the written order (Var1 z, Var2 x for `pcov z x`).
+    const pc = try P.run(cx, &d, "proc calis data=sample; path y <=== x z; pcov z x; run;");
+    try std.testing.expectEqualStrings("z", pc.input.ds.columns.items[pc.cov_rows[0].v1].name);
+    try std.testing.expectEqualStrings("_Parm3", pc.names[pc.cov_rows[0].q]);
+    try std.testing.expectError(error.ParseError, P.run(cx, &d, "proc calis data=sample; path y <=== x z; pvar y = ev; pvar x = vx; run;"));
+    try std.testing.expectEqualStrings("You cannot use the PVAR statement more than once.", lastMessage(&d, .err));
+}

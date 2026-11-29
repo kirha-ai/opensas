@@ -38,6 +38,14 @@
 //! several-model and GROUP= ERRORs), PATH parameter names (named, root__,
 //! __, shorter lists, the 32-character ERROR, a wider Parameter column).
 //!
+//! STAT-CALIS-004 (PVAR pp.1641-1643, PCOV pp.1638-1641, reference runs
+//! 2026-11-29): free, named or unnamed variances of the model variables
+//! and covariances between two exogenous variables of that saturated
+//! model (layout(): names, Optimization Start order, table rows, the
+//! shorter-list NOTE, the duplicate-PVAR ERROR). Fixed/initial values,
+//! latent variables, MEAN and the LINEQS statements COV/STD/VARIANCE stay
+//! loud.
+//!
 //! Everything else (PRINT, the other PROC options owned by later tickets,
 //! other model statements, two-headed or right arrows, fixed or initial
 //! values and repeated parameter names, non-saturated models, METHOD=FIML
@@ -86,7 +94,20 @@ pub const Spec = struct {
     /// Path coefficient parameter names in PATH order (p.1728 rules:
     /// named, `root__` -> root1.., `__` and unnamed -> _Parm1..).
     path_names: []const []const u8 = &.{},
+    /// Parameter layout (layout(), STAT-CALIS-004): the name of every
+    /// theta index, the Optimization Start (and _Add numbering) order and
+    /// the rows of the variance and covariance tables.
+    names: []const []const u8 = &.{},
+    order: []const usize = &.{},
+    var_rows: []const usize = &.{},
+    cov_rows: []const CovRow = &.{},
 };
+
+/// A covariance table row: theta index and the Var1 / Var2 columns.
+pub const CovRow = struct { q: usize, v1: usize, v2: usize };
+/// One PVAR variable or PCOV pair: theta index and its parameter name
+/// (null: an unnamed free parameter, _ParmN).
+const Spec1 = struct { q: usize, name: ?[]const u8, v1: usize = 0, v2: usize = 0 };
 
 /// Input TYPE= forms read as previously computed statistics (p.1650-1652).
 pub const InputKind = enum { cov, corr, ucov, ucorr, sscp, factor };
@@ -125,7 +146,7 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize) 
 }
 
 /// Documented model and option statements owned by later CALIS tickets.
-const later_statements = [_][]const u8{ "auxiliary", "aux", "bounds", "cosan", "cov", "determ", "stratequations", "effpart", "totaleff", "factor", "fitindex", "group", "lincon", "lineqs", "lismod", "lms", "matrix", "mean", "model", "mstruct", "nlincon", "nlinc", "nloptions", "outfiles", "outfile", "parameters", "parms", "partial", "pcov", "pvar", "ram", "refmodel", "baseline", "renameparm", "simtests", "simtest", "std", "structeq", "testfunc", "variance", "varnames", "vnames", "estimate", "output", "plots" };
+const later_statements = [_][]const u8{ "auxiliary", "aux", "bounds", "cosan", "determ", "stratequations", "effpart", "totaleff", "factor", "fitindex", "group", "lincon", "lineqs", "lismod", "lms", "matrix", "model", "mstruct", "nlincon", "nlinc", "nloptions", "outfiles", "outfile", "parameters", "parms", "partial", "ram", "refmodel", "baseline", "renameparm", "simtests", "simtest", "structeq", "testfunc", "varnames", "vnames", "estimate", "output", "plots" };
 
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var s: Spec = .{ .input = undefined };
@@ -223,6 +244,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // statement (PATH) follows inside its scope.
     var models: std.ArrayList(struct { num: u32, has_spec: bool }) = .empty;
     var path_outside = false;
+    var pvar_at: ?[2]usize = null;
+    var pcov_at: ?[2]usize = null;
+    var pcov_first = false;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -241,6 +265,22 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (path != null) return cx.diags.fail(error.ParseError, line, "You cannot use the PATH statement more than once.", .{});
             path = .{ i, end };
             if (models.items.len == 0) path_outside = true else models.items[models.items.len - 1].has_spec = true;
+        } else if (kw(t, i, "pvar") and models.items.len == 0) {
+            // Reference run `pvar y = ev; pvar x = vx;`: this ERROR.
+            if (pvar_at != null) return cx.diags.fail(error.ParseError, line, "You cannot use the PVAR statement more than once.", .{});
+            if (path == null) return gap(cx, line, "a PVAR statement before the PATH statement is not verified (STAT-CALIS-004)", .{});
+            pvar_at = .{ i, end };
+        } else if (kw(t, i, "pcov") and models.items.len == 0) {
+            if (pcov_at != null) return gap(cx, line, "a second PCOV statement is not verified (STAT-CALIS-004)", .{});
+            if (path == null) return gap(cx, line, "a PCOV statement before the PATH statement is not verified (STAT-CALIS-004)", .{});
+            if (pvar_at == null) pcov_first = true;
+            pcov_at = .{ i, end };
+        } else if (kw(t, i, "mean")) {
+            return gap(cx, line, "the MEAN statement (mean structure parameters and tables) is not implemented (STAT-CALIS-004)", .{});
+        } else if (kw(t, i, "cov") or kw(t, i, "variance") or kw(t, i, "std")) {
+            // pp.1544, 1653, 1657: COV, STD and VARIANCE specify LINEQS
+            // model parameters.
+            return gap(cx, line, "the {s} statement of a LINEQS model is not implemented (STAT-CALIS-009)", .{t[i].text});
         } else if (kw(t, i, "model")) {
             const num = try parseModel(cx, t, i, end, &s);
             try models.append(cx.arena, .{ .num = num, .has_spec = false });
@@ -303,6 +343,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (models.items.len == 1 and !models.items[0].has_spec) return gap(cx, 0, "a MODEL without a main model statement (saturated MSTRUCT model) is not implemented (STAT-CALIS-011)", .{});
     const p = path orelse return gap(cx, 0, "a model without a PATH statement (default or other model types) is not implemented (STAT-CALIS-002/-006)", .{});
     try parsePath(cx, ds, t, p[0], p[1], &s);
+    if (pcov_first and pvar_at != null) return gap(cx, lineOf(t, pcov_at.?[0]), "a PCOV statement before the PVAR statement is not verified (STAT-CALIS-004)", .{});
+    const pv = if (pvar_at) |r| try parsePvar(cx, ds, t, r[0], r[1], &s) else &.{};
+    const pc = if (pcov_at) |r| try parsePcov(cx, ds, t, r[0], r[1], &s) else &.{};
+    try layout(cx, t, p[0], &s, pv, pc);
     if (s.var_list) |vl| {
         // VAR naming exactly the model variables only reorders Simple
         // Statistics (reference run); extra VAR variables become exogenous
@@ -454,6 +498,200 @@ fn pathNames(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: 
     }
     return names;
 }
+/// Theta index of a model column's variance: k + path position for an
+/// exogenous variable, 2k for the error variance of y.
+fn varTheta(s: *const Spec, c: usize) usize {
+    const k = s.xs.len;
+    return if (c == s.y) 2 * k else k + std.mem.indexOfScalar(usize, s.xs, c).?;
+}
+
+/// A PVAR/PCOV variable: a manifest variable of the PATH model. Latent
+/// variables (names outside the data) and data variables outside the
+/// model make a non-saturated model: loud.
+fn modelVar(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, j: usize, s: *const Spec, comptime stmt: []const u8) diag.Error!usize {
+    if (!at(t, j, .name)) return gap(cx, lineOf(t, j), stmt ++ " variable lists and specifications other than names are not implemented (STAT-CALIS-004)", .{});
+    if (ds.indexOf(t[j].text) == null) return gap(cx, t[j].line, "latent variables ({s} in the " ++ stmt ++ " statement) are not implemented (STAT-CALIS-012)", .{t[j].text});
+    const c = try column(cx, ds, t, j);
+    if (c != s.y and std.mem.indexOfScalar(usize, s.xs, c) == null) return gap(cx, t[j].line, stmt ++ " variable {s} outside the PATH model (non-saturated model) is not implemented (STAT-CALIS-002)", .{t[j].text});
+    return c;
+}
+
+/// One `= parameter-list` name of PVAR/PCOV (p.1641, p.1638; naming rules
+/// p.1728-1729). Fixed and initial values change the saturated solution
+/// (iterations, STAT-CALIS-002/-017/-020): loud.
+fn specName(cx: proc.ProcCtx, t: []const lex.Token, j: usize, s: *const Spec, roots: *std.StringHashMapUnmanaged(usize), comptime stmt: []const u8) diag.Error!?[]const u8 {
+    const a = cx.arena;
+    if (at(t, j, .number) or at(t, j, .dot) or at(t, j, .minus)) return gap(cx, t[j].line, "fixed values in the " ++ stmt ++ " statement (non-saturated model) are not implemented (STAT-CALIS-002/-017)", .{});
+    if (at(t, j, .lparen) or at(t, j + 1, .lparen)) return gap(cx, t[j].line, "initial values in the " ++ stmt ++ " statement are not implemented (STAT-CALIS-020)", .{});
+    if (!at(t, j, .name)) return invalid(cx, t, j);
+    const g = t[j].text;
+    if (g.len > 32) return cx.diags.fail(error.ParseError, t[j].line, "\"{s}\" contains more than 32 characters.", .{g});
+    if (std.mem.eql(u8, g, "__")) return null;
+    if (g.len > 2 and std.mem.endsWith(u8, g, "__")) {
+        // ponytail: whether PATH and PVAR share a root counter was not
+        // probed; loud when the PATH list names parameters too.
+        for (s.path_names) |n| if (!std.mem.startsWith(u8, n, "_Parm")) return gap(cx, t[j].line, "a root__ " ++ stmt ++ " name with named PATH parameters is not verified", .{});
+        const root = g[0 .. g.len - 2];
+        const e = try roots.getOrPut(a, try std.ascii.allocLowerString(a, root));
+        if (!e.found_existing) e.value_ptr.* = 0;
+        e.value_ptr.* += 1;
+        return try std.fmt.allocPrint(a, "{s}{d}", .{ root, e.value_ptr.* });
+    }
+    if (g[0] == '_') return gap(cx, t[j].line, "a parameter name starting with '_' is not verified", .{});
+    return g;
+}
+
+/// `PVAR var-list < = parameter-list >, ...` (p.1641-1643) for the
+/// manifest variables of the saturated PATH model: free variances, named
+/// or unnamed (reference runs `pvar y = ev, x = vx`, `pvar z x y`,
+/// `pvar x y = vx`, `pvar x z = v__`).
+fn parsePvar(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *const Spec) diag.Error![]const Spec1 {
+    const a = cx.arena;
+    var list: std.ArrayList(Spec1) = .empty;
+    var roots: std.StringHashMapUnmanaged(usize) = .empty;
+    var i = start + 1;
+    if (i >= end) return gap(cx, t[start].line, "an empty PVAR statement is not verified", .{});
+    while (i < end) {
+        var e = i;
+        while (e < end and !at(t, e, .comma)) e += 1;
+        const first = list.items.len;
+        var j = i;
+        while (j < e and !at(t, j, .eq)) : (j += 1) {
+            const c = try modelVar(cx, ds, t, j, s, "PVAR");
+            const q = varTheta(s, c);
+            for (list.items) |it| if (it.q == q) return gap(cx, t[j].line, "a variable repeated in the PVAR statement is not verified", .{});
+            try list.append(a, .{ .q = q, .name = null });
+        }
+        if (j == i) return invalid(cx, t, j);
+        if (j < e) {
+            var n: usize = 0;
+            j += 1;
+            if (j >= e) return invalid(cx, t, j);
+            while (j < e) : (j += 1) {
+                if (first + n >= list.items.len) return gap(cx, t[j].line, "a PVAR parameter list longer than its variable list is not verified", .{});
+                list.items[first + n].name = try specName(cx, t, j, s, &roots, "PVAR");
+                n += 1;
+            }
+            // Reference runs `pvar x y = vx;` and `pvar x z = v__;` (log
+            // NOTE names the first variable of the entry).
+            if (first + n < list.items.len) try cx.diags.note(t[start].line, "The parameter list is shorter than the variable list that contains variable {s} in the PVAR statement. The remaining specifications are free parameters.", .{t[i].text});
+        }
+        i = e + 1;
+    }
+    return list.items;
+}
+
+/// `PCOV var1 var2 < = parameter >, ...` (p.1638-1641): a free covariance
+/// between two exogenous variables of the saturated PATH model (reference
+/// runs `pcov x z = cxz`, `pcov z x`). Error covariances with y, variable
+/// lists and the `*` form are loud.
+fn parsePcov(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *const Spec) diag.Error![]const Spec1 {
+    const a = cx.arena;
+    const k = s.xs.len;
+    var list: std.ArrayList(Spec1) = .empty;
+    var roots: std.StringHashMapUnmanaged(usize) = .empty;
+    var i = start + 1;
+    if (i >= end) return gap(cx, t[start].line, "an empty PCOV statement is not verified", .{});
+    while (i < end) {
+        var e = i;
+        while (e < end and !at(t, e, .comma)) e += 1;
+        var eqp = i;
+        while (eqp < e and !at(t, eqp, .eq)) eqp += 1;
+        if (eqp != i + 2) return gap(cx, t[i].line, "PCOV entries other than one pair of variables are not implemented (STAT-CALIS-004)", .{});
+        const c1 = try modelVar(cx, ds, t, i, s, "PCOV");
+        const c2 = try modelVar(cx, ds, t, i + 1, s, "PCOV");
+        if (c1 == s.y or c2 == s.y) return gap(cx, t[i].line, "a PCOV covariance with the endogenous variable's error (non-saturated model) is not implemented (STAT-CALIS-002)", .{});
+        if (c1 == c2) return gap(cx, t[i].line, "a PCOV pair of one variable is not verified", .{});
+        const p1 = std.mem.indexOfScalar(usize, s.xs, c1).?;
+        const p2 = std.mem.indexOfScalar(usize, s.xs, c2).?;
+        const q = 2 * k + 1 + covIndex(k, @max(p1, p2), @min(p1, p2));
+        for (list.items) |it| if (it.q == q) return gap(cx, t[i].line, "a pair repeated in the PCOV statement is not verified", .{});
+        var name: ?[]const u8 = null;
+        if (eqp < e) {
+            if (eqp + 2 != e) return gap(cx, t[eqp].line, "a PCOV parameter list other than one name is not verified", .{});
+            name = try specName(cx, t, eqp + 1, s, &roots, "PCOV");
+        }
+        try list.append(a, .{ .q = q, .name = name, .v1 = c1, .v2 = c2 });
+        i = e + 1;
+    }
+    return list.items;
+}
+
+/// Parameter names and orders (reference runs, STAT-CALIS-004): paths;
+/// then the variances, PVAR ones first in PVAR order, the rest in the
+/// default order (exogenous in data/VAR order, then the error); then the
+/// covariances, PCOV ones first (Var1/Var2 as written), the rest in the
+/// default order. Unnamed PVAR/PCOV parameters continue the _Parm count
+/// of the paths; the remaining ones are _Add1.. in that order. The
+/// variance and covariance tables list rows in the same order.
+fn layout(cx: proc.ProcCtx, t: []const lex.Token, line_at: usize, s: *Spec, pv: []const Spec1, pc: []const Spec1) diag.Error!void {
+    const a = cx.arena;
+    const k = s.xs.len;
+    const total = 2 * k + 1 + k * (k - 1) / 2;
+    const names = try a.alloc([]const u8, total);
+    var done = try a.alloc(bool, total);
+    @memset(done, false);
+    var order: std.ArrayList(usize) = .empty;
+    var parm: usize = 0;
+    for (0..k) |j| {
+        names[j] = if (s.path_names.len == k) s.path_names[j] else try std.fmt.allocPrint(a, "_Parm{d}", .{j + 1});
+        if (std.mem.startsWith(u8, names[j], "_Parm")) parm += 1;
+        try order.append(a, j);
+        done[j] = true;
+    }
+    var add: usize = 0;
+    const ex = try exoOrder(a, s.*);
+    var var_rows: std.ArrayList(usize) = .empty;
+    for (pv) |it| {
+        names[it.q] = it.name orelse blk: {
+            parm += 1;
+            break :blk try std.fmt.allocPrint(a, "_Parm{d}", .{parm});
+        };
+        done[it.q] = true;
+        try order.append(a, it.q);
+        try var_rows.append(a, it.q);
+    }
+    var defaults: std.ArrayList(usize) = .empty;
+    for (ex) |e| try defaults.append(a, k + e);
+    try defaults.append(a, 2 * k);
+    for (defaults.items) |q| if (!done[q]) {
+        add += 1;
+        names[q] = try std.fmt.allocPrint(a, "_Add{d}", .{add});
+        done[q] = true;
+        try order.append(a, q);
+        try var_rows.append(a, q);
+    };
+    var cov_rows: std.ArrayList(CovRow) = .empty;
+    for (pc) |it| {
+        names[it.q] = it.name orelse blk: {
+            parm += 1;
+            break :blk try std.fmt.allocPrint(a, "_Parm{d}", .{parm});
+        };
+        done[it.q] = true;
+        try order.append(a, it.q);
+        try cov_rows.append(a, .{ .q = it.q, .v1 = it.v1, .v2 = it.v2 });
+    }
+    for (1..k) |r| for (0..r) |cc| {
+        const q = 2 * k + 1 + covIndex(k, @max(ex[r], ex[cc]), @min(ex[r], ex[cc]));
+        if (done[q]) continue;
+        add += 1;
+        names[q] = try std.fmt.allocPrint(a, "_Add{d}", .{add});
+        done[q] = true;
+        try order.append(a, q);
+        try cov_rows.append(a, .{ .q = q, .v1 = s.xs[ex[r]], .v2 = s.xs[ex[cc]] });
+    };
+    for (names, 0..) |n, j| {
+        for (names[0..j]) |m| if (eq(n, m)) return gap(cx, lineOf(t, line_at), "a repeated parameter name (equality constraint, non-saturated model) is not implemented (STAT-CALIS-019)", .{});
+        // ponytail: the variance and covariance Parameter columns were
+        // verified at width 9 only.
+        if (j >= k and n.len > 9) return gap(cx, lineOf(t, line_at), "a PVAR/PCOV parameter name longer than 9 characters is not verified (column widths)", .{});
+    }
+    s.names = names;
+    s.order = order.items;
+    s.var_rows = var_rows.items;
+    s.cov_rows = cov_rows.items;
+}
+
 fn ds_name(s: *const Spec, c: usize) []const u8 {
     return s.input.ds.columns.items[c].name;
 }
@@ -1318,9 +1556,9 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit, pages: enum { first, t
     try out.appendSlice(a, " \n    N    ");
     try pad(a, out, "Parameter", pw, false);
     try out.appendSlice(a, "      Estimate      Gradient\n\n");
-    for (try display(a, s), 0..) |q, d| {
+    for (s.order, 0..) |q, d| {
         try out.print(a, "{d:>5}    ", .{d + 1});
-        try pad(a, out, try parmName(a, s, d), pw, false);
+        try pad(a, out, s.names[q], pw, false);
         try pad(a, out, try est5(a, f.theta[q]), 14, true);
         try out.appendSlice(a, "             0\n");
     }
@@ -1516,11 +1754,6 @@ fn parmWidth(s: Spec) usize {
     for (s.path_names) |n| w = @max(w, n.len);
     return w;
 }
-fn parmName(a: A, s: Spec, d: usize) ![]const u8 {
-    const k = s.xs.len;
-    if (d < k) return if (s.path_names.len == k) s.path_names[d] else std.fmt.allocPrint(a, "_Parm{d}", .{d + 1});
-    return std.fmt.allocPrint(a, "_Add{d}", .{d - k + 1});
-}
 /// Path positions of the exogenous variables in data set order, or in VAR
 /// order when a VAR statement is given: SAS lists (and numbers) exogenous
 /// variances and covariances in that order, not in PATH order (reference
@@ -1537,21 +1770,6 @@ fn exoOrder(a: A, s: Spec) ![]usize {
     }.lt);
     return ex;
 }
-/// Theta index of each listed parameter, in listing (and _Add numbering)
-/// order: paths, exogenous variances, error variance, covariances.
-fn display(a: A, s: Spec) ![]usize {
-    const k = s.xs.len;
-    const ex = try exoOrder(a, s);
-    var list: std.ArrayList(usize) = .empty;
-    for (0..k) |j| try list.append(a, j);
-    for (ex) |e| try list.append(a, k + e);
-    try list.append(a, 2 * k);
-    for (1..k) |r| for (0..r) |c| {
-        try list.append(a, 2 * k + 1 + covIndex(k, @max(ex[r], ex[c]), @min(ex[r], ex[c])));
-    };
-    return list.items;
-}
-
 const Kind = enum { initial, final, standardized };
 
 fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
@@ -1559,7 +1777,6 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
     const out = c.out;
     const s = c.s;
     const k = s.xs.len;
-    const ex = try exoOrder(a, s);
     const prefix: []const u8 = switch (kind) {
         .initial => "Initial Estimates for ",
         .final => "",
@@ -1594,7 +1811,7 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
             try pad(a, out, c.name(s.y), w1 + 4, false);
             try out.appendSlice(a, "<===    ");
             try pad(a, out, c.name(s.xs[j]), w2 + 4, false);
-            try cells(c, f, kind, j, j, pw);
+            try cells(c, f, kind, j, pw);
         }
     }
     // Variance table.
@@ -1616,13 +1833,18 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
         try out.appendSlice(a, "    Parameter      Estimate");
         if (kind != .initial) try out.appendSlice(a, "         Error     t Value    Pr > |t|");
         try out.appendSlice(a, "\n\n");
-        for (0..k + 1) |j| {
-            const label: []const u8 = if (j == 0) "Exogenous" else if (j == k) "Error" else "";
+        // Rows in layout order; the type label prints where it changes
+        // (reference runs `pvar y = ev, x = vx`, `pvar x y = vx`).
+        var prev: ?bool = null;
+        for (s.var_rows) |q| {
+            const is_err = q == 2 * k;
+            const label: []const u8 = if (prev != null and prev.? == is_err) "" else if (is_err) "Error" else "Exogenous";
+            prev = is_err;
             try pad(a, out, label, 13, false);
-            try pad(a, out, c.name(if (j < k) s.xs[ex[j]] else s.y), vw + 4, false);
-            try cells(c, f, kind, if (j < k) k + ex[j] else 2 * k, k + j, 9);
+            try pad(a, out, c.name(if (is_err) s.y else s.xs[q - k]), vw + 4, false);
+            try cells(c, f, kind, q, 9);
         }
-        if (kind == .initial) try out.appendSlice(a, "\nNOTE: Parameters with prefix '_Add' are added by PROC CALIS.\n");
+        if (kind == .initial and anyAdd(s, s.var_rows)) try out.appendSlice(a, "\nNOTE: Parameters with prefix '_Add' are added by PROC CALIS.\n");
     }
     if (k < 2) return;
     {
@@ -1630,8 +1852,10 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
         // `zz`, Var2 `longername10`).
         var cw1: usize = 4;
         var cw2: usize = 4;
-        for (1..k) |r| cw1 = @max(cw1, c.name(s.xs[ex[r]]).len);
-        for (0..k - 1) |r| cw2 = @max(cw2, c.name(s.xs[ex[r]]).len);
+        for (s.cov_rows) |r| {
+            cw1 = @max(cw1, c.name(r.v1).len);
+            cw2 = @max(cw2, c.name(r.v2).len);
+        }
         const w = cw1 + 4 + cw2 + 4 + 9 + 4 + 10 + extra;
         try out.appendSlice(a, "\n\n");
         try c.title(try std.fmt.allocPrint(a, "{s}Covariances Among Exogenous Variables", .{prefix}), w);
@@ -1645,23 +1869,29 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
         try out.appendSlice(a, "Parameter      Estimate");
         if (kind != .initial) try out.appendSlice(a, "         Error     t Value    Pr > |t|");
         try out.appendSlice(a, "\n\n");
-        var d = 2 * k + 1;
-        for (1..k) |r| for (0..r) |cc| {
-            try pad(a, out, c.name(s.xs[ex[r]]), cw1 + 4, false);
-            try pad(a, out, c.name(s.xs[ex[cc]]), cw2 + 4, false);
-            try cells(c, f, kind, 2 * k + 1 + covIndex(k, @max(ex[r], ex[cc]), @min(ex[r], ex[cc])), d, 9);
-            d += 1;
-        };
-        if (kind == .initial) try out.appendSlice(a, "\nNOTE: Parameters with prefix '_Add' are added by PROC CALIS.\n");
+        var qs: std.ArrayList(usize) = .empty;
+        for (s.cov_rows) |r| {
+            try pad(a, out, c.name(r.v1), cw1 + 4, false);
+            try pad(a, out, c.name(r.v2), cw2 + 4, false);
+            try cells(c, f, kind, r.q, 9);
+            try qs.append(a, r.q);
+        }
+        // Reference run `pcov x z = cxz`: no NOTE without an _Add row.
+        if (kind == .initial and anyAdd(s, qs.items)) try out.appendSlice(a, "\nNOTE: Parameters with prefix '_Add' are added by PROC CALIS.\n");
     }
 }
 
-/// One parameter row's cells: `q` is the theta index, `d` the listing
-/// position that names it.
-fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize, pw: usize) !void {
+fn anyAdd(s: Spec, qs: []const usize) bool {
+    for (qs) |q| if (std.mem.startsWith(u8, s.names[q], "_Add")) return true;
+    return false;
+}
+
+/// One parameter row's cells: `q` is the theta index (its name from
+/// layout()).
+fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, pw: usize) !void {
     const a = c.a;
     const out = c.out;
-    try pad(a, out, try parmName(a, c.s, d), pw, false);
+    try pad(a, out, c.s.names[q], pw, false);
     switch (kind) {
         .initial => try out.appendSlice(a, "             ."),
         .final, .standardized => {
