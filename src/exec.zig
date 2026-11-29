@@ -436,7 +436,7 @@ const Flow = enum { normal, deleted, stop, continue_, leave, returned, goto_, li
 const RetainInit = struct { name: []const u8, expr: *const ast.Expr, from_array: bool = false };
 /// A `retain _NUMERIC_ 0;`-style item: the kind of special name list plus its
 /// optional seed, expanded against the PDV once declareVars completes it.
-const SpecialRetain = struct { kind: ast.SpecialArr, init: ?*const ast.Expr };
+const SpecialRetain = struct { kind: ast.SpecialArr, init: ?*const ast.Expr, key: usize = 0 }; // key: item name address (STAT-ARRAYLIST-001 snapshot)
 
 /// Match-merge cursor. `by_cols[d][j]` is the column index of BY-var `j` in
 /// dataset `d` (null if that dataset lacks it → its key reads missing). Each
@@ -727,6 +727,12 @@ pub const Executor = struct {
     array_names: std.ArrayList([]const u8) = .empty, // every ARRAY name this step (bare-name misuse check, BUG-arrayinitvalidate)
     retain_inits: std.ArrayList(RetainInit) = .empty,
     special_retains: std.ArrayList(SpecialRetain) = .empty, // `retain _numeric_ 0;` — expanded post-declareVars
+    // STAT-ARRAYLIST-001: RETAIN/FORMAT/INFORMAT/ATTRIB special-list members
+    // frozen by the declare walk at the naming statement (key: item name address).
+    special_snaps: std.AutoHashMapUnmanaged(usize, []const []const u8) = .empty,
+    // non-null while the walk cannot place every variable at its statement
+    // (a second SET, a late LENGTH/ATTRIB): a special list there is a loud gap.
+    special_snap_gap: ?[]const u8 = null,
     keep_mode: bool = false, // a KEEP stmt was seen — stays on even if `_numeric_` expands to 0 names
     drops: std.ArrayList([]const u8) = .empty,
     keeps: std.ArrayList([]const u8) = .empty,
@@ -988,6 +994,11 @@ pub const Executor = struct {
         // x a b y z; `do j=1 to 1; input a; end; x=1;` -> j a x).
         const top_input_split = anyInput(program); // the walk defines INPUT vars in place
         const declare_split = firstInputStmt(program) orelse firstTopInput(program) orelse 0;
+        // STAT-ARRAYLIST-001: a `.late` LENGTH/ATTRIB var is seeded only after
+        // both walks, so a special list's snapshot would miss it — loud gap.
+        for (self.declared) |dv| if (dv.late) {
+            self.special_snap_gap = "a LENGTH or ATTRIB statement after another declaring statement";
+        };
         try self.declareVars(program[0..declare_split]);
 
         // Then the SET/MERGE input columns, in schema order — SAS orders output
@@ -1061,6 +1072,10 @@ pub const Executor = struct {
         // executed paths keep exact runtime typing.
         // The pre-input prefix was already walked above (see `declare_split`); this is the
         // remainder, so nothing is declared twice and no diagnostic is doubled.
+        // STAT-ARRAYLIST-001: a second SET/MERGE's columns were seeded before
+        // this walk (collectExtraSets), ahead of their statement — loud gap.
+        if (self.special_snap_gap == null and (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0))
+            self.special_snap_gap = "two or more SET/MERGE/UPDATE statements";
         try self.declareVars(program[declare_split..]);
 
         // BUG-varorder: now seed the `.late` LENGTH/ATTRIB vars — SAS establishes a
@@ -1651,7 +1666,7 @@ pub const Executor = struct {
                     // `_ALL_`/`_NUMERIC_`/`_CHARACTER_` are name lists, not var
                     // names — defer PDV expansion to expandSpecialVarLists.
                     if (specialVarList(it.name)) |kind| {
-                        try self.special_retains.append(self.arena, .{ .kind = kind, .init = it.init });
+                        try self.special_retains.append(self.arena, .{ .kind = kind, .init = it.init, .key = @intFromPtr(it.name.ptr) });
                     } else {
                         try self.retained.append(self.arena, it.name);
                         if (it.init) |e| try self.retain_inits.append(self.arena, .{ .name = it.name, .expr = e });
@@ -1988,11 +2003,52 @@ pub const Executor = struct {
             },
             .assign => |aa| {
                 if (eqi(aa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(aa.target, self.staticType(aa.value));
+                // STAT-ARRAYLIST-001: SAS 9.4 `a=1; t=nmiss(of _numeric_);` -> 1,
+                // so the target is defined before the list resolves.
+                try self.freezeOfLists(aa.value);
             },
             .substr_assign => |sa| {
                 if (eqi(sa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(sa.target, .char);
+                try self.freezeOfLists(sa.pos);
+                if (sa.len) |l| try self.freezeOfLists(l);
+                try self.freezeOfLists(sa.value);
+            },
+            .array_assign => |aa| {
+                try self.freezeOfLists(aa.array.index);
+                try self.freezeOfLists(aa.value);
+            },
+            .call_ => |c| {
+                // CALL routines other than MISSING with a special list are not
+                // SAS-verified here (STAT-ARRAYLIST-001) — loud, not a guess.
+                if (!eqi(c.name, "missing")) for (c.args) |a| if (a == .variable and specialVarList(a.variable) != null) {
+                    diag.markGap();
+                    self.diags.report(.err, 0, "CALL {s} with OF {s} is not supported by opensas.", .{ c.name, a.variable }) catch {};
+                };
+                try self.freezeOfArgs(c.args);
+            },
+            .where_ => |e| try self.freezeOfLists(e),
+            // STAT-ARRAYLIST-001 (SAS 9.4 runs): `put _all_;` lists the whole PDV
+            // (handled at run time); `put _numeric_;` / `put _character_;` are
+            // ERRORs; `put (_all_) (=);` lists only the variables defined so far
+            // (no automatics). A special list under a format list is a gap.
+            .put => |items| for (items) |it| switch (it) {
+                .variable => |v| if (specialVarList(v.name)) |kind| {
+                    if (v.fmt != null) {
+                        diag.markGap();
+                        self.diags.report(.err, 0, "PUT ({s}) with a format list is not supported by opensas.", .{v.name}) catch {};
+                    } else if (kind != .all) {
+                        self.diags.report(.err, 0, "Cannot use {s} as a variable name.", .{v.name}) catch {};
+                    }
+                },
+                .named => |n| if (specialVarList(n.name)) |kind| {
+                    try self.special_snaps.put(self.arena, @intFromPtr(n.name.ptr), try self.specialSnapshot(kind));
+                },
+                .col_expr => |e| try self.freezeOfLists(e),
+                .array_elem => |ae| if (ae.index) |ix| try self.freezeOfLists(ix),
+                else => {},
             },
             .if_ => |f| {
+                try self.freezeOfLists(f.cond);
                 if (f.then_branch) |b| try self.declareStmt(b);
                 if (f.else_branch) |b| try self.declareStmt(b);
             },
@@ -2004,6 +2060,7 @@ pub const Executor = struct {
                     // numeric missing on dead-branch rows, so `"Z"||a1` rendered
                     // "Z." instead of "Z" (BUG-doindexchar, gen2 AE AEACNOTH).
                     .list => |l| _ = try self.pdv.declare(l.name, if (l.specs.len > 0) self.staticType(l.specs[0].start) else .num),
+                    .while_, .until_ => |e| try self.freezeOfLists(e),
                     else => {},
                 }
                 try self.declareVars(d.body);
@@ -2024,7 +2081,16 @@ pub const Executor = struct {
                 // below runs, so no phantom column is declared for the keyword.
                 // scan() kept the item; expandSpecialFormats maps it to the PDV
                 // members once the compile-time PDV is complete.
-                if (specialVarList(it.name) != null) continue;
+                if (specialVarList(it.name)) |kind| {
+                    // STAT-ARRAYLIST-001: FORMAT/INFORMAT/ATTRIB `_numeric_` cover
+                    // the variables defined so far (SAS 9.4: `a=1; format _numeric_
+                    // 6.2; b=2;` -> a F6.2, b BEST12.). ponytail: the LABEL
+                    // statement form `label _numeric_='x';` is a SAS ERROR ("Cannot
+                    // use _numeric_ as a variable name.") but rides the same \x00
+                    // item as the valid `attrib _all_ label=' ';`, so both expand.
+                    try self.special_snaps.put(self.arena, @intFromPtr(it.name.ptr), try self.specialSnapshot(kind));
+                    continue;
+                }
                 // STAT-PDVORDER-001: LABEL / ATTRIB LABEL= positions the var
                 // without defining it (SAS: `label q='l'; x=1; input p q;` -> q x p).
                 if (it.fmt.len > 0 and it.fmt[0] == 0) {
@@ -2063,7 +2129,12 @@ pub const Executor = struct {
             .retain => |items| for (items) |it| {
                 // a special name LIST (`_numeric_` &c.) is not a variable —
                 // expandSpecialVarLists maps it to PDV members (BUG-retainspecial).
-                if (specialVarList(it.name) != null) continue;
+                // STAT-ARRAYLIST-001: the members defined so far (SAS 9.4: `if k=1
+                // then a=5; retain _numeric_; if k=1 then c=7;` retains a, not c).
+                if (specialVarList(it.name)) |kind| {
+                    try self.special_snaps.put(self.arena, @intFromPtr(it.name.ptr), try self.specialSnapshot(kind));
+                    continue;
+                }
                 // ponytail (STAT-PDVORDER-001): SAS does not output a RETAIN-only
                 // var (`retain q; x=1;` -> x) but outputs it once anything names
                 // it — VNAME/VLABEL/VVALUE args and `q:` lists included, which the
@@ -2074,6 +2145,7 @@ pub const Executor = struct {
             // `$` ones; declare is a no-op there and guesses num for the rest)
             .array => |decl| {
                 try self.checkArrayTypes(decl);
+                if (decl.special) |kind| try self.freezeSpecialArray(decl.name, kind);
                 for (decl.elements) |e| {
                     _ = try self.pdv.declare(e, decl.type);
                 }
@@ -2106,6 +2178,76 @@ pub const Executor = struct {
                 }
             },
             else => {},
+        }
+    }
+
+    /// STAT-ARRAYLIST-001: the `_numeric_`/`_character_`/`_all_` members at this
+    /// point of the declare walk — every variable defined so far, in PDV order
+    /// (SAS 9.4 runs: assignments, SET/MERGE/INPUT columns, LENGTH, RETAIN,
+    /// FORMAT, ARRAY members and a LABEL-positioned name count — the latter as
+    /// numeric; `_N_`, `_ERROR_`, FIRST./LAST., IN= and END= flags do not).
+    fn specialSnapshot(self: *Executor, kind: ast.SpecialArr) Error![]const []const u8 {
+        if (self.special_snap_gap) |why| {
+            diag.markGap();
+            self.diags.report(.err, 0, "a _NUMERIC_/_CHARACTER_/_ALL_ list in a step with {s} is not supported by opensas (the list's members at its statement are not tracked there).", .{why}) catch {};
+        }
+        var out: std.ArrayList([]const u8) = .empty;
+        for (self.pdv.vars.items) |v| {
+            if (eval.isAutoVar(v.name) or eqi(v.name, "_iorc_") or eqi(v.name, "_infile_")) continue;
+            if (self.isFlagVar(v.name)) continue;
+            const num = v.type == .num;
+            const match = switch (kind) { .all => true, .numeric => num, .character => !num };
+            if (match) try out.append(self.arena, v.name);
+        }
+        return out.toOwnedSlice(self.arena);
+    }
+
+    /// IN=/END= flags are temporary automatics, never special-list members
+    /// (SAS 9.4: `set one(in=ina) end=eof; array nn{*} _numeric_;` -> dim 2).
+    fn isFlagVar(self: *Executor, name: []const u8) bool {
+        for (self.uninit_exempt.items) |n| if (eqi(n, name)) return true;
+        if (self.set_end_var) |e| if (eqi(e, name)) return true;
+        for (self.infile_specs.items) |sp| if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
+        for (self.extra_sets.items) |es| if (es.end_var) |e| if (eqi(e, name)) return true;
+        return false;
+    }
+
+    fn freezeSpecialArray(self: *Executor, name: []const u8, kind: ast.SpecialArr) Error!void {
+        const names = try self.specialSnapshot(kind);
+        if (kind == .all) {
+            var saw_num = false;
+            var saw_char = false;
+            for (names) |n| if (self.pdv.indexOf(n)) |i| {
+                if (self.pdv.vars.items[i].type == .char) saw_char = true else saw_num = true;
+            };
+            if (saw_num and saw_char)
+                self.diags.report(.err, 0, "All variables in array list must be the same type, i.e., all numeric or character.", .{}) catch {};
+        }
+        if (names.len == 0) self.diags.warn(0, "Defining an array with zero elements.", .{}) catch {};
+        try self.pdv.frozen_arrays.put(self.arena, try std.ascii.allocLowerString(self.arena, name), names);
+    }
+
+    /// Freeze every `of _numeric_`-style argument of the calls inside `e`.
+    fn freezeOfLists(self: *Executor, e: *const ast.Expr) Error!void {
+        switch (e.*) {
+            .call => |c| try self.freezeOfArgs(c.args),
+            .unary => |u| try self.freezeOfLists(u.operand),
+            .binary => |b| {
+                try self.freezeOfLists(b.lhs);
+                try self.freezeOfLists(b.rhs);
+            },
+            .array_ref => |ar| try self.freezeOfLists(ar.index),
+            else => {},
+        }
+    }
+
+    fn freezeOfArgs(self: *Executor, args: []const ast.Expr) Error!void {
+        for (args) |*arg| {
+            if (arg.* == .variable) if (specialVarList(arg.variable)) |kind| {
+                try self.pdv.frozen_of.put(self.arena, @intFromPtr(arg), try self.specialSnapshot(kind));
+                continue;
+            };
+            try self.freezeOfLists(arg);
         }
     }
 
@@ -5546,8 +5688,19 @@ pub const Executor = struct {
             c.args = resolved;
         }
         if (std.ascii.eqlIgnoreCase(c.name, "missing")) {
-            for (c.args) |arg| switch (arg) {
-                .variable => |name| if (self.pdv.get(name)) |cur| {
+            for (c.args) |*argp| switch (argp.*) {
+                // STAT-ARRAYLIST-001: `call missing(of _all_);` blanks the
+                // variables defined before the statement (SAS 9.4: `a=1; call
+                // missing(of _all_); retain b 10;` -> a=. b=10), never a
+                // variable named `_all_`.
+                .variable => |name| if (specialVarList(name) != null) {
+                    for (self.pdv.frozen_of.get(@intFromPtr(argp)) orelse &.{}) |m| if (self.pdv.get(m)) |cur| {
+                        try self.pdv.set(m, switch (cur) {
+                            .str => .{ .str = "" },
+                            .num => Value.missing,
+                        });
+                    };
+                } else if (self.pdv.get(name)) |cur| {
                     try self.pdv.set(name, switch (cur) {
                         .str => .{ .str = "" },
                         .num => Value.missing,
@@ -6544,7 +6697,7 @@ pub const Executor = struct {
     fn runArrayAssign(self: *Executor, aa: ast.ArrayAssign) Error!void {
         // A special-list array (`array v{*} _numeric_;`) resolves its members from
         // the live PDV so writes bind to the real variables, not phantoms (GH#48).
-        const elements = if (aa.array.special) |k| try eval.specialArrayNames(self.arena, self.pdv, k) else aa.array.elements;
+        const elements = if (aa.array.special) |k| try eval.specialArrayMembers(self.arena, self.pdv, aa.array.name, k) else aa.array.elements;
         const x = toF64(try self.ev.eval(aa.array.index));
         const xf = @floor(x);
         // The parser folds `{lo:hi}` subscripts to 1-based offsets at parse time
@@ -7666,7 +7819,7 @@ pub const Executor = struct {
                 // `put a[i]` (runtime index) / `put a[*]` (every element) — BUG-putarrayref
                 .array_elem => |ae| {
                     // special-list array members come from the live PDV (GH#48)
-                    const elements = if (ae.special) |k| try eval.specialArrayNames(self.arena, self.pdv, k) else ae.elements;
+                    const elements = if (ae.special) |k| try eval.specialArrayMembers(self.arena, self.pdv, ae.name, k) else ae.elements;
                     if (ae.index) |ix| {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
                         if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
@@ -7758,7 +7911,11 @@ pub const Executor = struct {
                 },
                 // `put x=;` — "name=" with no gap before the value, spaced from siblings
                 .named => |n| {
-                    if (specialPutList(n.name)) |kind| {
+                    if (self.special_snaps.get(@intFromPtr(n.name.ptr))) |names| {
+                        // STAT-ARRAYLIST-001: `put (_all_) (=);` — the frozen members
+                        for (names) |nm| if (self.pdv.indexOf(nm)) |vi|
+                            try self.putOneVar(.all, self.pdv.vars.items[vi], &need_space, &owe_blank);
+                    } else if (specialPutList(n.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
                     } else {
                         if (need_space) try self.putWriteByte(sep);
@@ -8336,7 +8493,7 @@ pub const Executor = struct {
         try self.expandSpecialVarList(&self.drops);
         try self.expandSpecialVarList(&self.retained);
         for (self.special_retains.items) |sr| {
-            for (try eval.specialArrayNames(self.arena, self.pdv, sr.kind)) |n| {
+            for (self.special_snaps.get(sr.key) orelse try eval.specialArrayNames(self.arena, self.pdv, sr.kind)) |n| {
                 try self.retained.append(self.arena, n);
                 if (sr.init) |e| try self.pdv.set(n, try self.ev.eval(e));
             }
@@ -8402,7 +8559,7 @@ pub const Executor = struct {
                 };
                 const typed = class_match and spec.len > 0 and !eqi(spec, "$.") and !eqi(spec, ".");
                 const noun: []const u8 = if (check == .informat) "informat" else "format";
-                for (try eval.specialArrayNames(self.arena, self.pdv, kind)) |n| {
+                for (self.special_snaps.get(@intFromPtr(it.name.ptr)) orelse try eval.specialArrayNames(self.arena, self.pdv, kind)) |n| {
                     if (typed) if (self.pdv.indexOf(n)) |vi| {
                         const vr = self.pdv.vars.items[vi];
                         const fmt_char = format.specIsChar(spec);

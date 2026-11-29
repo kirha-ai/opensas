@@ -185,6 +185,14 @@ pub const Pdv = struct {
     /// `Executor.init` so `set` can fail LOUD instead of silently dropping a
     /// mistyped char assignment to missing.
     diags: ?*diag.Diagnostics = null,
+    /// STAT-ARRAYLIST-001: `_numeric_`/`_character_`/`_all_` cover only the
+    /// variables defined BEFORE the statement that names them (SAS 9.4 runs:
+    /// `a=1; b=2; array nn{*} _numeric_; c=3;` -> dim 2). The executor's declare
+    /// walk freezes each special-list ARRAY's members here (lowercased array
+    /// name) and each `of _numeric_`-style call argument (keyed by the argument
+    /// node's address); eval resolves those instead of the whole PDV.
+    frozen_arrays: std.StringHashMapUnmanaged([]const []const u8) = .empty,
+    frozen_of: std.AutoHashMapUnmanaged(usize, []const []const u8) = .empty,
 
     pub fn init(arena: std.mem.Allocator) Pdv {
         return .{ .arena = arena, .vars = .empty, .index = .empty };
