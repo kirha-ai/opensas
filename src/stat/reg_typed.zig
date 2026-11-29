@@ -17,9 +17,10 @@
 //! weight column `sumwgt_column`, applied by REG without a Weight line. Unequal N
 //! uses the smallest N of the variables the step names, with a NOTE; a
 //! CORR/COV set without MEAN takes every mean as 0, with a NOTE.
-//! ponytail: `:` / `--` variable lists with unequal N, non-integer N, N
-//! below the number of variables plus one and an indefinite (pairwise)
-//! matrix stay loud gaps.
+//! ponytail: non-integer N, N below the number of variables plus one and
+//! an indefinite (pairwise) matrix cannot be expanded to observations (SAS
+//! prints fractional / zero error DF and `.` cells); a zero-mean set with
+//! N = 2k whose anchored mean is inexact, and SUMWGT in TYPE=UCOV, stay loud.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -68,7 +69,7 @@ pub const Usage = struct {
 
 /// Collects the names of the MODEL / VAR statements after the PROC statement
 /// (which ends at `semi`).
-pub fn usage(a: std.mem.Allocator, t: []const lex.Token, semi: usize) !Usage {
+pub fn usage(a: std.mem.Allocator, t: []const lex.Token, semi: usize, source: *const Dataset) !Usage {
     var all: std.ArrayList([]const u8) = .empty;
     var by: std.ArrayList([]const u8) = .empty;
     var lists = false;
@@ -87,6 +88,23 @@ pub fn usage(a: std.mem.Allocator, t: []const lex.Token, semi: usize) !Usage {
                     if (eq(tok.text, "_numeric_") or eq(tok.text, "_all_")) {
                         all_numeric = true;
                     } else if (tok.text[0] == '_') lists = true;
+                    // x: a name prefix (SAS 9.4 run: same N as the names).
+                    if (j + 1 < end and t[j + 1].tag == .colon) {
+                        for (source.columns.items) |col| if (col.name.len >= tok.text.len and eq(col.name[0..tok.text.len], tok.text)) try all.append(a, col.name);
+                        j += 1;
+                        continue;
+                    }
+                    // a--b: a positional range in the data set (SAS 9.4 run).
+                    if (j + 3 < end and t[j + 1].tag == .minus and t[j + 2].tag == .minus and t[j + 3].tag == .name) {
+                        const p = source.indexOf(tok.text);
+                        const q = source.indexOf(t[j + 3].text);
+                        if (p != null and q != null and p.? <= q.?) {
+                            for (source.columns.items[p.? .. q.? + 1]) |col| try all.append(a, col.name);
+                            j += 3;
+                            continue;
+                        }
+                        lists = true;
+                    }
                     // x1-x3: a numbered range with one prefix.
                     if (j + 2 < end and t[j + 1].tag == .minus and t[j + 2].tag == .name) {
                         if (try numbered(a, tok.text, t[j + 2].text)) |names| {
@@ -205,6 +223,34 @@ pub fn expand(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, ds: *cons
 fn zeroMeans(mean: []f64, notes: *Notes) void {
     @memset(mean, 0);
     notes.zero_means = true;
+}
+
+/// The dependent/regressor means as reg_fit forms them (anchored on the
+/// first row, Neumaier sums) are exactly 0 for every column.
+fn anchoredExact(rows: []const []const Value, offset: usize, k: usize, w: f64) bool {
+    const Neumaier = struct {
+        value: f64 = 0,
+        correction: f64 = 0,
+        fn add(self: *@This(), x: f64) void {
+            const next = self.value + x;
+            self.correction += if (@abs(self.value) >= @abs(x)) (self.value - next) + x else (x - next) + self.value;
+            self.value = next;
+        }
+        fn total(self: @This()) f64 {
+            return self.value + self.correction;
+        }
+    };
+    for (0..k) |c| {
+        const anchor = rows[0][offset + c].num;
+        var sw: Neumaier = .{};
+        var sy: Neumaier = .{};
+        for (rows) |row| {
+            sw.add(w);
+            sy.add(w * (row[offset + c].num - anchor));
+        }
+        if (anchor + sy.total() / sw.total() != 0) return false;
+    }
+    return true;
 }
 
 fn sameKeys(x: []const Value, y: []const Value, keys: []const usize) bool {
@@ -412,30 +458,26 @@ fn group(a: std.mem.Allocator, d: *diag.Diagnostics, line: usize, out: *Dataset,
         // anchored mean is checked and an inexact one is loud.
         const lead: usize = if (nn > 2 * k) 1 else 0;
         const first = out.rows.items.len;
-        for (0..nn) |r| {
-            for (0..k) |c| cells[keys.len + c] = .{ .num = 0 };
-            if (r >= lead and r - lead < 2 * k) {
-                const q = r - lead;
-                for (0..k) |c| {
-                    const v = l[c * k + q / 2] / @sqrt(2.0);
-                    cells[keys.len + c] = .{ .num = if (q % 2 == 0) v else -v };
+        // N = 2k: try each rotation of the pair order (a zero pair or a
+        // favourable first row makes the anchored mean exact).
+        var start: usize = 0;
+        while (start < k) : (start += 1) {
+            out.rows.shrinkRetainingCapacity(first);
+            for (0..nn) |r| {
+                for (0..k) |c| cells[keys.len + c] = .{ .num = 0 };
+                if (r >= lead and r - lead < 2 * k) {
+                    const q = r - lead;
+                    const pair = (start + q / 2) % k;
+                    for (0..k) |c| {
+                        const v = l[c * k + pair] / @sqrt(2.0);
+                        cells[keys.len + c] = .{ .num = if (q % 2 == 0) v else -v };
+                    }
                 }
+                try out.appendRow(cells);
             }
-            try out.appendRow(cells);
+            if (lead == 1 or anchoredExact(out.rows.items[first..], keys.len, k, row_weight)) return;
         }
-        if (lead == 0) for (0..k) |c| {
-            const anchor = out.rows.items[first][keys.len + c].num;
-            var sum: f64 = 0;
-            var correction: f64 = 0;
-            for (out.rows.items[first..]) |row| {
-                const x = row_weight * (row[keys.len + c].num - anchor);
-                const next = sum + x;
-                correction += if (@abs(sum) >= @abs(x)) (sum - next) + x else (x - next) + sum;
-                sum = next;
-            }
-            if (anchor + (sum + correction) / (row_weight * @as(f64, @floatFromInt(nn))) != 0) return gapAt(d, line, "zero means with N equal to twice the number of variables are not implemented here (inexact mean)", .{});
-        };
-        return;
+        return gapAt(d, line, "zero means with N equal to twice the number of variables and an inexact anchored mean are not implemented", .{});
     }
     for (0..nn) |r| {
         for (0..k) |c| {
@@ -664,17 +706,25 @@ pub fn strip(cx: proc.ProcCtx, t: []const lex.Token, semi: usize, ty: []const u8
         } else if (isName(t[head], "freq") or isName(t[head], "weight") or isName(t[head], "id")) {
             // SAS 9.4 runs: FREQ and WEIGHT are not applied to summary input,
             // but the listing names them ("Frequency: x" / "Weight: x"); ID is
-            // ignored silently. An unknown variable is a SAS ERROR (statement
-            // deleted, step continues): not reproduced, loud.
+            // ignored silently. SAS 9.4 runs: an unknown variable logs "ERROR:
+            // Variable ZZ not found." and "NOTE: The previous statement has
+            // been deleted."; the step continues (D-009: exit 1). A repeated
+            // FREQ or WEIGHT statement: the last one is named.
             const freq = isName(t[head], "freq");
             if (!isName(t[head], "id") and head + 2 != end) return proc.failGap(cx.diags, t[head].line, "PROC REG: this {s} statement for TYPE={s} input is not implemented", .{ t[head].text, ty });
+            var deleted = false;
             for (t[head + 1 .. end]) |tok| {
-                const c = if (tok.tag == .name) source.indexOf(tok.text) else null;
-                if (c == null) return proc.failGap(cx.diags, tok.line, "PROC REG: {s} {s} for TYPE={s} input is not implemented (not a variable of the data set)", .{ t[head].text, tok.text, ty });
-                if (isName(t[head], "id")) continue;
+                if (tok.tag != .name) return proc.failGap(cx.diags, tok.line, "PROC REG: this {s} statement for TYPE={s} input is not implemented", .{ t[head].text, ty });
+                if (source.indexOf(tok.text) == null) {
+                    try cx.diags.recoverableErr(tok.line, "Variable {s} not found.", .{try std.ascii.allocUpperString(cx.arena, tok.text)});
+                    deleted = true;
+                }
+            }
+            if (deleted) {
+                try cx.diags.note(t[head].line, "The previous statement has been deleted.", .{});
+            } else if (!isName(t[head], "id")) {
                 const slot = if (freq) &freq_role else &weight_role;
-                if (slot.* != null) return proc.failGap(cx.diags, t[head].line, "PROC REG: more than one {s} statement for TYPE={s} input is not implemented", .{ t[head].text, ty });
-                slot.* = try std.fmt.allocPrint(cx.arena, "{s}: {s}", .{ if (freq) @as([]const u8, "Frequency") else "Weight", source.columns.items[c.?].name });
+                slot.* = try std.fmt.allocPrint(cx.arena, "{s}: {s}", .{ if (freq) @as([]const u8, "Frequency") else "Weight", source.columns.items[source.indexOf(t[head + 1].text).?].name });
             }
         } else if (isName(t[head], "var") or isName(t[head], "by") or isName(t[head], "test") or isName(t[head], "mtest") or isName(t[head], "restrict") or isName(t[head], "run") or isName(t[head], "quit") or isName(t[head], "where")) {
             try out.appendSlice(cx.arena, t[i..stop]);

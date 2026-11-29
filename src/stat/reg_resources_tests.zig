@@ -172,9 +172,16 @@ test "STAT-REG-001 typed input: remaining unverified forms stay loud" {
         .{ "proc reg data=c; model y = x; paint x > 1; run;", "the paint statement for TYPE=CORR input is not implemented" },
         .{ "proc reg data=c; model y = x; print all; run;", "PRINT all for TYPE=CORR input is not implemented" },
         .{ "proc reg data=c noprint outest=e; model y = x / selection=forward; run;", "SELECTION=forward with TYPE= input is not implemented" },
-        .{ "proc reg data=c; freq zz; model y = x; run;", "freq zz for TYPE=CORR input is not implemented" },
-        .{ "proc reg data=c; freq x; freq y; model y = x; run;", "more than one freq statement" },
     }) |case| try expectGap(cx, &d, case[0], case[1]);
+    // SAS 9.4 runs: an unknown FREQ variable is an ERROR, the statement is
+    // deleted and the step continues; a repeated WEIGHT names the last one.
+    const unknown = try listing(cx, "proc reg data=c; freq zz; weight x; weight y; model y = x; run;");
+    try std.testing.expect(std.mem.indexOf(u8, unknown, "Weight: y") != null and std.mem.indexOf(u8, unknown, "Frequency") == null);
+    var found_error = false;
+    for (d.list.items) |item| if (item.severity == .err and std.mem.eql(u8, item.message, "Variable ZZ not found.")) {
+        found_error = true;
+    };
+    try std.testing.expect(found_error);
     // Interactive REWEIGHT would reweight the moment-equivalent rows.
     var session: reg.Session = .{ .spec = try reg.parse(cx, try lex.tokenize(a, "proc reg data=c; model y = x; run;", &d)) };
     var out: std.ArrayList(u8) = .empty;

@@ -260,7 +260,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     if (typed_type) |ty| {
         const kind = typed.kindOf(ty) orelse return proc.failGap(cx.diags, t[0].line, "PROC REG: TYPE={s} input data sets are not implemented", .{ty});
         const source = ds;
-        ds = try typed.expand(cx.arena, cx.diags, t[0].line, ds, kind, try typed.usage(cx.arena, t, i));
+        ds = try typed.expand(cx.arena, cx.diags, t[0].line, ds, kind, try typed.usage(cx.arena, t, i, ds));
         const stripped = try typed.strip(cx, t, i, ty, source);
         t = stripped.tokens;
         typed_role = stripped.role;
@@ -529,8 +529,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         if (model.selection.method != .none) return proc.failGap(cx.diags, t[0].line, "PROC REG: SELECTION={s} with TYPE= input is not implemented", .{@tagName(model.selection.method)});
     };
     // SAS 9.4 run: OUTSSCP= and RIDGE= on a SUMWGT set are the weighted
-    // moments (Intercept row W, N row N); PCOMIT= is unverified.
-    if (summary and ds.indexOf(typed.sumwgt_column) != null and pcomit.len > 0) return proc.failGap(cx.diags, t[0].line, "PROC REG: PCOMIT= with a SUMWGT summary set is not implemented", .{});
+    // moments (Intercept row W, N row N); PCOMIT= likewise (SAS 9.4 run).
     const by = try by_statements.resolve(cx.arena, ds, cx.diags);
     if (code != null and (by.names.len > 0 or models.items.len != 1 or ridge.len > 0 or pcomit.len > 0 or models.items[0].selection.method != .none)) return proc.failGap(cx.diags, code.?.line, "PROC REG CODE for BY, multiple models, selection, RIDGE or IPC is not implemented", .{});
     const bcols = try cx.arena.alloc(usize, by.names.len);
