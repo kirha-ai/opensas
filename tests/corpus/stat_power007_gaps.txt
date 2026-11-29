@@ -3,5 +3,5 @@ empty-listing
 stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL TEST=GEHAN/TARONEWARE is not implemented
 stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL option refsurvival is not implemented
 stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL GROUPMEDLOSSTIMES= varying in both groups is not implemented
-stderr-count 1 PROC POWER: statement twosamplewilcoxon is not implemented
+stderr-count 1 PROC POWER: TWOSAMPLEWILCOXON VARDIST= distributions other than ORDINAL is not implemented
 stderr-count 4 ERROR

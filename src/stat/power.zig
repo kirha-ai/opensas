@@ -18,6 +18,7 @@ const anova = @import("power_anova.zig");
 const paired = @import("power_paired.zig");
 const freq = @import("power_freq.zig");
 const survival = @import("power_survival.zig");
+const wilcoxon = @import("power_wilcoxon.zig");
 const parser = @import("../parser.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Scenario = struct {
@@ -242,6 +243,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             while (i < t.len and !at(t, i, .semicolon) and !at(t, i, .eof)) i += 1;
             try parser.noteUnexecuted(cx.diags, t[start..i]);
             if (at(t, i, .semicolon)) i += 1;
+            continue;
+        }
+        if (kw(t, i, "twosamplewilcoxon")) {
+            try wilcoxon.statement(cx, out, t, &i, options.plotonly);
             continue;
         }
         if (kw(t, i, "twosamplesurvival")) {
