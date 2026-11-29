@@ -1,12 +1,9 @@
-/* expect-rc: 2
- * STAT-CAUSALMED-001: the chapter's Getting Started request on the public
+/* STAT-CAUSALMED-001: the chapter's Getting Started request on the public
  * SASHELP.BIRTHWGT sample data (shipped from SAS 9.4, see src/sashelp_tsv.zig).
- * Parsing, roles and the observation selection (100000 read, 93292 used, as
- * in the SAS reference listing; pinned in src/stat/causalmed_tests.zig) are
- * implemented; the fits and effects are STAT-CAUSALMED-002/-003/-004/-007, so
- * the step fails visibly (D-009 gap) and prints no numbers.
+ * Expected listing: the SAS 9.4 reference listing of the ticket's
+ * documented_feature original (same statements and options).
  */
-options nodate nonumber nocenter;
+options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 proc causalmed data=sashelp.birthwgt decomp;
 class LowBirthWgt Smoking Death AgeGroup Married Race
