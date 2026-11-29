@@ -452,7 +452,7 @@ fn invert(a: A, m: []const f64, p: usize) ![]f64 {
     return inv;
 }
 
-pub const Fit = struct { beta: []f64, ll: f64, ll0: f64, info: []f64, converged: bool };
+pub const Fit = struct { beta: []f64, ll: f64, ll0: f64, info: []f64, converged: bool, absgconv: bool = false };
 
 /// Newton-Raphson with step halving to GCONV=1E-8 (relative gradient
 /// criterion g' I^-1 g / |log L|); the optimum does not depend on the
@@ -471,6 +471,15 @@ pub fn fit(a: A, c: Cox) !Fit {
     var iter: usize = 0;
     while (iter < 60) : (iter += 1) {
         ll = try c.evaluate(a, beta, u, info);
+        // ABSGCONV=1E-5 (max |gradient|) stops at the current iterate
+        // (SAS 9.4: invented 8-row data where it is met first reports the
+        // estimate there, NOTE "Convergence criterion (ABSGCONV=0.00001)").
+        var gmax: f64 = 0;
+        for (u) |g| gmax = @max(gmax, @abs(g));
+        if (!converged and gmax < 1e-5) {
+            const f0: Fit = .{ .beta = beta, .ll = ll, .ll0 = ll0, .info = info, .converged = true, .absgconv = true };
+            return f0;
+        }
         const inv = invert(a, info, p) catch return error.Singular;
         var step = try a.alloc(f64, p);
         for (0..p) |r| step[r] = dot(inv[r * p ..][0..p], u);
@@ -609,6 +618,8 @@ pub const Result = struct {
     risk: []const [3]f64 = &.{},
     /// A BY group without valid observations: its ERROR text; no listing.
     group_error: ?[]const u8 = null,
+    /// The fit stopped on ABSGCONV=1E-5 rather than GCONV=1E-8.
+    absgconv: bool = false,
 };
 
 fn isCensored(s: Spec, v: f64) bool {
@@ -687,6 +698,7 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d: design
     // parameter its single eigenvalue is V / V_srswr and a^2 = 0 (p.10057).
     const deff = cov[0] / (bread[0] * wunits / units);
     return .{
+        .absgconv = f.absgconv,
         .d = d,
         .read = 0,
         .sum_weights_read = 0,
@@ -1010,47 +1022,20 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     if (s.atrisk) {
         // Verified layout (SAS 9.4 runs): the time column is 9 wide with the
         // name right-aligned, then two 14-column fields; the title is
-        // centered, rounding the left margin up. A name longer than 9
-        // without '_' widens the column to its length. With '_' (SAS 9.4
-        // runs on survival_time, survtime_long, t_a_very_long, abcd_efgh_ijkl,
-        // ab_cdefghijkl, abcdefghijk_l, abcdefgh_ijklmnopqrs): W = max(9,
-        // len/2 + 1); break after the last '_' among the first W characters,
-        // or else after the first '_'. Every header line is right-aligned and
-        // the column is as wide as its widest line. When the second line
-        // would be wider than W, SAS sometimes keeps the name whole
-        // (ab_cdefghijkl) and sometimes splits (abcdef_/ghijklmnopqrstu):
-        // no verified rule, loud gap; so are odd lengths from 17 (len/2
-        // rounding unverified) and a trailing '_'.
+        // centered, rounding the left margin up. The name header follows
+        // riskHeader (rule and evidence there); names outside its verified
+        // domain are a loud gap.
         const tname = cols[s.time.?].name;
-        var tw: usize = @max(9, tname.len);
-        var head1: []const u8 = "";
-        var head2: []const u8 = tname;
-        if (tname.len > 9 and std.mem.indexOfScalar(u8, tname, '_') != null) {
-            if (tname.len >= 17 and tname.len % 2 == 1) return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} (odd length from 17) is not verified", .{tname});
-            const w = @max(9, tname.len / 2 + 1);
-            var cut: usize = 0;
-            for (tname[0..w], 0..) |ch, k| if (ch == '_') {
-                cut = k + 1;
-            };
-            const within = cut > 0;
-            if (!within) cut = std.mem.indexOfScalar(u8, tname, '_').? + 1;
-            if (cut == tname.len) return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} (trailing '_') is not verified", .{tname});
-            if (tname.len - cut <= w) {
-                head1 = tname[0..cut];
-                head2 = tname[cut..];
-                tw = @max(head1.len, head2.len, 9);
-            } else return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} (a second header line wider than the column) is not verified", .{tname});
-        }
+        const hd = riskHeader(tname) orelse return gap(cx, 0, "the Risk Set Sum of Weights header for time variable {s} is not verified (more than two '_', '__', or mixed letter case in a name longer than 9)", .{tname});
+        const tw = hd.width;
         try b.appendSlice(a, "\n\n");
         try b.appendNTimes(a, ' ', (tw + 28 - 23 + 1) / 2);
         try b.appendSlice(a, "Risk Set Sum of Weights\n \n");
-        if (head1.len > 0) {
-            try b.appendNTimes(a, ' ', tw - head1.len);
-            try b.appendSlice(a, head1);
-            try b.append(a, '\n');
+        for (hd.lines[0..hd.n], 0..) |ln, k| {
+            if (k > 0) try b.append(a, '\n');
+            try b.appendNTimes(a, ' ', tw - ln.len);
+            try b.appendSlice(a, ln);
         }
-        try b.appendNTimes(a, ' ', tw - head2.len);
-        try b.appendSlice(a, head2);
         try b.appendSlice(a, "       At Risk         Event\n\n");
         for (r.risk) |rs| try row(cx, &b, tw + 28, "", &.{ try format.bestNum(a, rs[0]), try format.bestNum(a, rs[1]), try format.bestNum(a, rs[2]) }, &.{ tw, tw + 14, tw + 28 });
     }
@@ -1110,6 +1095,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }
         if (s.covariates.len == 0) {
             try cx.diags.report(.err, s.model_line, "No nonsingular parameters to estimate.", .{});
+        } else if (r.absgconv) {
+            try cx.diags.note(s.model_line, "Convergence criterion (ABSGCONV=0.00001) satisfied.", .{});
         } else try cx.diags.note(s.model_line, "Convergence criterion (GCONV=1E-8) satisfied.", .{});
     }
 }
@@ -1150,6 +1137,121 @@ test "STAT-SURVEYPHREG-001 fit reaches a zero score" {
     _ = try c.evaluate(a, f.beta, &u, &info);
     try std.testing.expectApproxEqAbs(@as(f64, 0), u[0], 1e-6);
     try std.testing.expect(f.ll >= f.ll0);
+}
+
+/// ATRISK time-column header: width and right-aligned lines of the time
+/// variable name. Rule settled from SAS 9.4 runs of invented names: every
+/// one-'_' name of length 10-32 at every '_' position plus 175 two-'_'
+/// names (658); 130 held-out names (two mispredicted, which fixed the
+/// two-piece choice below); then 120 further held-out names with one or two
+/// '_' predicted before the run, all matching:
+/// - a break may follow '_' at index p (never the last character) when
+///   5*(p - s) > len, s = start of the current line;
+/// - pieces: from s = 0, while more than 9 characters remain, cut at the
+///   first allowed break; N = widest piece, column width C = max(9, N);
+/// - two pieces: the earliest allowed break with first line >= second and
+///   both <= C, else the last allowed break fitting C;
+/// - three or more: greedy from the left, the last allowed break with
+///   p - s <= N and p + 1 - s <= C, else the first allowed break.
+/// Returns null (loud gap) for names longer than 9 with more than two '_',
+/// '__', or letter-case changes: SAS also breaks before an uppercase letter
+/// that follows a lowercase one (155 held-out mixed-case names), and 4 of
+/// 120 held-out names with three or more '_' were mispredicted.
+const RiskHeader = struct { width: usize, lines: [3][]const u8 = undefined, n: usize = 1 };
+fn riskHeader(t: []const u8) ?RiskHeader {
+    const n = t.len;
+    var h: RiskHeader = .{ .width = @max(9, n) };
+    h.lines[0] = t;
+    if (n <= 9) return h;
+    if (std.mem.count(u8, t, "_") > 2 or std.mem.indexOf(u8, t, "__") != null) return null;
+    for (t[1..], 1..) |ch, i| {
+        const prev = t[i - 1];
+        if (std.ascii.isUpper(ch) and std.ascii.isLower(prev)) return null;
+        if (std.ascii.isLower(ch) and std.ascii.isUpper(prev) and i > 1 and t[i - 2] != '_') return null;
+    }
+    const allow = struct {
+        fn f(x: []const u8, p: usize, s: usize) bool {
+            return x[p] == '_' and p + 1 < x.len and 5 * (p - s) > x.len;
+        }
+    }.f;
+    var s: usize = 0;
+    var wide: usize = 0;
+    var k: usize = 1;
+    while (n - s > 9) {
+        const p = for (s..n) |q| {
+            if (allow(t, q, s)) break q;
+        } else break;
+        wide = @max(wide, p + 1 - s);
+        s = p + 1;
+        k += 1;
+    }
+    wide = @max(wide, n - s);
+    const c = @max(9, wide);
+    h.width = c;
+    if (k == 1) return h;
+    if (k == 2) {
+        var first_half: ?usize = null;
+        var last: usize = 0;
+        for (0..n) |p| if (allow(t, p, 0) and p + 1 <= c and n - p - 1 <= c) {
+            if (first_half == null and 2 * (p + 1) >= n) first_half = p;
+            last = p;
+        };
+        const q = first_half orelse last;
+        h.lines[0] = t[0 .. q + 1];
+        h.lines[1] = t[q + 1 ..];
+        h.n = 2;
+        return h;
+    }
+    s = 0;
+    h.n = 0;
+    while (n - s > wide) {
+        var first: ?usize = null;
+        var fits: ?usize = null;
+        for (s..n) |p| if (allow(t, p, s)) {
+            if (first == null) first = p;
+            if (p - s <= wide and p + 1 - s <= c) fits = p;
+        };
+        const q = fits orelse first orelse break;
+        if (h.n == 2) return null; // ponytail: more than three lines never arises with at most two '_'
+        h.lines[h.n] = t[s .. q + 1];
+        h.n += 1;
+        s = q + 1;
+    }
+    h.lines[h.n] = t[s..];
+    h.n += 1;
+    return h;
+}
+
+fn expectHeader(name: []const u8, width: usize, lines: []const []const u8) !void {
+    const h = riskHeader(name).?;
+    try std.testing.expectEqual(width, h.width);
+    try std.testing.expectEqual(lines.len, h.n);
+    for (lines, 0..) |ln, k| try std.testing.expectEqualStrings(ln, h.lines[k]);
+}
+
+test "STAT-SURVEYPHREG-001 ATRISK time header wrapping matches SAS 9.4" {
+    // Widths and lines read from SAS 9.4 listings of each name (invented
+    // names; the last two were predicted wrongly by an earlier rule).
+    try expectHeader("a_bcdefghi", 10, &.{ "a_bcdefghi" });
+    try expectHeader("abc_defghi", 9, &.{ "abc_", "defghi" });
+    try expectHeader("abcde_fghijklmnopqrst", 15, &.{ "abcde_", "fghijklmnopqrst" });
+    try expectHeader("abcde_fghijklmnopqrstuvwx", 25, &.{ "abcde_fghijklmnopqrstuvwx" });
+    try expectHeader("abcdef_ghijklmnopqrstuvwxyz012", 30, &.{ "abcdef_ghijklmnopqrstuvwxyz012" });
+    try expectHeader("abcdefghijklmnopq_", 18, &.{ "abcdefghijklmnopq_" });
+    try expectHeader("abcdefghijklmnopqr_s", 19, &.{ "abcdefghijklmnopqr_", "s" });
+    try expectHeader("abcde_f_ghij", 9, &.{ "abcde_", "f_ghij" });
+    try expectHeader("abc_defg_hij", 9, &.{ "abc_defg_", "hij" });
+    try expectHeader("abcdefg_hi_jklmnopqrstuv", 16, &.{ "abcdefg_hi_", "jklmnopqrstuv" });
+    try expectHeader("abc_defgh_ijkl", 9, &.{ "abc_", "defgh_", "ijkl" });
+    try expectHeader("abcd_efg_hijklmno", 12, &.{ "abcd_efg_", "hijklmno" });
+    try expectHeader("abcde_fghijklm_nopqrs", 9, &.{ "abcde_", "fghijklm_", "nopqrs" });
+    try expectHeader("ufjt_yvi_zmd", 9, &.{ "ufjt_yvi_", "zmd" });
+    try expectHeader("wcdv_o9_k2d", 9, &.{ "wcdv_o9_", "k2d" });
+    // Outside the verified domain: loud gap.
+    try std.testing.expect(riskHeader("x_y_z_w_v_u_t_s_r_q") == null);
+    try std.testing.expect(riskHeader("abc__defghijkl") == null);
+    try std.testing.expect(riskHeader("survTimeLong") == null);
+    try std.testing.expect(riskHeader("ninechars").?.width == 9);
 }
 
 test "STAT-SURVEYPHREG-001 ATRISK risk set sums by hand" {
