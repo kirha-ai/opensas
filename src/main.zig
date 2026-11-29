@@ -3972,9 +3972,9 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
             return err;
         };
         if (body.items.len > 0) {
+            // FOOTNOTE lines are placed at each page bottom by sas.stdrate.
             try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);
-            try g.emitFootnotes(a, out);
         }
     } else if (eqi(proc, "surveymeans")) {
         var body: std.ArrayList(u8) = .empty;

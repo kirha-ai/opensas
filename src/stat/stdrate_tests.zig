@@ -241,7 +241,7 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         .{ head ++ body ++ " / smr(cl=none);", 2 },
         .{ head ++ body ++ " / missing; strata b / order=data;", 2 }, // differing options in a second STRATA statement
         .{ head ++ body ++ "; by n b;", 1 }, // BY variables only partly in REFDATA=: SAS ERROR (X09)
-        .{ head ++ body ++ "; by n b grp;", 2 }, // several BY variables absent from REFDATA=
+        .{ head ++ body ++ "; by n b grp;", 1 }, // several BY variables absent from REFDATA=: SAS ERROR per variable (B01)
         // Execution boundaries on data.
         .{ head ++ " stat=rate(mult=10000000000)" ++ body ++ ";", 2 }, // multiplier display above 1E9 unverified
     }) |case| {
@@ -410,6 +410,15 @@ fn closeout(a: A, lib: *Library) !void {
         .{ .name = "x2r", .cols = &.{ "age", "total" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{null}, &.{10000} } },
         .{ .name = "bs", .cols = &.{ "age", "event", "total", "site" }, .chars = &.{ "old", "young", "old", "young" }, .rows = &.{ &.{ 30, 1500, 1 }, &.{ 10, 1000, 1 }, &.{ 25, 1400, 2 }, &.{ 12, 1100, 2 } } },
         .{ .name = "br1", .cols = &.{ "age", "total", "site" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{ 20000, 1 }, &.{ 10000, 1 } } },
+        // Close-out 3: `r5` two REFDATA=-only strata, one with only a missing
+        // TOTAL=; `bg`/`rg` BY g h k with only g in the reference; `rcs` a
+        // character `site` beside the numeric study `site`.
+        .{ .name = "r5", .cols = &.{ "age", "total" }, .chars = &.{ "young", "old", "mid", "zed" }, .rows = &.{ &.{20000}, &.{10000}, &.{null}, &.{5000} } },
+        .{ .name = "bg", .cols = &.{ "age", "event", "total", "g", "h", "k" }, .chars = &.{ "young", "old", "young", "old" }, .rows = &.{ &.{ 10, 1000, 1, 1, 1 }, &.{ 30, 1500, 1, 1, 1 }, &.{ 10, 1000, 2, 1, 2 }, &.{ 30, 1500, 2, 1, 2 } } },
+        .{ .name = "rg", .cols = &.{ "age", "total", "g" }, .chars = &.{ "young", "old", "young", "old" }, .rows = &.{ &.{ 20000, 1 }, &.{ 10000, 1 }, &.{ 20000, 2 }, &.{ 10000, 2 } } },
+        .{ .name = "rcs", .cols = &.{ "site", "total" }, .chars = &.{"1"}, .rows = &.{&.{30000}} },
+        // `rus` a REFDATA= not sorted by the BY variable site.
+        .{ .name = "rus", .cols = &.{ "age", "total", "site" }, .chars = &.{ "young", "old", "young", "old" }, .rows = &.{ &.{ 20000, 2 }, &.{ 10000, 2 }, &.{ 20000, 1 }, &.{ 10000, 1 } } },
     };
     for (specs) |sp| {
         const ds = try a.create(Dataset);
@@ -463,6 +472,46 @@ test "STAT-STDRATE-001 close-out ERROR and WARNING texts match SAS" {
         };
         for (case[1], d.list.items) |want, got| try std.testing.expectEqualStrings(want, got.message);
     }
+}
+
+test "STAT-STDRATE-001 close-out 3 ERROR and WARNING texts match SAS" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(closeout);
+    const roles = " method=direct stat=rate; population event=event total=total; reference total=total;";
+    // SAS 9.4 reference runs R02, B01 and B04 (2026-11-29, invented data),
+    // each logging exactly these lines and printing no listing.
+    const Case = struct { []const u8, []const []const u8 };
+    for ([_]Case{
+        .{ "proc stdrate data=s refdata=r5" ++ roles ++ " strata age;", &.{
+            "The stratum in the REFDATA= data set, age=mid, does not have a matched stratum in the DATA= data set.",
+            "The stratum in the REFDATA= data set, age=zed, does not have a matched stratum in the DATA= data set.",
+            "The reference total is missing in the stratum .",
+        } },
+        .{ "proc stdrate data=bg refdata=rg" ++ roles ++ " strata age; by g h k;", &.{ "The BY variable h is not found in data set WORK.RG.", "The BY variable k is not found in data set WORK.RG.", "The reference data set does not have all the BY variables matched." } },
+        .{ "proc stdrate data=s refdata=rcs" ++ roles ++ " by site;", &.{ "The BY variable site in data set WORK.S is numeric, but in data set WORK.RCS it is character.", "The reference data set does not have all the BY variables matched." } },
+    }) |case| {
+        diag.resetGap();
+        var d = diag.Diagnostics.init(fx.a());
+        var out: std.ArrayList(u8) = .empty;
+        try std.testing.expectError(error.ParseError, stdrate.run(fx.cx(&d), &out, try lex.tokenize(fx.a(), case[0], &d)));
+        try expectEqual(@as(usize, 0), out.items.len);
+        try expect(!diag.gapHit());
+        std.testing.expectEqual(case[1].len, d.list.items.len) catch |err| {
+            std.debug.print("case: {s}\n", .{case[0]});
+            for (d.list.items) |m| std.debug.print("  {s}\n", .{m.message});
+            return err;
+        };
+        for (case[1], d.list.items) |want, got| try std.testing.expectEqualStrings(want, got.message);
+    }
+    // Still loud (rc 2): an unsorted REFDATA= with the BY variable (SAS reads
+    // its BY groups in sequence and raises the sort ERROR late).
+    diag.resetGap();
+    defer diag.resetGap();
+    var d = diag.Diagnostics.init(fx.a());
+    var out: std.ArrayList(u8) = .empty;
+    try std.testing.expectError(error.ParseError, stdrate.run(fx.cx(&d), &out, try lex.tokenize(fx.a(), "proc stdrate data=bs refdata=rus" ++ roles ++ " strata age; by site;", &d)));
+    try expect(diag.gapHit());
 }
 
 test "STAT-STDRATE-001 BY groups before an unmatched REFDATA= group are listed" {

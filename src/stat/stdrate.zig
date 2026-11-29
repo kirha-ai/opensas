@@ -13,6 +13,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const format = @import("../format.zig");
+const io = @import("../io.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
@@ -394,6 +395,19 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 var k: usize = 0;
                 while (k < strata_tokens.len and strata_tokens[k].tag != .slash) k += 1;
                 const first_opts = strata_tokens[k..];
+                // MISSING in any STRATA statement applies to every STRATA
+                // variable (SAS 9.4 reference runs S01/S02, 2026-11-29:
+                // `strata age; strata site / missing;` and `strata age /
+                // missing; strata site;` both keep the missing site level).
+                var only_missing = mine.len > 1;
+                if (only_missing) {
+                    for (mine[1..]) |tok| only_missing = only_missing and tok.tag == .name and eq(tok.text, "missing");
+                }
+                if (only_missing) {
+                    s.missing = true;
+                    i = end + 1;
+                    continue;
+                }
                 if (mine.len > 0 and !sameTokens(mine, first_opts)) return gap(cx, t[j].line, "STRATA options in a second STRATA statement are not verified", .{});
                 i = end + 1;
                 continue;
@@ -589,9 +603,11 @@ pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value, ref_
                 // A formatted missing level keeps its leading blanks (SAS
                 // 9.4 reference run X06: "g=  ." under a 3-wide VALUE format).
                 if (ds.columns.items[c].format) |spec| {
-                    if (missingValue(row[c]) and row[c] == .str) return gap(cx, 0, "formatted missing character STRATA levels are not verified", .{});
+                    // A formatted missing character level is its trimmed
+                    // formatted text (SAS 9.4 reference runs M01-M05: "age=Miss",
+                    // or "age=" when the format leaves it blank).
                     const text = try format.apply(a, row[c], spec);
-                    k.* = .{ .str = if (missingValue(row[c])) std.mem.trimEnd(u8, text, " ") else std.mem.trim(u8, text, " ") };
+                    k.* = .{ .str = if (missingValue(row[c]) and row[c] == .num) std.mem.trimEnd(u8, text, " ") else std.mem.trim(u8, text, " ") };
                 }
             }
             var found: ?*Stratum = null;
@@ -640,12 +656,15 @@ pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value, ref_
     // met; the stratum ERRORs follow in sorted level order (SAS 9.4 reference
     // run: `strata age; strata site;` warned for the reference strata, then
     // stopped on age=old before age=young).
+    var ref_only_missing = false;
     for (list.items) |st| {
-        // A reference stratum whose TOTAL= values are all missing has no
-        // reference total (SAS 9.4 reference run X02: the ERROR below).
-        if (st.in_reference and st.ref_obs == 0 and !st.in_study) return gap(cx, 0, "a REFDATA=-only stratum whose TOTAL= values are all missing is not verified", .{});
         if (!st.in_study) try cx.diags.warnStatus(0, "The stratum in the REFDATA= data set, {s}, does not have a matched stratum in the DATA= data set.", .{try stratumLabel(cx, s, st)});
+        if (st.in_reference and st.ref_obs == 0 and !st.in_study) ref_only_missing = true;
     }
+    // A REFDATA=-only stratum whose TOTAL= values are all missing stops the
+    // step after the WARNINGs with an empty stratum label (SAS 9.4 reference
+    // runs R01/R02, 2026-11-29: "... missing in the stratum .").
+    if (ref_only_missing) return cx.diags.fail(error.ParseError, 0, "The reference total is missing in the stratum .", .{});
     const checked = try a.dupe(Stratum, list.items);
     std.mem.sort(Stratum, checked, KeyOrder{ .n = s.strata.len }, KeyOrder.less);
     for (checked) |st| {
@@ -768,6 +787,38 @@ fn infoLine(cx: proc.ProcCtx, out: *Out, width: usize, label: []const u8, value:
     try out.append(cx.arena, '\n');
 }
 
+fn titleLines(cx: proc.ProcCtx) usize {
+    var n: usize = 0;
+    if (cx.listing_titles) |titles| for (titles.titles) |ln| if (ln != null) {
+        n += 1;
+    };
+    return n;
+}
+fn footnoteLines(cx: proc.ProcCtx) usize {
+    var n: usize = 0;
+    if (cx.listing_titles) |titles| for (titles.footnotes, 0..) |ln, k| if (ln != null) {
+        n = k + 1;
+    };
+    return n;
+}
+
+/// FOOTNOTE lines close every page at its bottom: SAS 9.4 reference runs
+/// (2026-11-29, PAGESIZE=20 and PAGESIZE=MAX) fill the page with " " lines
+/// so the last footnote is line PAGESIZE of the page. A page without titles
+/// starts with the page-break line, which opensas writes as its leading
+/// blank, so that blank is not counted. `outside` counts the title lines
+/// stamped by the caller before `out` (the first page only).
+fn pageEnd(cx: proc.ProcCtx, out: *Out, from: usize, outside: usize) diag.Error!void {
+    const nf = footnoteLines(cx);
+    if (nf == 0) return;
+    var lines = outside + std.mem.count(u8, out.items[from..], "\n");
+    if (titleLines(cx) == 0) lines -|= 1;
+    const ps = io.global_pagesize;
+    if (lines + nf > ps) return gap(cx, 0, "a listing page longer than PAGESIZE= with FOOTNOTE lines is not verified", .{});
+    for (0..ps - lines - nf) |_| try out.appendSlice(cx.arena, " \n");
+    try cx.listing_titles.?.emitFootnotes(cx.arena, out);
+}
+
 fn pageStart(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8) !void {
     if (!first.*) if (cx.listing_titles) |titles| try titles.emitTitles(cx.arena, out);
     first.* = false;
@@ -885,6 +936,8 @@ fn render(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8, s: Spec
     const info_width = 25 + @max(22, @max(study_text.len, ref_text.len));
 
     var body: Out = .empty;
+    // The very first page's titles are stamped by the caller, outside `body`.
+    const outside = if (first.*) titleLines(cx) else 0;
     try pageStart(cx, &body, first, byline);
     try body.appendNTimes(a, ' ', (info_width - 27) / 2);
     try body.appendSlice(a, "Standardization Information\n\n");
@@ -894,6 +947,8 @@ fn render(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8, s: Spec
     try infoLine(cx, &body, info_width, "Statistic", "Rate");
     try infoLine(cx, &body, info_width, "Number of Strata", try std.fmt.allocPrint(a, "{d}", .{sel.reference_strata}));
     try infoLine(cx, &body, info_width, "Rate Multiplier", mult_info);
+    try pageEnd(cx, &body, 0, outside);
+    const second = body.items.len;
     try pageStart(cx, &body, first, byline);
     try centered(a, &body, "Directly Standardized Rate Estimates ");
     try centered(a, &body, try std.fmt.allocPrint(a, "Rate Multiplier = {s}", .{mult}));
@@ -908,7 +963,56 @@ fn render(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8, s: Spec
         for (cells, widths) |c, w| try right(a, &body, c, w);
     }
     try body.append(a, '\n');
+    try pageEnd(cx, &body, second, 0);
     try out.appendSlice(a, body.items);
+}
+
+fn sameBy(x: []const Value, y: []const Value, cols: []const usize) bool {
+    for (cols) |c| if (!sameLevel(x[c], y[c])) return false;
+    return true;
+}
+
+fn typeWord(t: anytype) []const u8 {
+    return if (t == .num) "numeric" else "character";
+}
+
+/// REFDATA= BY variables are matched on their internal values. Verified by
+/// SAS 9.4 reference runs (2026-11-29): an unformatted sorted REFDATA=, and
+/// one carrying the same one-to-one format as DATA= (B02s). SAS reads the
+/// REFDATA= BY groups in sequence (formatted groups, sort ERROR raised late:
+/// B02, B03, B03s), so an unsorted REFDATA= (non-contiguous groups under NOTSORTED), a format that only one
+/// data set carries, or one that merges internal values stays loud.
+fn checkRefBy(cx: proc.ProcCtx, s: Spec, ref: *const Dataset, ref_by: []const usize) diag.Error!void {
+    for (s.by_cols, ref_by) |c, k| {
+        const fs = s.study.columns.items[c].format;
+        const fr = ref.columns.items[k].format;
+        if (fs == null and fr == null) continue;
+        if (fs == null or fr == null or !eq(fs.?, fr.?)) return gap(cx, 0, "a BY variable formatted differently in the DATA= and REFDATA= data sets is not verified", .{});
+        // One-to-one: equal formatted text means equal internal value.
+        var seen: std.ArrayList(struct { v: Value, text: []const u8 }) = .empty;
+        for ([_]*const Dataset{ s.study, ref }, [_]usize{ c, k }) |ds, col| {
+            for (0..ds.rowCount()) |r| {
+                const v = ds.row(r)[col];
+                const text = std.mem.trim(u8, try format.apply(cx.arena, v, fs.?), " ");
+                for (seen.items) |e| if (std.mem.eql(u8, e.text, text) != sameLevel(e.v, v))
+                    return gap(cx, 0, "a BY format that merges or splits internal values is not verified", .{});
+                try seen.append(cx.arena, .{ .v = v, .text = text });
+            }
+        }
+    }
+    // Under NOTSORTED the REFDATA= BY groups must at least be contiguous.
+    if (s.notsorted) {
+        for (1..ref.rowCount()) |r| {
+            if (sameBy(ref.row(r), ref.row(r - 1), ref_by)) continue;
+            for (0..r - 1) |q| if (sameBy(ref.row(r), ref.row(q), ref_by))
+                return gap(cx, 0, "a REFDATA= data set whose BY groups are not contiguous is not verified", .{});
+        }
+        return;
+    }
+    for (1..ref.rowCount()) |r| {
+        if (proc.byOrderViolation(ref.row(r), ref.row(r - 1), ref_by, s.by_desc, ref.sortseq_linguistic orelse io.global_sortseq_linguistic) != null)
+            return gap(cx, 0, "a REFDATA= data set not sorted by the BY variables is not verified", .{});
+    }
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
@@ -917,9 +1021,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // the execution boundary reports what is not implemented.
     const slices = try by.checkedSlices(cx.arena, s.study, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     try boundary(cx, s);
-    // SAS places FOOTNOTE lines at the bottom of each page (SAS 9.4 reference
-    // run: after PAGESIZE=MAX lines); page-bottom placement is not rendered.
-    if (cx.listing_titles) |titles| for (titles.footnotes) |ln| if (ln != null) return gap(cx, 0, "FOOTNOTE lines (placed at the bottom of each listing page) are not implemented", .{});
+    // SAS places FOOTNOTE lines at the bottom of each page (pageEnd). Only the
+    // NOCENTER layout with an explicit PAGESIZE= and consecutive FOOTNOTE
+    // lines without #BYVAL/#BYVAR is verified; the rest stays loud.
+    if (footnoteLines(cx) > 0) {
+        const titles = cx.listing_titles.?;
+        if (io.global_pagesize == 0) return gap(cx, 0, "FOOTNOTE lines without an explicit PAGESIZE= option are not verified", .{});
+        if (io.global_center) return gap(cx, 0, "FOOTNOTE lines under OPTIONS CENTER are not verified", .{});
+        if (titles.hasBySubst()) return gap(cx, 0, "#BYVAL/#BYVAR in TITLE or FOOTNOTE lines are not verified", .{});
+        for (titles.footnotes[0..footnoteLines(cx)]) |ln| if (ln == null) return gap(cx, 0, "FOOTNOTE lines with an unset lower-numbered FOOTNOTE are not verified", .{});
+    }
     const ref = s.reference.?;
     const all_ref = try cx.arena.alloc([]const Value, ref.rowCount());
     for (all_ref, 0..) |*row, r| row.* = ref.row(r);
@@ -933,21 +1044,30 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // "ERROR: The REFDATA= data set does not have matched BY group.").
     const ref_by = try cx.arena.alloc(usize, s.by_cols.len);
     var in_ref: usize = 0;
+    var mismatched = false;
     for (s.by_cols, ref_by) |c, *rc| {
         if (ref.indexOf(s.study.columns.items[c].name)) |k| {
             rc.* = k;
             in_ref += 1;
-            if (s.study.columns.items[c].format != null or ref.columns.items[k].format != null) return gap(cx, 0, "formatted BY variables in the REFDATA= data set are not verified", .{});
-            if (ref.columns.items[k].type != s.study.columns.items[c].type) return gap(cx, 0, "a BY variable with different types in the two data sets is not verified", .{});
+            if (ref.columns.items[k].type != s.study.columns.items[c].type) mismatched = true;
         }
     }
-    // SAS 9.4 reference run X09: `by site age` with only age in REFDATA=.
-    if (in_ref != 0 and in_ref + 1 == s.by_cols.len) {
-        for (s.by_cols) |c| if (ref.indexOf(s.study.columns.items[c].name) == null)
-            try cx.diags.report(.err, 0, "The BY variable {s} is not found in data set {s}.", .{ s.study.columns.items[c].name, try displayName(cx.arena, s.reference_name.?) });
+    // SAS 9.4 reference runs X09 (`by site age`, only age in REFDATA=), B01
+    // (`by g h k`, only g) and B04 (numeric g in DATA=, character g in
+    // REFDATA=), 2026-11-29: one ERROR per unmatched BY variable, then the
+    // summary ERROR.
+    if (in_ref != 0 and (in_ref != s.by_cols.len or mismatched)) {
+        const ref_text = try displayName(cx.arena, s.reference_name.?);
+        for (s.by_cols) |c| {
+            const col = s.study.columns.items[c];
+            if (ref.indexOf(col.name)) |k| {
+                const rt = ref.columns.items[k].type;
+                if (rt != col.type) try cx.diags.report(.err, 0, "The BY variable {s} in data set {s} is {s}, but in data set {s} it is {s}.", .{ col.name, try displayName(cx.arena, s.study_name), typeWord(col.type), ref_text, typeWord(rt) });
+            } else try cx.diags.report(.err, 0, "The BY variable {s} is not found in data set {s}.", .{ col.name, ref_text });
+        }
         return cx.diags.fail(error.ParseError, 0, "The reference data set does not have all the BY variables matched.", .{});
     }
-    if (in_ref != 0 and in_ref != s.by_cols.len) return gap(cx, 0, "several BY variables absent from a REFDATA= data set holding other BY variables are not verified", .{});
+    if (in_ref != 0) try checkRefBy(cx, s, ref, ref_by);
     var groups: std.ArrayList([]const []const Value) = .empty;
     for (slices) |slice| {
         if (in_ref == 0) {
@@ -968,7 +1088,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var first = true;
     // An empty REFDATA= data set without STRATA variables prints nothing
     // (SAS 9.4 reference run X08: "NOTE: No observations in data set ...").
-    if (all_ref.len == 0 and s.strata.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try displayName(cx.arena, s.reference_name.?)});
+    // With STRATA variables too (SAS 9.4 reference run E01, 2026-11-29).
+    if (all_ref.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try displayName(cx.arena, s.reference_name.?)});
     if (slices.len == 0) {
         return render(cx, out, &first, "", s, try select(cx, s, &.{}, all_ref));
     }
