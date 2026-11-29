@@ -216,9 +216,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 fn parsePath(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: usize, end: usize, s: *Spec) diag.Error!void {
     var i = start + 1;
     if (i >= end) return gap(cx, t[start].line, "an empty PATH statement is not implemented", .{});
-    for (i..end) |j| if (at(t, j, .comma)) return gap(cx, t[j].line, "more than one PATH entry is not implemented (STAT-CALIS-008)", .{});
+    for (i..end) |j| if (at(t, j, .comma)) return gap(cx, t[j].line, "more than one PATH entry is not implemented (STAT-CALIS-012)", .{});
     if (!at(t, i, .name)) return invalid(cx, t, i);
-    if (at(t, i + 1, .name)) return gap(cx, t[i].line, "several variables on the left of a PATH arrow are not implemented (STAT-CALIS-008)", .{});
+    if (at(t, i + 1, .name)) return gap(cx, t[i].line, "several variables on the left of a PATH arrow are not implemented (STAT-CALIS-012)", .{});
     s.y = try column(cx, ds, t, i);
     i += 1;
     var arrow: Out = .empty;
@@ -232,10 +232,10 @@ fn parsePath(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: 
         .max_op => "<>",
         else => "?",
     });
-    if (!std.mem.eql(u8, arrow.items, "<===")) return gap(cx, lineOf(t, start), "PATH arrow '{s}' is not implemented; only '<===' is verified (STAT-CALIS-008)", .{arrow.items});
+    if (!std.mem.eql(u8, arrow.items, "<===")) return gap(cx, lineOf(t, start), "PATH arrow '{s}' is not implemented; only '<===' is verified (STAT-CALIS-012)", .{arrow.items});
     var xs: std.ArrayList(usize) = .empty;
     while (i < end) : (i += 1) {
-        if (!at(t, i, .name)) return gap(cx, t[i].line, "PATH parameter specifications are not implemented (STAT-CALIS-008)", .{});
+        if (!at(t, i, .name)) return gap(cx, t[i].line, "PATH parameter specifications are not implemented (STAT-CALIS-012)", .{});
         const c = try column(cx, ds, t, i);
         if (c == s.y) return gap(cx, t[i].line, "a PATH from a variable to itself is not implemented", .{});
         if (std.mem.indexOfScalar(usize, xs.items, c) != null) return gap(cx, t[i].line, "a repeated PATH variable is not verified", .{});
@@ -608,9 +608,21 @@ fn centered(a: A, out: *Out, text: []const u8, w: usize) !void {
 fn fixed(a: A, x: f64, d: usize) ![]const u8 {
     if (std.math.isNan(x)) return ".";
     return switch (d) {
+        1 => std.fmt.allocPrint(a, "{d:.1}", .{x}),
         4 => std.fmt.allocPrint(a, "{d:.4}", .{x}),
         else => std.fmt.allocPrint(a, "{d:.5}", .{x}),
     };
+}
+/// t value field: 4 decimals below 100 in magnitude, 1 decimal from 100 up
+/// to 99999.9 (reference runs: 92.2965, -93.0743, 138.6, -139.4, 5797.0,
+/// -93377.8). Larger values (SAS drops the decimals) and the rounding
+/// band just below 100 are unverified.
+fn tKnown(x: f64) bool {
+    const m = @abs(x);
+    return m < 99.99995 or (m >= 100 and m < 99999.95);
+}
+fn tValue(a: A, x: f64) ![]const u8 {
+    return fixed(a, x, if (@abs(x) < 100) 4 else 1);
 }
 fn pvalue(a: A, p: f64) ![]const u8 {
     if (std.math.isNan(p)) return ".";
@@ -667,8 +679,15 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     // Check widths of every printed number first (no partial listing).
     for (0..f.nparm()) |q| {
         for ([_]f64{ f.theta[q], f.se[q], f.std[q], f.std_se[q] }) |x| if (!fits(try fixed(a, x, 5), 10)) return gap(cx, 0, "an estimate or standard error wider than the verified 10-column field is not verified", .{});
-        for ([_]f64{ f.theta[q] / f.se[q], f.std[q] / f.std_se[q] }) |x| if (!std.math.isNan(x) and (x >= 100 or x <= -10)) return gap(cx, 0, "a t value outside (-10, 100) is not verified for the listing field", .{});
+        for ([_]f64{ f.theta[q] / f.se[q], f.std[q] / f.std_se[q] }) |x| if (!std.math.isNan(x) and !tKnown(x)) return gap(cx, 0, "a t value with |t| >= 99999.95 or within 5E-5 below 100 is not verified for the listing field", .{});
     }
+    // Reference runs: SAS prints standard errors below 0.001 with more
+    // significant digits (0.0001725) and starts error variances below about
+    // 0.01 at 0.01 and iterates; neither is implemented.
+    for (0..f.nparm()) |q| for ([_]f64{ f.theta[q], f.se[q], f.std[q], f.std_se[q] }) |x| {
+        if (x != 0 and @abs(x) < 0.001) return gap(cx, 0, "an estimate or standard error below 0.001 in magnitude is not verified for the listing field", .{});
+    };
+    if (f.theta[2 * k] < 0.015) return gap(cx, 0, "an error variance below 0.015 (SAS starts it at 0.01 and iterates) is not verified against SAS output", .{});
     for (g.mean) |m| if (!fits(try fixed(a, m, 5), 10)) return gap(cx, 0, "a mean wider than the verified 10-column field is not verified", .{});
     // ---- page 1: Model and Initial Values
     try c.page("Model and Initial Values");
@@ -1064,7 +1083,7 @@ fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize) !void {
             } else {
                 const tv = est / se;
                 try pad(a, out, try fixed(a, se, 5), 14, true);
-                try pad(a, out, try fixed(a, tv, 4), 12, true);
+                try pad(a, out, try tValue(a, tv), 12, true);
                 try pad(a, out, try pvalue(a, logit.chiTail(tv * tv, 1)), 12, true);
             }
         },
