@@ -285,8 +285,9 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     // ALPHA=, DECOMP=2, CASECONTROL, non-default DIST=, EVALUATE covariate
     // assignments and options, COVAR interactions.
     try env.runGap("proc causalmed data=s; class m y;" ++ tail);
-    try env.runGap("proc causalmed data=s; class t(ref='0') m y;" ++ tail);
-    try env.runGap("proc causalmed data=s; class t m y / param=ref;" ++ tail);
+    // (CLASS variable options are implemented by STAT-CAUSALMED-003; PARAM=
+    // is not a CAUSALMED CLASS option, pp.2382-2383.)
+    try env.fails("proc causalmed data=s; class t m y / param=ref;" ++ tail, false);
     try env.runGap("proc causalmed data=s pall; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s alpha=0.025; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s decomp=2; class t m y;" ++ tail);
@@ -297,4 +298,65 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c*c; run;");
     // A three-level role is outside the binary path.
     try env.runGap("proc causalmed data=s; class t m c; mediator m=t; model c=t|m; run;");
+}
+
+test "STAT-CAUSALMED-003 CLASS options merge, COVAR bar expansion, invalid forms" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    // Individual options override global ones (p.2382); DESC and MISSING
+    // combine; CPREFIX=/LPREFIX= accepted; TRUNCATE (global) recorded.
+    const s1 = try env.parse("proc causalmed data=s; class t(ref='0' order=data) m(desc) y g / ref=first order=freq missing cprefix=3 lprefix=4 truncate; mediator m=t; model y=t|m; covar g; run;");
+    try expectEqual(@as(usize, 4), s1.class_opts.len);
+    try expect(s1.class_opts[0].ref == .level and std.mem.eql(u8, s1.class_opts[0].ref.level, "0"));
+    try expectEqual(cm.Order.data, s1.class_opts[0].order.?);
+    try expect(s1.class_opts[1].ref == .first and s1.class_opts[1].desc and s1.class_opts[1].missing);
+    try expectEqual(cm.Order.freq, s1.class_opts[2].order.?);
+    try expect(!s1.class_opts[2].desc);
+    try expectEqual(@as(?usize, 16), s1.class_truncate);
+    try expect(s1.unsupported == null);
+    // COVAR c|g|w -> c g c*g w c*w g*w c*g*w (GLM bar order), columns 4 0 6.
+    const s2 = try env.parse("proc causalmed data=s; class t m y g; mediator m=t; model y=t|m; covar c|g|w; run;");
+    const want = [_][]const usize{ &.{4}, &.{0}, &.{ 4, 0 }, &.{6}, &.{ 4, 6 }, &.{ 0, 6 }, &.{ 4, 0, 6 } };
+    try expectEqual(want.len, s2.covar_effects.len);
+    for (want, s2.covar_effects) |w, got| try std.testing.expectEqualSlices(usize, w, got);
+    try std.testing.expectEqualSlices(usize, &.{ 4, 0, 6 }, s2.covars);
+    // Invalid: REF='level' as a global option, TRUNCATE as a variable option,
+    // an unknown option, the mediator in COVAR (SAS 9.4 message), a nested
+    // effect stays a gap.
+    try env.fails("proc causalmed data=s; class t m y / ref='1'; mediator m=t; model y=t|m; run;", false);
+    try env.fails("proc causalmed data=s; class t(truncate) m y; mediator m=t; model y=t|m; run;", false);
+    try env.fails("proc causalmed data=s; class t(bogus) m y; mediator m=t; model y=t|m; run;", false);
+    try env.fails("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c m; run;", false);
+    try expect(hasMsg(&env, "You cannot specify the mediator variable, m, in the COVAR statement."));
+    try env.runGap("proc causalmed data=s; class t m y g; mediator m=t; model y=t|m; covar c(g); run;");
+}
+
+test "STAT-CAUSALMED-003 design columns: GLM coding with dependent columns dropped" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    // Base [1, t] for 4 rows; covariates: indicator columns of a 2-level
+    // CLASS variable (g=1, g=2; their sum equals the intercept, so the second
+    // is dependent), then x (independent: 1, t, g1, x span all 4 rows), then
+    // 2*x and g1*x (both dependent once the span is full).
+    const base_cols = [_]f64{ 1, 0, 1, 1, 1, 0, 1, 1 };
+    const g1 = [_]f64{ 1, 1, 0, 0 };
+    const x = [_]f64{ 1, 2, 3, 5 };
+    var cov: [4 * 5]f64 = undefined;
+    for (0..4) |r| {
+        cov[r * 5 + 0] = g1[r];
+        cov[r * 5 + 1] = 1 - g1[r];
+        cov[r * 5 + 2] = x[r];
+        cov[r * 5 + 3] = 2 * x[r];
+        cov[r * 5 + 4] = g1[r] * x[r];
+    }
+    const ones = [_]f64{ 1, 1, 1, 1 };
+    const keep = try cm.independentColumns(arena.allocator(), &base_cols, 2, 2, &cov, 5, 4, &ones, &ones);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, keep);
+    // Zero weights remove rows: rows 0 and 1 alone are spanned by [1, t]
+    // (t = 0, 1), so every covariate column is dependent.
+    const w2 = [_]f64{ 1, 1, 0, 0 };
+    const keep2 = try cm.independentColumns(arena.allocator(), &base_cols, 2, 2, &cov, 5, 4, &ones, &w2);
+    try std.testing.expectEqualSlices(usize, &.{}, keep2);
 }

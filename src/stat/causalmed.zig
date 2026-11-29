@@ -73,8 +73,17 @@ pub const Spec = struct {
     covars: []const usize = &.{},
     evaluate: usize = 0,
     evaluations: []const Evaluate = &.{},
-    /// CLASS /DESCENDING (the only CLASS option implemented here).
+    /// CLASS /DESCENDING (global option).
     class_desc: bool = false,
+    /// CLASS options per CLASS variable (parallel to `class`), with the
+    /// global options already merged in (pp.2382-2383; individual options
+    /// override global ones).
+    class_opts: []const ClassOpt = &.{},
+    /// CLASS /TRUNCATE[=n] (p.2383; 16 without n).
+    class_truncate: ?usize = null,
+    /// COVAR effects (p.2384) after bar expansion: each is a list of
+    /// variables (a main effect has one).
+    covar_effects: []const []const usize = &.{},
     /// First unsupported construct seen while parsing (reported as a gap
     /// when the step runs, after the user-error checks).
     unsupported: ?Unsupported = null,
@@ -90,6 +99,12 @@ pub const Spec = struct {
 pub const MStar = union(enum) { default, first, last, level: []const u8 };
 pub const Evaluate = struct { label: []const u8, mstar: MStar = .default, mstar_key: ?[]const u8 = null, nodecomp: bool = false, line: usize = 0 };
 pub const Unsupported = struct { line: usize, what: []const u8 };
+/// REF= (p.2383): the reference level is moved to the end of the ordered
+/// levels (SAS 9.4 probe 2026-11-29: Class Level Information lists g(ref='2')
+/// as 3 1 2 and ref=FIRST of 1 2 3 as 2 3 1; for a binary role the first
+/// ordered level stays the modeled event, so yy(ref=first) models yy='1').
+pub const Ref = union(enum) { last, first, level: []const u8 };
+pub const ClassOpt = struct { desc: bool = false, order: ?Order = null, ref: Ref = .last, missing: bool = false };
 fn unsupported(s: *Spec, l: usize, what: []const u8) void {
     if (s.unsupported == null) s.unsupported = .{ .line = l, .what = what };
 }
@@ -127,6 +142,49 @@ fn orderValue(cx: proc.ProcCtx, t: []const Token, i: usize) diag.Error!Order {
         if (kw(t, i, w)) return v;
     }
     return userErr(cx, line(t, i), "ORDER= and RORDER= must be DATA, FORMATTED, FREQ or INTERNAL", .{});
+}
+/// CLASS variable options `( ... )` or global options after `/`
+/// (pp.2382-2383) in t[i..end]. CPREFIX=/LPREFIX= only name design variables,
+/// which this listing never shows (SAS 9.4 probe: no visible change).
+fn classOptions(cx: proc.ProcCtx, s: *Spec, t: []const Token, start: usize, end: usize, o: *ClassOpt, set_order: *bool, set_ref: *bool, global: bool, name: []const u8) diag.Error!void {
+    var j = start;
+    const l = line(t, start);
+    while (j < end) {
+        if (kw(t, j, "descending") or kw(t, j, "desc")) {
+            o.desc = true;
+            j += 1;
+        } else if (kw(t, j, "missing")) {
+            o.missing = true;
+            j += 1;
+        } else if (kw(t, j, "order") and at(t, j + 1, .eq)) {
+            o.order = try orderValue(cx, t, j + 2);
+            set_order.* = true;
+            j += 3;
+        } else if (kw(t, j, "ref") and at(t, j + 1, .eq)) {
+            if (at(t, j + 2, .string)) {
+                if (global) return userErr(cx, l, "REF='level' cannot be specified as a global CLASS option", .{});
+                o.ref = .{ .level = t[j + 2].text };
+            } else if (kw(t, j + 2, "first")) o.ref = .first else if (kw(t, j + 2, "last")) o.ref = .last else return invalid(cx, t, j + 2);
+            set_ref.* = true;
+            j += 3;
+        } else if ((kw(t, j, "cprefix") or kw(t, j, "lprefix")) and at(t, j + 1, .eq)) {
+            const v = try number(cx, t, j + 2);
+            if (!(v >= 0 and v == @floor(v))) return invalid(cx, t, j + 2);
+            j += 3;
+        } else if (kw(t, j, "truncate")) {
+            if (!global) return userErr(cx, l, "TRUNCATE is available only as a global CLASS option", .{});
+            if (at(t, j + 1, .eq)) {
+                const v = try number(cx, t, j + 2);
+                if (!(v >= 1 and v == @floor(v))) return invalid(cx, t, j + 2);
+                s.class_truncate = @intFromFloat(v);
+                j += 3;
+            } else {
+                s.class_truncate = 16;
+                j += 1;
+            }
+        } else return invalid(cx, t, j);
+    }
+    _ = name;
 }
 fn appendDistinct(a: A, list: *std.ArrayList(usize), v: usize) !void {
     if (!has(list.items, v)) try list.append(a, v);
@@ -231,6 +289,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
 
     var bys: by.Statements = .{};
     var class: std.ArrayList(usize) = .empty;
+    var class_opts: std.ArrayList(ClassOpt) = .empty;
+    var covar_effects: std.ArrayList([]const usize) = .empty;
     var covars: std.ArrayList(usize) = .empty;
     var model_seen = false;
     var mediator_seen = false;
@@ -258,19 +318,40 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             // p.2372, p.2382: CLASS must precede MODEL, MEDIATOR and COVAR.
             if (model_seen or mediator_seen or covar_seen) return userErr(cx, l, "the CLASS statement must precede the MODEL, MEDIATOR and COVAR statements", .{});
             var j = i + 1;
+            const first_new = class.items.len;
+            const ClassTmp = struct { col: usize, o: ClassOpt, set_order: bool, set_ref: bool };
+            var tmp: std.ArrayList(ClassTmp) = .empty;
             while (j < end and !at(t, j, .slash)) {
                 if (!at(t, j, .name)) return invalid(cx, t, j);
-                try appendDistinct(a, &class, try column(cx, ds, t[j], "CLASS"));
+                const col = try column(cx, ds, t[j], "CLASS");
                 j += 1;
-                if (at(t, j, .lparen)) j = proc.skipParen(t, j);
+                var o: ClassOpt = .{};
+                var so = false;
+                var sr = false;
+                if (at(t, j, .lparen)) {
+                    const close_i = proc.skipParen(t, j) - 1;
+                    try classOptions(cx, &s, t, j + 1, close_i, &o, &so, &sr, false, ds.columns.items[col].name);
+                    j = close_i + 1;
+                }
+                try tmp.append(a, .{ .col = col, .o = o, .set_order = so, .set_ref = sr });
             }
-            // CLASS options (pp.2382-2383): only a global /DESCENDING is
-            // implemented; the others are STAT-CAUSALMED-003.
-            for (t[i + 1 .. j]) |tk| if (tk.tag == .lparen) unsupported(&s, l, "CLASS variable options (STAT-CAUSALMED-003)");
-            if (at(t, j, .slash)) {
-                j += 1;
-                while (j < end) : (j += 1) {
-                    if (kw(t, j, "descending") or kw(t, j, "desc")) s.class_desc = true else unsupported(&s, l, "CLASS statement options other than DESCENDING (STAT-CAUSALMED-003)");
+            var g: ClassOpt = .{};
+            var g_order = false;
+            var g_ref = false;
+            if (at(t, j, .slash)) try classOptions(cx, &s, t, j + 1, end, &g, &g_order, &g_ref, true, "");
+            if (g.desc) s.class_desc = true;
+            _ = first_new;
+            for (tmp.items) |ct| {
+                var o = ct.o;
+                o.desc = o.desc or g.desc;
+                o.missing = o.missing or g.missing;
+                if (!ct.set_order and g_order) o.order = g.order;
+                if (!ct.set_ref and g_ref) o.ref = g.ref;
+                if (has(class.items, ct.col)) {
+                    class_opts.items[std.mem.indexOfScalar(usize, class.items, ct.col).?] = o;
+                } else {
+                    try class.append(a, ct.col);
+                    try class_opts.append(a, o);
                 }
             }
         } else if (eq(word, "mediator")) {
@@ -315,12 +396,62 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
         } else if (eq(word, "covar")) {
             covar_seen = true;
             var j = i + 1;
+            // Effects (p.2384, GLM "Specification of Effects"): main effects,
+            // crossed A*B and bar A|B (expanded in GLM order). Nested A(B)
+            // and the @ operator stay gaps.
             while (j < end) {
-                if (!at(t, j, .name)) unsupported(&s, l, "COVAR effects other than main effects (STAT-CAUSALMED-003)");
-                if (at(t, j, .name)) {
-                    try appendDistinct(a, &covars, try column(cx, ds, t[j], "COVAR"));
-                } else if (!(at(t, j, .star) or at(t, j, .pipe) or at(t, j, .lparen) or at(t, j, .rparen) or at(t, j, .at) or at(t, j, .number))) return invalid(cx, t, j);
-                j += 1;
+                if (!at(t, j, .name)) {
+                    if (at(t, j, .star) or at(t, j, .pipe) or at(t, j, .lparen) or at(t, j, .rparen) or at(t, j, .at) or at(t, j, .number)) {
+                        unsupported(&s, l, "nested COVAR effects and the @ operator (STAT-CAUSALMED-003)");
+                        j += 1;
+                        continue;
+                    }
+                    return invalid(cx, t, j);
+                }
+                // One term: name ((* | '|') name)*.
+                var factors: std.ArrayList([]const usize) = .empty; // bar-separated groups of crossed vars
+                var cur: std.ArrayList(usize) = .empty;
+                while (true) {
+                    if (!at(t, j, .name)) return invalid(cx, t, j);
+                    const c = try column(cx, ds, t[j], "COVAR");
+                    try appendDistinct(a, &covars, c);
+                    try cur.append(a, c);
+                    j += 1;
+                    if (at(t, j, .lparen)) {
+                        unsupported(&s, l, "nested COVAR effects and the @ operator (STAT-CAUSALMED-003)");
+                        j = proc.skipParen(t, j);
+                    }
+                    if (at(t, j, .star)) {
+                        j += 1;
+                        continue;
+                    }
+                    if (at(t, j, .pipe)) {
+                        try factors.append(a, try cur.toOwnedSlice(a));
+                        j += 1;
+                        continue;
+                    }
+                    break;
+                }
+                try factors.append(a, try cur.toOwnedSlice(a));
+                if (at(t, j, .at)) unsupported(&s, l, "nested COVAR effects and the @ operator (STAT-CAUSALMED-003)");
+                // Bar expansion: A|B|C -> A B A*B C A*C B*C A*B*C.
+                var terms: std.ArrayList([]const usize) = .empty;
+                for (factors.items) |f| {
+                    const nprev = terms.items.len;
+                    try terms.append(a, f);
+                    for (terms.items[0..nprev]) |prev| {
+                        const comb = try a.alloc(usize, prev.len + f.len);
+                        @memcpy(comb[0..prev.len], prev);
+                        @memcpy(comb[prev.len..], f);
+                        try terms.append(a, comb);
+                    }
+                }
+                for (terms.items) |term| {
+                    // A term repeating a variable (x*x) and duplicate terms
+                    // are not verified.
+                    for (term, 0..) |v, k| if (std.mem.indexOfScalar(usize, term[0..k], v) != null) unsupported(&s, l, "a COVAR effect that repeats a variable (STAT-CAUSALMED-003)");
+                    try covar_effects.append(a, term);
+                }
             }
         } else if (eq(word, "evaluate")) {
             // Assignments and options are STAT-CAUSALMED-007.
@@ -381,7 +512,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
         return userErr(cx, l0, "the MODEL effects must contain the treatment and mediator variables of the MEDIATOR statement", .{});
     if (s.outcome == s.treatment or s.outcome == s.mediator) return userErr(cx, l0, "the outcome variable must differ from the treatment and mediator variables", .{});
     for (covars.items) |ci| if (ci == s.outcome or ci == s.treatment or ci == s.mediator)
-        return userErr(cx, l0, "COVAR variable {s} is also the outcome, treatment or mediator variable", .{ds.columns.items[ci].name});
+        return if (ci == s.mediator)
+            cx.diags.fail(error.ParseError, l0, "You cannot specify the mediator variable, {s}, in the COVAR statement.", .{ds.columns.items[ci].name})
+        else
+            userErr(cx, l0, "COVAR variable {s} is also the outcome, treatment or mediator variable", .{ds.columns.items[ci].name});
     const pb = try bys.resolve(a, ds, cx.diags);
     const cols = try a.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
@@ -389,6 +523,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
     s.class = class.items;
+    s.class_opts = class_opts.items;
+    s.covar_effects = covar_effects.items;
     s.covars = covars.items;
     s.evaluations = evals.items;
     return s;
@@ -406,11 +542,19 @@ pub const Counts = struct { read: usize = 0, used: usize = 0, freq_read: f64 = 0
 /// FREQ and WEIGHT together): the two "Read" sums cover the observations whose
 /// FREQ and WEIGHT values are both valid, and the weight sums are plain sums
 /// of the weights (not multiplied by the frequencies).
+/// A missing value drops the observation unless the variable is a CLASS
+/// variable with the MISSING option (p.2382: then it is a valid level; SAS
+/// 9.4 probe 2026-11-29: gm(missing) used 400 of 400, without it 383).
+fn dropMissing(s: *const Spec, row: []const Value, ci: usize) bool {
+    if (!selection.missing(row[ci])) return false;
+    if (std.mem.indexOfScalar(usize, s.class, ci)) |k| if (k < s.class_opts.len and s.class_opts[k].missing) return false;
+    return true;
+}
 pub fn select(s: *const Spec, rows: []const []const Value) Counts {
     var c: Counts = .{ .read = rows.len };
     for (rows) |row| {
-        var ok = !selection.missing(row[s.outcome]) and !selection.missing(row[s.treatment]) and !selection.missing(row[s.mediator]);
-        for (s.covars) |ci| ok = ok and !selection.missing(row[ci]);
+        var ok = !dropMissing(s, row, s.outcome) and !dropMissing(s, row, s.treatment) and !dropMissing(s, row, s.mediator);
+        for (s.covars) |ci| ok = ok and !dropMissing(s, row, ci);
         var f: f64 = 1;
         var fw_ok = true;
         if (s.freq) |fc| {
@@ -567,6 +711,11 @@ fn renderProfile(cx: proc.ProcCtx, out: *Out, title: []const u8, name: []const u
     }
 }
 
+/// Start-of-page marker in the listing body: the caller (src/main.zig)
+/// replaces it with a blank line plus the TITLE lines, or removes it when no
+/// title is set. SAS 9.4 (probe 2026-11-29, titled steps) repeats the titles
+/// at the top of every CAUSALMED page.
+pub const page_mark = "\x0c";
 fn heading(a: A, out: *Out) !void {
     try out.appendSlice(a, "\nThe CAUSALMED Procedure\n\n");
 }
@@ -624,6 +773,7 @@ fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset
     const zc = zCritical(s.alpha);
     const wald = try std.fmt.allocPrint(a, "Wald {d}% ", .{@as(i64, @intFromFloat(@round(100 * (1 - s.alpha))))});
     const suffix: []const u8 = if (label) |l| try std.fmt.allocPrint(a, ": {s}", .{l}) else "";
+    try out.appendSlice(a, page_mark);
     if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
     try heading(a, out);
     try centered(a, out, try std.fmt.allocPrint(a, "Summary of Effects{s}", .{suffix}), 112, false);
@@ -637,6 +787,7 @@ fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset
         try statRow(cx, out, .{ .est = flat[k], .se = se[k], .null_value = eff.nullValue(k) }, zc, false);
     }
     if (!decomp) return;
+    try out.appendSlice(a, page_mark);
     if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
     try heading(a, out);
     try centered(a, out, try std.fmt.allocPrint(a, "Decompositions of Total Excess Relative Risk{s}", .{suffix}), 114, true);
@@ -657,6 +808,7 @@ fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset
     try out.append(a, '\n');
     try centered(a, out, decomp_note, 114, false);
 
+    try out.appendSlice(a, page_mark);
     if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
     try heading(a, out);
     try centered(a, out, try std.fmt.allocPrint(a, "Percentage Decompositions of Total Excess Relative Risk{s}", .{suffix}), 111, true);
@@ -677,8 +829,8 @@ fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset
 
 /// One row's selection under the rules of `select` (kept in step with it).
 fn rowUsed(s: *const Spec, row: []const Value) struct { used: bool, f: f64, w: f64 } {
-    var ok = !selection.missing(row[s.outcome]) and !selection.missing(row[s.treatment]) and !selection.missing(row[s.mediator]);
-    for (s.covars) |ci| ok = ok and !selection.missing(row[ci]);
+    var ok = !dropMissing(s, row, s.outcome) and !dropMissing(s, row, s.treatment) and !dropMissing(s, row, s.mediator);
+    for (s.covars) |ci| ok = ok and !dropMissing(s, row, ci);
     var f: f64 = 1;
     if (s.freq) |fc| {
         const v = row[fc].num;
@@ -710,6 +862,86 @@ fn levelOrder(o: Order) levels.Order {
         .freq => .freq,
         .internal => .internal,
     };
+}
+/// Indices of the covariate columns (n x nc, row-major) that are linearly
+/// independent of the first `nb` base columns (n x nbt) and of the kept
+/// covariate columns before them, under the weights f*w: an incremental
+/// Cholesky of the cross-product matrix, a column being dependent when its
+/// residual sum of squares is at most 1E-9 of its own (GLM-style sweep).
+pub fn independentColumns(a: A, base: []const f64, nbt: usize, nb: usize, cov: []const f64, nc: usize, n: usize, f: []const f64, w: []const f64) ![]usize {
+    const kept = try a.alloc(usize, nb + nc);
+    const lmat = try a.alloc(f64, (nb + nc) * (nb + nc));
+    @memset(lmat, 0);
+    var nk: usize = 0;
+    var out: std.ArrayList(usize) = .empty;
+    const colv = struct {
+        fn get(bs: []const f64, nbt_: usize, nb_: usize, cv: []const f64, nc_: usize, r: usize, j: usize) f64 {
+            return if (j < nb_) bs[r * nbt_ + j] else cv[r * nc_ + (j - nb_)];
+        }
+    }.get;
+    const z = try a.alloc(f64, nb + nc);
+    for (0..nb + nc) |j| {
+        // g_k = <x_kept[k], x_j>, gjj = <x_j, x_j>
+        var gjj: f64 = 0;
+        for (0..n) |r| {
+            const v = colv(base, nbt, nb, cov, nc, r, j);
+            gjj += f[r] * w[r] * v * v;
+        }
+        for (0..nk) |k| {
+            var g: f64 = 0;
+            for (0..n) |r| g += f[r] * w[r] * colv(base, nbt, nb, cov, nc, r, kept[k]) * colv(base, nbt, nb, cov, nc, r, j);
+            var acc = g;
+            for (0..k) |q| acc -= lmat[k * (nb + nc) + q] * z[q];
+            z[k] = acc / lmat[k * (nb + nc) + k];
+        }
+        var res = gjj;
+        for (0..nk) |k| res -= z[k] * z[k];
+        if (!(gjj > 0) or res <= 1e-9 * gjj) continue;
+        for (0..nk) |k| lmat[nk * (nb + nc) + k] = z[k];
+        lmat[nk * (nb + nc) + nk] = @sqrt(res);
+        kept[nk] = j;
+        nk += 1;
+        if (j >= nb) try out.append(a, j - nb);
+    }
+    return out.items;
+}
+/// Moves level `idx` to the end of the ordered levels (REF=, p.2383).
+fn moveToEnd(a: A, lv: *levels.Levels, idx: usize) !void {
+    const n = lv.levels.len;
+    const sorted = try a.alloc(levels.Level, n);
+    const pos = try a.alloc(usize, n);
+    var k: usize = 0;
+    for (0..n) |j| if (j != idx) {
+        sorted[k] = lv.levels[j];
+        pos[j] = k;
+        k += 1;
+    };
+    sorted[n - 1] = lv.levels[idx];
+    pos[idx] = n - 1;
+    const map = try a.alloc(?usize, lv.row_to_level.len);
+    for (lv.row_to_level, 0..) |rl, j| map[j] = if (rl) |x| pos[x] else null;
+    lv.levels = sorted;
+    lv.row_to_level = map;
+}
+fn freqAscending(a: A, lv: *levels.Levels) !void {
+    const n = lv.levels.len;
+    const idx = try a.alloc(usize, n);
+    for (idx, 0..) |*x, j| x.* = j;
+    std.sort.insertion(usize, idx, lv.levels, struct {
+        fn lt(ls: []const levels.Level, x: usize, y: usize) bool {
+            return ls[x].frequency < ls[y].frequency;
+        }
+    }.lt);
+    const sorted = try a.alloc(levels.Level, n);
+    const pos = try a.alloc(usize, n);
+    for (idx, 0..) |old, k| {
+        sorted[k] = lv.levels[old];
+        pos[old] = k;
+    }
+    const map = try a.alloc(?usize, lv.row_to_level.len);
+    for (lv.row_to_level, 0..) |rl, j| map[j] = if (rl) |x| pos[x] else null;
+    lv.levels = sorted;
+    lv.row_to_level = map;
 }
 fn reversed(a: A, lv: *levels.Levels) !void {
     const n = lv.levels.len;
@@ -823,11 +1055,40 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             // the PROC DESCENDING option reverses the outcome and mediator
             // again (SAS 9.4 probe 2026-11-29: both listed 1 0, the treatment
             // and covariates kept 0 1 / 1 2 3).
-            const ord = if (ci == s.outcome) s.rorder else s.order;
-            var lv = try levels.build(a, ds, rows, ci, .{ .order = levelOrder(ord), .include_rows = used, .frequencies = freq });
-            if (s.class_desc) try reversed(a, &lv);
-            if (s.descending and (ci == s.outcome or ci == s.mediator)) try reversed(a, &lv);
-            for (lv.levels) |l| if (l.value == .num and std.math.isNan(l.value.num)) return gap(cx, l0, "missing CLASS levels are not implemented (STAT-CAUSALMED-003)", .{});
+            // CLASS ORDER= overrides PROC ORDER=; then DESCENDING (variable or
+            // global), then REF= moves the reference level to the end.
+            const co = s.class_opts[k];
+            if (co.order != null and ci == s.outcome) return gap(cx, l0, "a CLASS ORDER= option for the outcome variable (with RORDER=) is not verified", .{});
+            const ord = co.order orelse if (ci == s.outcome) s.rorder else s.order;
+            var lv = try levels.build(a, ds, rows, ci, .{ .order = levelOrder(ord), .include_rows = used, .frequencies = freq, .missing = if (co.missing) .include else .exclude });
+            // TRUNCATE only changes levels whose formatted value is longer
+            // than n characters; that merging is not implemented.
+            if (s.class_truncate) |tn| for (lv.levels) |l| if (levelLabel(l).len > tn) return gap(cx, l0, "CLASS TRUNCATE= with a formatted value longer than {d} characters is not implemented", .{tn});
+            // DESCENDING with ORDER=FREQ (SAS 9.4 probes 2026-11-29): ascending
+            // frequency with tied levels kept in ascending internal order
+            // (counts 133/134/133 for 1/2/3 list 1 3 2; four tied levels
+            // list 1 2 3 4 with and without DESCENDING).
+            if (co.desc) {
+                if (ord == .freq) try freqAscending(a, &lv) else try reversed(a, &lv);
+            }
+            if (s.descending and (ci == s.outcome or ci == s.mediator)) {
+                if (co.ref != .last) return gap(cx, l0, "PROC DESCENDING together with a CLASS REF= option on the outcome or mediator is not verified", .{});
+                try reversed(a, &lv);
+            }
+            if (!co.missing) for (lv.levels) |l| if (l.value == .num and std.math.isNan(l.value.num)) return gap(cx, l0, "missing CLASS levels without the MISSING option are not verified", .{});
+            switch (co.ref) {
+                .last => {},
+                .first => try moveToEnd(a, &lv, 0),
+                .level => |want| {
+                    var found: ?usize = null;
+                    for (lv.levels, 0..) |l, j| if (std.mem.eql(u8, levelLabel(l), std.mem.trim(u8, want, " "))) {
+                        found = j;
+                    };
+                    // SAS 9.4 probe 2026-11-29 (g(ref='9')).
+                    if (found == null) return cx.diags.fail(error.ParseError, l0, "Invalid reference value for {s}.", .{cols[ci].name});
+                    try moveToEnd(a, &lv, found.?);
+                },
+            }
             class_lv[k] = lv;
         }
         const roles = [_]usize{ s.outcome, s.mediator, s.treatment };
@@ -847,67 +1108,94 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         // Design: event indicators (first level = event / treatment t1, p.2389),
         // then the covariates (CLASS: reference coding, last level dropped; the
         // fitted values and every effect are coding-invariant).
-        var cov_cols: usize = 0;
-        for (s.covars) |ci| cov_cols += if (classIndex(&s, ci)) |k| class_lv[k].levels.len - 1 else 1;
+        // Covariate design (p.2384): every COVAR effect in GLM coding (a
+        // CLASS variable contributes one indicator per level, crossed effects
+        // the products), then columns linearly dependent on the preceding
+        // ones are dropped per model, as the GLM sweep does. For main
+        // effects this is reference coding with the last level dropped; the
+        // fitted values and every effect depend only on the column span.
         var n_fit: usize = 0;
         for (rows, 0..) |_, r| if (used[r] and wts[r] > 0) {
             n_fit += 1;
         };
-        const po: usize = (if (s.interaction) @as(usize, 4) else 3) + cov_cols;
-        const pm: usize = 2 + cov_cols;
-        const xo = try a.alloc(f64, n_fit * po);
-        const xm = try a.alloc(f64, n_fit * pm);
+        var nc: usize = 0;
+        for (s.covar_effects) |term| {
+            var w: usize = 1;
+            for (term) |ci| if (classIndex(&s, ci)) |k| {
+                w *= class_lv[k].levels.len;
+            };
+            nc += w;
+        }
+        const cfull = try a.alloc(f64, n_fit * nc);
+        const lo = class_lv[classIndex(&s, s.outcome).?];
+        const lm = class_lv[classIndex(&s, s.mediator).?];
+        const lt = class_lv[classIndex(&s, s.treatment).?];
+        const nbo: usize = if (s.interaction) 4 else 3;
+        const bo = try a.alloc(f64, n_fit * nbo);
         const yo = try a.alloc(f64, n_fit);
         const ym = try a.alloc(f64, n_fit);
         const ff = try a.alloc(f64, n_fit);
         const ww = try a.alloc(f64, n_fit);
-        const cbar = try a.alloc(f64, cov_cols);
-        @memset(cbar, 0);
         var fsum: f64 = 0;
-        const lo = class_lv[classIndex(&s, s.outcome).?];
-        const lm = class_lv[classIndex(&s, s.mediator).?];
-        const lt = class_lv[classIndex(&s, s.treatment).?];
-        var n: usize = 0;
-        for (rows, 0..) |row, r| {
-            if (!used[r] or !(wts[r] > 0)) continue;
-            const y: f64 = if (lo.row_to_level[r].? == 0) 1 else 0;
-            const m: f64 = if (lm.row_to_level[r].? == 0) 1 else 0;
-            const t: f64 = if (lt.row_to_level[r].? == 0) 1 else 0;
-            const ro = xo[n * po ..][0..po];
-            const rm = xm[n * pm ..][0..pm];
-            ro[0] = 1;
-            ro[1] = t;
-            ro[2] = m;
-            if (s.interaction) ro[3] = t * m;
-            rm[0] = 1;
-            rm[1] = t;
-            var c: usize = 0;
-            const off_o: usize = if (s.interaction) 4 else 3;
-            for (s.covars) |ci| {
-                if (classIndex(&s, ci)) |k| {
-                    const nl = class_lv[k].levels.len;
-                    const lvl = class_lv[k].row_to_level[r].?;
-                    for (0..nl - 1) |j| {
-                        const v: f64 = if (lvl == j) 1 else 0;
-                        ro[off_o + c] = v;
-                        rm[2 + c] = v;
-                        cbar[c] += freq[r] * wts[r] * v;
-                        c += 1;
+        {
+            var n: usize = 0;
+            for (rows, 0..) |row, r| {
+                if (!used[r] or !(wts[r] > 0)) continue;
+                const y: f64 = if (lo.row_to_level[r].? == 0) 1 else 0;
+                const m: f64 = if (lm.row_to_level[r].? == 0) 1 else 0;
+                const t: f64 = if (lt.row_to_level[r].? == 0) 1 else 0;
+                const b = bo[n * nbo ..][0..nbo];
+                b[0] = 1;
+                b[1] = t;
+                b[2] = m;
+                if (s.interaction) b[3] = t * m;
+                const cr = cfull[n * nc ..][0..nc];
+                var c: usize = 0;
+                for (s.covar_effects) |term| {
+                    // Columns of this term: the CLASS levels in mixed radix
+                    // (first variable slowest) times the continuous values.
+                    var width: usize = 1;
+                    var cont: f64 = 1;
+                    var cell: usize = 0;
+                    for (term) |ci| {
+                        if (classIndex(&s, ci)) |k| {
+                            const nl = class_lv[k].levels.len;
+                            width *= nl;
+                            cell = cell * nl + class_lv[k].row_to_level[r].?;
+                        } else cont *= row[ci].num;
                     }
-                } else {
-                    const v = row[ci].num;
-                    ro[off_o + c] = v;
-                    rm[2 + c] = v;
-                    cbar[c] += freq[r] * wts[r] * v;
-                    c += 1;
+                    for (0..width) |j| cr[c + j] = if (j == cell) cont else 0;
+                    c += width;
                 }
+                fsum += freq[r] * wts[r];
+                yo[n] = y;
+                ym[n] = m;
+                ff[n] = freq[r];
+                ww[n] = wts[r];
+                n += 1;
             }
-            fsum += freq[r] * wts[r];
-            yo[n] = y;
-            ym[n] = m;
-            ff[n] = freq[r];
-            ww[n] = wts[r];
-            n += 1;
+        }
+        const keep_o = try independentColumns(a, bo, nbo, nbo, cfull, nc, n_fit, ff, ww);
+        const keep_m = try independentColumns(a, bo, nbo, 2, cfull, nc, n_fit, ff, ww);
+        const po: usize = nbo + keep_o.len;
+        const pm: usize = 2 + keep_m.len;
+        const xo = try a.alloc(f64, n_fit * po);
+        const xm = try a.alloc(f64, n_fit * pm);
+        const cbar = try a.alloc(f64, keep_m.len);
+        @memset(cbar, 0);
+        for (0..n_fit) |r| {
+            const b = bo[r * nbo ..][0..nbo];
+            const cr = cfull[r * nc ..][0..nc];
+            const ro = xo[r * po ..][0..po];
+            const rm = xm[r * pm ..][0..pm];
+            @memcpy(ro[0..nbo], b);
+            rm[0] = 1;
+            rm[1] = b[1];
+            for (keep_o, 0..) |j, k| ro[nbo + k] = cr[j];
+            for (keep_m, 0..) |j, k| {
+                rm[2 + k] = cr[j];
+                cbar[k] += ff[r] * ww[r] * cr[j];
+            }
         }
         for (cbar) |*c| c.* /= fsum;
         // The listing needs the fully converged MLE: SAS 9.4 matches it to
@@ -917,11 +1205,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         // interaction percentages. Iterate until the GCONV metric is at the
         // floating-point floor.
         const opts: logit.Options = .{ .gconv = 1e-20, .max_iterations = 100, .return_incomplete = true };
-        const fo = logit.fitWeighted(a, xo, yo, n, po, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
+        const fo = logit.fitWeighted(a, xo, yo, n_fit, po, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return gap(cx, l0, "an outcome model that cannot be fitted (singular or separated) is not verified", .{}),
         };
-        const fm = logit.fitWeighted(a, xm, ym, n, pm, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
+        const fm = logit.fitWeighted(a, xm, ym, n_fit, pm, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return gap(cx, l0, "a mediator model that cannot be fitted (singular or separated) is not verified", .{}),
         };
@@ -962,6 +1250,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         const by_row: ?[]const Value = if (s.by_cols.len > 0) rows[0] else null;
 
         // Page 1: Model Information, counts, Class Level Information, profiles.
+        try out.appendSlice(a, page_mark);
         if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
         try heading(a, out);
         try modelInfo(a, out, &s, ds);

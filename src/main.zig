@@ -3767,7 +3767,12 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         var body: std.ArrayList(u8) = .empty;
         try sas.causalmed.run(pcx, &body, toks);
         if (body.items.len > 0) {
-            try g.emitTitles(a, out);
+            // STAT-CAUSALMED-003 (SAS 9.4 probe): every page repeats the
+            // titles after the page's leading blank line.
+            var tl: std.ArrayList(u8) = .empty;
+            try g.emitTitles(a, &tl);
+            const with = if (tl.items.len > 0) try std.mem.concat(a, u8, &.{ "\n", tl.items }) else "";
+            body.items = try std.mem.replaceOwned(u8, a, body.items, sas.causalmed.page_mark, with);
             try out.appendSlice(a, body.items);
             try g.emitFootnotes(a, out);
         }
