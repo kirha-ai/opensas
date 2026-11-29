@@ -15,6 +15,7 @@ const means = @import("power_means.zig");
 const lists = @import("power_lists.zig");
 const render = @import("power_render.zig");
 const anova = @import("power_anova.zig");
+const paired = @import("power_paired.zig");
 const parser = @import("../parser.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Scenario = struct {
@@ -167,6 +168,10 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
     if (!std.math.isFinite(power)) return proc.failGap(cx.diags, s.line, "PROC POWER: exact power is outside the implemented numerical domain", .{});
     return .{ .sample_size = n, .power = power, .fractional = fractional, .nominal = nominal };
 }
+fn oppositeDirection(s: Scenario) bool {
+    const effect = (if (s.group_means) s.difference.? - s.mean1.? else s.difference.?) - s.null_difference;
+    return (s.sides == 3 and effect < 0) or (s.sides == 4 and effect > 0);
+}
 /// An option used more than once extends its scenario list (SAS 9.4 runs:
 /// `mean=8 mean=9` gives two scenarios); a missing result indicator cannot
 /// be repeated or combined.
@@ -235,6 +240,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             while (i < t.len and !at(t, i, .semicolon) and !at(t, i, .eof)) i += 1;
             try parser.noteUnexecuted(cx.diags, t[start..i]);
             if (at(t, i, .semicolon)) i += 1;
+            continue;
+        }
+        if (kw(t, i, "pairedmeans")) {
+            try paired.statement(cx, out, t, &i, options.plotonly);
             continue;
         }
         if (kw(t, i, "onewayanova")) {
@@ -317,9 +326,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
                 for (choices, 0..) |choice, j| {
                     if (!listed(choice, &.{ "1", "2", "u", "l" })) return invalid(cx, line, "invalid SIDES value");
                     values[j] = if (eq(choice, "2")) 2 else if (eq(choice, "1")) 1 else if (eq(choice, "u")) 3 else 4;
-                    // One-sided ONESAMPLEMEANS scalars are STAT-POWER-005;
-                    // two-sample one-sided tests and SIDES lists stay gaps.
-                    if (values[j] != 2 and (s.kind == .two_sample or choices.len > 1)) return proc.failGap(cx.diags, line, "PROC POWER: only SIDES=2 is implemented", .{});
+                    // One-sided scalars: one sample STAT-POWER-005, two
+                    // samples STAT-POWER-006 (pooled noncentral t, df N-2);
+                    // SIDES lists stay gaps.
+                    if (values[j] != 2 and choices.len > 1) return proc.failGap(cx.diags, line, "PROC POWER: only SIDES=2 is implemented", .{});
                 }
                 try extend(cx, line, &grid, .sides, s.sides_explicit, values);
                 s.sides_explicit = true;
@@ -379,6 +389,14 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         // GROUPNS tables with rounded group sizes print Nominal/Actual group
         // columns (SAS 9.4 run): not implemented yet.
         if (s.group_ns and count > 1) for (results) |result| if (result.nominal != null) return proc.failGap(cx.diags, s.line, "PROC POWER: GROUPNS scenario tables with adjusted group sample sizes are not implemented", .{});
+        // SAS 9.4 log WARNING for a one-sided two-sample effect against the
+        // alternative (2026-11-29 runs; one-scenario text only verified).
+        if (s.kind == .two_sample) {
+            var opposite: usize = 0;
+            for (scenarios) |sc| opposite += @intFromBool(oppositeDirection(sc));
+            if (opposite > 1) return proc.failGap(cx.diags, s.line, "PROC POWER: several one-sided scenarios against the alternative are not implemented", .{});
+            if (opposite == 1) try cx.diags.warnStatus(s.line, "The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.", .{});
+        }
         // SAS 9.4 log NOTE (2026-11-29 runs).
         var adjusted: usize = 0;
         for (results) |result| adjusted += @intFromBool(result.nominal != null);

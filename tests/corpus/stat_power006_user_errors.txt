@@ -1,0 +1,4 @@
+# corpus assertions
+empty-listing
+stderr-count 1 The CORR option is required for TEST=DIFF.
+stderr-count 1 ERROR
