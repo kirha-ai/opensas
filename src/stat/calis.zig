@@ -17,9 +17,16 @@
 //! SAS/STAT 15.4 listings of invented probe data (k = 1, 2, 3, long names,
 //! FREQ, WEIGHT, BY, VAR, missing values) and the ticket reference case.
 //!
+//! Also verified (close-out): FREQ+WEIGHT together, FREQ truncation and
+//! FREQ < 1 / missing and WEIGHT <= 0 / missing omission with SAS's
+//! WARNING counts, empty DATA= (NOTE, rc 0), all records omitted (ERROR),
+//! duplicate VAR/FREQ/WEIGHT/PATH (SAS ERROR texts), a later BY replacing
+//! an earlier one, and TYPE=COV (N/MEAN/COV) and TYPE=CORR (N/MEAN/STD/CORR)
+//! input without record counts.
+//!
 //! Everything else (other PROC options, other model statements, two-headed
-//! or right arrows, parameter names, non-saturated models, TYPE=COV/CORR
-//! input, FREQ+WEIGHT together, invalid FREQ/WEIGHT values) is a D-009 gap.
+//! or right arrows, parameter names, non-saturated models, other TYPE=
+//! shapes, METHOD=FIML missing-pattern analysis) is a D-009 gap.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -47,6 +54,8 @@ pub const Spec = struct {
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
+    /// DATA= is a TYPE=COV or TYPE=CORR data set (no raw records).
+    typed: bool = false,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -112,7 +121,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.data_name = name orelse raw.name;
     s.input = .{ .ds = raw };
     const ds = raw;
-    if (ds.ds_type) |ty| return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented (STAT-CALIS input data sets)", .{ty});
+    if (ds.ds_type) |ty| {
+        // p.1662: TYPE=COV/CORR hold previously computed statistics; the
+        // N/MEAN/COV and N/MEAN/STD/CORR shapes are verified (reference
+        // runs); UCOV, UCORR, SSCP, FACTOR and others stay loud.
+        if (!eq(ty, "cov") and !eq(ty, "corr")) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented (STAT-CALIS input data sets)", .{ty});
+        s.typed = true;
+    }
     var bys: by.Statements = .{};
     var path: ?[2]usize = null;
     var var_seen = false;
@@ -131,10 +146,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             continue;
         }
         if (kw(t, i, "path")) {
-            if (path != null) return gap(cx, line, "more than one PATH statement is not implemented", .{});
+            if (path != null) return cx.diags.fail(error.ParseError, line, "You cannot use the PATH statement more than once.", .{});
             path = .{ i, end };
         } else if (kw(t, i, "var")) {
-            if (var_seen) return gap(cx, line, "more than one VAR statement is not implemented", .{});
+            if (var_seen) return cx.diags.fail(error.ParseError, line, "You cannot specify the VAR statement more than once without defining a new group using the GROUP statement.", .{});
             var_seen = true;
             if (end == i + 1) return invalid(cx, t, end);
             var cols: std.ArrayList(usize) = .empty;
@@ -147,12 +162,15 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             s.var_list = cols.items;
         } else if (kw(t, i, "freq") or kw(t, i, "weight")) {
             const is_weight = kw(t, i, "weight");
-            if ((if (is_weight) s.weight else s.freq) != null) return gap(cx, line, "a repeated {s} statement is not verified", .{t[i].text});
+            // p.1565 / p.1662: one FREQ and one WEIGHT per group (SAS text
+            // from a reference run).
+            if ((if (is_weight) s.weight else s.freq) != null) return cx.diags.fail(error.ParseError, line, "You cannot specify the {s} statement more than once without defining a new group using the GROUP statement.", .{if (is_weight) "WEIGHT" else "FREQ"});
             if (end != i + 2) return invalid(cx, t, if (end > i + 2) i + 2 else end);
             const c = try column(cx, ds, t, i + 1);
             if (is_weight) s.weight = c else s.freq = c;
         } else if (kw(t, i, "by")) {
-            if (bys.lists.items.len > 0) return gap(cx, line, "more than one BY statement is not verified", .{});
+            // A later BY statement replaces an earlier one (by_groups
+            // resolve; reference run `by f; by w;` grouped by w).
             var j = i;
             try bys.read(cx.arena, t, &j);
         } else if (at(t, i, .name) and oneOf(t[i].text, &later_statements)) {
@@ -166,8 +184,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // the same time." (reference run).
     if (s.freq != null and s.weight != null) {
         if (s.freq.? == s.weight.?) return cx.diags.fail(error.ParseError, 0, "Variable {s} cannot serve as a WEIGHT and a FREQ variable at the same time.", .{ds.columns.items[s.freq.?].name});
-        return gap(cx, 0, "FREQ and WEIGHT together are not verified against SAS output", .{});
     }
+    if (s.typed and (s.freq != null or s.weight != null or bys.lists.items.len > 0)) return gap(cx, 0, "FREQ, WEIGHT or BY with a TYPE= input data set is not verified against SAS output", .{});
     const p = path orelse return gap(cx, 0, "a model without a PATH statement (default or other model types) is not implemented (STAT-CALIS-002/-006)", .{});
     try parsePath(cx, ds, t, p[0], p[1], &s);
     if (s.var_list) |vl| {
@@ -234,14 +252,16 @@ pub const Group = struct {
     used: usize,
     /// N: sum of frequencies of the used records.
     nobs: f64,
+    /// Records omitted for a missing model value / an invalid FREQ or WEIGHT.
+    missing: usize = 0,
+    dropped: usize = 0,
     mean: []f64,
     /// Covariance matrix (divisor N - 1), row-major p x p.
     cov: []f64,
 };
 
 /// Listwise deletion (p.1802: observations with a missing analysis
-/// variable are not used by default ML); FREQ/WEIGHT values that are
-/// missing, nonpositive or (FREQ) fractional are not verified.
+/// variable are not used by default ML) and the FREQ/WEIGHT omission rules.
 pub fn moments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Group {
     const p = s.xs.len + 1;
     const vars = try cx.arena.alloc(usize, p);
@@ -251,20 +271,22 @@ pub fn moments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     @memset(g.mean, 0);
     @memset(g.cov, 0);
     var wsum: f64 = 0;
+    // p.1565: only the integer part of FREQ is used; FREQ < 1 or missing
+    // drops the observation. p.1662: WEIGHT must be > 0 and nonmissing.
+    // SAS counts the two kinds of omission in separate WARNINGs (reference
+    // runs); which count an observation that is both incomplete and
+    // badly weighted joins is not verified.
     for (rows) |row| {
-        if (s.freq) |f| {
-            const v = row[f];
-            if (selection.missing(v) or !(v.num >= 1) or v.num != @trunc(v.num)) return gap(cx, 0, "a missing, fractional or nonpositive FREQ value is not verified against SAS output", .{});
-        }
-        if (s.weight) |w| {
-            const v = row[w];
-            if (selection.missing(v) or !(v.num > 0)) return gap(cx, 0, "a missing or nonpositive WEIGHT value is not verified against SAS output", .{});
-        }
+        const miss = incomplete(row, vars);
+        const bad = badCase(s, row);
+        if (miss and bad) return gap(cx, 0, "an observation with both a missing model value and an invalid FREQ/WEIGHT value is not verified against SAS output", .{});
+        if (miss) g.missing += 1;
+        if (bad) g.dropped += 1;
     }
     // Two passes: weighted means, then centred cross products.
     for (rows) |row| {
-        if (incomplete(row, vars)) continue;
-        const f: f64 = if (s.freq) |c| row[c].num else 1;
+        if (incomplete(row, vars) or badCase(s, row)) continue;
+        const f: f64 = if (s.freq) |c| @trunc(row[c].num) else 1;
         const w: f64 = if (s.weight) |c| row[c].num else 1;
         g.used += 1;
         g.nobs += f;
@@ -274,8 +296,8 @@ pub fn moments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     if (g.used == 0) return g;
     for (g.mean) |*m| m.* /= wsum;
     for (rows) |row| {
-        if (incomplete(row, vars)) continue;
-        const f: f64 = if (s.freq) |c| row[c].num else 1;
+        if (incomplete(row, vars) or badCase(s, row)) continue;
+        const f: f64 = if (s.freq) |c| @trunc(row[c].num) else 1;
         const w: f64 = if (s.weight) |c| row[c].num else 1;
         for (vars, 0..) |ca, a| for (vars, 0..) |cb, b| {
             g.cov[a * p + b] += f * w * (row[ca].num - g.mean[a]) * (row[cb].num - g.mean[b]);
@@ -285,6 +307,69 @@ pub fn moments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     // only in the numerator (reference WEIGHT run: var x = 188/11).
     for (g.cov) |*c| c.* /= g.nobs - 1;
     return g;
+}
+/// The moments of a TYPE=COV (N, MEAN, COV rows) or TYPE=CORR (N, MEAN,
+/// STD, CORR rows) data set, p.1662; the COV/CORR values are taken as
+/// divisor N - 1 covariances. Any other row type, a missing or repeated
+/// entry, an asymmetric matrix or a missing N/MEAN/STD row is a gap.
+pub fn typedMoments(cx: proc.ProcCtx, s: Spec) diag.Error!Group {
+    const ds = s.input.ds;
+    const p = s.xs.len + 1;
+    const vars = try cx.arena.alloc(usize, p);
+    vars[0] = s.y;
+    @memcpy(vars[1..], s.xs);
+    const tc = ds.indexOf("_TYPE_") orelse return gap(cx, 0, "a TYPE= data set without a _TYPE_ variable is not verified", .{});
+    const nc = ds.indexOf("_NAME_") orelse return gap(cx, 0, "a TYPE= data set without a _NAME_ variable is not verified", .{});
+    const is_corr = eq(ds.ds_type.?, "corr");
+    var n: ?f64 = null;
+    var mean: ?[]f64 = null;
+    var sd: ?[]f64 = null;
+    const m = try cx.arena.alloc(f64, p * p);
+    const seen = try cx.arena.alloc(bool, p);
+    @memset(seen, false);
+    for (ds.rows.items) |row| {
+        if (row[tc] != .str or row[nc] != .str) return gap(cx, 0, "a numeric _TYPE_ or _NAME_ variable is not verified", .{});
+        const ty = std.mem.trim(u8, row[tc].str, " ");
+        const vals = try cx.arena.alloc(f64, p);
+        for (vars, 0..) |c, a| {
+            if (selection.missing(row[c])) return gap(cx, 0, "a missing value in a TYPE= data set is not verified against SAS output", .{});
+            vals[a] = row[c].num;
+        }
+        if (eq(ty, "N")) {
+            if (n != null) return gap(cx, 0, "a repeated _TYPE_=N row is not verified", .{});
+            for (vals) |v| if (v != vals[0]) return gap(cx, 0, "different N values per variable in a TYPE= data set are not verified", .{});
+            n = vals[0];
+        } else if (eq(ty, "MEAN") or (is_corr and eq(ty, "STD"))) {
+            const slot = if (eq(ty, "MEAN")) &mean else &sd;
+            if (slot.* != null) return gap(cx, 0, "a repeated _TYPE_={s} row is not verified", .{ty});
+            slot.* = vals;
+        } else if (eq(ty, if (is_corr) "CORR" else "COV")) {
+            const name = std.mem.trim(u8, row[nc].str, " ");
+            const r = for (vars, 0..) |c, a| {
+                if (eq(ds.columns.items[c].name, name)) break a;
+            } else continue; // a row of a variable outside the model
+            if (seen[r]) return gap(cx, 0, "a repeated _NAME_={s} row is not verified", .{name});
+            seen[r] = true;
+            @memcpy(m[r * p .. r * p + p], vals);
+        } else return gap(cx, 0, "_TYPE_={s} rows in a TYPE= data set are not verified", .{ty});
+    }
+    for (seen) |b| if (!b) return gap(cx, 0, "a TYPE= data set without a matrix row for every model variable is not verified", .{});
+    const nn = n orelse return gap(cx, 0, "a TYPE= data set without a _TYPE_=N row is not verified", .{});
+    const mu = mean orelse return gap(cx, 0, "a TYPE= data set without a _TYPE_=MEAN row is not verified", .{});
+    if (is_corr and sd == null) return gap(cx, 0, "a TYPE=CORR data set without a _TYPE_=STD row (correlation analysis) is not verified", .{});
+    if (!(nn >= 1) or nn != @trunc(nn)) return gap(cx, 0, "a nonpositive or fractional N in a TYPE= data set is not verified", .{});
+    for (0..p) |a| for (0..p) |b| if (m[a * p + b] != m[b * p + a]) return gap(cx, 0, "an asymmetric matrix in a TYPE= data set is not verified", .{});
+    if (sd) |d| for (0..p) |a| for (0..p) |b| {
+        m[a * p + b] *= d[a] * d[b];
+    };
+    const used: usize = @intFromFloat(nn);
+    return .{ .read = used, .used = used, .nobs = nn, .mean = mu, .cov = m };
+}
+
+fn badCase(s: Spec, row: []const Value) bool {
+    if (s.freq) |c| if (selection.missing(row[c]) or !(@trunc(row[c].num) >= 1)) return true;
+    if (s.weight) |c| if (selection.missing(row[c]) or !(row[c].num > 0)) return true;
+    return false;
 }
 fn incomplete(row: []const Value, vars: []const usize) bool {
     for (vars) |c| if (selection.missing(row[c])) return true;
@@ -608,6 +693,8 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
         try centered(a, out, "Maximum Likelihood Estimation", w);
         try out.append(a, '\n');
         for (rows) |r| {
+            // TYPE=COV/CORR input lists no record counts (reference runs).
+            if (s.typed and std.mem.startsWith(u8, r[0], "N Records")) continue;
             try pad(a, out, r[0], 20, false);
             try pad(a, out, r[1], vw, false);
             try out.append(a, '\n');
@@ -767,7 +854,10 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
             .{ "", "Bozdogan CAIC", try fixed(a, t * (@log(N) + 1), 4) },
             .{ "", "Schwarz Bayesian Criterion", try fixed(a, t * @log(N), 4) },
             .{ "", "McDonald Centrality", "1.0000" },
-            .{ "Incremental Index", "Bentler Comparative Fit Index", "1.0000" },
+            // CFI = 1 - max(chi - df, 0) / max(chi - df, chi0 - df0, 0): 0/0
+            // (missing) when the baseline chi-square does not exceed its df
+            // (reference run, baseline chi-square 0.5268 on 1 df).
+            .{ "Incremental Index", "Bentler Comparative Fit Index", if (chi0 > @as(f64, @floatFromInt(df0))) "1.0000" else dot },
             .{ "", "Bentler-Bonett NFI", "1.0000" },
             .{ "", "Bentler-Bonett Non-normed Index", dot },
             .{ "", "Bollen Normed Index Rho1", dot },
@@ -986,11 +1076,19 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     const slices = try by.checkedSlices(cx.arena, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
-    if (slices.len == 0) return gap(cx, 0, "an empty input data set is not verified against SAS output", .{});
+    const dn = blk: {
+        const upper = try std.ascii.allocUpperString(cx.arena, s.data_name);
+        break :blk if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(cx.arena, "WORK.{s}", .{upper}) else upper;
+    };
+    // Reference run: an empty DATA= set is a NOTE, no listing, rc 0.
+    if (ds.rows.items.len == 0) return cx.diags.note(0, "No observations in data set {s} or current by group.", .{dn});
     var first = true;
     for (slices) |slice| {
-        const g = try moments(cx, s, slice.rows);
+        const g = if (s.typed) try typedMoments(cx, s) else try moments(cx, s, slice.rows);
         const p = s.xs.len + 1;
+        if (g.missing > 0) try cx.diags.warnStatus(0, "{d} of {d} observations in data set {s} omitted due to missing values.", .{ g.missing, g.read, dn });
+        if (g.dropped > 0) try cx.diags.warnStatus(0, "{d} of {d} observations in data set {s} omitted due to nonpositive weight or truncated frequency.", .{ g.dropped, g.read, dn });
+        if (g.used == 0 and s.by_cols.len == 0) return cx.diags.fail(error.ParseError, 0, "All observations in data set {s} have missing values, or the sum of weights or frequencies is nonpositive.", .{dn});
         if (g.used == 0 or !(g.nobs > @as(f64, @floatFromInt(p)) + 2)) return gap(cx, 0, "a group with too few complete observations (N <= p + 2) is not verified against SAS output", .{});
         // LEVMAR is the default only below 40 parameters (nloptions.zig).
         if (2 * s.xs.len + 1 + s.xs.len * (s.xs.len -| 1) / 2 >= 40) return gap(cx, 0, "40 or more parameters (QUANEW default optimizer) are not implemented (STAT-CALIS optimization tickets)", .{});
