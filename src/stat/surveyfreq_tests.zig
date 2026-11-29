@@ -204,6 +204,9 @@ test "STAT-SURVEYFREQ-001 invalid declarations are user errors and unimplemented
         // CHISQ with excluded observations or single-cluster strata.
         "proc surveyfreq data=holes; strata h; cluster c; weight w; tables a*b / chisq;",
         "proc surveyfreq data=clean; strata h c; cluster c; weight w; tables a*b / chisq;",
+        // LABEL statement: only quoted labels (stat_surveyfreq_label.sas).
+        "proc surveyfreq data=clean; label a=Unquoted text; weight w; tables a*b;",
+        "proc surveyfreq data=clean; label a=; weight w; tables a*b;",
     });
 }
 

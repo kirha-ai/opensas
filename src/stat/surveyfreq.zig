@@ -196,6 +196,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var tables_seen = false;
     var weight_seen = false;
     var formats: std.ArrayList(proc.VarSpec) = .empty;
+    var labels: std.ArrayList(LabelSet) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -291,6 +292,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "format")) {
             var j = i;
             try proc.parseProcFormat(cx.arena, t[0 .. end + 1], &j, &formats);
+        } else if (kw(t, i, "label")) {
+            try labelStmt(cx, ds, raw.name, t, i + 1, end, &labels);
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
             try parser.noteUnexecuted(cx.diags, t[i..end]);
         } else if (!kw(t, i, "where")) return invalid(cx, t, i);
@@ -298,6 +301,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     }
     s.requests = requests.items;
     s.formats = formats.items;
+    if (labels.items.len > 0) s.input.ds = try withLabels(cx.arena, ds, labels.items);
     const pb = try bys.resolve(cx.arena, ds, cx.diags);
     const cols = try cx.arena.alloc(usize, pb.names.len);
     for (pb.names, 0..) |n, k| cols[k] = ds.indexOf(n).?;
@@ -305,6 +309,40 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
     return s;
+}
+
+const LabelSet = struct { col: usize, text: []const u8 };
+
+/// LABEL var='text' ... (SAS 9.4 batched run, 2026-11-29): the labels replace
+/// data set labels for this step (the last of several LABEL statements wins)
+/// and show where labels show: VARHEADER=LABEL/NAMELABEL headers and table
+/// titles, and the BY line. An unknown variable is a WARNING. ponytail:
+/// only quoted labels; unquoted label text is a loud gap.
+fn labelStmt(cx: proc.ProcCtx, ds: *const Dataset, member: []const u8, t: []const lex.Token, start: usize, end: usize, out: *std.ArrayList(LabelSet)) diag.Error!void {
+    if (start == end) return invalid(cx, t, start);
+    var j = start;
+    while (j < end) : (j += 3) {
+        if (!at(t, j, .name)) return invalid(cx, t, j);
+        if (!at(t, j + 1, .eq)) return invalid(cx, t, j + 1);
+        if (j + 2 >= end or !at(t, j + 2, .string)) return gap(cx, t[j].line, "a LABEL statement with unquoted or empty label text is not implemented", .{});
+        if (ds.indexOf(t[j].text)) |c| {
+            try out.append(cx.arena, .{ .col = c, .text = t[j + 2].text });
+        } else {
+            const up = try std.ascii.allocUpperString(cx.arena, member);
+            const qualified = if (std.mem.indexOfScalar(u8, up, '.') != null) up else try std.fmt.allocPrint(cx.arena, "WORK.{s}", .{up});
+            try cx.diags.warnStatus(t[j].line, "Variable {s} not found in data set {s}.", .{ try std.ascii.allocUpperString(cx.arena, t[j].text), qualified });
+        }
+    }
+}
+
+/// A view of `ds` (rows shared, columns copied) carrying the step's labels.
+fn withLabels(a: A, ds: *Dataset, labels: []const LabelSet) !*Dataset {
+    const view = try a.create(Dataset);
+    view.* = ds.*;
+    const cols = try a.dupe(@TypeOf(ds.columns.items[0]), ds.columns.items);
+    for (labels) |l| cols[l.col].label = l.text;
+    view.columns = .{ .items = cols, .capacity = cols.len };
+    return view;
 }
 
 /// One table entry; index R (or C) is the row (or column) total.
@@ -1241,9 +1279,17 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
 /// BY line flush left. ponytail: as in PROC STDIZE, the shared helper centers
 /// the BY line; the NOCENTER reference listing has it at column 1.
+/// SAS 9.4 batched run (2026-11-29): a BY variable with a label (data set
+/// or LABEL statement) shows the label, `State Code=1`.
 fn byLine(a: A, out: *Out, ds: *Dataset, row: []const Value, cols: []const usize) !void {
+    var view = ds.*;
+    const named = try a.dupe(@TypeOf(ds.columns.items[0]), ds.columns.items);
+    for (cols) |c| if (named[c].label) |l| {
+        named[c].name = l;
+    };
+    view.columns = .{ .items = named, .capacity = named.len };
     var tmp: Out = .empty;
-    try by.appendLine(a, &tmp, ds, row, cols);
+    try by.appendLine(a, &tmp, &view, row, cols);
     const text = std.mem.trimStart(u8, tmp.items, "\n");
     if (text.len == 0) return;
     try out.append(a, '\n');
