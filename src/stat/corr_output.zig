@@ -97,7 +97,9 @@ pub fn write(cx: proc.ProcCtx, result: corr.Result) diag.Error!void {
                     for (row.values(), estimates[i * s.vars.len ..][0..s.vars.len]) |*v, x| v.* = .{ .num = x };
                     try row.save("CORR", s.ds.columns.items[r].name, nan);
                 }
-            } else {
+            } else if (!(output.kind == .outp and s.options.nocorr)) {
+                // STAT-DATASET-004 (SAS 9.4 run): OUTP= with NOCORR writes no
+                // CORR rows (COV/CSSCP NOCORR: S154 p.10888 "instead of" CORR).
                 const pairs = switch (output.kind) {
                     .outp => group.pairs,
                     .outs => group.spearman,

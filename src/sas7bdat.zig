@@ -1058,3 +1058,25 @@ test "STAT-DATASET-001: write -> read round-trips TYPE= in-file (no sidecar)" {
     ds.ds_type = null;
     try t.expect((try read(a, try write(a, &ds), "work.w")).ds_type == null);
 }
+
+test "STAT-DATASET-004: TYPE=COV / CSSCP / DISTANCE survive write -> read in-file" {
+    // S154 p.10888-10889: the member type is what makes these rows a matrix;
+    // "DISTANCE" fills the whole 8-byte TYPE= field.
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = Dataset.init(a, "work.w");
+    _ = try ds.addColumn("a", .num);
+    _ = try ds.addColumn("b", .num);
+    const r = try a.alloc(Value, 2);
+    r[0] = .{ .num = 0 };
+    r[1] = .{ .num = 3 };
+    try ds.rows.append(a, r);
+    for ([_][]const u8{ "COV", "CSSCP", "DISTANCE" }) |ty| {
+        ds.ds_type = ty;
+        const back = try read(a, try write(a, &ds), "work.w");
+        try t.expectEqualStrings(ty, back.ds_type.?);
+        try t.expectEqual(@as(f64, 3), back.row(0)[1].num);
+    }
+}

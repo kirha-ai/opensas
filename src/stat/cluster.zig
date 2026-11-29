@@ -178,7 +178,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // matrix, e.g. PROC DISTANCE OUT=, p.2757); an explicit TYPE= overrides it.
     // p.2489: TYPE=CORR input is not usable; any other member type is a gap.
     if (!type_option) if (raw.ds_type) |ty| {
-        if (eq(ty, "distance")) s.distance = true else if (!eq(ty, "data"))
+        if (eq(ty, "distance")) s.distance = true else if (stat_dataset_004_converted(ty))
+            return cx.diags.fail(error.ParseError, line(t, 0), "TYPE=ACE, CORR, COV, EST, FACTOR, SSCP, UCORR, or UCOV data sets must be converted to TYPE=DISTANCE. Note that CLUSTER ignores the _NAME_ and _TYPE_ variables, if any.", .{})
+        else if (!eq(ty, "data"))
             return gap(cx, line(t, 0), "an input data set of TYPE={s} is not implemented", .{ty});
     };
     // Fold DATA=lib.member to one token and drop TYPE= (a member attribute,
@@ -635,4 +637,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
 test {
     _ = @import("cluster_tests.zig");
+}
+
+/// STAT-DATASET-004 (SAS 9.4 run, S154 p.10889): the member types PROC CLUSTER
+/// refuses with its "must be converted to TYPE=DISTANCE" ERROR.
+fn stat_dataset_004_converted(ty: []const u8) bool {
+    for ([_][]const u8{ "ACE", "CORR", "COV", "EST", "FACTOR", "SSCP", "UCORR", "UCOV" }) |k| if (eq(ty, k)) return true;
+    return false;
 }

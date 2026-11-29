@@ -67,7 +67,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
     if (r.restrictions.len > 0) try out.appendSlice(a, "\n\nNOTE: Restrictions have been applied to parameter estimates.");
     if (r.intercept_restricted) try out.appendSlice(a, "\n\nNOTE: Restrictions on intercept. R-Square is redefined.");
     // STAT-REG-001: SAS prints no observation counts for TYPE=CORR/COV/SSCP input.
-    if (spec.summary) try out.appendSlice(a, "\n") else try out.print(a, "\n\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ read, used });
+    if (spec.summary or spec.typed_raw) try out.appendSlice(a, "\n") else try out.print(a, "\n\nNumber of Observations Read {d}\nNumber of Observations Used {d}\n", .{ read, used });
     if (spec.freq != null) try out.print(a, "Sum of Frequencies Used {d}\n", .{r.n});
     // SAS 9.4 (REG-007 probes N1/N2/D6/P5): every NOINT fit, raw or
     // restricted, notes the uncorrected R-Square before any Weight line.

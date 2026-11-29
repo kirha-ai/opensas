@@ -1,8 +1,10 @@
-/* expect-rc: 2
+/* expect-rc: 1
  * STAT-COMMON-019: a TYPE=CORR member is not dissimilarity input to PROC
  * CLUSTER (p.2489); without a TYPE= data set option the member type decides,
- * so it must fail visibly (D-009 gap), never be clustered as coordinates or
- * as distances. Invented correlation matrix.
+ * so it must fail visibly, never be clustered as coordinates or as distances.
+ * STAT-DATASET-004: SAS 9.4 run of this program stops with "ERROR: TYPE=ACE,
+ * CORR, COV, EST, FACTOR, SSCP, UCORR, or UCOV data sets must be converted to
+ * TYPE=DISTANCE. ..." (a user error, rc 1). Invented correlation matrix.
  */
 options nodate nonumber nocenter;
 title; footnote;
