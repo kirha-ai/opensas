@@ -21,6 +21,7 @@ const lex = @import("../lexer.zig");
 const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
+const pdv = @import("../pdv.zig");
 const lists = @import("variable_lists.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
@@ -49,6 +50,30 @@ pub const Spec = struct {
     by_desc: []const bool = &.{},
     notsorted: bool = false,
 };
+
+/// Verified (SAS 9.4, STAT-SCORE-004, VALIDVARNAME=V7): a score name with
+/// characters other than letters, digits and `_` becomes a SAS name: each
+/// such byte turns into `_`, and a leading digit gets a `_` prefix with the
+/// result cut back to the original length ('12abc' -> _12ab, '9' -> _,
+/// 'a-b c' -> a_b_c). Returns null when the name is already valid.
+/// ponytail: non-ASCII bytes are treated as invalid one byte at a time
+/// (only ASCII names were run).
+pub fn scoreName(a: A, nm: []const u8) !?[]const u8 {
+    var ok = !std.ascii.isDigit(nm[0]);
+    for (nm) |ch| ok = ok and (std.ascii.isAlphanumeric(ch) or ch == '_');
+    if (ok) return null;
+    var buf = try a.alloc(u8, nm.len + 1);
+    var n: usize = 0;
+    if (std.ascii.isDigit(nm[0])) {
+        buf[0] = '_';
+        n = 1;
+    }
+    for (nm) |ch| {
+        buf[n] = if (std.ascii.isAlphanumeric(ch) or ch == '_') ch else '_';
+        n += 1;
+    }
+    return buf[0..nm.len];
+}
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -338,6 +363,10 @@ fn buildGroup(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, rep: ?[]co
             try cx.diags.warn(l0, "The name for the {d}(st/nd/rd/th) score variable is blank.", .{ordinal});
             continue;
         }
+        // Verified (SAS 9.4, STAT-SCORE-004): a name longer than 32 bytes stops
+        // the step with this message. ponytail: the text names _NAME_ also for
+        // _MODEL_ names, as the verified duplicate-name message does.
+        if (nm.len > 32) return cx.diags.fail(error.ParseError, l0, "The _NAME_ variable has a value of {s} with a length of {d}, which exceeds the maximum length of 32 allowed for a variable name.", .{ nm, nm.len });
         for (names.items) |o| if (eq(o, nm)) return cx.diags.fail(error.ParseError, l0, "The score name {s} occurs more than once in the _NAME_ variable in the SCORE= data set.", .{nm});
         try names.append(a, nm);
         for (vcols) |ci| {
@@ -522,21 +551,39 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     const out_upper = try std.ascii.allocUpperString(a, s.out.?);
     const out_prefix: []const u8 = if (std.mem.indexOfScalar(u8, s.out.?, '.') == null) "WORK." else "";
-    for (score_names) |n| {
+    // Verified (SAS 9.4, STAT-SCORE-004): a clashing score name gets the
+    // suffix 2 (x1 -> x12, 'a b' -> a_b -> a_b2); when it clashes with a
+    // score variable that was itself renamed with suffix k, the suffix is k+1
+    // (x12 clashing with the renamed x12 -> x123). A renamed score variable
+    // is labelled with the name it replaces.
+    var renamed_names: std.ArrayList([]const u8) = .empty;
+    var renamed_k: std.ArrayList(usize) = .empty;
+    for (score_names) |raw| {
+        var n = raw;
+        if (try scoreName(a, raw)) |conv| {
+            // ponytail: warned once per output variable (BY groups not run).
+            try cx.diags.warn(l0, "The score name '{s}'n in the _NAME_ variable contains invalid character(s). It will be converted to the SAS name {s}.", .{ raw, conv });
+            n = conv;
+        }
+        if (pdv.createNameTooLong(n)) return gap(cx.diags, l0, "PROC SCORE: score names longer than 8 bytes under VALIDVARNAME=V6 are not verified", .{});
         var use = n;
         if (o.indexOf(n) != null) {
-            // Verified (SAS 9.4): "NOTE: Variable y already exists on file
-            // WORK.O10, using y2 instead." ponytail: first free suffix 2, 3, ...
-            // (only the 2 case and only short names are verified).
             var k: usize = 2;
-            while (true) : (k += 1) {
-                use = try std.fmt.allocPrint(a, "{s}{d}", .{ n, k });
-                if (o.indexOf(use) == null) break;
+            for (renamed_names.items, renamed_k.items) |rn, rk| {
+                if (eq(rn, n)) k = rk + 1;
             }
+            use = try std.fmt.allocPrint(a, "{s}{d}", .{ n, k });
+            // ponytail: a candidate that also exists, and longer chains, were not run.
+            if (o.indexOf(use) != null) return gap(cx.diags, l0, "PROC SCORE: renaming score variable {s} to an existing name {s} is not verified", .{ n, use });
             if (use.len > 32) return gap(cx.diags, l0, "PROC SCORE: renaming a 32-character score variable that already exists is not verified", .{});
             try cx.diags.note(l0, "Variable {s} already exists on file {s}{s}, using {s} instead.", .{ n, out_prefix, out_upper, use });
+            try renamed_names.append(a, use);
+            try renamed_k.append(a, k);
         }
+        // Verified (SAS 9.4): score variables are numeric, length 8, with no
+        // format, informat or label (a _LABEL_ variable on SCORE= is not used).
         _ = try o.addColumn(use, .num);
+        if (use.ptr != n.ptr) o.setLabel(use, n);
     }
     const width = o.columns.items.len;
     const ns = score_names.len;

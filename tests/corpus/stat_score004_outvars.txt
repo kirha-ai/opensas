@@ -1,0 +1,238 @@
+P1 all DATA= variables, two scores
+                                                    Mi
+Obs   name   grp       x1   x2          w   sLow   Xed
+
+  1   aa     A       1.00    2         10      3     0
+  2   bb     A       4.00    6         20     10     2
+  3   cc     B       2.00    .         30      .     .
+  4   dd     B       3.00    1         40      4     5
+P1 all DATA= variables, two scores
+varnum  name   type  length  label
+------------------------------------
+     1  name   char       6  Subject
+     2  grp    char       3  Group
+     3  x1     num        8  First X
+     4  x2     num        8
+     5  w      num        8
+     6  sLow   num        8
+     7  MiXed  num        8
+P1 all DATA= variables, two scores
+memname  nobs  nvar
+-------------------
+O1          4     7
+P2 ID variables only
+                              Mi
+Obs       x1   name   sLow   Xed
+
+  1     1.00   aa        3     0
+  2     4.00   bb       10     2
+  3     2.00   cc        .     .
+  4     3.00   dd        4     5
+P2 ID variables only
+varnum  name   type  length  label
+------------------------------------
+     1  x1     num        8  First X
+     2  name   char       6  Subject
+     3  sLow   num        8
+     4  MiXed  num        8
+P2 ID variables only
+memname  nobs  nvar
+-------------------
+O2          4     4
+P3 BY on both data sets
+Obs   name   grp       x1   x2          w   s
+
+  1   aa     A       1.00    2         10   1
+  2   bb     A       4.00    6         20   4
+  3   cc     B       2.00    .         30   .
+  4   dd     B       3.00    1         40   1
+P3 BY on both data sets
+varnum  name  type  length  label
+-----------------------------------
+     1  name  char       6  Subject
+     2  grp   char       3  Group
+     3  x1    num        8  First X
+     4  x2    num        8
+     5  w     num        8
+     6  s     num        8
+P3 BY on both data sets
+memname  nobs  nvar
+-------------------
+O3          4     6
+P4 BY on SCORE= only
+Obs   name   grp       x1   x2          w   g2      s
+
+  1   aa     A       1.00    2         10   A       1
+  2   bb     A       4.00    6         20   A       4
+  3   cc     B       2.00    .         30   A       2
+  4   dd     B       3.00    1         40   A       3
+  5   aa     A       1.00    2         10   B       2
+  6   bb     A       4.00    6         20   B       6
+  7   cc     B       2.00    .         30   B       .
+  8   dd     B       3.00    1         40   B       1
+P4 BY on SCORE= only
+varnum  name  type  length  label
+-----------------------------------
+     1  name  char       6  Subject
+     2  grp   char       3  Group
+     3  x1    num        8  First X
+     4  x2    num        8
+     5  w     num        8
+     6  g2    char       3  SGroup
+     7  s     num        8
+P4 BY on SCORE= only
+memname  nobs  nvar
+-------------------
+O4          8     7
+P5 BY on SCORE= only with ID
+Obs   name   g2      s
+
+  1   aa     A       1
+  2   bb     A       4
+  3   cc     A       2
+  4   dd     A       3
+  5   aa     B       2
+  6   bb     B       6
+  7   cc     B       .
+  8   dd     B       1
+P5 BY on SCORE= only with ID
+varnum  name  type  length  label
+-----------------------------------
+     1  name  char       6  Subject
+     2  g2    char       3  SGroup
+     3  s     num        8
+P5 BY on SCORE= only with ID
+memname  nobs  nvar
+-------------------
+O5          8     3
+P6 invalid score names
+varnum  name   type  length  label
+------------------------------------
+     1  name   char       6  Subject
+     2  grp    char       3  Group
+     3  x1     num        8  First X
+     4  x2     num        8
+     5  w      num        8
+     6  _12ab  num        8
+     7  a_b_c  num        8
+     8  _      num        8
+     9  x_y    num        8
+    10  _ok    num        8
+    11  abc_   num        8
+    12  lead   num        8
+P6 invalid score names
+memname  nobs  nvar
+-------------------
+O6          4    12
+P7 score name clashes with an ID variable
+Obs       x1   name   x12    w
+
+  1     1.00   aa       3    5
+  2     4.00   bb      10   16
+  3     2.00   cc       .    .
+  4     3.00   dd       4    5
+P7 score name clashes with an ID variable
+varnum  name  type  length  label
+-----------------------------------
+     1  x1    num        8  First X
+     2  name  char       6  Subject
+     3  x12   num        8  x1
+     4  w     num        8
+P7 score name clashes with an ID variable
+memname  nobs  nvar
+-------------------
+O7          4     4
+P8 rename counter
+varnum  name  type  length  label
+-----------------------------------
+     1  name  char       6  Subject
+     2  grp   char       3  Group
+     3  x1    num        8  First X
+     4  x2    num        8
+     5  w     num        8
+     6  x12   num        8  x1
+     7  x123  num        8  x12
+     8  a_b   num        8
+     9  a_b2  num        8  a_b
+P8 rename counter
+memname  nobs  nvar
+-------------------
+O8          4     9
+P9 _LAST_ is the OUT= data set
+                                                    Mi
+Obs   name   grp       x1   x2          w   sLow   Xed
+
+  1   aa     A       1.00    2         10      3     0
+  2   bb     A       4.00    6         20     10     2
+  3   cc     B       2.00    .         30      .     .
+  4   dd     B       3.00    1         40      4     5
+P10 OUT= omitted
+                                                    Mi
+Obs   name   grp       x1   x2          w   sLow   Xed
+
+  1   aa     A       1.00    2         10      3     0
+  2   bb     A       4.00    6         20     10     2
+  3   cc     B       2.00    .         30      .     .
+  4   dd     B       3.00    1         40      4     5
+P10 OUT= omitted
+varnum  name   type  length  label
+------------------------------------
+     1  name   char       6  Subject
+     2  grp    char       3  Group
+     3  x1     num        8  First X
+     4  x2     num        8
+     5  w      num        8
+     6  sLow   num        8
+     7  MiXed  num        8
+P10 OUT= omitted
+memname  nobs  nvar
+-------------------
+DATA1       4     7
+P11 OUT= replaces DATA=
+                                                    Mi
+Obs   name   grp       x1   x2          w   sLow   Xed
+
+  1   aa     A       1.00    2         10      3     0
+  2   bb     A       4.00    6         20     10     2
+  3   cc     B       2.00    .         30      .     .
+  4   dd     B       3.00    1         40      4     5
+P11 OUT= replaces DATA=
+varnum  name   type  length  label
+------------------------------------
+     1  name   char       6  Subject
+     2  grp    char       3  Group
+     3  x1     num        8  First X
+     4  x2     num        8
+     5  w      num        8
+     6  sLow   num        8
+     7  MiXed  num        8
+P11 OUT= replaces DATA=
+memname  nobs  nvar
+-------------------
+D2          4     7
+P12 empty DATA=
+varnum  name   type  length  label
+------------------------------------
+     1  name   char       6  Subject
+     2  grp    char       3  Group
+     3  x1     num        8  First X
+     4  x2     num        8
+     5  w      num        8
+     6  sLow   num        8
+     7  MiXed  num        8
+P12 empty DATA=
+memname  nobs  nvar
+-------------------
+O12         0     7
+P13 empty SCORE=
+varnum  name  type  length  label
+-----------------------------------
+     1  name  char       6  Subject
+     2  grp   char       3  Group
+     3  x1    num        8  First X
+     4  x2    num        8
+     5  w     num        8
+P13 empty SCORE=
+memname  nobs  nvar
+-------------------
+O13         4     5

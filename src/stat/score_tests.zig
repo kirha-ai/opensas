@@ -1,4 +1,4 @@
-//! STAT-SCORE-001/002/003 permanent tests: PROC SCORE statement options, VAR / BY /
+//! STAT-SCORE-001/002/003/004 permanent tests: PROC SCORE statement options, VAR / BY /
 //! ID roles, the missing-value rules (p.8911), BY matching (pp.8909-8910)
 //! and loud execution boundaries. All data are invented (D-011). Expected
 //! values are hand mathematics stated next to each check, never opensas
@@ -594,4 +594,63 @@ test "STAT-SCORE-003 OUTEST= user errors: default VAR needs _RMSE_ and Intercept
     d = diag.Diagnostics.init(a);
     try std.testing.expectError(error.ParseError, score.run(cx, &out, try lex.tokenize(a, "proc score data=raw score=est out=o type=parms; var x; run;", &d)));
     try expect(hasMessage(&d, "The score name MODEL1 occurs more than once in the _NAME_ variable in the SCORE= data set."));
+}
+
+test "STAT-SCORE-004 OUT= variables: order, attributes, converted and renamed score names, no data set label" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    const a = env.arena.allocator();
+    // DATA= attributes are carried (verified SAS 9.4 run, stat_score004_outvars).
+    const raw = env.lib.find("raw").?;
+    raw.columns.items[raw.indexOf("x").?].format = "6.2";
+    raw.columns.items[raw.indexOf("x").?].label = "First X";
+    raw.columns.items[raw.indexOf("y").?].informat = "4.";
+    raw.label = "Input data";
+    // Score names: '12abc' -> _12ab, 'a-b c' -> a_b_c, x -> x2 (clash, label x),
+    // x2 -> x23 (clash with the renamed x2, label x2).
+    const c = try a.create(Dataset);
+    c.* = Dataset.init(a, "cn");
+    _ = try c.addColumn("_TYPE_", .char);
+    _ = try c.addColumn("_NAME_", .char);
+    _ = try c.addColumn("_LABEL_", .char);
+    _ = try c.addColumn("x", .num);
+    for ([_][]const u8{ "12abc", "a-b c", "x", "x2" }) |n| try c.appendRow(&.{ str("SCORE"), str(n), str("ignored"), num(1) });
+    try env.lib.put("cn", c);
+    const o = try env.run("proc score data=raw score=cn out=o; var x; run;");
+    const want = [_][]const u8{ "g", "id", "x", "y", "_12ab", "a_b_c", "x2", "x23" };
+    try expectEqual(want.len, o.columns.items.len);
+    for (want, o.columns.items) |w, col| try expect(std.mem.eql(u8, w, col.name));
+    try expect(std.mem.eql(u8, o.columns.items[2].format.?, "6.2"));
+    try expect(std.mem.eql(u8, o.columns.items[2].label.?, "First X"));
+    try expect(std.mem.eql(u8, o.columns.items[3].informat.?, "4."));
+    try expect(o.columns.items[4].label == null and o.columns.items[4].format == null and o.columns.items[4].type == .num);
+    try expect(std.mem.eql(u8, o.columns.items[6].label.?, "x"));
+    try expect(std.mem.eql(u8, o.columns.items[7].label.?, "x2"));
+    try expect(o.label == null);
+    // Every score is 1*x: rows 1, 3, 5.
+    try approx(@as(f64, 3), cell(o, 1, "x23"), 1e-12);
+    try expect(hasMessage(&env.diags, "The score name '12abc'n in the _NAME_ variable contains invalid character(s). It will be converted to the SAS name _12ab."));
+    try expect(hasMessage(&env.diags, "Variable x2 already exists on file WORK.O, using x23 instead."));
+    try expect((try score.scoreName(a, "9")).?.len == 1);
+    try expect(try score.scoreName(a, "_ok") == null);
+}
+
+test "STAT-SCORE-004 OUT= user error: score name longer than 32 bytes" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    const a = env.arena.allocator();
+    const c = try a.create(Dataset);
+    c.* = Dataset.init(a, "cl");
+    _ = try c.addColumn("_TYPE_", .char);
+    _ = try c.addColumn("_NAME_", .char);
+    _ = try c.addColumn("x", .num);
+    try c.appendRow(&.{ str("SCORE"), str("abcdefghijklmnopqrstuvwxyz0123456789"), num(1) });
+    try env.lib.put("cl", c);
+    var out: std.ArrayList(u8) = .empty;
+    // Verified (SAS 9.4): user error, the step stops.
+    try std.testing.expectError(error.ParseError, score.run(env.cx(), &out, try lex.tokenize(a, "proc score data=raw score=cl out=o; var x; run;", &env.diags)));
+    try expect(hasMessage(&env.diags, "The _NAME_ variable has a value of abcdefghijklmnopqrstuvwxyz0123456789 with a length of 36, which exceeds the maximum length of 32 allowed for a variable name."));
+    try expect(env.lib.find("o") == null);
 }
