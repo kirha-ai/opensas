@@ -272,6 +272,8 @@ test {
     _ = @import("stat/power_wilcoxon.zig");
     _ = @import("stat/power_corr.zig");
     _ = @import("stat/power_onefreq.zig");
+    _ = @import("stat/power_pairedfreq.zig");
+    _ = @import("stat/power_onemeans.zig");
     _ = @import("stat/reg_model_tests.zig");
     _ = @import("stat/glm.zig");
     _ = @import("stat/anova.zig");

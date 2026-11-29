@@ -21,6 +21,8 @@ const survival = @import("power_survival.zig");
 const wilcoxon = @import("power_wilcoxon.zig");
 const corr = @import("power_corr.zig");
 const onefreq = @import("power_onefreq.zig");
+const pairedfreq = @import("power_pairedfreq.zig");
+const onemeans = @import("power_onemeans.zig");
 const parser = @import("../parser.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Scenario = struct {
@@ -271,6 +273,14 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             try onefreq.statement(cx, out, t, &i, options.plotonly);
             continue;
         }
+        if (kw(t, i, "onesamplemeans") and onemeans.claims(t, i)) {
+            try onemeans.statement(cx, out, t, &i, options.plotonly);
+            continue;
+        }
+        if (kw(t, i, "pairedfreq")) {
+            try pairedfreq.statement(cx, out, t, &i, options.plotonly);
+            continue;
+        }
         if (kw(t, i, "onewayanova")) {
             try anova.statement(cx, out, t, &i, options.plotonly);
             continue;
@@ -506,7 +516,7 @@ test "STAT-POWER-001 prerequisites and locations stay visible under PLOTONLY" {
     for ([_]Case{
         .{ .source = "proc power\n data=missing; run;", .line = 2, .code = 1 },
         .{ .source = "proc power plotonly;\n twosamplemeans meandiff=2 stddev=. ntotal=100 power=.; run;", .line = 2, .code = 1 },
-        .{ .source = "proc power plotonly;\n pairedfreq dist=normal; run;", .line = 2, .code = 2 },
+        .{ .source = "proc power plotonly;\n pairedfreq outputorder=syntax; run;", .line = 2, .code = 2 },
         .{ .source = "proc power plotonly;\n twosamplemeans meandiff=2 stddev=3 ntotal=100 power=.;\n plot x=n; run;", .line = 3, .code = 2 },
     }) |case| {
         diag.resetGap();
