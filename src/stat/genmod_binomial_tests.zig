@@ -223,7 +223,7 @@ test "STAT-GENMOD-003 MODEL option table and loud boundaries" {
         // rc 2: documented, not implemented or not verified.
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin type3; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin alpha=0.1 lrci; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c; model r/n = c / dist=bin noint; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c / param=ref; model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin lrci waldci; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin link=probit; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=poisson; run;", .rc = 2 },
@@ -234,7 +234,7 @@ test "STAT-GENMOD-003 MODEL option table and loud boundaries" {
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin; output out=o pred=p; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c / dist=bin; zeromodel x; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r(event='1') = c / dist=bin; run;", .rc = 2 },
-        .{ .source = "proc genmod; class c(ref='a'); model r/n = c / dist=bin; run;", .rc = 2 },
+        .{ .source = "proc genmod; class c(missing); model r/n = c / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r/n = c*x / dist=bin; run;", .rc = 2 },
         .{ .source = "proc genmod; class c; model r = c / dist=bin; run;", .rc = 2 }, // single-trial response
         .{ .source = "proc genmod; class c; model r = c; run;", .rc = 2 }, // CLASS in a Normal model
