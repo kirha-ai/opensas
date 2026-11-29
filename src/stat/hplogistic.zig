@@ -32,6 +32,8 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
 const lf = @import("logistic_fit.zig");
+const ui = @import("univ_inference.zig");
+const fns = @import("../functions.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
@@ -47,12 +49,33 @@ pub const Effect = struct { conts: []const usize, cls: []const usize };
 pub const RespOrder = enum { formatted, internal, data, freq, freqdata, freqformatted, freqinternal };
 pub const Pick = union(enum) { first, last, value: []const u8 };
 
+/// CLASS variable options (Chapter 22 CLASS statement, pp.548-551; UPCASE
+/// p.4740). null: not given for this variable, the global option applies.
+pub const ClassOpt = struct {
+    desc: bool = false,
+    order: ?RespOrder = null,
+    ref: ?Pick = null,
+};
+pub const Param = enum { glm, reference };
+
 pub const Spec = struct {
     ds: *Dataset,
     data_name: []const u8,
     response: usize = 0,
     effects: []const Effect = &.{},
     classes: []const usize = &.{},
+    /// Per-variable CLASS options, parallel to `classes`.
+    class_opts: []const ClassOpt = &.{},
+    class_desc: bool = false,
+    class_order: RespOrder = .formatted,
+    class_ref: ?Pick = null,
+    /// PARAM= as written (null: not given).
+    param_given: ?Param = null,
+    /// Effective parameterization (SAS 9.4 batched run: a per-variable REF=
+    /// without PARAM= assumes the reference parameterization, with a NOTE).
+    param: Param = .glm,
+    ref_note: bool = false,
+    upcase: bool = false,
     freq: ?usize = null,
     weight: ?usize = null,
     ids: []const usize = &.{},
@@ -65,6 +88,9 @@ pub const Spec = struct {
     resp_order: RespOrder = .formatted,
     resp_desc: bool = false,
     noint: bool = false,
+    /// MODEL CL / ALPHA= / DDFM=RESIDUAL (pp.4744-4745), SAS 9.4 batched run.
+    cl: bool = false,
+    ddfm_residual: bool = false,
     /// EVENT= (default FIRST); REF= is folded into it for a binary response.
     event: Pick = .first,
     ref: ?Pick = null,
@@ -156,8 +182,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (!at(t, i + 2, .number)) return invalid(cx, t, i + 2);
             const v = std.fmt.parseFloat(f64, t[i + 2].text) catch return invalid(cx, t, i + 2);
             if (!(v > 0 and v < 1)) return user(cx, t[i].line, "ALPHA= must be between 0 and 1", .{});
-            // ALPHA= only sets confidence levels of tables this ticket does
-            // not print (CL, STAT-HPLOGISTIC-00x); the default listing is unchanged.
+            // ALPHA= sets the MODEL CL level unless MODEL ALPHA= is given.
             s.alpha = v;
             i += 3;
         } else if (eq(word, "noprint")) {
@@ -184,6 +209,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var by_seen = false;
     var model_seen = false;
     var classes: std.ArrayList(usize) = .empty;
+    var class_opts: std.ArrayList(ClassOpt) = .empty;
+    var formats: std.ArrayList(proc.VarSpec) = .empty;
     var ids: std.ArrayList(usize) = .empty;
     var model_tokens: ?[2]usize = null;
     i += 1;
@@ -203,11 +230,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             model_tokens = .{ i, end };
         } else if (kw(t, i, "class")) {
             if (model_seen) return user(cx, line, "the CLASS statement must precede the MODEL statement", .{});
-            for (i + 1..end) |j| if (!at(t, j, .name) and !at(t, j, .minus)) return gap(cx, line, "CLASS statement options are not implemented", .{});
-            for (try names(cx, s.ds, t, i + 1, end)) |c| {
-                for (classes.items) |p| if (p == c) return user(cx, line, "CLASS variable {s} is listed more than once", .{s.ds.columns.items[c].name});
-                try classes.append(a, c);
-            }
+            try parseClass(cx, &s, t, i + 1, end, &classes, &class_opts);
         } else if (kw(t, i, "freq") or kw(t, i, "weight")) {
             const is_freq = kw(t, i, "freq");
             const role: []const u8 = if (is_freq) "FREQ" else "WEIGHT";
@@ -234,14 +257,35 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             // Shared single-machine PERFORMANCE contract (STAT-HP-001).
             var perf: hp.Performance = .{};
             try hp.parsePerformance(cx.diags, "HPLOGISTIC", t, i, end, &perf);
-        } else if (kw(t, i, "selection") or kw(t, i, "output") or kw(t, i, "code") or kw(t, i, "partition") or kw(t, i, "format") or kw(t, i, "label") or kw(t, i, "attrib")) {
+        } else if (kw(t, i, "format")) {
+            // A FORMAT statement in the step (SAS 9.4 batched run: it sets
+            // the formatted response and CLASS levels like a data-step format).
+            var j = i;
+            proc.parseProcFormat(a, t, &j, &formats) catch return invalid(cx, t, i);
+        } else if (kw(t, i, "selection") or kw(t, i, "output") or kw(t, i, "code") or kw(t, i, "partition") or kw(t, i, "label") or kw(t, i, "attrib")) {
             return gap(cx, line, "the {s} statement is not implemented", .{try upper(a, t[i].text)});
         } else return invalid(cx, t, i);
         i = end + 1;
     }
     if (!model_seen) return user(cx, l0, "a MODEL statement is required", .{});
+    for (formats.items) |f| if (s.ds.indexOf(f.name) == null) return cx.diags.fail(error.ParseError, l0, "Variable {s} not found.", .{try upper(a, f.name)});
+    s.ds = try by.withFormats(a, s.ds, formats.items);
     s.classes = classes.items;
+    s.class_opts = class_opts.items;
     s.ids = ids.items;
+    var any_var_ref = false;
+    for (s.class_opts) |o| {
+        if (o.ref != null) any_var_ref = true;
+    }
+    if (s.param_given) |p| {
+        s.param = p;
+    } else if (any_var_ref) {
+        s.param = .reference;
+        s.ref_note = true;
+    }
+    // SAS 9.4 batched run: a per-variable REF= under an explicit PARAM=GLM
+    // moves that level last; a global REF= under GLM has no reference run.
+    if (s.param == .glm and s.class_ref != null) return gap(cx, l0, "a global CLASS REF= option with the GLM parameterization is not verified", .{});
     try parseModel(cx, &s, t, model_tokens.?[0], model_tokens.?[1]);
     if (by_seen) {
         const resolved = try bys.resolve(a, s.ds, cx.diags);
@@ -250,8 +294,102 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         s.by_cols = cols;
         s.by_desc = resolved.desc;
         s.notsorted = resolved.notsorted;
+        // Only a FORMAT statement in this step is new here; a data-step
+        // format on a BY variable keeps the shared BY-group behavior.
+        for (formats.items) |f| for (s.by_cols) |b| if (eq(f.name, s.ds.columns.items[b].name)) return gap(cx, l0, "a FORMAT statement for a BY variable is not verified", .{});
     }
     return s;
+}
+
+fn parsePick(cx: proc.ProcCtx, t: []const lex.Token, i: usize) diag.Error!Pick {
+    if (at(t, i, .string)) return .{ .value = std.mem.trimEnd(u8, t[i].text, " ") };
+    if (kw(t, i, "first")) return .first;
+    if (kw(t, i, "last")) return .last;
+    return invalid(cx, t, i);
+}
+
+fn parseOrder(cx: proc.ProcCtx, t: []const lex.Token, i: usize) diag.Error!RespOrder {
+    if (at(t, i, .name)) {
+        inline for (@typeInfo(RespOrder).@"enum".fields) |f| {
+            if (eq(t[i].text, f.name)) return @field(RespOrder, f.name);
+        }
+    }
+    return invalid(cx, t, i);
+}
+
+/// CLASS variable <(options)> ... </ global-options> (pp.548-551, p.4740).
+fn parseClass(cx: proc.ProcCtx, s: *Spec, t: []const lex.Token, start: usize, end: usize, classes: *std.ArrayList(usize), opts: *std.ArrayList(ClassOpt)) diag.Error!void {
+    const a = cx.arena;
+    const line = t[start - 1].line;
+    var slash = start;
+    while (slash < end and !at(t, slash, .slash)) slash += 1;
+    var i = start;
+    while (i < slash) {
+        var stop = i;
+        while (stop < slash and !at(t, stop, .lparen)) stop += 1;
+        if (stop > i) {
+            for (try names(cx, s.ds, t, i, stop)) |c| {
+                for (classes.items) |p| if (p == c) return user(cx, line, "CLASS variable {s} is listed more than once", .{s.ds.columns.items[c].name});
+                try classes.append(a, c);
+                try opts.append(a, .{});
+            }
+        }
+        if (stop == slash) break;
+        if (stop == i or opts.items.len == 0) return invalid(cx, t, stop);
+        const o = &opts.items[opts.items.len - 1];
+        i = stop + 1;
+        while (i < slash and !at(t, i, .rparen)) {
+            if (kw(t, i, "descending") or kw(t, i, "desc")) {
+                o.desc = true;
+                i += 1;
+            } else if ((kw(t, i, "ref") or kw(t, i, "reference")) and at(t, i + 1, .eq)) {
+                o.ref = try parsePick(cx, t, i + 2);
+                i += 3;
+            } else if (kw(t, i, "order") and at(t, i + 1, .eq)) {
+                o.order = try parseOrder(cx, t, i + 2);
+                i += 3;
+            } else if (kw(t, i, "split")) {
+                // p.4740: HPLOGISTIC does not support SPLIT.
+                return user(cx, line, "the SPLIT option is not supported in the CLASS statement", .{});
+            } else if (at(t, i, .name)) {
+                return gap(cx, line, "the CLASS variable option {s} is not implemented", .{try upper(a, t[i].text)});
+            } else return invalid(cx, t, i);
+        }
+        if (!at(t, i, .rparen)) return invalid(cx, t, i);
+        i += 1;
+    }
+    // Global options apply to every CLASS statement (p.548).
+    i = slash + 1;
+    while (i < end) {
+        if (kw(t, i, "descending") or kw(t, i, "desc")) {
+            s.class_desc = true;
+            i += 1;
+        } else if ((kw(t, i, "ref") or kw(t, i, "reference")) and at(t, i + 1, .eq)) {
+            const p = try parsePick(cx, t, i + 2);
+            if (p == .value) return invalid(cx, t, i + 2);
+            s.class_ref = p;
+            i += 3;
+        } else if (kw(t, i, "order") and at(t, i + 1, .eq)) {
+            s.class_order = try parseOrder(cx, t, i + 2);
+            i += 3;
+        } else if (kw(t, i, "param") and at(t, i + 1, .eq)) {
+            // SAS 9.4 batched run: PARAM=EFFECT is a syntax error
+            // ("expecting one of the following: GLM, REF, REFERENCE").
+            if (kw(t, i + 2, "glm")) {
+                s.param_given = .glm;
+            } else if (kw(t, i + 2, "ref") or kw(t, i + 2, "reference")) {
+                s.param_given = .reference;
+            } else return cx.diags.fail(error.ParseError, line, "Syntax error, expecting one of the following: GLM, REF, REFERENCE.", .{});
+            i += 3;
+        } else if (kw(t, i, "upcase")) {
+            s.upcase = true;
+            i += 1;
+        } else if (kw(t, i, "split")) {
+            return user(cx, line, "the SPLIT option is not supported in the CLASS statement", .{});
+        } else if (at(t, i, .name)) {
+            return gap(cx, line, "the CLASS global option {s} is not implemented", .{try upper(a, t[i].text)});
+        } else return invalid(cx, t, i);
+    }
 }
 
 fn classPos(s: *const Spec, c: usize) ?usize {
@@ -352,11 +490,35 @@ fn parseModel(cx: proc.ProcCtx, s: *Spec, t: []const lex.Token, start: usize, en
         // NOINT (p.4746), verified by a SAS 9.4 batched run: no intercept
         // column, the global null hypothesis is beta = 0 (p = 1/2), its DF is
         // the rank. Every other model option stays a visible gap.
+        // CL, ALPHA=, DDFM= and NOCHECK verified by the same kind of run:
+        // NOCHECK leaves the listing unchanged for a model whose estimates
+        // exist (the existence check itself is STAT-HPLOGISTIC-012).
         var j = stop + 1;
-        while (j < end) : (j += 1) {
+        while (j < end) {
             if (kw(t, j, "noint")) {
                 s.noint = true;
-            } else return gap(cx, line, "MODEL statement options are not implemented", .{});
+                j += 1;
+            } else if (kw(t, j, "cl")) {
+                s.cl = true;
+                j += 1;
+            } else if (kw(t, j, "nocheck")) {
+                j += 1;
+            } else if (kw(t, j, "alpha") and at(t, j + 1, .eq)) {
+                if (!at(t, j + 2, .number)) return invalid(cx, t, j + 2);
+                const v = std.fmt.parseFloat(f64, t[j + 2].text) catch return invalid(cx, t, j + 2);
+                if (!(v > 0 and v < 1)) return user(cx, line, "ALPHA= must be between 0 and 1", .{});
+                s.alpha = v;
+                j += 3;
+            } else if (kw(t, j, "ddfm") and at(t, j + 1, .eq)) {
+                if (kw(t, j + 2, "residual") or kw(t, j + 2, "res")) {
+                    s.ddfm_residual = true;
+                } else if (kw(t, j + 2, "none")) {
+                    s.ddfm_residual = false;
+                } else return invalid(cx, t, j + 2);
+                j += 3;
+            } else if (at(t, j, .name)) {
+                return gap(cx, line, "MODEL statement options are not implemented ({s})", .{try upper(a, t[j].text)});
+            } else return invalid(cx, t, j);
         }
     }
     if (stop == i) return gap(cx, line, "an intercept-only model is not verified", .{});
@@ -387,9 +549,60 @@ fn parseModel(cx: proc.ProcCtx, s: *Spec, t: []const lex.Token, start: usize, en
     // SAS 9.4 batched run: a CLASS variable outside the MODEL statement is
     // still levelized (Class Level Information) and its missing values
     // exclude the observation; it adds no design column.
-    if (s.ds.columns.items[s.response].format != null) return gap(cx, line, "a formatted response variable is not verified", .{});
-    for (s.classes) |k| if (s.ds.columns.items[k].format != null) return gap(cx, line, "formatted CLASS variables are not verified", .{});
+    // Formatted response and CLASS levels (SAS 9.4 batched run): levels are
+    // the formatted values; INTERNAL orders of a formatted variable, UPCASE
+    // of a formatted variable and formatted BY variables have no reference run.
+    if (explicitFormat(s.ds.columns.items[s.response]) != null) {
+        if (s.resp_order == .internal or s.resp_order == .freqinternal) return gap(cx, line, "ORDER=INTERNAL for a formatted response is not verified", .{});
+    }
+    for (s.classes, s.class_opts) |k, o| if (explicitFormat(s.ds.columns.items[k]) != null) {
+        const order = o.order orelse s.class_order;
+        if (order == .internal or order == .freqinternal) return gap(cx, line, "ORDER=INTERNAL for a formatted CLASS variable is not verified", .{});
+        if (s.upcase) return gap(cx, line, "UPCASE with a formatted CLASS variable is not verified", .{});
+    };
     s.effects = effects.items;
+}
+
+fn explicitFormat(c: anytype) ?[]const u8 {
+    const spec = c.format orelse return null;
+    if (spec.len == 0 or std.mem.eql(u8, spec, ".") or std.mem.eql(u8, spec, "$.")) return null;
+    return spec;
+}
+
+/// Formatted response and CLASS columns become their formatted values
+/// (trimmed); raw missing values stay raw so they still exclude the row.
+fn labelRows(a: A, s: Spec, rows: []const []const Value) diag.Error![]const []const Value {
+    const cols = s.ds.columns.items;
+    var any = explicitFormat(cols[s.response]) != null;
+    for (s.classes) |k| {
+        if (explicitFormat(cols[k]) != null) any = true;
+    }
+    if (!any) return rows;
+    const out = try a.alloc([]const Value, rows.len);
+    for (rows, out) |row, *o| {
+        const copy = try a.dupe(Value, row);
+        for (0..s.classes.len + 1) |q| {
+            const k = if (q == s.classes.len) s.response else s.classes[q];
+            const spec = explicitFormat(cols[k]) orelse continue;
+            if (isMissing(row[k])) continue;
+            copy[k] = .{ .str = std.mem.trim(u8, try format.apply(a, row[k], spec), " ") };
+        }
+        o.* = copy;
+    }
+    return out;
+}
+
+fn upcaseRows(a: A, s: Spec, rows: []const []const Value) ![]const []const Value {
+    const out = try a.alloc([]const Value, rows.len);
+    for (rows, out) |row, *o| {
+        const copy = try a.dupe(Value, row);
+        for (s.classes) |k| switch (copy[k]) {
+            .str => |x| copy[k] = .{ .str = try std.ascii.allocUpperString(a, x) },
+            .num => {},
+        };
+        o.* = copy;
+    }
+    return out;
 }
 
 fn isMissing(v: Value) bool {
@@ -442,7 +655,10 @@ fn levels(a: A, rows: []const []const Value, used: []const usize, c: usize) ![]V
 /// the chosen order. null: a FREQ order with tied counts (ORDER=FREQ does not
 /// document the tie rule).
 fn responseLevels(a: A, s: Spec, rows: []const []const Value, used: []const usize) !?[]Value {
-    const c = s.response;
+    return orderedLevels(a, s, s.response, s.resp_order, s.resp_desc, rows, used);
+}
+
+fn orderedLevels(a: A, s: Spec, c: usize, order: RespOrder, desc: bool, rows: []const []const Value, used: []const usize) !?[]Value {
     var vals: std.ArrayList(Value) = .empty;
     var counts: std.ArrayList(f64) = .empty;
     for (used) |r| {
@@ -473,20 +689,20 @@ fn responseLevels(a: A, s: Spec, rows: []const []const Value, used: []const usiz
             return x < y; // data order
         }
     };
-    const by_freq = switch (s.resp_order) {
+    const by_freq = switch (order) {
         .freq, .freqdata, .freqformatted, .freqinternal => true,
         else => false,
     };
-    const by_value = switch (s.resp_order) {
+    const by_value = switch (order) {
         .formatted, .internal, .freqformatted, .freqinternal => true,
         else => false,
     };
-    if (s.resp_order == .freq) {
+    if (order == .freq) {
         for (0..n) |x| for (x + 1..n) |y| if (counts.items[x] == counts.items[y]) return null;
     }
     std.mem.sort(usize, idx, Ctx{ .v = vals.items, .f = counts.items, .by_freq = by_freq, .by_value = by_value }, Ctx.less);
     const out = try a.alloc(Value, n);
-    for (idx, 0..) |k, j| out[if (s.resp_desc) n - 1 - j else j] = vals.items[k];
+    for (idx, 0..) |k, j| out[if (desc) n - 1 - j else j] = vals.items[k];
     return out;
 }
 
@@ -821,6 +1037,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         /// Levels of each CLASS variable (s.classes order); the response's
         /// entry is unused (it is not listed, SAS 9.4 batched run).
         cls_levels: [][]Value,
+        cls_ref: []?usize,
         resp_freq: [2]f64,
         class_levels: [][]Value,
         names: [][]const u8,
@@ -838,10 +1055,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const fits = try a.alloc(?Fitted, slices.len);
     var truncated = false;
     for (slices, fits) |slice, *ft| {
+        // UPCASE (p.4740): character CLASS values are uppercased before
+        // levelizing (SAS 9.4 batched run: 'p'/'P' one level 'P').
+        const labeled = try labelRows(a, s, slice.rows);
+        const rows = if (s.upcase) try upcaseRows(a, s, labeled) else labeled;
         var used: std.ArrayList(usize) = .empty;
         var freq_read: f64 = 0;
         var freq_used: f64 = 0;
-        for (slice.rows, 0..) |row, r| {
+        for (rows, 0..) |row, r| {
             var ok = !isMissing(row[s.response]);
             for (s.effects) |e| {
                 for (e.conts) |c| if (isMissing(row[c])) {
@@ -883,7 +1104,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             ft.* = null;
             continue;
         }
-        const resp = (try responseLevels(a, s, slice.rows, used.items)) orelse return gap(cx, 0, "ORDER=FREQ with tied response frequencies is not verified", .{});
+        const resp = (try responseLevels(a, s, rows, used.items)) orelse return gap(cx, 0, "ORDER=FREQ with tied response frequencies is not verified", .{});
         if (resp.len == 1) return gap(cx, 0, "a response with a single level is not verified", .{});
         if (resp.len > 2) return gap(cx, 0, "a response with more than two levels (multinomial models) is not implemented", .{});
         // Binary event (pp.4742-4744): EVENT= FIRST (default) | LAST | value;
@@ -907,9 +1128,66 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             };
             break :blk if (s.ref != null) 1 - ix else ix;
         };
+        const class_levels = try a.alloc([]Value, s.classes.len);
+        // Coded levels: the design columns of each CLASS variable (all levels
+        // under GLM; all but the reference level under PARAM=REFERENCE).
         const cls_levels = try a.alloc([]Value, s.classes.len);
-        for (s.classes, cls_levels) |k, *lv| lv.* = if (k == s.response) &.{} else try levels(a, slice.rows, used.items, k);
-        const class_levels = cls_levels;
+        const cls_ref = try a.alloc(?usize, s.classes.len);
+        for (s.classes, s.class_opts, class_levels, cls_levels, cls_ref) |k, op, *lv, *coded, *rf| {
+            rf.* = null;
+            if (k == s.response) {
+                lv.* = &.{};
+                coded.* = &.{};
+                continue;
+            }
+            const order = op.order orelse s.class_order;
+            if (s.freq != null and order != .data and order != .formatted and order != .internal) return gap(cx, 0, "a CLASS ORDER=FREQ option together with a FREQ statement is not verified", .{});
+            var lvs = (try orderedLevels(a, s, k, order, op.desc or s.class_desc, rows, used.items)) orelse return gap(cx, 0, "a CLASS ORDER=FREQ option with tied level frequencies is not verified", .{});
+            const pick: ?Pick = if (s.param == .reference) (op.ref orelse s.class_ref orelse .last) else op.ref;
+            var ri: ?usize = null;
+            if (pick) |pk| ri = switch (pk) {
+                .first => 0,
+                .last => lvs.len - 1,
+                .value => |v| for (lvs, 0..) |l, q| {
+                    if (std.mem.eql(u8, try levelText(a, l), v)) break q;
+                } else {
+                    // SAS 9.4 batched run: the two HP tables, then this error
+                    // (rc 1), as for an EVENT= value matching no level.
+                    if (s.by_cols.len > 0) return gap(cx, 0, "a CLASS REF= value that matches no level of a BY group is not verified", .{});
+                    if (s.ref_note) try cx.diags.note(0, "Because of the presence of one or more REF= variable options in the CLASS statement, a reference parameterization is assumed.", .{});
+                    try cx.diags.note(0, "The HPLOGISTIC procedure is executing in single-machine mode.", .{});
+                    if (!s.noprint) try opening(cx, out, s);
+                    try cx.diags.recoverableErr(0, "The chosen event or reference level '{s}' for variable {s} is not valid.", .{ v, cols[k].name });
+                    return;
+                },
+            };
+            if (ri) |r| {
+                if (s.param == .glm) {
+                    // SAS 9.4 batched run (REF=FIRST / PARAM=GLM): the
+                    // reference level moves to the end of the GLM order.
+                    const moved = try a.alloc(Value, lvs.len);
+                    var q: usize = 0;
+                    for (lvs, 0..) |l, z| if (z != r) {
+                        moved[q] = l;
+                        q += 1;
+                    };
+                    moved[q] = lvs[r];
+                    lvs = moved;
+                    coded.* = lvs;
+                } else {
+                    if (lvs.len < 2) return gap(cx, 0, "a CLASS variable with a single level under PARAM=REFERENCE is not verified", .{});
+                    rf.* = r;
+                    const kept = try a.alloc(Value, lvs.len - 1);
+                    var q: usize = 0;
+                    for (lvs, 0..) |l, z| if (z != r) {
+                        kept[q] = l;
+                        q += 1;
+                    };
+                    coded.* = kept;
+                }
+            } else coded.* = lvs;
+            lv.* = lvs;
+        }
         const ic: usize = if (s.noint) 0 else 1;
         var columns: usize = ic;
         var max_cols: usize = 1;
@@ -957,7 +1235,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const m = try a.alloc(f64, n);
         var resp_freq = [2]f64{ 0, 0 };
         for (used.items, 0..) |r, i| {
-            const row = slice.rows[r];
+            const row = rows[r];
             const xi = xfull[i * columns ..][0..columns];
             if (!s.noint) xi[0] = 1;
             var c: usize = ic;
@@ -1054,6 +1332,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             .resp = resp,
             .event_ix = event_ix,
             .cls_levels = cls_levels,
+            .cls_ref = cls_ref,
             .resp_freq = resp_freq,
             .class_levels = class_levels,
             .names = pnames,
@@ -1067,6 +1346,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             .null_ll = null_ll,
         };
     }
+    if (s.ref_note) try cx.diags.note(0, "Because of the presence of one or more REF= variable options in the CLASS statement, a reference parameterization is assumed.", .{});
     try cx.diags.note(0, "The HPLOGISTIC procedure is executing in single-machine mode.", .{});
     if (truncated) try cx.diags.note(0, "At least one frequency has been truncated because of a non-integer value.", .{});
 
@@ -1100,7 +1380,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         for (s.classes) |k| {
             if (k != s.response) n_disp += 1;
         }
-        if (n_disp > 0) try mi.append(a, .{ .label = "Class Parameterization", .value = "GLM" });
+        if (n_disp > 0) try mi.append(a, .{ .label = "Class Parameterization", .value = if (s.param == .glm) "GLM" else "Reference" });
         try mi.append(a, .{ .label = "Distribution", .value = "Binary" });
         try mi.append(a, .{ .label = "Link Function", .value = "Logit" });
         try mi.append(a, .{ .label = "Optimization Technique", .value = "Newton-Raphson with Ridging" });
@@ -1110,7 +1390,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             var cw: usize = 5;
             var vw: usize = 6;
             const texts = try a.alloc([]const u8, s.classes.len);
-            for (s.classes, texts, ft.cls_levels) |k, *tx, lv| {
+            const ref_param = s.param == .reference;
+            // ponytail: the Reference Value column is 9 wide in every SAS
+            // run seen (one-character to five-character levels); a longer
+            // reference level has no reference run.
+            for (s.classes, ft.class_levels, ft.cls_ref) |k, lv, rf| {
+                if (k == s.response) continue;
+                if (ref_param and (try levelText(a, lv[rf.?])).len > 9) return gap(cx, 0, "a CLASS reference level longer than 9 characters is not verified", .{});
+            }
+            for (s.classes, texts, ft.class_levels) |k, *tx, lv| {
                 if (k == s.response) continue;
                 cw = @max(cw, cols[k].name.len);
                 var buf: Out = .empty;
@@ -1122,17 +1410,27 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 vw = @max(vw, buf.items.len);
             }
             try o.appendSlice(a, "\n\n");
-            try title(a, o, "Class Level Information", cw + 4 + 6 + 4 + vw);
+            const rw: usize = if (ref_param) 9 + 4 else 0;
+            try title(a, o, "Class Level Information", cw + 4 + 6 + 4 + rw + vw);
             try o.appendSlice(a, " \n");
+            if (ref_param) {
+                try pad(a, o, cw + 4 + 10);
+                try o.appendSlice(a, "Reference\n");
+            }
             try left(a, o, "Class", cw + 4);
             try o.appendSlice(a, "Levels    ");
+            if (ref_param) try o.appendSlice(a, "Value        ");
             try o.appendSlice(a, "Values");
             try o.appendSlice(a, "\n\n");
-            for (s.classes, texts, ft.cls_levels) |k, tx, lv| {
+            for (s.classes, texts, ft.class_levels, ft.cls_ref) |k, tx, lv, rf| {
                 if (k == s.response) continue;
                 try left(a, o, cols[k].name, cw);
                 try right(a, o, try std.fmt.allocPrint(a, "{d}", .{lv.len}), 10);
                 try pad(a, o, 4);
+                if (ref_param) {
+                    try left(a, o, try levelText(a, lv[rf.?]), 9);
+                    try pad(a, o, 4);
+                }
                 try left(a, o, tx, vw);
                 try o.append(a, '\n');
             }
@@ -1159,7 +1457,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try pad(a, o, 4 + yw + 4 + 9 - 5);
             try o.appendSlice(a, "Total\n       Value    ");
             // SAS 9.4 batched run: a character response is left-aligned.
-            const char_resp = cols[s.response].type != .num;
+            // SAS 9.4 batched run: a formatted numeric response too.
+            const char_resp = cols[s.response].type != .num or explicitFormat(cols[s.response]) != null;
             if (char_resp) try left(a, o, rname, yw) else try right(a, o, rname, yw);
             try o.appendSlice(a, "    Frequency\n\n");
             for ([_][]const u8{ lv0, lv1 }, 0..) |lv, k| {
@@ -1226,12 +1525,20 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             }
             var nw: usize = 9;
             for (ft.names) |nm| nw = @max(nw, nm.len);
-            // ponytail: SAS widens the Estimate column by one in its 12- and
-            // 21-row tables with an aliased row, not in 7- or 8-row ones (nor
-            // in an 11-row table without aliasing); the true rule is unknown,
-            // this reproduces all 40 SAS 9.4 reference tables seen so far.
-            const ew: usize = if (any_aliased and ft.names.len >= 10) 9 else 8;
-            const width = nw + 4 + ew + 4 + 8 + 4 + 5 + 4 + 7 + 4 + 8;
+            // ponytail: SAS widens the Estimate column by one in its 11-, 12-
+            // and 21-row tables with an aliased row, not in 7-, 8-, 9- or
+            // 10-row ones (2026-11-29 batched run: 9 and 10 aliased rows stay
+            // 8 wide, 11 aliased rows widen), nor in an 11-row table without
+            // aliasing; the true rule is unknown, "aliased and >= 11 rows"
+            // reproduces all 60 SAS 9.4 reference tables seen so far.
+            const ew: usize = if (any_aliased and ft.names.len >= 11) 9 else 8;
+            const width = nw + 4 + ew + 4 + 8 + 4 + 5 + 4 + 7 + 4 + 8 + @as(usize, if (s.cl) 25 else 0);
+            const resid_df = ft.g.freq_used - @as(f64, @floatFromInt(ft.rank));
+            if (s.ddfm_residual and !(resid_df > 0)) return gap(cx, 0, "DDFM=RESIDUAL with no residual degrees of freedom is not verified", .{});
+            const pct = (1 - s.alpha) * 100;
+            if (s.cl and pct != @round(pct)) return gap(cx, 0, "a confidence level that is not a whole percentage is not verified", .{});
+            const crit = if (s.ddfm_residual) ui.tQuantile(1 - s.alpha / 2, resid_df) else fns.distQuantile(.normal, 1 - s.alpha / 2, &.{}).?;
+            const df_text = if (s.ddfm_residual) try std.fmt.allocPrint(a, "{d}", .{resid_df}) else "Infty";
             try o.appendSlice(a, "\n\n");
             try title(a, o, "Parameter Estimates", width);
             try o.appendSlice(a, " \n");
@@ -1239,20 +1546,28 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try o.appendSlice(a, "Standard\n");
             try left(a, o, "Parameter", nw);
             try right(a, o, "Estimate", ew + 4);
-            try o.appendSlice(a, "       Error       DF    t Value    Pr > |t|\n\n");
+            try o.appendSlice(a, "       Error       DF    t Value    Pr > |t|");
+            if (s.cl) try o.print(a, "    {d}% Confidence Limits", .{@as(u64, @intFromFloat(pct))});
+            try o.appendSlice(a, "\n\n");
             for (ft.names, ft.beta, ft.se, ft.aliased) |nm, b, se, al| {
                 try left(a, o, nm, nw);
                 if (al) {
                     try right(a, o, "0", ew + 4);
-                    try o.appendSlice(a, "           .        .        .         .    \n");
+                    try o.appendSlice(a, "           .        .        .         .    ");
+                    if (s.cl) try o.appendSlice(a, "           .            .");
+                    try o.append(a, '\n');
                     continue;
                 }
                 const tv = b / se;
                 try right(a, o, try estimate(cx, b), ew + 4);
                 try right(a, o, try estimate(cx, se), 12);
-                try o.appendSlice(a, "    Infty");
+                try right(a, o, df_text, 9);
                 try right(a, o, try tValue(cx, tv), 11);
-                try right(a, o, try pvalue(a, lf.chiTail(tv * tv, 1)), 12);
+                try right(a, o, try pvalue(a, if (s.ddfm_residual) ui.tProbability(tv, resid_df) else lf.chiTail(tv * tv, 1)), 12);
+                if (s.cl) {
+                    try right(a, o, try estimate(cx, b - crit * se), 12);
+                    try right(a, o, try estimate(cx, b + crit * se), 13);
+                }
                 try o.append(a, '\n');
             }
         }
@@ -1338,6 +1653,34 @@ test "STAT-HPLOGISTIC-003 response order options and CLASS level combinations" {
     try std.testing.expectEqual(@as(usize, 6), k);
     try std.testing.expectEqual([2]usize{ 0, 1 }, seen[1]);
     try std.testing.expectEqual([2]usize{ 1, 0 }, seen[2]);
+}
+
+test "STAT-HPLOGISTIC-003 CLASS ORDER= and DESCENDING level orders" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Column 0 in data order q, r, p, q (SAS 9.4 batched run A04/A14 shape).
+    const q = [_]Value{.{ .str = "q" }};
+    const r = [_]Value{.{ .str = "r" }};
+    const p = [_]Value{.{ .str = "p" }};
+    const rows = [_][]const Value{ &q, &r, &p, &q };
+    const used = [_]usize{ 0, 1, 2, 3 };
+    const s: Spec = .{ .ds = undefined, .data_name = "" };
+    const text = struct {
+        fn f(al: A, v: []Value) ![]const u8 {
+            var o: Out = .empty;
+            for (v) |x| try o.appendSlice(al, x.str);
+            return o.items;
+        }
+    }.f;
+    try std.testing.expectEqualStrings("pqr", try text(a, (try orderedLevels(a, s, 0, .formatted, false, &rows, &used)).?));
+    try std.testing.expectEqualStrings("rqp", try text(a, (try orderedLevels(a, s, 0, .formatted, true, &rows, &used)).?));
+    try std.testing.expectEqualStrings("qrp", try text(a, (try orderedLevels(a, s, 0, .data, false, &rows, &used)).?));
+    try std.testing.expectEqualStrings("prq", try text(a, (try orderedLevels(a, s, 0, .data, true, &rows, &used)).?));
+    // FREQ: q (2) first; r/p tie -> null (gap); FREQDATA breaks it by data order.
+    try std.testing.expect((try orderedLevels(a, s, 0, .freq, false, &rows, &used)) == null);
+    try std.testing.expectEqualStrings("qrp", try text(a, (try orderedLevels(a, s, 0, .freqdata, false, &rows, &used)).?));
+    try std.testing.expectEqualStrings("qpr", try text(a, (try orderedLevels(a, s, 0, .freqformatted, false, &rows, &used)).?));
 }
 
 test {
