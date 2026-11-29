@@ -4159,6 +4159,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     }
 
     if (native_graphics_session) |graphics| try graphics.flush();
+    try sas.listing_center.disclose(diags, proc, out.items.len > titles_end); // STAT-CENTER-001
     try ods_capture.finish(lib, diags);
     if (unrouted_named and discard.items.len > titles_end)
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC {s}; its listing was not printed", .{proc});

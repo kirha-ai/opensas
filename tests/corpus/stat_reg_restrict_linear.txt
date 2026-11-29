@@ -4,4 +4,5 @@
 words The REG Procedure Model: MODEL1 Dependent Variable: y NOTE: Restrictions have been applied to parameter estimates. Number of Observations Read 4 Number of Observations Used 4 Analysis of Variance Sum of Mean Source DF Squares Square F Value Pr > F Model 0 0 . . . Error 3 56.00000 18.66667 Corrected Total 3 56.00000 Root MSE 4.32049 R-Square 0.0000 Dependent Mean 10.00000 Adj R-Sq 0.0000 Coeff Var 43.20494 Parameter Estimates Parameter Standard Variable DF Estimate Error t Value Pr > |t| Intercept 1 10.00000 2.16025 4.63 0.0190 x 1 0 0 . . z 1 0 0 . . RESTRICT -1 22.00000 13.66260 1.61 0.0703* RESTRICT -1 14.00000 13.66260 1.02 0.4084* * Probability computed using beta distribution. PARMS 10.00000 0.00000 0.00000 4.32049 COV Intercept 4.66667 0.00000 0.00000 4.32049 COV x 0.00000 0.00000 0.00000 4.32049 COV z 0.00000 0.00000 0.00000 4.32049
 stderr-count 0 ERROR:
 stderr-count 0 WARNING:
-stderr-count 0 \n
+stderr-count 1 \n
+stderr-count 1 NOTE: The PROC REG listing is printed in the NOCENTER layout; opensas does not centre it under OPTIONS CENTER (STAT-CENTER-001).
