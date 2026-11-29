@@ -175,8 +175,10 @@ fn group(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, line: usize, grid: *
     const a = @intFromEnum(first);
     const b = @intFromEnum(second);
     if (seen) {
-        // Verified in SAS 9.4 only for repeated matched groups.
-        if (!g.matched or grid.link[a] == null) return proc.failGap(cx.diags, line, "PROC POWER: repeating a crossed " ++ option ++ " specification is not implemented", .{});
+        // SAS 9.4 (2026-11-29 runs): repeated matched groups extend the list;
+        // a repeated crossing or a mixture of the two forms is an error.
+        if (g.matched != (grid.link[a] != null)) return invalid(cx, line, "The two varieties of the " ++ option ++ " option cannot be used simultaneously");
+        if (!g.matched) return invalid(cx, line, "The " ++ option ++ " option must contain exactly 2 groups");
         grid.axes[a] = try std.mem.concat(cx.arena, ?f64, &.{ grid.axes[a], g.first });
         grid.axes[b] = try std.mem.concat(cx.arena, ?f64, &.{ grid.axes[b], g.second });
     } else {
@@ -616,8 +618,11 @@ test "STAT-POWER-001 grouped means and weights: declarations, conflicts and allo
         .{ .options = "meandiff=1 groupweights=(1 2) ntotal=31", .code = 2 },
         .{ .options = "meandiff=1 ntotal=31", .code = 2 },
         .{ .options = "meandiff=1 ntotal=30.5", .code = 2 },
-        // Verified only for repeated matched groups.
-        .{ .options = "groupmeans=13 | 14 groupmeans=13 | 15 ntotal=30", .code = 2 },
+        // SAS: "The GROUPMEANS option must contain exactly 2 groups." and
+        // "The two varieties of the GROUPMEANS option cannot be used simultaneously."
+        .{ .options = "groupmeans=13 | 14 groupmeans=13 | 15 ntotal=30", .code = 1 },
+        .{ .options = "groupmeans=(13 14) groupmeans=12 | 15 16 ntotal=30", .code = 1 },
+        .{ .options = "meandiff=1 groupweights=1 | 2 groupweights=(1 3) ntotal=30", .code = 1 },
         .{ .options = "meandiff=1 groupns=(10 20) ntotal=30", .code = 2 },
         .{ .options = "meandiff=1 npergroup=15 ntotal=30", .code = 2 },
     }) |c| {
