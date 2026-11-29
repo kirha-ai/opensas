@@ -1,6 +1,8 @@
-/* expect-rc: 2
- * STAT-CAUSALMED-003: a valid CAUSALMED form that stays a loud D-009 gap
- * with no output: a three-level CLASS mediator. Invented data.
+/* expect-rc: 1
+ * STAT-CAUSALMED-003: a three-level CLASS mediator is a SAS user error
+ * (SAS 9.4 probe 2026-11-29: "PROC CAUSALMED does not support categorical
+ * mediator variable (...) with more than 2 class levels."; was a loud gap
+ * before that evidence). Invented data.
  */
 options nodate nonumber nocenter;
 title; footnote;

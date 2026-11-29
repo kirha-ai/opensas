@@ -292,7 +292,10 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     // Continuous treatment, CLASS variable options, PROC display options,
     // ALPHA=, DECOMP=2, CASECONTROL, non-default DIST=, EVALUATE covariate
     // assignments and options, COVAR interactions.
-    try env.runGap("proc causalmed data=s; class m y;" ++ tail);
+    // A continuous treatment is implemented by STAT-CAUSALMED-003 (SAS 9.4
+    // probe 2026-11-29, binary outcome and mediator: every token matches);
+    // with DECOMP it stays a gap.
+    try env.runGap("proc causalmed data=s decomp; class m y;" ++ tail);
     // (CLASS variable options are implemented by STAT-CAUSALMED-003; PARAM=
     // is not a CAUSALMED CLASS option, pp.2382-2383.)
     try env.fails("proc causalmed data=s; class t m y / param=ref;" ++ tail, false);
