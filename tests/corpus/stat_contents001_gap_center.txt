@@ -1,3 +1,0 @@
-# corpus assertions
-empty-listing
-stderr-count 1 PROC CONTENTS: the Position listing under OPTIONS CENTER (only NOCENTER is verified) is not implemented

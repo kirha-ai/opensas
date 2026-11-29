@@ -1,4 +1,0 @@
-# corpus assertions
-stdout-count 0 The CONTENTS Procedure
-stdout-count 0 Variables in Creation Order
-stderr-count 1 PROC CONTENTS: the Position listing under OPTIONS CENTER (only NOCENTER is verified) is not implemented
