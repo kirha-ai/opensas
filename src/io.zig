@@ -230,20 +230,62 @@ pub fn stampedMemberName(path: []const u8, bytes: []const u8) []const u8 {
 /// sets this around each INPUT; external files use their true record length.
 pub var card_image: bool = false;
 
-fn effLen(line: []const u8) usize {
-    return if (card_image) @max(line.len, 80) else line.len;
+fn effLen(li: usize, line: []const u8) usize {
+    if (!card_image) return line.len;
+    // The card width only GROWS: real SAS 9.4 reads `next` (4 bytes) FOLLOWING
+    // an 85-byte record with `@82 y $5.` as blank (no flow), but `next` BEFORE
+    // it flows to the long record (`AAAAA`). So the width is the longest record
+    // read so far, rounded up to a multiple of 80 (`card_widths`, set per
+    // DATALINES block by the executor; absent → this record alone).
+    const own = @max(80, (line.len + 79) / 80 * 80);
+    return if (li < card_widths.len) @max(own, card_widths[li]) else own;
+}
+
+/// Prefix maximum of the DATALINES record widths (see effLen).
+pub var card_widths: []const usize = &.{};
+var card_widths_src: ?[*]const []const u8 = null;
+
+/// Executor hook: (re)build `card_widths` for the DATALINES block `lines`.
+pub fn setCardBlock(a: std.mem.Allocator, lines: []const []const u8) !void {
+    if (card_widths_src == lines.ptr and card_widths.len == lines.len) return;
+    const w = try a.alloc(usize, lines.len);
+    var m: usize = 80;
+    for (lines, 0..) |l, i| {
+        m = @max(m, (l.len + 79) / 80 * 80);
+        w[i] = m;
+    }
+    card_widths = w;
+    card_widths_src = lines.ptr;
 }
 
 /// BZ sees field blanks as zeros, so on a card image the blanks past the
 /// record's text count (`1 2` with `x $ y bz4.` → y=2000, real SAS 9.4).
-fn cardPad(a: std.mem.Allocator, seg: []const u8, s: usize, w: usize) ![]const u8 {
-    if (!card_image or seg.len >= w or s >= 80) return seg;
-    const n = @min(s + w, 80) - s;
+fn cardPad(a: std.mem.Allocator, seg: []const u8, lim: usize, s: usize, w: usize) ![]const u8 {
+    if (!card_image or seg.len >= w or s >= lim) return seg;
+    const n = @min(s + w, lim) - s;
     if (n <= seg.len) return seg;
     const buf = try a.alloc(u8, n);
     @memcpy(buf[0..seg.len], seg);
     @memset(buf[seg.len..], ' ');
     return buf;
+}
+
+/// STAT-INPUT-001: the INPUT buffer holds N records, N = the largest `#n` of
+/// the statement (INFILE N= is a loud unsupported option). A backward `#n` to
+/// a record that already left the buffer is a SAS ERROR that stops the step —
+/// real SAS 9.4: `input x / y #1 z;` → "ERROR: Old line 39 wanted but SAS is
+/// at line 40.", 0 observations; `input x / y #2 z;` and `#1 x #2 y / z` read
+/// normally. It used to re-read the old record silently.
+pub fn checkOldLine(pdv: *Pdv, items: []const ast.InputItem, cur: usize, target: usize) diag.Error!void {
+    if (target >= cur) return;
+    var nbuf: usize = 1;
+    for (items) |it| {
+        const inf = if (it.name.len == 0) (it.informat orelse "") else "";
+        if (inf.len >= 2 and inf[0] == '#') nbuf = @max(nbuf, std.fmt.parseInt(usize, inf[1..], 10) catch 1);
+    }
+    if (cur - target < nbuf) return;
+    if (pdv.diags) |dg| dg.report(.err, 0, "Old line wanted but SAS is at a later line: #n asks for data record {d}, the INPUT statement is at data record {d} (the buffer holds the largest #n records).", .{ target + 1, cur + 1 }) catch {};
+    return error.ExecError;
 }
 
 fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8) []const u8 {
@@ -486,6 +528,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     eof = true;
                     break;
                 }
+                try checkOldLine(pdv, items, li, target);
                 li = target;
                 hi = @max(hi, li);
                 col = 1;
@@ -512,7 +555,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             // read is end-of-file (LOST CARD) — `eof`, which only FLOWOVER acts on.
             const rlast = if (rend >= rstart) rend else rstart;
             var raw: []const u8 = undefined;
-            if (rlast > effLen(line) and rstart >= 1) {
+            if (rlast > effLen(li, line) and rstart >= 1) {
                 if (li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
@@ -530,7 +573,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             // BUG-missovertruncover-partial: MISSOVER rejects a range the record
             // ends inside of (raw non-empty but the range end is past the line);
             // TRUNCOVER keeps the truncated partial.
-            const partial = missover and raw.len > 0 and rlast > effLen(line);
+            const partial = missover and raw.len > 0 and rlast > effLen(li, line);
             // BUG-inputcolrangecursor: advance the cursor past the range so a
             // following list / +n / w. read resumes after it (mirror of the
             // colmode branch). `raw` is a subslice of `line`; its end is the
@@ -595,7 +638,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // reads short, no flow). Window-gated to FLOWOVER like the
                 // column-range branch above.
                 // ponytail: resume column 1 — needs-oracle (F5), UNVERIFIED.
-                while (s + w > effLen(line) and li + 1 < lines.len) {
+                while (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -604,14 +647,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     col = 1;
                     s = 0;
                 }
-                if (s + w > effLen(line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
+                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = if (s < line.len) line[s..@min(s + w, line.len)] else "";
                 col += w;
                 fields.index = @min(col - 1, line.len); // BUG-inputrelcol: keep cursor == col
                 // BUG-missovertruncover-partial: the record ends MID-FIELD (seg
                 // starts inside the line but is shorter than w) — MISSOVER reads
                 // missing; TRUNCOVER keeps the truncated partial.
-                const partial = missover and seg.len > 0 and s + w > effLen(line);
+                const partial = missover and seg.len > 0 and s + w > effLen(li, line);
                 if (item.type == .char) {
                     _ = try pdv.define(item.name, .char);
                     // BUG-charinformatloud: an unknown $-informat fails loud on
@@ -625,7 +668,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     // BUG-bzstmtcolumn: BZ reads field blanks as zeros, so it must
                     // see the untrimmed field (`12  ` bz4. → 1200, all-blank → 0).
                     // readNumeric trims plain w.d itself, so only BZ needs the raw seg.
-                    const numf = if (eqi(informatName(item.informat orelse ""), "bz")) try cardPad(pdv.arena, seg, s, w) else std.mem.trim(u8, seg, " ");
+                    const numf = if (eqi(informatName(item.informat orelse ""), "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
                     const cval = if (partial) Value.missing else readNum(item.informat, numf);
                     if (!partial and cval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, cval);
@@ -645,7 +688,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s + w > effLen(line) and li + 1 < lines.len) {
+                while (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -653,14 +696,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
-                if (s + w > effLen(line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
+                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = line[s..@min(s + w, line.len)];
                 fields.index = @min(s + w, line.len);
                 col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
                 _ = try pdv.define(item.name, .char);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
-                if (missover and seg.len > 0 and s + w > effLen(line)) {
+                if (missover and seg.len > 0 and s + w > effLen(li, line)) {
                     try pdv.set(item.name, .{ .str = "" });
                     continue;
                 }
@@ -709,7 +752,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s + w > effLen(line) and li + 1 < lines.len) {
+                while (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -717,7 +760,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
-                if (s + w > effLen(line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
+                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 // After a list token the cursor rests ON the delimiter — skip
                 // blanks so `input id $ d date9.` lands on the date columns
                 // (cf_import_raw). ponytail: skips ALL blanks; a blanks-only
@@ -732,10 +775,10 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 _ = try pdv.define(item.name, .num);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
-                const partial = missover and seg.len > 0 and s + w > effLen(line);
+                const partial = missover and seg.len > 0 and s + w > effLen(li, line);
                 // BZ gets the raw field (blanks→zeros, see branch comment);
                 // everything else trims leading/trailing blanks.
-                const numf = if (eqi(numnm, "bz")) try cardPad(pdv.arena, seg, s, w) else std.mem.trim(u8, seg, " ");
+                const numf = if (eqi(numnm, "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
                 const nval = if (partial) Value.missing else readNum(item.informat, numf);
                 // NOTE-inputinvalidnote: the informat-nonconformance case too
                 // (`notadate!!` under mmddyy10.) — p.518's second definition.
@@ -877,6 +920,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                     eof = true;
                     break;
                 }
+                try checkOldLine(pdv, items, li, target);
                 li = target;
                 hi = @max(hi, li);
                 line = lines[li];
