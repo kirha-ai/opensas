@@ -253,5 +253,47 @@ test "STAT-CAUSALMED-001 SASHELP.BIRTHWGT observation counts of the chapter's de
     const c = cm.select(&s, s.input.ds.rows.items);
     try expectEqual(@as(usize, 100000), c.read);
     try expectEqual(@as(usize, 93292), c.used);
-    try env.runGap("proc causalmed data=sashelp.birthwgt decomp;" ++ stmts);
+    // The full request now runs: lines of the SAS 9.4 reference listing.
+    env.diags = diag.Diagnostics.init(a);
+    diag.resetGap();
+    var out: std.ArrayList(u8) = .empty;
+    try cm.run(env.cx(), &out, try lex.tokenize(a, "proc causalmed data=sashelp.birthwgt decomp;" ++ stmts, &env.diags));
+    try expect(!diag.gapHit());
+    for ([_][]const u8{
+        "Number of Observations Used       93292",
+        "Race                  5    White Native Hispanic Black Asian ",
+        "Odds Ratio Total Effect                        1.7071      0.2215      1.2729      2.1412       3.19      0.0014",
+        "Percentage Due to Interaction                  8.1202     19.8380    -30.7615     47.0020       0.41      0.6823",
+        "                 Portion Eliminated              0.3825      0.1556     0.07752      0.6874       2.46      0.0140",
+        "Percentage Due to Interaction                -68.5853      167.58     -397.04      259.87      -0.41      0.6823",
+        "                 Reference Interaction            5.38       13.14     -20.37      31.13       0.41      0.6824",
+        "            Low\n Ordered    Birth        Total\n   Value    Wgt      Frequency\n",
+    }) |want| if (std.mem.indexOf(u8, out.items, want) == null) {
+        std.debug.print("missing: {s}\n", .{want});
+        return error.TestUnexpectedResult;
+    };
+    try expect(hasMsg(&env, "PROC CAUSALMED is modeling the probability that Death='Yes' in the outcome model."));
+}
+
+test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay loud gaps" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    const tail = " mediator m=t; model y=t|m; covar c; run;";
+    // Continuous treatment, CLASS variable options, PROC display options,
+    // ALPHA=, DECOMP=2, CASECONTROL, non-default DIST=, EVALUATE covariate
+    // assignments and options, COVAR interactions.
+    try env.runGap("proc causalmed data=s; class m y;" ++ tail);
+    try env.runGap("proc causalmed data=s; class t(ref='0') m y;" ++ tail);
+    try env.runGap("proc causalmed data=s; class t m y / param=ref;" ++ tail);
+    try env.runGap("proc causalmed data=s pall; class t m y;" ++ tail);
+    try env.runGap("proc causalmed data=s alpha=0.1; class t m y;" ++ tail);
+    try env.runGap("proc causalmed data=s decomp=2; class t m y;" ++ tail);
+    try env.runGap("proc causalmed data=s casecontrol; class t m y;" ++ tail);
+    try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m / dist=normal; covar c; run;");
+    try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c; evaluate 'x' c=2; run;");
+    try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c; evaluate 'x' m='1' / pshort; run;");
+    try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c*c; run;");
+    // A three-level role is outside the binary path.
+    try env.runGap("proc causalmed data=s; class t m c; mediator m=t; model c=t|m; run;");
 }

@@ -194,6 +194,7 @@ test {
     _ = @import("stat/iclifetest.zig");
     _ = @import("stat/causalmed_tests.zig");
     _ = @import("stat/causalmed.zig");
+    _ = @import("stat/causalmed_effects.zig");
     _ = @import("stat/mds.zig");
     _ = @import("stat/aceclus.zig");
     _ = @import("stat/loess.zig");

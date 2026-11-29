@@ -8,11 +8,19 @@
 //! Guide (one-based physical PDF pages): PROC statement pp.2373-2379, BY
 //! pp.2381-2382, FREQ p.2388, WEIGHT pp.2391-2392.
 //!
-//! ponytail: no listing yet. Every table of the default listing depends on the
-//! mediator / outcome model fits and the effect estimation (STAT-CAUSALMED-002,
-//! -003, -004, -007), so after a complete parse and observation selection the
-//! step ends in a loud D-009 gap and prints NOTHING; no partial or approximate
-//! numbers are ever displayed.
+//! The listing (Model Information, observation counts, Class Level
+//! Information, response / mediator / treatment profiles, Summary of Effects,
+//! the DECOMP tables and EVALUATE summaries) is implemented for the default
+//! binary-logit path: CLASS binary outcome, mediator and treatment, main-effect
+//! CLASS or continuous covariates, CLASS /DESCENDING, DECOMP, NOPRINT, FREQ,
+//! WEIGHT, BY and EVALUATE with a mediator level (cycle blocker: the parts of
+//! STAT-CAUSALMED-002/-003/-004/-005/-007 the chapter's default example needs;
+//! those tickets stay open). Effects: causalmed_effects.zig.
+//!
+//! ponytail: every other model, option or display (continuous or multi-level
+//! roles, other DIST=/LINK=, CLASS options, PALL/PSHORT..., ALPHA=, DECOMP=2|3,
+//! CASECONTROL, BOOTSTRAP, STD, other EVALUATE assignments) ends in a loud
+//! D-009 gap before anything is printed.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -64,12 +72,27 @@ pub const Spec = struct {
     /// Distinct variables of the COVAR effects, first-appearance order.
     covars: []const usize = &.{},
     evaluate: usize = 0,
+    evaluations: []const Evaluate = &.{},
+    /// CLASS /DESCENDING (the only CLASS option implemented here).
+    class_desc: bool = false,
+    /// First unsupported construct seen while parsing (reported as a gap
+    /// when the step runs, after the user-error checks).
+    unsupported: ?Unsupported = null,
     freq: ?usize = null,
     weight: ?usize = null,
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
 };
+
+/// EVALUATE 'label' with a controlled mediator level (p.2384-2388, Table
+/// 38.5); other assignments and options are STAT-CAUSALMED-007 gaps.
+pub const MStar = union(enum) { default, first, last, level: []const u8 };
+pub const Evaluate = struct { label: []const u8, mstar: MStar = .default, mstar_key: ?[]const u8 = null, nodecomp: bool = false, line: usize = 0 };
+pub const Unsupported = struct { line: usize, what: []const u8 };
+fn unsupported(s: *Spec, l: usize, what: []const u8) void {
+    if (s.unsupported == null) s.unsupported = .{ .line = l, .what = what };
+}
 
 fn at(t: []const Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -213,6 +236,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     var mediator_seen = false;
     var covar_seen = false;
     var model_effects: std.ArrayList(usize) = .empty;
+    var evals: std.ArrayList(Evaluate) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
@@ -240,8 +264,15 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
                 j += 1;
                 if (at(t, j, .lparen)) j = proc.skipParen(t, j);
             }
-            // CLASS options (pp.2382-2383) are parsed by STAT-CAUSALMED-003;
-            // their effect is reached only through the fits, which gap below.
+            // CLASS options (pp.2382-2383): only a global /DESCENDING is
+            // implemented; the others are STAT-CAUSALMED-003.
+            for (t[i + 1 .. j]) |tk| if (tk.tag == .lparen) unsupported(&s, l, "CLASS variable options (STAT-CAUSALMED-003)");
+            if (at(t, j, .slash)) {
+                j += 1;
+                while (j < end) : (j += 1) {
+                    if (kw(t, j, "descending") or kw(t, j, "desc")) s.class_desc = true else unsupported(&s, l, "CLASS statement options other than DESCENDING (STAT-CAUSALMED-003)");
+                }
+            }
         } else if (eq(word, "mediator")) {
             // p.2388: exactly one MEDIATOR mediator=treatment.
             if (mediator_seen) return userErr(cx, l, "only one MEDIATOR statement is allowed", .{});
@@ -285,6 +316,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             covar_seen = true;
             var j = i + 1;
             while (j < end) {
+                if (!at(t, j, .name)) unsupported(&s, l, "COVAR effects other than main effects (STAT-CAUSALMED-003)");
                 if (at(t, j, .name)) {
                     try appendDistinct(a, &covars, try column(cx, ds, t[j], "COVAR"));
                 } else if (!(at(t, j, .star) or at(t, j, .pipe) or at(t, j, .lparen) or at(t, j, .rparen) or at(t, j, .at) or at(t, j, .number))) return invalid(cx, t, j);
@@ -294,6 +326,27 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             // Assignments and options are STAT-CAUSALMED-007.
             if (!at(t, i + 1, .string)) return userErr(cx, l, "the EVALUATE statement requires a quoted label", .{});
             s.evaluate += 1;
+            var ev: Evaluate = .{ .label = t[i + 1].text, .line = l };
+            var j = i + 2;
+            while (j < end and !at(t, j, .slash)) {
+                // Only a mediator-level assignment (vname / _MEDIATOR / _MSTAR).
+                if (at(t, j, .name) and at(t, j + 1, .eq) and j + 2 < end) {
+                    if (ev.mstar_key != null) unsupported(&s, l, "more than one EVALUATE assignment (STAT-CAUSALMED-007)");
+                    ev.mstar_key = t[j].text;
+                    if (at(t, j + 2, .string)) ev.mstar = .{ .level = t[j + 2].text } else if (kw(t, j + 2, "first")) ev.mstar = .first else if (kw(t, j + 2, "last")) ev.mstar = .last else unsupported(&s, l, "EVALUATE mediator values other than 'level', FIRST or LAST (STAT-CAUSALMED-007)");
+                    j += 3;
+                } else {
+                    unsupported(&s, l, "EVALUATE assignments other than the mediator level (STAT-CAUSALMED-007)");
+                    break;
+                }
+            }
+            if (at(t, j, .slash)) {
+                j += 1;
+                while (j < end) : (j += 1) {
+                    if (kw(t, j, "nodecomp")) ev.nodecomp = true else unsupported(&s, l, "EVALUATE options other than NODECOMP (STAT-CAUSALMED-007)");
+                }
+            }
+            try evals.append(a, ev);
         } else if (eq(word, "freq") or eq(word, "weight")) {
             const is_freq = eq(word, "freq");
             if (end != i + 2 or !at(t, i + 1, .name)) return userErr(cx, l, "the {s} statement takes exactly one variable", .{word});
@@ -337,6 +390,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     s.notsorted = pb.notsorted;
     s.class = class.items;
     s.covars = covars.items;
+    s.evaluations = evals.items;
     return s;
 }
 
@@ -380,13 +434,265 @@ pub fn select(s: *const Spec, rows: []const []const Value) Counts {
     return c;
 }
 
+
+// ── Fits, effects and listing (binary outcome and mediator, logit links) ──
+
+const levels = @import("class_levels.zig");
+const logit = @import("logistic_fit.zig");
+const eff = @import("causalmed_effects.zig");
+
+fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
+    const text = try std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
+    if (text[0] == '-' and std.mem.indexOfAny(u8, text, "123456789") == null) return text[1..];
+    return text;
+}
+/// The D-style estimate / standard error / limit columns. SAS 9.4 reference
+/// (this ticket's listings and the 2026-11-29 probe): four significant digits
+/// below 1 (0.03432, 0.08810, -0.04688), four decimals in [1, 100) (48.7165,
+/// -30.7615), two decimals in [100, 1000) (167.58, -397.04, -374.60).
+fn dfmt(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
+    const ax = @abs(x);
+    // ponytail: |x| >= 1000, |x| < 0.001 and 0 are not verified against SAS.
+    if (!(ax >= 0.001 and ax < 999.995)) return gap(cx, 0, "displaying an effect estimate, standard error or limit of {d} (outside 0.001 <= |x| < 1000) is not verified", .{x});
+    if (ax >= 99.99995) return fixed(cx.arena, x, 2);
+    if (ax >= 0.99995) return fixed(cx.arena, x, 4);
+    var d: usize = if (ax >= 0.1) 4 else if (ax >= 0.01) 5 else 6;
+    if (d > 4) {
+        const lim = std.math.pow(f64, 10, -@as(f64, @floatFromInt(d - 4)));
+        const r = @round(ax * std.math.pow(f64, 10, @floatFromInt(d))) / std.math.pow(f64, 10, @floatFromInt(d));
+        if (r >= lim) d -= 1;
+    }
+    return fixed(cx.arena, x, d);
+}
+fn pvalue(a: A, p: f64) ![]const u8 {
+    if (p < 0.0001) return "<.0001";
+    return fixed(a, p, 4);
+}
+fn pad(a: A, out: *Out, text: []const u8, w: usize, right: bool) !void {
+    if (right) try out.appendNTimes(a, ' ', w -| text.len);
+    try out.appendSlice(a, text);
+    if (!right) try out.appendNTimes(a, ' ', w -| text.len);
+}
+fn endLine(a: A, out: *Out) !void {
+    while (out.items.len > 0 and out.items[out.items.len - 1] == ' ') out.items.len -= 1;
+    try out.append(a, '\n');
+}
+/// Centre `text` over `width`; `up` rounds an odd slack up (both occur in the
+/// SAS 9.4 reference, per table).
+fn centered(a: A, out: *Out, text: []const u8, width: usize, up: bool) !void {
+    try out.appendNTimes(a, ' ', (width + @intFromBool(up) -| text.len) / 2);
+    try out.appendSlice(a, text);
+    try out.append(a, '\n');
+}
+fn dsName(a: A, ds: *const Dataset) ![]const u8 {
+    const upper = try std.ascii.allocUpperString(a, ds.name);
+    if (std.mem.indexOfScalar(u8, upper, '.') != null) return upper;
+    return std.fmt.allocPrint(a, "WORK.{s}", .{upper});
+}
+fn levelLabel(l: levels.Level) []const u8 {
+    return std.mem.trim(u8, l.label, " ");
+}
+fn numText(a: A, v: f64) ![]const u8 {
+    if (v == @floor(v) and @abs(v) < 1e15) return std.fmt.allocPrint(a, "{d}", .{@as(i64, @intFromFloat(v))});
+    return std.fmt.allocPrint(a, "{d}", .{v});
+}
+fn byLine(a: A, out: *Out, ds: *const Dataset, row: []const Value, cols: []const usize) !void {
+    var tmp: Out = .empty;
+    try by.appendLine(a, &tmp, @constCast(ds), row, cols);
+    try out.append(a, '\n');
+    try out.appendSlice(a, std.mem.trimStart(u8, std.mem.trim(u8, tmp.items, "\n"), " "));
+    try out.append(a, '\n');
+}
+
+/// Profile column heading of a variable name. SAS 9.4 reference: names of up
+/// to 7 characters stay on one line (Death, Smoking); LowBirthWgt is split at
+/// its lower-to-upper case boundaries (Low / Birth / Wgt). Other lengths are
+/// not verified.
+fn headingPieces(cx: proc.ProcCtx, name: []const u8) diag.Error![]const []const u8 {
+    const a = cx.arena;
+    if (name.len <= 7) return a.dupe([]const u8, &.{name});
+    var pieces: std.ArrayList([]const u8) = .empty;
+    var start: usize = 0;
+    for (1..name.len) |k| if (std.ascii.isLower(name[k - 1]) and std.ascii.isUpper(name[k])) {
+        try pieces.append(a, name[start..k]);
+        start = k;
+    };
+    try pieces.append(a, name[start..]);
+    if (name.len < 11 or pieces.items.len < 2) return gap(cx, 0, "the profile column heading for variable {s} is not verified", .{name});
+    return pieces.items;
+}
+
+const Role = struct { lv: levels.Levels, weight: []const f64 };
+
+fn renderProfile(cx: proc.ProcCtx, out: *Out, title: []const u8, name: []const u8, r: Role, weighted: bool, note: ?[]const u8) diag.Error!void {
+    const a = cx.arena;
+    const pieces = try headingPieces(cx, name);
+    var vw: usize = 0;
+    for (pieces) |p| vw = @max(vw, p.len);
+    for (r.lv.levels) |l| vw = @max(vw, levelLabel(l).len);
+    const width = 8 + 4 + vw + 4 + 9 + @as(usize, if (weighted) 12 else 0);
+    try out.appendSlice(a, "\n\n");
+    try centered(a, out, title, width, true);
+    try out.appendSlice(a, " \n");
+    // Heading rows bottom-aligned: the last piece sits on the "Value" row.
+    const rows_n = @max(pieces.len, 2);
+    for (0..rows_n) |row| {
+        const from_bottom = rows_n - 1 - row;
+        try pad(a, out, if (from_bottom == 1) "Ordered" else if (from_bottom == 0) "Value" else "", 8, true);
+        try out.appendNTimes(a, ' ', 4);
+        const piece: []const u8 = if (from_bottom < pieces.len) pieces[pieces.len - 1 - from_bottom] else "";
+        try pad(a, out, piece, vw, false);
+        try out.appendNTimes(a, ' ', 4);
+        try pad(a, out, if (from_bottom == 1) "Total" else if (from_bottom == 0) "Frequency" else "", 9, true);
+        if (weighted) try pad(a, out, if (from_bottom == 1) "Total" else if (from_bottom == 0) "Weight" else "", 12, true);
+        try endLine(a, out);
+    }
+    try out.append(a, '\n');
+    for (r.lv.levels, 0..) |l, k| {
+        try pad(a, out, try numText(a, @floatFromInt(k + 1)), 8, true);
+        try out.appendNTimes(a, ' ', 4);
+        try pad(a, out, levelLabel(l), vw, false);
+        try out.appendNTimes(a, ' ', 4);
+        try pad(a, out, try numText(a, l.frequency), 9, true);
+        if (weighted) try pad(a, out, try numText(a, r.weight[k]), 12, true);
+        try endLine(a, out);
+    }
+    if (note) |n| {
+        try out.append(a, '\n');
+        try out.appendSlice(a, n);
+        try out.append(a, '\n');
+    }
+}
+
+fn heading(a: A, out: *Out) !void {
+    try out.appendSlice(a, "\nThe CAUSALMED Procedure\n\n");
+}
+
+const Stat = struct { est: f64, se: f64, null_value: f64 };
+
+fn statRow(cx: proc.ProcCtx, out: *Out, st: Stat, z_crit: f64, pct: bool) diag.Error!void {
+    const a = cx.arena;
+    const lo = st.est - z_crit * st.se;
+    const hi = st.est + z_crit * st.se;
+    if (!(st.se > 0) or !std.math.isFinite(st.est)) return gap(cx, 0, "an effect with a zero or undefined standard error is not verified", .{});
+    const z = (st.est - st.null_value) / st.se;
+    const p = logit.chiTail(z * z, 1);
+    if (pct) {
+        for ([_]f64{ st.est, st.se, lo, hi }, [_]usize{ 11, 12, 11, 11 }) |v, w| {
+            if (!(@abs(v) < 9999.995)) return gap(cx, 0, "a percentage of {d} is not verified", .{v});
+            try pad(a, out, try fixed(a, v, 2), w, true);
+        }
+    } else {
+        for ([_]f64{ st.est, st.se, lo, hi }) |v| try pad(a, out, try dfmt(cx, v), 12, true);
+    }
+    if (!(@abs(z) < 9999.995)) return gap(cx, 0, "a Z statistic of {d} is not verified", .{z});
+    try pad(a, out, try fixed(a, z, 2), 11, true);
+    try pad(a, out, try pvalue(a, p), 12, true);
+    try endLine(a, out);
+}
+
+const comp_rows = [_]struct { []const u8, []const u8, eff.Comp }{
+    .{ "NDE+NIE", "Natural Direct", .nde },
+    .{ "", "Natural Indirect", .nie },
+    .{ "CDE+PE", "Controlled Direct", .cde },
+    .{ "", "Portion Eliminated", .pe },
+    .{ "TDE+PIE", "Total Direct", .tde },
+    .{ "", "Pure Indirect", .pie },
+    .{ "NDE+PIE+IMD", "Natural Direct", .nde },
+    .{ "", "Pure Indirect", .pie },
+    .{ "", "Mediated Interaction", .imd },
+    .{ "CDE+PIE+PAI", "Controlled Direct", .cde },
+    .{ "", "Pure Indirect", .pie },
+    .{ "", "Portion Due to Interaction", .pai },
+    .{ "Four-Way", "Controlled Direct", .cde },
+    .{ "", "Reference Interaction", .irf },
+    .{ "", "Mediated Interaction", .imd },
+    .{ "", "Pure Indirect", .pie },
+};
+const decomp_note = "Note: NDE=CDE+IRF, NIE=PIE+IMD, PAI=IRF+IMD, PE=PAI+PIE, TDE=CDE+PAI.";
+
+/// Summary of Effects, then (with decompositions) the two decomposition
+/// tables, each on its own page.
+fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset, by_row: ?[]const Value, q: [eff.n_params]f64, cov: [eff.n_params * eff.n_params]f64, mstar: f64, label: ?[]const u8, decomp: bool) diag.Error!void {
+    const a = cx.arena;
+    const v = eff.compute(q, mstar);
+    const flat = v.flat();
+    const se = eff.standardErrors(q, mstar, cov);
+    const zc: f64 = 1.959963984540054;
+    const suffix: []const u8 = if (label) |l| try std.fmt.allocPrint(a, ": {s}", .{l}) else "";
+    if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
+    try heading(a, out);
+    try centered(a, out, try std.fmt.allocPrint(a, "Summary of Effects{s}", .{suffix}), 112, false);
+    try out.appendSlice(a, " \n");
+    try out.appendSlice(a, "                                                         Standard          Wald 95% \n");
+    try out.appendSlice(a, "                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|\n\n");
+    for (eff.summary_labels, 0..) |lb, k| {
+        try pad(a, out, lb, 41, false);
+        try statRow(cx, out, .{ .est = flat[k], .se = se[k], .null_value = eff.nullValue(k) }, zc, false);
+    }
+    if (!decomp) return;
+    if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
+    try heading(a, out);
+    try centered(a, out, try std.fmt.allocPrint(a, "Decompositions of Total Excess Relative Risk{s}", .{suffix}), 114, true);
+    try out.appendSlice(a, "                                                           Standard          Wald 95% \n");
+    try out.appendSlice(a, "Decomposition    Excess Relative Risk          Estimate       Error      Confidence Limits           Z    Pr > |Z|\n\n");
+    for (comp_rows) |cr| {
+        const k = @intFromEnum(cr[2]);
+        try pad(a, out, cr[0], 17, false);
+        try pad(a, out, cr[1], 26, false);
+        try statRow(cx, out, .{ .est = flat[11 + k], .se = se[11 + k], .null_value = 0 }, zc, false);
+    }
+    const te = @intFromEnum(eff.Comp.te);
+    try pad(a, out, "Total", 17, false);
+    try pad(a, out, "Excess Relative Risk", 26, false);
+    try statRow(cx, out, .{ .est = flat[11 + te], .se = se[11 + te], .null_value = 0 }, zc, false);
+    try out.append(a, '\n');
+    try centered(a, out, decomp_note, 114, false);
+
+    if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
+    try heading(a, out);
+    try centered(a, out, try std.fmt.allocPrint(a, "Percentage Decompositions of Total Excess Relative Risk{s}", .{suffix}), 111, true);
+    try out.appendSlice(a, " \n");
+    try out.appendSlice(a, "                                                          Standard         Wald 95% \n");
+    try out.appendSlice(a, "Decomposition    Excess Relative Risk          Percent       Error     Confidence Limits          Z    Pr > |Z|\n\n");
+    for (comp_rows) |cr| {
+        const k = @intFromEnum(cr[2]);
+        try pad(a, out, cr[0], 17, false);
+        try pad(a, out, cr[1], 26, false);
+        try statRow(cx, out, .{ .est = flat[11 + eff.n_comp + k], .se = se[11 + eff.n_comp + k], .null_value = 0 }, zc, true);
+    }
+    try out.append(a, '\n');
+    try centered(a, out, decomp_note, 111, false);
+}
+
+/// One row's selection under the rules of `select` (kept in step with it).
+fn rowUsed(s: *const Spec, row: []const Value) struct { used: bool, f: f64, w: f64 } {
+    var ok = !selection.missing(row[s.outcome]) and !selection.missing(row[s.treatment]) and !selection.missing(row[s.mediator]);
+    for (s.covars) |ci| ok = ok and !selection.missing(row[ci]);
+    var f: f64 = 1;
+    if (s.freq) |fc| {
+        const v = row[fc].num;
+        if (std.math.isNan(v) or v < 1) ok = false else f = @trunc(v);
+    }
+    var w: f64 = 1;
+    if (s.weight) |wc| {
+        const v = row[wc].num;
+        if (std.math.isNan(v) or v < 0) ok = false else w = v;
+    }
+    return .{ .used = ok, .f = f, .w = w };
+}
+
+fn classIndex(s: *const Spec, col: usize) ?usize {
+    return std.mem.indexOfScalar(usize, s.class, col);
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
-    _ = out;
     const a = cx.arena;
     const s = try parse(cx, toks);
     const ds = s.input.ds;
+    const cols = ds.columns.items;
     const l0 = line(toks, 0);
-    // BY sorting is checked (an unsorted input is a user error) before the gap.
+    // BY sorting is checked (an unsorted input is a user error) before any gap.
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     var total: Counts = .{};
     for (groups) |grp| {
@@ -397,5 +703,276 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     }
     // SAS 9.4 (verified, WHERE selecting nothing): this error and no output.
     if (total.used == 0) return cx.diags.fail(error.ParseError, l0, "No valid observations due to invalid or missing values in the outcome, mediator, treatment, explanatory, weight, or frequency variable.", .{});
-    return gap(cx, l0, "causal mediation model fitting and effect estimation are not implemented (STAT-CAUSALMED-002/-003/-004/-007); {d} observations read, {d} used in {d} BY group(s); no output is printed", .{ total.read, total.used, groups.len });
+
+    // Implemented path: binary CLASS outcome / mediator / treatment, logit
+    // links, main-effect covariates, the default PROC options plus DECOMP and
+    // NOPRINT, EVALUATE with a mediator level. Everything else stays loud.
+    if (s.unsupported) |u| return gap(cx, u.line, "{s} is not implemented", .{u.what});
+    if (s.alpha != 0.05) return gap(cx, l0, "ALPHA= other than 0.05 is not verified (STAT-CAUSALMED-002)", .{});
+    if (s.decomp != null and s.decomp.? != 4) return gap(cx, l0, "DECOMP=2 and DECOMP=3 are not implemented (STAT-CAUSALMED-005)", .{});
+    if (s.casecontrol) return gap(cx, l0, "CASECONTROL is not implemented (STAT-CAUSALMED-005)", .{});
+    if (s.pall or s.pmedmod or s.poutcomemod or s.pshort or s.psummary) return gap(cx, l0, "the PALL, PMEDMOD, POUTCOMEMOD, PSHORT and PSUMMARY displays are not implemented (STAT-CAUSALMED-008)", .{});
+    if (s.order != .formatted or s.rorder != .formatted) return gap(cx, l0, "ORDER= and RORDER= other than FORMATTED are not implemented (STAT-CAUSALMED-003)", .{});
+    if (s.vardef != .df or s.singular != null or s.namelen != 20 or s.descending) return gap(cx, l0, "the VARDEF=, SINGULAR=, NAMELEN= and DESCENDING PROC options are not implemented (STAT-CAUSALMED-003/-004)", .{});
+    if ((s.dist != null and s.dist.? != .binary) or (s.link != null and s.link.? != .logit)) return gap(cx, l0, "outcome models other than DIST=BIN LINK=LOGIT are not implemented (STAT-CAUSALMED-004)", .{});
+    for ([_]usize{ s.outcome, s.mediator, s.treatment }) |ci| if (classIndex(&s, ci) == null)
+        return gap(cx, l0, "a continuous outcome, mediator or treatment variable ({s}) is not implemented (STAT-CAUSALMED-002/-003/-004)", .{cols[ci].name});
+    for (s.covars) |ci| if (classIndex(&s, ci) == null and cols[ci].type != .num)
+        return cx.diags.fail(error.ParseError, l0, "Variable {s} in the COVAR statement must be numeric or a CLASS variable.", .{cols[ci].name});
+    for (s.evaluations) |ev| if (ev.mstar_key) |key| {
+        const is_med = if (ds.indexOf(key)) |ci| ci == s.mediator else false;
+        if (!is_med and !eq(key, "_mediator") and !eq(key, "_mstar")) return gap(cx, ev.line, "EVALUATE assignments other than the mediator level are not implemented (STAT-CAUSALMED-007)", .{});
+    };
+
+    for (groups) |grp| {
+        const rows = grp.rows;
+        const used = try a.alloc(bool, rows.len);
+        const freq = try a.alloc(f64, rows.len);
+        const wts = try a.alloc(f64, rows.len);
+        for (rows, 0..) |row, r| {
+            const u = rowUsed(&s, row);
+            used[r] = u.used;
+            freq[r] = if (u.used) u.f else 0;
+            wts[r] = u.w;
+        }
+        const counts = select(&s, rows);
+        // CLASS levels over the used observations, FORMATTED order, then
+        // reversed by CLASS /DESCENDING.
+        const class_lv = try a.alloc(levels.Levels, s.class.len);
+        for (s.class, 0..) |ci, k| {
+            var lv = try levels.build(a, ds, rows, ci, .{ .order = .formatted, .include_rows = used, .frequencies = freq });
+            if (s.class_desc) {
+                const n = lv.levels.len;
+                const sorted = try a.alloc(levels.Level, n);
+                for (0..n) |j| sorted[j] = lv.levels[n - 1 - j];
+                const map = try a.alloc(?usize, lv.row_to_level.len);
+                for (lv.row_to_level, 0..) |rl, j| map[j] = if (rl) |x| n - 1 - x else null;
+                lv.levels = sorted;
+                lv.row_to_level = map;
+            }
+            for (lv.levels) |l| if (l.value == .num and std.math.isNan(l.value.num)) return gap(cx, l0, "missing CLASS levels are not implemented (STAT-CAUSALMED-003)", .{});
+            class_lv[k] = lv;
+        }
+        const roles = [_]usize{ s.outcome, s.mediator, s.treatment };
+        var role_w: [3][]f64 = undefined;
+        for (roles, 0..) |ci, k| {
+            const lv = class_lv[classIndex(&s, ci).?];
+            if (lv.levels.len != 2) return gap(cx, l0, "a {s} variable with {d} levels is not implemented (only binary roles: STAT-CAUSALMED-002/-003)", .{ cols[ci].name, lv.levels.len });
+            role_w[k] = try a.alloc(f64, 2);
+            @memset(role_w[k], 0);
+            for (rows, 0..) |_, r| if (used[r]) {
+                role_w[k][lv.row_to_level[r].?] += wts[r];
+            };
+        }
+        // Covariate means c0 (p.2387): weighted by FREQ x WEIGHT (SAS 9.4
+        // probe 2026-11-29: unweighted means missed the WEIGHT run in the
+        // fourth digit; FREQ*WEIGHT means match every digit).
+        // Design: event indicators (first level = event / treatment t1, p.2389),
+        // then the covariates (CLASS: reference coding, last level dropped; the
+        // fitted values and every effect are coding-invariant).
+        var cov_cols: usize = 0;
+        for (s.covars) |ci| cov_cols += if (classIndex(&s, ci)) |k| class_lv[k].levels.len - 1 else 1;
+        var n_fit: usize = 0;
+        for (rows, 0..) |_, r| if (used[r] and wts[r] > 0) {
+            n_fit += 1;
+        };
+        const po: usize = (if (s.interaction) @as(usize, 4) else 3) + cov_cols;
+        const pm: usize = 2 + cov_cols;
+        const xo = try a.alloc(f64, n_fit * po);
+        const xm = try a.alloc(f64, n_fit * pm);
+        const yo = try a.alloc(f64, n_fit);
+        const ym = try a.alloc(f64, n_fit);
+        const ff = try a.alloc(f64, n_fit);
+        const ww = try a.alloc(f64, n_fit);
+        const cbar = try a.alloc(f64, cov_cols);
+        @memset(cbar, 0);
+        var fsum: f64 = 0;
+        const lo = class_lv[classIndex(&s, s.outcome).?];
+        const lm = class_lv[classIndex(&s, s.mediator).?];
+        const lt = class_lv[classIndex(&s, s.treatment).?];
+        var n: usize = 0;
+        for (rows, 0..) |row, r| {
+            if (!used[r] or !(wts[r] > 0)) continue;
+            const y: f64 = if (lo.row_to_level[r].? == 0) 1 else 0;
+            const m: f64 = if (lm.row_to_level[r].? == 0) 1 else 0;
+            const t: f64 = if (lt.row_to_level[r].? == 0) 1 else 0;
+            const ro = xo[n * po ..][0..po];
+            const rm = xm[n * pm ..][0..pm];
+            ro[0] = 1;
+            ro[1] = t;
+            ro[2] = m;
+            if (s.interaction) ro[3] = t * m;
+            rm[0] = 1;
+            rm[1] = t;
+            var c: usize = 0;
+            const off_o: usize = if (s.interaction) 4 else 3;
+            for (s.covars) |ci| {
+                if (classIndex(&s, ci)) |k| {
+                    const nl = class_lv[k].levels.len;
+                    const lvl = class_lv[k].row_to_level[r].?;
+                    for (0..nl - 1) |j| {
+                        const v: f64 = if (lvl == j) 1 else 0;
+                        ro[off_o + c] = v;
+                        rm[2 + c] = v;
+                        cbar[c] += freq[r] * wts[r] * v;
+                        c += 1;
+                    }
+                } else {
+                    const v = row[ci].num;
+                    ro[off_o + c] = v;
+                    rm[2 + c] = v;
+                    cbar[c] += freq[r] * wts[r] * v;
+                    c += 1;
+                }
+            }
+            fsum += freq[r] * wts[r];
+            yo[n] = y;
+            ym[n] = m;
+            ff[n] = freq[r];
+            ww[n] = wts[r];
+            n += 1;
+        }
+        for (cbar) |*c| c.* /= fsum;
+        // The listing needs the fully converged MLE: SAS 9.4 matches it to
+        // every displayed digit (BIRTHWGT and the invented-data runs), while
+        // stopping at GCONV=1E-8 or 1E-12 moved the poorly determined T*M
+        // coefficient enough to change the fifth significant digit of the
+        // interaction percentages. Iterate until the GCONV metric is at the
+        // floating-point floor.
+        const opts: logit.Options = .{ .gconv = 1e-20, .max_iterations = 100, .return_incomplete = true };
+        const fo = logit.fitWeighted(a, xo, yo, n, po, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return gap(cx, l0, "an outcome model that cannot be fitted (singular or separated) is not verified", .{}),
+        };
+        const fm = logit.fitWeighted(a, xm, ym, n, pm, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return gap(cx, l0, "a mediator model that cannot be fitted (singular or separated) is not verified", .{}),
+        };
+        const close = struct {
+            fn f(r: logit.Fit) bool {
+                return r.converged or r.stop.metric < 1e-12;
+            }
+        }.f;
+        if (!close(fo) or !close(fm)) return gap(cx, l0, "a mediator or outcome model that does not converge is not verified", .{});
+        // q = (theta_t, theta_m, theta_tm, eta0, beta_t); eta0 = beta0 + beta_c'cbar.
+        var q: [eff.n_params]f64 = .{ fo.coefficients[1], fo.coefficients[2], if (s.interaction) fo.coefficients[3] else 0, 0, fm.coefficients[1] };
+        var lvec = try a.alloc(f64, pm);
+        @memset(lvec, 0);
+        lvec[0] = 1;
+        for (cbar, 0..) |c, j| lvec[2 + j] = c;
+        for (0..pm) |j| q[3] += lvec[j] * fm.coefficients[j];
+        var cov = [_]f64{0} ** (eff.n_params * eff.n_params);
+        const oi = [_]usize{ 1, 2, 3 };
+        const no: usize = if (s.interaction) 3 else 2;
+        for (0..no) |i| for (0..no) |j| {
+            cov[i * eff.n_params + j] = fo.covariance[oi[i] * po + oi[j]];
+        };
+        // Cov(eta0, eta0), Cov(eta0, beta_t), Var(beta_t).
+        var v00: f64 = 0;
+        var v01: f64 = 0;
+        for (0..pm) |i| {
+            for (0..pm) |j| v00 += lvec[i] * fm.covariance[i * pm + j] * lvec[j];
+            v01 += lvec[i] * fm.covariance[i * pm + 1];
+        }
+        cov[3 * eff.n_params + 3] = v00;
+        cov[3 * eff.n_params + 4] = v01;
+        cov[4 * eff.n_params + 3] = v01;
+        cov[4 * eff.n_params + 4] = fm.covariance[1 * pm + 1];
+
+        try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the outcome model.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) });
+        try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the mediator model.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) });
+        if (s.noprint) continue;
+        const by_row: ?[]const Value = if (s.by_cols.len > 0) rows[0] else null;
+
+        // Page 1: Model Information, counts, Class Level Information, profiles.
+        if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
+        try heading(a, out);
+        var labels: std.ArrayList([]const u8) = .empty;
+        var values: std.ArrayList([]const u8) = .empty;
+        try labels.appendSlice(a, &.{ "Data Set", "Outcome Variable", "Treatment Variable", "Mediator Variable" });
+        try values.appendSlice(a, &.{ try dsName(a, ds), cols[s.outcome].name, cols[s.treatment].name, cols[s.mediator].name });
+        if (s.freq) |fc| {
+            try labels.append(a, "Frequency Variable");
+            try values.append(a, cols[fc].name);
+        }
+        if (s.weight) |wc| {
+            try labels.append(a, "Weight Variable");
+            try values.append(a, cols[wc].name);
+        }
+        try labels.appendSlice(a, &.{ "Outcome Distribution", "Outcome Link Function", "Mediator Distribution", "Mediator Link Function" });
+        try values.appendSlice(a, &.{ "Binomial", "Logit", "Binomial", "Logit" });
+        var lw: usize = 0;
+        var vw: usize = 0;
+        for (labels.items, values.items) |lb, v| {
+            lw = @max(lw, lb.len);
+            vw = @max(vw, v.len);
+        }
+        try centered(a, out, "Model Information", lw + 4 + vw, false);
+        try out.append(a, '\n');
+        for (labels.items, values.items) |lb, v| {
+            try pad(a, out, lb, lw + 4, false);
+            try pad(a, out, v, vw, true);
+            try endLine(a, out);
+        }
+        try out.appendSlice(a, "\n\n");
+        var count_rows: std.ArrayList(struct { []const u8, f64 }) = .empty;
+        try count_rows.appendSlice(a, &.{ .{ "Number of Observations Read", @floatFromInt(counts.read) }, .{ "Number of Observations Used", @floatFromInt(counts.used) } });
+        if (s.freq != null) try count_rows.appendSlice(a, &.{ .{ "Sum of Frequencies Read", counts.freq_read }, .{ "Sum of Frequencies Used", counts.freq_used } });
+        if (s.weight != null) try count_rows.appendSlice(a, &.{ .{ "Sum of Weights Read", counts.weight_read }, .{ "Sum of Weights Used", counts.weight_used } });
+        for (count_rows.items) |cr| {
+            if (cr[1] != @floor(cr[1])) return gap(cx, l0, "a fractional frequency or weight sum display is not verified", .{});
+            try pad(a, out, cr[0], 27, false);
+            try pad(a, out, try numText(a, cr[1]), 12, true);
+            try endLine(a, out);
+        }
+        // Class Level Information: every CLASS variable, CLASS order.
+        var nw: usize = 5;
+        var valw: usize = 6;
+        const texts = try a.alloc([]const u8, s.class.len);
+        for (s.class, 0..) |ci, k| {
+            nw = @max(nw, cols[ci].name.len);
+            var b: Out = .empty;
+            for (class_lv[k].levels, 0..) |l, j| {
+                if (j > 0) try b.append(a, ' ');
+                try b.appendSlice(a, levelLabel(l));
+            }
+            texts[k] = b.items;
+            // SAS 9.4 reference: the Values column is one wider than the
+            // longest list ("White Native Hispanic Black Asian ").
+            valw = @max(valw, b.items.len + 1);
+        }
+        try out.appendSlice(a, "\n\n");
+        try centered(a, out, "Class Level Information", nw + 4 + 8 + 4 + valw, false);
+        try out.appendSlice(a, " \n");
+        try pad(a, out, "Class", nw + 4, false);
+        try pad(a, out, "Levels", 8, true);
+        try out.appendSlice(a, "    Values\n\n");
+        for (s.class, 0..) |ci, k| {
+            try pad(a, out, cols[ci].name, nw + 4, false);
+            try pad(a, out, try numText(a, @floatFromInt(class_lv[k].levels.len)), 8, true);
+            try out.appendNTimes(a, ' ', 4);
+            try pad(a, out, texts[k], valw, false);
+            try out.append(a, '\n');
+        }
+        const weighted = s.weight != null;
+        try renderProfile(cx, out, "Response Profile", cols[s.outcome].name, .{ .lv = lo, .weight = role_w[0] }, weighted, try std.fmt.allocPrint(a, "Outcome probability modeled is {s}='{s}'.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) }));
+        try renderProfile(cx, out, "Mediator Profile", cols[s.mediator].name, .{ .lv = lm, .weight = role_w[1] }, weighted, try std.fmt.allocPrint(a, "Mediator probability modeled is {s}='{s}'.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) }));
+        try renderProfile(cx, out, "Treatment Profile", cols[s.treatment].name, .{ .lv = lt, .weight = role_w[2] }, weighted, null);
+
+        // p.2389: the default controlled mediator level is the last level
+        // (indicator 0).
+        const decomp = s.decomp != null;
+        try renderEffects(cx, out, &s, ds, by_row, q, cov, 0, null, decomp);
+        for (s.evaluations) |ev| {
+            const mstar: f64 = switch (ev.mstar) {
+                .default, .last => 0,
+                .first => 1,
+                .level => |want| blk: {
+                    for (lm.levels, 0..) |l, k| if (std.mem.eql(u8, levelLabel(l), std.mem.trimEnd(u8, want, " "))) break :blk if (k == 0) 1 else 0;
+                    return gap(cx, ev.line, "an EVALUATE mediator level '{s}' that is not a level of {s} is not verified", .{ want, cols[s.mediator].name });
+                },
+            };
+            try renderEffects(cx, out, &s, ds, by_row, q, cov, mstar, ev.label, decomp and !ev.nodecomp);
+        }
+    }
 }
