@@ -414,7 +414,6 @@ test "STAT-COMMON-018 unsupported options and invalid inputs remain captured dia
     for ([_][]const u8{
         "proc power; twosamplemeans meandiff=2 stddev=0 power=. ntotal=100; run;",
         "proc power; twosamplemeans meandiff=2 stddev=3 power=. ntotal=.; run;",
-        "proc power; twosamplemeans meandiff=2 stddev=3 power=. ntotal=100 sides=1; run;",
         "proc power; twosamplemeans meandif=2 stddev=3 power=. ntotal=100; run;",
         "proc power; twosampelmeans; run;",
         "proc power; twosamplemeans test=typo meandiff=2 stddev=3 power=. ntotal=100; run;",
@@ -428,10 +427,11 @@ test "STAT-COMMON-018 unsupported options and invalid inputs remain captured dia
         const result = run(.{ .arena = a, .lib = &lib, .diags = &diagnostics }, &out, tokens);
         try std.testing.expectError(error.ParseError, result);
         try std.testing.expect(diagnostics.list.items.len > 0);
-        // Index 0 (STDDEV=0) and 6 (zero effect) are degenerate scenarios that
+        // Index 0 (STDDEV=0) and 5 (zero effect) are degenerate scenarios that
         // SAS 9.4 tabulates with a WARNING (2026-11-29 runs): unimplemented, not user errors.
-        // (NTOTAL=100 with weights 1:2 is implemented by STAT-POWER-010: SAS 9.4 99, 0.872.)
-        try std.testing.expectEqual(@as(u8, if (index == 0 or index == 2 or index == 6) 2 else 1), diag.exitCode(diag.gapHit(), diagnostics.hasErrors()));
+        // (NTOTAL=100 with weights 1:2 is implemented by STAT-POWER-010: SAS 9.4 99, 0.872;
+        // two-sample SIDES=1 by STAT-POWER-006: SAS 9.4 0.952, stat_power006_twosample_onesided.)
+        try std.testing.expectEqual(@as(u8, if (index == 0 or index == 5) 2 else 1), diag.exitCode(diag.gapHit(), diagnostics.hasErrors()));
         try std.testing.expectEqual(@as(usize, 0), out.items.len);
     }
 }
