@@ -1202,6 +1202,10 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
         // formatted texts; the untrimmed text orders them, so right-aligned
         // numbers sort by magnitude: `9 10 1.2 1.4` under BEST4.).
         const builtin = if (ps.is_char) ps.name.len == 0 else (ps.name.len == 0 or oneOf(ps.name, &.{ "f", "best", "date", "monyy" }));
+        // ponytail: a spec without a name or width (`.2`) is what the shared
+        // FORMAT-statement scan makes of `comma8.2` / `z8.2` (lexed as a name
+        // and the number `.2`); never treat it as w.d.
+        if (!user and ps.w == 0) return gap(cx, 0, "CLASS variable {s} with format {s} is not implemented", .{ info.name, text });
         if (!user and !builtin) return gap(cx, 0, "CLASS variable {s} with format {s} is not implemented (verified: VALUE, w.d, BEST, DATE, MONYY, $w. formats)", .{ info.name, text });
         if ((info.type != .num) != ps.is_char) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYREG: format {s} does not match the type of variable {s}", .{ text, info.name });
         right_aligned = builtin and !ps.is_char;
