@@ -9,8 +9,9 @@ This section is the only current status summary; every section below it is a his
 - **Batch 107 verification at exact SHA `84bd11d1b85142ed401934cd77faae92f58661ab` (2026-11-28):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3135/3135 unit tests**, **3130/3130 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **New DONE:** STAT-DATASET-001 (original 203/203, rc 0; sas7bdat TYPE= read and written, verified on files written by SAS; disclosed: OPEN() with TYPE= beside other options fails loudly). Reference folder safe to delete, not deleted.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue.
-- **Live slots (auto):** dev1 STAT-INPUT-001, dev4 STAT-CONTENTS-001, dev7 STAT-LIFETEST-001.
-- **Counts:** 97 DONE, 187 PARK, 3 DOING, 1141 TODO.
+- **Live slots (auto):** dev1 STAT-INPUT-001, dev2 STAT-SCORE-004, dev3 STAT-DATASET-003, dev4 STAT-GLMMOD-004, dev5 STAT-DATASET-004, dev6 STAT-DATASET-005, dev7 STAT-LIFETEST-001.
+- **Integrated locally, awaiting batch verification (auto):** STAT-CONTENTS-001 (PARK).
+- **Counts:** 97 DONE, 188 PARK, 7 DOING, 1136 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `84bd11d1b85142ed401934cd77faae92f58661ab` (batch 107; batch 106 was `65609a235a87d408ac02882d98eba48e12b690c2`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -1709,7 +1710,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-dataset-003"></a>
 
-### [TODO] STAT-DATASET-003 — Statistical data sets — TYPE=CALISMDL Data Sets / TYPE=CHARTSUM Data Sets / TYPE=CORR Data Sets
+### [DOING @dev3] STAT-DATASET-003 — Statistical data sets — TYPE=CALISMDL Data Sets / TYPE=CHARTSUM Data Sets / TYPE=CORR Data Sets
 
 - Source: S154 / Special SAS Data Sets / `TYPE=CALISMDL Data Sets` (PDF p. 10884); S154 / Special SAS Data Sets / `TYPE=CHARTSUM Data Sets` (PDF p. 10884); S154 / Special SAS Data Sets / `TYPE=CORR Data Sets` (PDF pp. 10884–10888); S154 / Special SAS Data Sets / `Definitional Formulas` (PDF pp. 10893–10894).
 - Scope: Implement TYPE=CALISMDL Data Sets; TYPE=CHARTSUM Data Sets; TYPE=CORR Data Sets including member layouts, reserved variables, matrix/parameter meaning, and read/write contracts.
@@ -1719,7 +1720,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-dataset-004"></a>
 
-### [TODO] STAT-DATASET-004 — Statistical data sets — TYPE=COV Data Sets / TYPE=CSSCP Data Sets / TYPE=DISTANCE Data Sets
+### [DOING @dev5] STAT-DATASET-004 — Statistical data sets — TYPE=COV Data Sets / TYPE=CSSCP Data Sets / TYPE=DISTANCE Data Sets
 
 - Source: S154 / Special SAS Data Sets / `TYPE=COV Data Sets` (PDF p. 10888); S154 / Special SAS Data Sets / `TYPE=CSSCP Data Sets` (PDF p. 10888); S154 / Special SAS Data Sets / `TYPE=DISTANCE Data Sets` (PDF pp. 10888–10889); S154 / Special SAS Data Sets / `Definitional Formulas` (PDF pp. 10893–10894).
 - Scope: Implement TYPE=COV Data Sets; TYPE=CSSCP Data Sets; TYPE=DISTANCE Data Sets including member layouts, reserved variables, matrix/parameter meaning, and read/write contracts.
@@ -1729,7 +1730,7 @@ Complete prerequisite shared contracts first, then each PROC's data input, model
 
 <a id="stat-dataset-005"></a>
 
-### [TODO] STAT-DATASET-005 — Statistical data sets — TYPE=EST Data Sets / TYPE=FACTOR Data Sets / TYPE=LINEAR Data Sets
+### [DOING @dev6] STAT-DATASET-005 — Statistical data sets — TYPE=EST Data Sets / TYPE=FACTOR Data Sets / TYPE=LINEAR Data Sets
 
 - Source: S154 / Special SAS Data Sets / `TYPE=EST Data Sets` (PDF pp. 10889–10890); S154 / Special SAS Data Sets / `TYPE=FACTOR Data Sets` (PDF p. 10890); S154 / Special SAS Data Sets / `TYPE=LINEAR Data Sets` (PDF pp. 10890–10891); S154 / Special SAS Data Sets / `Definitional Formulas` (PDF pp. 10893–10894).
 - Scope: Implement TYPE=EST Data Sets; TYPE=FACTOR Data Sets; TYPE=LINEAR Data Sets including member layouts, reserved variables, matrix/parameter meaning, and read/write contracts.
@@ -6118,7 +6119,7 @@ Source: S154, Chapter 54, `The GLMMOD Procedure`, PDF pp. 4231–4250. Tasks in 
 
 <a id="stat-glmmod-004"></a>
 
-### [TODO] STAT-GLMMOD-004 — GLMMOD — OUTPARM= Data Set / OUTDESIGN= Data Set
+### [DOING @dev4] STAT-GLMMOD-004 — GLMMOD — OUTPARM= Data Set / OUTDESIGN= Data Set
 
 - Source: S154 / Chapter 54 / `OUTPARM= Data Set` (PDF pp. 4240–4241); S154 / Chapter 54 / `OUTDESIGN= Data Set` (PDF p. 4241).
 - Scope: Implement OUTPARM= Data Set; OUTDESIGN= Data Set. Cover all triggering options, content, and naming specified by this section; computational tickets supply numerical values, while other output types are handled separately.
@@ -14049,7 +14050,7 @@ Source: S154, Chapter 109, `The SCORE Procedure`, PDF pp. 8901–8922. Tasks in 
 
 <a id="stat-score-004"></a>
 
-### [TODO] STAT-SCORE-004 — SCORE — Output Data Set
+### [DOING @dev2] STAT-SCORE-004 — SCORE — Output Data Set
 
 - Source: S154 / Chapter 109 / `Output Data Set` (PDF pp. 8911–8912).
 - Scope: Implement Output Data Set. Cover all triggering options, content, and naming specified by this section; computational tickets supply numerical values, while other output types are handled separately.
@@ -17292,7 +17293,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-input-001"></a>
 
-### [DOING @dev4] STAT-CONTENTS-001 — Base `ODS SELECT POSITION` for `PROC CONTENTS`
+### [PARK] STAT-CONTENTS-001 — Base `ODS SELECT POSITION` for `PROC CONTENTS`
 
 - Source: added 2026-11-29 with the user's approval when STAT-SASHELP-001 to 004, 006 and 007 were closed; reported also by STAT-QUANTREG and STAT-GLMSELECT originals.
 - Scope: `ods select position;` before `PROC CONTENTS` (with `VARNUM` and the forms the SASHELP documentation steps use) selects and prints that table as SAS 9.4 does, with the statement's documented duration; selections of tables opensas cannot produce keep failing loudly.
