@@ -144,17 +144,33 @@ test "STAT-LIFETEST-001 invalid declarations are user errors and unimplemented o
         .{ "proc lifetest timelist=1 2; time t;", 2 },
         .{ "proc lifetest; time t*c(0 to 2);", 2 },
         .{ "proc lifetest; time t; strata g / test=logrank;", 2 },
-        .{ "proc lifetest; time t; strata n(1 2);", 2 },
+        .{ "proc lifetest; time t; strata g(1 2);", 2 }, // character interval list
+        .{ "proc lifetest; time t*c(0); strata n(1 2) g;", 2 }, // interval list beside another variable
+        .{ "proc lifetest; time t*c(0); strata n(2 1);", 2 }, // descending cut points
+        .{ "proc lifetest; time t*c(0); strata n(1.5);", 2 }, // missing n values
+        .{ "proc lifetest; time t; strata n(a);", 1 },
+        .{ "proc lifetest; time t; strata n();", 1 },
         .{ "proc lifetest; time t; strata g g;", 1 }, // SAS: "Name is not unique!"
         .{ "proc lifetest; time t; test w;", 2 },
         .{ "proc lifetest; time t*c(0); strata g; id id; format id $1.;", 2 }, // formatted ID
         .{ "proc lifetest; time t; time t;", 2 },
-        .{ "proc lifetest; time t; freq f; freq f;", 2 },
-        .{ "proc lifetest; time t; weight w; weight w;", 2 },
+        // A repeated FREQ or WEIGHT statement is ignored (SAS run, corpus
+        // stat_lifetest_strata_options); options on the repeat stay loud.
+        .{ "proc lifetest; time t; freq f; freq f / notruncate;", 2 },
+        .{ "proc lifetest; time t; freq f; freq g;", 1 },
+        .{ "proc lifetest; time t; weight w; weight g;", 1 },
+        // STRATA / ORDER=INTERNAL|FORMATTED execute; other options stay loud.
+        .{ "proc lifetest; time t; strata g / order=data;", 2 },
+        .{ "proc lifetest; time t; strata g / order=freq;", 2 },
+        .{ "proc lifetest; time t; strata g / order=bogus;", 1 },
+        .{ "proc lifetest; time t; strata g / missing;", 2 },
         // Execution boundaries: valid roles whose results are not implemented.
         // NOTABLE without STRATA, noninteger numeric levels and a repeated
         // STRATA statement execute (stat_lifetest_single_roles,
         // stat_lifetest_numeric_levels).
+        // Several STRATA variables execute (stat_lifetest_multi_strata);
+        // a character variable before a numeric one reorders the display
+        // columns, whose stratum page heading has no SAS listing.
         .{ "proc lifetest; time t*c(0); strata g n;", 2 },
         // BY, FREQ, WEIGHT, ID and MISSING each execute (corpus fixtures
         // stat_lifetest_{by,freq,weight,id,missing_level}); their
@@ -180,7 +196,12 @@ test "STAT-LIFETEST-001 invalid declarations are user errors and unimplemented o
     try expectEqual(@as(usize, 0), quiet.out.len);
 }
 
-test "STAT-LIFETEST-001 empty input is a visible gap" {
+fn hasMessage(d: *const diag.Diagnostics, severity: diag.Severity, text: []const u8) bool {
+    for (d.list.items) |m| if (m.severity == severity and std.mem.eql(u8, m.message, text)) return true;
+    return false;
+}
+
+test "STAT-LIFETEST-001 empty input forms" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -190,13 +211,44 @@ test "STAT-LIFETEST-001 empty input is a visible gap" {
     _ = try ds.addColumn("t", .num);
     _ = try ds.addColumn("g", .char);
     try lib.put("none", ds);
-    diag.resetGap();
-    defer diag.resetGap();
-    var d = diag.Diagnostics.init(a);
-    var out: std.ArrayList(u8) = .empty;
-    try std.testing.expectError(error.ParseError, lifetest.run(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc lifetest data=none; time t; strata g;", &d)));
-    try expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-    try expectEqual(@as(usize, 0), out.items.len);
+    const miss = try a.create(Dataset);
+    miss.* = Dataset.init(a, "miss");
+    _ = try miss.addColumn("t", .num);
+    _ = try miss.addColumn("g", .char);
+    for (0..3) |_| try miss.appendRow(&.{ .{ .num = nan }, .{ .str = "A" } });
+    try miss.appendRow(&.{ .{ .num = 1 }, .{ .str = "" } });
+    try lib.put("miss", miss);
+    const Case = struct { source: []const u8, rc: u8, severity: ?diag.Severity, text: []const u8 };
+    // SAS runs (2026-11-29): an input data set without observations and a
+    // lone WHERE= option selecting nothing give NOTEs and exit 0; dropping
+    // every observation for missing values is an ERROR; DATA= omitted and
+    // WHERE= beside other options stay gaps.
+    for ([_]Case{
+        .{ .source = "proc lifetest data=none; time t; strata g;", .rc = 0, .severity = .note, .text = "No observations in data set WORK.NONE." },
+        .{ .source = "proc lifetest data=none; time t;", .rc = 0, .severity = .note, .text = "No observations in data set WORK.NONE." },
+        .{ .source = "proc lifetest data=miss(where=(t > 100)); time t; strata g;", .rc = 0, .severity = .note, .text = "No observations were selected from data set WORK.MISS." },
+        .{ .source = "proc lifetest data=miss; time t; strata g;", .rc = 1, .severity = .err, .text = "No valid observations in the input data." },
+        .{ .source = "proc lifetest data=miss(where=(t > 100) keep=t g); time t; strata g;", .rc = 2, .severity = null, .text = "" },
+        .{ .source = "proc lifetest data=miss notable; time t; strata g;", .rc = 2, .severity = null, .text = "" },
+    }) |case| {
+        diag.resetGap();
+        defer diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        lifetest.run(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, case.source, &d)) catch |err| try expectEqual(error.ParseError, err);
+        std.testing.expectEqual(case.rc, diag.exitCode(diag.gapHit(), d.hasErrors())) catch |err| {
+            std.debug.print("case: {s}\n", .{case.source});
+            return err;
+        };
+        try expectEqual(@as(usize, 0), out.items.len);
+        if (case.severity) |sev| try expect(hasMessage(&d, sev, case.text));
+    }
+    {
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        _ = lifetest.run(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc lifetest data=miss; time t; strata g;", &d)) catch {};
+        try expect(hasMessage(&d, .note, "4 observations with invalid time, censoring, or strata values were deleted."));
+    }
 }
 
 test "STAT-LIFETEST-001 observation selection for missing values FREQ WEIGHT and STRATA levels" {
@@ -544,9 +596,10 @@ test "STAT-LIFETEST-002 tied event rows in the listing and still-unsupported sha
         " 2.00000            .           .           .      1         4   \n",
         " 2.00000       0.6000      0.4000      0.2191      2         3   \n",
     }) |line| try expect(std.mem.indexOf(u8, listing.out, line) != null);
-    // A numeric STRATA level without events and several STRATA variables
-    // have no listing reference and remain visible gaps (NOTABLE without
-    // STRATA executes: stat_lifetest_single_roles).
+    // A numeric STRATA level without events, alone or crossed with another
+    // STRATA variable, has no listing reference (SAS flags `-2Log(LR)*`) and
+    // remains a visible gap (NOTABLE without STRATA executes:
+    // stat_lifetest_single_roles).
     for ([_][]const u8{
         "proc lifetest data=tied; time time*status(0); strata status;",
         "proc lifetest data=tied; time time*status(0); strata group status;",
@@ -899,4 +952,22 @@ test "STAT-LIFETEST-001 WEIGHT kernels FREQ replication and final-plateau quarti
     try expect(ps.unverified == null);
     try expectEqual(@as(?f64, null), ps.quartiles[0].estimate);
     try tight(1.5, ps.quartiles[2].estimate.?);
+}
+
+test "STAT-LIFETEST-001 a single event with survival 0 has missing quartile limits" {
+    // Stratum `Drug X, M` of corpus stat_lifetest_multi_strata: censored at
+    // 2, event at 4. S(4) = 0, so every quartile estimate is 4; the LOGLOG
+    // statistic is undefined at S = 0 and no earlier event exists, so both
+    // limits are missing (SAS listing), and the mean is 4 with missing SE.
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const st = try lifetest.productLimit(arena.allocator(), &.{ .{ .time = 2, .event = false, .stratum = 0 }, .{ .time = 4, .event = true, .stratum = 0 } });
+    try expect(st.unverified == null and st.quartile_unverified == null);
+    for (st.quartiles) |q| {
+        try expectEqual(@as(?f64, 4), q.estimate);
+        try expect(q.lower == null and q.upper == null);
+    }
+    try expectEqual(@as(f64, 4), st.mean);
+    try expect(st.mean_se == null);
 }

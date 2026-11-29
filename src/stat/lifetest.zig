@@ -34,6 +34,12 @@ pub const Spec = struct {
     by_desc: []const bool = &.{},
     notsorted: bool = false,
     missing: bool = false,
+    /// STRATA / ORDER=INTERNAL: levels ordered by unformatted value even for
+    /// a formatted variable (SAS run; the default is ORDER=FORMATTED).
+    strata_internal: bool = false,
+    /// STRATA `var(list)`: ascending cut points of the single STRATA
+    /// variable (physical p.5664); intervals are closed on the left.
+    strata_cuts: ?[]const f64 = null,
     noprint: bool = false,
     notable: bool = false,
     method: Method = .km,
@@ -48,6 +54,11 @@ pub const Spec = struct {
     /// (the empty-selection NOTE is verified for that shape only).
     data_name: ?[]const u8 = null,
     data_options: bool = false,
+    /// The only data set option is WHERE= (SAS run: same NOTE as a WHERE
+    /// statement selecting nothing).
+    data_where_only: bool = false,
+    /// Observations in the DATA= set before any selection.
+    raw_rows: usize = 0,
     where_statement: bool = false,
 };
 const Titles = @import("../sql.zig").Titles;
@@ -110,7 +121,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             }
             if (at(t, i, .lparen)) {
                 s.data_options = true;
-                i = proc.skipParen(t, i);
+                const close = proc.skipParen(t, i);
+                if (kw(t, i + 1, "where") and at(t, i + 2, .eq) and at(t, i + 3, .lparen)) {
+                    const after = proc.skipParen(t, i + 3);
+                    s.data_where_only = after + 1 == close and at(t, after, .rparen);
+                }
+                i = close;
             }
         } else if (eq(word, "missing")) {
             s.missing = true;
@@ -164,6 +180,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         try folded.appendSlice(cx.arena, t[q + 3 ..]);
     }
     s.input = try proc.procInputObs(cx.arena, raw, if (qualified != null) folded.items else t, cx.diags);
+    s.raw_rows = raw.rows.items.len;
     const ds = s.input.ds;
     var bys: by.Statements = .{};
     var time_seen = false;
@@ -219,27 +236,90 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             // A later STRATA statement replaces an earlier one (SAS run).
             var cols: std.ArrayList(usize) = .empty;
             var j = i + 1;
+            s.strata_internal = false;
+            s.strata_cuts = null;
+            var cut_seen = false;
             while (j < end) : (j += 1) {
-                if (at(t, j, .slash)) return gap(cx, t[j].line, "STRATA statement options are not implemented", .{});
-                if (at(t, j, .lparen)) return gap(cx, t[j].line, "STRATA interval lists are not implemented", .{});
+                if (at(t, j, .slash)) {
+                    // STRATA options (physical pp.5664-5668): ORDER=FORMATTED
+                    // (default) and ORDER=INTERNAL are evidenced by SAS runs;
+                    // the others stay loud (tests and grouping: STAT-LIFETEST-004).
+                    var o = j + 1;
+                    while (o < end) {
+                        if (kw(t, o, "order") and at(t, o + 1, .eq) and o + 2 < end) {
+                            if (kw(t, o + 2, "internal")) s.strata_internal = true else if (kw(t, o + 2, "formatted")) s.strata_internal = false else if (kw(t, o + 2, "data") or kw(t, o + 2, "freq")) return gap(cx, t[o].line, "STRATA ORDER={s} is not implemented", .{t[o + 2].text}) else return invalid(cx, t, o + 2);
+                            o += 3;
+                            continue;
+                        }
+                        return gap(cx, t[o].line, "STRATA option {s} is not implemented", .{t[o].text});
+                    }
+                    break;
+                }
+                if (at(t, j, .lparen)) return invalid(cx, t, j);
                 const c = try column(cx, ds, t, j);
                 // SAS: "ERROR: Name is not unique!" and the step stops.
                 if (std.mem.indexOfScalar(usize, cols.items, c) != null) return cx.diags.fail(error.ParseError, t[j].line, "PROC LIFETEST: STRATA variable {s} is listed more than once (name is not unique)", .{t[j].text});
                 try cols.append(cx.arena, c);
+                if (at(t, j + 1, .lparen)) {
+                    // Interval list (SAS runs: `age(5)`, `age(3,6)`,
+                    // `age(2.5, 5, 7.5)`, `age(4 to 8 by 4)`); evidenced for
+                    // a single numeric STRATA variable.
+                    if (ds.columns.items[c].type != .num) return gap(cx, t[j].line, "STRATA interval lists for a character variable are not verified", .{});
+                    if (cut_seen) return gap(cx, t[j].line, "several STRATA interval lists are not verified", .{});
+                    cut_seen = true;
+                    var cuts: std.ArrayList(f64) = .empty;
+                    var k = j + 2;
+                    while (k < end and !at(t, k, .rparen)) {
+                        if (at(t, k, .comma)) {
+                            k += 1;
+                            continue;
+                        }
+                        if (!at(t, k, .number)) return invalid(cx, t, k);
+                        const first = std.fmt.parseFloat(f64, t[k].text) catch return invalid(cx, t, k);
+                        k += 1;
+                        if (kw(t, k, "to")) {
+                            if (!at(t, k + 1, .number)) return invalid(cx, t, k + 1);
+                            const last = std.fmt.parseFloat(f64, t[k + 1].text) catch return invalid(cx, t, k + 1);
+                            k += 2;
+                            var step: f64 = 1;
+                            if (kw(t, k, "by")) {
+                                if (!at(t, k + 1, .number)) return invalid(cx, t, k + 1);
+                                step = std.fmt.parseFloat(f64, t[k + 1].text) catch return invalid(cx, t, k + 1);
+                                k += 2;
+                            }
+                            if (!(step > 0) or !(last >= first)) return gap(cx, t[j].line, "this STRATA interval range is not verified", .{});
+                            const count = @floor((last - first) / step * (1 + 1e-9) + 1e-9);
+                            if (count > 1000) return gap(cx, t[j].line, "this STRATA interval range is not verified", .{});
+                            var n: f64 = 0;
+                            while (n <= count) : (n += 1) try cuts.append(cx.arena, first + n * step);
+                        } else try cuts.append(cx.arena, first);
+                    }
+                    if (!at(t, k, .rparen) or cuts.items.len == 0) return invalid(cx, t, k);
+                    for (cuts.items[1..], cuts.items[0 .. cuts.items.len - 1]) |x, y| if (!(x > y)) return gap(cx, t[j].line, "STRATA interval lists that are not strictly ascending are not verified", .{});
+                    s.strata_cuts = cuts.items;
+                    j = k;
+                }
             }
             if (cols.items.len == 0) return invalid(cx, t, end);
+            if (cut_seen and cols.items.len > 1) return gap(cx, t[i].line, "STRATA interval lists beside other STRATA variables are not verified", .{});
             s.strata = cols.items;
         } else if (kw(t, i, "freq")) {
-            if (s.frequency != null) return gap(cx, t[i].line, "duplicate FREQ statement policy is not verified", .{});
-            s.frequency = try numericColumn(cx, ds, t, i + 1, "FREQ");
+            // A second FREQ statement is ignored: the first one wins (SAS run:
+            // `freq n; freq w;` counted the n frequencies, no message).
+            const first = s.frequency == null;
+            const c = try numericColumn(cx, ds, t, i + 1, "FREQ");
+            if (first) s.frequency = c;
             if (end != i + 2) {
+                if (!first) return gap(cx, t[i].line, "FREQ options on a repeated FREQ statement are not verified", .{});
                 if (end != i + 4 or !at(t, i + 2, .slash) or !(kw(t, i + 3, "notruncate") or kw(t, i + 3, "notrunc"))) return invalid(cx, t, i + 2);
                 s.notruncate = true;
             }
         } else if (kw(t, i, "weight")) {
-            if (s.weight != null) return gap(cx, t[i].line, "duplicate WEIGHT statement policy is not verified", .{});
+            // A second WEIGHT statement is ignored: the first one wins (SAS
+            // run: `weight w; weight n;` gave the `weight w` listing).
             if (end != i + 2) return invalid(cx, t, i + 2);
-            s.weight = try numericColumn(cx, ds, t, i + 1, "WEIGHT");
+            const c = try numericColumn(cx, ds, t, i + 1, "WEIGHT");
+            if (s.weight == null) s.weight = c;
         } else if (kw(t, i, "id")) {
             if (end == i + 1) return invalid(cx, t, end);
             for (i + 1..end) |j| try ids.append(cx.arena, try column(cx, ds, t, j));
@@ -348,7 +428,24 @@ pub const Selected = struct {
 /// truncation: below one) frequency drops it; a missing or nonpositive WEIGHT
 /// drops it. ID values never select. Strata levels are ordered ascending by
 /// unformatted value.
-pub fn select(a: A, s: Spec, rows: []const []const Value) !Selected {
+pub fn select(a: A, s: Spec, rows_in: []const []const Value) !Selected {
+    var rows = rows_in;
+    if (s.strata_cuts) |cuts| {
+        // Interval list: the stratum value is the interval index (missing
+        // stays missing), so levels follow the intervals in ascending order.
+        const v = s.strata[0];
+        const copy = try a.alloc([]const Value, rows_in.len);
+        for (rows_in, copy) |row, *dst| {
+            const r = try a.dupe(Value, row);
+            if (!std.math.isNan(row[v].num)) {
+                var idx: usize = 0;
+                while (idx < cuts.len and row[v].num >= cuts[idx]) idx += 1;
+                r[v] = .{ .num = @floatFromInt(idx) };
+            }
+            dst.* = r;
+        }
+        rows = copy;
+    }
     const c = try survival.classifyRight(a, .{
         .response = .{ .right = .{ .time = s.time, .censor = s.censor, .censor_values = s.censor_values } },
         .strata = s.strata,
@@ -392,6 +489,9 @@ pub const Stratum = struct {
     tied_events: bool = false,
     /// A displayed quantity whose rule the specification does not settle.
     unverified: ?[]const u8 = null,
+    /// A quartile-limit rule the specification does not settle; only the
+    /// estimates page shows quartiles, so NOTABLE listings are unaffected.
+    quartile_unverified: ?[]const u8 = null,
 };
 const z975: f64 = 1.959963984540054;
 /// ponytail: a product-limit estimate is a product of at most D correctly
@@ -531,6 +631,10 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
         st.unverified = "a stratum without events";
         return st;
     }
+    // A single event time whose estimate is 0 (every other observation
+    // censored earlier): no point is eligible and both limits are missing
+    // (SAS run, corpus stat_lifetest_multi_strata stratum 2).
+    const sole_zero = count == 1 and ses.items[0] == null;
     for ([_]f64{ 0.75, 0.5, 0.25 }, 0..) |p, q| {
         const target = 1 - p;
         for (surv.items, 0..) |value, k| {
@@ -557,7 +661,7 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
             // shows the point does not rejoin a set that has already ended:
             // it only extends a set that reaches the preceding event time.
             const inside = if (se) |e| (e > 0 and @abs((@log(-@log(value)) - @log(-@log(target))) / (e / (value * @log(value)))) <= z975) else (k > 0 and last != null and last.? == k - 1);
-            if (se == null and first == null) st.unverified = "quartile limits when the first eligible event time has survival 0";
+            if (se == null and first == null and !sole_zero) st.quartile_unverified = "quartile limits when the first eligible event time has survival 0";
             if (inside) {
                 if (first == null) first = k;
                 last = k;
@@ -566,7 +670,7 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
         if (first) |k| {
             st.quartiles[q].lower = times.items[k];
             if (last.? + 1 < count) st.quartiles[q].upper = times.items[last.? + 1];
-        } else if (st.unverified == null) st.unverified = "quartile limits with an empty confidence set";
+        } else if (st.quartile_unverified == null and !sole_zero) st.quartile_unverified = "quartile limits with an empty confidence set";
     }
     // Mean restricted to the largest event time; variance with m/(m-1).
     var previous_time: f64 = 0;
@@ -765,6 +869,18 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error![]Selected {
 fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ x, decimals });
 }
+/// Covariance cells: an exact decimal half tie rounds away from zero, also
+/// when the computed value lands a few ulps below the tie (SAS run: the
+/// exact log-rank variance 1.094375 prints 1.09438; corpus
+/// stat_lifetest_strata_intervals). ponytail: only the covariance tables are
+/// evidenced; the survival column of the guide's Getting Started listing
+/// keeps the binary rounding (0.3187), so the rule is not applied globally.
+fn halfAway(x: f64, decimals: usize) f64 {
+    if (decimals > 15 or !std.math.isFinite(x)) return x;
+    const scale = std.math.pow(f64, 10, @floatFromInt(decimals));
+    const y = @abs(x) * scale;
+    return std.math.copysign(@floor(y + 0.5 + 16 * std.math.floatEps(f64) * @max(1, y)) / scale, x);
+}
 fn padRight(a: A, out: *Out, text: []const u8, width: usize) !void {
     if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
     try out.appendSlice(a, text);
@@ -824,7 +940,7 @@ fn columnDecimals(values: []const f64, significant: usize, below_one: usize, lim
 /// A covariance cell in an 8-column field: a negative value below one drops
 /// its leading zero when it would not fit (SAS listing `-.962222`).
 fn covarianceText(a: A, x: f64, decimals: usize) ![]const u8 {
-    const text = try fixed(a, x, decimals);
+    const text = try fixed(a, halfAway(x, decimals), decimals);
     if (text.len > 8 and std.mem.startsWith(u8, text, "-0.")) return std.fmt.allocPrint(a, "-{s}", .{text[2..]});
     return text;
 }
@@ -955,6 +1071,7 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
     const tdec = timeDecimals(sel.obs) orelse return gap(cx, 0, "survival time display outside [0, 10000) is not verified", .{});
     const st = if (weighted) try productLimitWeighted(a, sel.obs) else try productLimit(a, sel.obs);
     if (st.unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
+    if (!s.notable) if (st.quartile_unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
     if (weighted) {
         var sum: f64 = 0;
         for (sel.obs) |o| sum += o.weight;
@@ -977,6 +1094,118 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
     try out.appendSlice(a, body.items);
 }
 
+/// One STRATA variable's listing column: its level labels (in `sel.levels`
+/// order) and width.
+const StrataCol = struct {
+    index: usize,
+    name: []const u8,
+    labels: [][]const u8,
+    /// A format is attached: labels are formatted values.
+    formatted: bool,
+    /// Unformatted numeric: BEST12. text, right-aligned in 12 columns.
+    numeric: bool,
+    is_num: bool,
+    width: usize,
+    /// Interval list: stratum page headings (`age < 3`, `age = 4.5`).
+    heads: ?[][]const u8 = null,
+};
+
+/// Unformatted order of two level values: missing first, then ascending.
+fn rawOrder(x: Value, y: Value) std.math.Order {
+    if (x == .num and y == .num) {
+        const xm = std.math.isNan(x.num);
+        const ym = std.math.isNan(y.num);
+        if (xm or ym) return if (xm and ym) .eq else if (xm) .lt else .gt;
+        return std.math.order(x.num, y.num);
+    }
+    if (x == .str and y == .str) return std.mem.order(u8, std.mem.trimEnd(u8, x.str, " "), std.mem.trimEnd(u8, y.str, " "));
+    return .eq;
+}
+
+/// The STRATA variable cells of one censoring-summary or legend line (the
+/// header when `level` is null): unformatted numeric right-aligned in 12,
+/// others left-aligned and padded to the column width; 4 spaces apart.
+fn strataCells(a: A, out: *Out, shown: []const StrataCol, level: ?usize) !void {
+    for (shown, 0..) |col, n| {
+        if (n > 0) try out.appendSlice(a, "    ");
+        const text = if (level) |k| col.labels[k] else col.name;
+        if (col.numeric) try padRight(a, out, text, 12) else try padLeft(a, out, text, col.width);
+    }
+}
+
+fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool) diag.Error!StrataCol {
+    const a = cx.arena;
+    const info = s.input.ds.columns.items[v];
+    // A formatted numeric STRATA variable lists its formatted values, ordered
+    // by them (STRATA ORDER=FORMATTED default, physical p.5655), in a column
+    // as wide as the longer of the name and the levels (SAS listings: the
+    // guide's Getting Started program, `Treatment` with format Rx., and a
+    // 3-character name with the same format). Levels sharing one formatted
+    // value, missing formatted levels and columns wider than 16 have no SAS
+    // listing yet.
+    const formatted = info.format != null;
+    // An unformatted numeric STRATA variable prints in a 12-wide BEST12.
+    // column (SAS listing).
+    const numeric = info.type == .num and !formatted;
+    // ponytail: column widths are verified for names and levels that fit the
+    // reference's 8-character columns; wider text needs the template widths.
+    if (info.name.len > 8 and !formatted) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
+    if (formatted and info.name.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
+    if (multi and formatted and info.type != .num) return gap(cx, 0, "formatted character variables among several STRATA variables are not verified", .{});
+    const labels = try a.alloc([]const u8, sel.levels.len);
+    if (s.strata_cuts) |cuts| {
+        // Interval list (SAS runs): the first interval is labelled ` <a`, the
+        // last `>=b`, the others by their midpoint after two spaces, in an
+        // 8-wide left-aligned column; headings read `age < a`, `age = m`,
+        // `age >= b`. Values print in BEST12. text.
+        if (formatted) return gap(cx, 0, "STRATA interval lists for a formatted variable are not verified", .{});
+        if (info.name.len > 8) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
+        for (sel.rows) |row| if (std.math.isNan(row[v].num)) return gap(cx, 0, "missing values of a STRATA interval variable are not verified", .{});
+        if (sel.levels.len != cuts.len + 1) return gap(cx, 0, "STRATA interval lists with an empty interval are not verified", .{});
+        const heads = try a.alloc([]const u8, sel.levels.len);
+        for (sel.levels, labels, heads) |row, *label, *head| {
+            const idx: usize = @intFromFloat(row[v].num);
+            const value = if (idx == 0) cuts[0] else if (idx == cuts.len) cuts[cuts.len - 1] else (cuts[idx - 1] + cuts[idx]) / 2;
+            if (!(@abs(value) < 1e8)) return gap(cx, 0, "STRATA interval values of 1e8 or more are not verified", .{});
+            const text = std.mem.trim(u8, try format.bestNum(a, value), " ");
+            const prefix: []const u8 = if (idx == 0) " <" else if (idx == cuts.len) ">=" else "  ";
+            const rel: []const u8 = if (idx == 0) "<" else if (idx == cuts.len) ">=" else "=";
+            label.* = try std.fmt.allocPrint(a, "{s}{s}", .{ prefix, text });
+            head.* = try std.fmt.allocPrint(a, "{s} {s} {s}", .{ info.name, rel, text });
+            if (label.len > 8) return gap(cx, 0, "listing columns for STRATA levels longer than 8 characters are not verified", .{});
+        }
+        return .{ .index = v, .name = info.name, .labels = labels, .formatted = false, .numeric = false, .is_num = true, .width = 8, .heads = heads };
+    }
+    for (sel.levels, labels) |row, *label| {
+        const val = row[v];
+        const missing = (val == .num and std.math.isNan(val.num)) or (val == .str and std.mem.trim(u8, val.str, " ").len == 0);
+        if (multi and missing) return gap(cx, 0, "missing levels among several STRATA variables are not verified", .{});
+        // A missing level (MISSING option) is listed blank, ordered first.
+        if (formatted) {
+            if (missing) return gap(cx, 0, "missing formatted STRATA levels are not verified", .{});
+            label.* = std.mem.trim(u8, try format.apply(a, val, info.format.?), " ");
+            if (label.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
+        } else if (numeric) {
+            // BEST12. text; a missing level (MISSING) prints `.` (SAS run).
+            const x = val.num;
+            if (!std.math.isNan(x) and @abs(x) >= 1e8) return gap(cx, 0, "numeric STRATA levels of 1e8 or more are not verified", .{});
+            label.* = if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNum(a, x), " ");
+        } else label.* = std.mem.trimEnd(u8, val.str, " ");
+        if (label.len > 8 and !formatted) return gap(cx, 0, "listing columns for STRATA levels longer than 8 characters are not verified", .{});
+    }
+    // The column is 8 wide for a character variable, 12 for an unformatted
+    // numeric one and as wide as the name and levels for a formatted one;
+    // a formatted character variable keeps its 8-wide minimum (SAS run:
+    // `$sx.` labels Female/Male under `sex`).
+    var w: usize = if (numeric) 12 else 8;
+    if (formatted) {
+        w = if (info.type == .num) info.name.len else @max(8, info.name.len);
+        for (labels) |label| w = @max(w, label.len);
+        if (info.type != .num and w > 8) return gap(cx, 0, "formatted character STRATA columns wider than 8 are not verified", .{});
+    }
+    return .{ .index = v, .name = info.name, .labels = labels, .formatted = formatted, .numeric = numeric, .is_num = info.type == .num, .width = w };
+}
+
 fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!void {
     var sel = sel_in;
     const a = cx.arena;
@@ -996,71 +1225,86 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     }
     for (sel.obs) |o| if (o.freq != @floor(o.freq)) return gap(cx, 0, "noninteger FREQ values (NOTRUNCATE) are not implemented", .{});
     if (sel.obs.len == 0) return gap(cx, 0, "the result for an input without usable observations is not verified", .{});
-    if (s.strata.len > 1) return gap(cx, 0, "listing with several STRATA variables is not implemented", .{});
     if (s.strata.len == 0) return renderSingle(cx, out, s, sel);
-    const strata_info = ds.columns.items[s.strata[0]];
-    // A formatted numeric STRATA variable lists its formatted values, ordered
-    // by them (STRATA ORDER=FORMATTED default, physical p.5655), in a column
-    // as wide as the longer of the name and the levels (SAS listings: the
-    // guide's Getting Started program, `Treatment` with format Rx., and a
-    // 3-character name with the same format). Formatted character
-    // variables, levels sharing one formatted value, missing formatted levels
-    // and columns wider than 16 have no SAS listing yet.
-    const formatted = strata_info.format != null;
-    // An unformatted numeric STRATA variable prints in a 12-wide BEST12.
-    // column (SAS listing); the layout is evidenced for integer levels.
-    const numeric = strata_info.type == .num and !formatted;
     if (sel.levels.len < 2) return gap(cx, 0, "the listing for a single stratum is not verified", .{});
     const time_name = ds.columns.items[s.time].name;
-    const strata_name = strata_info.name;
-    // ponytail: column widths are verified for names and levels that fit the
-    // reference's 8-character columns; wider text needs the template widths.
-    if (time_name.len > 8 or (strata_name.len > 8 and !formatted)) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
-    if (formatted and strata_name.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
-    var labels = try a.alloc([]const u8, sel.levels.len);
-    for (sel.levels, labels) |row, *label| {
-        // A missing level (MISSING option) is listed blank, ordered first.
-        if (formatted) {
-            const v = row[s.strata[0]];
-            if (v == .num and std.math.isNan(v.num)) return gap(cx, 0, "missing formatted STRATA levels are not verified", .{});
-            if (v == .str and std.mem.trim(u8, v.str, " ").len == 0) return gap(cx, 0, "missing formatted STRATA levels are not verified", .{});
-            label.* = std.mem.trim(u8, try format.apply(a, v, strata_info.format.?), " ");
-            if (label.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
-        } else if (numeric) {
-            // BEST12. text; a missing level (MISSING) prints `.` (SAS run).
-            const x = row[s.strata[0]].num;
-            if (!std.math.isNan(x) and @abs(x) >= 1e8) return gap(cx, 0, "numeric STRATA levels of 1e8 or more are not verified", .{});
-            label.* = if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNum(a, x), " ");
-        } else label.* = std.mem.trimEnd(u8, row[s.strata[0]].str, " ");
-        if (label.len > 8 and !formatted) return gap(cx, 0, "listing columns for STRATA levels longer than 8 characters are not verified", .{});
-    }
-    if (formatted) {
-        // Reorder the levels by formatted value and renumber the observations.
-        const order = try a.alloc(usize, labels.len);
+    if (time_name.len > 8) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
+    // Several STRATA variables (SAS runs, corpus stat_lifetest_multi_strata):
+    // a stratum is a combination of levels; strata are numbered, the
+    // censoring summary and the Legend for Strata show one column per
+    // variable (numeric variables first, then character ones, each in
+    // statement order) and the rank tables are labelled by stratum number.
+    const multi = s.strata.len > 1;
+    const cols = try a.alloc(StrataCol, s.strata.len);
+    for (s.strata, cols) |v, *col| col.* = try strataColumn(cx, s, sel, v, multi);
+    // ORDER=FORMATTED (default, physical p.5655) orders formatted variables
+    // by formatted value, variable by variable in statement order;
+    // ORDER=INTERNAL keeps the unformatted order (SAS runs).
+    var any_formatted = false;
+    for (cols) |col| any_formatted = any_formatted or col.formatted;
+    if (any_formatted and !s.strata_internal) {
+        const order = try a.alloc(usize, sel.levels.len);
         for (order, 0..) |*o, k| o.* = k;
-        std.mem.sort(usize, order, labels, struct {
-            fn less(l: [][]const u8, x: usize, y: usize) bool {
-                return std.mem.order(u8, l[x], l[y]) == .lt;
+        const Ctx = struct {
+            cols: []const StrataCol,
+            levels: []const []const Value,
+            fn less(c: @This(), x: usize, y: usize) bool {
+                for (c.cols) |col| {
+                    const ord = if (col.formatted) std.mem.order(u8, col.labels[x], col.labels[y]) else rawOrder(c.levels[x][col.index], c.levels[y][col.index]);
+                    if (ord != .eq) return ord == .lt;
+                }
+                return false;
             }
-        }.less);
-        const rank = try a.alloc(usize, labels.len);
-        const new_labels = try a.alloc([]const u8, labels.len);
-        const new_levels = try a.alloc([]const Value, labels.len);
+        };
+        const ctx: Ctx = .{ .cols = cols, .levels = sel.levels };
+        std.mem.sort(usize, order, ctx, Ctx.less);
+        const rank = try a.alloc(usize, order.len);
+        const new_levels = try a.alloc([]const Value, order.len);
         for (order, 0..) |old, k| {
             rank[old] = k;
-            new_labels[k] = labels[old];
             new_levels[k] = sel.levels[old];
-            if (k > 0 and std.mem.eql(u8, new_labels[k - 1], new_labels[k])) return gap(cx, 0, "STRATA levels sharing one formatted value are not verified", .{});
+            if (k > 0) {
+                var same = true;
+                for (cols) |col| same = same and std.mem.eql(u8, col.labels[order[k - 1]], col.labels[old]);
+                if (same) return gap(cx, 0, "STRATA levels sharing one formatted value are not verified", .{});
+            }
+        }
+        for (cols) |*col| {
+            const relabelled = try a.alloc([]const u8, order.len);
+            for (order, 0..) |old, k| relabelled[k] = col.labels[old];
+            col.labels = relabelled;
         }
         const obs = try a.alloc(Obs, sel.obs.len);
         for (sel.obs, obs) |o, *n| {
             n.* = o;
             n.stratum = rank[o.stratum];
         }
-        labels = new_labels;
         sel.levels = new_levels;
         sel.obs = obs;
     }
+    // Display order of the variable columns (numeric first, SAS runs).
+    const shown = try a.alloc(StrataCol, cols.len);
+    {
+        var n: usize = 0;
+        for (cols) |col| if (col.is_num) {
+            shown[n] = col;
+            n += 1;
+        };
+        for (cols) |col| if (!col.is_num) {
+            shown[n] = col;
+            n += 1;
+        };
+    }
+    var reordered = false;
+    for (cols, shown) |x, y| reordered = reordered or x.index != y.index;
+    if (reordered and !s.notable) return gap(cx, 0, "stratum headings for STRATA variables listed in a different display order are not verified", .{});
+    const single = cols[0];
+    const strata_name = if (multi) "Stratum" else single.name;
+    var labels: [][]const u8 = undefined;
+    if (multi) {
+        labels = try a.alloc([]const u8, sel.levels.len);
+        for (labels, 0..) |*l, k| l.* = try std.fmt.allocPrint(a, "{d}", .{k + 1});
+    } else labels = single.labels;
     const tdec = timeDecimals(sel.obs) orelse return gap(cx, 0, "survival time display outside [0, 10000) is not verified", .{});
     const K = sel.levels.len;
     const strata = try a.alloc(Stratum, K);
@@ -1069,6 +1313,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         for (sel.obs) |o| if (o.stratum == k) try members.append(a, o);
         st.* = if (weighted) try productLimitWeighted(a, members.items) else try productLimit(a, members.items);
         if (st.unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
+        if (!s.notable) if (st.quartile_unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
         if (weighted) {
             var sum: f64 = 0;
             for (members.items) |o| sum += o.weight;
@@ -1114,26 +1359,24 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     // tests: the SAS listing drops each stratum's page (estimates, quartiles,
     // mean) and the log drops the quartile-transform note.
     if (!s.notable) for (strata, 0..) |st, k| {
-        try stratumPage(a, &body, s, sel, st, try std.fmt.allocPrint(a, "Stratum {d}: {s} = {s}", .{ k + 1, strata_name, labels[k] }), byline, indent, two_digit, tdec);
+        var line: Out = .empty;
+        try line.print(a, "Stratum {d}:", .{k + 1});
+        for (shown, 0..) |col, n| {
+            if (col.heads) |heads| try line.print(a, "{s} {s}", .{ if (n == 0) "" else " ", heads[k] }) else try line.print(a, "{s} {s} = {s}", .{ if (n == 0) "" else " ", col.name, col.labels[k] });
+        }
+        try stratumPage(a, &body, s, sel, st, line.items, byline, indent, two_digit, tdec);
     };
     if (s.notable) try pageHead(a, &body, s, byline) else try body.appendSlice(a, "\n");
-    // The STRATA column is 8 wide for a character variable, 12 for an
-    // unformatted numeric one and as wide as the name for a formatted one;
-    // the centred title and the rule widen with it (SAS listings).
-    var w: usize = if (numeric) 12 else 8;
-    if (formatted) {
-        // A formatted character variable keeps its 8-wide minimum (SAS run:
-        // `$sx.` labels Female/Male under `sex`).
-        w = if (strata_info.type == .num) strata_name.len else @max(8, strata_name.len);
-        for (labels) |label| w = @max(w, label.len);
-        if (strata_info.type != .num and w > 8) return gap(cx, 0, "formatted character STRATA columns wider than 8 are not verified", .{});
-    }
+    // Several variables: one column per variable, 4 spaces apart; the
+    // centred title and the rule widen with the total (SAS runs).
+    var w: usize = 0;
+    for (shown, 0..) |col, n| w += col.width + @as(usize, if (n == 0) 0 else 4);
     try body.appendSlice(a, "\n");
     try body.appendNTimes(a, ' ', (w + 1) / 2);
     try body.appendSlice(a, "Summary of the Number of Censored and Uncensored Values\n \n");
     try body.appendNTimes(a, ' ', 48 + w);
     try body.appendSlice(a, "Percent\nStratum    ");
-    if (numeric) try padRight(a, &body, strata_name, 12) else try padLeft(a, &body, strata_name, w);
+    try strataCells(a, &body, shown, null);
     try body.appendSlice(a, "       Total  Failed    Censored    Censored\n\n");
     var total: usize = 0;
     var failed: usize = 0;
@@ -1141,7 +1384,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         total += st.total;
         failed += st.failed;
         try body.print(a, "{d:>7}    ", .{k + 1});
-        if (numeric) try padRight(a, &body, labels[k], 12) else try padLeft(a, &body, labels[k], w);
+        try strataCells(a, &body, shown, k);
         try body.print(a, "{d:>12}{d:>8}{d:>12}{s:>12}\n", .{ st.total, st.failed, st.total - st.failed, try fixed(a, 100 * @as(f64, @floatFromInt(st.total - st.failed)) / @as(f64, @floatFromInt(st.total)), 2) });
     }
     try body.appendNTimes(a, '-', 55 + w);
@@ -1153,9 +1396,14 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     // name and the levels, every matrix column 14 (SAS listings for names of
     // 3, 5 and 9 characters, levels of up to 7 longer than the name; the
     // title centres over the table).
-    const rank_w = @max(8, strata_name.len);
+    // Several variables: `Stratum` columns, numbers right-aligned in the
+    // rank table and left-aligned in the covariance rows (SAS runs).
+    const rank_w = if (multi) strata_name.len else @max(8, strata_name.len);
+    // Interval labels lose their leading spaces in the covariance tables.
+    const cov_labels = try a.alloc([]const u8, labels.len);
+    for (labels, cov_labels) |l, *c| c.* = std.mem.trimStart(u8, l, " ");
     var cov_w: usize = strata_name.len;
-    for (labels) |label| cov_w = @max(cov_w, label.len);
+    for (cov_labels) |label| cov_w = @max(cov_w, label.len);
     // ponytail: a level wider than the rank column has no SAS listing.
     if (cov_w > rank_w) return gap(cx, 0, "rank tables with STRATA levels wider than the level column are not verified", .{});
     try pageHead(a, &body, s, byline);
@@ -1165,7 +1413,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     try padLeft(a, &body, strata_name, rank_w);
     try body.appendSlice(a, "    Log-Rank    Wilcoxon\n\n");
     for (labels, 0..) |label, k| {
-        try padLeft(a, &body, label, rank_w);
+        if (multi) try padRight(a, &body, label, rank_w) else try padLeft(a, &body, label, rank_w);
         try padRight(a, &body, try fixed(a, h.logrank[k], rank_dec[0]), 12);
         try padRight(a, &body, try fixed(a, h.wilcoxon[k], rank_dec[1]), 12);
         try body.append(a, '\n');
@@ -1179,11 +1427,28 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         if (width > heading.len) try body.appendNTimes(a, ' ', (width - heading.len) / 2);
         try body.print(a, "{s}\n \n", .{heading});
         try padLeft(a, &body, strata_name, cov_w);
-        for (labels) |label| try padRight(a, &body, label, 14);
+        for (cov_labels) |label| try padRight(a, &body, label, 14);
         try body.appendSlice(a, "\n\n");
-        for (labels, 0..) |label, r| {
+        for (cov_labels, 0..) |label, r| {
             try padLeft(a, &body, label, cov_w);
             for (0..K) |c| try padRight(a, &body, try covarianceText(a, cov[r * K + c], cov_dec[m * K + c]), 14);
+            try body.append(a, '\n');
+        }
+    }
+    if (multi) {
+        // Legend for Strata: the title centres over the table with the odd
+        // space to the left (SAS runs: 31 wide -> 7, 32 wide -> 8).
+        const width = 12 + w;
+        try body.appendSlice(a, "\n\n");
+        try body.appendNTimes(a, ' ', (width - 17 + 1) / 2);
+        try body.appendSlice(a, "Legend for Strata\n \n Stratum    ");
+        var head: Out = .empty;
+        try strataCells(a, &head, shown, null);
+        try body.appendSlice(a, std.mem.trimEnd(u8, head.items, " "));
+        try body.appendSlice(a, "\n\n");
+        for (0..K) |k| {
+            try body.print(a, "{d:>8}    ", .{k + 1});
+            try strataCells(a, &body, shown, k);
             try body.append(a, '\n');
         }
     }
@@ -1227,13 +1492,31 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var s = try parse(cx, t);
     const groups = try plan(cx, s);
     if (s.noprint) return;
-    // SAS run: a WHERE statement that selects no row gives these two NOTEs,
-    // no listing and exit status 0. Other empty inputs are not verified.
-    if (s.input.ds.rows.items.len == 0 and s.where_statement and !s.data_options and s.data_name != null and s.input.srcobs != null) {
+    // SAS runs: a WHERE statement or a lone WHERE= data set option that
+    // selects no row, and an input data set without observations, give
+    // these NOTEs, no listing and exit status 0. Other empty inputs (other
+    // data set options, DATA= omitted) are not verified.
+    if (s.input.ds.rows.items.len == 0 and s.data_name != null) {
         const upper = try std.ascii.allocUpperString(cx.arena, s.data_name.?);
         const full = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(cx.arena, "WORK.{s}", .{upper}) else upper;
-        try cx.diags.note(0, "No observations were selected from data set {s}.", .{full});
-        return cx.diags.note(0, "The SAS System stopped processing this step because of errors.", .{});
+        const where_only = (s.where_statement and !s.data_options) or (s.data_where_only and !s.where_statement);
+        if (s.raw_rows == 0 and !s.where_statement and !s.data_options) {
+            try cx.diags.note(0, "No observations in data set {s}.", .{full});
+            return cx.diags.note(0, "The SAS System stopped processing this step because of errors.", .{});
+        }
+        if (s.raw_rows > 0 and where_only and s.input.srcobs != null) {
+            try cx.diags.note(0, "No observations were selected from data set {s}.", .{full});
+            return cx.diags.note(0, "The SAS System stopped processing this step because of errors.", .{});
+        }
+    }
+    // SAS run: when selection drops every observation (missing time,
+    // censoring or strata values) the step stops with an ERROR and no
+    // listing. FREQ/WEIGHT drops, NOTABLE and BY groups have other or
+    // unverified messages and stay gaps (render()).
+    if (s.input.ds.rows.items.len > 0 and groups.len == 1 and groups[0].obs.len == 0 and s.by_cols.len == 0 and s.frequency == null and s.weight == null and !s.notable and s.method != .lt) {
+        try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
+        try cx.diags.note(0, "{d} observations with invalid time, censoring, or strata values were deleted.", .{groups[0].read});
+        return cx.diags.fail(error.ParseError, 0, "No valid observations in the input data.", .{});
     }
     if (groups.len == 0) return gap(cx, 0, "the result for an empty input data set is not verified", .{});
     // All BY groups are rendered before anything is listed, so a gap in a
