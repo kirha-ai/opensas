@@ -6,14 +6,18 @@
 //!
 //! Implemented: DATA=, ALPHA=, NAMELEN=, NOPRINT, THREADS=/NOTHREADS; CLASS
 //! (with the DESCENDING option); MODEL (lower, upper) = main effects /
-//! BASEHAZ=PCH(INTERVALS=(list)); BY; ID; HAZARDRATIO for a two-level CLASS
-//! effect without options. The fit is a Newton-Raphson maximisation of the
-//! full likelihood over the baseline hazards and the GLM-coded effects.
+//! BASEHAZ=PCH with INTERVALS=(list), NINTERVAL=/N= or the default
+//! NINTERVAL=5 break points (p.5222); BY; ID; HAZARDRATIO for a two-level
+//! CLASS effect without options. The fit is a bound-constrained
+//! Newton-Raphson maximisation of the full likelihood over the baseline
+//! hazards and the GLM-coded effects.
 //!
-//! Fail loud (D-009, rc 2), owned by later ICPHREG tickets: the default
-//! (NINTERVAL=) break-point placement, estimates that reach the hazard lower
-//! bound ("Fixed Parameters"), ITHISTORY, exact (lower = upper) responses,
+//! Fail loud (D-009, rc 2), owned by later ICPHREG tickets: estimates that
+//! reach the hazard lower bound ("Fixed Parameters"), a hazard no lower bound
+//! reaches (no finite maximum), ITHISTORY, exact (lower = upper) responses,
 //! FREQ and STRATA listings, and every other documented option/statement.
+//! The first three of those depend on the SAS optimiser path (ponytail: SAS
+//! NLP internals are not reproducible from the documentation).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -40,6 +44,8 @@ pub const Spec = struct {
     class_desc: bool = false,
     /// Interior break points of BASEHAZ=PCH(INTERVALS=); null = not given.
     intervals: ?[]const f64 = null,
+    /// BASEHAZ=PCH(NINTERVAL=); the default break points use 5 (p.5214).
+    ninterval: usize = 5,
     hazard_ratios: []const usize = &.{},
     freq: ?usize = null,
     strata: []const usize = &.{},
@@ -110,15 +116,27 @@ fn parseBasehaz(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: usize
         return invalid(cx, t, i);
     }
     i += 1;
-    if (!at(t, i, .lparen)) return gap(cx, t[i -| 1].line, "BASEHAZ=PCH without INTERVALS= (default break points) is not implemented (STAT-ICPHREG-005)", .{});
+    // `BASEHAZ=PCH` alone means NINTERVAL=5 (p.5214).
+    if (!at(t, i, .lparen)) return i;
     i += 1;
     var seen = false;
+    var seen_n = false;
     while (i < end and !at(t, i, .rparen)) {
         if (at(t, i, .comma)) {
             i += 1;
             continue;
         }
-        if (kw(t, i, "nintervals") or kw(t, i, "ninterval") or kw(t, i, "n")) return gap(cx, t[i].line, "BASEHAZ=PCH(NINTERVAL=) break-point selection is not implemented (STAT-ICPHREG-005)", .{});
+        if (kw(t, i, "nintervals")) return gap(cx, t[i].line, "the undocumented NINTERVALS= spelling is not verified; use NINTERVAL=", .{});
+        if (kw(t, i, "ninterval") or kw(t, i, "n")) {
+            if (!at(t, i + 1, .eq) or !at(t, i + 2, .number)) return invalid(cx, t, i + 1);
+            if (seen_n) return gap(cx, t[i].line, "repeated NINTERVAL= policy is not verified", .{});
+            seen_n = true;
+            const v = std.fmt.parseFloat(f64, t[i + 2].text) catch return invalid(cx, t, i + 2);
+            if (!(v >= 1) or v != @floor(v) or v > 1e6) return cx.diags.fail(error.ParseError, t[i + 2].line, "PROC ICPHREG: NINTERVAL= must be a positive integer", .{});
+            s.ninterval = @intFromFloat(v);
+            i += 3;
+            continue;
+        }
         if (!(kw(t, i, "intervals") or kw(t, i, "interval")) or !at(t, i + 1, .eq) or !at(t, i + 2, .lparen)) return invalid(cx, t, i);
         if (seen) return gap(cx, t[i].line, "repeated INTERVALS= policy is not verified", .{});
         seen = true;
@@ -141,7 +159,7 @@ fn parseBasehaz(cx: proc.ProcCtx, t: []const lex.Token, start: usize, end: usize
         i = j + 1;
     }
     if (!at(t, i, .rparen)) return invalid(cx, t, i);
-    if (!seen) return gap(cx, t[i].line, "BASEHAZ=PCH without INTERVALS= (default break points) is not implemented (STAT-ICPHREG-005)", .{});
+    if (seen and seen_n) return gap(cx, t[i].line, "NINTERVAL= together with INTERVALS= is not implemented", .{});
     return i + 1;
 }
 
@@ -508,81 +526,133 @@ pub fn solve(m: []f64, rhs: []f64, p: usize) bool {
     return true;
 }
 
-pub const Fit = struct { theta: []f64, cov: []f64, ll: f64, max_grad: f64 };
+/// `fixed[j]`: hazard j was fixed at its lower bound 0 by polishing.
+pub const Fit = struct { theta: []f64, cov: []f64, ll: f64, max_grad: f64, fixed: []bool, nfixed: usize };
 pub const FitError = error{ OutOfMemory, NoConvergence, Boundary, Singular };
 
 /// Damped Newton-Raphson ascent from beta = 0 and a flat hazard. Converges on
 /// a gradient far below ABSGCONV=1E-5 so the displayed digits are those of the
-/// maximiser, not of an optimiser path. An estimate on the hazard lower bound
-/// is reported as `Boundary` (the caller gaps it).
+/// maximiser, not of an optimiser path.
+///
+/// Hazards are bounded below by 0 (HAZSCALE=HAZARD). A Newton step that would
+/// cross the bound is cut at the bound and that hazard is fixed at 0; after
+/// convergence a fixed hazard whose log-likelihood gradient is positive is
+/// released (active-set Karush-Kuhn-Tucker check). The result is the
+/// constrained maximiser (its estimates and -2 log likelihood agree with SAS
+/// on invented data); the caller gaps any fit with a fixed hazard because the
+/// SAS polishing listing (NOPOLISH, p.5215) is optimiser-path dependent. A
+/// free hazard that still converges to the bound is reported as `Boundary`.
 pub fn fit(a: A, obs: []const Obs, k: usize, p: usize, start_hazard: f64) FitError!Fit {
     const theta = try a.alloc(f64, p);
     @memset(theta, 0);
     for (theta[0..k]) |*h| h.* = start_hazard;
+    const fixed = try a.alloc(bool, p);
+    @memset(fixed, false);
     const g = try a.alloc(f64, p);
     const h = try a.alloc(f64, p * p);
     const m = try a.alloc(f64, p * p);
     const step = try a.alloc(f64, p);
+    const red = try a.alloc(f64, p);
+    const free = try a.alloc(usize, p);
     const trial = try a.alloc(f64, p);
     const g2 = try a.alloc(f64, p);
     const h2 = try a.alloc(f64, p * p);
     var ll = evaluate(obs, k, theta, g, h);
-    var iter: usize = 0;
-    while (iter < 500) : (iter += 1) {
-        var gmax: f64 = 0;
-        for (g) |v| gmax = @max(gmax, @abs(v));
-        if (gmax < 1e-10) break;
-        var ridge: f64 = 0;
-        var moved = false;
-        attempt: for (0..60) |_| {
-            for (0..p) |r| for (0..p) |c| {
-                m[r * p + c] = -h[r * p + c] + if (r == c) ridge else 0;
+    var nf: usize = 0;
+    var total: usize = 0;
+    outer: while (true) {
+        var iter: usize = 0;
+        while (iter < 500) : (iter += 1) {
+            nf = 0;
+            for (0..p) |j| if (!fixed[j]) {
+                free[nf] = j;
+                nf += 1;
             };
-            @memcpy(step, g);
-            if (!solve(m, step, p)) {
-                ridge = if (ridge == 0) 1e-6 else ridge * 10;
-                continue;
-            }
-            var scale: f64 = 1;
-            for (0..40) |_| {
-                var ok = true;
-                for (0..p) |j| {
-                    trial[j] = theta[j] + scale * step[j];
-                    if (j < k and !(trial[j] > 0)) ok = false;
+            var gmax: f64 = 0;
+            for (free[0..nf]) |j| gmax = @max(gmax, @abs(g[j]));
+            if (gmax < 1e-10) break;
+            var ridge: f64 = 0;
+            var moved = false;
+            attempt: for (0..60) |_| {
+                for (free[0..nf], 0..) |r, ri| for (free[0..nf], 0..) |c, ci| {
+                    m[ri * nf + ci] = -h[r * p + c] + if (ri == ci) ridge else 0;
+                };
+                for (free[0..nf], 0..) |j, ri| red[ri] = g[j];
+                if (!solve(m[0 .. nf * nf], red[0..nf], nf)) {
+                    ridge = if (ridge == 0) 1e-6 else ridge * 10;
+                    continue;
                 }
-                if (ok) {
-                    const lt = evaluate(obs, k, trial, g2, h2);
-                    if (std.math.isFinite(lt) and lt >= ll - 1e-12 * @abs(ll)) {
-                        @memcpy(theta, trial);
-                        @memcpy(g, g2);
-                        @memcpy(h, h2);
-                        ll = lt;
-                        moved = true;
-                        break :attempt;
+                @memset(step, 0);
+                for (free[0..nf], 0..) |j, ri| step[j] = red[ri];
+                var scale: f64 = 1;
+                for (0..40) |_| {
+                    // The first free hazard that the step drives to the bound.
+                    var hit: ?usize = null;
+                    var cut = scale;
+                    for (free[0..nf]) |j| if (j < k and step[j] < 0 and theta[j] + scale * step[j] <= 0) {
+                        const tj = theta[j] / -step[j];
+                        if (tj < cut or hit == null) {
+                            cut = @min(cut, tj);
+                            hit = j;
+                        }
+                    };
+                    for (0..p) |j| trial[j] = theta[j] + cut * step[j];
+                    if (hit) |j| trial[j] = 0;
+                    var ok = true;
+                    for (free[0..nf]) |j| if (j < k and j != hit and !(trial[j] > 0)) {
+                        ok = false;
+                    };
+                    if (ok) {
+                        const lt = evaluate(obs, k, trial, g2, h2);
+                        if (std.math.isFinite(lt) and lt >= ll - 1e-12 * @abs(ll)) {
+                            @memcpy(theta, trial);
+                            @memcpy(g, g2);
+                            @memcpy(h, h2);
+                            ll = lt;
+                            if (hit) |j| fixed[j] = true;
+                            moved = true;
+                            break :attempt;
+                        }
                     }
+                    scale = if (hit != null) cut / 2 else scale / 2;
                 }
-                scale /= 2;
+                ridge = if (ridge == 0) 1e-6 else ridge * 10;
             }
-            ridge = if (ridge == 0) 1e-6 else ridge * 10;
+            if (!moved) break;
         }
-        if (!moved) break;
+        // Release the fixed hazard whose gradient points most into the
+        // feasible region, then refit.
+        var best: ?usize = null;
+        for (0..k) |j| if (fixed[j] and g[j] > 1e-8 and (best == null or g[j] > g[best.?])) {
+            best = j;
+        };
+        total += 1;
+        if (best == null or total > 4 * k + 4) break :outer;
+        fixed[best.?] = false;
     }
+    nf = 0;
+    for (0..p) |j| if (!fixed[j]) {
+        free[nf] = j;
+        nf += 1;
+    };
     var gmax: f64 = 0;
-    for (g) |v| gmax = @max(gmax, @abs(v));
-    for (theta[0..k]) |hz| if (hz < 1e-7) return error.Boundary;
+    for (free[0..nf]) |j| gmax = @max(gmax, @abs(g[j]));
+    for (0..k) |j| if (fixed[j] and g[j] > 1e-8) return error.NoConvergence;
+    for (free[0..nf]) |j| if (j < k and theta[j] < 1e-7) return error.Boundary;
     if (!(gmax < 1e-5)) return error.NoConvergence;
     const cov = try a.alloc(f64, p * p);
-    for (0..p) |c| {
-        for (0..p) |r| for (0..p) |q| {
-            m[r * p + q] = -h[r * p + q];
+    @memset(cov, 0);
+    for (0..nf) |c| {
+        for (free[0..nf], 0..) |r, ri| for (free[0..nf], 0..) |q, qi| {
+            m[ri * nf + qi] = -h[r * p + q];
         };
-        @memset(step, 0);
-        step[c] = 1;
-        if (!solve(m, step, p)) return error.Singular;
-        for (0..p) |r| cov[r * p + c] = step[r];
+        @memset(red[0..nf], 0);
+        red[c] = 1;
+        if (!solve(m[0 .. nf * nf], red[0..nf], nf)) return error.Singular;
+        for (free[0..nf], 0..) |r, ri| cov[r * p + free[c]] = red[ri];
     }
-    for (0..p) |j| if (!(cov[j * p + j] > 0)) return error.Singular;
-    return .{ .theta = theta, .cov = cov, .ll = ll, .max_grad = gmax };
+    for (free[0..nf]) |j| if (!(cov[j * p + j] > 0)) return error.Singular;
+    return .{ .theta = theta, .cov = cov, .ll = ll, .max_grad = gmax, .fixed = fixed, .nfixed = p - nf };
 }
 
 /// Two-sided standard normal quantile z with P(|Z| > z) = alpha, by bisection
@@ -647,7 +717,7 @@ fn group(cx: proc.ProcCtx, out: *Out, s: Spec, rep: ?[]const Value, rows: []cons
     if (s.ithistory) return gap(cx, 0, "ITHISTORY is not implemented (STAT-ICPHREG-011)", .{});
     if (sel.used == 0) return cx.diags.fail(error.ParseError, 0, "PROC ICPHREG: no valid observations are available", .{});
     for (sel.classes) |cv| if (cv.labels.len < 1) return cx.diags.fail(error.ParseError, 0, "PROC ICPHREG: no valid observations are available", .{});
-    const cuts = s.intervals orelse return gap(cx, 0, "the default BASEHAZ= (NINTERVAL=5 break points) is not implemented (STAT-ICPHREG-005)", .{});
+    const cuts = s.intervals orelse try breakPoints(cx, s, sel, rows);
     const k = cuts.len + 1;
 
     // Design: GLM coding, last (reference) level aliased.
@@ -677,6 +747,14 @@ fn group(cx: proc.ProcCtx, out: *Out, s: Spec, rep: ?[]const Value, rows: []cons
         if (hi) |v| max_bound = @max(max_bound, v);
         try obs.append(a, .{ .lower = try exposures(a, cuts, lo orelse 0), .upper = if (hi) |v| try exposures(a, cuts, v) else null, .x = x });
     }
+    // A hazard whose interval no lower bound reaches can only raise the
+    // likelihood: the maximum is not attained and SAS reports wherever its
+    // optimiser stopped, which is path dependent (not reproducible here).
+    for (0..k) |j| {
+        var reached = false;
+        for (obs.items) |o| reached = reached or o.lower[j] > 0;
+        if (!reached) return gap(cx, 0, "no lower bound reaches the hazard interval of Haz{d}: the likelihood has no finite maximum and the SAS optimiser stopping point is not reproducible (STAT-ICPHREG-005)", .{j + 1});
+    }
     const start = if (max_bound > 0) 1 / max_bound else 1;
     const f = fit(a, obs.items, k, p, start) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -684,6 +762,11 @@ fn group(cx: proc.ProcCtx, out: *Out, s: Spec, rep: ?[]const Value, rows: []cons
         error.NoConvergence => return gap(cx, 0, "the likelihood maximisation did not converge; the remedies are not implemented (STAT-ICPHREG-005)", .{}),
         error.Singular => return gap(cx, 0, "a singular information matrix is not implemented (STAT-ICPHREG-005)", .{}),
     };
+    // SAS reaches the same constrained maximiser, but which bound hazards its
+    // polishing fixes (DF 0) and which stay free at 0.0000 (with an aliased
+    // effect from the near-singular Hessian) follows its optimiser path:
+    // verified on invented data in real SAS, not reproducible here.
+    if (f.nfixed > 0) return gap(cx, 0, "a baseline hazard estimate at the lower bound 0 (polishing, Fixed Parameters) depends on the SAS optimiser path and is not implemented (STAT-ICPHREG-005)", .{});
     try cx.diags.note(0, "Convergence criterion (ABSGCONV=0.00001) satisfied.", .{});
     if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, rep.?, s.by_cols);
     if (s.noprint) return;
@@ -750,6 +833,9 @@ fn group(cx: proc.ProcCtx, out: *Out, s: Spec, rep: ?[]const Value, rows: []cons
         }
         try out.appendSlice(a, "\n\n");
     }
+    // Without CLASS variables real SAS still leaves the two blank lines of
+    // the (absent) Class Level Information block (verified 2026-11-29).
+    if (sel.classes.len == 0) try out.appendSlice(a, "\n\n");
     // Constant Hazard Time Intervals.
     try out.appendSlice(a, "  Constant Hazard Time Intervals\n \n      Interval          Hazard\n  [Lower      Upper)    Parameter\n\n");
     for (0..k) |j| {
@@ -890,6 +976,54 @@ fn group(cx: proc.ProcCtx, out: *Out, s: Spec, rep: ?[]const Value, rows: []cons
         try right(a, out, try num(a, @exp(est + z * se), "12.3"), 12);
         try out.append(a, '\n');
     }
+}
+
+/// Default PCH break points, "Choosing Break Points" (p.5222): the midpoint
+/// of every observation that is not right-censored (a missing lower bound is
+/// 0) merged with those observations' boundary values; of the M unique sorted
+/// values u, break j of Q = NINTERVAL-1 is u[m+1] with m = floor(j/(Q+1)*M),
+/// or (u[m] + u[m+1])/2 when j/(Q+1)*M is an integer.
+pub fn breakPointsOf(a: A, lows: []const ?f64, highs: []const ?f64, ninterval: usize) !?[]f64 {
+    var v: std.ArrayList(f64) = .empty;
+    for (lows, highs) |lo, hi| {
+        const r = hi orelse continue;
+        const l = lo orelse 0;
+        try v.appendSlice(a, &.{ l, r, (l + r) / 2 });
+    }
+    std.mem.sort(f64, v.items, {}, std.sort.asc(f64));
+    var u: std.ArrayList(f64) = .empty;
+    for (v.items) |x| if (u.items.len == 0 or u.items[u.items.len - 1] != x) try u.append(a, x);
+    const q = ninterval - 1;
+    const cuts = try a.alloc(f64, q);
+    const mm: f64 = @floatFromInt(u.items.len);
+    for (cuts, 1..) |*c, j| {
+        const prod = @as(f64, @floatFromInt(j)) / @as(f64, @floatFromInt(q + 1)) * mm;
+        const m: usize = @intFromFloat(@floor(prod));
+        // ponytail: an exact-integer test on j/(Q+1)*M in binary floating
+        // point, as the documented rule reads.
+        c.* = if (prod == @floor(prod) and m > 0) (u.items[m - 1] + u.items[m]) / 2 else u.items[m];
+    }
+    for (cuts, 0..) |c, j| {
+        if (!(c > 0)) return null;
+        if (j > 0 and !(c > cuts[j - 1])) return null;
+    }
+    return cuts;
+}
+
+fn breakPoints(cx: proc.ProcCtx, s: Spec, sel: Selected, rows: []const []const Value) diag.Error![]const f64 {
+    const a = cx.arena;
+    var lows: std.ArrayList(?f64) = .empty;
+    var highs: std.ArrayList(?f64) = .empty;
+    for (rows, sel.status) |row, st| {
+        if (st == .excluded) continue;
+        try lows.append(a, if (selection.missing(row[s.lower])) null else row[s.lower].num);
+        try highs.append(a, if (selection.missing(row[s.upper])) null else row[s.upper].num);
+    }
+    var finite: usize = 0;
+    for (highs.items) |hi| finite += @intFromBool(hi != null);
+    if (finite == 0) return gap(cx, 0, "default break points with every observation right-censored are not implemented (STAT-ICPHREG-005)", .{});
+    return try breakPointsOf(a, lows.items, highs.items, s.ninterval) orelse
+        gap(cx, 0, "NINTERVAL={d} gives coincident or nonpositive break points; that case is not implemented (STAT-ICPHREG-005)", .{s.ninterval});
 }
 
 fn classOf(sel: Selected, col: usize) ?ClassVariable {

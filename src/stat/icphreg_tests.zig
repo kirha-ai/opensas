@@ -188,6 +188,53 @@ test "STAT-ICPHREG-001 likelihood kernel matches a closed-form maximiser" {
     try std.testing.expectApproxEqAbs(1.959963984540054, icphreg.zQuantile(0.05), 1e-9);
 }
 
+test "STAT-ICPHREG-001 default break points follow Choosing Break Points" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Chapter 70 HIV data (published): Left 0 -> missing, Right >= 26 ->
+    // missing. SAS reference break points 5.5 8 12.5 17 (NINTERVAL=5); real
+    // SAS gives 7.25 13.5 for NINTERVAL=3 (M = 24: both quantiles integer).
+    const lo = [_]?f64{ null, 15, 12, 17, 13, null, 6, null, 14, 12, 13, 12, 12, null, null, null, null, 3, 4, 1, 13, null, null, 6, null, 2, 1, null, null, 2, null };
+    const hi = [_]?f64{ 16, null, null, null, null, 24, null, 15, null, null, null, null, null, 18, 14, 17, 15, null, null, 11, 19, 6, 11, null, 6, 12, 17, 14, 25, 11, 14 };
+    try std.testing.expectEqualSlices(f64, &.{ 5.5, 8, 12.5, 17 }, (try icphreg.breakPointsOf(a, &lo, &hi, 5)).?);
+    try std.testing.expectEqualSlices(f64, &.{ 7.25, 13.5 }, (try icphreg.breakPointsOf(a, &lo, &hi, 3)).?);
+    try std.testing.expectEqual(@as(usize, 0), (try icphreg.breakPointsOf(a, &lo, &hi, 1)).?.len);
+    // Invented data: unique values 0 1 1.5 2 2.5 3 3.5 4 4.5 5 6 7 9 (M=13);
+    // N=2 -> u[7] = 3.5 by hand; NINTERVAL=5 -> 1.5 3 4 6 (real SAS).
+    const l2 = [_]?f64{ null, 1, 2, null, 4, 5, 3, 6, null, 7, 2, 8 };
+    const h2 = [_]?f64{ 3, 4, 7, 2, null, 9, 6, null, 5, null, 5, null };
+    try std.testing.expectEqualSlices(f64, &.{3.5}, (try icphreg.breakPointsOf(a, &l2, &h2, 2)).?);
+    try std.testing.expectEqualSlices(f64, &.{ 1.5, 3, 4, 6 }, (try icphreg.breakPointsOf(a, &l2, &h2, 5)).?);
+    // Values 0 1 2 (M=3), NINTERVAL=5: the first break is u[1] = 0, not a
+    // valid break point -> null (the caller gaps it).
+    try expect((try icphreg.breakPointsOf(a, &.{null}, &.{2}, 5)) == null);
+}
+
+test "STAT-ICPHREG-001 constrained fit fixes a hazard at the lower bound" {
+    // Cut at 1. Three right-censored at 1, one interval (1.5, 2.5], one
+    // right-censored at 3; no covariates. With h1 = 0 the likelihood in u =
+    // exp(-h2) is (u^0.5 - u^1.5) u^2, maximised at u = 5/7 (h2 = ln 1.4);
+    // dl/dh1 at h1 = 0 is -3 - 1 - 1 = -5 < 0, so h1 stays on the bound.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const c: []const f64 = &.{1};
+    const r1 = try icphreg.exposures(a, c, 1);
+    const obs = [_]icphreg.Obs{
+        .{ .lower = r1, .upper = null, .x = &.{} },
+        .{ .lower = r1, .upper = null, .x = &.{} },
+        .{ .lower = r1, .upper = null, .x = &.{} },
+        .{ .lower = try icphreg.exposures(a, c, 1.5), .upper = try icphreg.exposures(a, c, 2.5), .x = &.{} },
+        .{ .lower = try icphreg.exposures(a, c, 3), .upper = null, .x = &.{} },
+    };
+    const f = try icphreg.fit(a, &obs, 2, 2, 0.3);
+    try expectEqual(@as(usize, 1), f.nfixed);
+    try expect(f.fixed[0] and !f.fixed[1]);
+    try std.testing.expectEqual(@as(f64, 0), f.theta[0]);
+    try std.testing.expectApproxEqAbs(@log(1.4), f.theta[1], 1e-9);
+}
+
 test "STAT-ICPHREG-001 user errors fail with rc 1" {
     var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
     defer fx.arena.deinit();
@@ -201,6 +248,8 @@ test "STAT-ICPHREG-001 user errors fail with rc 1" {
     try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(intervals=(0));", 1, "INTERVALS= values must be positive");
     try fx.expectFails("proc icphreg; model (lo,hi) = x; hazardratio f;", 1, "HAZARDRATIO variable f is not a MODEL effect");
     try fx.expectFails("proc icphreg; model (lo,hi) = x; frobnicate;", 1, "invalid statement");
+    try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(ninterval=0);", 1, "NINTERVAL= must be a positive integer");
+    try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(n=2.5);", 1, "NINTERVAL= must be a positive integer");
     try fx.expectFails("proc icphreg; model (lo,hi) = x; freq g;", 1, "FREQ variable g must be numeric");
 }
 
@@ -209,8 +258,9 @@ test "STAT-ICPHREG-001 unimplemented features are loud rc 2 gaps" {
     defer fx.arena.deinit();
     try fx.init();
     const where = " where lo ne 4 or hi ne 4;";
-    try fx.expectFails("proc icphreg; model (lo,hi) = x;" ++ where, 2, "default BASEHAZ=");
-    try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(nintervals=3);", 2, "NINTERVAL=");
+    try fx.expectFails("proc icphreg; model (lo,hi) = x;" ++ where, 2, "the likelihood has no finite maximum");
+    try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(nintervals=3);", 2, "NINTERVALS= spelling");
+    try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(n=3 intervals=(2));", 2, "NINTERVAL= together with INTERVALS=");
     try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=splines;", 2, "BASEHAZ=splines is not implemented");
     try fx.expectFails("proc icphreg ithistory; model (lo,hi) = x / basehaz=pch(intervals=(3));" ++ where, 2, "ITHISTORY is not implemented");
     try fx.expectFails("proc icphreg; model (lo,hi) = x / basehaz=pch(intervals=(3)); freq f;" ++ where, 2, "FREQ statement listing");

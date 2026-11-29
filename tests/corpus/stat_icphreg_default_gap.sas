@@ -1,9 +1,9 @@
 /* expect-rc: 2
  * STAT-ICPHREG-001: PROC ICPHREG with no BASEHAZ= option places NINTERVAL=5
- * break points from the data ("Choosing Break Points"); that placement and
- * the lower-bound ("Fixed Parameters") estimates it can produce are not
- * implemented, so the step must fail visibly (D-009 gap) without printing a
- * partial analysis. ITHISTORY is a gap too. Invented data.
+ * break points from the data ("Choosing Break Points"); here the last hazard
+ * interval is reached by no lower bound (no finite maximum; SAS prints an
+ * optimiser stopping point), so the step must fail visibly (D-009 gap)
+ * without printing a partial analysis. ITHISTORY is a gap too. Invented data.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
