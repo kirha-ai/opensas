@@ -48,7 +48,7 @@ pub const Stratum = struct { column: usize, missing: bool = false };
 /// GLM: REF= puts the level last. REFERENCE/EFFECT (full rank, SAS 9.4
 /// verified 2026-11-29): the level order is kept and the reference level
 /// codes 0 (REFERENCE) or -1 (EFFECT) in every design column.
-pub const Param = enum { glm, reference, effect, ordinal, poly, orthpoly };
+pub const Param = enum { glm, reference, effect, ordinal, poly, orthpoly, orthref, ortheffect, orthordinal };
 /// STAT-GENMOD-003 decimal codings (ORDINAL/THERMOMETER, POLYNOMIAL,
 /// ORTHPOLY; SAS 9.4 verified 2026-11-29): `x` is levels*m row-major, one
 /// row per level; `labels` name the m parameters.
@@ -211,6 +211,48 @@ fn decimalCoding(a: A, l: classes.Levels, param: Param, numeric: bool) !Coding {
             }
             for (labels, 1..) |*lab, k| lab.* = try std.fmt.allocPrint(a, "OPOLY{d}", .{k});
         },
+        .orthref, .ortheffect, .orthordinal => {
+            // SAS 9.4 (verified 2026-11-29, 5 levels): the REFERENCE (last
+            // level), EFFECT (last level -1) or ORDINAL coding, Gram-Schmidt
+            // orthogonalized over the levels after the intercept, each column
+            // scaled to a sum of squares n. ORTHOTHERM equals ORTHORDINAL.
+            for (0..n) |r| for (0..m) |j| {
+                x[r * m + j] = switch (param) {
+                    .orthref => if (r == j) 1 else 0,
+                    .ortheffect => if (r == j) 1 else if (r == n - 1) -1 else 0,
+                    else => if (r > j) 1 else 0,
+                };
+            };
+            const basis = try a.alloc(f64, n * (m + 1)); // column-major, column 0 = intercept
+            for (0..n) |r| basis[r] = 1;
+            for (0..m) |j| {
+                const col = basis[(j + 1) * n ..][0..n];
+                for (0..n) |r| col[r] = x[r * m + j];
+                for (0..j + 1) |prev| {
+                    const q = basis[prev * n ..][0..n];
+                    var dot: f64 = 0;
+                    var qq: f64 = 0;
+                    for (0..n) |r| {
+                        dot += col[r] * q[r];
+                        qq += q[r] * q[r];
+                    }
+                    for (0..n) |r| col[r] -= dot / qq * q[r];
+                }
+                var ss: f64 = 0;
+                for (col) |v2| ss += v2 * v2;
+                const scale = @sqrt(@as(f64, @floatFromInt(n)) / ss);
+                for (0..n) |r| {
+                    col[r] *= scale;
+                    x[r * m + j] = col[r];
+                }
+            }
+            const prefix: []const u8 = switch (param) {
+                .orthref => "OREF",
+                .ortheffect => "OEFF",
+                else => "OORD",
+            };
+            for (labels, 1..) |*lab, k| lab.* = try std.fmt.allocPrint(a, "{s}{d}", .{ prefix, k });
+        },
         else => unreachable,
     }
     return .{ .m = m, .x = x, .labels = labels };
@@ -269,9 +311,7 @@ fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: usize, item: *ClassOpt
         return i + 3;
     }
     if (eq(option, "param") and at(t, i + 1, .eq)) {
-        if (kw(t, i + 2, "glm")) item.param = .glm else if (kw(t, i + 2, "ref") or kw(t, i + 2, "reference")) item.param = .reference else if (kw(t, i + 2, "effect")) item.param = .effect else if (kw(t, i + 2, "ordinal") or kw(t, i + 2, "thermometer")) item.param = .ordinal else if (kw(t, i + 2, "poly") or kw(t, i + 2, "polynomial")) item.param = .poly else if (kw(t, i + 2, "orthpoly")) item.param = .orthpoly else if (at(t, i + 2, .name) and oneOf(t[i + 2].text, &.{ "orthref", "orthordinal", "orthotherm", "ortheffect" })) {
-            return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS PARAM={s} is not implemented (STAT-GENMOD-003)", .{t[i + 2].text});
-        } else return invalid(cx, t, i + 2);
+        if (kw(t, i + 2, "glm")) item.param = .glm else if (kw(t, i + 2, "ref") or kw(t, i + 2, "reference")) item.param = .reference else if (kw(t, i + 2, "effect")) item.param = .effect else if (kw(t, i + 2, "ordinal") or kw(t, i + 2, "thermometer")) item.param = .ordinal else if (kw(t, i + 2, "poly") or kw(t, i + 2, "polynomial")) item.param = .poly else if (kw(t, i + 2, "orthpoly")) item.param = .orthpoly else if (kw(t, i + 2, "orthref")) item.param = .orthref else if (kw(t, i + 2, "ortheffect")) item.param = .ortheffect else if (kw(t, i + 2, "orthordinal") or kw(t, i + 2, "orthotherm")) item.param = .orthordinal else return invalid(cx, t, i + 2);
         return i + 3;
     }
     if (eq(option, "missing")) {
@@ -849,7 +889,7 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         // after DESCENDING): the reference keeps its place in the order.
         const param = o.param orelse .glm;
         codings[k] = null;
-        if (param == .ordinal or param == .poly or param == .orthpoly) {
+        if (param == .ordinal or param == .poly or param == .orthpoly or param == .orthref or param == .ortheffect or param == .orthordinal) {
             // SAS 9.4 verified: REF=LAST changes nothing for ORDINAL; other
             // REF= values, DESCENDING and single-level variables are unverified.
             if ((o.ref != null and !(param == .ordinal and o.ref.? == .last)) or o.descending or levels[k].levels.len < 3)
@@ -915,7 +955,65 @@ const z95: f64 = 1.959963984540054;
 /// Criteria For Assessing Goodness Of Fit, the convergence line and Analysis
 /// Of Maximum Likelihood Parameter Estimates (Getting Started, pp.3489–3508).
 /// STAT-GENMOD-003: the GLM CLASS design of a Normal fit (aliased columns print DF 0).
-const ClassFit = struct { full: logit.Design, alias: []const bool, reduced: []const usize };
+const ClassFit = struct {
+    full: logit.Design,
+    alias: []const bool,
+    reduced: []const usize,
+    /// NOINT without a CLASS effect: the Lagrange multiplier statistic
+    /// (null: not positive, printed ".").
+    lm: ?f64 = null,
+};
+
+/// SAS 9.4 (verified 2026-11-29, six NOINT fits with 1 or 2 covariates: 19.48,
+/// 4.0593, 1.1792 and three "."): the score statistic for the intercept,
+/// U' J^-1 U, with U = (sum e / s2, 0, ..., 0) and J the OBSERVED information
+/// of (intercept, coefficients, sigma) at the NOINT ML fit, whose
+/// intercept-sigma entry 2 sum e / s^3 does not vanish. A statistic that is
+/// not positive prints ".". Null on a singular J (not verified).
+fn nointLagrange(a: A, x: []const f64, y: []const f64, q: usize, beta: []const f64, sigma: f64) !??f64 {
+    const n = y.len;
+    const k = q + 2; // intercept, q coefficients, sigma
+    const j = try a.alloc(f64, k * (k + 1));
+    @memset(j, 0);
+    const s2 = sigma * sigma;
+    var sum_e: f64 = 0;
+    var sse: f64 = 0;
+    const z = try a.alloc(f64, q + 1);
+    for (0..n) |i| {
+        var fitted: f64 = 0;
+        for (0..q) |m| fitted += x[i * q + m] * beta[m];
+        const e = y[i] - fitted;
+        sum_e += e;
+        sse += e * e;
+        z[0] = 1;
+        for (0..q) |m| z[m + 1] = x[i * q + m];
+        for (0..q + 1) |r| {
+            for (0..q + 1) |c| j[r * (k + 1) + c] += z[r] * z[c] / s2;
+            j[r * (k + 1) + q + 1] += 2 * z[r] * e / (s2 * sigma);
+            j[(q + 1) * (k + 1) + r] += 2 * z[r] * e / (s2 * sigma);
+        }
+    }
+    const nf: f64 = @floatFromInt(n);
+    j[(q + 1) * (k + 1) + q + 1] = -nf / s2 + 3 * sse / (s2 * s2);
+    // Right-hand side U in the augmented column.
+    for (0..k) |r| j[r * (k + 1) + k] = if (r == 0) sum_e / s2 else 0;
+    // Gaussian elimination with partial pivoting.
+    for (0..k) |c| {
+        var piv = c;
+        for (c + 1..k) |r| if (@abs(j[r * (k + 1) + c]) > @abs(j[piv * (k + 1) + c])) {
+            piv = r;
+        };
+        if (!(@abs(j[piv * (k + 1) + c]) > 1e-12)) return null;
+        if (piv != c) for (0..k + 1) |m| std.mem.swap(f64, &j[c * (k + 1) + m], &j[piv * (k + 1) + m]);
+        for (0..k) |r| if (r != c) {
+            const f = j[r * (k + 1) + c] / j[c * (k + 1) + c];
+            for (c..k + 1) |m| j[r * (k + 1) + m] -= f * j[c * (k + 1) + m];
+        };
+    }
+    const v0 = j[k] / j[0];
+    const stat = (sum_e / s2) * v0;
+    return if (stat > 0) stat else @as(?f64, null);
+}
 
 fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, marks: *genmod_ods.Marks, cls: ?ClassFit) !void {
     const ds = s.input.ds;
@@ -961,7 +1059,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, 
     }
     if (sel.used < sel.read) try out.print(a, "Missing Values{d:>25}\n", .{sel.read - sel.used});
     try out.appendSlice(a, "\n\n");
-    if (cls != null) try logit.classTable(a, out, s, sel, marks);
+    if (s.class.len > 0) try logit.classTable(a, out, s, sel, marks);
 
     const p: f64 = @floatFromInt(r.p);
     const df = r.n - p;
@@ -1056,11 +1154,17 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, 
     try out.appendNTimes(a, ' ', 28);
     try out.appendSlice(a, "\n\nNOTE: The scale parameter was estimated by maximum likelihood.\n");
     if (s.noint) {
-        // Only reached with a GLM CLASS main effect, whose indicators sum to
-        // the intercept column: the statistic prints missing (SAS 9.4 verified).
+        // With a GLM CLASS main effect the indicators sum to the intercept
+        // column and the statistic prints missing (SAS 9.4 verified).
         try out.appendSlice(a, "\n\n");
         try marks.mark(a, out, "LagrangeStatistics");
-        try out.appendSlice(a, "    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept          .             .    \n");
+        try out.appendSlice(a, "    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept");
+        if (cls.?.lm) |v| {
+            try number(a, out, v, 4, 15);
+            const pv = chiTail(v, 1);
+            if (pv < 0.0001) try padLeft(a, out, "<.0001", 14) else try number(a, out, pv, 4, 14);
+            try out.append(a, '\n');
+        } else try out.appendSlice(a, "          .             .    \n");
     }
 }
 
@@ -1133,7 +1237,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (!eq(name, "noint")) return proc.failGap(cx.diags, l0, "PROC GENMOD: MODEL option {s} is not implemented (STAT-GENMOD-003)", .{name});
         var glm_class = false;
         for (s.effects) |ci| glm_class = glm_class or has(s.class, ci);
-        if (!glm_class) return proc.failGap(cx.diags, l0, "PROC GENMOD: NOINT without a CLASS effect in the Normal model is not verified (STAT-GENMOD-003)", .{});
+        if (!glm_class and (s.by_cols.len > 0 or s.frequency != null or s.weight != null or s.output != null or link != .identity or s.effectplots.len > 0))
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: NOINT in a Normal model with BY, FREQ, WEIGHT, OUTPUT, EFFECTPLOT or LINK=LOG is not verified (STAT-GENMOD-003)", .{});
     }
     // STAT-GENMOD-003 (SAS 9.4 verified 2026-11-29): CLASS main effects in
     // the GLM parameterization with the identity link; other combinations
@@ -1231,7 +1336,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }
         var cls: ?ClassFit = null;
         var q = p;
-        if (s.class.len > 0) {
+        if (s.class.len > 0 or s.noint) {
             const full = try logit.design(a, s, sel, group.rows);
             const alias = try kernel.aliased(a, full.x, sel.used, full.p, kernel.singular_default);
             // Only the documented GLM dependence (the last level of each CLASS
@@ -1283,6 +1388,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         };
         if (!(r.deviance > 0)) return proc.failGap(cx.diags, l0, "PROC GENMOD: a perfect fit (zero scale) is not verified", .{});
         last_fit = r;
+        if (s.noint) {
+            var class_effect = false;
+            for (s.effects) |ci| class_effect = class_effect or has(s.class, ci);
+            if (!class_effect) cls.?.lm = (try nointLagrange(a, x, y, q, r.beta, r.scale)) orelse
+                return proc.failGap(cx.diags, l0, "PROC GENMOD: a singular information matrix for the NOINT Lagrange statistic is not verified", .{});
+        }
         // STAT-ODSSEL-001: BY lines under an ODS SELECT/EXCLUDE list are not verified.
         if (s.by_cols.len > 0 and genmod_ods.named(cx.listing)) return proc.failGap(cx.diags, l0, "PROC GENMOD: ODS SELECT/EXCLUDE with BY groups is not verified", .{});
         if (s.by_cols.len > 0) try by.appendLine(a, &body, ds, group.rows[0], s.by_cols);

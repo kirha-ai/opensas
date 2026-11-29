@@ -1,0 +1,308 @@
+N1 normal noint two
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            x
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      16          1.2215          0.0763
+Scaled Deviance               16         18.0000          1.1250
+Pearson Chi-Square            16          1.2215          0.0763
+Scaled Pearson X2             16         18.0000          1.1250
+Log Likelihood                           -1.3283                
+Full Log Likelihood                      -1.3283                
+AIC (smaller is better)                   8.6567                
+AICC (smaller is better)                 10.3709                
+BIC (smaller is better)                  11.3278                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     0      0.0000      0.0000      0.0000      0.0000           .           .    
+r             1      0.0064      0.0153     -0.0235      0.0364          0.18        0.6741
+n             1      0.0275      0.0085      0.0109      0.0440         10.56        0.0012
+Scale         1      0.2605      0.0434      0.1879      0.3611                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept        19.4800        <.0001
+Q12 normal noint
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            x
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      17          1.9384          0.1140
+Scaled Deviance               17         18.0000          1.0588
+Pearson Chi-Square            17          1.9384          0.1140
+Scaled Pearson X2             17         18.0000          1.0588
+Log Likelihood                           -5.4844                
+Full Log Likelihood                      -5.4844                
+AIC (smaller is better)                  14.9688                
+AICC (smaller is better)                 15.7688                
+BIC (smaller is better)                  16.7496                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     0      0.0000      0.0000      0.0000      0.0000           .           .    
+r             1      0.0485      0.0102      0.0284      0.0686         22.44        <.0001
+Scale         1      0.3282      0.0547      0.2367      0.4549                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept          .             .    
+P1
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            x
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      17          1.2335          0.0726
+Scaled Deviance               17         18.0000          1.0588
+Pearson Chi-Square            17          1.2335          0.0726
+Scaled Pearson X2             17         18.0000          1.0588
+Log Likelihood                           -1.4163                
+Full Log Likelihood                      -1.4163                
+AIC (smaller is better)                   6.8326                
+AICC (smaller is better)                  7.6326                
+BIC (smaller is better)                   8.6134                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     0      0.0000      0.0000      0.0000      0.0000           .           .    
+n             1      0.0305      0.0045      0.0216      0.0393         45.55        <.0001
+Scale         1      0.2618      0.0436      0.1888      0.3629                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept         4.0593        0.0439
+P2
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            r
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      16        287.5485         17.9718
+Scaled Deviance               16         18.0000          1.1250
+Pearson Chi-Square            16        287.5485         17.9718
+Scaled Pearson X2             16         18.0000          1.1250
+Log Likelihood                          -50.4801                
+Full Log Likelihood                     -50.4801                
+AIC (smaller is better)                 106.9601                
+AICC (smaller is better)                108.6744                
+BIC (smaller is better)                 109.6313                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     0      0.0000      0.0000      0.0000      0.0000           .           .    
+x             1      1.5133      3.5987     -5.5401      8.5667          0.18        0.6741
+n             1      0.4222      0.1296      0.1682      0.6761         10.61        0.0011
+Scale         1      3.9969      0.6661      2.8831      5.5410                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept          .             .    
+P3
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      17        951.3586         55.9623
+Scaled Deviance               17         18.0000          1.0588
+Pearson Chi-Square            17        951.3586         55.9623
+Scaled Pearson X2             17         18.0000          1.0588
+Log Likelihood                          -61.2486                
+Full Log Likelihood                     -61.2486                
+AIC (smaller is better)                 126.4971                
+AICC (smaller is better)                127.2971                
+BIC (smaller is better)                 128.2779                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     0      0.0000      0.0000      0.0000      0.0000           .           .    
+x             1     23.5121      3.4836     16.6843     30.3399         45.55        <.0001
+Scale         1      7.2700      1.2117      5.2441     10.0787                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept          .             .    
+P4
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            r
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      17        457.0991         26.8882
+Scaled Deviance               17         18.0000          1.0588
+Pearson Chi-Square            17        457.0991         26.8882
+Scaled Pearson X2             17         18.0000          1.0588
+Log Likelihood                          -54.6516                
+Full Log Likelihood                     -54.6516                
+AIC (smaller is better)                 113.3033                
+AICC (smaller is better)                114.1033                
+BIC (smaller is better)                 115.0840                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     0      0.0000      0.0000      0.0000      0.0000           .           .    
+x             1     11.4392      2.4147      6.7065     16.1719         22.44        <.0001
+Scale         1      5.0393      0.8399      3.6350      6.9861                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept         1.1792        0.2775
