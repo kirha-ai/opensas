@@ -487,6 +487,11 @@ pub const Row = struct {
     failed_w: f64 = 0,
     left_w: f64 = 0,
     weight: f64 = 1,
+    /// FREQ counts as reals (NOTRUNCATE fractional frequencies): cumulative
+    /// failures, number left and the observation's frequency.
+    failed_f: f64 = 0,
+    left_f: f64 = 0,
+    freq_f: f64 = 1,
 };
 pub const Quartile = struct { estimate: ?f64 = null, lower: ?f64 = null, upper: ?f64 = null };
 pub const Stratum = struct {
@@ -503,6 +508,10 @@ pub const Stratum = struct {
     mean_se: ?f64 = null,
     last_censored: bool = false,
     tied_events: bool = false,
+    /// Frequency-weighted totals for the censoring summary (equal to
+    /// `total`/`failed` for integer FREQ values).
+    total_f: f64 = 0,
+    failed_f: f64 = 0,
     /// A displayed quantity whose rule the specification does not settle.
     unverified: ?[]const u8 = null,
     /// A quartile-limit rule the specification does not settle; only the
@@ -523,7 +532,22 @@ fn units(o: Obs) usize {
 
 fn obsLess(_: void, x: Obs, y: Obs) bool {
     if (x.time != y.time) return x.time < y.time;
-    return x.event and !y.event;
+    if (x.event != y.event) return x.event and !y.event;
+    // Tied events with FREQ list the larger frequency first, equal ones in
+    // data order (SAS runs: freq 11 before 7, 8 before 4, 1 before 0.75;
+    // freq 1 and 1 keep data order). ponytail: tied censored rows with
+    // different frequencies have no SAS listing; render() gaps them.
+    if (x.event) return x.freq > y.freq;
+    return false;
+}
+
+/// Tied censored observations with different FREQ values (row order not
+/// evidenced by a SAS listing).
+pub fn censoredTieOrderUnverified(obs: []const Obs) bool {
+    for (obs, 0..) |x, i| for (obs[i + 1 ..]) |y| {
+        if (!x.event and !y.event and x.time == y.time and x.stratum == y.stratum and x.freq != y.freq) return true;
+    };
+    return false;
 }
 
 /// Kaplan-Meier estimate with Greenwood standard error, quartiles with
@@ -563,14 +587,23 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
     var left: usize = 0;
     for (obs) |o| left += units(o);
     st.total = left;
+    var left_f: f64 = 0;
+    var failed_f: f64 = 0;
+    for (obs) |o| {
+        left_f += o.freq;
+        st.total_f += o.freq;
+        if (o.event) st.failed_f += o.freq;
+    }
     var i: usize = 0;
     while (i < obs.len) {
         var j = i;
         var d: usize = 0;
+        var d_f: f64 = 0;
         var event_rows: usize = 0;
         while (j < obs.len and obs[j].time == obs[i].time) : (j += 1) {
             if (obs[j].event) {
                 d += units(obs[j]);
+                d_f += obs[j].freq;
                 event_rows += 1;
             }
         }
@@ -606,21 +639,27 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
             try surv.append(a, s);
             try ses.append(a, se);
             try increments.append(a, increment);
-        } else if (d > 0) {
-            const n: f64 = @floatFromInt(left);
-            const df: f64 = @floatFromInt(d);
+        } else if (d_f > 0) {
+            // Real-valued counts: identical to the integer product limit
+            // and Greenwood sum for integer FREQ values; NOTRUNCATE
+            // fractional frequencies enter as counts (SAS listing: 1 -
+            // 0.5/14.5, SE 0.0479 = S sqrt(0.5/(14.5*14))).
+            const n = left_f;
+            const df = d_f;
             s *= (n - df) / n;
             var se: ?f64 = null;
-            if (d < left) {
+            if (df < n) {
                 greenwood += df / (n * (n - df));
                 se = s * @sqrt(greenwood);
             } else s = 0;
-            if (d > 1) st.tied_events = true;
+            if (event_rows > 1 or df > 1) st.tied_events = true;
             for (obs[i .. i + event_rows], 0..) |o, k| {
                 left -= units(o);
                 st.failed += units(o);
+                left_f -= o.freq;
+                failed_f += o.freq;
                 const last = k + 1 == event_rows;
-                try rows.append(a, .{ .time = o.time, .censored = false, .survival = if (last) s else null, .se = if (last) se else null, .failed = st.failed, .left = left, .freq = units(o), .row = o.row });
+                try rows.append(a, .{ .time = o.time, .censored = false, .survival = if (last) s else null, .se = if (last) se else null, .failed = st.failed, .left = left, .freq = units(o), .row = o.row, .failed_f = failed_f, .left_f = @max(left_f, 0), .freq_f = o.freq });
             }
             try times.append(a, obs[i].time);
             try risk.append(a, n);
@@ -631,7 +670,8 @@ fn productLimitImpl(a: A, input: []const Obs, weighted: bool) !Stratum {
         for (obs[i + event_rows .. j]) |o| {
             left -= units(o);
             left_w -= o.weight;
-            try rows.append(a, .{ .time = o.time, .censored = true, .failed = st.failed, .left = left, .freq = units(o), .row = o.row, .failed_w = failed_w, .left_w = @max(left_w, 0), .weight = o.weight });
+            left_f -= o.freq;
+            try rows.append(a, .{ .time = o.time, .censored = true, .failed = st.failed, .left = left, .freq = units(o), .row = o.row, .failed_w = failed_w, .left_w = @max(left_w, 0), .weight = o.weight, .failed_f = failed_f, .left_f = @max(left_f, 0), .freq_f = o.freq });
         }
         i = j;
     }
@@ -978,6 +1018,18 @@ fn anyTitle(titles: *const Titles) bool {
 }
 
 /// Weighted-count cells: 12 wide, exact zero as 0, otherwise 4 decimals.
+/// A censoring-summary count: BEST12. text (SAS listing of fractional FREQ
+/// sums `14.5 7.75 6.75`; integer sums print as integers).
+fn countText(a: A, x: f64) ![]const u8 {
+    return std.mem.trim(u8, try format.bestNum(a, x), " ");
+}
+
+/// Some FREQ value is not an integer (FREQ / NOTRUNCATE).
+fn isFractional(sel: Selected) bool {
+    for (sel.obs) |o| if (o.freq != @floor(o.freq)) return true;
+    return false;
+}
+
 fn weightCell(a: A, out: *Out, x: f64) !void {
     // ponytail: a weighted number left that cancels to rounding noise is 0.
     try padRight(a, out, if (@abs(x) < 1e-9) "0" else try fixed(a, x, 4), 12);
@@ -1051,16 +1103,20 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
     const ds = s.input.ds;
     const time_name = ds.columns.items[s.time].name;
     const weighted = s.weight != null;
+    const fractional = isFractional(sel);
     try pageHead(a, body, s, byline);
     // Without STRATA the page has no stratum line (SAS listing).
     if (stratum_line) |line| try body.print(a, " \n{s}\n\n", .{line}) else try body.append(a, '\n');
     {
         try body.appendNTimes(a, ' ', indent);
         try body.appendSlice(a, "Product-Limit Survival Estimates\n \n");
-        try body.appendSlice(a, if (weighted) "                                     Survival          Weighted\n                                     Standard     Number      Number\n" else "                                     Survival\n                                     Standard    Number    Number\n");
+        // Fractional FREQ values (SAS listing): the weighted layout's
+        // 12-wide 4-decimal Number columns without the "Weighted" header,
+        // the Freq column 12 wide.
+        try body.appendSlice(a, if (weighted) "                                     Survival          Weighted\n                                     Standard     Number      Number\n" else if (fractional) "                                     Survival\n                                     Standard     Number      Number\n" else "                                     Survival\n                                     Standard    Number    Number\n");
         try padRight(a, body, time_name, 8);
-        try body.appendSlice(a, if (weighted) "     Survival    Failure      Error       Failed       Left        Weight" else "     Survival    Failure      Error      Failed     Left");
-        if (s.frequency != null) try body.appendSlice(a, "     Freq");
+        try body.appendSlice(a, if (weighted) "     Survival    Failure      Error       Failed       Left        Weight" else if (fractional) "     Survival    Failure      Error       Failed       Left          Freq" else "     Survival    Failure      Error      Failed     Left");
+        if (s.frequency != null and !fractional) try body.appendSlice(a, "     Freq");
         for (s.ids, 0..) |c, n| {
             const info = ds.columns.items[c];
             // The header row's Left ends one place before the data column.
@@ -1078,13 +1134,20 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
             try weightCell(a, body, sum);
             try weightCell(a, body, 0);
             try body.append(a, '\n');
+        } else if (fractional) {
+            try padRight(a, body, try fixed(a, 0, tdec), 8);
+            try body.appendSlice(a, "       1.0000           0           0");
+            try weightCell(a, body, 0);
+            try weightCell(a, body, st.total_f);
+            try weightCell(a, body, 0);
+            try body.append(a, '\n');
         } else {
             try padRight(a, body, try fixed(a, 0, tdec), 8);
             if (two_digit) try body.print(a, "       1.0000           0           0       0{d:>10}", .{st.total}) else try body.print(a, "       1.0000           0           0      0{d:>10}", .{st.total});
         }
         // In the 10-99 layout the Freq and ID columns keep their position
         // (SAS listings without STRATA, 10 and 15 observations).
-        if (weighted) {} else {
+        if (weighted or fractional) {} else {
             if (s.frequency != null) try body.print(a, "{d:>[1]}", .{ 0, @as(usize, if (two_digit) 10 else 11) }) else try body.appendSlice(a, if (two_digit) "  " else "   ");
             try idCells(a, body, s, sel, null);
             try body.append(a, '\n');
@@ -1102,6 +1165,13 @@ fn stratumPage(a: A, body: *Out, s: Spec, sel: Selected, st: Stratum, stratum_li
                 try weightCell(a, body, row.failed_w);
                 try weightCell(a, body, row.left_w);
                 try weightCell(a, body, row.weight);
+                try body.append(a, '\n');
+                continue;
+            }
+            if (fractional) {
+                try weightCell(a, body, row.failed_f);
+                try weightCell(a, body, row.left_f);
+                try weightCell(a, body, row.freq_f);
                 try body.append(a, '\n');
                 continue;
             }
@@ -1166,12 +1236,12 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
         try by.appendLine(a, &tmp, s.input.ds, row, s.by_cols);
         byline = std.mem.trim(u8, tmp.items, " \n");
     }
-    const indent = titleIndent(s, weighted);
+    const indent = titleIndent(s, weighted or isFractional(sel));
     var body: Out = .empty;
     if (s.notable) try pageHead(a, &body, s, byline) else try stratumPage(a, &body, s, sel, st, null, byline, indent, two_digit, tdec);
     try body.appendSlice(a, if (s.notable) "\n" else "\n\n");
     try body.appendSlice(a, "Summary of the Number of Censored and Uncensored Values\n \n                                 Percent\n   Total  Failed    Censored    Censored\n\n");
-    try body.print(a, "{d:>8}{d:>8}{d:>12}{s:>12}\n", .{ st.total, st.failed, st.total - st.failed, try fixed(a, 100 * @as(f64, @floatFromInt(st.total - st.failed)) / @as(f64, @floatFromInt(st.total)), 2) });
+    try body.print(a, "{s:>8}{s:>8}{s:>12}{s:>12}\n", .{ try countText(a, st.total_f), try countText(a, st.failed_f), try countText(a, st.total_f - st.failed_f), try fixed(a, 100 * (st.total_f - st.failed_f) / st.total_f, 2) });
     try deletedNote(a, &body, s, sel);
     if (!s.notable) try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
     try out.appendSlice(a, body.items);
@@ -1319,7 +1389,15 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
             if (!std.math.isNan(row[c].num) and std.mem.trim(u8, try format.bestNum(a, row[c].num), " ").len > 8) return gap(cx, 0, "numeric ID values wider than 8 characters are not verified", .{});
         };
     }
-    for (sel.obs) |o| if (o.freq != @floor(o.freq)) return gap(cx, 0, "noninteger FREQ values (NOTRUNCATE) are not implemented", .{});
+    // Fractional FREQ values (NOTRUNCATE): SAS listings without and with one
+    // STRATA variable; with WEIGHT, ID or BY there is no SAS listing.
+    if (isFractional(sel)) {
+        if (weighted or s.ids.len > 0 or s.by_cols.len > 0) return gap(cx, 0, "noninteger FREQ values with WEIGHT, ID or BY are not verified", .{});
+        var total: f64 = 0;
+        for (sel.obs) |o| total += o.freq;
+        if (!(total < 100)) return gap(cx, 0, "fractional FREQ number display of 100 or more is not verified", .{});
+    }
+    if (s.frequency != null and censoredTieOrderUnverified(sel.obs)) return gap(cx, 0, "the row order of tied censored times with different FREQ values is not verified", .{});
     if (sel.obs.len == 0) return gap(cx, 0, "the result for an input without usable observations is not verified", .{});
     if (s.strata.len == 0) return renderSingle(cx, out, s, sel);
     if (sel.levels.len < 2) return gap(cx, 0, "the listing for a single stratum is not verified", .{});
@@ -1450,7 +1528,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     var body: Out = .empty;
     // Optional columns after Number Left: FREQ adds `Freq`, ID adds the ID
     // variable; the table title is centred over the wider table.
-    const indent = titleIndent(s, weighted);
+    const indent = titleIndent(s, weighted or isFractional(sel));
     // NOTABLE (physical p.5654) leaves only the censoring summary and the
     // tests: the SAS listing drops each stratum's page (estimates, quartiles,
     // mean) and the log drops the quartile-transform note.
@@ -1474,19 +1552,19 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     try body.appendSlice(a, "Percent\nStratum    ");
     try strataCells(a, &body, shown, null);
     try body.appendSlice(a, "       Total  Failed    Censored    Censored\n\n");
-    var total: usize = 0;
-    var failed: usize = 0;
+    var total: f64 = 0;
+    var failed: f64 = 0;
     for (strata, 0..) |st, k| {
-        total += st.total;
-        failed += st.failed;
+        total += st.total_f;
+        failed += st.failed_f;
         try body.print(a, "{d:>7}    ", .{k + 1});
         try strataCells(a, &body, shown, k);
-        try body.print(a, "{d:>12}{d:>8}{d:>12}{s:>12}\n", .{ st.total, st.failed, st.total - st.failed, try fixed(a, 100 * @as(f64, @floatFromInt(st.total - st.failed)) / @as(f64, @floatFromInt(st.total)), 2) });
+        try body.print(a, "{s:>12}{s:>8}{s:>12}{s:>12}\n", .{ try countText(a, st.total_f), try countText(a, st.failed_f), try countText(a, st.total_f - st.failed_f), try fixed(a, 100 * (st.total_f - st.failed_f) / st.total_f, 2) });
     }
     try body.appendNTimes(a, '-', 55 + w);
     try body.appendSlice(a, "\n  Total");
     try body.appendNTimes(a, ' ', 4 + w);
-    try body.print(a, "{d:>12}{d:>8}{d:>12}{s:>12}\n", .{ total, failed, total - failed, try fixed(a, 100 * @as(f64, @floatFromInt(total - failed)) / @as(f64, @floatFromInt(total)), 2) });
+    try body.print(a, "{s:>12}{s:>8}{s:>12}{s:>12}\n", .{ try countText(a, total), try countText(a, failed), try countText(a, total - failed), try fixed(a, 100 * (total - failed) / total, 2) });
     try deletedNote(a, &body, s, sel);
     // Rank table: the level column is the longer of 8 and the name;
     // covariance tables: the level column is as wide as the longest of the
