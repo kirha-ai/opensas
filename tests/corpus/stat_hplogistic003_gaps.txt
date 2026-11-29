@@ -1,6 +1,7 @@
 # corpus assertions
 empty-listing
-stderr-count 2 CLASS statement options are not implemented
+stderr-count 1 the CLASS global option MISSING is not implemented
+stderr-count 1 the CLASS global option TRUNCATE is not implemented
 stderr-count 1 nested, bar and polynomial-degree effects are not implemented
 stderr-count 1 a variable repeated within an effect (polynomial effects) is not verified
 stderr-count 1 an effect with two or more continuous variables is not verified
@@ -10,4 +11,4 @@ stderr-count 1 EVENT= together with REF= is not verified
 stderr-count 1 ORDER=FREQ with tied response frequencies is not verified
 stderr-count 1 MODEL statement options are not implemented
 stderr-count 1 the events/trials response syntax is not implemented
-stderr-count 1 a formatted response variable is not verified
+stderr-count 1 ORDER=INTERNAL for a formatted response is not verified
