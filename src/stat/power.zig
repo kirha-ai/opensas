@@ -23,6 +23,7 @@ const corr = @import("power_corr.zig");
 const onefreq = @import("power_onefreq.zig");
 const pairedfreq = @import("power_pairedfreq.zig");
 const onemeans = @import("power_onemeans.zig");
+const custom = @import("power_custom.zig");
 const parser = @import("../parser.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Scenario = struct {
@@ -281,12 +282,16 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             try pairedfreq.statement(cx, out, t, &i, options.plotonly);
             continue;
         }
+        if (kw(t, i, "custom") or kw(t, i, "coxreg")) {
+            try custom.statement(cx, out, t, &i, options.plotonly);
+            continue;
+        }
         if (kw(t, i, "onewayanova")) {
             try anova.statement(cx, out, t, &i, options.plotonly);
             continue;
         }
         if (!kw(t, i, "twosamplemeans") and !kw(t, i, "onesamplemeans")) {
-            if (listed(t[i].text, &.{ "coxreg", "custom", "logistic", "multreg", "onecorr", "onesamplefreq", "onesamplemeans", "onewayanova", "pairedfreq", "pairedmeans", "plot", "twosamplefreq", "twosamplesurvival", "twosamplewilcoxon" })) return proc.failGap(cx.diags, t[i].line, "PROC POWER: statement {s} is not implemented", .{t[i].text});
+            if (listed(t[i].text, &.{ "logistic", "multreg", "onecorr", "onesamplefreq", "onesamplemeans", "onewayanova", "pairedfreq", "pairedmeans", "plot", "twosamplefreq", "twosamplesurvival", "twosamplewilcoxon" })) return proc.failGap(cx.diags, t[i].line, "PROC POWER: statement {s} is not implemented", .{t[i].text});
             return invalid(cx, t[i].line, "unknown analysis statement");
         }
         var s: Scenario = .{ .kind = if (kw(t, i, "onesamplemeans")) .one_sample else .two_sample, .line = t[i].line };
