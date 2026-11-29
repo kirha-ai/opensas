@@ -289,9 +289,9 @@ pub const Titles = struct {
         slots[n - 1] = text;
         // Empty text (`title;` or `titleN;`) cancels that line AND every
         // higher-numbered line (BUG-titlecancel; same rule for FOOTNOTE).
-        if (text == null) for (slots[n - 1 ..]) |*s| {
-            s.* = null;
-        };
+        // STAT-CONTENTS-001 (SAS 9.4M9 run): a TITLEn WITH text clears every
+        // higher-numbered line too (`title 'a'; title2 'b'; title 'c';` → c).
+        for (slots[n..]) |*s| s.* = null;
         return true;
     }
 
@@ -10308,6 +10308,11 @@ test "TITLE: unquoted text sets the line, does not clear; n>10 fails loud (BUG-t
     // Bare `title;` still cancels (no tokens past the keyword → cancel form).
     try t.expect(try g.set(a, &d, try tok(a, &d, "title;")));
     try t.expect(g.titles[0] == null);
+
+    // STAT-CONTENTS-001: TITLEn with text clears the higher-numbered lines.
+    try t.expect(try g.set(a, &d, try tok(a, &d, "title2 'b';")));
+    try t.expect(try g.set(a, &d, try tok(a, &d, "title 'c';")));
+    try t.expect(std.mem.eql(u8, g.titles[0].?, "c") and g.titles[1] == null);
 
     // Unquoted FOOTNOTE sets too.
     try t.expect(try g.set(a, &d, try tok(a, &d, "footnote Bottom Line;")));
