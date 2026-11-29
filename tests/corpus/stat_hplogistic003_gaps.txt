@@ -8,6 +8,6 @@ stderr-count 1 an effect with two or more different continuous variables is not 
 stderr-count 1 an interaction of CLASS and continuous variables with an empty cell is not verified
 stderr-count 1 an effect repeated as both a nested and a crossed effect is not verified
 stderr-count 1 ORDER=FREQ with tied response frequencies is not verified
-stderr-count 1 OFFSET= together with FREQ, WEIGHT or NOINT is not verified
+stderr-count 1 an OFFSET= variable that is the response or a CLASS variable is not verified
 stderr-count 1 the events/trials response syntax is not implemented
-stderr-count 1 ORDER=INTERNAL for a formatted response is not verified
+stderr-count 1 ORDER=FREQINTERNAL for a formatted CLASS variable is not verified

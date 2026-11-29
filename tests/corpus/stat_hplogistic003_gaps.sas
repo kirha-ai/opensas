@@ -4,11 +4,13 @@
  * continuous variable nested in two CLASS variables, a repeated CLASS
  * variable in an effect, products of different continuous variables, an
  * empty cell of a CLASS*CLASS*continuous interaction, an effect written both
- * nested and crossed, ORDER=FREQ with tied counts, OFFSET= with FREQ,
- * events/trials and ORDER=INTERNAL for a formatted response.
+ * nested and crossed, ORDER=FREQ with tied response counts, a CLASS
+ * variable as OFFSET=, events/trials and ORDER=FREQINTERNAL for a
+ * formatted CLASS variable.
  * Invented data. (Nested x(c), bar, x*x, an empty CLASS*CLASS cell, a
- * repeated interaction, EVENT= with REF=, bare TRUNCATE and OFFSET= alone
- * are verified against SAS 9.4 by stat_hplogistic003_effect_forms.sas.)
+ * repeated interaction, EVENT= with REF=, bare TRUNCATE and OFFSET= are
+ * verified against SAS 9.4 by stat_hplogistic003_effect_forms.sas and
+ * stat_hplogistic003_more_options.sas.)
  */
 options nosyntaxcheck;
 data two;
@@ -37,6 +39,6 @@ proc hplogistic data=two; model y = x*z; run;
 proc hplogistic data=cell; class c k; model y = c*k*x; run;
 proc hplogistic data=two; class c; model y = x(c) c*x; run;
 proc hplogistic data=two; model y(order=freq) = x; run;
-proc hplogistic data=two; model y = x / offset=z; freq f; run;
+proc hplogistic data=two; class f; model y = x / offset=f; run;
 proc hplogistic data=two; model y/f = x; run;
-proc hplogistic data=fmt; model y(order=internal) = x; run;
+proc hplogistic data=two; format c $1.; class c(order=freqinternal); model y = c x; run;
