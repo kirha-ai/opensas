@@ -377,11 +377,12 @@ pub const Selection = struct {
     freq_read: f64 = 0,
     freq_used: f64 = 0,
     weight_sum: f64 = 0,
-    /// Subject levels with at least one dropped observation.
-    missing_clusters: usize = 0,
+    /// Class Level Information levels: every nonmissing value of each CLASS
+    /// variable over all rows read, dropped rows included (see `prepare`).
+    listing_levels: []const classes.Levels = &.{},
 };
 
-pub const PrepareError = diag.Error || error{ UnequalFrequency, TooManyResponseLevels };
+pub const PrepareError = diag.Error || error{ UnequalFrequency, TooManyResponseLevels, MissingSubject };
 
 /// Missing response, effect, CLASS or SUBJECT values drop the observation
 /// (pp.3440–3442: without WITHIN= missing values are not used), as do a
@@ -389,10 +390,12 @@ pub const PrepareError = diag.Error || error{ UnequalFrequency, TooManyResponseL
 /// WEIGHT value (p.3444). The FREQ value is truncated to an integer.
 /// SAS 9.4 reference run: a FREQ value in (0,1) keeps the observation as
 /// "used" with frequency 0 (it then contributes nothing); the subject keeps
-/// every level, a dropped cluster counts as a cluster of size 0.
-/// ponytail: CLASS levels other than SUBJECT= come from the used rows; no
-/// reference distinguished that from levels over each variable's own
-/// nonmissing rows (they coincided in every replayed case).
+/// every level (cluster counting: see the cluster loop in `run`).
+/// SAS 9.4 reference runs: a missing SUBJECT= value is an ERROR, not a drop.
+/// Class Level Information lists every nonmissing value of a CLASS variable
+/// over all rows read, including rows dropped for a missing response,
+/// covariate, FREQ or WEIGHT value; the design (parameters, reference level)
+/// uses the levels of the used rows only.
 /// SAS 9.4 reference run: under ORDER=FREQ, levels with equal frequencies
 /// follow their formatted values compared as text (numeric ID: 1 10 11 ... 2).
 fn freqTies(a: A, lv: classes.Levels) !classes.Levels {
@@ -431,8 +434,9 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
     var freq_read: f64 = 0;
     var weight_sum: f64 = 0;
     var freq_used: f64 = 0;
+    for (rows) |row| if (selection.missing(row[s.subject])) return error.MissingSubject;
     for (rows, 0..) |row, k| {
-        var miss = selection.missing(row[s.response]) or selection.missing(row[s.subject]);
+        var miss = selection.missing(row[s.response]);
         for (s.effects) |ci| miss = miss or selection.missing(row[ci]);
         for (s.class) |ci| miss = miss or selection.missing(row[ci]);
         var f: f64 = 1;
@@ -466,19 +470,17 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
         }
     }
     const levels = try a.alloc(classes.Levels, s.class.len);
+    const listing = try a.alloc(classes.Levels, s.class.len);
     var dropped_class_level = false;
     for (s.class, 0..) |ci, k| {
         const all = ci == s.subject;
         levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order, .include_rows = if (all) null else mask });
-        // SAS 9.4 (batched reference run): a non-SUBJECT CLASS level seen only
-        // in observations dropped for missing values still appears in Class
-        // Level Information but not among the parameters, and the cluster
-        // dimension counts the dropped rows. That listing is not implemented.
-        if (!all) {
-            const every = try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order });
-            if (every.levels.len != levels[k].levels.len) dropped_class_level = true;
+        listing[k] = if (all) levels[k] else try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order });
+        if (listing[k].levels.len != levels[k].levels.len) dropped_class_level = true;
+        if (s.order == .freq) {
+            levels[k] = try freqTies(a, levels[k]);
+            listing[k] = if (all) levels[k] else try freqTies(a, listing[k]);
         }
-        if (s.order == .freq) levels[k] = try freqTies(a, levels[k]);
     }
     // Response levels: ORDER=FREQ orders them by frequency (reference run);
     // FORMATTED/INTERNAL coincide for the replayed numeric responses.
@@ -490,7 +492,9 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
     profile_count.* = profile_levels.levels.len;
     if (profile_levels.levels.len > 2) return error.TooManyResponseLevels;
     // Checked after the response (reference run: the response ERROR wins).
-    if (dropped_class_level) return proc.failGap(cx.diags, 0, "PROC GEE: a CLASS level present only in observations dropped for missing values is not implemented", .{});
+    // ponytail: under ORDER=FREQ the listed order of such levels (counted
+    // over which rows) was not replayed.
+    if (dropped_class_level and s.order == .freq) return proc.failGap(cx.diags, 0, "PROC GEE: ORDER=FREQ with a CLASS level present only in observations dropped for missing values is not verified against SAS output", .{});
     if (profile_levels.levels.len != response.levels.len) return proc.failGap(cx.diags, 0, "PROC GEE: a response level present only in observations dropped for missing values is not verified against SAS output", .{});
     const level_weights = try a.alloc(f64, profile_levels.levels.len);
     @memset(level_weights, 0);
@@ -501,21 +505,14 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
     const subject_levels = levels[classIndex(s, s.subject).?];
     const first = try a.alloc(?f64, subject_levels.levels.len);
     @memset(first, null);
-    const dropped = try a.alloc(bool, subject_levels.levels.len);
-    @memset(dropped, false);
     for (rows, 0..) |_, k| {
         const lv = subject_levels.row_to_level[k] orelse continue;
-        if (!mask[k]) {
-            dropped[lv] = true;
-            continue;
-        }
+        if (!mask[k]) continue;
         if (first[lv]) |f0| {
             if (f0 != freqs[k]) return error.UnequalFrequency;
         } else first[lv] = freqs[k];
     }
-    var missing_clusters: usize = 0;
-    for (dropped) |d| missing_clusters += @intFromBool(d);
-    return .{ .read = rows.len, .used = kept.items.len, .rows = kept.items, .levels = levels, .response = response, .freq = freq.items, .weight = weight.items, .freq_read = freq_read, .freq_used = freq_used, .weight_sum = weight_sum, .missing_clusters = missing_clusters, .profile = profile_levels.levels, .profile_weights = level_weights };
+    return .{ .read = rows.len, .used = kept.items.len, .rows = kept.items, .levels = levels, .response = response, .freq = freq.items, .weight = weight.items, .freq_read = freq_read, .freq_used = freq_used, .weight_sum = weight_sum, .profile = profile_levels.levels, .profile_weights = level_weights, .listing_levels = listing };
 }
 
 const Column = struct { effect: usize, level: ?usize = null };
@@ -640,8 +637,12 @@ fn accumulate(a: A, x: []const f64, y: []const f64, q: usize, mu: []const f64, c
 fn converged(old: []const f64, new: []const f64, tol: f64) bool {
     for (old, new) |b0, b1| {
         const d = @abs(b1 - b0);
-        // p.3440: relative difference when |estimate| > 0.08.
-        const crit = if (@abs(b0) > 0.08) d / @abs(b0) else d;
+        // p.3440 says the difference is relative when |estimate| > 0.08, but
+        // SAS 9.4 switches at 0.008: on scaled copies of one covariate the
+        // stopping iteration (full-precision estimates/QICu) changes between
+        // |b| = 0.0078 and 0.0082, the same under CONVERGE=1E-3, 1E-4, 1E-5
+        // (|b| = 0.0098 relative at 1E-3, |b| = 0.0009 absolute at 1E-5).
+        const crit = if (@abs(b0) > 0.008) d / @abs(b0) else d;
         if (!(crit < tol)) return false;
     }
     return true;
@@ -672,7 +673,7 @@ pub fn fitExchangeable(a: A, x: []const f64, y: []const f64, q: usize, clusters:
     var alpha: f64 = 0;
     var done = false;
     var iter: usize = 0;
-    var hits: usize = 0;
+    var steps: usize = 0;
     while (iter < maxiter) : (iter += 1) {
         alpha = try moments(x, y, q, beta, clusters, rw, mu, e);
         try accumulate(a, x, y, q, mu, clusters, rw, alpha, info, score, meat);
@@ -682,21 +683,22 @@ pub fn fitExchangeable(a: A, x: []const f64, y: []const f64, q: usize, clusters:
         linalg.choleskySolve(l, q, step);
         const old = try a.dupe(f64, beta);
         for (beta, step) |*b, d| b.* += d;
-        // p.3440 "less than number on two successive iterations": the
-        // criterion must hold for two consecutive updates.
+        steps += 1;
+        // p.3440 "difference between estimates on two successive
+        // iterations": SAS stops at the FIRST update whose difference is
+        // below CONVERGE= (SAS 9.4 full-precision QIC/estimates/SEs on three
+        // FREQ/WEIGHT variants of the Children data agree to ~1e-14 with
+        // this rule, and differ in the 7th digit under a two-hit rule).
         if (converged(old, beta, tol)) {
-            if (hits > 0) {
-                done = true;
-                break;
-            }
-            hits += 1;
-        } else hits = 0;
+            done = true;
+            break;
+        }
     }
-    // Covariances and the reported correlation at the final estimates. After
-    // MAXITER= updates without convergence the SAS reference keeps the last
-    // iteration's correlation (only mu is refreshed).
+    // Covariances at the final estimates use the correlation of the last
+    // update (estimated from the previous estimates), converged or not;
+    // only mu is refreshed (same SAS evidence as above).
     const final_alpha = try moments(x, y, q, beta, clusters, rw, mu, e);
-    if (done or iter == 0) alpha = final_alpha;
+    if (steps == 0) alpha = final_alpha;
     try accumulate(a, x, y, q, mu, clusters, rw, alpha, info, score, meat);
     const model_cov = try inverse(a, info, q);
     const emp_cov = try a.alloc(f64, q * q);
@@ -774,6 +776,9 @@ const Model = struct {
     alias: []const bool,
     fit: Fit,
     clusters: usize,
+    subject_levels: usize,
+    missing_clusters: usize,
+    dimension: usize,
     max_size: usize,
     min_size: usize,
     event: usize,
@@ -885,7 +890,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
     try out.appendSlice(a, " \n");
     try padRight(a, out, "Class", name_width);
     try out.appendSlice(a, "      Levels    Values\n\n");
-    for (s.class, sel.levels) |ci, levels| {
+    for (s.class, sel.listing_levels) |ci, levels| {
         try padRight(a, out, ds.columns.items[ci].name, name_width);
         try out.print(a, "{d:>12}    ", .{levels.levels.len});
         var width: usize = 0;
@@ -973,16 +978,16 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
 
     try centered(a, out, "GEE Model Information", 45);
     try out.append(a, '\n');
-    const subject = try std.fmt.allocPrint(a, "{s} ({d} levels)", .{ ds.columns.items[s.subject].name, m.clusters });
+    const subject = try std.fmt.allocPrint(a, "{s} ({d} levels)", .{ ds.columns.items[s.subject].name, m.subject_levels });
     var gee_rows: std.ArrayList([2][]const u8) = .empty;
     try gee_rows.appendSlice(a, &.{
         .{ "Correlation Structure", "Exchangeable" },
         .{ "Subject Effect", subject },
         .{ "Number of Clusters", try std.fmt.allocPrint(a, "{d}", .{m.clusters}) },
     });
-    if (sel.missing_clusters > 0) try gee_rows.append(a, .{ "Clusters With Missing Values", try std.fmt.allocPrint(a, "{d}", .{sel.missing_clusters}) });
+    if (m.missing_clusters > 0) try gee_rows.append(a, .{ "Clusters With Missing Values", try std.fmt.allocPrint(a, "{d}", .{m.missing_clusters}) });
     try gee_rows.appendSlice(a, &.{
-        .{ "Correlation Matrix Dimension", try std.fmt.allocPrint(a, "{d}", .{m.max_size}) },
+        .{ "Correlation Matrix Dimension", try std.fmt.allocPrint(a, "{d}", .{m.dimension}) },
         .{ "Maximum Cluster Size", try std.fmt.allocPrint(a, "{d}", .{m.max_size}) },
         .{ "Minimum Cluster Size", try std.fmt.allocPrint(a, "{d}", .{m.min_size}) },
     });
@@ -1013,13 +1018,13 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
         }
     }
     if (s.corrw) {
-        try centered(a, out, "Working Correlation Matrix", 5 + 13 * m.max_size);
+        try centered(a, out, "Working Correlation Matrix", 5 + 13 * m.dimension);
         try out.appendSlice(a, " \n     ");
-        for (0..m.max_size) |k| try padLeft(a, out, try std.fmt.allocPrint(a, "Obs {d}", .{k + 1}), 13);
+        for (0..m.dimension) |k| try padLeft(a, out, try std.fmt.allocPrint(a, "Obs {d}", .{k + 1}), 13);
         try out.appendSlice(a, "\n\n");
-        for (0..m.max_size) |r| {
+        for (0..m.dimension) |r| {
             try padRight(a, out, try std.fmt.allocPrint(a, "Obs {d}", .{r + 1}), 5);
-            for (0..m.max_size) |c| try number(a, out, if (r == c) 1 else f.alpha, 4, 13);
+            for (0..m.dimension) |c| try number(a, out, if (r == c) 1 else f.alpha, 4, 13);
             try out.append(a, '\n');
         }
         try out.appendSlice(a, "\n\n");
@@ -1035,7 +1040,10 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
     // Parameter estimates with empirical standard errors (Figure 50.7).
     var level_width: usize = 0;
     for (m.columns) |c| level_width = @max(level_width, label(s, sel, c).len);
-    const lead = effect_width + 4 + level_width;
+    // SAS 9.4 reference run: without a CLASS effect there is no level column
+    // and no gap after the effect names.
+    const gap: usize = if (level_width == 0) 0 else 4;
+    const lead = effect_width + gap + level_width;
     try centered(a, out, "Parameter Estimates for Response Model", lead + 71);
     try centered(a, out, "with Empirical Standard Error Estimates", lead + 71);
     try out.appendSlice(a, " \n");
@@ -1045,7 +1053,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, m: Model) !void {
     try out.appendSlice(a, "    Estimate       Error           Limits                 Z    Pr > |Z|\n\n");
     for (0..m.columns.len + 1) |j| {
         const c: ?Column = if (j == 0) null else m.columns[j - 1];
-        try padRight(a, out, if (c) |cc| effectName(s, s.effects[cc.effect]) else "Intercept", effect_width + 4);
+        try padRight(a, out, if (c) |cc| effectName(s, s.effects[cc.effect]) else "Intercept", effect_width + gap);
         try padRight(a, out, if (c) |cc| label(s, sel, cc) else "", level_width);
         if (m.alias[j]) {
             try out.appendSlice(a, "      0.0000      0.0000      0.0000      0.0000        .         .    \n");
@@ -1105,6 +1113,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.UnequalFrequency => {
                 try renderInfo(a, out, s);
                 return cx.diags.fail(error.ExecError, l0, "A cluster has been detected with the frequency counts specified by the FREQ statement unequal within the cluster. The frequency counts must be equal within clusters.", .{});
+            },
+            error.MissingSubject => {
+                // SAS 9.4 reference run: Model Information, then this ERROR.
+                try renderInfo(a, out, s);
+                return cx.diags.fail(error.ExecError, l0, "A missing value was detected in the SUBJECT or WITHINSUBJECT effect. All values of variables in these effects must be non-missing.", .{});
             },
             error.TooManyResponseLevels => {
                 // Verified for a single BY group only (reference run: Model
@@ -1172,14 +1185,36 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const members = try a.alloc(std.ArrayList(usize), subject_levels.levels.len);
         for (members) |*mb| mb.* = .empty;
         for (sel.rows, 0..) |ri, i| try members[subject_levels.row_to_level[ri].?].append(a, i);
-        const clusters = try a.alloc([]const usize, members.len);
+        // Rows read per subject level, dropped rows included.
+        const totals = try a.alloc(usize, members.len);
+        @memset(totals, 0);
+        for (rows, 0..) |_, ri| totals[subject_levels.row_to_level[ri].?] += 1;
+        // SAS 9.4 reference runs: subject levels after the last one with a
+        // used row (in level order, wherever they occur in the data) are not
+        // clusters; an earlier level without used rows is a cluster of size
+        // 0. The correlation dimension is the largest number of rows READ
+        // in a cluster (rows dropped for a missing response, covariate, FREQ
+        // or WEIGHT included); a cluster with fewer used rows than that has
+        // missing values.
+        var counted: usize = 0;
+        for (members, 0..) |mb, k| if (mb.items.len > 0) {
+            counted = k + 1;
+        };
+        const clusters = try a.alloc([]const usize, counted);
         var max_size: usize = 0;
         var min_size: usize = std.math.maxInt(usize);
-        for (members, clusters) |mb, *c| {
+        var dimension: usize = 0;
+        for (members[0..counted], clusters, totals[0..counted]) |mb, *c, read| {
             c.* = mb.items;
             max_size = @max(max_size, mb.items.len);
             min_size = @min(min_size, mb.items.len);
+            dimension = @max(dimension, read);
         }
+        var missing_clusters: usize = 0;
+        for (clusters) |c| missing_clusters += @intFromBool(c.len < dimension);
+        // ponytail: a trailing uncounted level with more rows than every
+        // counted cluster was not replayed (does it widen the dimension?).
+        for (totals[counted..]) |read| if (read > dimension) return proc.failGap(cx.diags, l0, "PROC GEE: a trailing subject without used observations and more rows than any cluster is not verified against SAS output", .{});
         const f = fitExchangeable(a, x, y, q, clusters, .{ .freq = sel.freq, .weight = sel.weight }, s.maxiter, s.converge) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Singular => return proc.failGap(cx.diags, l0, "PROC GEE: a singular GEE information or working covariance matrix is not implemented", .{}),
@@ -1199,7 +1234,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 try body.appendSlice(a, std.mem.trimStart(u8, text, " "));
             }
         }
-        try render(a, &body, s, sel, .{ .columns = columns.items, .alias = alias, .fit = f, .clusters = clusters.len, .max_size = max_size, .min_size = min_size, .event = event, .events = events });
+        try render(a, &body, s, sel, .{ .columns = columns.items, .alias = alias, .fit = f, .clusters = clusters.len, .subject_levels = subject_levels.levels.len, .missing_clusters = missing_clusters, .dimension = dimension, .max_size = max_size, .min_size = min_size, .event = event, .events = events });
         try unconverged.append(a, !f.converged);
         try notes.append(a, try modelingNote(a, s, sel));
     }
@@ -1214,4 +1249,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
 test {
     _ = @import("gee_tests.zig");
+}
+
+test "STAT-GEE-001 CONVERGE= difference is relative above |estimate| 0.008" {
+    // A relative change of 5E-4 fails CONVERGE=1E-4 at |b| = 0.0082 but the
+    // absolute change passes at |b| = 0.0078 (SAS 9.4 switch, see `converged`).
+    try std.testing.expect(!converged(&.{0.0082}, &.{0.0082 * (1 + 5e-4)}, 1e-4));
+    try std.testing.expect(converged(&.{0.0078}, &.{0.0078 * (1 + 5e-4)}, 1e-4));
+    try std.testing.expect(converged(&.{ 2.0, -0.3 }, &.{ 2.0001, -0.30002 }, 1e-4));
 }
