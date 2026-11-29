@@ -52,6 +52,9 @@ pub const Spec = struct {
     params: []const Param = &.{},
     dependent: usize = 0,
     model: *const ast.Expr = undefined,
+    /// The MODEL expression's tokens (with source columns) for the
+    /// missing-values NOTE.
+    model_toks: []const lex.Token = &.{},
     /// Numeric data set columns the model expression references.
     model_cols: []const usize = &.{},
     /// model_cols[0..model_cols_direct] are read by MODEL itself.
@@ -96,7 +99,11 @@ pub const Fit = struct {
     converged: bool = true,
     /// Gauss-Newton step halvings over all iterations.
     subiterations: usize = 0,
+    /// Listing NOTE "Missing values were generated": rows, line, column.
+    missing_note: ?MissingNote = null,
 };
+
+pub const MissingNote = struct { count: usize, line: usize, col: usize };
 
 // PROC statement options of pp.6987-6998 that are valid but not implemented.
 const valued_gap_options = [_][]const u8{ "best", "convergeobj", "convergeparm", "delta", "fd", "fdhessian", "maxsubit", "outest", "plots", "plot", "rho", "sigsq", "singular", "smethod", "tau", "nlinmeasures", "bias", "save" };
@@ -321,6 +328,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var ep = pe.Parser.init(a, etoks, cx.diags);
     s.model = try ep.parseExpr();
     if (ep.pos != body.len) return invalid(cx, body, ep.pos);
+    s.model_toks = body;
     var cols: std.ArrayList(usize) = .empty;
     try check(cx, s, s.model, &cols, line(t, model_at));
     // ponytail: data set variables the program reads count as model
@@ -524,6 +532,189 @@ fn solve(a: A, matrix: []const f64, rhs: []const f64, p: usize) !?[]f64 {
     return x;
 }
 
+// ── Missing-values NOTE position (SAS 9.4 runs, 2026-11-29) ────────────────
+//
+// SAS evaluates the model on an observation with a missing MODEL variable and
+// prints, once per BY group, "(rows) AT 1/(line):(column)". Observed rule: a
+// missing variable that is the direct argument of a function or the base of
+// `**` with a parameter exponent is reported at that `(` / `**`; any other
+// missing variable at the root of the expression (its operator, or the `(`
+// of a root function call). Verified shapes: b*x, x*b, -b*x, (x*b), b/x,
+// b*(x-1), a*(b+x), a-b*x, b+c*x, a*x+b*z, a*x*z+b, x*b+b*b, a*x+b*x*x,
+// b*x**2, t1*x/(t2+x), b*exp(c*x), a+b*exp(-c*x), exp(b*x), a+b*log(x),
+// b*x**c, a+b*x**c, x**b. With several missing operands only the first
+// operation in evaluation order counts (a*x+b*log(x): the root `+`;
+// a*log(x)+x**b: the `(` of LOG), once per row. Everything else is a loud gap.
+
+const Shape = struct {
+    const Kind = enum { add, mul, pow, neg, call, num, name };
+    kind: Kind,
+    tok: usize,
+    kids: [2]usize = .{ 0, 0 },
+    parent: ?usize = null,
+};
+
+const Shapes = struct {
+    a: A,
+    toks: []const lex.Token,
+    pos: usize = 0,
+    nodes: std.ArrayList(Shape) = .empty,
+
+    fn add(self: *Shapes, n: Shape, kids: []const usize) error{ OutOfMemory, Shape }!usize {
+        const k = self.nodes.items.len;
+        var nd = n;
+        for (kids, 0..) |c, j| {
+            nd.kids[j] = c;
+            self.nodes.items[c].parent = k;
+        }
+        try self.nodes.append(self.a, nd);
+        return k;
+    }
+    fn tag(self: *Shapes) lex.Tag {
+        return if (self.pos < self.toks.len) self.toks[self.pos].tag else .eof;
+    }
+    fn bin(self: *Shapes, min: u8) error{ OutOfMemory, Shape }!usize {
+        var lhs = try self.unary();
+        while (true) {
+            const prec: u8 = switch (self.tag()) {
+                .plus, .minus => 1,
+                .star, .slash => 2,
+                .star2 => 3,
+                else => break,
+            };
+            if (prec < min) break;
+            const op = self.pos;
+            self.pos += 1;
+            const rhs = try self.bin(if (prec == 3) 3 else prec + 1);
+            lhs = try self.add(.{ .kind = switch (prec) {
+                1 => .add,
+                2 => .mul,
+                else => .pow,
+            }, .tok = op }, &.{ lhs, rhs });
+        }
+        return lhs;
+    }
+    fn unary(self: *Shapes) error{ OutOfMemory, Shape }!usize {
+        switch (self.tag()) {
+            .minus => {
+                const op = self.pos;
+                self.pos += 1;
+                const e = try self.bin(3);
+                return self.add(.{ .kind = .neg, .tok = op }, &.{e});
+            },
+            .plus => {
+                self.pos += 1;
+                return self.bin(3);
+            },
+            else => return self.primary(),
+        }
+    }
+    fn primary(self: *Shapes) error{ OutOfMemory, Shape }!usize {
+        const k = self.pos;
+        switch (self.tag()) {
+            .number => {
+                self.pos += 1;
+                return self.add(.{ .kind = .num, .tok = k }, &.{});
+            },
+            .name => {
+                self.pos += 1;
+                if (self.tag() != .lparen) return self.add(.{ .kind = .name, .tok = k }, &.{});
+                self.pos += 1;
+                const arg = try self.bin(1);
+                if (self.tag() != .rparen) return error.Shape;
+                self.pos += 1;
+                return self.add(.{ .kind = .call, .tok = k + 1 }, &.{arg});
+            },
+            .lparen => {
+                self.pos += 1;
+                const e = try self.bin(1);
+                if (self.tag() != .rparen) return error.Shape;
+                self.pos += 1;
+                return e;
+            },
+            else => return error.Shape,
+        }
+    }
+};
+
+/// The token index SAS reports for a row's missing MODEL variables: null when
+/// none is missing, ?null when the position is not verified.
+fn missingPlace(a: A, s: Spec, row: []const Value) error{OutOfMemory}!??usize {
+    var any = false;
+    for (s.model_cols) |ci| any = any or std.math.isNan(row[ci].num);
+    if (!any) return null;
+    var sh: Shapes = .{ .a = a, .toks = s.model_toks };
+    const root = sh.bin(1) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Shape => return @as(?usize, null),
+    };
+    if (sh.pos != s.model_toks.len) return @as(?usize, null);
+    const nodes = sh.nodes.items;
+    const root_tok: ?usize = switch (nodes[root].kind) {
+        .add, .mul, .pow, .call => nodes[root].tok,
+        else => null,
+    };
+    var place: ?usize = null;
+    var first_event: usize = std.math.maxInt(usize);
+    for (nodes, 0..) |n, k| {
+        if (n.kind != .name) continue;
+        const name = s.model_toks[n.tok].text;
+        var is_param = false;
+        for (s.params) |q| is_param = is_param or eq(q.name, name);
+        if (is_param) continue;
+        const ci = s.input.ds.indexOf(name) orelse continue;
+        if (!std.math.isNan(row[ci].num)) continue;
+        const par = n.parent orelse return @as(?usize, null);
+        const pn = nodes[par];
+        var hit: ?usize = null;
+        var outer = par; // ancestors above this one must be + - * /
+        var chain = false;
+        switch (pn.kind) {
+            .call => hit = pn.tok,
+            .pow => {
+                const ex = nodes[pn.kids[1]];
+                if (pn.kids[0] != k) return @as(?usize, null);
+                var param_exp = false;
+                if (ex.kind == .name) for (s.params) |q| {
+                    param_exp = param_exp or eq(q.name, s.model_toks[ex.tok].text);
+                };
+                if (param_exp) {
+                    hit = pn.tok;
+                } else if (ex.kind == .num) {
+                    const v = std.fmt.parseFloat(f64, s.model_toks[ex.tok].text) catch return @as(?usize, null);
+                    if (v != 2) return @as(?usize, null);
+                    chain = true;
+                } else return @as(?usize, null);
+            },
+            .add, .mul => {
+                chain = true;
+            },
+            else => return @as(?usize, null),
+        }
+        if (chain) {
+            // Reported at the root; a `**` above the variable is not verified.
+            var up: ?usize = nodes[outer].parent;
+            if (pn.kind == .pow) up = pn.parent;
+            while (up) |u| : (up = nodes[u].parent) if (nodes[u].kind == .pow) return @as(?usize, null);
+            hit = root_tok orelse return @as(?usize, null);
+        } else {
+            while (nodes[outer].parent) |u| : (outer = u) switch (nodes[u].kind) {
+                .add, .mul => {},
+                else => return @as(?usize, null),
+            };
+        }
+        // The first operation (in evaluation order) that meets a missing
+        // value is the one reported; nodes are stored in that order.
+        const event = par;
+        if (event < first_event) {
+            first_event = event;
+            place = hit;
+        }
+    }
+    if (place) |p0| return p0;
+    return @as(?usize, null);
+}
+
 /// Fit one BY group. Every condition the reference listing does not verify is
 /// a loud gap.
 pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fit {
@@ -536,15 +727,23 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
     // Missing Values (p.7024): an observation with a missing dependent or
     // model variable is not used.
     var kept: std.ArrayList([]const Value) = .empty;
+    var note_tok: ?usize = null;
+    var note_rows: usize = 0;
     for (rows) |row| {
         var ok = !std.math.isNan(row[s.dependent].num);
         for (s.model_cols) |ci| ok = ok and !std.math.isNan(row[ci].num);
         // SAS still evaluates the model on such a row and prints a "Missing
-        // values were generated" NOTE with source positions inside the
-        // listing; its position rule is not reproduced.
-        // The same holds for a data set variable read by the program.
-        for (s.model_cols) |ci| if (std.math.isNan(row[ci].num))
-            return gap(cx.diags, 0, "PROC NLIN: a missing value in a MODEL variable other than the dependent variable is not implemented (STAT-NLIN-001: listing NOTE on missing values)", .{});
+        // values were generated" NOTE with its source position inside the
+        // listing (see `missingPlace`).
+        if (s.program.stmts.len > 0) {
+            for (s.model_cols) |ci| if (std.math.isNan(row[ci].num))
+                return gap(cx.diags, 0, "PROC NLIN: a missing MODEL variable with programming statements is not implemented (STAT-NLIN-001/015: statement numbers of the missing-values NOTE)", .{});
+        } else if (try missingPlace(a, s, row)) |place| {
+            const place_tok = place orelse return gap(cx.diags, 0, "PROC NLIN: a missing value in a MODEL variable at this position of the MODEL expression is not verified (STAT-NLIN-001: missing-values NOTE position)", .{});
+            if (note_tok) |prev| if (prev != place_tok) return gap(cx.diags, 0, "PROC NLIN: missing values generated at more than one place of the MODEL expression are not verified (STAT-NLIN-001)", .{});
+            note_tok = place_tok;
+            note_rows += 1;
+        }
         if (!ok and !s.program.straight and !std.math.isNan(row[s.dependent].num)) {
             var direct = true;
             for (s.model_cols[0..s.model_cols_direct]) |ci| direct = direct and !std.math.isNan(row[ci].num);
@@ -723,7 +922,7 @@ pub fn fit(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Fi
         try history.append(a, sse);
     }
     // Without an iteration RPC and Object are missing (SAS prints `.`).
-    var f: Fit = .{ .read = rows.len, .used = n, .missing = rows.len - n, .p = p, .grid = grid, .history = history.items, .iterations = iterations, .theta = theta, .sse = sse, .r = r, .ppc = 0, .ppc_i = 0, .rpc = if (iterations == 0) nan else 0, .rpc_i = 0, .object = if (iterations == 0) nan else @abs(prev_sse - sse) / (prev_sse + 1e-6), .total_ss = total, .mse = sse / @as(f64, @floatFromInt(n - p)), .se = &.{}, .lower = &.{}, .upper = &.{}, .skew = &.{}, .corr = &.{}, .converged = converged, .subiterations = subiterations };
+    var f: Fit = .{ .missing_note = if (note_tok) |k| .{ .count = note_rows, .line = s.model_toks[k].line, .col = s.model_toks[k].col } else null, .read = rows.len, .used = n, .missing = rows.len - n, .p = p, .grid = grid, .history = history.items, .iterations = iterations, .theta = theta, .sse = sse, .r = r, .ppc = 0, .ppc_i = 0, .rpc = if (iterations == 0) nan else 0, .rpc_i = 0, .object = if (iterations == 0) nan else @abs(prev_sse - sse) / (prev_sse + 1e-6), .total_ss = total, .mse = sse / @as(f64, @floatFromInt(n - p)), .se = &.{}, .lower = &.{}, .upper = &.{}, .skew = &.{}, .corr = &.{}, .converged = converged, .subiterations = subiterations };
     // PPC: prospective relative parameter change of the next Gauss-Newton
     // step; RPC: retrospective relative change of the last step.
     for (0..p) |i| {
@@ -857,12 +1056,13 @@ fn heading(a: A, out: *Out, s: Spec, method: bool) !void {
 fn colWidth(name: []const u8) usize {
     return @max(12, name.len + 4);
 }
-/// ponytail: a convergence measure below 64 machine epsilons is the rounding
-/// noise of the normal-equation solve at an exact least-squares point (a
-/// linear model after one Gauss-Newton step); the SAS reference prints 0
-/// there. Larger values print as computed.
+/// ponytail: a convergence measure below 1024 machine epsilons (2.3E-13) is
+/// the rounding noise of the normal-equation solve at an exact least-squares
+/// point (a linear model after one Gauss-Newton step: 1.84E-14 for
+/// a*x+b*log(x)); the SAS references print 0 there. The smallest real R/PPC
+/// in the references is 8.33E-10. Larger values print as computed.
 fn noise(x: f64) f64 {
-    return if (@abs(x) < 64 * std.math.floatEps(f64)) 0 else x;
+    return if (@abs(x) < 1024 * std.math.floatEps(f64)) 0 else x;
 }
 /// PPC(name) / RPC(name): the references name the parameter only above
 /// 1E-8 (named down to 5.434E-7, unnamed from 6.75E-9 and for 0 or `.`).
@@ -937,10 +1137,14 @@ fn render(a: A, out: *Out, s: Spec, f: Fit) !void {
     }
     const sw = lw + vw + 4;
     // Both messages are padded to 64 columns in the references.
+    // The missing-values NOTE follows the history (after the MAXITER
+    // WARNING) in the SAS 9.4 runs; statement 1 is the MODEL statement.
+    if (!f.converged) try out.appendSlice(a, "WARNING: Maximum number of iterations exceeded.\n");
+    if (f.missing_note) |m| try out.print(a, "NOTE: Missing values were generated as a result of performing an operation on missing values." ++ " " ** 7 ++ "Each place is given by (number of times) AT \n      (statement)/(line):(column).\n\n\n{d} AT 1/{d}:{d}\n", .{ m.count, m.line, m.col });
     if (f.converged) {
         try out.appendSlice(a, "\n\nNOTE: Convergence criterion met." ++ " " ** 32 ++ "\n\n\n");
     } else {
-        try out.appendSlice(a, "WARNING: Maximum number of iterations exceeded.\n\n\nWARNING: PROC NLIN failed to converge." ++ " " ** 26 ++ "\n\n\n");
+        try out.appendSlice(a, "\n\nWARNING: PROC NLIN failed to converge." ++ " " ** 26 ++ "\n\n\n");
     }
     const title = if (f.converged) "Estimation Summary" else "Estimation Summary (Not Converged)";
     try out.appendNTimes(a, ' ', (sw - @min(sw, title.len)) / 2);
