@@ -322,7 +322,6 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.notsorted = pb.notsorted;
     s.formats = formats.items;
     s.classes = classes.items;
-    if (s.nomcar and s.missing) return gap(cx, 0, "NOMCAR together with MISSING is not verified", .{});
     for (s.effects) |c| {
         if (std.mem.indexOfScalar(usize, s.classes, c) == null and ds.columns.items[c].type != .num)
             return cx.diags.fail(error.ParseError, 0, "PROC SURVEYREG: variable {s} in the MODEL statement must be numeric or a CLASS variable", .{ds.columns.items[c].name});
@@ -483,9 +482,12 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
     var n_used: usize = 0;
     for (sel.rows) |row| {
         var complete = !isMissing(row[s.dependent]);
-        for (s.effects) |c| complete = complete and !isMissing(row[c]);
-        for (s.classes) |c| if (isMissing(row[c])) {
-            if (s.missing) return gap(cx, 0, "missing CLASS values as levels under MISSING are not verified", .{});
+        for (s.effects) |c| if (std.mem.indexOfScalar(usize, s.classes, c) == null) {
+            complete = complete and !isMissing(row[c]);
+        };
+        // MISSING: a missing CLASS value is a level (sorted first; SAS-verified
+        // `.` for numeric and a blank level for character variables).
+        for (s.classes) |c| if (isMissing(row[c]) and !s.missing) {
             complete = false;
         };
         if (!complete and !s.nomcar) continue;
@@ -501,10 +503,8 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         if (!(row[w].num > 0)) nonpositive += 1;
     };
     if (s.nomcar) {
-        if (n_used == sel.read) return gap(cx, 0, "the NOMCAR listing without excluded observations is not verified", .{});
-        if (s.weight != null and nonpositive == 0) return gap(cx, 0, "the NOMCAR listing with a WEIGHT statement and no nonpositive weights is not verified", .{});
-        if (s.classes.len > 0) return gap(cx, 0, "NOMCAR with CLASS variables is not verified", .{});
-        if (s.list) return gap(cx, 0, "NOMCAR with STRATA / LIST is not verified", .{});
+        // SAS-verified: NOMCAR without excluded observations, with a WEIGHT
+        // statement and no nonpositive weights, with CLASS, LIST and MISSING.
     } else if (n_used != sel.read) {
         // ponytail: the "or non-positive weights" wording is SAS-verified with
         // nonpositive weights present; used whenever a WEIGHT statement is.
@@ -769,11 +769,12 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         if (@abs(bb) >= 1000 or @sqrt(v[j * p + j]) >= 10) return gap(cx, 0, "display of estimates of this magnitude is not verified", .{});
     }
     for ([_]f64{ ybar, sum_w, sum_wy, sum_y }) |val| if ((try summaryNumber(a, val)) == null) return gap(cx, 0, "display of Data Summary values of this magnitude is not verified", .{});
+    for ([_]f64{ r_square, root_mse }) |val| if ((try fitNumber(a, val)) == null) return gap(cx, 0, "display of Fit Statistics values of this magnitude is not verified", .{});
     if (s.list) {
-        if (rates == null) return gap(cx, 0, "STRATA / LIST without TOTAL= or RATE= is not implemented", .{});
-        if (s.strata.len != 1 or ds.columns.items[s.strata[0]].type != .num or effectiveFormat(s, s.strata[0]) != null) return gap(cx, 0, "STRATA / LIST for other than one unformatted numeric stratum variable is not implemented", .{});
-        for (rates.?) |r| if (!(r > 0 and r < 1)) return gap(cx, 0, "STRATA / LIST display of a zero or 100% sampling rate is not verified", .{});
-        if (ds.columns.items[s.strata[0]].name.len > 12) return gap(cx, 0, "STRATA / LIST with a long stratum variable name is not verified", .{});
+        if (s.strata.len != 1 or effectiveFormat(s, s.strata[0]) != null) return gap(cx, 0, "STRATA / LIST for other than one unformatted stratum variable is not implemented", .{});
+        if (rates != null and ds.columns.items[s.strata[0]].type != .num) return gap(cx, 0, "STRATA / LIST for a character stratum variable with TOTAL= or RATE= is not verified", .{});
+        if (rates) |list| for (list) |r| if (!(r > 0 and r < 1)) return gap(cx, 0, "STRATA / LIST display of a zero or 100% sampling rate is not verified", .{});
+        if (ds.columns.items[s.strata[0]].type == .num and ds.columns.items[s.strata[0]].name.len > 12) return gap(cx, 0, "STRATA / LIST with a long stratum variable name is not verified", .{});
         if (totals) |list| for (list) |tot| if (tot != @round(tot)) return gap(cx, 0, "display of a fractional population total is not verified", .{});
     }
     const show_coefficients = s.solution or s.classes.len == 0;
@@ -795,10 +796,14 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         if (s.nomcar) {
             // SAS-verified NOMCAR rows: read, used (the nonmissing domain)
             // and, with a WEIGHT statement, the nonpositive-weight count.
+            // Without excluded observations only the read count (SAS-verified),
+            // and the nonpositive row only when there are some.
             try values.append(a, try count(a, sel.read));
-            try labels.append(a, "Number of Observations Used");
-            try values.append(a, try count(a, n_used));
-            if (s.weight != null) {
+            if (n_used != sel.read or nonpositive > 0) {
+                try labels.append(a, "Number of Observations Used");
+                try values.append(a, try count(a, n_used));
+            }
+            if (s.weight != null and nonpositive > 0) {
                 try labels.append(a, "Number of Obs with Nonpositive Weights");
                 try values.append(a, try count(a, nonpositive));
             }
@@ -841,8 +846,15 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         }
         try summary(a, &body, "Design Summary", labels.items, values.items, 14);
     }
-    try summary(a, &body, "Fit Statistics", &.{ "R-Square", "Root MSE", "Denominator DF" }, &.{ try fixed(a, r_square, 4), try fixed(a, root_mse, 4), try count(a, df) }, 12);
-    if (s.nomcar) try summary(a, &body, "Variance Estimation", &.{ "Method", "Missing Values" }, &.{ "Taylor Series", "NOMCAR" }, 17);
+    try summary(a, &body, "Fit Statistics", &.{ "R-Square", "Root MSE", "Denominator DF" }, &.{ (try fitNumber(a, r_square)).?, (try fitNumber(a, root_mse)).?, try count(a, df) }, 12);
+    // NOMCAR with MISSING adds the Missing Levels row (SAS-verified; values
+    // right-aligned in the widest value plus four).
+    if (s.nomcar) {
+        if (s.missing)
+            try summary(a, &body, "Variance Estimation", &.{ "Method", "Missing Levels", "Missing Values" }, &.{ "Taylor Series", "Included (MISSING)", "NOMCAR" }, 22)
+        else
+            try summary(a, &body, "Variance Estimation", &.{ "Method", "Missing Values" }, &.{ "Taylor Series", "NOMCAR" }, 17);
+    }
     if (class_info.items.len > 0) {
         var vw: usize = 8;
         var widest: usize = 0;
@@ -852,6 +864,9 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
             for (ci.levels) |text| len += text.len + 1;
             widest = @max(widest, len);
         }
+        // The Values column is at least its six-character header wide
+        // (SAS-verified with the levels `a b` and ` a b`).
+        widest = @max(widest, 6);
         try body.appendSlice(a, "\n\n");
         try centered(a, &body, "Class Level Information", vw + 16 + widest);
         try body.appendSlice(a, " \nCLASS\n");
@@ -869,30 +884,51 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
         // SAS-verified columns: Index, the stratum variable (right, 12),
         // N Obs (12), Clusters (12, with CLUSTER), Population Total (16, with
         // TOTAL=), Sampling Rate (12).
+        // Without TOTAL= / RATE= no rate column; a character stratum
+        // variable is left-aligned from column 12 in its widest value or
+        // name (SAS-verified).
         const sc = s.strata[0];
         const with_clusters = s.clusters.len > 0;
         const with_totals = totals != null;
-        const width: usize = 19 + 12 + 12 + @as(usize, if (with_clusters) 12 else 0) + @as(usize, if (with_totals) 16 else 0);
+        const with_rates = rates != null;
+        const is_char = ds.columns.items[sc].type != .num;
+        var cw: usize = ds.columns.items[sc].name.len;
+        if (is_char) for (stratum_rep.items) |row_ix| {
+            cw = @max(cw, (try levelText(a, design_rows.items[row_ix][sc])).len);
+        };
+        const var_w: usize = if (is_char) 11 + cw else 19;
+        const width: usize = var_w + 12 + @as(usize, if (with_clusters) 12 else 0) + @as(usize, if (with_totals) 16 else 0) + @as(usize, if (with_rates) 12 else 0);
         try body.appendSlice(a, "\n\n");
         try centered(a, &body, "Stratum Information", width);
         try body.appendSlice(a, " \n");
-        try left(a, &body, "Stratum", width - if (with_totals) @as(usize, 22) else 8);
-        if (with_totals) try body.appendSlice(a, "Population    ");
-        try body.appendSlice(a, "Sampling\n Index ");
-        try right(a, &body, ds.columns.items[sc].name, 12);
+        if (with_rates) {
+            try left(a, &body, "Stratum", width - if (with_totals) @as(usize, 22) else 8);
+            if (with_totals) try body.appendSlice(a, "Population    ");
+            try body.appendSlice(a, "Sampling\n Index ");
+        } else try body.appendSlice(a, "Stratum\n Index ");
+        if (is_char) {
+            try body.appendSlice(a, "    ");
+            try left(a, &body, ds.columns.items[sc].name, cw);
+        } else try right(a, &body, ds.columns.items[sc].name, 12);
         try body.appendSlice(a, "       N Obs");
         if (with_clusters) try body.appendSlice(a, "    Clusters");
         if (with_totals) try body.appendSlice(a, "           Total");
-        try body.appendSlice(a, "        Rate\n\n");
+        try body.appendSlice(a, if (with_rates) "        Rate\n\n" else "\n\n");
         for (stratum_rep.items, 0..) |row_ix, h| {
             try right(a, &body, try count(a, h + 1), 4);
             try body.appendSlice(a, "   ");
-            try right(a, &body, try levelText(a, design_rows.items[row_ix][sc]), 12);
+            const text = try levelText(a, design_rows.items[row_ix][sc]);
+            if (is_char) {
+                try body.appendSlice(a, "    ");
+                try left(a, &body, text, cw);
+            } else try right(a, &body, text, 12);
             try right(a, &body, try count(a, obs[h]), 12);
             if (with_clusters) try right(a, &body, try count(a, units[h]), 12);
             if (with_totals) try right(a, &body, try fixed(a, totals.?[h], 0), 16);
-            try right(a, &body, try rateText(a, rates.?[h]), 11);
-            try body.appendSlice(a, " \n");
+            if (with_rates) {
+                try right(a, &body, try rateText(a, rates.?[h]), 11);
+                try body.appendSlice(a, " \n");
+            } else try body.append(a, '\n');
         }
     }
     {
@@ -975,11 +1011,61 @@ fn graphicsOff(cx: proc.ProcCtx) bool {
 /// Data Summary means and sums (SAS-verified): five decimals below 1000
 /// (24.00000, 153.00000, 350.00000), one from 4000 to 1e5 (4000.0,
 /// 36565.2); the range between and larger values are not verified.
+/// Data Summary number: the D10.4-style column (SAS 9.4 runs): exact zero
+/// `0`; magnitude 10^e with e in -2..2 five decimals, -4..-3 seven, 3..6
+/// one, 7..9 none; the rounded value picks the group (999.9999999 → 1000.0).
+/// ponytail: other magnitudes and long negatives are gaps (null).
 fn summaryNumber(a: A, x: f64) error{OutOfMemory}!?[]const u8 {
-    const m = @abs(x);
-    if (m < 999.999995) return try fixed(a, x, 5);
-    if (m >= 3999.95 and m < 99999.95) return try fixed(a, x, 1);
+    if (x == 0) return "0";
+    if (!std.math.isFinite(x)) return null;
+    var e: i32 = @intFromFloat(@floor(std.math.log10(@abs(x))));
+    var tries: usize = 0;
+    while (tries < 2) : (tries += 1) {
+        if (x < 0 and (e <= -3 or e >= 7)) return null;
+        const d: usize = switch (e) {
+            -2...2 => 5,
+            -4...-3 => 7,
+            3...6 => 1,
+            7...9 => 0,
+            else => return null,
+        };
+        const text = try fixed(a, x, d);
+        const r = @abs(std.fmt.parseFloat(f64, text) catch return null);
+        const e2: i32 = if (r == 0) e else @intFromFloat(@floor(std.math.log10(r)));
+        if (e2 == e or (r != 0 and groupOf(e2) == groupOf(e))) return text;
+        e = e2;
+    }
     return null;
+}
+/// R-Square / Root MSE (SAS 9.4 runs: 0.000484, 0.001463, 0.01585, 0.1006,
+/// 2.0363, 28.4605, 352.42, 1092.19, 28460): 10^e with e in -4..-3 six
+/// decimals, -2 five, -1..1 four, 2..3 two, 4 none. ponytail: other
+/// magnitudes are gaps.
+fn fitNumber(a: A, x: f64) error{OutOfMemory}!?[]const u8 {
+    if (x == 0) return "0";
+    if (!std.math.isFinite(x) or x < 0) return null;
+    const dec = struct {
+        fn of(e: i32) ?usize {
+            return switch (e) {
+                -4...-3 => 6,
+                -2 => 5,
+                -1...1 => 4,
+                2...3 => 2,
+                4 => 0,
+                else => null,
+            };
+        }
+    };
+    const e: i32 = @intFromFloat(@floor(std.math.log10(x)));
+    const d = dec.of(e) orelse return null;
+    const text = try fixed(a, x, d);
+    const r = std.fmt.parseFloat(f64, text) catch return null;
+    const e2: i32 = @intFromFloat(@floor(std.math.log10(r)));
+    if (e2 != e and dec.of(e2) != d) return null;
+    return text;
+}
+fn groupOf(e: i32) i32 {
+    return if (e >= 7) 3 else if (e >= 3) 2 else if (e >= -2) 1 else 0;
 }
 
 /// Sampling rate in percent, five characters wide: two decimals below 10%,
@@ -1093,7 +1179,9 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
         if (!user or ps.w > 0) return gap(cx, 0, "CLASS variable {s} with format {s} is not implemented (only width-less VALUE formats are verified)", .{ info.name, text });
         if ((info.type != .num) != ps.is_char) return cx.diags.fail(error.ParseError, 0, "PROC SURVEYREG: format {s} does not match the type of variable {s}", .{ text, info.name });
     }
-    if ((s.order == .data or s.order == .freq) and excluded) return gap(cx, 0, "ORDER=DATA or ORDER=FREQ with excluded observations is not verified", .{});
+    // ORDER=DATA / FREQ over the used observations only (SAS-verified: a
+    // level first seen in an excluded observation, counts without them).
+    _ = excluded;
     const Lv = struct { text: []const u8, rep: Value, first: usize, count: usize, distinct: bool };
     var levels: std.ArrayList(Lv) = .empty;
     const of_row = try a.alloc(usize, rows.len);
@@ -1136,14 +1224,12 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
             const q = self.lv[y];
             return switch (self.order) {
                 .data => p.first < q.first,
-                .freq => p.count > q.count or (p.count == q.count and p.first < q.first),
+                // Ties in the formatted order (SAS-verified).
+                .freq => p.count > q.count or (p.count == q.count and (if (self.by_text) std.mem.order(u8, p.text, q.text) == .lt else proc.cmpValue(p.rep, q.rep) == .lt)),
                 .internal => proc.cmpValue(p.rep, q.rep) == .lt,
                 .formatted => if (self.by_text) std.mem.order(u8, p.text, q.text) == .lt else proc.cmpValue(p.rep, q.rep) == .lt,
             };
         }
-    };
-    if (s.order == .freq) for (levels.items, 0..) |l, x| for (levels.items[x + 1 ..]) |m| {
-        if (l.count == m.count) return gap(cx, 0, "ORDER=FREQ with tied level frequencies is not verified", .{});
     };
     std.mem.sort(usize, perm, Ctx{ .lv = levels.items, .order = s.order, .by_text = spec != null }, Ctx.less);
     const rank = try a.alloc(usize, perm.len);
@@ -1240,8 +1326,6 @@ test "STAT-SURVEYREG-001 PROC options: SAS syntax errors are rc 1, replication m
         "proc surveyreg data=d varmethod=bootstrap; model y=x; run;",
         "proc surveyreg data=d; repweights x y; model y=x; run;",
         "proc surveyreg data=d rate=1; model y=x; run;",
-        "proc surveyreg data=d nomcar; model y=x; run;",
-        "proc surveyreg data=d nomcar missing; model y=x; run;",
         "proc surveyreg data=d; strata h / nocollapse; model y=x; run;",
         "proc surveyreg data=d namelen=50; model y=x; run;",
     }) |src| {
@@ -1266,5 +1350,23 @@ test "STAT-SURVEYREG-001 sampling rate and Data Summary number displays" {
     try std.testing.expectEqualStrings("153.00000", (try summaryNumber(arena.allocator(), 153)).?);
     try std.testing.expectEqualStrings("4000.0", (try summaryNumber(arena.allocator(), 3999.9999999)).?);
     try std.testing.expectEqualStrings("36565.2", (try summaryNumber(arena.allocator(), 36565.2)).?);
-    try std.testing.expect((try summaryNumber(arena.allocator(), 2000)) == null);
+    try std.testing.expectEqualStrings("2000.0", (try summaryNumber(arena.allocator(), 2000)).?);
+    try std.testing.expectEqualStrings("1000.0", (try summaryNumber(arena.allocator(), 999.9999999)).?);
+    try std.testing.expectEqualStrings("0.0015780", (try summaryNumber(arena.allocator(), 0.001578)).?);
+    try std.testing.expectEqualStrings("0.01262", (try summaryNumber(arena.allocator(), 0.0126183333)).?);
+    try std.testing.expectEqualStrings("67037034", (try summaryNumber(arena.allocator(), 67037034)).?);
+    try std.testing.expectEqualStrings("3703703673", (try summaryNumber(arena.allocator(), 3703703673)).?);
+    try std.testing.expectEqualStrings("-2500.0", (try summaryNumber(arena.allocator(), -2500)).?);
+    try std.testing.expectEqualStrings("0", (try summaryNumber(arena.allocator(), 0)).?);
+    try std.testing.expectEqualStrings("0.000484", (try fitNumber(arena.allocator(), 0.00048402)).?);
+    try std.testing.expectEqualStrings("0.01585", (try fitNumber(arena.allocator(), 0.015851)).?);
+    try std.testing.expectEqualStrings("0.1006", (try fitNumber(arena.allocator(), 0.10061)).?);
+    try std.testing.expectEqualStrings("352.42", (try fitNumber(arena.allocator(), 352.4211)).?);
+    try std.testing.expectEqualStrings("1.0000", (try fitNumber(arena.allocator(), 0.99999999)).?);
+    try std.testing.expectEqualStrings("28.4605", (try fitNumber(arena.allocator(), 28.46049)).?);
+    try std.testing.expectEqualStrings("28460", (try fitNumber(arena.allocator(), 28460.49)).?);
+    try std.testing.expect((try fitNumber(arena.allocator(), 4.837e-6)) == null);
+    try std.testing.expect((try fitNumber(arena.allocator(), 2.5e5)) == null);
+    try std.testing.expect((try summaryNumber(arena.allocator(), 1.5e10)) == null);
+    try std.testing.expect((try summaryNumber(arena.allocator(), 1.5e-5)) == null);
 }

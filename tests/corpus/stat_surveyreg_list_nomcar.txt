@@ -1,0 +1,564 @@
+LIST numeric
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    5.00000
+Sum of y                    40.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.1006
+Root MSE            2.0487
+Denominator DF           6
+
+
+      Stratum Information
+ 
+Stratum
+ Index            s       N Obs
+
+   1              1           4
+   2              2           4
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.05    0.3448
+Intercept         1       5.72    0.0540
+x                 1       1.05    0.3448
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.80281690    1.59053710       2.39      0.0540
+x            0.56338028    0.54953675       1.03      0.3448
+
+NOTE: The degrees of freedom for the t tests is 6.
+LIST with CLUSTER and WEIGHT
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Sum of Weights              20.00000
+Weighted Mean of y           5.05000
+Weighted Sum of y          101.00000
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+      Fit Statistics
+
+R-Square            0.1260
+Root MSE            2.0898
+Denominator DF           2
+
+
+            Stratum Information
+ 
+Stratum
+ Index            s       N Obs    Clusters
+
+   1              1           4           2
+   2              2           4           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.50    0.3448
+Intercept         1       4.33    0.1730
+x                 1       1.50    0.3448
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.64655172    1.75300784       2.08      0.1730
+x            0.63793103    0.52011023       1.23      0.3448
+
+NOTE: The degrees of freedom for the t tests is 2.
+LIST character
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    5.00000
+Sum of y                    40.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.1006
+Root MSE            2.0487
+Denominator DF           6
+
+
+    Stratum Information
+ 
+Stratum
+ Index     sc          N Obs
+
+   1       alpha           4
+   2       beta            4
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.05    0.3448
+Intercept         1       5.72    0.0540
+x                 1       1.05    0.3448
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.80281690    1.59053710       2.39      0.0540
+x            0.56338028    0.54953675       1.03      0.3448
+
+NOTE: The degrees of freedom for the t tests is 6.
+LIST character, long name
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    4.50000
+Sum of y                    27.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square           0.05226
+Root MSE            2.0363
+Denominator DF           4
+
+
+       Stratum Information
+ 
+Stratum
+ Index     stratumvar       N Obs
+
+   1       a                    3
+   2       b                    3
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.23    0.6540
+Intercept         1       2.53    0.1867
+x                 1       0.23    0.6540
+
+NOTE: The denominator degrees of freedom for the F tests is 4.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.70731707    2.32943995       1.59      0.1867
+x            0.36585366    0.75670788       0.48      0.6540
+
+NOTE: The degrees of freedom for the t tests is 4.
+NOMCAR, WEIGHT without nonpositive weights
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+              Data Summary
+
+Number of Observations                  8
+Number of Observations Used             7
+Sum of Weights                   18.00000
+Weighted Mean of y                5.05556
+Weighted Sum of y                91.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.1358
+Root MSE            2.1903
+Denominator DF           6
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.59    0.2536
+Intercept         1       5.76    0.0532
+x                 1       1.59    0.2536
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.61224490    1.50458162       2.40      0.0532
+x            0.68367347    0.54149858       1.26      0.2536
+
+NOTE: The degrees of freedom for the t tests is 6.
+NOMCAR without excluded observations
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    5.00000
+Sum of y                    40.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.1006
+Root MSE            2.0487
+Denominator DF           6
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.05    0.3448
+Intercept         1       5.72    0.0540
+x                 1       1.05    0.3448
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.80281690    1.59053710       2.39      0.0540
+x            0.56338028    0.54953675       1.03      0.3448
+
+NOTE: The degrees of freedom for the t tests is 6.
+NOMCAR with CLASS
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+              Data Summary
+
+Number of Observations                  8
+Number of Observations Used             7
+Mean of y                         5.00000
+Sum of y                         35.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.5252
+Root MSE            1.7432
+Denominator DF           6
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  2    a b   
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             2       2.31    0.1806
+Intercept         1      19.62    0.0044
+x                 1       0.10    0.7612
+k                 1       4.01    0.0921
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.6176471    1.61712464       4.09      0.0064
+x            -0.1470588    0.46228134      -0.32      0.7612
+k a          -3.0882353    1.54212765      -2.00      0.0921
+k b           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 6.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.
+NOMCAR with CLASS, level only in an excluded observation
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+              Data Summary
+
+Number of Observations                  8
+Number of Observations Used             7
+Mean of y                         5.00000
+Sum of y                         35.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.5252
+Root MSE            1.7432
+Denominator DF           6
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+      Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  2    alpha beta  
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             2       2.31    0.1806
+Intercept         1      19.62    0.0044
+x                 1       0.10    0.7612
+k                 1       4.01    0.0921
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.6176471    1.61712464       4.09      0.0064
+x            -0.1470588    0.46228134      -0.32      0.7612
+k alpha      -3.0882353    1.54212765      -2.00      0.0921
+k beta        0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 6.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.
+NOMCAR with STRATA / LIST
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+              Data Summary
+
+Number of Observations                  8
+Number of Observations Used             7
+Mean of y                         5.00000
+Sum of y                         35.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.1116
+Root MSE            2.1767
+Denominator DF           6
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values           NOMCAR
+
+
+      Stratum Information
+ 
+Stratum
+ Index            s       N Obs
+
+   1              1           4
+   2              2           4
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.13    0.3296
+Intercept         1       5.54    0.0568
+x                 1       1.13    0.3296
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.75000000    1.59319065       2.35      0.0568
+x            0.62500000    0.58916357       1.06      0.3296
+
+NOTE: The degrees of freedom for the t tests is 6.
+NOMCAR with MISSING
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+              Data Summary
+
+Number of Observations                  8
+Number of Observations Used             7
+Mean of y                         5.00000
+Sum of y                         35.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square            0.1116
+Root MSE            2.1767
+Denominator DF           6
+
+
+        Variance Estimation
+
+Method                 Taylor Series
+Missing Levels    Included (MISSING)
+Missing Values                NOMCAR
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.13    0.3296
+Intercept         1       5.54    0.0568
+x                 1       1.13    0.3296
+
+NOTE: The denominator degrees of freedom for the F tests is 6.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.75000000    1.59319065       2.35      0.0568
+x            0.62500000    0.58916357       1.06      0.3296
+
+NOTE: The degrees of freedom for the t tests is 6.
