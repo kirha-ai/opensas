@@ -1,8 +1,9 @@
 /* expect-rc: 2
-   STAT-SURVEYLOGISTIC-001 remaining gap: the REPWEIGHTS statement
-   (pp.9834-9836) needs replication variance estimation (BRR/jackknife,
-   STAT-SURVEYLOGISTIC-009/010), not implemented yet; the step must fail
-   visibly (D-009 gap) and print no table. Data: invented. */
+   STAT-SURVEYLOGISTIC-001 remaining gap: REPWEIGHTS together with a
+   STRATA statement (pp.9834-9836; SAS ignores the design statements with
+   replicate weights, a layout not verified here). The jackknife with
+   replicate weights alone is implemented (stat_surveylogistic_repweights);
+   this step must fail visibly (D-009 gap) and print no table. Data: invented. */
 options nodate nonumber nocenter linesize=160;
 title;
 data survey;
@@ -18,6 +19,7 @@ datalines;
 2 2 4 8 8 1 2
 ;
 proc surveylogistic data=survey;
+strata stratum;
 weight w;
 repweights r1 r2;
 model y(event='1')=x;

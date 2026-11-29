@@ -54,6 +54,12 @@ pub const Spec = struct {
     /// NOSORT (p.9806): accepted when the data are grouped by STRATA and
     /// CLUSTER, where it cannot change the result.
     nosort: bool = false,
+    /// REPWEIGHTS variables (p.9834) and JKCOEFS= (one value for every
+    /// replicate); VARMETHOD=JACKKNIFE is the default with replicate weights.
+    repweights: []const usize = &.{},
+    jkcoef: ?f64 = null,
+    repweights_line: usize = 0,
+    varmethod: enum { default, taylor, jackknife } = .default,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -248,10 +254,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "varmethod") and valued) {
             if (!at(t, i + 2, .name)) return invalid(cx, t, i + 2);
             const v = t[i + 2].text;
-            if (oneOf(v, &.{ "brr", "jackknife", "jk", "bootstrap" })) return gap(cx, t[i].line, "VARMETHOD={s} is not implemented", .{v});
-            if (!eq(v, "taylor")) return invalid(cx, t, i + 2);
+            if (oneOf(v, &.{ "brr", "bootstrap" })) return gap(cx, t[i].line, "VARMETHOD={s} is not implemented", .{v});
+            if (oneOf(v, &.{ "jackknife", "jk" })) {
+                s.varmethod = .jackknife;
+            } else if (eq(v, "taylor")) {
+                s.varmethod = .taylor;
+            } else return invalid(cx, t, i + 2);
             i += 3;
-            if (at(t, i, .lparen)) return gap(cx, t[i].line, "VARMETHOD=TAYLOR method options are not implemented", .{});
+            if (at(t, i, .lparen)) return gap(cx, t[i].line, "VARMETHOD= method options are not implemented", .{});
         } else if (oneOf(word, &.{ "rate", "r", "total", "n" }) and valued) {
             const is_rate = eq(word[0..1], "r");
             if (s.roles.fpc != .none) return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYLOGISTIC: only one of the RATE= and TOTAL= options can be specified", .{});
@@ -321,7 +331,23 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "by")) {
             var j = i;
             try bys.read(cx.arena, t, &j);
-        } else if (oneOf(t[i].text, &.{ "class", "domain", "repweights", "repweight", "contrast", "effect", "estimate", "lsmeans", "lsmestimate", "output", "slice", "store", "test", "units", "format" }) and at(t, i, .name)) {
+        } else if (kw(t, i, "repweights") or kw(t, i, "repweight")) {
+            if (s.repweights.len > 0) return gap(cx, t[i].line, "several REPWEIGHTS statements are not implemented", .{});
+            s.repweights_line = t[i].line;
+            var stop = i + 1;
+            while (stop < end and !at(t, stop, .slash)) stop += 1;
+            s.repweights = try roleColumns(cx, ds, t, i + 1, stop, "REPWEIGHTS");
+            for (s.repweights) |c| if (ds.columns.items[c].type != .num) return gap(cx, t[i].line, "character REPWEIGHTS variables are not verified", .{});
+            if (stop < end) {
+                var j = stop + 1;
+                if (!(kw(t, j, "jkcoefs") or kw(t, j, "jkcoef")) or !at(t, j + 1, .eq) or !at(t, j + 2, .number) or j + 3 != end)
+                    return gap(cx, t[i].line, "REPWEIGHTS options other than one JKCOEFS= value are not implemented", .{});
+                j += 2;
+                const x = try number(cx, t, &j);
+                if (!(x > 0)) return gap(cx, t[i].line, "JKCOEFS= values that are not positive are not verified", .{});
+                s.jkcoef = x;
+            }
+        } else if (oneOf(t[i].text, &.{ "class", "domain", "contrast", "effect", "estimate", "lsmeans", "lsmestimate", "output", "slice", "store", "test", "units", "format" }) and at(t, i, .name)) {
             return gap(cx, t[i].line, "{s} statement is not implemented", .{t[i].text});
         } else if (at(t, i, .name) and !kw(t, i, "x") and parser.isMidStepSkippable(t[i].text)) {
             try parser.noteUnexecuted(cx.diags, t[i..end]);
@@ -635,7 +661,7 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: desig
     for (0..p) |r| for (0..p) |c| {
         score += g[r] * meat0[r * p + c] * g[c];
     };
-    return .{
+    var out: Result = .{
         .d = d,
         .levels = ordered,
         .event = event,
@@ -657,6 +683,58 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, d0: desig
         .sum_weights_read = sum_wd,
         .rao_scott = s.roles.strata.len > 0 or s.roles.clusters.len > 0,
     };
+    if (s.repweights.len > 0) {
+        // Jackknife with supplied replicate weights (pp.9861-9862): refit per
+        // replicate, V = sum_r alpha_r (b_r - b)(b_r - b)', alpha_r = JKCOEFS=
+        // or (R-1)/R, df = R. Score (p.9856): the slope gradient of each
+        // replicate at that replicate's intercept-only fit gives its
+        // replicate variance (the intercept component is zero there); this
+        // reproduces two SAS 9.4 runs. One slope only (plan()).
+        const rn = s.repweights.len;
+        const rf: f64 = @floatFromInt(rn);
+        const alpha = s.jkcoef orelse (rf - 1) / rf;
+        const vrep = try a.alloc(f64, p * p);
+        @memset(vrep, 0);
+        var vg: f64 = 0;
+        const wr = try a.alloc(f64, n);
+        for (s.repweights) |rc| {
+            for (d.kept, wr) |k, *v| v.* = rows[k][rc].num;
+            // A zero replicate weight drops the observation from that fit;
+            // each replicate starts at the full-sample estimates (matches the
+            // reference in the fourth decimal where a cold start does not).
+            var xr: std.ArrayList(f64) = .empty;
+            var yr: std.ArrayList(f64) = .empty;
+            var wpos: std.ArrayList(f64) = .empty;
+            for (wr, 0..) |w, k| if (w > 0) {
+                try xr.appendSlice(a, x[k * p .. (k + 1) * p]);
+                try yr.append(a, y[k]);
+                try wpos.append(a, w);
+            };
+            const fr = kernel.fitWeighted(a, xr.items, yr.items, yr.items.len, p, null, wpos.items, .{ .technique = .fisher, .initial = fit.coefficients }) catch
+                return gap(cx, s.repweights_line, "a replicate whose fit does not converge is not implemented", .{});
+            if (!fr.converged) return gap(cx, s.repweights_line, "a replicate whose fit does not converge is not implemented", .{});
+            for (0..p) |i| for (0..p) |j| {
+                vrep[i * p + j] += alpha * (fr.coefficients[i] - fit.coefficients[i]) * (fr.coefficients[j] - fit.coefficients[j]);
+            };
+            var sw: f64 = 0;
+            var ev: f64 = 0;
+            for (wr, y) |w, v| {
+                sw += w;
+                ev += w * v;
+            }
+            var g1: f64 = 0;
+            for (wr, y, 0..) |w, v, k| g1 += w * (v - ev / sw) * x[k * p + 1];
+            vg += alpha * (g1 - g[1]) * (g1 - g[1]);
+        }
+        out.covariance = vrep;
+        out.df = rn;
+        out.wald_f = fit.coefficients[1] * fit.coefficients[1] / vrep[p + 1];
+        out.score_f = g[1] * g[1] / vg;
+        out.correction = vrep[p + 1] / srs[p + 1];
+        out.lr_f = lr / out.correction;
+        out.rao_scott = true;
+    }
+    return out;
 }
 
 pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error!void {
@@ -666,6 +744,16 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     if (rv.type != .num or rv.format != null) return gap(cx, s.model_line, "character or formatted response variables are not implemented", .{});
     if (s.covariates.len == 0) return gap(cx, s.model_line, "the intercept-only model listing is not implemented", .{});
     if (s.covariates.len > 1) return gap(cx, s.model_line, "global tests with more than one restriction (second-order Rao-Scott default) are not implemented", .{});
+    if (s.repweights.len == 0 and s.varmethod == .jackknife) return gap(cx, 0, "VARMETHOD=JACKKNIFE without REPWEIGHTS (replicates constructed from the design) is not implemented", .{});
+    if (s.repweights.len > 0) {
+        const l = s.repweights_line;
+        if (s.varmethod == .taylor) return gap(cx, l, "REPWEIGHTS with VARMETHOD=TAYLOR is not verified", .{});
+        if (s.roles.strata.len > 0 or s.roles.clusters.len > 0) return gap(cx, l, "REPWEIGHTS with STRATA or CLUSTER statements is not verified", .{});
+        if (s.roles.weight == null) return gap(cx, l, "REPWEIGHTS without a WEIGHT statement is not verified", .{});
+        if (s.freq != null or s.roles.fpc != .none or s.nomcar or s.roles.missing or s.by_cols.len > 0)
+            return gap(cx, l, "REPWEIGHTS with FREQ, RATE=/TOTAL=, NOMCAR, MISSING or BY is not verified", .{});
+        if (s.repweights.len < 2) return gap(cx, l, "a single replicate weight is not verified", .{});
+    }
     if (s.nomcar) {
         if (s.freq != null) return gap(cx, 0, "NOMCAR with FREQ is not verified", .{});
         if (s.roles.missing) return gap(cx, 0, "NOMCAR with MISSING is not verified", .{});
@@ -746,6 +834,13 @@ pub fn planGroup(cx: proc.ProcCtx, s: Spec, all: []const []const Value) diag.Err
     }
     const df = if (s.roles.clusters.len > 0) d.clusters() - d.strata() else d.kept.len - d.strata();
     if (df == 0) return gap(cx, 0, "inference with zero design degrees of freedom is not implemented", .{});
+    if (s.repweights.len > 0) {
+        if (missing_model + d.bad_weight + d.bad_design + bad_freq > 0) return gap(cx, s.repweights_line, "REPWEIGHTS with excluded observations is not verified", .{});
+        for (d.kept) |k| for (s.repweights) |c| {
+            const v = rows.items[k][c].num;
+            if (!(v >= 0)) return gap(cx, s.repweights_line, "missing or negative replicate weights are not verified", .{});
+        };
+    }
     var r = try analyze(cx, s, rows.items, d, if (s.nomcar) dom.items else null);
     r.read = all.len;
     r.sum_weights_read = sum_read;
@@ -812,7 +907,10 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     // With a finite population correction the labels widen (reference listing).
     const fpc = s.roles.fpc != .none;
     const lw: usize = if (fpc) 33 else 30;
-    const mw: usize = if (fpc) 56 else 53;
+    // Replicate weights: no Variance Adjustment row, so the table is as wide
+    // as its labels plus "Fisher's Scoring" (reference listing).
+    const replicated = s.repweights.len > 0;
+    const mw: usize = if (fpc) 56 else if (replicated) 46 else 53;
     try centered(a, &b, "Model Information", mw);
     try b.append(a, '\n');
     const upper = try std.ascii.allocUpperString(a, s.data_name);
@@ -839,10 +937,12 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     if (s.roles.weight) |wc| try pair(cx, &b, "Weight Variable", ds.columns.items[wc].name, lw, mw);
     try pair(cx, &b, "Model", "Binary Logit", lw, mw);
     try pair(cx, &b, "Optimization Technique", "Fisher's Scoring", lw, mw);
-    try pair(cx, &b, "Variance Adjustment", "Degrees of Freedom (DF)", lw, mw);
+    if (!replicated) try pair(cx, &b, "Variance Adjustment", "Degrees of Freedom (DF)", lw, mw);
     if (fpc) try pair(cx, &b, "Finite Population Correction", "Used", lw, mw);
     try b.appendSlice(a, "\n\n");
-    if (fpc) {
+    if (replicated) {
+        // The Variance Estimation table follows the Response Profile.
+    } else if (fpc) {
         try centered(a, &b, "Variance Estimation", 55);
         try b.append(a, '\n');
         try b.appendSlice(a, "Method                                    Taylor Series\n");
@@ -887,6 +987,27 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, r: Result) diag.Error!void {
     if (r.missing_model > 1 and !s.nomcar) try b.print(a, "\nNOTE: {d} observations were deleted due to missing values for the response or explanatory variables.\n", .{r.missing_model});
     if (r.nonpositive_weight == 1) try b.appendSlice(a, "\nNOTE: 1 observation having nonpositive frequency or weight was excluded since it does not contribute to the analysis.\n");
     if (r.nonpositive_weight > 1) try b.print(a, "\nNOTE: {d} observations having nonpositive frequencies or weights were excluded since they do not contribute to the analysis.\n", .{r.nonpositive_weight});
+    if (replicated) {
+        try b.appendSlice(a, "\n\n");
+        try centered(a, &b, "Variance Estimation", 34);
+        try b.append(a, '\n');
+        const member = try std.ascii.allocUpperString(a, s.data_name);
+        if (std.mem.indexOfScalar(u8, member, '.') != null) return gap(cx, 0, "the Variance Estimation table for a two-level replicate weights data set name is not verified", .{});
+        const items = [_]struct { []const u8, []const u8 }{
+            .{ "Method", "Jackknife" },
+            .{ "Replicate Weights", member },
+            .{ "Number of Replicates", try count(a, s.repweights.len) },
+        };
+        for (items) |it| {
+            // ponytail: values up to the width of "Jackknife" verified.
+            if (it[1].len > 9) return gap(cx, 0, "Variance Estimation values wider than the verified layout are not implemented", .{});
+            const ln = try proc.line(a, 34);
+            proc.putLeft(ln, 1, it[0]);
+            proc.putRight(ln, 34, it[1]);
+            try b.appendSlice(a, ln);
+            try b.append(a, '\n');
+        }
+    }
     try b.appendSlice(a, "\n\n");
     try centered(a, &b, "Model Convergence Status", 64);
     try b.append(a, '\n');

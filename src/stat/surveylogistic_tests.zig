@@ -106,6 +106,10 @@ test "STAT-SURVEYLOGISTIC-001 user errors are rc 1 and unimplemented features rc
         .{ "proc surveylogistic; model y=x*x;", 2 },
         .{ "proc surveylogistic; model y=x w; strata st; weight w;", 2 }, // two restrictions
         .{ "proc surveylogistic; model y=x; repweights w;", 2 },
+        .{ "proc surveylogistic; model y=x; weight w; strata st; repweights w x;", 2 }, // with STRATA
+        .{ "proc surveylogistic varmethod=taylor; model y=x; weight w; repweights w x;", 2 },
+        .{ "proc surveylogistic; model y=x; weight w; repweights w x / jkcoefs=(1 2);", 2 },
+        .{ "proc surveylogistic; model y=x; weight w; repweights w g;", 2 }, // character replicate
     }) |case| {
         const r = try fx.rc(case[0]);
         std.testing.expectEqual(case[1], r[0]) catch |err| {
@@ -128,6 +132,7 @@ test "STAT-SURVEYLOGISTIC-001 user errors are rc 1 and unimplemented features rc
         "proc surveylogistic missing; model y=x; strata st;", // MISSING without missing design values
         "proc surveylogistic; model y=x; cluster st cl;", // several CLUSTER variables
         "proc surveylogistic nomcar; model y=x; strata st; cluster cl; weight w;", // NOMCAR
+        "proc surveylogistic; model y=x; weight w; repweights w x / jkcoefs=0.5;", // jackknife
         "proc surveylogistic nosort namelen=30; model y=x; strata st; cluster cl; weight w;", // grouped data
     }) |src| {
         const ok = try fx.rc(src);
