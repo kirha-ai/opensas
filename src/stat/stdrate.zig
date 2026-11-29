@@ -126,8 +126,9 @@ fn multiplier(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error!?f64
     return c;
 }
 
-/// `<member>` or `<libref>.<member>` at `i`; data set options are a gap.
-fn member(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, option: []const u8) diag.Error![]const u8 {
+/// `<member>` or `<libref>.<member>` at `i`; a parenthesised data set
+/// option list (with its parentheses) is stored in `opts`.
+fn member(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, opts: *[]const lex.Token) diag.Error![]const u8 {
     if (!at(t, i.*, .name)) return invalid(cx, t, i.*);
     var name = t[i.*].text;
     i.* += 1;
@@ -137,10 +138,12 @@ fn member(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, option: []const u8)
         i.* += 2;
     }
     if (at(t, i.*, .lparen)) {
-        // DATA= options are applied by procInput (SAS 9.4 reference run:
-        // DATA=(WHERE=) selects study observations); REFDATA= options are open.
-        if (!eq(option, "DATA")) return gap(cx, t[i.*].line, "data set options on {s}= are not implemented", .{option});
+        // Data set options are applied by procInput (SAS 9.4 reference runs:
+        // DATA=(WHERE=) selects study observations, REFDATA=(WHERE=) and
+        // REFDATA=(RENAME=) act on the reference data set).
+        const start = i.*;
         i.* = proc.skipParen(t, i.*);
+        opts.* = t[start..i.*];
     }
     return name;
 }
@@ -195,6 +198,9 @@ fn sameTokens(x: []const lex.Token, y: []const lex.Token) bool {
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var s: Spec = .{ .study = undefined, .study_name = "", .method = undefined };
     var data: ?[]const u8 = null;
+    var data_opts: []const lex.Token = &.{};
+    var ref_opts: []const lex.Token = &.{};
+    var refdata_token: lex.Token = .{ .tag = .name };
     var method: ?Method = null;
     var stat_seen = false;
     var i: usize = 2;
@@ -204,11 +210,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (eq(word, "data") and at(t, i + 1, .eq)) {
             if (data != null) return invalid(cx, t, i);
             i += 2;
-            data = try member(cx, t, &i, "DATA");
+            data = try member(cx, t, &i, &data_opts);
         } else if (eq(word, "refdata") and at(t, i + 1, .eq)) {
             if (s.reference_name != null) return invalid(cx, t, i);
+            refdata_token = t[i];
             i += 2;
-            s.reference_name = try member(cx, t, &i, "REFDATA");
+            s.reference_name = try member(cx, t, &i, &ref_opts);
         } else if ((eq(word, "method") or eq(word, "m")) and at(t, i + 1, .eq)) {
             if (method != null) return invalid(cx, t, i);
             method = if (kw(t, i + 2, "direct")) .direct else if (kw(t, i + 2, "indirect")) .indirect else if (kw(t, i + 2, "mh")) .mh else return invalid(cx, t, i + 2);
@@ -277,17 +284,20 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.study = try proc.procInput(cx.arena, raw, t, cx.diags);
     if (s.reference_name) |name| {
         const ref = cx.lib.find(name) orelse return user(cx, 0, "reference data set {s} not found", .{name});
-        // The reference sees the WHERE statement but not the DATA= options.
+        // The reference sees the WHERE statement and its own REFDATA=
+        // options, not the DATA= options: it is read as `DATA=x(<options>)`.
         var h: usize = 2;
         while (h < t.len and !at(t, h, .semicolon)) h += 1;
-        const ref_tokens = try std.mem.concat(cx.arena, lex.Token, &.{ t[0..2], t[h..] });
+        var data_kw = refdata_token;
+        data_kw.text = "data";
+        const head = [_]lex.Token{ data_kw, .{ .tag = .eq, .text = "=", .line = data_kw.line }, .{ .tag = .name, .text = "reference", .line = data_kw.line } };
+        const ref_tokens = try std.mem.concat(cx.arena, lex.Token, &.{ t[0..2], if (ref_opts.len > 0) &head else &.{}, ref_opts, t[h..] });
         s.reference = try proc.procInput(cx.arena, ref, ref_tokens, cx.diags);
     }
     var formats: std.ArrayList(proc.VarSpec) = .empty;
     var bys: by.Statements = .{};
     var population_seen = false;
     var strata_names: std.ArrayList(lex.Token) = .empty;
-    var reference_tokens: []const lex.Token = &.{};
     var strata_tokens: []const lex.Token = &.{};
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
@@ -333,17 +343,14 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 } else return invalid(cx, t, j);
             }
         } else if (kw(t, i, "reference")) {
-            // An identical repeated REFERENCE statement is accepted (SAS 9.4
-            // reference run); a differing one has an unverified precedence.
+            // The first REFERENCE statement is used; a later one, identical
+            // or not, is ignored (SAS 9.4 reference runs, 2026-11-28/29:
+            // `reference total=a; reference total=b;` uses a).
             if (s.reference_statement) {
-                if (sameTokens(reference_tokens, t[i..end])) {
-                    i = end + 1;
-                    continue;
-                }
-                return gap(cx, t[i].line, "a second, different REFERENCE statement is not verified", .{});
+                i = end + 1;
+                continue;
             }
             s.reference_statement = true;
-            reference_tokens = t[i..end];
             var j = i + 1;
             while (j < end) {
                 if (!at(t, j, .name)) return invalid(cx, t, j);
@@ -366,20 +373,32 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 } else return invalid(cx, t, j);
             }
         } else if (kw(t, i, "strata")) {
-            if (s.strata_statement) {
-                if (sameTokens(strata_tokens, t[i..end])) {
-                    i = end + 1;
-                    continue;
-                }
-                return gap(cx, t[i].line, "a second, different STRATA statement is not verified", .{});
+            // Several STRATA statements contribute the union of their
+            // variables in statement order (SAS 9.4 reference runs: `strata
+            // age; strata site;` forms age-by-site strata, `strata; strata
+            // age;` and `strata age; strata;` the age strata). The options of
+            // a later statement are verified only when identical.
+            const later = s.strata_statement;
+            if (later and sameTokens(strata_tokens, t[i..end])) {
+                i = end + 1;
+                continue;
             }
             s.strata_statement = true;
-            strata_tokens = t[i..end];
             var j = i + 1;
             while (j < end and !at(t, j, .slash)) : (j += 1) {
                 if (!at(t, j, .name)) return invalid(cx, t, j);
                 try strata_names.append(cx.arena, t[j]);
             }
+            if (later) {
+                const mine = t[j..end];
+                var k: usize = 0;
+                while (k < strata_tokens.len and strata_tokens[k].tag != .slash) k += 1;
+                const first_opts = strata_tokens[k..];
+                if (mine.len > 0 and !sameTokens(mine, first_opts)) return gap(cx, t[j].line, "STRATA options in a second STRATA statement are not verified", .{});
+                i = end + 1;
+                continue;
+            }
+            strata_tokens = t[i..end];
             if (at(t, j, .slash)) j += 1;
             while (j < end) {
                 if (kw(t, j, "missing")) {
@@ -479,9 +498,11 @@ pub const Stratum = struct {
     ref_time: f64 = 0,
     in_study: bool = false,
     in_reference: bool = false,
-    study_obs: usize = 0,
-    missing_events: usize = 0,
-    missing_total: bool = false,
+    /// Study observations with a nonmissing EVENT= / TOTAL= value.
+    event_obs: usize = 0,
+    total_obs: usize = 0,
+    /// Reference observations with a nonmissing TOTAL= value.
+    ref_obs: usize = 0,
 };
 pub const Selected = struct {
     /// Strata present in both data sets, in display order.
@@ -546,26 +567,32 @@ const KeyOrder = struct {
 /// ("The reference total is missing ..."); a reference stratum absent from
 /// the study draws a WARNING, counts in "Number of Strata" and is left out
 /// of the estimate. Other data whose treatment is open is a gap.
-pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value) diag.Error!Selected {
+pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value, ref_rows: []const []const Value) diag.Error!Selected {
     const a = cx.arena;
     const ref = s.reference.?;
     const event = s.population.event.?;
     const total = s.population.total.?;
     const ref_total = s.ref.total.?;
     var list: std.ArrayList(Stratum) = .empty;
-    var result: Selected = .{ .strata = &.{}, .reference_strata = 0, .study_read = study_rows.len, .study_used = 0, .reference_read = ref.rowCount(), .reference_used = 0 };
+    var result: Selected = .{ .strata = &.{}, .reference_strata = 0, .study_read = study_rows.len, .study_used = 0, .reference_read = ref_rows.len, .reference_used = 0 };
     for ([_]bool{ false, true }) |is_ref| {
         const cols = if (is_ref) s.ref_strata else s.strata;
-        const count = if (is_ref) ref.rowCount() else study_rows.len;
+        const count = if (is_ref) ref_rows.len else study_rows.len;
         rows: for (0..count) |r| {
-            const row = if (is_ref) ref.row(r) else study_rows[r];
+            const row = if (is_ref) ref_rows[r] else study_rows[r];
             const key = try a.alloc(Value, cols.len);
             const ds = if (is_ref) ref else s.study;
             for (cols, key) |c, *k| {
                 if (missingValue(row[c]) and !s.missing) continue :rows;
                 k.* = row[c];
                 // A formatted STRATA variable's level is its formatted value.
-                if (ds.columns.items[c].format) |spec| k.* = .{ .str = std.mem.trim(u8, try format.apply(a, row[c], spec), " ") };
+                // A formatted missing level keeps its leading blanks (SAS
+                // 9.4 reference run X06: "g=  ." under a 3-wide VALUE format).
+                if (ds.columns.items[c].format) |spec| {
+                    if (missingValue(row[c]) and row[c] == .str) return gap(cx, 0, "formatted missing character STRATA levels are not verified", .{});
+                    const text = try format.apply(a, row[c], spec);
+                    k.* = .{ .str = if (missingValue(row[c])) std.mem.trimEnd(u8, text, " ") else std.mem.trim(u8, text, " ") };
+                }
             }
             var found: ?*Stratum = null;
             for (list.items) |*st| {
@@ -577,79 +604,108 @@ pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value) diag
                 try list.append(a, .{ .key = key });
                 break :blk &list.items[list.items.len - 1];
             };
+            // SAS 9.4 reference runs (2026-11-29): a zero or negative TOTAL=
+            // or a negative EVENT= value stops the step with these ERRORs; a
+            // missing value adds nothing to its own sum while the other
+            // variable of the observation still counts (a missing reference
+            // TOTAL= observation is skipped).
             if (is_ref) {
-                const x = row[ref_total].num;
-                if (!(x > 0)) return gap(cx, 0, "missing or nonpositive REFERENCE TOTAL= values are not verified", .{});
-                st.ref_time += x;
                 if (!st.in_reference) result.reference_strata += 1;
                 st.in_reference = true;
+                const x = row[ref_total].num;
+                if (std.math.isNan(x)) continue :rows;
+                if (!(x > 0)) return cx.diags.fail(error.ParseError, 0, "The observation values for the TOTAL= variable in the REFERENCE statement must be positive.", .{});
+                st.ref_time += x;
+                st.ref_obs += 1;
                 result.reference_used += 1;
             } else {
                 st.in_study = true;
-                st.study_obs += 1;
                 const d = row[event].num;
                 const time = row[total].num;
-                // A missing EVENT= value adds nothing to the stratum's events
-                // while its TOTAL= still counts (SAS 9.4 reference run); a
-                // missing TOTAL= is verified only as a stratum's only value.
-                if (std.math.isNan(time)) {
-                    st.missing_total = true;
-                    continue :rows;
+                if (!std.math.isNan(time)) {
+                    if (!(time > 0)) return cx.diags.fail(error.ParseError, 0, "The observation values for the TOTAL= variable in the POPULATION statement must be positive.", .{});
+                    st.time += time;
+                    st.total_obs += 1;
                 }
-                if (!(time > 0)) return gap(cx, 0, "nonpositive POPULATION TOTAL= values are not verified", .{});
-                st.time += time;
-                if (std.math.isNan(d)) {
-                    st.missing_events += 1;
-                    continue :rows;
+                if (!std.math.isNan(d)) {
+                    if (!(d >= 0)) return cx.diags.fail(error.ParseError, 0, "The observation values for the EVENT= variable in the POPULATION statement must be nonnegative.", .{});
+                    st.events += d;
+                    st.event_obs += 1;
                 }
-                if (!(d >= 0)) return gap(cx, 0, "negative POPULATION EVENT= values are not verified", .{});
-                st.events += d;
                 result.study_used += 1;
             }
         }
     }
+    // The REFDATA=-only WARNINGs come first, in the order the strata were
+    // met; the stratum ERRORs follow in sorted level order (SAS 9.4 reference
+    // run: `strata age; strata site;` warned for the reference strata, then
+    // stopped on age=old before age=young).
     for (list.items) |st| {
-        if (st.missing_total and st.study_obs > 1) return gap(cx, 0, "a missing TOTAL= value beside other observations of its stratum is not verified", .{});
-        if (st.in_study and (st.missing_total or st.missing_events == st.study_obs)) {
-            return cx.diags.fail(error.ParseError, 0, "The population rate is missing in the stratum {s}.", .{try stratumLabel(cx, s, st)});
+        // A reference stratum whose TOTAL= values are all missing has no
+        // reference total (SAS 9.4 reference run X02: the ERROR below).
+        if (st.in_reference and st.ref_obs == 0 and !st.in_study) return gap(cx, 0, "a REFDATA=-only stratum whose TOTAL= values are all missing is not verified", .{});
+        if (!st.in_study) try cx.diags.warnStatus(0, "The stratum in the REFDATA= data set, {s}, does not have a matched stratum in the DATA= data set.", .{try stratumLabel(cx, s, st)});
+    }
+    const checked = try a.dupe(Stratum, list.items);
+    std.mem.sort(Stratum, checked, KeyOrder{ .n = s.strata.len }, KeyOrder.less);
+    for (checked) |st| {
+        if (st.in_study and (st.total_obs == 0 or st.event_obs == 0)) {
+            return cx.diags.fail(error.ParseError, 0, "The population rate is missing in {s}.", .{try stratumWhere(cx, s, st)});
         }
-        if (st.in_study and !st.in_reference) return cx.diags.fail(error.ParseError, 0, "The reference total is missing in the stratum {s}.", .{try stratumLabel(cx, s, st)});
+        const no_ref = !st.in_reference or st.ref_obs == 0;
+        if (st.in_study and no_ref and s.strata.len == 0) return gap(cx, 0, "a REFDATA= data set without usable observations and without STRATA variables is not verified", .{});
+        if (st.in_study and no_ref) return cx.diags.fail(error.ParseError, 0, "The reference total is missing in {s}.", .{try stratumWhere(cx, s, st)});
     }
     var matched: std.ArrayList(Stratum) = .empty;
     for (list.items) |st| {
-        if (st.in_study) {
-            try matched.append(a, st);
-        } else try cx.diags.warnStatus(0, "The stratum in the REFDATA= data set, {s}, does not have a matched stratum in the DATA= data set.", .{try stratumLabel(cx, s, st)});
+        if (st.in_study) try matched.append(a, st);
     }
-    // An empty study data set prints the table with missing values (SAS
-    // 9.4 reference run); a study whose observations are all excluded is open.
-    if (matched.items.len == 0 and study_rows.len > 0) return gap(cx, 0, "the result for a study without usable observations is not verified", .{});
-    if (s.order == .formatted) return gap(cx, 0, "STRATA ORDER=FORMATTED is not implemented", .{});
+    // An empty study data set, or one whose observations are all excluded,
+    // prints the table with missing values (SAS 9.4 reference runs).
+    // The direct listing shows no per-stratum rows, so ORDER= changes only
+    // the summation order (SAS 9.4 reference run, ORDER=FORMATTED); formatted
+    // levels are already their formatted text, unformatted numeric levels
+    // are compared as BEST12. text.
     if (s.order == .internal) std.mem.sort(Stratum, matched.items, KeyOrder{ .n = s.strata.len }, KeyOrder.less);
+    if (s.order == .formatted) {
+        for (matched.items) |*st| {
+            const key = try a.dupe(Value, st.key);
+            for (key) |*k| if (k.* == .num) {
+                k.* = .{ .str = std.mem.trim(u8, try format.bestNumW(a, k.num, 12), " ") };
+            };
+            st.key = key;
+        }
+        std.mem.sort(Stratum, matched.items, KeyOrder{ .n = s.strata.len }, KeyOrder.less);
+    }
     result.strata = matched.items;
     return result;
 }
 
 /// `name=value ...` as the SAS stratum messages print it (SAS 9.4
-/// reference runs): character values trimmed, numeric values in BEST16.
-/// right-aligned, several STRATA variables separated by blanks.
+/// reference runs): character and formatted values trimmed (a missing
+/// character value is empty), unformatted numeric values in BEST16.
+/// right-aligned (missing as `.`), several STRATA variables separated by
+/// blanks; without STRATA variables the stratum is "the data set".
+fn stratumWhere(cx: proc.ProcCtx, s: Spec, st: Stratum) diag.Error![]const u8 {
+    if (s.strata.len == 0) return "the data set";
+    return std.fmt.allocPrint(cx.arena, "the stratum {s}", .{try stratumLabel(cx, s, st)});
+}
 fn stratumLabel(cx: proc.ProcCtx, s: Spec, st: Stratum) diag.Error![]const u8 {
+    if (s.strata.len == 0) return gap(cx, 0, "stratum messages for an empty study without STRATA variables are not verified", .{});
     var text: Out = .empty;
     for (s.strata, st.key, 0..) |c, v, k| {
         const col = s.study.columns.items[c];
-        if (col.format != null or missingValue(v)) return gap(cx, 0, "stratum messages for formatted or missing STRATA levels are not verified", .{});
         if (k > 0) try text.append(cx.arena, ' ');
         try text.print(cx.arena, "{s}=", .{col.name});
         switch (v) {
             .str => |x| try text.appendSlice(cx.arena, std.mem.trimEnd(u8, x, " ")),
             .num => |x| {
-                const num = std.mem.trim(u8, try format.bestNumW(cx.arena, x, 16), " ");
+                const num = if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNumW(cx.arena, x, 16), " ");
                 try text.appendNTimes(cx.arena, ' ', 16 -| num.len);
                 try text.appendSlice(cx.arena, num);
             },
         }
     }
-    if (s.strata.len == 0) return gap(cx, 0, "stratum messages without STRATA variables are not verified", .{});
     return text.items;
 }
 
@@ -687,7 +743,9 @@ pub fn direct(strata: []const Stratum) Direct {
     r.crude = r.events / r.time;
     r.estimate = r.expected / r.ref_time;
     r.se = @sqrt(variance);
-    r.lower = r.estimate - z975 * r.se;
+    // A negative lower limit is printed as 0 (SAS 9.4 reference runs with
+    // few events, 2026-11-29: "0" beside an upper limit of 345.4).
+    r.lower = @max(0, r.estimate - z975 * r.se);
     r.upper = r.estimate + z975 * r.se;
     return r;
 }
@@ -701,12 +759,12 @@ fn displayName(a: A, name: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, upper, '.') != null) return upper;
     return std.fmt.allocPrint(a, "WORK.{s}", .{upper});
 }
-fn infoLine(cx: proc.ProcCtx, out: *Out, label: []const u8, value: []const u8) diag.Error!void {
-    // ponytail: the reference table is 47 columns wide with its widest value
-    // (22 characters); a longer value would widen it in an unverified way.
-    if (value.len > 22) return gap(cx, 0, "Standardization Information values longer than 22 characters are not verified", .{});
+/// One `label value` row of the Standardization Information table, which is
+/// 25 + max(22, widest value) columns wide (SAS 9.4 reference runs: 47 for
+/// values up to 22 characters, 50 for a 25-character data set name).
+fn infoLine(cx: proc.ProcCtx, out: *Out, width: usize, label: []const u8, value: []const u8) diag.Error!void {
     try out.appendSlice(cx.arena, label);
-    try right(cx.arena, out, value, 47 - label.len);
+    try right(cx.arena, out, value, width - label.len);
     try out.append(cx.arena, '\n');
 }
 
@@ -726,6 +784,76 @@ fn centered(a: A, out: *Out, text: []const u8) !void {
     try out.append(a, '\n');
 }
 
+/// Fixed decimals, rounding half away from zero as SAS does.
+fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
+    const scale = std.math.pow(f64, 10, @floatFromInt(decimals));
+    const rounded = @round(x * scale) / scale;
+    return std.fmt.allocPrint(a, "{d:.[1]}", .{ rounded, decimals });
+}
+/// Decimals by magnitude band, as observed in SAS 9.4 reference listings
+/// (2026-11-28/29); a value in no verified band is a loud gap. Exact zero
+/// prints `0` in every column.
+const Band = struct { lo: f64, hi: f64, decimals: usize };
+fn banded(cx: proc.ProcCtx, x: f64, bands: []const Band, what: []const u8) diag.Error![]const u8 {
+    if (x == 0) return "0";
+    for (bands) |b| {
+        const scale = std.math.pow(f64, 10, @floatFromInt(b.decimals));
+        const r = @round(x * scale) / scale;
+        if (r >= b.lo and r < b.hi) return fixed(cx.arena, x, b.decimals);
+    }
+    return gap(cx, 0, "display of the {s} value {d} is not verified", .{ what, x });
+}
+/// Rates: 0.000077 0.000160 0.00243 0.0160 0.1600 1.6000 19.1775 1600.0
+/// 13333.3 160000 18104518 (closeout fixture cases D04-D09, E05, E06, E09,
+/// E12 and the original case).
+fn rateCell(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
+    // Below 1E-5 SAS switches to E notation of 8 characters: 1.6E-6,
+    // 1.333E-6, 7.698E-7 (case X10).
+    if (x >= 1e-7 and x < 0.0000099999995) return std.mem.trim(u8, try format.bestNumW(cx.arena, x, 8), " ");
+    return banded(cx, x, &.{
+        .{ .lo = 0.00001, .hi = 0.001, .decimals = 6 },
+        .{ .lo = 0.001, .hi = 0.01, .decimals = 5 },
+        .{ .lo = 0.01, .hi = 100, .decimals = 4 },
+        .{ .lo = 100, .hi = 100000, .decimals = 1 },
+        .{ .lo = 100000, .hi = 100000000, .decimals = 0 },
+    }, "rate");
+}
+/// Expected events: 0.040000 0.400000 4.00000 46.6667 400.000 4700.00 40000.0 400000
+/// (cases D02, D03, D07, E01, E02, E04, E07, X10, X11).
+fn expectedCell(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
+    return banded(cx, x, &.{
+        .{ .lo = 0.01, .hi = 1, .decimals = 6 },
+        .{ .lo = 1, .hi = 10, .decimals = 5 },
+        .{ .lo = 10, .hi = 100, .decimals = 4 },
+        .{ .lo = 100, .hi = 1000, .decimals = 3 },
+        .{ .lo = 1000, .hi = 10000, .decimals = 2 },
+        .{ .lo = 10000, .hi = 100000, .decimals = 1 },
+        .{ .lo = 100000, .hi = 1000000, .decimals = 0 },
+    }, "expected events");
+}
+/// Reference population-time: 3.00000 30.00000 300.25000 3000 3001 (3000.5)
+/// 30001 (30000.5) 3000000 (cases D01-D03, E02, E04, E10, X11).
+fn refTimeCell(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
+    return banded(cx, x, &.{
+        .{ .lo = 1, .hi = 1000, .decimals = 5 },
+        .{ .lo = 1000, .hi = 1e11, .decimals = 0 },
+    }, "reference population-time");
+}
+/// Study population-time: 25.00000, 250.00000, 2500, 2501 (2500.75),
+/// 450000 (cases D01, D06, E08, X01); E notation for wider values is open.
+fn timeCell(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
+    return banded(cx, x, &.{
+        .{ .lo = 10, .hi = 1000, .decimals = 5 },
+        .{ .lo = 1000, .hi = 1e11, .decimals = 0 },
+    }, "study population-time");
+}
+/// Observed events are whole numbers, rounded (3, 40.5 -> 41, 7000: cases
+/// E01, D01, D06); E notation for wider values is open.
+fn countCell(cx: proc.ProcCtx, x: f64, limit: f64, what: []const u8) diag.Error![]const u8 {
+    if (@round(x) >= limit) return gap(cx, 0, "display of the {s} value {d} is not verified", .{ what, x });
+    return fixed(cx.arena, x, 0);
+}
+
 fn render(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8, s: Spec, sel: Selected) diag.Error!void {
     const a = cx.arena;
     const empty = sel.strata.len == 0;
@@ -734,30 +862,38 @@ fn render(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8, s: Spec
     // Display boundary: only the magnitudes shown by SAS reference listings
     // are printed (rates 100-10000 with one decimal, 1-100 with four); the
     // template's decimal rule elsewhere is unknown.
-    var decimals: usize = 1;
+    var cells: [9][]const u8 = undefined;
     if (!empty) {
-        for ([_]f64{ r.events, r.time, r.ref_time }) |x| if (x != @floor(x)) return gap(cx, 0, "display of nonintegral event counts or population-times is not verified", .{});
-        if (r.events >= 1e8 or r.time >= 1e11 or r.ref_time >= 1e11) return gap(cx, 0, "display of totals wider than the reference columns is not verified", .{});
-        if (!(r.expected >= 99.9995 and r.expected < 999.9995)) return gap(cx, 0, "expected-events display outside 100 <= x < 1000 is not verified", .{});
-        var high = true;
-        var low = true;
-        for (rates) |x| {
-            high = high and x >= 99.95 and x < 9999.95;
-            low = low and x >= 1 and x < 99.99995;
-        }
-        if (low) decimals = 4 else if (!high) return gap(cx, 0, "rate display outside 1 <= x < 10000 (one magnitude band per row) is not verified", .{});
+        cells[0] = try countCell(cx, r.events, 1e8, "observed events");
+        cells[1] = try timeCell(cx, r.time);
+        cells[2] = try rateCell(cx, rates[0]);
+        cells[3] = try expectedCell(cx, r.expected);
+        cells[4] = try refTimeCell(cx, r.ref_time);
+        cells[5] = try rateCell(cx, rates[1]);
+        // With no events the variance is zero and SAS prints the standard
+        // error and limits as missing (SAS 9.4 reference run).
+        const no_se = r.se == 0;
+        for (rates[2..], cells[6..]) |x, *c| c.* = if (no_se) "." else try rateCell(cx, x);
     }
+    if (s.mult < 1 or s.mult > 1e9) return gap(cx, 0, "rate multipliers below 1 or above 1E9 are not verified", .{});
     const mult = try std.fmt.allocPrint(a, "{d}", .{s.mult});
+    // The information table prints 1E8 and 1E9 in E notation, 10000000 in
+    // full (SAS 9.4 reference runs, cases D09, E06, E12).
+    const mult_info = if (s.mult == 1e8) "1E8" else if (s.mult == 1e9) "1E9" else mult;
+    const study_text = try displayName(a, s.study_name);
+    const ref_text = try displayName(a, s.reference_name.?);
+    const info_width = 25 + @max(22, @max(study_text.len, ref_text.len));
 
     var body: Out = .empty;
     try pageStart(cx, &body, first, byline);
-    try body.appendSlice(a, "          Standardization Information\n\n");
-    try infoLine(cx, &body, "Data Set", try displayName(a, s.study_name));
-    try infoLine(cx, &body, "Reference Data Set", try displayName(a, s.reference_name.?));
-    try infoLine(cx, &body, "Method", "Direct Standardization");
-    try infoLine(cx, &body, "Statistic", "Rate");
-    try infoLine(cx, &body, "Number of Strata", try std.fmt.allocPrint(a, "{d}", .{sel.reference_strata}));
-    try infoLine(cx, &body, "Rate Multiplier", mult);
+    try body.appendNTimes(a, ' ', (info_width - 27) / 2);
+    try body.appendSlice(a, "Standardization Information\n\n");
+    try infoLine(cx, &body, info_width, "Data Set", study_text);
+    try infoLine(cx, &body, info_width, "Reference Data Set", ref_text);
+    try infoLine(cx, &body, info_width, "Method", "Direct Standardization");
+    try infoLine(cx, &body, info_width, "Statistic", "Rate");
+    try infoLine(cx, &body, info_width, "Number of Strata", try std.fmt.allocPrint(a, "{d}", .{sel.reference_strata}));
+    try infoLine(cx, &body, info_width, "Rate Multiplier", mult_info);
     try pageStart(cx, &body, first, byline);
     try centered(a, &body, "Directly Standardized Rate Estimates ");
     try centered(a, &body, try std.fmt.allocPrint(a, "Rate Multiplier = {s}", .{mult}));
@@ -769,17 +905,7 @@ fn render(cx: proc.ProcCtx, out: *Out, first: *bool, byline: []const u8, s: Spec
     if (empty) {
         for (widths) |w| try right(a, &body, ".", w);
     } else {
-        const rate_text = struct {
-            fn f(al: A, x: f64, d: usize) ![]const u8 {
-                return if (d == 4) std.fmt.allocPrint(al, "{d:.4}", .{x}) else std.fmt.allocPrint(al, "{d:.1}", .{x});
-            }
-        }.f;
-        try right(a, &body, try std.fmt.allocPrint(a, "{d:.0}", .{r.events}), widths[0]);
-        try right(a, &body, try std.fmt.allocPrint(a, "{d:.0}", .{r.time}), widths[1]);
-        try right(a, &body, try rate_text(a, rates[0], decimals), widths[2]);
-        try right(a, &body, try std.fmt.allocPrint(a, "{d:.3}", .{r.expected}), widths[3]);
-        try right(a, &body, try std.fmt.allocPrint(a, "{d:.0}", .{r.ref_time}), widths[4]);
-        for (rates[1..], widths[5..]) |x, w| try right(a, &body, try rate_text(a, x, decimals), w);
+        for (cells, widths) |c, w| try right(a, &body, c, w);
     }
     try body.append(a, '\n');
     try out.appendSlice(a, body.items);
@@ -791,22 +917,70 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // the execution boundary reports what is not implemented.
     const slices = try by.checkedSlices(cx.arena, s.study, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     try boundary(cx, s);
-    // BY groups split the study data set only; the whole reference data set
-    // serves every group (SAS 9.4 reference run, BY variable absent from it).
-    for (s.by_cols) |c| if (s.reference.?.indexOf(s.study.columns.items[c].name) != null) return gap(cx, 0, "a BY variable that is also in the REFDATA= data set is not verified", .{});
-    var first = true;
-    if (slices.len == 0) {
-        if (s.by_cols.len > 0) return gap(cx, 0, "BY-group processing of an empty input data set is not verified", .{});
-        return render(cx, out, &first, "", s, try select(cx, s, &.{}));
+    // SAS places FOOTNOTE lines at the bottom of each page (SAS 9.4 reference
+    // run: after PAGESIZE=MAX lines); page-bottom placement is not rendered.
+    if (cx.listing_titles) |titles| for (titles.footnotes) |ln| if (ln != null) return gap(cx, 0, "FOOTNOTE lines (placed at the bottom of each listing page) are not implemented", .{});
+    const ref = s.reference.?;
+    const all_ref = try cx.arena.alloc([]const Value, ref.rowCount());
+    for (all_ref, 0..) |*row, r| row.* = ref.row(r);
+    // An empty study with BY variables prints nothing and no message (SAS
+    // 9.4 reference run, the reference data set holding a BY variable).
+    if (slices.len == 0 and s.by_cols.len > 0) return;
+    // BY groups split the study data set. A reference data set without the
+    // BY variables serves every group; one with all of them is split too and
+    // each study group uses the reference observations of the same BY values
+    // (SAS 9.4 reference runs, 2026-11-28/29; no matching reference group =
+    // "ERROR: The REFDATA= data set does not have matched BY group.").
+    const ref_by = try cx.arena.alloc(usize, s.by_cols.len);
+    var in_ref: usize = 0;
+    for (s.by_cols, ref_by) |c, *rc| {
+        if (ref.indexOf(s.study.columns.items[c].name)) |k| {
+            rc.* = k;
+            in_ref += 1;
+            if (s.study.columns.items[c].format != null or ref.columns.items[k].format != null) return gap(cx, 0, "formatted BY variables in the REFDATA= data set are not verified", .{});
+            if (ref.columns.items[k].type != s.study.columns.items[c].type) return gap(cx, 0, "a BY variable with different types in the two data sets is not verified", .{});
+        }
     }
+    // SAS 9.4 reference run X09: `by site age` with only age in REFDATA=.
+    if (in_ref != 0 and in_ref + 1 == s.by_cols.len) {
+        for (s.by_cols) |c| if (ref.indexOf(s.study.columns.items[c].name) == null)
+            try cx.diags.report(.err, 0, "The BY variable {s} is not found in data set {s}.", .{ s.study.columns.items[c].name, try displayName(cx.arena, s.reference_name.?) });
+        return cx.diags.fail(error.ParseError, 0, "The reference data set does not have all the BY variables matched.", .{});
+    }
+    if (in_ref != 0 and in_ref != s.by_cols.len) return gap(cx, 0, "several BY variables absent from a REFDATA= data set holding other BY variables are not verified", .{});
+    var groups: std.ArrayList([]const []const Value) = .empty;
     for (slices) |slice| {
+        if (in_ref == 0) {
+            try groups.append(cx.arena, all_ref);
+            continue;
+        }
+        var rows: std.ArrayList([]const Value) = .empty;
+        for (all_ref) |row| {
+            var same = true;
+            for (s.by_cols, ref_by) |c, rc| same = same and sameLevel(slice.rows[0][c], row[rc]);
+            if (same) try rows.append(cx.arena, row);
+        }
+        try groups.append(cx.arena, rows.items);
+    }
+    // REFDATA= BY groups absent from the study are ignored (X04); a study
+    // group without a reference group stops the step there, after the
+    // listing of the groups before it (X03).
+    var first = true;
+    // An empty REFDATA= data set without STRATA variables prints nothing
+    // (SAS 9.4 reference run X08: "NOTE: No observations in data set ...").
+    if (all_ref.len == 0 and s.strata.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try displayName(cx.arena, s.reference_name.?)});
+    if (slices.len == 0) {
+        return render(cx, out, &first, "", s, try select(cx, s, &.{}, all_ref));
+    }
+    for (slices, groups.items) |slice, ref_rows| {
+        if (in_ref != 0 and ref_rows.len == 0) return cx.diags.fail(error.ParseError, 0, "The REFDATA= data set does not have matched BY group.", .{});
         var byline: []const u8 = "";
         if (s.by_cols.len > 0) {
             var tmp: Out = .empty;
             try by.appendLine(cx.arena, &tmp, s.study, slice.rows[0], s.by_cols);
             byline = std.mem.trim(u8, tmp.items, " \n");
         }
-        try render(cx, out, &first, byline, s, try select(cx, s, slice.rows));
+        try render(cx, out, &first, byline, s, try select(cx, s, slice.rows, ref_rows));
     }
 }
 

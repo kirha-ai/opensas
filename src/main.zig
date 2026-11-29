@@ -3940,7 +3940,16 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         var body: std.ArrayList(u8) = .empty;
         var stdrate_context = pcx;
         stdrate_context.listing_titles = g; // titles repeat before every page
-        try sas.stdrate.run(stdrate_context, &body, toks);
+        sas.stdrate.run(stdrate_context, &body, toks) catch |err| {
+            // The BY groups listed before a failing group stay printed
+            // (STAT-STDRATE-001, SAS 9.4 reference run: unmatched REFDATA= group);
+            // a loud gap prints no partial listing.
+            if (body.items.len > 0 and !sas.diag.gapHit()) {
+                try g.emitTitles(a, out);
+                try out.appendSlice(a, body.items);
+            }
+            return err;
+        };
         if (body.items.len > 0) {
             try g.emitTitles(a, out);
             try out.appendSlice(a, body.items);

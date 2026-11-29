@@ -99,7 +99,10 @@ const Fixture = struct {
     fn selected(self: *Fixture, d: *diag.Diagnostics, source: []const u8) !stdrate.Selected {
         const s = try self.spec(d, source);
         const slices = try by.checkedSlices(self.a(), s.study, &.{}, &.{}, false, d);
-        return stdrate.select(self.cx(d), s, slices[0].rows);
+        const ref = s.reference.?;
+        const ref_rows = try self.a().alloc([]const @import("../value.zig").Value, ref.rowCount());
+        for (ref_rows, 0..) |*row, r| row.* = ref.row(r);
+        return stdrate.select(self.cx(d), s, slices[0].rows, ref_rows);
     }
 };
 
@@ -209,8 +212,12 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         .{ head ++ body ++ " / stats(cl=gamma);", 1 },
         .{ head ++ body ++ "; by nosuch;", 1 },
         .{ head ++ body ++ "; bogus age;", 1 },
+        // SAS 9.4 reference runs (2026-11-29): REFDATA= options act on the
+        // reference, so `old` has no reference total (ERROR); a second STRATA
+        // statement adds its variables, and `b` is not in the reference.
+        .{ "proc stdrate data=study refdata=reference(obs=1) method=direct" ++ body ++ ";", 1 },
+        .{ head ++ body ++ "; strata b;", 1 },
         // Valid declarations whose results are not implemented.
-        .{ "proc stdrate data=study refdata=reference(obs=1) method=direct" ++ body ++ ";", 2 }, // REFDATA= options
         .{ "proc stdrate data=study refdata=reference method=indirect" ++ body ++ ";", 2 },
         .{ "proc stdrate data=study refdata=reference method=indirect(af)" ++ body ++ ";", 2 },
         .{ "proc stdrate data=study method=mh; population event=event total=total group=grp; strata age;", 2 },
@@ -232,13 +239,11 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         .{ head ++ body ++ " / effect;", 2 },
         .{ head ++ body ++ " / stats;", 2 },
         .{ head ++ body ++ " / smr(cl=none);", 2 },
-        .{ head ++ body ++ " / order=formatted;", 2 },
-        .{ head ++ body ++ "; by n;", 2 }, // BY variable also in REFDATA=: unverified
-        .{ head ++ body ++ "; by n notsorted;", 2 },
-        .{ head ++ body ++ "; strata b;", 2 }, // a second, different STRATA statement
-        .{ head ++ body ++ "; reference total=n;", 2 }, // a second, different REFERENCE statement
+        .{ head ++ body ++ " / missing; strata b / order=data;", 2 }, // differing options in a second STRATA statement
+        .{ head ++ body ++ "; by n b;", 1 }, // BY variables only partly in REFDATA=: SAS ERROR (X09)
+        .{ head ++ body ++ "; by n b grp;", 2 }, // several BY variables absent from REFDATA=
         // Execution boundaries on data.
-        .{ "proc stdrate data=study refdata=study method=direct; population event=event total=total; reference total=total; strata grp;", 2 }, // expected events 40: display outside the verified band
+        .{ head ++ " stat=rate(mult=10000000000)" ++ body ++ ";", 2 }, // multiplier display above 1E9 unverified
     }) |case| {
         const result = try fx.outcome(case[0]);
         std.testing.expectEqual(case[1], result.rc) catch |err| {
@@ -264,6 +269,11 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         .{ head ++ "; population event=event total=total; population event=event total=total; reference total=total; strata age;", 1 },
         .{ head ++ body ++ "; where grp = 'A';", 1 }, // WHERE variable absent from REFDATA=
         .{ "proc stdrate data=study(where=(age='young')) refdata=reference method=direct" ++ body ++ ";", 1 }, // DATA= options; WARNING for `old`
+        // SAS 9.4 reference runs (2026-11-29).
+        .{ head ++ body ++ " / order=formatted;", 0 },
+        .{ head ++ body ++ "; by n;", 0 }, // BY variable also in REFDATA=: matched groups
+        .{ head ++ body ++ "; by n notsorted;", 0 },
+        .{ head ++ body ++ "; reference total=n;", 0 }, // the first REFERENCE statement is used
     }) |case| {
         const result = try fx.outcome(case[0]);
         std.testing.expectEqual(case[1], result.rc) catch |err| {
@@ -382,4 +392,91 @@ test "STAT-STDRATE-001 default direct rate listing" {
     const none = try fx.outcome("proc stdrate data=study refdata=reference method=direct plots=none; population event=event total=total; reference total=total; strata age;");
     try expectEqual(@as(u8, 0), none.rc);
     try std.testing.expectEqualStrings(result.out, none.out);
+}
+
+/// Close-out data (invented): `s` age event total site; `ref9` age total
+/// site (site 9 only); `refp` age total; `zt`/`ne` a zero TOTAL= and a
+/// negative EVENT=; `rz` a zero reference TOTAL=; `me` one missing EVENT=.
+fn closeout(a: A, lib: *Library) !void {
+    const Spec = struct { name: []const u8, cols: []const []const u8, rows: []const []const ?f64, chars: []const []const u8 };
+    const specs = [_]Spec{
+        .{ .name = "s", .cols = &.{ "age", "event", "total", "site" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{ 10, 1000, 1 }, &.{ 30, 1500, 1 } } },
+        .{ .name = "ref9", .cols = &.{ "age", "total", "site" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{ 20000, 9 }, &.{ 10000, 9 } } },
+        .{ .name = "refp", .cols = &.{ "age", "total" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{20000}, &.{10000} } },
+        .{ .name = "zt", .cols = &.{ "age", "event", "total" }, .chars = &.{ "young", "young", "old" }, .rows = &.{ &.{ 10, 1000 }, &.{ 0, 0 }, &.{ 30, 1500 } } },
+        .{ .name = "ne", .cols = &.{ "age", "event", "total" }, .chars = &.{ "young", "young", "old" }, .rows = &.{ &.{ 10, 1000 }, &.{ -2, 100 }, &.{ 30, 1500 } } },
+        .{ .name = "rz", .cols = &.{ "age", "total" }, .chars = &.{ "young", "young", "old" }, .rows = &.{ &.{20000}, &.{0}, &.{10000} } },
+        .{ .name = "me", .cols = &.{ "age", "event", "total" }, .chars = &.{"young"}, .rows = &.{&.{ null, 1000 }} },
+        .{ .name = "x2r", .cols = &.{ "age", "total" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{null}, &.{10000} } },
+        .{ .name = "bs", .cols = &.{ "age", "event", "total", "site" }, .chars = &.{ "old", "young", "old", "young" }, .rows = &.{ &.{ 30, 1500, 1 }, &.{ 10, 1000, 1 }, &.{ 25, 1400, 2 }, &.{ 12, 1100, 2 } } },
+        .{ .name = "br1", .cols = &.{ "age", "total", "site" }, .chars = &.{ "young", "old" }, .rows = &.{ &.{ 20000, 1 }, &.{ 10000, 1 } } },
+    };
+    for (specs) |sp| {
+        const ds = try a.create(Dataset);
+        ds.* = Dataset.init(a, sp.name);
+        _ = try ds.addColumn(sp.cols[0], .char);
+        for (sp.cols[1..]) |c| _ = try ds.addColumn(c, .num);
+        for (sp.rows, sp.chars) |r, ch| {
+            const row = try a.alloc(@import("../value.zig").Value, r.len + 1);
+            row[0] = .{ .str = ch };
+            for (r, row[1..]) |x, *v| v.* = .{ .num = x orelse nan };
+            try ds.appendRow(row);
+        }
+        try lib.put(ds.name, ds);
+    }
+}
+
+test "STAT-STDRATE-001 close-out ERROR and WARNING texts match SAS" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(closeout);
+    const roles = " method=direct stat=rate; population event=event total=total; reference total=total;";
+    // SAS 9.4 reference runs (2026-11-29), each logging exactly these lines
+    // and printing no listing.
+    const Case = struct { []const u8, []const []const u8 };
+    for ([_]Case{
+        .{ "proc stdrate data=s refdata=refp(where=(age='young'))" ++ roles ++ " strata age;", &.{"The reference total is missing in the stratum age=old."} },
+        .{ "proc stdrate data=s refdata=ref9" ++ roles ++ " strata age; strata site;", &.{
+            "The stratum in the REFDATA= data set, age=young site=               9, does not have a matched stratum in the DATA= data set.",
+            "The stratum in the REFDATA= data set, age=old site=               9, does not have a matched stratum in the DATA= data set.",
+            "The reference total is missing in the stratum age=old site=               1.",
+        } },
+        .{ "proc stdrate data=zt refdata=refp" ++ roles ++ " strata age;", &.{"The observation values for the TOTAL= variable in the POPULATION statement must be positive."} },
+        .{ "proc stdrate data=ne refdata=refp" ++ roles ++ " strata age;", &.{"The observation values for the EVENT= variable in the POPULATION statement must be nonnegative."} },
+        .{ "proc stdrate data=s refdata=rz" ++ roles ++ " strata age;", &.{"The observation values for the TOTAL= variable in the REFERENCE statement must be positive."} },
+        .{ "proc stdrate data=me refdata=refp" ++ roles, &.{"The population rate is missing in the data set."} },
+        .{ "proc stdrate data=s refdata=ref9" ++ roles ++ " strata age; by site;", &.{"The REFDATA= data set does not have matched BY group."} },
+        // X02: a reference stratum whose only TOTAL= is missing; X09: BY
+        // variables only partly in REFDATA=.
+        .{ "proc stdrate data=s refdata=x2r" ++ roles ++ " strata age;", &.{"The reference total is missing in the stratum age=young."} },
+        .{ "proc stdrate data=bs refdata=refp" ++ roles ++ " strata age; by site age;", &.{ "The BY variable site is not found in data set WORK.REFP.", "The reference data set does not have all the BY variables matched." } },
+    }) |case| {
+        var d = diag.Diagnostics.init(fx.a());
+        var out: std.ArrayList(u8) = .empty;
+        try std.testing.expectError(error.ParseError, stdrate.run(fx.cx(&d), &out, try lex.tokenize(fx.a(), case[0], &d)));
+        try expectEqual(@as(usize, 0), out.items.len);
+        try expect(!diag.gapHit());
+        std.testing.expectEqual(case[1].len, d.list.items.len) catch |err| {
+            std.debug.print("case: {s}\n", .{case[0]});
+            for (d.list.items) |m| std.debug.print("  {s}\n", .{m.message});
+            return err;
+        };
+        for (case[1], d.list.items) |want, got| try std.testing.expectEqualStrings(want, got.message);
+    }
+}
+
+test "STAT-STDRATE-001 BY groups before an unmatched REFDATA= group are listed" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(closeout);
+    // SAS 9.4 reference run X03: site=1 is listed, then site=2 has no
+    // reference group and the step stops with the ERROR.
+    var d = diag.Diagnostics.init(fx.a());
+    var out: std.ArrayList(u8) = .empty;
+    try std.testing.expectError(error.ParseError, stdrate.run(fx.cx(&d), &out, try lex.tokenize(fx.a(), "proc stdrate data=bs refdata=br1 method=direct stat=rate; population event=event total=total; reference total=total; strata age; by site;", &d)));
+    try expect(!diag.gapHit());
+    try expect(std.mem.indexOf(u8, out.items, "site=1") != null and std.mem.indexOf(u8, out.items, "site=2") == null);
+    try expect(std.mem.indexOf(u8, out.items, "      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5") != null);
+    try expectEqual(@as(usize, 1), d.list.items.len);
+    try std.testing.expectEqualStrings("The REFDATA= data set does not have matched BY group.", d.list.items[0].message);
 }

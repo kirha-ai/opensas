@@ -1,0 +1,948 @@
+C01 order=formatted
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C01 order=formatted
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C03 refdata rename
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C03 refdata rename
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   650.000         35000    1857.1     316.2    1237.3    2476.9
+C05 two strata statements rev
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C05 two strata statements rev
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C06 two reference statements
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C06 two reference statements
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C07 by var in refdata
+
+site=1
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.ST2
+Reference Data Set                    WORK.REF2
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C07 by var in refdata
+
+site=1
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C07 by var in refdata
+
+site=2
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.ST2
+Reference Data Set                    WORK.REF2
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C07 by var in refdata
+
+site=2
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      37         2500    1480.0   590.260         35000    1686.5     309.4    1080.0    2292.9
+C09 missing total beside other
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.S9
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C09 missing total beside other
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      45         2500    1800.0   500.000         30000    1666.7     285.4    1107.2    2226.1
+C14 ref total missing
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.R14
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C14 ref total missing
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C16 all excluded
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.S16
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+C16 all excluded
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       .            .         .         .             .         .         .         .         .
+C17 formatted ref-only stratum msg
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.R17
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              3
+Rate Multiplier                          100000
+C17 formatted ref-only stratum msg
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C18 missing level ref-only msg
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.R18
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              3
+Rate Multiplier                          100000
+C18 missing level ref-only msg
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C19 numeric missing level ref-only, numeric formatted
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.S19
+Reference Data Set                     WORK.R19
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              4
+Rate Multiplier                          100000
+C19 numeric missing level ref-only, numeric formatted
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C19 numeric missing level ref-only, numeric formatted
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.S19
+Reference Data Set                     WORK.R19
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              3
+Rate Multiplier                          100000
+C19 numeric missing level ref-only, numeric formatted
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+C21 long names
+
+The STDRATE Procedure
+
+           Standardization Information
+
+Data Set                  WORK.STUDYPOPULATIONDATA
+Reference Data Set       WORK.REFERENCEPOPULATIONS
+Method                      Direct Standardization
+Statistic                                     Rate
+Number of Strata                                 2
+Rate Multiplier                             100000
+C21 long names
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+D01 nonintegral
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.D1
+Reference Data Set                     WORK.DR1
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+D01 nonintegral
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      41         2501    1619.5   409.886         30001    1366.3     247.9     880.4    1852.1
+D02 expected small
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.DR2
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+D02 expected small
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   4.00000     300.00000    1333.3     243.4     856.2    1810.5
+D03 expected large
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.DR3
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+D03 expected large
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   40000.0       3000000    1333.3     243.4     856.2    1810.5
+D04 mult=1
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                               1
+D04 mult=1
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                      Rate Multiplier = 1
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    0.0160   400.000         30000    0.0133   0.00243   0.00856    0.0181
+D05 mult=1e6
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                         1000000
+D05 mult=1e6
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                   Rate Multiplier = 1000000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500   16000.0   400.000         30000   13333.3    2434.3    8562.1   18104.5
+D06 mixed band
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.D6
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+D06 mixed band
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+    7000       450000    1555.6   470.000         30000    1566.7   19.1775    1529.1    1604.3
+D08 mult=10
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                              10
+D08 mult=10
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                      Rate Multiplier = 10
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    0.1600   400.000         30000    0.1333    0.0243    0.0856    0.1810
+D09 mult=1e8
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                             1E8
+D09 mult=1e8
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                  Rate Multiplier = 100000000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500   1600000   400.000         30000   1333333    243432    856215   1810452
+D10 zero events
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.D10
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+D10 zero events
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       0         2500         0         0         30000         0         .         .         .
+E01 negative lower CL
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.E1
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E01 negative lower CL
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       3         2500     120.0   46.6667         30000     155.6   96.8644         0     345.4
+E02 expected 10-100 reftime 1000-10000
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                      WORK.R2
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E02 expected 10-100 reftime 1000-10000
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   40.0000          3000    1333.3     243.4     856.2    1810.5
+E04 reftime under 100
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                      WORK.R4
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E04 reftime under 100
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0  0.400000      30.00000    1333.3     243.4     856.2    1810.5
+E05 tiny rates
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.E5
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                               1
+E05 tiny rates
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                      Rate Multiplier = 1
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       4        25000  0.000160   4.00000         30000  0.000133  0.000077         0  0.000284
+E06 rates over 1e7
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                             1E9
+E06 rates over 1e7
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                  Rate Multiplier = 1000000000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500  16000000   400.000         30000  13333333   2434322   8562149  18104518
+E07 expected over 1e5
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                      WORK.R7
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E07 expected over 1e5
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0    400000      30000000    1333.3     243.4     856.2    1810.5
+E08 small time
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.E8
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E08 small time
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       4     25.00000   16000.0   4000.00         30000   13333.3    7698.0         0   28421.1
+E09 mult=100
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                             100
+E09 mult=100
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                     Rate Multiplier = 100
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1.6000   400.000         30000    1.3333    0.2434    0.8562    1.8105
+E10 ref 100-1000 nonint and 1000-10000 nonint
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.R10
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E10 ref 100-1000 nonint and 1000-10000 nonint
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   4.00250     300.25000    1333.1     243.5     855.9    1810.2
+E10 ref 100-1000 nonint and 1000-10000 nonint
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                     WORK.R11
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+E10 ref 100-1000 nonint and 1000-10000 nonint
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   40.0050          3001    1333.3     243.4     856.1    1810.4
+E12 mult=1e7
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                        10000000
+E12 mult=1e7
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                   Rate Multiplier = 10000000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    160000   400.000         30000    133333   24343.2   85621.5    181045
+X01 time 100-1000
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                                WORK.X1
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+X01 time 100-1000
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       4    250.00000    1600.0   400.000         30000    1333.3     769.8         0    2842.1
+X04 extra ref by group
+
+site=1
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.BS1
+Reference Data Set                     WORK.BR2
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+X04 extra ref by group
+
+site=1
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+X06 formatted missing level
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.X6S
+Reference Data Set                     WORK.X6R
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              3
+Rate Multiplier                          100000
+X06 formatted missing level
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0   400.000         30000    1333.3     243.4     856.2    1810.5
+X10 rate under 1e-5
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                               WORK.X10
+Reference Data Set               WORK.REFERENCE
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                               1
+X10 rate under 1e-5
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                      Rate Multiplier = 1
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+       4      2500000    1.6E-6  0.040000         30000  1.333E-6  7.698E-7         0  2.842E-6
+X11 expected under 0.1
+
+The STDRATE Procedure
+
+          Standardization Information
+
+Data Set                             WORK.STUDY
+Reference Data Set                    WORK.X11R
+Method                   Direct Standardization
+Statistic                                  Rate
+Number of Strata                              2
+Rate Multiplier                          100000
+X11 expected under 0.1
+
+The STDRATE Procedure
+
+                             Directly Standardized Rate Estimates 
+                                    Rate Multiplier = 100000
+ 
+--------Study Population-------  -Reference Population-  -----------Standardized Rate----------
+Observed  Population-     Crude  Expected   Population-            Standard      95% Normal
+  Events         Time      Rate    Events          Time  Estimate     Error   Confidence Limits
+
+      40         2500    1600.0  0.040000       3.00000    1333.3     243.4     856.2    1810.5
