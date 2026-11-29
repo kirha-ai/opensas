@@ -109,7 +109,7 @@ fn memberName(cx: proc.ProcCtx, t: []const lex.Token, i: usize, into: *?[]const 
     return j;
 }
 
-const gap_methods = [_][]const u8{ "gower", "dgower", "cov", "corr", "dcorr", "sqcorr", "dsqcorr", "simratio", "disratio", "nonmetric", "canberra", "cosine", "dot", "overlap", "doverlap", "chisq", "chi", "phisq", "phi", "hamming", "match", "dmatch", "dsqmatch", "hamann", "rt", "ss1", "ss3", "dice", "rr", "blwnm", "k1", "jaccard", "djaccard" };
+pub const gap_methods = [_][]const u8{ "gower", "dgower", "cov", "corr", "dcorr", "sqcorr", "dsqcorr", "simratio", "disratio", "nonmetric", "canberra", "cosine", "dot", "overlap", "doverlap", "chisq", "chi", "phisq", "phi", "hamming", "match", "dmatch", "dsqmatch", "hamann", "rt", "ss1", "ss3", "dice", "rr", "blwnm", "k1", "jaccard", "djaccard" };
 const gap_std = [_][]const u8{ "median", "iqr", "mad", "abw", "ahuber", "awave", "agk", "spacing", "l" };
 
 fn parseMethod(cx: proc.ProcCtx, t: []const lex.Token, i: usize, s: *Spec) diag.Error!usize {
