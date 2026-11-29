@@ -676,7 +676,8 @@ test "STAT-POWER-001 grouped means and weights: declarations, conflicts and allo
         .{ .options = "groupmeans=13 | 14 groupmeans=13 | 15 ntotal=30", .code = 1 },
         .{ .options = "groupmeans=(13 14) groupmeans=12 | 15 16 ntotal=30", .code = 1 },
         .{ .options = "meandiff=1 groupweights=1 | 2 groupweights=(1 3) ntotal=30", .code = 1 },
-        .{ .options = "meandiff=1 groupns=(10 20) ntotal=30", .code = 2 },
+        // SAS 9.4: "The NTOTAL and GROUPNS options cannot be used simultaneously." (STAT-POWER-009)
+        .{ .options = "meandiff=1 groupns=(10 20) ntotal=30", .code = 1 },
         .{ .options = "meandiff=1 npergroup=15 ntotal=30", .code = 2 },
     }) |c| {
         diag.resetGap();
