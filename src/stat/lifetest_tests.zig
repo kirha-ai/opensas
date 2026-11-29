@@ -237,7 +237,11 @@ test "STAT-LIFETEST-001 empty input forms" {
         .{ .source = "proc lifetest data=miss(where=(t > 100)); time t; strata g;", .rc = 0, .severity = .note, .text = "No observations were selected from data set WORK.MISS." },
         .{ .source = "proc lifetest data=miss; time t; strata g;", .rc = 1, .severity = .err, .text = "No valid observations in the input data." },
         .{ .source = "proc lifetest data=miss(where=(t > 100) keep=t g); time t; strata g;", .rc = 2, .severity = null, .text = "" },
-        .{ .source = "proc lifetest data=miss notable; time t; strata g;", .rc = 2, .severity = null, .text = "" },
+        // SAS runs (dev1 probe, 2026-11-29): NOTABLE, FREQ and WEIGHT give
+        // the same ERROR, the NOTE naming the roles present.
+        .{ .source = "proc lifetest data=miss notable; time t; strata g;", .rc = 1, .severity = .err, .text = "No valid observations in the input data." },
+        .{ .source = "proc lifetest data=miss; time t; freq t; strata g;", .rc = 1, .severity = .note, .text = "4 observations with invalid time, frequency, or strata values were deleted." },
+        .{ .source = "proc lifetest data=miss; time t; weight t; strata g;", .rc = 1, .severity = .note, .text = "4 observations with invalid time, weight, or strata values were deleted." },
     }) |case| {
         diag.resetGap();
         defer diag.resetGap();
@@ -255,7 +259,8 @@ test "STAT-LIFETEST-001 empty input forms" {
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         _ = lifetest.run(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc lifetest data=miss; time t; strata g;", &d)) catch {};
-        try expect(hasMessage(&d, .note, "4 observations with invalid time, censoring, or strata values were deleted."));
+        try expect(hasMessage(&d, .note, "4 observations with invalid time or strata values were deleted."));
+        try expect(!hasMessage(&d, .note, "4 observations with invalid time, censoring, or strata values were deleted."));
     }
 }
 
