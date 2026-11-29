@@ -8503,7 +8503,12 @@ test "BUG-dropoptfalsewarn: output dataset-option drop=/keep=/rename= of a refer
             "data b3(rename=(e=last)); set a end=e; run;\n" ++
             "data b4(drop=f); set a(in=f) end=e; if f then put \"F\"; run;\n" ++
             "data b5; set a end=e; drop e; if e then put \"LAST5\"; run;\n", null);
-        try std.testing.expect(!diagHas(&diags, "has never been referenced"));
+        // STAT-KEEPDROP-001 (SAS 9.4 runs): an OUTPUT option naming the end=/
+        // in= temp DOES warn — the temp is not in the output descriptor
+        // (`data q14(drop=e); set src end=e;` warns `e`, likewise keep=, rename=
+        // and drop= of an in= flag); only the STATEMENT `drop e;` (b5) is silent.
+        try std.testing.expect(diagHas(&diags, "The variable e in the DROP, KEEP, or RENAME list has never been referenced"));
+        try std.testing.expect(diagHas(&diags, "The variable f in the DROP, KEEP, or RENAME list has never been referenced"));
         try std.testing.expect(std.mem.indexOf(u8, out.items, "LAST") != null); // e really drove the step
         try std.testing.expect(!diags.hasStepErrors());
     }
@@ -8517,7 +8522,7 @@ test "BUG-dropoptfalsewarn: output dataset-option drop=/keep=/rename= of a refer
             "data c(drop=typo); set a end=e; run;\n" ++
             "data c2(keep=x typo); set a; run;\n" ++
             "data c3(rename=(typo=t2)); set a; run;\n", null);
-        try std.testing.expect(diagHas(&diags, "The variable TYPO in the DROP, KEEP, or RENAME list has never been referenced"));
+        try std.testing.expect(diagHas(&diags, "The variable typo in the DROP, KEEP, or RENAME list has never been referenced")); // as written (SAS 9.4)
         try std.testing.expect(!diags.hasStepErrors());
     }
 }

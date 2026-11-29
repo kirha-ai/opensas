@@ -9890,7 +9890,7 @@ test "GH#22 ISS-dkrocondwarn: KEEP statement of a never-referenced var WARNs and
         const prog = [_]ast.Stmt{ .{ .input = &items }, .{ .datalines = &lines }, .{ .keep = &keepn } };
         var out = Dataset.init(f.a(), "work.out");
         try x.run(&prog, &out);
-        try t.expect(diagsWarn(&f.diags, "YY")); // uppercased, as SAS renders it
+        try t.expect(diagsWarn(&f.diags, "yy")); // as written, as SAS 9.4 renders it (STAT-KEEPDROP-001)
         try t.expect(diagsWarn(&f.diags, "never been referenced"));
         try t.expect(!diagsHave(&f.diags, "never been referenced")); // WARNING, not ERROR
         try t.expect(!f.diags.hasStepErrors()); // no abort / syntax-check poison

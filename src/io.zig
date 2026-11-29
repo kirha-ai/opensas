@@ -3128,7 +3128,7 @@ test "GH#22 ISS-dkrocondwarn: keep=/drop=/rename= of a never-referenced var WARN
     var hit = false;
     for (diags.list.items) |d| {
         if (d.severity == .warning and
-            std.mem.indexOf(u8, d.message, "ECTRT") != null and
+            std.mem.indexOf(u8, d.message, "ectrt") != null and // as written (SAS 9.4)
             std.mem.indexOf(u8, d.message, "never been referenced") != null) hit = true;
     }
     try std.testing.expect(hit); // WARNING emitted (visible), not silent
