@@ -37,6 +37,8 @@ pub const Scenario = struct {
     weight1: f64 = 1,
     weight2: f64 = 1,
     weights_explicit: bool = false,
+    /// GROUPNS=: weight1/weight2 carry the group sample sizes (STAT-POWER-009).
+    group_ns: bool = false,
     nfractional: bool = false,
     power: ?f64 = null,
     n: ?f64 = null,
@@ -60,7 +62,7 @@ fn listed(name: []const u8, names: []const []const u8) bool {
 // 7820-7827). Unknown spellings are user errors; recognized gaps remain rc 2.
 fn unsupportedOption(kind: means.Kind, name: []const u8) bool {
     if (kind == .one_sample) return listed(name, &.{ "ci", "cv", "halfwidth", "lower", "outputorder", "probtype", "probwidth", "upper" });
-    return listed(name, &.{ "ci", "cv", "groupns", "gns", "groupstddevs", "gstddevs", "groupstds", "gstds", "halfwidth", "lower", "meanratio", "npergroup", "nperg", "nullratio", "nullr", "outputorder", "probtype", "probwidth", "upper" });
+    return listed(name, &.{ "ci", "cv", "groupstddevs", "gstddevs", "groupstds", "gstds", "halfwidth", "lower", "meanratio", "npergroup", "nperg", "nullratio", "nullr", "outputorder", "probtype", "probwidth", "upper" });
 }
 pub const Options = struct { plotonly: bool = false };
 /// `fractional` is the unrounded solution reported under NFRACTIONAL;
@@ -96,6 +98,21 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
     if (s.group_means and s.mean1 == null) return invalid(cx, s.line, "group means must be nonmissing");
     const effect = if (s.group_means) s.difference.? - s.mean1.? else s.difference.?;
     var d: means.Design = .{ .kind = s.kind, .difference = effect - s.null_difference, .sigma = s.sigma.?, .alpha = s.alpha, .sides = s.sides };
+    if (s.group_ns) {
+        // GROUPNS=(n1 n2): without NFRACTIONAL each group size is rounded
+        // down (SAS 9.4: (10.5 20) -> 10 and 20, (1.5 3) -> 1 and 3, both
+        // with Nominal/Actual rows); (1 1) and (0 20) are Invalid input rows.
+        if (s.power != null) return invalid(cx, s.line, "POWER must be missing with GROUPNS");
+        const n1 = if (s.nfractional) s.weight1 else @floor(s.weight1);
+        const n2 = if (s.nfractional) s.weight2 else @floor(s.weight2);
+        if (!(n1 > 0 and n2 > 0 and n1 + n2 > 2)) return invalidInput(cx, s.line);
+        if (s.sigma.? == 0) return proc.failGap(cx.diags, s.line, "PROC POWER: a zero standard deviation scenario (SAS prints a degenerate row with a WARNING) is not implemented", .{});
+        d.weight1 = n1 / (n1 + n2);
+        if (!d.valid()) return invalid(cx, s.line, "STDDEV must be positive and ALPHA must lie strictly between zero and one");
+        const power = d.power(n1 + n2);
+        if (!std.math.isFinite(power)) return proc.failGap(cx.diags, s.line, "PROC POWER: exact power is outside the implemented numerical domain", .{});
+        return .{ .sample_size = n1 + n2, .power = power, .nominal = if (n1 != s.weight1 or n2 != s.weight2) s.weight1 + s.weight2 else null };
+    }
     if (s.kind == .two_sample) {
         if (!(s.weight1 >= 0) or !(s.weight2 >= 0)) return invalid(cx, s.line, "group weights cannot be negative");
         if (s.weight1 == 0 or s.weight2 == 0) return invalidInput(cx, s.line);
@@ -153,6 +170,15 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
 /// An option used more than once extends its scenario list (SAS 9.4 runs:
 /// `mean=8 mean=9` gives two scenarios); a missing result indicator cannot
 /// be repeated or combined.
+/// A missing member of a grouped-number-list asks SAS to solve for that
+/// group (SAS 9.4: GROUPMEANS=13 | . solves Mean2, GROUPNS=(. 30) solves N1,
+/// GROUPWEIGHTS=1 | . is a no-solution row). Not implemented: loud gap.
+fn missingMember(cx: proc.ProcCtx, t: []const lex.Token, start: usize, line: usize) diag.Error!void {
+    var j = start;
+    while (j < t.len and (at(t, j, .number) or at(t, j, .dot) or at(t, j, .lparen) or at(t, j, .rparen) or at(t, j, .pipe) or at(t, j, .comma) or at(t, j, .minus) or at(t, j, .plus) or kw(t, j, "to") or kw(t, j, "by"))) : (j += 1) {
+        if (at(t, j, .dot)) return proc.failGap(cx.diags, line, "PROC POWER: solving for a member of a grouped-number-list is not implemented", .{});
+    }
+}
 fn extend(cx: proc.ProcCtx, line: usize, grid: *lists.Grid, dimension: lists.Dimension, seen: bool, values: []const ?f64) diag.Error!void {
     const j = @intFromEnum(dimension);
     if (!seen) {
@@ -255,12 +281,25 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             }
             if (s.kind == .two_sample and (eq(name, "groupmeans") or eq(name, "gmeans"))) {
                 if (meandiff_seen) return invalid(cx, line, "The GROUPMEANS and MEANDIFF options cannot be used simultaneously");
+                try missingMember(cx, t, i, line);
                 try group(cx, t, &i, line, &grid, .mean1, .effect, s.group_means, "GROUPMEANS");
                 s.group_means = true;
                 s.effect_seen = true;
                 continue;
             }
+            if (s.kind == .two_sample and (eq(name, "groupns") or eq(name, "gns"))) {
+                // SAS 9.4: "The NTOTAL and GROUPNS options cannot be used simultaneously."
+                if (seen[@intFromEnum(lists.Dimension.n)]) return invalid(cx, line, "The NTOTAL and GROUPNS options cannot be used simultaneously");
+                if (s.weights_explicit) return invalid(cx, line, "The GROUPNS and GROUPWEIGHTS options cannot be used simultaneously");
+                try missingMember(cx, t, i, line);
+                try group(cx, t, &i, line, &grid, .weight1, .weight2, s.group_ns, "GROUPNS");
+                s.group_ns = true;
+                s.n_seen = true;
+                continue;
+            }
             if (s.kind == .two_sample and (eq(name, "groupweights") or eq(name, "gweights"))) {
+                if (s.group_ns) return invalid(cx, line, "The GROUPNS and GROUPWEIGHTS options cannot be used simultaneously");
+                try missingMember(cx, t, i, line);
                 try group(cx, t, &i, line, &grid, .weight1, .weight2, s.weights_explicit, "GROUPWEIGHTS");
                 s.weights_explicit = true;
                 continue;
@@ -304,6 +343,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
                 s.power_seen = true;
                 dimension = .power;
             } else if (eq(name, "ntotal")) {
+                if (s.group_ns) return invalid(cx, line, "The NTOTAL and GROUPNS options cannot be used simultaneously");
                 s.n_seen = true;
                 dimension = .n;
             } else {
@@ -331,10 +371,14 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
             scenario.weight1 = row[@intFromEnum(lists.Dimension.weight1)].?;
             scenario.weight2 = row[@intFromEnum(lists.Dimension.weight2)].?;
             scenario.n = row[@intFromEnum(lists.Dimension.n)];
+            if (s.group_ns) scenario.n = scenario.weight1 + scenario.weight2;
             scenario.power = row[@intFromEnum(lists.Dimension.power)];
             scenarios[j] = scenario;
             results[j] = try compute(cx, scenario);
         }
+        // GROUPNS tables with rounded group sizes print Nominal/Actual group
+        // columns (SAS 9.4 run): not implemented yet.
+        if (s.group_ns and count > 1) for (results) |result| if (result.nominal != null) return proc.failGap(cx.diags, s.line, "PROC POWER: GROUPNS scenario tables with adjusted group sample sizes are not implemented", .{});
         // SAS 9.4 log NOTE (2026-11-29 runs).
         var adjusted: usize = 0;
         for (results) |result| adjusted += @intFromBool(result.nominal != null);
@@ -752,6 +796,45 @@ test "STAT-POWER-010 input totals round down to executable designs and report No
         var rejected: std.ArrayList(u8) = .empty;
         try std.testing.expectError(error.ParseError, runSource(a, &lib, try std.fmt.allocPrint(a, "proc power; {s}; run;", .{statement}), &rejected, &bad));
         try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), bad.hasErrors()));
+        try std.testing.expectEqual(@as(usize, 0), rejected.items.len);
+    }
+}
+
+test "STAT-POWER-009 GROUPNS grouped-number-lists match weighted totals and round each group down" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var diagnostics = diag.Diagnostics.init(a);
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &diagnostics };
+    // Independent identity: GROUPNS=(10 20) is the weights 1:2 design at N=30.
+    const by_ns = try compute(cx, .{ .difference = 1, .sigma = 1.2, .group_ns = true, .weight1 = 10, .weight2 = 20, .n = 30, .power_seen = true, .n_seen = true });
+    const by_weights = try compute(cx, .{ .difference = 1, .sigma = 1.2, .weight2 = 2, .n = 30, .power_seen = true, .n_seen = true });
+    try std.testing.expectApproxEqAbs(by_weights.power, by_ns.power, 1e-14);
+    try std.testing.expect(@abs(by_ns.power - 0.547) < 0.0005); // SAS 9.4 listing
+    var out: std.ArrayList(u8) = .empty;
+    try runSource(a, &lib, "proc power; twosamplemeans meandiff=1 stddev=1.2 groupns=20 25 | 30 40 power=.; run;", &out, &diagnostics);
+    try expectWords("The POWER Procedure Two-Sample t Test for Mean Difference Fixed Scenario Elements Distribution Normal Method Exact Mean Difference 1 Standard Deviation 1.2 Number of Sides 2 Null Difference 0 Alpha 0.05 Computed Power Index N1 N2 Power 1 20 30 0.807 2 20 40 0.849 3 25 30 0.856 4 25 40 0.896", out.items);
+    out = .empty;
+    try runSource(a, &lib, "proc power; twosamplemeans meandiff=1 stddev=1.2 gns=(10.5, 20) power=.; run;", &out, &diagnostics);
+    try expectWords("The POWER Procedure Two-Sample t Test for Mean Difference Fixed Scenario Elements Distribution Normal Method Exact Mean Difference 1 Standard Deviation 1.2 Nominal Group 1 Sample Size 10.5 Nominal Group 2 Sample Size 20 Actual Group 1 Sample Size 10 Actual Group 2 Sample Size 20 Number of Sides 2 Null Difference 0 Alpha 0.05 Computed Power Power 0.547", out.items);
+    try std.testing.expectEqualStrings("The input sample size is adjusted in one scenario in the output table.", diagnostics.list.items[0].message);
+    const Case = struct { source: []const u8, code: u8 };
+    for ([_]Case{
+        .{ .source = "groupns=(10 20) ntotal=30", .code = 1 },
+        .{ .source = "groupns=(10 20) groupweights=(1 2)", .code = 1 },
+        .{ .source = "groupns=(10 20 30)", .code = 1 },
+        .{ .source = "groupns=(. 30) power=0.8", .code = 2 },
+        .{ .source = "groupns=10.5 11 | 20", .code = 2 },
+        .{ .source = "groupns=(1 1)", .code = 2 },
+    }) |c| {
+        diag.resetGap();
+        defer diag.resetGap();
+        var bad = diag.Diagnostics.init(a);
+        var rejected: std.ArrayList(u8) = .empty;
+        const source = try std.fmt.allocPrint(a, "proc power; twosamplemeans meandiff=1 stddev=1.2 {s}{s}; run;", .{ c.source, if (std.mem.indexOf(u8, c.source, "power=") == null) " power=." else "" });
+        try std.testing.expectError(error.ParseError, runSource(a, &lib, source, &rejected, &bad));
+        try std.testing.expectEqual(c.code, diag.exitCode(diag.gapHit(), bad.hasErrors()));
         try std.testing.expectEqual(@as(usize, 0), rejected.items.len);
     }
 }

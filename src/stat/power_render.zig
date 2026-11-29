@@ -15,8 +15,8 @@ fn label(s: Scenario, dimension: D) []const u8 {
         .mean1 => "Group 1 Mean",
         .effect => if (s.kind == .one_sample) "Mean" else if (s.group_means) "Group 2 Mean" else "Mean Difference",
         .sigma => "Standard Deviation",
-        .weight1 => "Group 1 Weight",
-        .weight2 => "Group 2 Weight",
+        .weight1 => if (s.group_ns) "Group 1 Sample Size" else "Group 1 Weight",
+        .weight2 => if (s.group_ns) "Group 2 Sample Size" else "Group 2 Weight",
         .n => "Total Sample Size",
         .power => "Nominal Power",
     };
@@ -31,7 +31,7 @@ fn fixedValue(s: Scenario, dimension: D) ?f64 {
         .sigma => s.sigma,
         .weight1 => if (s.kind == .two_sample) s.weight1 else null,
         .weight2 => if (s.kind == .two_sample) s.weight2 else null,
-        .n => s.n,
+        .n => if (s.group_ns) null else s.n,
         .power => s.power,
     };
 }
@@ -40,7 +40,7 @@ fn supplied(s: Scenario, dimension: D) bool {
         .sides => s.sides_explicit,
         .null_value => s.null_explicit,
         .alpha => s.alpha_explicit,
-        .weight1, .weight2 => s.weights_explicit,
+        .weight1, .weight2 => s.weights_explicit or s.group_ns,
         else => true,
     };
 }
@@ -74,6 +74,13 @@ fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists
             continue;
         }
         const v = fixedValue(s, dimension) orelse continue;
+        // Rounded GROUPNS (scalar only): both nominal sizes, then both actual.
+        if (s.group_ns and adjust.any and (dimension == .weight1 or dimension == .weight2)) {
+            if (dimension == .weight2) continue;
+            try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Nominal Group 1 Sample Size {d}\nNominal Group 2 Sample Size {d}\n", .{ s.weight1, s.weight2 }));
+            if (!s.nfractional) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Actual Group 1 Sample Size {d}\nActual Group 2 Sample Size {d}\n", .{ @floor(s.weight1), @floor(s.weight2) }));
+            continue;
+        }
         if (dimension == .n and adjust.any) {
             try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Nominal Total Sample Size {d}\n", .{v}));
             if (!adjust.column) try out.appendSlice(cx.arena, try std.fmt.allocPrint(cx.arena, "Actual Total Sample Size {d}\n", .{adjust.actual}));
@@ -130,7 +137,7 @@ pub fn listing(cx: proc.ProcCtx, out: *std.ArrayList(u8), rows: []const Scenario
     const fractional = inverse and s.nfractional;
     try out.appendSlice(cx.arena, if (fractional) "Computed Ceiling N Total\n\n" else if (inverse) "Computed N Total\n\n" else "Computed Power\n\n");
     const upper = [lists.dimension_count][]const u8{ "", "Null", "", "", if (s.kind == .one_sample or s.group_means) "" else "Mean", "Std", "", "", if (adjust.any) "Nominal" else "N", "Nominal" };
-    const lower = [lists.dimension_count][]const u8{ "Sides", if (s.kind == .one_sample) "Mean" else "Diff", "Alpha", "Mean1", if (s.kind == .one_sample) "Mean" else if (s.group_means) "Mean2" else "Diff", "Dev", "Weight1", "Weight2", if (adjust.any) "N Total" else "Total", "Power" };
+    const lower = [lists.dimension_count][]const u8{ "Sides", if (s.kind == .one_sample) "Mean" else "Diff", "Alpha", "Mean1", if (s.kind == .one_sample) "Mean" else if (s.group_means) "Mean2" else "Diff", "Dev", if (s.group_ns) "N1" else "Weight1", if (s.group_ns) "N2" else "Weight2", if (adjust.any) "N Total" else "Total", "Power" };
     // The three-line `Actual / N / Total` header sits above the other stacks.
     if (adjust.column) try out.appendSlice(cx.arena, "Actual\n");
     for (varying, 0..) |include, j| if (include and upper[j].len > 0) {
