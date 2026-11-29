@@ -197,3 +197,68 @@ test "STAT-STEPDISC-001 close-out: singular candidate, MAXSTEP=0, typed CSSCP in
     try std.testing.expectEqualStrings("1", lib.macro_vars.get("_stdnumbys").?);
     try std.testing.expectEqualStrings("1", lib.macro_vars.get("_stdnummacrobys").?);
 }
+
+const CRow = struct { f64, []const u8, []const u8, f64, f64 };
+const c1_rows = [_]CRow{
+    .{ 1, "CSSCP", "y1", 2, 1 },        .{ 1, "CSSCP", "y2", 1, 2.75 },     .{ 1, "MEAN", "", 2, 2.25 },    .{ 1, "N", "", 4, 4 },
+    .{ 2, "CSSCP", "y1", 2.75, -0.25 }, .{ 2, "CSSCP", "y2", -0.25, 2.75 }, .{ 2, "MEAN", "", 5.75, 4.75 }, .{ 2, "N", "", 4, 4 },
+    .{ 3, "CSSCP", "y1", 2, 0 },        .{ 3, "CSSCP", "y2", 0, 2 },        .{ 3, "MEAN", "", 9, 2 },       .{ 3, "N", "", 4, 4 },
+};
+
+/// The c1 TYPE=CSSCP rows without row `skip` (and N row of level 2 set to
+/// `n2y2` for y2).
+fn typedVariant(a: std.mem.Allocator, lib: *Library, skip: ?usize, n2y2: f64) !void {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "cv");
+    ds.ds_type = "CSSCP";
+    _ = try ds.addColumn("g", .num);
+    _ = try ds.addColumn("_TYPE_", .char);
+    _ = try ds.addColumn("_NAME_", .char);
+    _ = try ds.addColumn("y1", .num);
+    _ = try ds.addColumn("y2", .num);
+    for (c1_rows, 0..) |r, k| {
+        if (skip == k) continue;
+        const y2 = if (k == 7) n2y2 else r[4];
+        try ds.appendRow(&.{ .{ .num = r[0] }, .{ .str = r[1] }, .{ .str = r[2] }, .{ .num = r[3] }, .{ .num = y2 } });
+    }
+    try lib.put("cv", ds);
+}
+
+fn lastMessage(d: *const diag.Diagnostics) []const u8 {
+    return d.list.items[d.list.items.len - 1].message;
+}
+
+test "STAT-STEPDISC-001 incomplete TYPE=CSSCP rows are SAS ERRORs, unequal N a WARNING" {
+    // Messages as in the SAS 9.4 run of 2026-11-29 (tests/corpus/
+    // stat_stepdisc_typed_errors.sas holds the first case end to end).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    const cx = try setup(a, &d, &lib);
+    const prog = "proc stepdisc data=cv; class g; var y1 y2; run;";
+    var out: std.ArrayList(u8) = .empty;
+    diag.resetGap();
+    const cases = [_]struct { usize, []const u8 }{
+        .{ 7, "Within-class N missing for CLASS=2 in DATA= data set or BY group." },
+        .{ 6, "Within-class MEAN missing for CLASS=2 in DATA= data set or BY group." },
+        .{ 5, "Within-class CSSCP matrix missing for CLASS=2 in DATA= data set or BY group." },
+    };
+    for (cases) |c| {
+        try typedVariant(a, &lib, c[0], 4);
+        try std.testing.expectError(error.ParseError, stepdisc.run(cx, &out, try lex.tokenize(a, prog, &d)));
+        try std.testing.expectEqualStrings(c[1], lastMessage(&d));
+    }
+    try std.testing.expect(!diag.gapHit());
+    try std.testing.expectEqual(@as(usize, 0), out.items.len);
+    // Unequal N: WARNING, the first variable's N (4) is used: the listing
+    // equals the complete data's (R2 0.9357 for y1, as the SAS listing).
+    try typedVariant(a, &lib, null, 5);
+    try stepdisc.run(cx, &out, try lex.tokenize(a, prog, &d));
+    var warned = false;
+    for (d.list.items) |m| warned = warned or std.mem.eql(u8, m.message, "N not equal across variables for CLASS=2 in DATA= data set; this analysis may not be appropriate.");
+    try std.testing.expect(warned);
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "y1            0.9357      65.44    <.0001       1.0000") != null);
+    try std.testing.expect(!diag.gapHit());
+}

@@ -146,9 +146,21 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         for (t[1..], 1..) |tok, k| if (t[k - 1].tag == .semicolon and tok.tag == .name and eq(tok.text, "var")) {
             has_var = true;
         };
-        if (!has_var) return gap(cx, lineOf(t, 0), "a TYPE={s} input data set without a VAR statement is not verified", .{s.base.ds.ds_type.?});
-        if (s.base.freq != null or s.base.weight != null or s.base.by_cols.len > 0)
-            return gap(cx, lineOf(t, 0), "FREQ, WEIGHT or BY with a TYPE={s} input data set is not verified", .{s.base.ds.ds_type.?});
+        const ty = s.base.ds.ds_type.?;
+        // SAS 9.4 runs (2026-11-29): without VAR the numeric variables other
+        // than CLASS, BY, FREQ and WEIGHT are analysed, for TYPE=SSCP without the Intercept
+        // column; FREQ and WEIGHT are ignored with a WARNING; BY groups are
+        // analysed separately.
+        if (!has_var and eq(ty, "sscp")) {
+            var vs: std.ArrayList(usize) = .empty;
+            for (s.base.vars) |c| if (!eq(s.base.ds.columns.items[c].name, "intercept")) try vs.append(a, c);
+            s.base.vars = vs.items;
+        }
+        const up = try std.ascii.allocUpperString(a, ty);
+        if (s.base.freq != null) try cx.diags.warnStatus(lineOf(t, 0), "FREQ statement is not allowed when DATA= data set is TYPE={s}.", .{up});
+        if (s.base.weight != null) try cx.diags.warnStatus(lineOf(t, 0), "WEIGHT statement is not allowed when DATA= data set is TYPE={s}.", .{up});
+        s.base.freq = null;
+        s.base.weight = null;
     }
     return s;
 }
@@ -337,6 +349,8 @@ pub const Step = struct {
     set: []usize, // model after the step, in VAR order
     multi: ?Multi = null,
     chosen: ?Partial = null,
+    /// A removal step that ends the selection (its variable would re-enter).
+    final: bool = false,
 };
 
 pub const Selection = struct { steps: []Step, done: bool, maxstep_hit: bool = false };
@@ -410,6 +424,16 @@ pub fn select(a: A, c: Ctx, s: Spec) SelectError!Selection {
             if (best != null and cands.items[best.?].prob <= s.slentry) {
                 const best_k = best.?;
                 const v = cands.items[best_k].v;
+                // SAS 9.4 run (2026-11-29): when the variable just removed
+                // would enter again, the removal page ends "No further steps
+                // are possible." without the model and its statistics, and
+                // the summary row has no multivariate statistics.
+                if (steps.items.len > 0 and steps.items[steps.items.len - 1].removed == v) {
+                    const last = &steps.items[steps.items.len - 1];
+                    last.final = true;
+                    last.multi = null;
+                    return .{ .steps = steps.items, .done = true };
+                }
                 st.entered = v;
                 st.chosen = cands.items[best_k];
                 st.set = try a.dupe(usize, sortedWith(&b, set.items, v));
@@ -614,7 +638,7 @@ fn stepBody(a: A, out: *Out, s: Spec, c: Ctx, st: Step, prev: []const usize, max
         if (st.removed) |v| {
             try message(a, out, try std.fmt.allocPrint(a, "Variable {s} will be removed.", .{name(s, v)}));
             try out.append(a, '\n');
-            if (st.set.len == 0) {
+            if (st.set.len == 0 or st.final) {
                 try message(a, out, "No further steps are possible.");
                 return;
             }
@@ -786,6 +810,108 @@ fn warnings(cx: proc.ProcCtx, r: candisc.Result) !void {
     if (excluded > 0) try cx.diags.warnStatus(0, "A total of {d} of the {d} observations in the DATA= data set were excluded (frequency sum = {s}).", .{ excluded, r.n_read, std.mem.trim(u8, try format.apply(cx.arena, .{ .num = r.freq_used }, "best12."), " ") });
 }
 
+/// TYPE=CSSCP rows of one BY group, checked as SAS 9.4 does (runs of
+/// 2026-11-29): an N row whose variables disagree gives a WARNING per level
+/// and the first variable's N is used; a level without its N row, MEAN row or
+/// complete CSSCP matrix (when there are no pooled PSSCP rows) is an ERROR.
+/// The WARNINGs for all levels come before the first ERROR (level order).
+/// ponytail: other TYPE= kinds keep the kernel's loud gap for such rows, and
+/// a level with more than one fault (message order unverified) is a gap.
+fn checkCsscp(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error![]const []const Value {
+    const a = cx.arena;
+    const ds = s.base.ds;
+    if (!eq(ds.ds_type.?, "csscp")) return rows;
+    const ty_col = ds.indexOf("_type_") orelse return rows;
+    // SAS 9.4 run: checked before any other row.
+    const name_col = ds.indexOf("_name_") orelse return user(cx, 0, "Variable _NAME_ is not on file {s}.", .{try varlist.datasetName(a, ds)});
+    const p = s.base.vars.len;
+    const Lv = struct { lv: candisc.Level, n: bool = false, unequal: bool = false, mean: bool = false, names: []bool };
+    var lvs: std.ArrayList(Lv) = .empty;
+    var pooled = false;
+    const out_rows = try a.alloc([]const Value, rows.len);
+    for (rows, out_rows) |row, *f| {
+        f.* = row;
+        const tyv = switch (row[ty_col]) {
+            .str => |x| std.mem.trim(u8, x, " "),
+            .num => "",
+        };
+        const key = row[s.base.class];
+        const miss = switch (key) {
+            .num => |x| std.math.isNan(x),
+            .str => |x| std.mem.trim(u8, x, " ").len == 0,
+        };
+        if (miss) {
+            if (eq(tyv, "PSSCP")) pooled = true;
+            continue;
+        }
+        const text = try candisc.levelText(a, key);
+        var li: ?usize = null;
+        for (lvs.items, 0..) |l, k| if (std.mem.eql(u8, l.lv.text, text)) {
+            li = k;
+        };
+        if (li == null) {
+            const names = try a.alloc(bool, p);
+            @memset(names, false);
+            try lvs.append(a, .{ .lv = .{ .key = key, .text = text, .mean = &.{} }, .names = names });
+            li = lvs.items.len - 1;
+        }
+        const l = &lvs.items[li.?];
+        if (eq(tyv, "N")) {
+            l.n = true;
+            const first = row[s.base.vars[0]];
+            if (first != .num) continue;
+            var copy: ?[]Value = null;
+            for (s.base.vars[1..]) |c| if (row[c] != .num or row[c].num != first.num) {
+                l.unequal = true;
+                if (copy == null) copy = try a.dupe(Value, row);
+                copy.?[c] = first;
+            };
+            if (copy) |cp| f.* = cp;
+        } else if (eq(tyv, "MEAN")) {
+            l.mean = true;
+        } else if (eq(tyv, "CSSCP")) {
+            const nm = switch (row[name_col]) {
+                .str => |x| std.mem.trim(u8, x, " "),
+                .num => "",
+            };
+            for (s.base.vars, 0..) |c, k| if (eq(ds.columns.items[c].name, nm)) {
+                l.names[k] = true;
+            };
+        }
+    }
+    const sorted = try a.alloc(candisc.Level, lvs.items.len);
+    for (lvs.items, sorted) |l, *o| o.* = l.lv;
+    std.mem.sort(candisc.Level, sorted, {}, candisc.lessValue);
+    const order = try a.alloc(usize, lvs.items.len);
+    for (sorted, 0..) |sl, k| {
+        for (lvs.items, 0..) |l, j| if (std.mem.eql(u8, l.lv.text, sl.text)) {
+            order[k] = j;
+        };
+    }
+    for (order) |j| if (lvs.items[j].unequal) try cx.diags.warnStatus(0, "N not equal across variables for CLASS={s} in DATA= data set; this analysis may not be appropriate.", .{lvs.items[j].lv.text});
+    // SAS 9.4 run: no per-class CSSCP rows and no pooled PSSCP rows.
+    var any_rows = false;
+    for (lvs.items) |l| for (l.names) |b| {
+        any_rows = any_rows or b;
+    };
+    if (!pooled and !any_rows) {
+        for (lvs.items) |l| if (!l.n or !l.mean) return gap(cx, 0, "a TYPE=CSSCP class level with several missing _TYPE_ rows is not verified", .{});
+        return user(cx, 0, "Pooled within-class CSSCP matrix missing in DATA= data set or BY group.", .{});
+    }
+    for (order) |j| {
+        const l = lvs.items[j];
+        var complete = true;
+        for (l.names) |b| complete = complete and b;
+        const no_m = !pooled and !complete;
+        const faults = @as(u8, @intFromBool(!l.n)) + @intFromBool(!l.mean) + @intFromBool(no_m);
+        if (faults > 1) return gap(cx, 0, "a TYPE=CSSCP class level with several missing _TYPE_ rows is not verified", .{});
+        if (!l.n) return user(cx, 0, "Within-class N missing for CLASS={s} in DATA= data set or BY group.", .{l.lv.text});
+        if (!l.mean) return user(cx, 0, "Within-class MEAN missing for CLASS={s} in DATA= data set or BY group.", .{l.lv.text});
+        if (no_m) return user(cx, 0, "Within-class CSSCP matrix missing for CLASS={s} in DATA= data set or BY group.", .{l.lv.text});
+    }
+    return out_rows;
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
@@ -797,7 +923,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const sels = try a.alloc(Selection, slices.len);
     const ctxs = try a.alloc(Ctx, slices.len);
     for (slices, results, sels, ctxs) |slice, *r, *sel, *c| {
-        r.* = if (s.base.typed) candisc.typedResult(a, s.base) catch |e| switch (e) {
+        r.* = if (s.base.typed) candisc.typedResultRows(a, s.base, try checkCsscp(cx, s, slice.rows)) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Typed => return gap(cx, 0, "this TYPE={s} input data set (incomplete, missing or inconsistent _TYPE_ rows) is not verified", .{s.base.ds.ds_type.?}),
         } else candisc.analyzeWith(a, s.base, slice.rows, false) catch |e| switch (e) {
@@ -807,10 +933,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             error.NoDf => return gap(cx, 0, "an analysis without within-class degrees of freedom is not verified", .{}),
             error.Singular => return gap(cx, 0, "a singular within-class SSCP matrix (or zero weights) is not implemented", .{}),
         };
-        var single = false;
-        for (r.levels) |l| single = single or l.freq == 1;
-        if (single and (r.n_missing_vars + r.n_missing_class + r.n_invalid > 0 or s.base.by_cols.len > 0 or s.base.freq != null or s.base.weight != null))
-            return gap(cx, 0, "a CLASS level with a single observation together with excluded observations, BY, FREQ or WEIGHT is not verified", .{});
         c.* = .{ .e = r.e, .t = r.t, .p = r.p, .q = @floatFromInt(r.levels.len - 1), .dfe = r.nfreq - @as(f64, @floatFromInt(r.levels.len)) };
         sel.* = select(a, c.*, s) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -819,12 +941,17 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     try macroVars(cx, s, sels);
     for (slices, results, sels, ctxs) |slice, r, sel, c| {
-        // SAS 9.4 run: a level with one observation still enters the analysis.
-        for (r.levels) |l| if (l.freq == 1) {
-            try cx.diags.warnStatus(0, "CLASS={s} has only 1 value in DATA= data set or BY group.", .{l.text});
-            try cx.diags.warnStatus(0, "Within-class covariance matrix cannot be evaluated for CLASS={s} in DATA= data set or BY group.", .{l.text});
-        };
+        // SAS 9.4 runs (2026-11-29): a level with one observation still
+        // enters the analysis; the exclusion WARNINGs come first (also with
+        // BY, FREQ, WEIGHT). The covariance WARNING needs a frequency of 1:
+        // one observation with FREQ 2 gives only the first WARNING.
         try warnings(cx, r);
+        for (r.levels) |l| {
+            const one = if (s.base.typed) l.freq == 1 else l.nobs == 1;
+            if (!one) continue;
+            try cx.diags.warnStatus(0, "CLASS={s} has only 1 value in DATA= data set or BY group.", .{l.text});
+            if (l.freq == 1) try cx.diags.warnStatus(0, "Within-class covariance matrix cannot be evaluated for CLASS={s} in DATA= data set or BY group.", .{l.text});
+        }
         try render(a, cx, out, s, r, c, sel, slice.rep);
     }
 }

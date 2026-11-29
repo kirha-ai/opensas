@@ -264,7 +264,8 @@ pub fn missing(v: Value) bool {
     };
 }
 
-pub const Level = struct { key: Value, text: []const u8, freq: f64 = 0, weight: f64 = 0, mean: []f64 };
+/// `nobs`: observations read into the level (raw data only; 0 for TYPE= input).
+pub const Level = struct { key: Value, text: []const u8, freq: f64 = 0, weight: f64 = 0, mean: []f64, nobs: usize = 0 };
 
 pub const Result = struct {
     p: usize,
@@ -418,6 +419,7 @@ pub fn analyzeWith(a: A, s: Spec, rows: []const []const Value, canonical: bool) 
     @memset(wsum, 0);
     for (rows, 0..) |row, o| if (row_level[o]) |k| {
         r.levels[k].freq += ff[o];
+        r.levels[k].nobs += 1;
         r.levels[k].weight += fw[o];
         wsum[k] += fw[o];
         for (s.vars, 0..) |col, j| sums[k * p + j] += @as(F, fw[o]) * row[col].num;
