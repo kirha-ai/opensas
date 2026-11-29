@@ -9,9 +9,9 @@ This section is the only current status summary; every section below it is a his
 - **Batch 129 verification at exact SHA `aa4d5ead892cf2416ac815c6732747cb6dd1af5b` (2026-11-29):** `zig build install` direct 0; whole `tests/STAT15.4-oracle/` moved out of the checkout, then `zig build gate -j2 --summary all` direct 0 — **3201/3201 unit tests**, **3336/3336 corpus**, **11/11 programs**; `zig build install` direct 0; separate supplemental direct 0, **1113/1113**. Oracle restored unchanged, tree clean, HEAD unchanged. Pushed. **New DONE:** STAT-POWER-010 (original with only the PLOT statement removed matches 450/450, rc 0, per the user decision). Integrated PARK: STAT-REG-001, STAT-CALIS-001, STAT-SURVEYREG-001, STAT-GENMOD-003, STAT-HPLOGISTIC-003, STAT-POWER-005, STAT-POWER-009.
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue. Fourth round: concentrate on blocker tickets; a pilot with the Fable 5.2 model on exactly three of them (STAT-POWER-001, STAT-POWER-002 after it, STAT-CALIS-001), one 90-minute attempt each, cost reported; any further Fable use needs a new approval. Fifth round (supersedes the pilot's ticket list): one Fable 5.2 agent for STAT-POWER-001 and STAT-POWER-002 only (not STAT-CALIS-001), with the two scope decisions noted in those tickets. Sixth: the machine-specific thread-count difference is accepted in every ticket. Seventh: POWER tickets that share the STAT-POWER-001 original program are accepted with only its `plot` statement removed (owned by STAT-POWER-017). Eighth: (1) the STAT-CALIS-001 scope split recorded in that ticket; (2) STAT-REG-001 DONE, its four remaining shapes to STAT-REGTYPED-001; (3) for every blocker ticket held by a cycle with later tickets, the unchanged original's needed part of those later features may be implemented there without closing them; plot statements and graphs stay with the later graphics ticket as loud gaps, and acceptance replays the original with only those statements removed, listed in the ticket; (4) add STAT-KEEPDROP-001 and STAT-ODSSEL-001; (5) no further Fable use for now (Opus).
-- **Dispatch paused (2026-11-29, 11:11Z):** the computer is on battery (25%), not enough for another full round. No dev is running and nothing is unintegrated; all work through batch 129 is verified and pushed. Dispatch resumes on AC power, concentrating on blocker tickets with Opus; Fable use beyond the finished pilot needs a new user approval. Idle dev worktrees `../opensas-dev1` to `dev7` are kept.
-- **Live slots (auto):** none.
-- **Counts:** 111 DONE, 197 PARK, 0 DOING, 1129 TODO.
+- **Dispatch resumed (2026-11-29, 12:07Z):** on AC power again; seven Opus dev slots, blocker tickets first after the newly startable ones. Coordinator keep-awake `caffeinate` PID 36875.
+- **Live slots (auto):** dev1 STAT-KEEPDROP-001, dev2 STAT-ODSSEL-001, dev3 STAT-CALIS-001, dev4 STAT-FMM-001, dev5 STAT-ICPHREG-001, dev6 STAT-POWER-006, dev7 STAT-HPLOGISTIC-003.
+- **Counts:** 111 DONE, 193 PARK, 7 DOING, 1126 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `aa4d5ead892cf2416ac815c6732747cb6dd1af5b` (batch 129; batch 128 was `8a79e9d09b7fe1e9aff8a1f91c47bd80597c96ae`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -2647,7 +2647,7 @@ Source: S154, Chapter 33, `The CALIS Procedure`, PDF pp. 1443–2118. Tasks in t
 
 <a id="stat-calis-001"></a>
 
-### [PARK] STAT-CALIS-001 — CALIS — Data input, variable roles, and basic options
+### [DOING @dev3] STAT-CALIS-001 — CALIS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 33 / `PROC CALIS Statement` (PDF pp. 1488–1532); S154 / Chapter 33 / `BY Statement` (PDF p. 1534); S154 / Chapter 33 / `FREQ Statement` (PDF p. 1565); S154 / Chapter 33 / `VAR Statement` (PDF pp. 1654–1657); S154 / Chapter 33 / `WEIGHT Statement` (PDF p. 1662); S154 / Chapter 33 / `Input Data Sets` (PDF pp. 1662–1666); S154 / Chapter 33 / `Missing Values and the Analysis of Missing Patterns` (PDF pp. 1802–1803).
 - Scope: Integrate PROC CALIS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; VAR; WEIGHT; Input Data Sets; Missing Values and the Analysis of Missing Patterns; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -4329,7 +4329,7 @@ Source: S154, Chapter 46, `The FMM Procedure`, PDF pp. 2943–3068. Tasks in thi
 
 <a id="stat-fmm-001"></a>
 
-### [PARK] STAT-FMM-001 — FMM — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-FMM-001 — FMM — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 46 / `PROC FMM Statement` (PDF pp. 2972–2986); S154 / Chapter 46 / `BY Statement` (PDF pp. 2995–2996); S154 / Chapter 46 / `FREQ Statement` (PDF pp. 2996–2997); S154 / Chapter 46 / `ID Statement` (PDF p. 2997); S154 / Chapter 46 / `WEIGHT Statement` (PDF p. 3015).
 - Scope: Integrate PROC FMM declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; WEIGHT; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -7086,7 +7086,7 @@ Source: S154, Chapter 61, `The HPLOGISTIC Procedure`, PDF pp. 4737–4802. Tasks
 
 <a id="stat-hplogistic-003"></a>
 
-### [PARK] STAT-HPLOGISTIC-003 — HPLOGISTIC — CLASS / MODEL
+### [DOING @dev7] STAT-HPLOGISTIC-003 — HPLOGISTIC — CLASS / MODEL
 
 - Source: S154 / Chapter 61 / `CLASS Statement` (PDF p. 4752); S154 / Chapter 61 / `MODEL Statement` (PDF pp. 4753–4760).
 - Scope: Implement CLASS; MODEL. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
@@ -8232,7 +8232,7 @@ Source: S154, Chapter 70, `The ICPHREG Procedure`, PDF pp. 5199–5268. Tasks in
 
 <a id="stat-icphreg-001"></a>
 
-### [PARK] STAT-ICPHREG-001 — ICPHREG — Data input, variable roles, and basic options
+### [DOING @dev5] STAT-ICPHREG-001 — ICPHREG — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 70 / `PROC ICPHREG Statement` (PDF pp. 5207–5214); S154 / Chapter 70 / `BY Statement` (PDF pp. 5217–5218); S154 / Chapter 70 / `FREQ Statement` (PDF p. 5221); S154 / Chapter 70 / `ID Statement` (PDF pp. 5223–5224); S154 / Chapter 70 / `STRATA Statement` (PDF pp. 5228–5229); S154 / Chapter 70 / `Missing Values` (PDF p. 5246).
 - Scope: Integrate PROC ICPHREG declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; ID; STRATA; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -12391,7 +12391,7 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 
 <a id="stat-power-006"></a>
 
-### [TODO] STAT-POWER-006 — POWER — PAIREDMEANS / TWOSAMPLEFREQ / TWOSAMPLEMEANS
+### [DOING @dev6] STAT-POWER-006 — POWER — PAIREDMEANS / TWOSAMPLEFREQ / TWOSAMPLEMEANS
 
 - Source: S154 / Chapter 96 / `PAIREDMEANS Statement` (PDF pp. 7799–7808); S154 / Chapter 96 / `TWOSAMPLEFREQ Statement` (PDF pp. 7813–7820); S154 / Chapter 96 / `TWOSAMPLEMEANS Statement` (PDF pp. 7820–7830).
 - Scope: Implement PAIREDMEANS; TWOSAMPLEFREQ; TWOSAMPLEMEANS. This ticket owns the feature's options, defaults, computation, and results as an extension of the basic computational path; the chapter's output tickets handle ODS descriptors and file presentation.
@@ -17580,7 +17580,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-regtyped-001"></a>
 
-### [TODO] STAT-KEEPDROP-001 — Base DATA step: `DROP` does not remove a variable that `KEEP` also names
+### [DOING @dev1] STAT-KEEPDROP-001 — Base DATA step: `DROP` does not remove a variable that `KEEP` also names
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-NAMERANGE-001 and reproduced by the coordinator: `data one; x=1; a=2; y=3; keep x a y; drop a; run;` writes `x a y` with rc 0 and no message; SAS 9.4 writes `x y` and warns `The variable a in the DROP, KEEP, or RENAME list has never been referenced.`
 - Scope: the combined effect and the log messages of `KEEP` and `DROP` statements and of `KEEP=`/`DROP=`/`RENAME=` data set options when they name the same variables, in either order.
@@ -17590,7 +17590,7 @@ Source: S154, Chapter 131, `The VARIOGRAM Procedure`, PDF pp. 10751–10878. Tas
 
 <a id="stat-keepdrop-001"></a>
 
-### [TODO] STAT-ODSSEL-001 — `ODS SELECT` of a procedure table prints nothing without any message
+### [DOING @dev2] STAT-ODSSEL-001 — `ODS SELECT` of a procedure table prints nothing without any message
 
 - Source: added 2026-11-29 with the user's approval; found at STAT-GENMOD-001 and reproduced by the coordinator: `ods select ClassLevels;` before an events/trials `PROC GENMOD` step with a `CLASS` variable gives an empty listing, rc 0.
 - Scope: `ODS SELECT`/`EXCLUDE` naming a table that a procedure produces in SAS 9.4 prints exactly that table or fails loudly; find the other procedures where a valid selection is silently empty, starting with GENMOD.
