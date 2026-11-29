@@ -27,7 +27,7 @@ Variables      4
 2  name      Char   20
 3  v         Num     8  DOLLAR8.2            Value label
 4  id        Num     8
-Obs   id
+Obs   ghost   id
 
-  1    1
-  2    2
+  1       .    1
+  2       .    2

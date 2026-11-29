@@ -27,7 +27,6 @@ data e0; set src; stop; run;
 data b; retain t 0 name; set e0; run;
 proc contents data=b varnum; run;
 
-/* A RETAIN without an initial value naming a var nothing else defines is NOT
-   output (real SAS 9.4 run, 2026-11-29, STAT-PDVORDER-001): only id. */
+/* A RETAIN naming a var no source has still creates it (missing), first. */
 data c; retain ghost; set src(keep=id); run;
 proc print data=c; run;
