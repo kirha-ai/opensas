@@ -10,8 +10,8 @@ This section is the only current status summary; every section below it is a his
 - **User approvals (2026-11-28):** move CATMOD's TYPE=EST direct input to STAT-CATMOD-004; add the Base random-stream ticket STAT-RAND-001; public classic sample data, including rows exported from real SAS (Iris), may be committed; build caches (`.zig-cache`) may be deleted automatically when free disk falls to about 8 GB, only for idle worktrees (done twice: 41 GB free the first time; the second at 9.5 GB free with every worktree idle, just before a seven-dev round); the `best32.` display fix is approved as STAT-BEST-001. Earlier scope: SASHELP sample data taken from SAS's public sample material may be committed to this public repository, for STAT-SASHELP-001 and the later SASHELP tickets; record source and verification, never invent rows, ask before adding a data set above about 2 MB. Later the same day: commit the STAT-SASHELP-005 data; add the Base ticket STAT-SQL-001. Commit SASHELP.BIRTHWGT. Rounding near decimal ties: keep the current behaviour.
 - **User approvals (2026-11-29):** continue the campaign; add the Base tickets STAT-INPUT-001 (silent DATA step misread) and STAT-CONTENTS-001 (`ods select position`); close STAT-SASHELP-001 to 004, 006 and 007 as DONE; accept an exact `0` wherever the true value is zero and SAS prints rounding residue. Later the same day: add the Base tickets STAT-PDVORDER-001 (with the four expected-result corrections), STAT-SETEND-001, STAT-ARRAYLIST-001 and STAT-CORRPRINT-001; keep the current REG algorithm; continue. Third round: STAT-HPLOGISTIC-001 is DONE with the thread-count difference; add the Base tickets STAT-NAMERANGE-001 and STAT-VARATTR-001; continue. Fourth round: concentrate on blocker tickets; a pilot with the Fable 5.2 model on exactly three of them (STAT-POWER-001, STAT-POWER-002 after it, STAT-CALIS-001), one 90-minute attempt each, cost reported; any further Fable use needs a new approval. Fifth round (supersedes the pilot's ticket list): one Fable 5.2 agent for STAT-POWER-001 and STAT-POWER-002 only (not STAT-CALIS-001), with the two scope decisions noted in those tickets. Sixth: the machine-specific thread-count difference is accepted in every ticket.
 - **Dispatch resumed (2026-11-29, 08:38Z):** the computer is on AC power again; seven dev slots refilled. Coordinator keep-awake `caffeinate` PID 36875.
-- **Live slots (auto):** dev5 STAT-REG-001.
-- **Counts:** 109 DONE, 195 PARK, 1 DOING, 1129 TODO.
+- **Live slots (auto):** dev1 STAT-POWER-005, dev2 STAT-POWER-010, dev3 STAT-GENMOD-003, dev4 STAT-SURVEYREG-001, dev5 STAT-REG-001, dev6 STAT-CALIS-001, dev7 STAT-HPLOGISTIC-003.
+- **Counts:** 109 DONE, 191 PARK, 7 DOING, 1127 TODO.
 - **Next:** integrate each returned ticket and refill its slot, preferring close-out attempts on PARK tickets whose originals now match exactly (DISTANCE-001, PRINQUAL-001, VARCLUS-001, TPSPLINE-001, CATMOD-001, CANCORR-001, GEE-001, INBREED-001, then the open review in the batch 6 receipt), because a DONE ticket unlocks its dependents; then other eligible tickets.
 - **Working branch:** `feat/stat/batch-4`. Last tested and pushed code SHA `8a79e9d09b7fe1e9aff8a1f91c47bd80597c96ae` (batch 128; batch 127 was `515574cb139b0752246eadafd73dd4c4960bbde1`). The bullets below this one describe batch 5 and are historical. Later commits that touch only this file are documentation. No PR created or merged; `main` untouched.
 
@@ -2646,7 +2646,7 @@ Source: S154, Chapter 33, `The CALIS Procedure`, PDF pp. 1443–2118. Tasks in t
 
 <a id="stat-calis-001"></a>
 
-### [PARK] STAT-CALIS-001 — CALIS — Data input, variable roles, and basic options
+### [DOING @dev6] STAT-CALIS-001 — CALIS — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 33 / `PROC CALIS Statement` (PDF pp. 1488–1532); S154 / Chapter 33 / `BY Statement` (PDF p. 1534); S154 / Chapter 33 / `FREQ Statement` (PDF p. 1565); S154 / Chapter 33 / `VAR Statement` (PDF pp. 1654–1657); S154 / Chapter 33 / `WEIGHT Statement` (PDF p. 1662); S154 / Chapter 33 / `Input Data Sets` (PDF pp. 1662–1666); S154 / Chapter 33 / `Missing Values and the Analysis of Missing Patterns` (PDF pp. 1802–1803).
 - Scope: Integrate PROC CALIS declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; FREQ; VAR; WEIGHT; Input Data Sets; Missing Values and the Analysis of Missing Patterns; apply this procedure's rules for missing values, variable roles, and observation selection.
@@ -5263,7 +5263,7 @@ Source: S154, Chapter 51, `The GENMOD Procedure`, PDF pp. 3481–3686. Tasks in 
 
 <a id="stat-genmod-003"></a>
 
-### [PARK] STAT-GENMOD-003 — GENMOD — CLASS / MODEL / ZEROMODEL
+### [DOING @dev3] STAT-GENMOD-003 — GENMOD — CLASS / MODEL / ZEROMODEL
 
 - Source: S154 / Chapter 51 / `CLASS Statement` (PDF pp. 3526–3529); S154 / Chapter 51 / `MODEL Statement` (PDF pp. 3544–3555); S154 / Chapter 51 / `ZEROMODEL Statement` (PDF pp. 3567–3568).
 - Scope: Implement CLASS; MODEL; ZEROMODEL. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
@@ -7071,7 +7071,7 @@ Source: S154, Chapter 61, `The HPLOGISTIC Procedure`, PDF pp. 4737–4802. Tasks
 
 <a id="stat-hplogistic-003"></a>
 
-### [PARK] STAT-HPLOGISTIC-003 — HPLOGISTIC — CLASS / MODEL
+### [DOING @dev7] STAT-HPLOGISTIC-003 — HPLOGISTIC — CLASS / MODEL
 
 - Source: S154 / Chapter 61 / `CLASS Statement` (PDF p. 4752); S154 / Chapter 61 / `MODEL Statement` (PDF pp. 4753–4760).
 - Scope: Implement CLASS; MODEL. Implement the syntax and model semantics allowed by this procedure, using shared effect/parameterization support only for forms documented as supported.
@@ -12364,7 +12364,7 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 
 <a id="stat-power-005"></a>
 
-### [TODO] STAT-POWER-005 — POWER — ONESAMPLEMEANS / ONEWAYANOVA / PAIREDFREQ
+### [DOING @dev1] STAT-POWER-005 — POWER — ONESAMPLEMEANS / ONEWAYANOVA / PAIREDFREQ
 
 - Source: S154 / Chapter 96 / `ONESAMPLEMEANS Statement` (PDF pp. 7780–7786); S154 / Chapter 96 / `ONEWAYANOVA Statement` (PDF pp. 7786–7791); S154 / Chapter 96 / `PAIREDFREQ Statement` (PDF pp. 7791–7799).
 - Scope: Implement ONESAMPLEMEANS; ONEWAYANOVA; PAIREDFREQ. This ticket owns the feature's options, defaults, computation, and results as an extension of the basic computational path; the chapter's output tickets handle ODS descriptors and file presentation.
@@ -12423,7 +12423,7 @@ Source: S154, Chapter 96, `The POWER Procedure`, PDF pp. 7733–7988. Tasks in t
 
 <a id="stat-power-010"></a>
 
-### [TODO] STAT-POWER-010 — POWER — Sample Size Adjustment Options / Memory / CPU Time
+### [DOING @dev2] STAT-POWER-010 — POWER — Sample Size Adjustment Options / Memory / CPU Time
 
 - Source: S154 / Chapter 96 / `Sample Size Adjustment Options` (PDF p. 7853); S154 / Chapter 96 / `Memory` (PDF p. 7856); S154 / Chapter 96 / `CPU Time` (PDF pp. 7856–7857).
 - Scope: Implement Sample Size Adjustment Options; Memory; CPU Time. This ticket owns the feature's options, defaults, computation, and results as an extension of the basic computational path; the chapter's output tickets handle ODS descriptors and file presentation.
@@ -16052,7 +16052,7 @@ Source: S154, Chapter 123, `The SURVEYREG Procedure`, PDF pp. 10103–10200. Tas
 
 <a id="stat-surveyreg-001"></a>
 
-### [PARK] STAT-SURVEYREG-001 — SURVEYREG — Data input, variable roles, and basic options
+### [DOING @dev4] STAT-SURVEYREG-001 — SURVEYREG — Data input, variable roles, and basic options
 
 - Source: S154 / Chapter 123 / `PROC SURVEYREG Statement` (PDF pp. 10113–10124); S154 / Chapter 123 / `BY Statement` (PDF pp. 10124–10125); S154 / Chapter 123 / `CLUSTER Statement` (PDF pp. 10126–10127); S154 / Chapter 123 / `REPWEIGHTS Statement` (PDF pp. 10137–10139); S154 / Chapter 123 / `STRATA Statement` (PDF p. 10140); S154 / Chapter 123 / `WEIGHT Statement` (PDF pp. 10141–10142); S154 / Chapter 123 / `Missing Values` (PDF pp. 10142–10143).
 - Scope: Integrate PROC SURVEYREG declarations, basic options, defaults, and execution boundaries; this ticket establishes parameter objects and result interfaces, while later feature tickets implement model-, algorithm-, and output-specific options. Also implement BY; CLUSTER; REPWEIGHTS; STRATA; WEIGHT; Missing Values; apply this procedure's rules for missing values, variable roles, and observation selection.
