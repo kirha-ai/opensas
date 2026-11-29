@@ -1,10 +1,11 @@
 /* expect-rc: 2
  * STAT-STDRATE-001: SAS 9.4 prints FOOTNOTE lines at the bottom of every
- * listing page (reference run 2026-11-29: after 32768 lines under
- * PAGESIZE=MAX); that placement is not implemented, so the step must fail
- * visibly (D-009 gap) instead of dropping the footnote. Invented data.
+ * listing page. opensas places them for an explicit PAGESIZE= under
+ * NOCENTER (stat_stdrate_closeout2.sas); under OPTIONS CENTER the layout is
+ * not verified, so the step must fail visibly (D-009 gap) instead of
+ * misplacing the footnote. Invented data.
  */
-options nodate nonumber nocenter linesize=160 pagesize=max;
+options nodate nonumber center linesize=160 pagesize=max;
 ods graphics off;
 data study; input age $ event total; datalines;
 young 10 1000
