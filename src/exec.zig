@@ -596,6 +596,10 @@ const ExtraSet = struct {
     di: usize = 0, // current source dataset
     ri: usize = 0, // current row within `di`
     slots: []const []usize = &.{}, // per-source column→PDV-slot maps for loadRow (PERF-loadrowdual)
+    // STAT-SETEND-001: per-source IN= flag (null = none). SAS 9.4: 1 for the
+    // source this statement just read, 0 for its other sources, retained
+    // between reads and 0 before the first one.
+    in_vars: []const ?[]const u8 = &.{},
     // STAT-SETEND-001: THIS statement's own END= variable. SAS gives every
     // SET statement its own end flag (`set one end=e1; set two end=e2;` —
     // e1 tracks one, e2 tracks two); the single shared set_end_var let the
@@ -760,7 +764,9 @@ pub const Executor = struct {
     // (extra SETs, nested MERGE/UPDATE). Each is a retained automatic that
     // starts at 0 (a never-executed `if 0 then set b end=e;` leaves e=0 —
     // SAS 9.4 verified) and is written only by its own statement's reads.
-    extra_end_vars: std.ArrayList([]const u8) = .empty,
+    extra_end_vars: std.ArrayList([]const u8) = .empty, // also the extra SETs' IN= flags (same retained-0 automatics)
+    nobs_assigns: usize = 0, // STAT-SETEND-001: desugared `v = _setobs_` statements scan saw (any depth)
+    nobs_static: bool = false, // STAT-SETEND-001: NOBS= vars set once per statement; the desugared assigns are inert
     extra_end_by_node: std.AutoHashMapUnmanaged(*const ast.Stmt, []const u8) = .empty,
     set_point_var: ?[]const u8 = null, // `set a point=i;` → direct-access obs i (BUG-setpoint)
     // BUG-pointredefinesnobs: ALL the datasets point= reads from, in statement
@@ -970,15 +976,16 @@ pub const Executor = struct {
         // if-guarded `set summary;`) as an executable node with its own cursor, and
         // seed its columns AFTER the driver's so output var order stays source order.
         try self.collectExtraSets(program);
-        // STAT-SETEND-001: NOBS= is a per-statement compile-time count in SAS
+        // STAT-SETEND-001: NOBS= is a per-statement COMPILE-TIME count in SAS
         // (`if _n_=1 then set two nobs=n2; set one nobs=n1;` keeps n2=2 on every
-        // iteration — SAS 9.4 verified), but opensas desugars every NOBS= to
-        // `v = _setobs_`, ONE helper stamped by whichever source read last, so a
-        // second source statement silently rewrote it (n2 became 3). Until NOBS=
-        // is per-statement, a step with NOBS= and two or more source statements
-        // is a loud gap (D-009), never a wrong count.
+        // iteration, and a PUT before any read already sees it — SAS 9.4
+        // verified), but the parser desugars every NOBS= to `v = _setobs_`, ONE
+        // helper stamped by whichever source read last, so a second source
+        // statement silently rewrote it. With two or more source statements,
+        // set each NOBS= variable once from ITS statement's data sets and make
+        // the desugared assignments inert. Single-source steps keep the old path.
         if (self.nobs_var != null and (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0))
-            return failGap(self.diags, "NOBS= in a step with more than one SET, MERGE or UPDATE statement is not supported yet", .{});
+            try self.setStaticNobs(program);
 
         // A fatal error while seeding input columns halts the step before any row
         // runs — a char/numeric type conflict (GH#69/#70) or an INPUT-side
@@ -1204,7 +1211,7 @@ pub const Executor = struct {
         try self.freezeNameLists();
         // nobs= must be known BEFORE the step's loops run (BUG-setpoint-doloop) —
         // set it to the source row count up front, not at first read.
-        if (self.nobs_var) |nv| {
+        if (if (self.nobs_static) null else self.nobs_var) |nv| {
             var n: usize = 0;
             if (self.nobs_total) |tot| {
                 n = tot; // multi-source SET total, PHYSICAL counts (GAP-nobsmultisrc, BUG-pointnobs)
@@ -1779,6 +1786,7 @@ pub const Executor = struct {
                 // its bound — SAS makes nobs= available up front (BUG-setpoint-doloop).
                 .assign => |aa| if (aa.value.* == .variable and eqi(aa.value.variable, "_setobs_")) {
                     self.nobs_var = aa.target;
+                    self.nobs_assigns += 1; // STAT-SETEND-001: setStaticNobs must map every one
                     try self.retained.append(self.arena, aa.target); // survive the per-iter reset
                     // PERF-loadrowdual: `_setobs_` itself is stamped once per
                     // source (stampObs), so it too must survive the reset.
@@ -3077,12 +3085,15 @@ pub const Executor = struct {
                 // `\x00end=e`, which leaked into "File  end=e does not exist".
                 const names = self.extra_src_names.get(s) orelse node_names;
                 var dss: std.ArrayList(*Dataset) = .empty;
+                var invs: std.ArrayList(?[]const u8) = .empty;
                 for (names) |name| {
-                    // STAT-SETEND-001: the extra cursor never sets an IN= flag
-                    // (SAS 9.4 sets `set two(in=b);` to 1 on its reads and
-                    // retains it); leaving it missing is silent-wrong — loud gap.
-                    if (try self.inVarOf(name) != null)
-                        return failGap(self.diags, "IN= on a second or conditional SET statement is not supported yet", .{});
+                    // STAT-SETEND-001: this statement's own IN= flags.
+                    const iv = try self.inVarOf(name);
+                    if (iv) |v| {
+                        try self.extra_end_vars.append(self.arena, v);
+                        try self.drops.append(self.arena, v);
+                    }
+                    try invs.append(self.arena, iv);
                     if (try self.resolveDataset(name, true, null)) |src| {
                         try dss.append(self.arena, src);
                         try self.seedColumnsOf(src);
@@ -3094,7 +3105,7 @@ pub const Executor = struct {
                         return error.ExecError;
                     }
                 }
-                try self.extra_sets.append(self.arena, .{ .node = s, .dss = dss.items, .slots = try self.slotsOf(dss.items), .end_var = self.extra_end_by_node.get(s) });
+                try self.extra_sets.append(self.arena, .{ .node = s, .dss = dss.items, .slots = try self.slotsOf(dss.items), .end_var = self.extra_end_by_node.get(s), .in_vars = invs.items });
             },
             // Recurse into IF branches and DO bodies so a conditional SET is
             // found. A source inside a DO body is NESTED (never the driver),
@@ -3166,6 +3177,72 @@ pub const Executor = struct {
         }
     }
 
+    /// STAT-SETEND-001: give every NOBS= variable its OWN statement's count, once,
+    /// before the first iteration. The parser injects `v = _setobs_` right after
+    /// the TOP-LEVEL statement that carries the NOBS=, so each run of those
+    /// assignments belongs to the one source statement inside the preceding
+    /// top-level statement. Anything that does not map one-to-one (two sources
+    /// in one top-level block, an assignment the walk cannot place) fails loud.
+    /// Textual order: a repeated name ends with the LAST statement's count
+    /// (SAS 9.4 verified both ways).
+    fn setStaticNobs(self: *Executor, program: ast.Program) Error!void {
+        self.nobs_static = true;
+        var mapped: usize = 0;
+        var i: usize = 0;
+        while (i < program.len) : (i += 1) {
+            var j = i + 1;
+            while (j < program.len and isNobsAssign(&program[j])) j += 1;
+            if (j == i + 1) continue;
+            var nodes: std.ArrayList(*const ast.Stmt) = .empty;
+            try collectSourceNodes(self.arena, &program[i], &nodes);
+            if (nodes.items.len != 1)
+                return failGap(self.diags, "NOBS= on a statement block holding {d} SET/MERGE/UPDATE statements is not supported yet", .{nodes.items.len});
+            const n = try self.stmtNobs(nodes.items[0]);
+            for (program[i + 1 .. j]) |st| {
+                try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(n) });
+                try self.dropSetControlTemp(st.assign.target);
+                mapped += 1;
+            }
+            i = j - 1;
+        }
+        if (mapped != self.nobs_assigns)
+            return failGap(self.diags, "NOBS= inside a DO block beside another SET/MERGE/UPDATE statement is not supported yet", .{});
+    }
+
+    fn isNobsAssign(s: *const ast.Stmt) bool {
+        return s.* == .assign and s.assign.value.* == .variable and eqi(s.assign.value.variable, "_setobs_");
+    }
+
+    fn collectSourceNodes(a: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(*const ast.Stmt)) Error!void {
+        switch (s.*) {
+            .set, .merge, .update, .modify => try out.append(a, s),
+            .if_ => |f| {
+                if (f.then_branch) |b| try collectSourceNodes(a, b, out);
+                if (f.else_branch) |b| try collectSourceNodes(a, b, out);
+            },
+            .do_ => |d| for (d.body) |*b| try collectSourceNodes(a, b, out),
+            else => {},
+        }
+    }
+
+    /// The physical observation count of one source statement's data sets.
+    fn stmtNobs(self: *Executor, node: *const ast.Stmt) Error!usize {
+        const raw: []const []const u8 = switch (node.*) {
+            .set => |n| n,
+            .merge => |n| n,
+            .update => |n| n,
+            .modify => |n| n,
+            else => return 0,
+        };
+        const names = (try self.expandPrefixes(raw)) orelse raw;
+        var n: usize = 0;
+        for (names) |nm| {
+            if (nm.len > 0 and nm[0] == 0) continue; // end=/point=/updatemode= sentinels
+            if (try self.resolveDataset(nm, false, null)) |ds| n += self.physNobs(ds);
+        }
+        return n;
+    }
+
     /// Read the next observation from an executable (non-driver) SET into the PDV
     /// via its own cursor. Sources concatenate (di/ri). SAS: a SET hitting EOF
     /// ends the DATA step at once — the current obs is NOT output, so return .stop.
@@ -3173,9 +3250,16 @@ pub const Executor = struct {
         while (es.di < es.dss.len) {
             const ds = es.dss[es.di];
             if (es.ri < ds.rowCount()) {
+                // STAT-SETEND-001: starting a data set of a multi-data-set
+                // statement resets every variable that statement reads (SAS 9.4:
+                // `set one; set two one;` shows x=. on the read from two).
+                if (es.ri == 0 and es.dss.len > 1) for (es.dss) |d| for (d.columns.items) |c|
+                    try self.pdv.set(c.name, missingOf(c.type));
                 try io.loadRow(self.pdv, ds, es.ri, es.slots[es.di]);
                 try self.stampObs(ds);
                 es.ri += 1;
+                for (es.in_vars, 0..) |iv, d| if (iv) |v|
+                    try self.pdv.set(v, .{ .num = if (d == es.di) 1 else 0 });
                 // end= (BUG-nestedsetopts): 1 when this read was the last obs.
                 // STAT-SETEND-001: the statement's OWN END= variable.
                 if (es.end_var) |ev| try self.pdv.set(ev, .{ .num = if (extraHasMore(es)) 0 else 1 });
@@ -5012,6 +5096,9 @@ pub const Executor = struct {
     fn runStmt(self: *Executor, s: *const ast.Stmt) Error!Flow {
         switch (s.*) {
             .assign => |a| {
+                // STAT-SETEND-001: the parser's `v = _setobs_` NOBS= desugar is
+                // inert once setStaticNobs fixed v per statement.
+                if (self.nobs_static and a.value.* == .variable and eqi(a.value.variable, "_setobs_")) return .normal;
                 // A combinatorics FUNCTION form (rc = allcomb(...)) mutates its variable
                 // args like the CALL routine and returns a status — handle it before the
                 // plain value assignment (Phase-F-final).
@@ -16216,7 +16303,7 @@ test "D-009 §5c: an unwritten CALL routine exits 2; a misspelled one still exit
     diag.resetGap(); // leave the process-global clean for whatever test runs next
 }
 
-test "STAT-SETEND-001: each SET statement keeps its own END= flag; NOBS=/IN= beside a second source fail loud (rc 2)" {
+test "STAT-SETEND-001: each SET statement keeps its own END=, NOBS= and IN= values" {
     // 1. `set a end=e1; if 0 then set b end=e2;` — e1 tracks a (1 on the last
     // obs, SAS 9.4 verified), e2 is never written and stays 0.
     {
@@ -16254,8 +16341,10 @@ test "STAT-SETEND-001: each SET statement keeps its own END= flag; NOBS=/IN= bes
         try t.expect(out.indexOf("e1") == null); // END= vars are temporary
         try t.expectEqual(@as(u8, 0), rcOf(&f));
     }
-    // 2. NOBS= with a second SET statement: one shared `_setobs_` helper would
-    // give the wrong count → loud gap.
+    // 2. NOBS= beside a second SET statement is the STATEMENT's compile-time
+    // count: `set a; n = _setobs_ (nobs=n desugar); set b;` → n = 2 (a's), not
+    // b's 3 stamped by the later read. 3. IN= on the second SET is 1 after its
+    // read (SAS 9.4 verified).
     {
         diag.resetGap();
         var f = fixture();
@@ -16265,34 +16354,31 @@ test "STAT-SETEND-001: each SET statement keeps its own END= flag; NOBS=/IN= bes
         const aa = f.newDs("a");
         _ = try aa.addColumn("x", .num);
         try aa.appendRow(&.{.{ .num = 1 }});
+        try aa.appendRow(&.{.{ .num = 2 }});
         try f.lib.put("a", aa);
+        const bb = f.newDs("b");
+        _ = try bb.addColumn("y", .num);
+        for (0..3) |k| try bb.appendRow(&.{.{ .num = @floatFromInt(k) }});
+        try f.lib.put("b", bb);
         const na = [_][]const u8{"a"};
+        const nb = [_][]const u8{"b(in=ib)"};
         const prog = [_]ast.Stmt{
             .{ .set = &na },
             .{ .assign = .{ .target = "n", .value = f.vbl("_setobs_") } },
-            .{ .set = &na },
+            .{ .set = &nb },
+            .{ .assign = .{ .target = "nn", .value = f.vbl("n") } },
+            .{ .assign = .{ .target = "fb", .value = f.vbl("ib") } },
         };
         var out = Dataset.init(f.a(), "o");
-        try t.expectError(error.ExecError, x.run(&prog, &out));
-        try t.expectEqual(@as(u8, 2), rcOf(&f));
-    }
-    // 3. IN= on the second SET statement: the extra cursor sets no flag → gap.
-    {
-        diag.resetGap();
-        var f = fixture();
-        defer f.deinit();
-        f.prime();
-        var x = f.exec();
-        const aa = f.newDs("a");
-        _ = try aa.addColumn("x", .num);
-        try aa.appendRow(&.{.{ .num = 1 }});
-        try f.lib.put("a", aa);
-        const na = [_][]const u8{"a"};
-        const nb = [_][]const u8{"a(in=ib)"};
-        const prog = [_]ast.Stmt{ .{ .set = &na }, .{ .set = &nb } };
-        var out = Dataset.init(f.a(), "o");
-        try t.expectError(error.ExecError, x.run(&prog, &out));
-        try t.expectEqual(@as(u8, 2), rcOf(&f));
+        try x.run(&prog, &out);
+        try t.expectEqual(@as(usize, 2), out.rowCount());
+        const cn = out.indexOf("nn").?;
+        const cf = out.indexOf("fb").?;
+        try t.expectEqual(@as(f64, 2), out.rows.items[0][cn].num);
+        try t.expectEqual(@as(f64, 2), out.rows.items[1][cn].num);
+        try t.expectEqual(@as(f64, 1), out.rows.items[1][cf].num);
+        try t.expect(out.indexOf("ib") == null); // IN= vars are temporary
+        try t.expectEqual(@as(u8, 0), rcOf(&f));
     }
     diag.resetGap();
 }

@@ -1,13 +1,9 @@
-/* STAT-SETEND-001 loud gap: NOBS= in a step with two SET statements. SAS 9.4
-   keeps each NOBS= at its own statement's count (n2=2 on every iteration of
-   this step); opensas shares one obs-count helper across statements, so the
-   step stops with an ERROR and rc 2 instead of printing a wrong count.
+/* STAT-SETEND-001 loud gap: SET INDSNAME= (valid SAS 9.4; verified
+   `set one(in=a) indsname=d1;` gives d1=WORK.ONE). opensas does not implement
+   it, so the step stops with an ERROR and rc 2 instead of leaving d1 blank.
    expect-rc: 2 */
 data one; input x @@; datalines;
 1 2 3
 ;
-data two; input y @@; datalines;
-10 20
-;
 data _null_; put 'BEFORE GAP'; run;
-data _null_; if _n_=1 then set two nobs=n2; set one nobs=n1; put n1= n2=; run;
+data _null_; set one indsname=d1; put d1=; run;

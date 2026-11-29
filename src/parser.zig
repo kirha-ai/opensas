@@ -2463,6 +2463,11 @@ pub const Parser = struct {
                 // nobs=v: io.loadRow exposes the source's obs count in `_setobs_`;
                 // desugar `nobs=v` to `v = _setobs_` (injected right after the set).
                 if (optvar.len > 0 and std.ascii.eqlIgnoreCase(base, "nobs")) {
+                    // STAT-SETEND-001: SAS 9.4 rejects NOBS= on UPDATE (and MERGE
+                    // has no NOBS=) — verified: `update a b nobs=nu;` is ERROR
+                    // 22-322; opensas used to accept it and print a count.
+                    if (std.mem.eql(u8, kw, "update") or std.mem.eql(u8, kw, "merge"))
+                        return self.p.diags.fail(error.ParseError, self.p.peek().line, kw ++ " option NOBS= is not valid", .{});
                     const rhs = try self.p.arena.create(ast.Expr);
                     rhs.* = .{ .variable = "_setobs_" };
                     try self.pending.append(self.p.arena, .{ .assign = .{ .target = optvar, .value = rhs } });
@@ -4330,6 +4335,13 @@ test "SET/MERGE unknown option (KEY=/CUROBS=) fails LOUD; supported ones stay qu
         var dg = diag.Diagnostics.init(a);
         try testing.expectError(error.ParseError, prog(a, &dg, src));
         try testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), dg.hasErrors()));
+    }
+    // …and NOBS= on MERGE/UPDATE is a user error in SAS 9.4 (ERROR 22-322) → rc 1.
+    for ([_][]const u8{ "merge a b nobs=n;", "update a b nobs=n;" }) |src| {
+        diag.resetGap();
+        var dg = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &dg, src));
+        try testing.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), dg.hasErrors()));
     }
     diag.resetGap();
 
