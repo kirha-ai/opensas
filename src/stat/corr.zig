@@ -611,6 +611,12 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
         try out.appendSlice(a, "The CORR Procedure\n\n");
         const header_end = out.items.len;
         var start = header_end;
+        if (sasLayout(s, g)) {
+            // STAT-CORRPRINT-001: SAS 9.4 listing for the verified shape.
+            out.shrinkRetainingCapacity(header_start);
+            try renderSas(a, out, s, g, tables);
+            continue;
+        }
         if (s.with.len > 0) {
             try out.appendSlice(a, try std.fmt.allocPrint(a, "{d} With Variables:", .{s.with.len}));
             for (s.with) |c| try out.appendSlice(a, try std.fmt.allocPrint(a, " {s}", .{s.ds.columns.items[c].name}));
@@ -690,6 +696,154 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
         }
         try out.append(a, '\n');
     }
+}
+/// STAT-CORRPRINT-001: the SAS 9.4 layout is emitted only for the shape that
+/// real SAS runs verified (Pearson, optional SSCP/CSSCP/COV, no WITH/PARTIAL/
+/// WEIGHT/FREQ/BY, short unlabelled names, one common N >= 3, magnitudes in
+/// the fixed-decimal ranges below, tables no wider than 90 columns).
+/// ponytail: every other shape keeps the older one-token-per-cell listing;
+/// its SAS layout (D-format fallbacks, splitting at LINESIZE, rank tables,
+/// N rows) is unverified and stays a disclosed gap of this ticket.
+fn sasLayout(s: Spec, g: Group) bool {
+    const o = s.options;
+    if (!o.pearson or o.nocorr or o.noprob or o.nosimple or o.ranked or o.simple_median) return false;
+    if (o.spearman or o.kendall or o.hoeffding or o.alpha or o.polychoric != null or o.polyserial != null or o.fisher != null) return false;
+    if (o.plots.requests.len > 0) return false;
+    if (o.vardef != .df) return false;
+    if (s.with.len > 0 or s.partial.len > 0 or s.weight != null or s.freq != null or s.by.len > 0 or g.by_values != null) return false;
+    if (s.vars.len < 2) return false;
+    const ls = @import("../io.zig").global_linesize;
+    if (ls != 0 and ls < 90) return false;
+    for (s.vars) |c| {
+        const col = s.ds.columns.items[c];
+        if (col.name.len > 8 or col.label != null) return false;
+    }
+    if (stubWidth(s) + 18 * s.vars.len > 90) return false;
+    if (g.simple.len != s.vars.len) return false;
+    const n = g.simple[0].n;
+    if (n < 3 or n != @floor(n)) return false;
+    for (g.simple) |v| {
+        if (v.n != n) return false;
+        for ([_]f64{ v.mean, v.stddev, v.sum, v.minimum, v.maximum }) |x| {
+            if (!std.math.isFinite(x)) return false;
+            if (x != 0 and (@abs(x) < 0.001 or @abs(x) >= 1000)) return false;
+        }
+    }
+    for (g.pairs) |p| {
+        if (p.n != n or !std.math.isFinite(p.r) or !std.math.isFinite(p.covariance)) return false;
+        if (p.row != p.column and !std.math.isFinite(p.p)) return false;
+    }
+    inline for (.{ "sscp", "csscp", "cov" }) |kind| {
+        if (@field(o, kind) and matrixDecimals(g, kind) == null) return false;
+    }
+    return true;
+}
+fn stubWidth(s: Spec) usize {
+    var w: usize = 1;
+    for (s.vars) |c| w = @max(w, s.ds.columns.items[c].name.len);
+    return w;
+}
+fn matrixValue(p: Pair, comptime kind: []const u8) f64 {
+    return if (comptime eq(kind, "cov")) p.covariance else if (comptime eq(kind, "csscp")) p.cross else p.sscp;
+}
+/// SAS 9.4 prints each moment matrix with one decimal count: ten digits
+/// minus the integer digits of the largest magnitude (verified for maxima
+/// 6.5 .. 3275). Other ranges switch to per-value BEST-like text: unverified.
+fn matrixDecimals(g: Group, comptime kind: []const u8) ?usize {
+    var m: f64 = 0;
+    for (g.pairs) |p| m = @max(m, @abs(matrixValue(p, kind)));
+    if (!(m >= 1 and m < 10000)) return null;
+    const digits: usize = @intFromFloat(@floor(std.math.log10(m)) + 1);
+    return 10 - digits;
+}
+fn center(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    const w = @max(width, text.len);
+    try out.appendNTimes(a, ' ', (w - text.len) / 2);
+    try out.appendSlice(a, text);
+    try out.append(a, '\n');
+}
+fn padLeft(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
+    try out.appendSlice(a, text);
+}
+fn padRight(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    try out.appendSlice(a, text);
+    if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
+}
+fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
+    const k = s.vars.len;
+    const names = s.ds.columns.items;
+    // The SAS page starts with one blank line; earlier opensas output already
+    // ends with one, so the separator is not doubled.
+    // ponytail: the page-eject blank before a TITLE line is the shared page
+    // model's (not emitted here).
+    const page_start = out.items.len;
+    if (!std.mem.endsWith(u8, out.items, "\n\n")) try out.append(a, '\n');
+    try out.appendSlice(a, "The CORR Procedure\n\n");
+    const header_end = out.items.len;
+    defer if (out.items.len == header_end) out.shrinkRetainingCapacity(page_start);
+    var start = out.items.len;
+    try out.appendSlice(a, try std.fmt.allocPrint(a, "{d:>4}  Variables:    ", .{k}));
+    for (s.vars) |c| {
+        try out.appendSlice(a, names[c].name);
+        try out.appendNTimes(a, ' ', 9 - names[c].name.len);
+    }
+    try out.append(a, '\n');
+    try tables.finish(a, out, start, "VarInformation");
+    const stub = stubWidth(s);
+    inline for (.{ "sscp", "csscp", "cov" }) |kind| {
+        if (@field(s.options, kind)) {
+            start = out.items.len;
+            const width = stub + 18 * k;
+            try out.appendSlice(a, "\n\n");
+            const title = if (comptime eq(kind, "cov")) try std.fmt.allocPrint(a, "Covariance Matrix, DF = {d:.0}", .{g.pairs[0].divisor}) else if (comptime eq(kind, "csscp")) "CSSCP Matrix" else "SSCP Matrix";
+            try center(a, out, title, width);
+            try out.appendSlice(a, " \n");
+            try out.appendNTimes(a, ' ', stub);
+            for (s.vars) |c| try padLeft(a, out, names[c].name, 18);
+            try out.appendSlice(a, "\n\n");
+            const d = matrixDecimals(g, kind).?;
+            for (0..k) |i| {
+                try padRight(a, out, names[s.vars[i]].name, stub);
+                for (g.pairs[i * k ..][0..k]) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ matrixValue(p, kind), d }), 18);
+                try out.append(a, '\n');
+            }
+            try tables.finish(a, out, start, if (comptime eq(kind, "csscp")) "Csscp" else if (comptime eq(kind, "sscp")) "Sscp" else "Cov");
+        }
+    }
+    start = out.items.len;
+    try out.appendSlice(a, "\n\n");
+    try center(a, out, "Simple Statistics", 90);
+    try out.appendSlice(a, " \nVariable           N          Mean       Std Dev           Sum       Minimum       Maximum\n\n");
+    for (g.simple) |v| {
+        const nm = names[v.column].name;
+        try out.appendSlice(a, nm);
+        try out.appendNTimes(a, ' ', 8 - nm.len);
+        try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{v.n}), 12);
+        for ([_]f64{ v.mean, v.stddev, v.sum, v.minimum, v.maximum }) |x| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.5}", .{x}), 14);
+        try out.append(a, '\n');
+    }
+    try tables.finish(a, out, start, "SimpleStats");
+    start = out.items.len;
+    const width = stub + 14 * k;
+    try out.appendSlice(a, "\n\n");
+    const title = try std.fmt.allocPrint(a, "Pearson Correlation Coefficients, N = {d:.0} ", .{g.simple[0].n});
+    try center(a, out, title, width);
+    try center(a, out, "Prob > |r| under H0: Rho=0", @max(width, title.len));
+    try out.appendSlice(a, " \n");
+    try out.appendNTimes(a, ' ', stub);
+    for (s.vars) |c| try padLeft(a, out, names[c].name, 14);
+    try out.appendSlice(a, "\n\n");
+    for (0..k) |i| {
+        const ps = g.pairs[i * k ..][0..k];
+        try padRight(a, out, names[s.vars[i]].name, stub);
+        for (ps) |p| try padLeft(a, out, try number(a, p.r, false), 14);
+        try out.append(a, '\n');
+        try out.appendNTimes(a, ' ', stub);
+        for (ps, 0..) |p, j| try padLeft(a, out, if (i == j) "" else try number(a, p.p, true), 14);
+        try out.appendSlice(a, "\n\n");
+    }
+    try tables.finish(a, out, start, "PearsonCorr");
 }
 /// BEST=/RANK change the listing for each response separately. OUTP/OUTS
 /// still consume the complete coefficient matrix in variable order.
@@ -778,6 +932,23 @@ const Testing = struct {
         });
     }
 };
+test "STAT-CORRPRINT-001 moment matrix decimals and verified-shape gate" {
+    const mk = struct {
+        var buf: [4]Pair = undefined;
+        fn group(values: []const f64) Group {
+            for (values, 0..) |v, i| buf[i] = .{ .row = 0, .column = i, .covariance = v, .cross = v, .sscp = v };
+            return .{ .by_values = null, .simple = &.{}, .pairs = buf[0..values.len] };
+        }
+    };
+    // SAS 9.4: max 3275 -> 6 decimals, 604.9 -> 7, 54.99 -> 8, 6.5 -> 9.
+    try std.testing.expectEqual(@as(?usize, 6), matrixDecimals(mk.group(&.{ 650, -3275, 120 }), "sscp"));
+    try std.testing.expectEqual(@as(?usize, 7), matrixDecimals(mk.group(&.{ 49, 604.9166 }), "csscp"));
+    try std.testing.expectEqual(@as(?usize, 8), matrixDecimals(mk.group(&.{ 13, 54.99 }), "cov"));
+    try std.testing.expectEqual(@as(?usize, 9), matrixDecimals(mk.group(&.{ 0.0001378, -0.4225, 6.5 }), "cov"));
+    // SAS switches to per-value text (1.0206E12, 3.3333333E-9): not in the gate.
+    try std.testing.expectEqual(@as(?usize, null), matrixDecimals(mk.group(&.{ 1.0206e12, 166.0625 }), "sscp"));
+    try std.testing.expectEqual(@as(?usize, null), matrixDecimals(mk.group(&.{ 3.3e-8, 1.6e-8 }), "cov"));
+}
 test "CORR SAS reference Pearson, p-value, descriptions and variable order" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
