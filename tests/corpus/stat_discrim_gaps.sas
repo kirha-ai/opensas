@@ -3,7 +3,9 @@
  * fail visibly (D-009 rc 2) with no listing: POOL=NO (quadratic), METHOD=
  * NPAR, CROSSVALIDATE, OUT=, PRIORS PROPORTIONAL, TESTCLASS, a TYPE=CORR
  * input data set (_TYPE_ variable), a singular pooled covariance matrix
- * and a numeric CLASS variable with a missing value. Invented data.
+ * (a numeric CLASS variable with a missing value is analysed since the
+ * STAT-DISCRIM-001 close-out, SAS 9.4 run; see stat_discrim_missing.sas).
+ * Invented data.
  */
 options nosyntaxcheck;
 data nums; input g y1 y2 @@; datalines;
@@ -19,5 +21,3 @@ data tc; set nums; length _type_ $8; _type_ = 'MEAN'; run;
 proc discrim data=tc; class g; var y1 y2; run;
 data sg; set nums; y3 = y1 + y2; run;
 proc discrim data=sg; class g; var y1 y2 y3; run;
-data mg; set nums; if _n_ = 1 then g = .; run;
-proc discrim data=mg; class g; var y1 y2; run;

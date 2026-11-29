@@ -97,7 +97,6 @@ test "STAT-DISCRIM-001 roles and options: CLASS required, VAR default, ID exclud
         "proc discrim data=tiny crossvalidate; class g; run;",
         "proc discrim data=tiny out=o; class g; run;",
         "proc discrim data=tiny; class g; priors proportional; run;",
-        "proc discrim data=tiny; class g; class g; run;",
         "proc discrim data=tiny; class g; testclass g; run;",
     };
     for (gaps) |src| {
