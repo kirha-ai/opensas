@@ -273,6 +273,7 @@ test {
     _ = @import("stat/glmmod.zig");
     _ = @import("stat/logistic.zig");
     _ = @import("stat/genmod.zig");
+    _ = @import("stat/genmod_ods.zig");
     _ = @import("stat/class_levels.zig");
     _ = @import("stat/probit.zig");
     _ = @import("stat/sgscatter.zig");

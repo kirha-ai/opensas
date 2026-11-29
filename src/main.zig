@@ -425,8 +425,12 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
         if (sas.reg.continuationStart(toks)) {
             const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
             var discard: std.ArrayList(u8) = .empty;
-            const output = if (ods_listing.accepts("reg")) ctx.out else &discard;
-            if (!try session.continuation(pcx, output, toks)) ctx.reg_session = null;
+            // STAT-ODSSEL-001: REG does not route its objects; see runProc.
+            const named = ods_listing.open and ods_listing.named() and !ods_listing.onlyGraphs();
+            const output = if (!named and ods_listing.accepts("reg")) ctx.out else &discard;
+            const more = try session.continuation(pcx, output, toks);
+            if (!more) ctx.reg_session = null;
+            if (named and discard.items.len > 0) return sas.proc.failGap(ctx.diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC reg; its listing was not printed", .{});
             return;
         }
     }
@@ -3147,14 +3151,36 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const resolved: []const []const u8 = if (eqi(proc, "print")) &.{ "var", "id" } else if (eqi(proc, "means")) &.{"var"} else &.{};
     try sas.parser.nameRangeGuard(toks, diags, !base_lists, resolved);
     var discard: std.ArrayList(u8) = .empty;
-    const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents");
+    const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents") or eqi(proc, "genmod");
     // STAT-CONTENTS-001: DATASETS' CONTENTS statement produces the same ODS
     // tables but does not route them — a filtered listing would drop it silently.
     if (eqi(proc, "datasets") and ods_listing.open and ods_listing.filtered() and ods_listing.overall != .none and ods_listing.destination != .none and procHasStmt(toks, "contents"))
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE routing of the PROC DATASETS CONTENTS statement is not implemented", .{});
     if (ods_listing.trace != null and !routed and ods_listing.accepts(proc))
         return sas.proc.failGap(diags, 0, "ODS TRACE: object metadata is not implemented for PROC {s}", .{proc});
-    const visible = if (routed) ods_listing.open else ods_listing.accepts(proc);
+    // STAT-ODSSEL-001: a procedure that does not route its listing objects
+    // cannot honour an ODS SELECT/EXCLUDE list of object names: its listing
+    // is held back and, when it printed anything, the step fails loudly
+    // instead of listing nothing (SELECT) or everything (EXCLUDE). The Base
+    // reporting procedures below produce only Print, Summary, Report, Table
+    // and SQL_Results, none of them a selectable name, so dropping (SELECT)
+    // or keeping (EXCLUDE) their whole listing is what SAS 9.4 does (verified,
+    // STAT-ODSSEL-001 runs: PRINT, MEANS, REPORT, TABULATE, SQL).
+    const whole_listing = for ([_][]const u8{ "print", "means", "summary", "report", "tabulate", "sql" }) |b| {
+        if (eqi(proc, b)) break true;
+    } else false;
+    // CANDISC, HPCANDISC, DISCRIM and ACECLUS test each table against the
+    // list themselves; their EXCLUDE listings are SAS-verified fixtures, their
+    // SELECT listings are not (they used to print nothing), so SELECT stays loud.
+    const self_excluding = for ([_][]const u8{ "candisc", "hpcandisc", "discrim", "aceclus" }) |b| {
+        if (eqi(proc, b)) break true;
+    } else false;
+    const selecting = ods_listing.overall == .select or ods_listing.destination == .select;
+    const unrouted_named = !routed and !whole_listing and ods_listing.open and ods_listing.named() and !(self_excluding and !selecting) and
+        // A list of graph names only leaves the tables as before: SELECT
+        // drops them, EXCLUDE keeps them (graphs route in graphics_svg.zig).
+        !ods_listing.onlyGraphs();
+    const visible = if (routed) ods_listing.open else !unrouted_named and ods_listing.accepts(proc);
     const out = if (visible) listing_out else &discard;
     const graph_sink = if (native_graphics_session) |graphics| graphics.sink() else null;
     const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0] };
@@ -4123,6 +4149,8 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
 
     if (native_graphics_session) |graphics| try graphics.flush();
     try ods_capture.finish(lib, diags);
+    if (unrouted_named and discard.items.len > titles_end)
+        return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC {s}; its listing was not printed", .{proc});
     if (ods_listing.filtered() and out.items.len == titles_end) {
         out.shrinkRetainingCapacity(titles_start);
     } else if (listing and !print_bysubst) try g.emitFootnotes(a, out);

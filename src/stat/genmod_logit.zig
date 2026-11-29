@@ -23,6 +23,7 @@ const genmod = @import("genmod.zig");
 const classes = @import("class_levels.zig");
 const io = @import("../io.zig");
 const kernel = @import("genmod_binomial.zig");
+const ods = @import("genmod_ods.zig");
 const chiTail = @import("logistic_fit.zig").chiTail;
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
@@ -232,9 +233,11 @@ fn lagrange(a: A, x: []const f64, r: []const f64, n: []const f64, f: kernel.Fit)
     return u * u / d;
 }
 
-fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits, r: Result) !void {
+fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits, r: Result, marks: *ods.Marks, omit_note: bool) !void {
     const ds = s.input.ds;
     try out.appendSlice(a, "\nThe GENMOD Procedure\n\n");
+    marks.header_end = out.items.len;
+    try marks.mark(a, out, "ModelInfo");
     const upper = try std.ascii.allocUpperString(a, s.data_name);
     const data_name = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{upper}) else upper;
     const info: []const [2][]const u8 = if (r.binary != null) &.{
@@ -265,7 +268,9 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         try padLeft(a, out, row[1], value_width + 4);
         try out.append(a, '\n');
     }
-    try out.print(a, "\n\nNumber of Observations Read{d:>12}\nNumber of Observations Used{d:>12}\nNumber of Events           {d:>12.0}\nNumber of Trials           {d:>12.0}\n\n\n", .{ sel.read, sel.used, r.events, r.trials });
+    try out.appendSlice(a, "\n\n");
+    try marks.mark(a, out, "NObs");
+    try out.print(a, "Number of Observations Read{d:>12}\nNumber of Observations Used{d:>12}\nNumber of Events           {d:>12.0}\nNumber of Trials           {d:>12.0}\n\n\n", .{ sel.read, sel.used, r.events, r.trials });
 
     if (s.class.len > 0) {
         var name_width: usize = 5;
@@ -283,6 +288,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
             widest = @max(widest, text.items.len);
             try values.append(a, text.items);
         }
+        try marks.mark(a, out, "ClassLevels");
         try centeredFloor(a, out, "Class Level Information", name_width + 16 + widest);
         try out.appendSlice(a, " \n");
         try padRight(a, out, "Class", name_width);
@@ -299,6 +305,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         // column is as wide as the response name or its widest level.
         const name = ds.columns.items[s.response].name;
         const w = @max(name.len, @max(b.labels[0].len, b.labels[1].len));
+        try marks.mark(a, out, "ResponseProfile");
         try centeredFloor(a, out, "Response Profile", 25 + w);
         try out.appendSlice(a, " \n Ordered");
         try padLeft(a, out, "Total", w + 17);
@@ -311,10 +318,15 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
             try out.print(a, "{d:>13.0}\n", .{count});
         }
         try out.append(a, '\n');
+        // SAS 9.4 (verified, STAT-ODSSEL-001): the modeling note belongs to no
+        // selected table; an ODS SELECT list omits it.
         // ponytail: an unset LINESIZE uses 132, as factor.zig does.
-        try wrapped(a, out, b.note, if (io.global_linesize == 0) 132 else io.global_linesize);
-        try out.appendSlice(a, "\n\n");
+        if (omit_note) try out.append(a, '\n') else {
+            try wrapped(a, out, b.note, if (io.global_linesize == 0) 132 else io.global_linesize);
+            try out.appendSlice(a, "\n\n");
+        }
     } else {
+        try marks.mark(a, out, "ResponseProfile");
         try centered(a, out, "Response Profile", 33);
         try out.appendSlice(a, " \n Ordered    Binary          Total\n   Value    Outcome     Frequency\n\n");
         try out.print(a, "       1    Event   {d:>13.0}\n       2    Nonevent{d:>13.0}\n\n\n", .{ r.events, r.trials - r.events });
@@ -324,6 +336,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     const n: f64 = @floatFromInt(sel.used);
     const k: f64 = @floatFromInt(f.q);
     const df = n - k;
+    try marks.mark(a, out, "ModelFit");
     try centered(a, out, "Criteria For Assessing Goodness Of Fit", 64);
     try out.appendSlice(a, " \nCriterion                     DF           Value        Value/DF\n\n");
     // The scale is held fixed at 1, so the scaled statistics equal the unscaled ones.
@@ -350,6 +363,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         try out.append(a, '\n');
     }
     try out.appendSlice(a, "\n\n");
+    try marks.mark(a, out, "ConvergenceStatus");
     try padRight(a, out, "Algorithm converged.", 75);
     try out.appendSlice(a, "\n\n\n");
 
@@ -362,6 +376,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     };
     // Parameter name, then (with CLASS effects) a 4-blank gap and the level column.
     const lead = name_width + (if (level_width > 0) 4 + level_width else 0);
+    try marks.mark(a, out, "ParameterEstimates");
     try centeredFloor(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", lead + 82);
     try out.appendSlice(a, " \n");
     try out.appendNTimes(a, ' ', lead + 6);
@@ -406,7 +421,9 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try out.appendNTimes(a, ' ', 28);
     try out.appendSlice(a, "\n\nNOTE: The scale parameter was held fixed.\n");
     if (s.noint) {
-        try out.appendSlice(a, "\n\n    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept");
+        try out.appendSlice(a, "\n\n");
+        try marks.mark(a, out, "LagrangeStatistics");
+        try out.appendSlice(a, "    Lagrange Multiplier Statistics\n \nParameter     Chi-Square    Pr > ChiSq\n\nIntercept");
         if (r.lm) |v| {
             try number(a, out, v, 4, 15);
             const pv = chiTail(v, 1);
@@ -596,7 +613,15 @@ fn fitAndRender(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selecti
     // AICC with fewer observations than parameters + 1 is not verified.
     if (sel.used < f.q + 1) return proc.failGap(cx.diags, l0, "PROC GENMOD: AICC with fewer observations than parameters plus one is not verified", .{});
     const lm = if (s.noint) try lagrange(a, x, r, n, f) else null;
-    try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials, .binary = binary, .lm = lm });
+    // STAT-ODSSEL-001 (SAS 9.4, verified): a binary response's modeling note
+    // follows the Response Profile under an ODS EXCLUDE list and is omitted
+    // under an ODS SELECT list; excluding the Response Profile is not verified.
+    if (binary != null and ods.named(cx.listing) and !ods.selecting(cx.listing) and !try ods.accepts(cx.listing, a, "ResponseProfile"))
+        return proc.failGap(cx.diags, l0, "PROC GENMOD: ODS EXCLUDE of the binary Response Profile (modeling note placement) is not verified", .{});
+    var marks: ods.Marks = .{};
+    const start = out.items.len;
+    try render(a, out, s, sel, limits, .{ .full = full, .alias = alias, .reduced = reduced, .fit = f, .lower = lower, .upper = upper, .events = events, .trials = trials, .binary = binary, .lm = lm }, &marks, ods.selecting(cx.listing));
+    try ods.apply(a, out, start, marks, cx.listing);
     if (binary) |b| {
         try cx.diags.note(0, "{s}", .{b.note});
         try cx.diags.note(0, "The Pearson chi-square and deviance are not computed since the AGGREGATE option is not specified.", .{});

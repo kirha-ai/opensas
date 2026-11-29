@@ -32,6 +32,7 @@ const selection = @import("data_selection.zig");
 const fit = @import("genmod_fit.zig");
 const output = @import("genmod_output.zig");
 const logit = @import("genmod_logit.zig");
+const genmod_ods = @import("genmod_ods.zig");
 const chiTail = @import("logistic_fit.zig").chiTail;
 const format = @import("../format.zig");
 const io = @import("../io.zig");
@@ -810,9 +811,11 @@ const z95: f64 = 1.959963984540054;
 /// One BY group's listing: Model Information, Number of Observations,
 /// Criteria For Assessing Goodness Of Fit, the convergence line and Analysis
 /// Of Maximum Likelihood Parameter Estimates (Getting Started, pp.3489–3508).
-fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) !void {
+fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, marks: *genmod_ods.Marks) !void {
     const ds = s.input.ds;
     try out.appendSlice(a, "\nThe GENMOD Procedure\n\n");
+    marks.header_end = out.items.len;
+    try marks.mark(a, out, "ModelInfo");
     const data_name = try modelDataName(a, s);
     var info: std.ArrayList([2][]const u8) = .empty;
     try info.appendSlice(a, &.{
@@ -837,7 +840,9 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
         try padLeft(a, out, row[1], value_width + 4);
         try out.append(a, '\n');
     }
-    try out.print(a, "\n\nNumber of Observations Read{d:>12}\nNumber of Observations Used{d:>12}\n", .{ sel.read, sel.used });
+    try out.appendSlice(a, "\n\n");
+    try marks.mark(a, out, "NObs");
+    try out.print(a, "Number of Observations Read{d:>12}\nNumber of Observations Used{d:>12}\n", .{ sel.read, sel.used });
     // Verified against SAS 9.4: the FREQ sums, the WEIGHT sum (BEST12.) and,
     // when any observation was dropped, "Missing Values" = read - used.
     if (s.frequency != null) try out.print(a, "Sum of Frequencies Read{d:>16}\nSum of Frequencies Used{d:>16}\n", .{ sel.frequency_read, sel.frequency_used });
@@ -854,6 +859,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
     const p: f64 = @floatFromInt(r.p);
     const df = r.n - p;
     const variance = r.scale * r.scale;
+    try marks.mark(a, out, "ModelFit");
     try centered(a, out, "Criteria For Assessing Goodness Of Fit", 64);
     try out.appendSlice(a, " \nCriterion                     DF           Value        Value/DF\n\n");
     // Normal: unit variance function, so Pearson chi-square equals the deviance.
@@ -875,6 +881,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
         try out.append(a, '\n');
     }
     try out.appendSlice(a, "\n\n");
+    try marks.mark(a, out, "ConvergenceStatus");
     try padRight(a, out, "Algorithm converged.", 75);
     try out.appendSlice(a, "\n\n\n");
 
@@ -883,6 +890,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
     const extra = name_width - 9;
     // SAS 9.4 (verified, 20-character parameter names): the title centres over
     // the whole table, name column included.
+    try marks.mark(a, out, "ParameterEstimates");
     try centered(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", name_width + 82);
     try out.appendSlice(a, " \n");
     try out.appendNTimes(a, ' ', extra);
@@ -916,6 +924,9 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit) 
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
+    // STAT-ODSSEL-001: GENMOD routes its listing objects itself (genmod_ods.zig);
+    // object metadata for ODS TRACE is not implemented.
+    if (cx.listing) |l| if (l.open and l.trace != null and l.overall != .none and l.destination != .none) return proc.failGap(cx.diags, 0, "ODS TRACE: object metadata is not implemented for PROC genmod", .{});
     const a = cx.arena;
     const s = try parse(cx, t);
     const ds = s.input.ds;
@@ -1073,8 +1084,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         };
         if (!(r.deviance > 0)) return proc.failGap(cx.diags, l0, "PROC GENMOD: a perfect fit (zero scale) is not verified", .{});
         last_fit = r;
+        // STAT-ODSSEL-001: BY lines under an ODS SELECT/EXCLUDE list are not verified.
+        if (s.by_cols.len > 0 and genmod_ods.named(cx.listing)) return proc.failGap(cx.diags, l0, "PROC GENMOD: ODS SELECT/EXCLUDE with BY groups is not verified", .{});
         if (s.by_cols.len > 0) try by.appendLine(a, &body, ds, group.rows[0], s.by_cols);
-        try render(a, &body, s, sel, link, r);
+        var marks: genmod_ods.Marks = .{};
+        const render_start = body.items.len;
+        try render(a, &body, s, sel, link, r, &marks);
+        try genmod_ods.apply(a, &body, render_start, marks, cx.listing);
         if (result) |created| {
             const request = s.output.?;
             const h = (try output.leverages(a, x, r.mu, p, link)) orelse return proc.failGap(cx.diags, l0, "PROC GENMOD: OUTPUT leverages for a singular weighted cross-product matrix are not verified", .{});

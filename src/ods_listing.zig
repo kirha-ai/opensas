@@ -53,6 +53,24 @@ pub const Listing = struct {
         try d.plainLine(try std.fmt.allocPrint(a, "Output Added:\n-------------\nName:       {s}\n{s}{s}Path:       {s}\n-------------", .{ name, label_line, template_line, path }));
     }
 
+    /// STAT-ODSSEL-001: a SELECT or EXCLUDE list of object names is active.
+    pub fn named(self: Listing) bool {
+        return self.overall == .select or self.overall == .exclude or self.destination == .select or self.destination == .exclude;
+    }
+
+    /// STAT-ODSSEL-001: every name in the active SELECT/EXCLUDE lists is a
+    /// statistical graph, which the native graphics output routes itself.
+    pub fn onlyGraphs(self: Listing) bool {
+        for ([_]List{ self.overall, self.destination }) |list| switch (list) {
+            .select, .exclude => |patterns| for (patterns) |pattern| {
+                const last = if (std.mem.lastIndexOfScalar(u8, pattern, '.')) |dot| pattern[dot + 1 ..] else pattern;
+                if (!@import("stat/graph_ods.zig").known(last)) return false;
+            },
+            else => {},
+        };
+        return true;
+    }
+
     pub fn filtered(self: Listing) bool {
         return !self.open or self.overall != .all or self.destination != .all;
     }
@@ -197,6 +215,7 @@ fn known(name: []const u8) bool {
     if (@import("stat/mixed_ods_route.zig").known(name)) return true;
     for (candisc_names) |n| if (eq(name, n)) return true;
     for(npar_names) |n| if(eq(name,n)) return true;
+    if (@import("stat/genmod_ods.zig").known(name)) return true;
     if (eq(name, "Position")) return true; // STAT-CONTENTS-001: PROC CONTENTS VARNUM table
     return identity(name) != null or @import("stat/graph_ods.zig").known(name);
 }
