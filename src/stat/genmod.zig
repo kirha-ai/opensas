@@ -48,6 +48,8 @@ pub const ClassOption = struct {
     order: ?classes.Order = null,
     descending: bool = false,
     ref: ?classes.Reference = null,
+    /// MISSING: blank (character) values form a level (SAS 9.4 verified).
+    missing: bool = false,
 };
 pub const Check = enum { covariates, none, all };
 
@@ -78,8 +80,10 @@ pub const Spec = struct {
     /// STAT-GENMOD-004 response variable options (p.3545): MODEL y(DESCENDING),
     /// y(EVENT='c'), y(REF='c'). The quoted category is the formatted value.
     response_descending: bool = false,
-    response_event: ?[]const u8 = null,
-    response_ref: ?[]const u8 = null,
+    response_event: ?classes.Reference = null,
+    response_ref: ?classes.Reference = null,
+    /// STAT-GENMOD-003 response option ORDER= (overrides RORDER=).
+    response_order: ?classes.Order = null,
     // Roles.
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
@@ -187,7 +191,11 @@ fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: usize, item: *ClassOpt
         if (global and kw(t, i + 2, "glm")) return i + 3;
         return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: CLASS PARAM= other than the global PARAM=GLM is not implemented (STAT-GENMOD-003)", .{});
     }
-    if (oneOf(option, &.{ "missing", "truncate", "cprefix", "lprefix" }))
+    if (eq(option, "missing")) {
+        item.missing = true;
+        return i + 1;
+    }
+    if (oneOf(option, &.{ "truncate", "cprefix", "lprefix" }))
         return proc.failGap(cx.diags, t[i].line, "PROC GENMOD: the CLASS option {s} is not implemented (STAT-GENMOD-003)", .{option});
     return invalid(cx, t, i);
 }
@@ -438,29 +446,36 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 j += 2;
             }
             // p.3544: MODEL response <(variable-options)> = ...
-            // STAT-GENMOD-004 (SAS 9.4, verified): DESCENDING, EVENT='c' and
-            // REF='c'; ORDER=, keyword EVENT=/REF= forms and repeats stay gaps.
+            // SAS 9.4 (verified, STAT-GENMOD-004 and STAT-GENMOD-003 runs of
+            // 2026-11-29): DESCENDING, ORDER=, EVENT= and REF= with a quoted
+            // level or FIRST/LAST, several together. A repeated option and
+            // EVENT= with REF= stay gaps.
             s.response_descending = false;
             s.response_event = null;
             s.response_ref = null;
+            s.response_order = null;
             if (at(t, j, .lparen)) {
                 if (s.trials != null) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: response variable options with events/trials syntax are not verified (STAT-GENMOD-004)", .{});
                 j += 1;
-                var count: usize = 0;
-                while (j < end and !at(t, j, .rparen)) : (count += 1) {
-                    if (count > 0) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: several response variable options are not verified (STAT-GENMOD-004)", .{});
+                var seen_desc = false;
+                while (j < end and !at(t, j, .rparen)) {
                     if (!at(t, j, .name)) return invalid(cx, t, j);
                     const option = t[j].text;
                     if (eq(option, "descending") or eq(option, "desc")) {
+                        if (seen_desc) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: a repeated response variable option is not verified (STAT-GENMOD-003)", .{});
+                        seen_desc = true;
                         s.response_descending = true;
                         j += 1;
                     } else if (eq(option, "event") or eq(option, "ref")) {
                         if (!at(t, j + 1, .eq)) return invalid(cx, t, j + 1);
-                        if (!at(t, j + 2, .string)) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: response option {s}= with a keyword value is not implemented (STAT-GENMOD-004)", .{option});
-                        if (eq(option, "event")) s.response_event = t[j + 2].text else s.response_ref = t[j + 2].text;
+                        const value: classes.Reference = if (at(t, j + 2, .string)) .{ .label = std.mem.trimEnd(u8, t[j + 2].text, " ") } else if (kw(t, j + 2, "first")) .first else if (kw(t, j + 2, "last")) .last else return invalid(cx, t, j + 2);
+                        if (s.response_event != null or s.response_ref != null) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: several EVENT=/REF= response options are not verified (STAT-GENMOD-003)", .{});
+                        if (eq(option, "event")) s.response_event = value else s.response_ref = value;
                         j += 3;
-                    } else if (eq(option, "order")) {
-                        return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: the ORDER= response variable option is not implemented (STAT-GENMOD-004)", .{});
+                    } else if (eq(option, "order") and at(t, j + 1, .eq)) {
+                        if (s.response_order != null) return proc.failGap(cx.diags, t[j].line, "PROC GENMOD: a repeated response variable option is not verified (STAT-GENMOD-003)", .{});
+                        s.response_order = try orderValue(cx, t, j + 2);
+                        j += 3;
                     } else return invalid(cx, t, j);
                 }
                 if (!at(t, j, .rparen)) return invalid(cx, t, j);
@@ -590,6 +605,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (item.order == null) item.order = class_global.order;
         if (item.ref == null) item.ref = class_global.ref;
         item.descending = item.descending or class_global.descending;
+        item.missing = item.missing or class_global.missing;
     }
     s.class_options = class_local.items;
     s.effects = effects.items;
@@ -650,6 +666,12 @@ fn applyFormats(cx: proc.ProcCtx, s: *Spec, specs: []const proc.VarSpec, l: usiz
 /// an observation is used only if the response, trials, every MODEL effect
 /// variable and every CLASS variable are nonmissing, the FREQ value truncates
 /// to at least 1, and the WEIGHT value is positive. FREQ is truncated here.
+/// CLASS MISSING is in effect for column `ci` (a CLASS variable).
+fn classMissing(s: Spec, ci: usize) bool {
+    const k = std.mem.indexOfScalar(usize, s.class, ci) orelse return false;
+    return s.class_options.len > k and s.class_options[k].missing;
+}
+
 /// p.3514–3516: DESCENDING reverses the ORDER= order; with the GLM
 /// parameterization REF= then moves the reference level to the end.
 fn reorderLevels(cx: proc.ProcCtx, l: classes.Levels, o: ClassOption, name: []const u8) diag.Error!classes.Levels {
@@ -707,8 +729,8 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         if (w_ok) out.frequency_read += f;
         var miss = selection.missing(row[s.response]);
         if (s.trials) |ci| miss = miss or selection.missing(row[ci]);
-        for (s.effects) |ci| miss = miss or selection.missing(row[ci]);
-        for (s.class) |ci| miss = miss or selection.missing(row[ci]);
+        for (s.effects) |ci| miss = miss or (!classMissing(s, ci) and selection.missing(row[ci]));
+        for (s.class) |ci| miss = miss or (!classMissing(s, ci) and selection.missing(row[ci]));
         for (s.earlier_model) |ci| miss = miss or selection.missing(row[ci]);
         for (s.strata) |item| miss = miss or (!item.missing and selection.missing(row[item.column]));
         if (miss) out.missing += 1;
@@ -729,7 +751,12 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
     const levels = try a.alloc(classes.Levels, s.class.len);
     for (s.class, 0..) |ci, k| {
         const o: ClassOption = if (s.class_options.len > k) s.class_options[k] else .{};
-        levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = o.order orelse s.order, .include_rows = mask, .frequencies = mask_freq, .freq_ties = .shell_formatted });
+        if (o.missing) {
+            // Only blank character levels are verified (their label prints as one blank).
+            if (s.input.ds.columns.items[ci].type == .num) for (kept.items) |ri| if (selection.missing(rows[ri][ci]))
+                return proc.failGap(cx.diags, 0, "PROC GENMOD: CLASS MISSING with a missing numeric value is not verified (STAT-GENMOD-003)", .{});
+        }
+        levels[k] = try classes.build(a, s.input.ds, rows, ci, .{ .order = o.order orelse s.order, .missing = if (o.missing) .include else .exclude, .include_rows = mask, .frequencies = mask_freq, .freq_ties = .shell_formatted });
         levels[k] = try reorderLevels(cx, levels[k], o, s.input.ds.columns.items[ci].name);
     }
     out.levels = levels;
@@ -940,7 +967,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try logit.runBinary(cx, &body, s, selections[0], groups[0].rows, l0);
         return out.appendSlice(a, body.items);
     };
-    if (s.response_descending or s.response_event != null or s.response_ref != null)
+    if (s.response_descending or s.response_event != null or s.response_ref != null or s.response_order != null)
         return proc.failGap(cx.diags, l0, "PROC GENMOD: response variable options outside the binary binomial model are not verified (STAT-GENMOD-004)", .{});
     // STAT-GENMOD-002 fits the Normal model with an identity or log link.
     // Everything else stays a loud gap: nothing is printed for the step.

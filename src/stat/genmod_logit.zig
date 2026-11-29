@@ -275,7 +275,9 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         for (sel.levels) |levels| {
             var text: Out = .empty;
             for (levels.levels) |level| {
-                try text.appendSlice(a, std.mem.trim(u8, level.label, " "));
+                // SAS 9.4 (verified, CLASS MISSING): a blank level prints as one blank.
+                const label = std.mem.trim(u8, level.label, " ");
+                try text.appendSlice(a, if (label.len == 0) " " else label);
                 try text.append(a, ' ');
             }
             widest = @max(widest, text.items.len);
@@ -455,24 +457,28 @@ pub fn runBinary(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Select
     const mask = try a.alloc(bool, rows.len);
     @memset(mask, false);
     for (sel.rows) |ri| mask[ri] = true;
-    const levels = try classes.build(a, ds, rows, s.response, .{ .order = s.rorder, .include_rows = mask, .freq_ties = .shell_formatted });
+    const levels = try classes.build(a, ds, rows, s.response, .{ .order = s.response_order orelse s.rorder, .include_rows = mask, .freq_ties = .shell_formatted });
     if (levels.levels.len > 2) {
         try cx.diags.recoverableErr(l0, "The response variable {s} has {d} levels. A binary response must have two levels.", .{ name, levels.levels.len });
         return cx.diags.fail(error.ParseError, l0, "No valid observations due to invalid or missing values in the response, explanatory, offset, frequency, or weight variable.", .{});
     }
     if (levels.levels.len < 2) return proc.failGap(cx.diags, l0, "PROC GENMOD: a binary response with a single level is not verified (STAT-GENMOD-004)", .{});
-    if ((s.response_event != null or s.response_ref != null) and (s.descending or s.response_descending or s.rorder_given))
-        return proc.failGap(cx.diags, l0, "PROC GENMOD: EVENT=/REF= together with DESCENDING or RORDER= is not verified (STAT-GENMOD-004)", .{});
+    // SAS 9.4 (verified, STAT-GENMOD-003 2026-11-29): the response option
+    // ORDER= overrides RORDER=; DESCENDING reverses that order; EVENT=/REF=
+    // FIRST/LAST then name a position of the reversed order (PROC DESCENDING
+    // with y(EVENT=LAST) models the formatted-first level).
+    const reversed = s.descending or s.response_descending;
     // Ordered value 1 is `first`, the event.
-    var first: usize = if (s.descending or s.response_descending) 1 else 0;
-    const chosen = s.response_event orelse s.response_ref;
-    if (chosen) |c| {
-        const want = std.mem.trimEnd(u8, c, " ");
-        var found: ?usize = null;
-        for (levels.levels, 0..) |level, k| if (std.mem.eql(u8, std.mem.trim(u8, level.label, " "), want)) {
-            found = k;
+    var first: usize = if (reversed) 1 else 0;
+    if (s.response_event orelse s.response_ref) |c| {
+        const k: usize = switch (c) {
+            .first => first,
+            .last => 1 - first,
+            .label => |want| blk: {
+                for (levels.levels, 0..) |level, k| if (std.mem.eql(u8, std.mem.trim(u8, level.label, " "), want)) break :blk k;
+                return proc.failGap(cx.diags, l0, "PROC GENMOD: an EVENT=/REF= category that is not a response level is not verified (STAT-GENMOD-004)", .{});
+            },
         };
-        const k = found orelse return proc.failGap(cx.diags, l0, "PROC GENMOD: an EVENT=/REF= category that is not a response level is not verified (STAT-GENMOD-004)", .{});
         first = if (s.response_event != null) k else 1 - k;
     }
     const r = try a.alloc(f64, sel.used);
