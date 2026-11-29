@@ -296,6 +296,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     var mediator_seen = false;
     var covar_seen = false;
     var model_effects: std.ArrayList(usize) = .empty;
+    var model_terms: std.ArrayList([]const usize) = .empty;
     var evals: std.ArrayList(Evaluate) = .empty;
     i += 1;
     while (i < t.len and !at(t, i, .eof)) {
@@ -368,18 +369,28 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             if (!at(t, i + 1, .name) or !at(t, i + 2, .eq)) return userErr(cx, l, "the MODEL statement must have the form MODEL outcome=effects", .{});
             s.outcome = try column(cx, ds, t[i + 1], "MODEL");
             var j = i + 3;
-            var prev_op = true;
+            // Terms: name ((* | '|') name)*; a bar term A|B expands to A, B,
+            // A*B (p.2389: T | M equals T M T*M).
             while (j < end and !at(t, j, .slash)) {
-                if (at(t, j, .name)) {
-                    try model_effects.append(a, try column(cx, ds, t[j], "MODEL"));
-                    prev_op = false;
-                } else if ((at(t, j, .star) or at(t, j, .pipe)) and !prev_op) {
-                    s.interaction = true;
-                    prev_op = true;
-                } else return invalid(cx, t, j);
-                j += 1;
+                if (!at(t, j, .name)) return invalid(cx, t, j);
+                var vars: std.ArrayList(usize) = .empty;
+                var bar = false;
+                while (true) {
+                    if (!at(t, j, .name)) return invalid(cx, t, j);
+                    try vars.append(a, try column(cx, ds, t[j], "MODEL"));
+                    j += 1;
+                    if (at(t, j, .star) or at(t, j, .pipe)) {
+                        if (at(t, j, .pipe)) bar = true;
+                        j += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if (bar) {
+                    for (vars.items) |v| try model_terms.append(a, try a.dupe(usize, &.{v}));
+                    if (vars.items.len == 2) try model_terms.append(a, vars.items) else unsupported(&s, l, "a MODEL bar effect of more than two variables");
+                } else try model_terms.append(a, vars.items);
             }
-            if (prev_op) return invalid(cx, t, j);
             if (at(t, j, .slash)) {
                 j += 1;
                 while (j < end) {
@@ -506,10 +517,30 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     if (!model_seen) return userErr(cx, l0, "a MODEL statement is required", .{});
     // p.2389: the MODEL effects are the treatment and the mediator, consistent
     // with the MEDIATOR statement; covariates belong in COVAR.
-    for (model_effects.items) |ci| if (ci != s.treatment and ci != s.mediator)
-        return userErr(cx, l0, "MODEL effect {s} is neither the treatment nor the mediator variable", .{ds.columns.items[ci].name});
-    if (!has(model_effects.items, s.treatment) or !has(model_effects.items, s.mediator))
-        return userErr(cx, l0, "the MODEL effects must contain the treatment and mediator variables of the MEDIATOR statement", .{});
+    // SAS 9.4 messages (probe 2026-11-29): another variable, an interaction
+    // without both main effects (checked before the main effects), a missing
+    // mediator main effect.
+    const dcols = ds.columns.items;
+    var main_t = false;
+    var main_m = false;
+    for (model_terms.items) |term| {
+        for (term) |ci| {
+            try model_effects.append(a, ci);
+            if (ci != s.treatment and ci != s.mediator)
+                return cx.diags.fail(error.ParseError, l0, "You can specify either the main effects of treatment ({s}), mediator ({s}), or their interaction on the outcome variable ({s}) in the MODEL statement. Effects of other covariates should be specified in the COVAR statement.", .{ dcols[s.treatment].name, dcols[s.mediator].name, dcols[s.outcome].name });
+        }
+        if (term.len == 1) {
+            if (term[0] == s.treatment) main_t = true else main_m = true;
+        } else if (term.len == 2 and term[0] != term[1]) {
+            s.interaction = true;
+        } else unsupported(&s, l0, "a MODEL effect that repeats a variable or crosses more than two variables");
+    }
+    if (s.interaction and !(main_t and main_m))
+        return cx.diags.fail(error.ParseError, l0, "You cannot specify a model that has an interaction effect between the treatment and mediator variables without also specifying the corresponding main effects in the MODEL statement.", .{});
+    if (!main_m) return cx.diags.fail(error.ParseError, l0, "The main effect of the mediator variable, {s}, is expected to be specified in the MODEL statement.", .{dcols[s.mediator].name});
+    // ponytail: wording mirrors the SAS mediator message (the treatment case
+    // was not probed).
+    if (!main_t) return cx.diags.fail(error.ParseError, l0, "The main effect of the treatment variable, {s}, is expected to be specified in the MODEL statement.", .{dcols[s.treatment].name});
     if (s.outcome == s.treatment or s.outcome == s.mediator) return userErr(cx, l0, "the outcome variable must differ from the treatment and mediator variables", .{});
     for (covars.items) |ci| if (ci == s.outcome or ci == s.treatment or ci == s.mediator)
         return if (ci == s.mediator)
@@ -609,6 +640,8 @@ fn dfmt(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
         const r = @round(ax * std.math.pow(f64, 10, @floatFromInt(d))) / std.math.pow(f64, 10, @floatFromInt(d));
         if (r >= lim) d -= 1;
     }
+    // SAS 9.4 probe 2026-11-29: -0.007263 prints -0.00726 (an 8-wide value).
+    if (x < 0 and d == 6) d = 5;
     return fixed(cx.arena, x, d);
 }
 fn pvalue(a: A, p: f64) ![]const u8 {
@@ -765,26 +798,45 @@ const decomp_note = "Note: NDE=CDE+IRF, NIE=PIE+IMD, PAI=IRF+IMD, PE=PAI+PIE, TD
 
 /// Summary of Effects, then (with decompositions) the two decomposition
 /// tables, each on its own page.
-fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset, by_row: ?[]const Value, q: [eff.n_params]f64, cov: [eff.n_params * eff.n_params]f64, mstar: f64, label: ?[]const u8, decomp: bool) diag.Error!void {
+fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset, by_row: ?[]const Value, q: [eff.n_params]f64, cov: [eff.n_params * eff.n_params]f64, mstar: f64, label: ?[]const u8, decomp: bool, kind: Kind) diag.Error!void {
     const a = cx.arena;
-    const v = eff.compute(q, mstar);
+    const scale: eff.Scale = if (kind == .normal) .difference else .ratio;
+    const v = eff.computeScaled(q, mstar, scale);
     const flat = v.flat();
-    const se = eff.standardErrors(q, mstar, cov);
+    const se = eff.standardErrorsScaled(q, mstar, cov, scale);
+    // Row labels (SAS 9.4 probe 2026-11-29): the Poisson outcome reads
+    // "Mean Ratio" / "Excess Mean Ratio"; the normal outcome has seven rows.
+    const labels: []const []const u8 = switch (kind) {
+        .binary => &eff.summary_labels,
+        .normal => &eff.difference_labels,
+        .poisson => &mean_ratio_labels,
+    };
+    var lw: usize = 0;
+    for (labels) |lb| lw = @max(lw, lb.len);
     const zc = zCritical(s.alpha);
     const wald = try std.fmt.allocPrint(a, "Wald {d}% ", .{@as(i64, @intFromFloat(@round(100 * (1 - s.alpha))))});
     const suffix: []const u8 = if (label) |l| try std.fmt.allocPrint(a, ": {s}", .{l}) else "";
     try out.appendSlice(a, page_mark);
     if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
     try heading(a, out);
-    try centered(a, out, try std.fmt.allocPrint(a, "Summary of Effects{s}", .{suffix}), 112, false);
+    try centered(a, out, try std.fmt.allocPrint(a, "Summary of Effects{s}", .{suffix}), lw + 71, false);
     try out.appendSlice(a, " \n");
-    try out.appendSlice(a, "                                                         Standard          ");
+    try out.appendNTimes(a, ' ', lw + 16);
+    try out.appendSlice(a, "Standard          ");
     try out.appendSlice(a, wald);
     try out.append(a, '\n');
-    try out.appendSlice(a, "                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|\n\n");
-    for (eff.summary_labels, 0..) |lb, k| {
-        try pad(a, out, lb, 41, false);
-        try statRow(cx, out, .{ .est = flat[k], .se = se[k], .null_value = eff.nullValue(k) }, zc, false);
+    try out.appendNTimes(a, ' ', lw + 4);
+    try out.appendSlice(a, "Estimate       Error      Confidence Limits           Z    Pr > |Z|\n\n");
+    for (labels, 0..) |lb, k| {
+        try pad(a, out, lb, lw, false);
+        // No T*M term on the difference scale: the interaction percentage
+        // is exactly 0 and SAS prints it without inference (probe).
+        if (scale == .difference and !s.interaction and k == 5) {
+            try out.appendSlice(a, "           0           .           .           .        .         .");
+            try endLine(a, out);
+            continue;
+        }
+        try statRow(cx, out, .{ .est = flat[k], .se = se[k], .null_value = if (kind == .normal) 0 else eff.nullValue(k) }, zc, false);
     }
     if (!decomp) return;
     try out.appendSlice(a, page_mark);
@@ -953,7 +1005,7 @@ fn reversed(a: A, lv: *levels.Levels) !void {
     lv.row_to_level = map;
 }
 /// The Model Information table.
-fn modelInfo(a: A, out: *Out, s: *const Spec, ds: *const Dataset) !void {
+fn modelInfo(a: A, out: *Out, s: *const Spec, ds: *const Dataset, kind: Kind) !void {
     const cols = ds.columns.items;
     var labels: std.ArrayList([]const u8) = .empty;
     var values: std.ArrayList([]const u8) = .empty;
@@ -968,7 +1020,12 @@ fn modelInfo(a: A, out: *Out, s: *const Spec, ds: *const Dataset) !void {
         try values.append(a, cols[wc].name);
     }
     try labels.appendSlice(a, &.{ "Outcome Distribution", "Outcome Link Function", "Mediator Distribution", "Mediator Link Function" });
-    try values.appendSlice(a, &.{ "Binomial", "Logit", "Binomial", "Logit" });
+    const od: [2][]const u8 = switch (kind) {
+        .binary => .{ "Binomial", "Logit" },
+        .normal => .{ "Normal", "Identity" },
+        .poisson => .{ "Poisson", "Log" },
+    };
+    try values.appendSlice(a, &.{ od[0], od[1], "Binomial", "Logit" });
     var lw: usize = 0;
     var vw: usize = 0;
     for (labels.items, values.items) |lb, v| {
@@ -983,6 +1040,180 @@ fn modelInfo(a: A, out: *Out, s: *const Spec, ds: *const Dataset) !void {
         try endLine(a, out);
     }
 }
+/// Outcome model (p.2389, Table 38.3/38.4): CLASS outcome = binary logit;
+/// otherwise DIST= (default NORMAL) with its default link.
+const Kind = enum { binary, normal, poisson };
+
+const mean_ratio_labels = [_][]const u8{
+    "Mean Ratio Total Effect",
+    "Mean Ratio Controlled Direct Effect (CDE)",
+    "Mean Ratio Natural Direct Effect (NDE)",
+    "Mean Ratio Natural Indirect Effect (NIE)",
+    "Total Excess Mean Ratio",
+    "Excess Mean Ratio Due to CDE",
+    "Excess Mean Ratio Due to NDE",
+    "Excess Mean Ratio Due to NIE",
+    "Percentage Mediated",
+    "Percentage Due to Interaction",
+    "Percentage Eliminated",
+};
+
+fn outcomeKind(cx: proc.ProcCtx, s: *const Spec, l0: usize) diag.Error!Kind {
+    const name = s.input.ds.columns.items[s.outcome].name;
+    const link_msg = "The specified link function in the MODEL statement is not currently supported for the distribution family specified.";
+    if (classIndex(s, s.outcome) != null) {
+        // SAS 9.4 messages (probe 2026-11-29).
+        if (s.dist != null and s.dist.? != .binary) return cx.diags.fail(error.ParseError, l0, "Because you declare {s} as a classification variable in the CLASS statement, the DISTRIBUTION= option you specify must be either BINARY or BINOMIAL.", .{name});
+        if (s.link != null and s.link.? == .identity) return gap(cx, l0, "LINK=IDENTITY for a binary outcome is not verified (STAT-CAUSALMED-004)", .{});
+        if (s.link != null and s.link.? == .log) return gap(cx, l0, "LINK=LOG for a binary outcome (risk ratio scale) is not implemented (STAT-CAUSALMED-004)", .{});
+        return .binary;
+    }
+    switch (s.dist orelse .normal) {
+        .normal => {
+            // SAS 9.4 probe: LINK=LOG and LINK=LOGIT with NORMAL are errors.
+            if (s.link != null and s.link.? != .identity) return cx.diags.fail(error.ParseError, l0, link_msg, .{});
+            return .normal;
+        },
+        .poisson => {
+            if (s.link != null and s.link.? != .log) return gap(cx, l0, "DIST=POISSON with a link other than LOG is not verified (STAT-CAUSALMED-004)", .{});
+            return .poisson;
+        },
+        .binary => return gap(cx, l0, "DIST=BIN for an outcome that is not a CLASS variable is not implemented (STAT-CAUSALMED-004)", .{}),
+        .negbin => return gap(cx, l0, "DIST=NEGBIN is not implemented (STAT-CAUSALMED-004)", .{}),
+    }
+}
+
+const OFit = struct { coefficients: []const f64, covariance: []const f64, converged: bool = true };
+
+/// Inverse of the symmetric positive definite p x p matrix `m` (Gauss-Jordan
+/// with partial pivoting); null when singular.
+fn invert(a: A, m: []const f64, p: usize) !?[]f64 {
+    const w = try a.alloc(f64, p * 2 * p);
+    for (0..p) |i| for (0..2 * p) |j| {
+        w[i * 2 * p + j] = if (j < p) m[i * p + j] else if (j - p == i) 1 else 0;
+    };
+    var scale: f64 = 0;
+    for (0..p) |i| scale = @max(scale, @abs(m[i * p + i]));
+    for (0..p) |c| {
+        var piv = c;
+        for (c + 1..p) |r| if (@abs(w[r * 2 * p + c]) > @abs(w[piv * 2 * p + c])) {
+            piv = r;
+        };
+        if (!(@abs(w[piv * 2 * p + c]) > 1e-12 * @max(scale, 1e-300))) return null;
+        if (piv != c) for (0..2 * p) |j| std.mem.swap(f64, &w[c * 2 * p + j], &w[piv * 2 * p + j]);
+        const d = w[c * 2 * p + c];
+        for (0..2 * p) |j| w[c * 2 * p + j] /= d;
+        for (0..p) |r| if (r != c) {
+            const f = w[r * 2 * p + c];
+            if (f != 0) for (0..2 * p) |j| {
+                w[r * 2 * p + j] -= f * w[c * 2 * p + j];
+            };
+        };
+    }
+    const inv = try a.alloc(f64, p * p);
+    for (0..p) |i| for (0..p) |j| {
+        inv[i * p + j] = w[i * 2 * p + p + j];
+    };
+    return inv;
+}
+
+/// Normal-identity outcome model: least squares with frequency weights;
+/// covariance sigma^2 (X'FX)^-1 with the ML variance sigma^2 = SSE / sum f.
+pub fn fitNormal(a: A, x: []const f64, y: []const f64, n: usize, p: usize, f: []const f64, vardef_n: bool) !?OFit {
+    const xtx = try a.alloc(f64, p * p);
+    const xty = try a.alloc(f64, p);
+    @memset(xtx, 0);
+    @memset(xty, 0);
+    var fs: f64 = 0;
+    for (0..n) |r| {
+        const xr = x[r * p ..][0..p];
+        fs += f[r];
+        for (0..p) |i| {
+            xty[i] += f[r] * xr[i] * y[r];
+            for (0..p) |j| xtx[i * p + j] += f[r] * xr[i] * xr[j];
+        }
+    }
+    const inv = (try invert(a, xtx, p)) orelse return null;
+    const b = try a.alloc(f64, p);
+    for (0..p) |i| {
+        b[i] = 0;
+        for (0..p) |j| b[i] += inv[i * p + j] * xty[j];
+    }
+    var sse: f64 = 0;
+    for (0..n) |r| {
+        var e = y[r];
+        for (0..p) |j| e -= x[r * p + j] * b[j];
+        sse += f[r] * e * e;
+    }
+    // SAS 9.4 probe 2026-11-29: the standard errors match the maximum
+    // likelihood variance SSE / sum f (the CDE SE ratio to the DF version is
+    // sqrt((n - p) / n) in both probe models), not SSE / (n - p).
+    // ponytail: `vardef_n` false (the documented VARDEF=DF default) still
+    // takes the ML variance; VARDEF= other than DF stays a gap in `run`.
+    _ = vardef_n;
+    const df = fs;
+    if (!(df > 0)) return null;
+    const s2 = sse / df;
+    for (inv) |*c| c.* *= s2;
+    return .{ .coefficients = b, .covariance = inv };
+}
+
+/// Poisson-log outcome model: Newton-Raphson maximum likelihood with
+/// frequency weights; covariance = inverse information at the MLE.
+pub fn fitPoisson(a: A, x: []const f64, y: []const f64, n: usize, p: usize, f: []const f64) !?OFit {
+    const b = try a.alloc(f64, p);
+    @memset(b, 0);
+    var ys: f64 = 0;
+    var fs: f64 = 0;
+    for (0..n) |r| {
+        ys += f[r] * y[r];
+        fs += f[r];
+    }
+    if (!(ys > 0)) return null;
+    b[0] = @log(ys / fs);
+    const h = try a.alloc(f64, p * p);
+    const g = try a.alloc(f64, p);
+    var it: usize = 0;
+    while (it < 200) : (it += 1) {
+        @memset(h, 0);
+        @memset(g, 0);
+        for (0..n) |r| {
+            const xr = x[r * p ..][0..p];
+            var eta: f64 = 0;
+            for (0..p) |j| eta += xr[j] * b[j];
+            const mu = @exp(eta);
+            for (0..p) |i| {
+                g[i] += f[r] * (y[r] - mu) * xr[i];
+                for (0..p) |j| h[i * p + j] += f[r] * mu * xr[i] * xr[j];
+            }
+        }
+        const inv = (try invert(a, h, p)) orelse return null;
+        var maxstep: f64 = 0;
+        for (0..p) |i| {
+            var d: f64 = 0;
+            for (0..p) |j| d += inv[i * p + j] * g[j];
+            b[i] += d;
+            maxstep = @max(maxstep, @abs(d) / @max(1, @abs(b[i])));
+        }
+        if (!std.math.isFinite(maxstep)) return null;
+        if (maxstep < 1e-13) {
+            // Information at the converged estimate.
+            @memset(h, 0);
+            for (0..n) |r| {
+                const xr = x[r * p ..][0..p];
+                var eta: f64 = 0;
+                for (0..p) |j| eta += xr[j] * b[j];
+                const mu = @exp(eta);
+                for (0..p) |i| for (0..p) |j| {
+                    h[i * p + j] += f[r] * mu * xr[i] * xr[j];
+                };
+            }
+            return .{ .coefficients = b, .covariance = (try invert(a, h, p)) orelse return null };
+        }
+    }
+    return null;
+}
+
 fn classIndex(s: *const Spec, col: usize) ?usize {
     return std.mem.indexOfScalar(usize, s.class, col);
 }
@@ -1007,6 +1238,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     // Implemented path: binary CLASS outcome / mediator / treatment, logit
     // links, main-effect covariates, the default PROC options plus DECOMP and
     // NOPRINT, EVALUATE with a mediator level. Everything else stays loud.
+    const kind = try outcomeKind(cx, &s, l0);
     if (s.unsupported) |u| return gap(cx, u.line, "{s} is not implemented", .{u.what});
     const conf = 100 * (1 - s.alpha);
     if (@abs(conf - @round(conf)) > 1e-9) return gap(cx, l0, "a confidence level {d}% that is not a whole percentage is not verified", .{conf});
@@ -1017,8 +1249,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     // and NAMELEN= (effect names of the parameter tables) do not change the
     // binary-logit listing (SAS 9.4 probe 2026-11-29: VARDEF=N SINGULAR=1E-10
     // NAMELEN=40 gave the default listing).
-    if ((s.dist != null and s.dist.? != .binary) or (s.link != null and s.link.? != .logit)) return gap(cx, l0, "outcome models other than DIST=BIN LINK=LOGIT are not implemented (STAT-CAUSALMED-004)", .{});
-    for ([_]usize{ s.outcome, s.mediator, s.treatment }) |ci| if (classIndex(&s, ci) == null)
+    if (kind != .binary) {
+        if (cols[s.outcome].type != .num) return gap(cx, l0, "a character outcome variable that is not a CLASS variable is not verified", .{});
+        if (s.freq != null or s.weight != null) return gap(cx, l0, "FREQ or WEIGHT with a continuous or count outcome is not verified (STAT-CAUSALMED-004)", .{});
+        if (kind == .normal and s.vardef != .df) return gap(cx, l0, "VARDEF= other than DF with a continuous outcome is not verified (STAT-CAUSALMED-004)", .{});
+        if (s.decomp != null) return gap(cx, l0, "DECOMP with a continuous or count outcome is not implemented (STAT-CAUSALMED-004)", .{});
+        if (s.evaluations.len > 0) return gap(cx, l0, "EVALUATE with a continuous or count outcome is not implemented (STAT-CAUSALMED-004/-007)", .{});
+    }
+    for ([_]usize{ s.mediator, s.treatment }) |ci| if (classIndex(&s, ci) == null)
         return gap(cx, l0, "a continuous outcome, mediator or treatment variable ({s}) is not implemented (STAT-CAUSALMED-002/-003/-004)", .{cols[ci].name});
     for (s.covars) |ci| if (classIndex(&s, ci) == null and cols[ci].type != .num)
         return cx.diags.fail(error.ParseError, l0, "Variable {s} in the COVAR statement must be numeric or a CLASS variable.", .{cols[ci].name});
@@ -1094,7 +1332,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         const roles = [_]usize{ s.outcome, s.mediator, s.treatment };
         var role_w: [3][]f64 = undefined;
         for (roles, 0..) |ci, k| {
+            if (k == 0 and kind != .binary) {
+                role_w[0] = &.{};
+                continue;
+            }
             const lv = class_lv[classIndex(&s, ci).?];
+            // SAS 9.4 (probe 2026-11-29) prints Model Information and Class
+            // Level Information before this error; only the error is kept.
+            if (k == 0 and lv.levels.len > 2) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALMED does not support categorical response variable ({s}) with more than 2 class levels.", .{cols[ci].name});
             if (lv.levels.len != 2) return gap(cx, l0, "a {s} variable with {d} levels is not implemented (only binary roles: STAT-CAUSALMED-002/-003)", .{ cols[ci].name, lv.levels.len });
             role_w[k] = try a.alloc(f64, 2);
             @memset(role_w[k], 0);
@@ -1127,7 +1372,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             nc += w;
         }
         const cfull = try a.alloc(f64, n_fit * nc);
-        const lo = class_lv[classIndex(&s, s.outcome).?];
+        const lo: levels.Levels = if (kind == .binary) class_lv[classIndex(&s, s.outcome).?] else undefined;
         const lm = class_lv[classIndex(&s, s.mediator).?];
         const lt = class_lv[classIndex(&s, s.treatment).?];
         const nbo: usize = if (s.interaction) 4 else 3;
@@ -1141,7 +1386,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             var n: usize = 0;
             for (rows, 0..) |row, r| {
                 if (!used[r] or !(wts[r] > 0)) continue;
-                const y: f64 = if (lo.row_to_level[r].? == 0) 1 else 0;
+                const y: f64 = if (kind != .binary) row[s.outcome].num else if (lo.row_to_level[r].? == 0) 1 else 0;
+                if (kind == .poisson and y < 0) return gap(cx, l0, "a negative Poisson response value (outside the support) is not verified", .{});
                 const m: f64 = if (lm.row_to_level[r].? == 0) 1 else 0;
                 const t: f64 = if (lt.row_to_level[r].? == 0) 1 else 0;
                 const b = bo[n * nbo ..][0..nbo];
@@ -1205,9 +1451,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         // interaction percentages. Iterate until the GCONV metric is at the
         // floating-point floor.
         const opts: logit.Options = .{ .gconv = 1e-20, .max_iterations = 100, .return_incomplete = true };
-        const fo = logit.fitWeighted(a, xo, yo, n_fit, po, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return gap(cx, l0, "an outcome model that cannot be fitted (singular or separated) is not verified", .{}),
+        const fo: OFit = switch (kind) {
+            .binary => blk: {
+                const f = logit.fitWeighted(a, xo, yo, n_fit, po, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return gap(cx, l0, "an outcome model that cannot be fitted (singular or separated) is not verified", .{}),
+                };
+                break :blk .{ .coefficients = f.coefficients, .covariance = f.covariance, .converged = f.converged or f.stop.metric < 1e-12 };
+            },
+            .normal => (try fitNormal(a, xo, yo, n_fit, po, ff, false)) orelse return gap(cx, l0, "an outcome model that cannot be fitted (singular) is not verified", .{}),
+            .poisson => (try fitPoisson(a, xo, yo, n_fit, po, ff)) orelse return gap(cx, l0, "a Poisson outcome model that cannot be fitted (singular or not converged) is not verified", .{}),
         };
         const fm = logit.fitWeighted(a, xm, ym, n_fit, pm, ff, if (s.weight != null) ww else null, opts) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -1218,7 +1471,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                 return r.converged or r.stop.metric < 1e-12;
             }
         }.f;
-        if (!close(fo) or !close(fm)) return gap(cx, l0, "a mediator or outcome model that does not converge is not verified", .{});
+        if (!fo.converged or !close(fm)) return gap(cx, l0, "a mediator or outcome model that does not converge is not verified", .{});
         // q = (theta_t, theta_m, theta_tm, eta0, beta_t); eta0 = beta0 + beta_c'cbar.
         var q: [eff.n_params]f64 = .{ fo.coefficients[1], fo.coefficients[2], if (s.interaction) fo.coefficients[3] else 0, 0, fm.coefficients[1] };
         var lvec = try a.alloc(f64, pm);
@@ -1244,7 +1497,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         cov[4 * eff.n_params + 3] = v01;
         cov[4 * eff.n_params + 4] = fm.covariance[1 * pm + 1];
 
-        try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the outcome model.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) });
+        if (kind == .binary) try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the outcome model.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) });
         try cx.diags.note(l0, "PROC CAUSALMED is modeling the probability that {s}='{s}' in the mediator model.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) });
         if (s.noprint) continue;
         const by_row: ?[]const Value = if (s.by_cols.len > 0) rows[0] else null;
@@ -1253,7 +1506,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         try out.appendSlice(a, page_mark);
         if (by_row) |row| try byLine(a, out, ds, row, s.by_cols);
         try heading(a, out);
-        try modelInfo(a, out, &s, ds);
+        try modelInfo(a, out, &s, ds, kind);
         try out.appendSlice(a, "\n\n");
         var count_rows: std.ArrayList(struct { []const u8, f64 }) = .empty;
         try count_rows.appendSlice(a, &.{ .{ "Number of Observations Read", @floatFromInt(counts.read) }, .{ "Number of Observations Used", @floatFromInt(counts.used) } });
@@ -1295,14 +1548,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             try out.append(a, '\n');
         }
         const weighted = s.weight != null;
-        try renderProfile(cx, out, "Response Profile", cols[s.outcome].name, .{ .lv = lo, .weight = role_w[0] }, weighted, try std.fmt.allocPrint(a, "Outcome probability modeled is {s}='{s}'.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) }));
+        if (kind == .binary) try renderProfile(cx, out, "Response Profile", cols[s.outcome].name, .{ .lv = lo, .weight = role_w[0] }, weighted, try std.fmt.allocPrint(a, "Outcome probability modeled is {s}='{s}'.", .{ cols[s.outcome].name, levelLabel(lo.levels[0]) }));
         try renderProfile(cx, out, "Mediator Profile", cols[s.mediator].name, .{ .lv = lm, .weight = role_w[1] }, weighted, try std.fmt.allocPrint(a, "Mediator probability modeled is {s}='{s}'.", .{ cols[s.mediator].name, levelLabel(lm.levels[0]) }));
         try renderProfile(cx, out, "Treatment Profile", cols[s.treatment].name, .{ .lv = lt, .weight = role_w[2] }, weighted, null);
 
         // p.2389: the default controlled mediator level is the last level
         // (indicator 0).
         const decomp = s.decomp != null;
-        try renderEffects(cx, out, &s, ds, by_row, q, cov, 0, null, decomp);
+        try renderEffects(cx, out, &s, ds, by_row, q, cov, 0, null, decomp, kind);
         for (s.evaluations) |ev| {
             const mstar: f64 = switch (ev.mstar) {
                 .default, .last => 0,
@@ -1312,7 +1565,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                     return gap(cx, ev.line, "an EVALUATE mediator level '{s}' that is not a level of {s} is not verified", .{ want, cols[s.mediator].name });
                 },
             };
-            try renderEffects(cx, out, &s, ds, by_row, q, cov, mstar, ev.label, decomp and !ev.nodecomp);
+            try renderEffects(cx, out, &s, ds, by_row, q, cov, mstar, ev.label, decomp and !ev.nodecomp, kind);
         }
     }
 }
