@@ -218,6 +218,37 @@ const Result = struct {
     lm: ?f64 = null,
 };
 
+/// GLM Class Level Information (levels and values), shared with the Normal
+/// model (SAS 9.4 verified 2026-11-29: same layout for DIST=NORMAL).
+pub fn classTable(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, marks: *ods.Marks) !void {
+    const ds = s.input.ds;
+    var name_width: usize = 5;
+    for (s.class) |ci| name_width = @max(name_width, ds.columns.items[ci].name.len);
+    var values: std.ArrayList([]const u8) = .empty;
+    var widest: usize = 6;
+    for (sel.levels) |levels| {
+        var text: Out = .empty;
+        for (levels.levels) |level| {
+            // SAS 9.4 (verified, CLASS MISSING): a blank level prints as one blank.
+            const label = std.mem.trim(u8, level.label, " ");
+            try text.appendSlice(a, if (label.len == 0) " " else label);
+            try text.append(a, ' ');
+        }
+        widest = @max(widest, text.items.len);
+        try values.append(a, text.items);
+    }
+    try marks.mark(a, out, "ClassLevels");
+    try centeredFloor(a, out, "Class Level Information", name_width + 16 + widest);
+    try out.appendSlice(a, " \n");
+    try padRight(a, out, "Class", name_width);
+    try out.appendSlice(a, "      Levels    Values\n\n");
+    for (s.class, sel.levels, values.items) |ci, levels, text| {
+        try padRight(a, out, ds.columns.items[ci].name, name_width);
+        try out.print(a, "{d:>12}    {s}\n", .{ levels.levels.len, text });
+    }
+    try out.appendSlice(a, "\n\n");
+}
+
 /// Some CLASS variable uses a full-rank PARAM= (then all of them do: see `fitAndRender`).
 fn fullRank(s: genmod.Spec, sel: genmod.Selection) bool {
     for (0..s.class.len) |k| if (fullRef(s, sel, k) != null) return true;
@@ -352,33 +383,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     try marks.mark(a, out, "NObs");
     try out.print(a, "Number of Observations Read{d:>12}\nNumber of Observations Used{d:>12}\nNumber of Events           {d:>12.0}\nNumber of Trials           {d:>12.0}\n\n\n", .{ sel.read, sel.used, r.events, r.trials });
 
-    if (fullRank(s, sel)) try designTable(a, out, s, sel, marks) else if (s.class.len > 0) {
-        var name_width: usize = 5;
-        for (s.class) |ci| name_width = @max(name_width, ds.columns.items[ci].name.len);
-        var values: std.ArrayList([]const u8) = .empty;
-        var widest: usize = 6;
-        for (sel.levels) |levels| {
-            var text: Out = .empty;
-            for (levels.levels) |level| {
-                // SAS 9.4 (verified, CLASS MISSING): a blank level prints as one blank.
-                const label = std.mem.trim(u8, level.label, " ");
-                try text.appendSlice(a, if (label.len == 0) " " else label);
-                try text.append(a, ' ');
-            }
-            widest = @max(widest, text.items.len);
-            try values.append(a, text.items);
-        }
-        try marks.mark(a, out, "ClassLevels");
-        try centeredFloor(a, out, "Class Level Information", name_width + 16 + widest);
-        try out.appendSlice(a, " \n");
-        try padRight(a, out, "Class", name_width);
-        try out.appendSlice(a, "      Levels    Values\n\n");
-        for (s.class, sel.levels, values.items) |ci, levels, text| {
-            try padRight(a, out, ds.columns.items[ci].name, name_width);
-            try out.print(a, "{d:>12}    {s}\n", .{ levels.levels.len, text });
-        }
-        try out.appendSlice(a, "\n\n");
-    }
+    if (fullRank(s, sel)) try designTable(a, out, s, sel, marks) else if (s.class.len > 0) try classTable(a, out, s, sel, marks);
 
     if (r.binary) |b| {
         // SAS 9.4 (verified, STAT-GENMOD-004: value widths 1 and 3): the value

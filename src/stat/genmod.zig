@@ -32,6 +32,7 @@ const selection = @import("data_selection.zig");
 const fit = @import("genmod_fit.zig");
 const output = @import("genmod_output.zig");
 const logit = @import("genmod_logit.zig");
+const kernel = @import("genmod_binomial.zig");
 const genmod_ods = @import("genmod_ods.zig");
 const chiTail = @import("logistic_fit.zig").chiTail;
 const format = @import("../format.zig");
@@ -831,7 +832,10 @@ const z95: f64 = 1.959963984540054;
 /// One BY group's listing: Model Information, Number of Observations,
 /// Criteria For Assessing Goodness Of Fit, the convergence line and Analysis
 /// Of Maximum Likelihood Parameter Estimates (Getting Started, pp.3489–3508).
-fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, marks: *genmod_ods.Marks) !void {
+/// STAT-GENMOD-003: the GLM CLASS design of a Normal fit (aliased columns print DF 0).
+const ClassFit = struct { full: logit.Design, alias: []const bool, reduced: []const usize };
+
+fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, marks: *genmod_ods.Marks, cls: ?ClassFit) !void {
     const ds = s.input.ds;
     try out.appendSlice(a, "\nThe GENMOD Procedure\n\n");
     marks.header_end = out.items.len;
@@ -875,6 +879,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, 
     }
     if (sel.used < sel.read) try out.print(a, "Missing Values{d:>25}\n", .{sel.read - sel.used});
     try out.appendSlice(a, "\n\n");
+    if (cls != null) try logit.classTable(a, out, s, sel, marks);
 
     const p: f64 = @floatFromInt(r.p);
     const df = r.n - p;
@@ -907,21 +912,48 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, 
 
     var name_width: usize = 9;
     for (s.effects) |ci| name_width = @max(name_width, paramName(s, ds.columns.items[ci].name).len);
-    const extra = name_width - 9;
+    // With CLASS effects: a 4-blank gap and the level column (as in the binomial listing).
+    var level_width: usize = 0;
+    if (cls) |c| for (c.full.columns) |col| if (col.level) |level| {
+        const ck = std.mem.indexOfScalar(usize, s.class, s.effects[col.effect]).?;
+        level_width = @max(level_width, std.mem.trim(u8, sel.levels[ck].levels[level].label, " ").len);
+    };
+    const lead = name_width + (if (level_width > 0) 4 + level_width else 0);
+    const extra = lead - 9;
     // SAS 9.4 (verified, 20-character parameter names): the title centres over
     // the whole table, name column included.
     try marks.mark(a, out, "ParameterEstimates");
-    try centered(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", name_width + 82);
+    try centered(a, out, "Analysis Of Maximum Likelihood Parameter Estimates", lead + 82);
     try out.appendSlice(a, " \n");
     try out.appendNTimes(a, ' ', extra);
     try out.appendSlice(a, "                               Standard     Wald 95% Confidence          Wald\n");
-    try padRight(a, out, "Parameter", name_width);
+    try padRight(a, out, "Parameter", lead);
     try out.appendSlice(a, "    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq\n\n");
-    for (0..r.p) |j| {
+    const rows_printed = if (cls) |c| c.full.p else r.p;
+    for (0..rows_printed) |row_j| {
+        var j = row_j;
+        var label: []const u8 = "";
+        var name: []const u8 = "Intercept";
+        if (cls) |c| {
+            if (row_j > 0) {
+                const col = c.full.columns[row_j - 1];
+                name = paramName(s, ds.columns.items[s.effects[col.effect]].name);
+                if (col.level) |level| label = std.mem.trim(u8, sel.levels[std.mem.indexOfScalar(usize, s.class, s.effects[col.effect]).?].levels[level].label, " ");
+            }
+            j = c.reduced[row_j];
+        } else if (row_j > 0) name = paramName(s, ds.columns.items[s.effects[row_j - 1]].name);
+        try padRight(a, out, name, name_width);
+        if (level_width > 0) {
+            try out.appendSlice(a, "    ");
+            try padRight(a, out, label, level_width);
+        }
+        if (cls) |c| if (c.alias[row_j]) {
+            try out.appendSlice(a, "     0      0.0000      0.0000      0.0000      0.0000           .           .    \n");
+            continue;
+        };
         const se = @sqrt(r.cov[j * r.p + j]);
         const chi = (r.beta[j] / se) * (r.beta[j] / se);
         const pv = chiTail(chi, 1);
-        try padRight(a, out, if (j == 0) "Intercept" else paramName(s, ds.columns.items[s.effects[j - 1]].name), name_width);
         try out.appendSlice(a, "     1");
         try number(a, out, r.beta[j], 4, 12);
         try number(a, out, se, 4, 12);
@@ -933,7 +965,7 @@ fn render(a: A, out: *Out, s: Spec, sel: Selection, link: fit.Link, r: fit.Fit, 
     }
     // Scale limits are Wald limits for log(sigma), back-transformed.
     const spread = @exp(z95 * r.scale_se / r.scale);
-    try padRight(a, out, "Scale", name_width);
+    try padRight(a, out, "Scale", lead);
     try out.appendSlice(a, "     1");
     try number(a, out, r.scale, 4, 12);
     try number(a, out, r.scale_se, 4, 12);
@@ -1006,7 +1038,19 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         return proc.failGap(cx.diags, l0, "PROC GENMOD: DIST={s} estimation is not implemented (only DIST=NORMAL; STAT-GENMOD-005)", .{d});
     const link: fit.Link = if (s.link) |v| (if (eq(v, "log")) .log else if (eq(v, "identity") or eq(v, "id")) .identity else return proc.failGap(cx.diags, l0, "PROC GENMOD: LINK={s} is not implemented for DIST=NORMAL (STAT-GENMOD-005)", .{v})) else .identity;
     if (s.model_options.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: MODEL option {s} is not implemented (STAT-GENMOD-003)", .{s.model_options[0]});
-    if (s.class.len > 0) return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS effects in the fitted model are not implemented (STAT-GENMOD-003/004)", .{});
+    // STAT-GENMOD-003 (SAS 9.4 verified 2026-11-29): CLASS main effects in
+    // the GLM parameterization with the identity link; other combinations
+    // have no replayed listing and stay loud.
+    if (s.class.len > 0) {
+        for (s.class_options) |o| if ((o.param orelse .glm) != .glm)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: a full-rank CLASS PARAM= with DIST=NORMAL is not verified (STAT-GENMOD-003)", .{});
+        for (s.class_options) |o| if (o.order != null or o.ref != null or o.descending or o.missing)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS options (DESCENDING, ORDER=, REF=, MISSING) with DIST=NORMAL are not verified (STAT-GENMOD-003)", .{});
+        for (s.class) |ci| if (!has(s.effects, ci))
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: a CLASS variable that is not in the MODEL with DIST=NORMAL is not verified (STAT-GENMOD-003)", .{});
+        if (s.by_cols.len > 0 or s.frequency != null or s.weight != null or s.output != null or link != .identity or s.effectplots.len > 0)
+            return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS effects in a Normal model with BY, FREQ, WEIGHT, OUTPUT, EFFECTPLOT or LINK=LOG are not verified (STAT-GENMOD-003)", .{});
+    }
     if (s.trials != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: events/trials responses are not implemented (STAT-GENMOD-005)", .{});
     if ((s.frequency != null or s.weight != null) and s.output != null) return proc.failGap(cx.diags, l0, "PROC GENMOD: OUTPUT with FREQ or WEIGHT is not verified against SAS output (STAT-GENMOD-018)", .{});
     if (ds.columns.items[s.response].type != .num) return cx.diags.fail(error.ParseError, l0, "PROC GENMOD: the response variable must be numeric for DIST=NORMAL", .{});
@@ -1086,17 +1130,46 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try messages.append(a, .{ .row = group.rows[0], .valid = false });
             continue;
         }
+        var cls: ?ClassFit = null;
+        var q = p;
+        if (s.class.len > 0) {
+            const full = try logit.design(a, s, sel, group.rows);
+            const alias = try kernel.aliased(a, full.x, sel.used, full.p, kernel.singular_default);
+            // Only the documented GLM dependence (the last level of each CLASS
+            // main effect, given the intercept) is verified.
+            for (alias, 0..) |flag, j| {
+                var expected = false;
+                if (j > 0) if (full.columns[j - 1].level) |level| {
+                    const k = std.mem.indexOfScalar(usize, s.class, s.effects[full.columns[j - 1].effect]).?;
+                    expected = level + 1 == sel.levels[k].levels.len;
+                };
+                if (flag != expected) return proc.failGap(cx.diags, l0, "PROC GENMOD: linearly dependent model columns beyond the CLASS reference levels are not implemented (STAT-GENMOD-004)", .{});
+            }
+            const reduced = try a.alloc(usize, full.p);
+            q = 0;
+            for (alias, 0..) |flag, j| {
+                reduced[j] = q;
+                if (!flag) q += 1;
+            }
+            cls = .{ .full = full, .alias = alias, .reduced = reduced };
+        }
         // The printed layouts for these boundaries are not verified against SAS.
-        if (sel.used <= p + 2) return proc.failGap(cx.diags, l0, "PROC GENMOD: a fit with {d} usable observations for {d} parameters is not verified", .{ sel.used, p + 1 });
-        const x = try a.alloc(f64, sel.used * p);
+        if (sel.used <= q + 2) return proc.failGap(cx.diags, l0, "PROC GENMOD: a fit with {d} usable observations for {d} parameters is not verified", .{ sel.used, q + 1 });
+        const x = try a.alloc(f64, sel.used * q);
         const y = try a.alloc(f64, sel.used);
         for (sel.rows, 0..) |ri, i| {
             const row = group.rows[ri];
             y[i] = row[s.response].num;
+            if (cls) |c| {
+                for (c.alias, 0..) |flag, j| {
+                    if (!flag) x[i * q + c.reduced[j]] = c.full.x[i * c.full.p + j];
+                }
+                continue;
+            }
             x[i * p] = 1;
             for (s.effects, 1..) |ci, j| x[i * p + j] = row[ci].num;
         }
-        const r = fit.fitNormalWeighted(a, x, y, sel.frequency, if (s.weight != null) sel.weight else null, p, link) catch |err| switch (err) {
+        const r = fit.fitNormalWeighted(a, x, y, sel.frequency, if (s.weight != null) sel.weight else null, q, link) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Singular => return proc.failGap(cx.diags, l0, "PROC GENMOD: linearly dependent model columns (aliased parameters) are not implemented (STAT-GENMOD-004)", .{}),
             error.NotConverged => return proc.failGap(cx.diags, l0, "PROC GENMOD: the fit did not converge; nonconvergence reporting is not implemented", .{}),
@@ -1109,7 +1182,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (s.by_cols.len > 0) try by.appendLine(a, &body, ds, group.rows[0], s.by_cols);
         var marks: genmod_ods.Marks = .{};
         const render_start = body.items.len;
-        try render(a, &body, s, sel, link, r, &marks);
+        try render(a, &body, s, sel, link, r, &marks, cls);
         try genmod_ods.apply(a, &body, render_start, marks, cx.listing);
         if (result) |created| {
             const request = s.output.?;
