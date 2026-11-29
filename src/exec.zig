@@ -2647,6 +2647,9 @@ pub const Executor = struct {
         const mode = if (self.infile) |inf| inf.overflow else .flowover;
         const patched = try self.patchInformats(items);
         const hold = inputHold(patched);
+        // STAT-INPUT-001: DATALINES/CARDS records read as 80-column card images.
+        io.card_image = if (self.infile) |inf| inf.inline_data else true;
+        defer io.card_image = false;
         // Resume mid-record only when the line is currently held; a fresh read starts
         // at column 0 (readList tokenizes lines[cur] from the start with pos = 0).
         const continuing = self.li.hold_iter or self.li.hold_across;

@@ -224,6 +224,28 @@ pub fn stampedMemberName(path: []const u8, bytes: []const u8) []const u8 {
 /// - no informat width, undeclared: SAS's default char length of 8, so `setAt`
 ///   truncates this and every later value to 8 (BUG-inputlistlen).
 /// - declared width (LENGTH/ATTRIB → `vr.len>0`, no informat): left untouched.
+/// STAT-INPUT-001: DATALINES/CARDS records are 80-column card images — real
+/// SAS 9.4 reads blanks out to column 80 (`input x $ y bz4.` on `1 2` → y=2000;
+/// MISSOVER `y $ 3-7` on `12345` → `345`, not a partial field). The executor
+/// sets this around each INPUT; external files use their true record length.
+pub var card_image: bool = false;
+
+fn effLen(line: []const u8) usize {
+    return if (card_image) @max(line.len, 80) else line.len;
+}
+
+/// BZ sees field blanks as zeros, so on a card image the blanks past the
+/// record's text count (`1 2` with `x $ y bz4.` → y=2000, real SAS 9.4).
+fn cardPad(a: std.mem.Allocator, seg: []const u8, s: usize, w: usize) ![]const u8 {
+    if (!card_image or seg.len >= w or s >= 80) return seg;
+    const n = @min(s + w, 80) - s;
+    if (n <= seg.len) return seg;
+    const buf = try a.alloc(u8, n);
+    @memcpy(buf[0..seg.len], seg);
+    @memset(buf[seg.len..], ' ');
+    return buf;
+}
+
 fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8) []const u8 {
     const vr = &pdv.vars.items[slot];
     // BUG-charinformatloud: a list/delim char read with an unknown $-informat
@@ -369,7 +391,7 @@ pub const ListRead = struct { hi: usize, eof: bool = false };
 
 pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, dlm: ?[]const u8, dsd: bool, missover: bool, pos: ?*usize) diag.Error!ListRead {
     try checkInputInformats(pdv, items);
-    if (dlm) |d| return readDelim(pdv, items, lines, start, d, dsd, pos);
+    if (dlm) |d| return readDelim(pdv, items, lines, start, d, dsd, missover, pos);
     var eof = false;
     var li = start;
     // High-water record index: a BACKWARD `#n` leaves li < hi, and the caller
@@ -478,30 +500,37 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             const dash = std.mem.indexOfScalar(u8, inf[1..], '-');
             const rend = if (dash) |d| std.fmt.parseInt(usize, inf[1..][d + 1 ..], 10) catch 0 else 0;
             const rstart = std.fmt.parseInt(usize, if (dash) |d| inf[1..][0..d] else inf[1..], 10) catch 0;
-            // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn): the range STARTS past
-            // this record's end — there is nothing to read, so flow to the next
-            // record and read the SAME absolute columns there. (A range that
-            // starts inside the record but ends past it reads SHORT, no flow —
-            // datalines_char_informat pins SAS's short-field rule.) The caller's
-            // record window spans >1 record ONLY under FLOWOVER (the short-record
-            // modes clip it), so those modes never reach this and their
-            // partial-field rules below are untouched.
-            // ponytail: resume column = the absolute range — needs-oracle
-            //   (doc-finder-tick287 F5), UNVERIFIED against a real SAS.
-            while (rstart > line.len and li + 1 < lines.len) {
-                li += 1;
-                hi = @max(hi, li);
-                flowNote(pdv, lines, li);
-                line = lines[li];
-                fields = std.mem.tokenizeAny(u8, line, " \t");
-                col = 1;
-            }
-            const raw = colSlice(line, inf[1..]);
+            // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn),
+            // STAT-INPUT-001 real SAS 9.4 2026-11-29: a range that does not FIT
+            // in the record (its end is past the record end) goes to the next
+            // record and reads the range's WIDTH from column 1 (external file
+            // `12345`/`67890abcd` with `x 1-2 y $ 3-7` → y=67890, pointer 6;
+            // `y $ 5-6` → y=67). DATALINES are 80-column card images
+            // (`card_image`), so there a range inside column 80 never flows
+            // (`12`/`ab` with `y $ 5-6` → y blank, no new line). The caller's
+            // window spans >1 record ONLY under FLOWOVER; at the last record the
+            // read is end-of-file (LOST CARD) — `eof`, which only FLOWOVER acts on.
+            const rlast = if (rend >= rstart) rend else rstart;
+            var raw: []const u8 = undefined;
+            if (rlast > effLen(line) and rstart >= 1) {
+                if (li + 1 < lines.len) {
+                    li += 1;
+                    hi = @max(hi, li);
+                    flowNote(pdv, lines, li);
+                    line = lines[li];
+                    fields = std.mem.tokenizeAny(u8, line, " \t");
+                    col = 1;
+                    raw = line[0..@min(rlast - rstart + 1, line.len)];
+                } else {
+                    eof = true;
+                    raw = colSlice(line, inf[1..]);
+                }
+            } else raw = colSlice(line, inf[1..]);
             const val = std.mem.trim(u8, raw, " \t");
             // BUG-missovertruncover-partial: MISSOVER rejects a range the record
             // ends inside of (raw non-empty but the range end is past the line);
             // TRUNCOVER keeps the truncated partial.
-            const partial = missover and raw.len > 0 and rend > line.len;
+            const partial = missover and raw.len > 0 and rlast > effLen(line);
             // BUG-inputcolrangecursor: advance the cursor past the range so a
             // following list / +n / w. read resumes after it (mirror of the
             // colmode branch). `raw` is a subslice of `line`; its end is the
@@ -566,7 +595,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // reads short, no flow). Window-gated to FLOWOVER like the
                 // column-range branch above.
                 // ponytail: resume column 1 — needs-oracle (F5), UNVERIFIED.
-                while (s >= line.len and li + 1 < lines.len) {
+                while (s + w > effLen(line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -575,13 +604,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     col = 1;
                     s = 0;
                 }
+                if (s + w > effLen(line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = if (s < line.len) line[s..@min(s + w, line.len)] else "";
                 col += w;
                 fields.index = @min(col - 1, line.len); // BUG-inputrelcol: keep cursor == col
                 // BUG-missovertruncover-partial: the record ends MID-FIELD (seg
                 // starts inside the line but is shorter than w) — MISSOVER reads
                 // missing; TRUNCOVER keeps the truncated partial.
-                const partial = missover and seg.len > 0 and seg.len < w;
+                const partial = missover and seg.len > 0 and s + w > effLen(line);
                 if (item.type == .char) {
                     _ = try pdv.define(item.name, .char);
                     // BUG-charinformatloud: an unknown $-informat fails loud on
@@ -595,7 +625,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     // BUG-bzstmtcolumn: BZ reads field blanks as zeros, so it must
                     // see the untrimmed field (`12  ` bz4. → 1200, all-blank → 0).
                     // readNumeric trims plain w.d itself, so only BZ needs the raw seg.
-                    const numf = if (eqi(informatName(item.informat orelse ""), "bz")) seg else std.mem.trim(u8, seg, " ");
+                    const numf = if (eqi(informatName(item.informat orelse ""), "bz")) try cardPad(pdv.arena, seg, s, w) else std.mem.trim(u8, seg, " ");
                     const cval = if (partial) Value.missing else readNum(item.informat, numf);
                     if (!partial and cval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, cval);
@@ -615,7 +645,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s >= line.len and li + 1 < lines.len) {
+                while (s + w > effLen(line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -623,13 +653,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
+                if (s + w > effLen(line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = line[s..@min(s + w, line.len)];
                 fields.index = @min(s + w, line.len);
                 col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
                 _ = try pdv.define(item.name, .char);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
-                if (missover and seg.len > 0 and seg.len < w) {
+                if (missover and seg.len > 0 and s + w > effLen(line)) {
                     try pdv.set(item.name, .{ .str = "" });
                     continue;
                 }
@@ -678,7 +709,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s >= line.len and li + 1 < lines.len) {
+                while (s + w > effLen(line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -686,6 +717,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
+                if (s + w > effLen(line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 // After a list token the cursor rests ON the delimiter — skip
                 // blanks so `input id $ d date9.` lands on the date columns
                 // (cf_import_raw). ponytail: skips ALL blanks; a blanks-only
@@ -700,10 +732,10 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 _ = try pdv.define(item.name, .num);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
-                const partial = missover and seg.len > 0 and seg.len < w;
+                const partial = missover and seg.len > 0 and s + w > effLen(line);
                 // BZ gets the raw field (blanks→zeros, see branch comment);
                 // everything else trims leading/trailing blanks.
-                const numf = if (eqi(numnm, "bz")) seg else std.mem.trim(u8, seg, " ");
+                const numf = if (eqi(numnm, "bz")) try cardPad(pdv.arena, seg, s, w) else std.mem.trim(u8, seg, " ");
                 const nval = if (partial) Value.missing else readNum(item.informat, numf);
                 // NOTE-inputinvalidnote: the informat-nonconformance case too
                 // (`notadate!!` under mmddyy10.) — p.518's second definition.
@@ -738,6 +770,17 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             if (tok) |t| if (v.isMissing())
                 try noteInvalidNum(pdv, t, item.suppress, li + 1, fields.index - t.len + 1);
             try pdv.set(item.name, v);
+        }
+        // STAT-INPUT-001: after a list read SAS leaves the pointer one column
+        // PAST the delimiter that ended the value (real SAS 9.4 COLUMN=:
+        // `input x y role $5.` on `1 2   TRAIN` reads cols 5-9 = `  TRA`;
+        // `input x +1 y 1.` on `1 2345` gives y=3). The tokenizer stops ON the
+        // delimiter, so a following formatted / +n read started one column
+        // early (`TRAI`). Later list reads skip blanks either way.
+        if (tok != null) {
+            const cur = if (li < lines.len) lines[li] else "";
+            if (fields.index < cur.len) fields.index += 1;
+            col = fields.index + 1;
         }
     }
     if (pos) |p| p.* = fields.index; // report where this record ended (for `@@` hold)
@@ -795,7 +838,7 @@ fn listReadsChar(pdv: *const Pdv, item: ast.InputItem) bool {
 /// ponytail: `@n`/`+n` land the cursor mid-record and the field scanner resumes
 ///   there — landing exactly ON a delimiter reads an empty field under DSD; SAS's
 ///   exact landing semantics for that edge are unpinned (no oracle).
-fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, d: []const u8, dsd: bool, pos: ?*usize) !ListRead {
+fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, d: []const u8, dsd: bool, missover: bool, pos: ?*usize) !ListRead {
     var eof = false;
     var li = start;
     var hi = start; // high-water mark — a backward #n leaves li < hi (BUG-inputlinehighwater)
@@ -864,6 +907,97 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         // while an EMPTY field mid-record (`a,,b` under DSD) is a legitimate
         // missing value and leaves pos <= line.len. Spilling on emptiness would
         // have silently eaten DSD's missing-value semantics.
+        // STAT-INPUT-001: a FORMATTED item (`role $5.`, `x 3.`, no `:`) under
+        // DLM=/DSD reads w columns from the pointer, delimiters included — real
+        // SAS 9.4: `input x y role $5.` with DLM=',' on `1,2,AB,CD` gives
+        // role=`AB,CD`, and DSD `1,,TRAIN` gives role=`TRAIN`. It used to be
+        // read as one more delimited field (`AB`). After it the pointer rests
+        // just past the w columns: DSD `1,01JAN2020,5,q` with `x d date9. y z $`
+        // gives y=. z=5 (the pointer sits ON the comma → an empty DSD field).
+        // A field starting past the record end flows to the next record under
+        // FLOWOVER (external file `1,2` / `TRAIN,9` → role=TRAIN) and reads
+        // missing under TRUNCOVER/MISSOVER (their window is this record only).
+        // Column input `v s-e` under DLM= reads its absolute columns and leaves
+        // the pointer after them (`1,23,5` with `x y 3-4 z` → 1 23 5; under DSD
+        // the pointer sits ON the comma, so z is an empty field → z=.).
+        if (item.informat) |inf| if (!item.list_mod and inf.len > 1 and inf[0] == '@') {
+            const raw = colSlice(line, inf[1..]);
+            if (raw.len > 0) fpos = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len;
+            const val = std.mem.trim(u8, raw, " \t");
+            if (item.type == .char) {
+                _ = try pdv.define(item.name, .char);
+                try pdv.set(item.name, .{ .str = val });
+            } else {
+                _ = try pdv.define(item.name, .num);
+                const cv = parseNum(val);
+                if (cv.isMissing() and val.len > 0) try noteInvalidNum(pdv, val, item.suppress, li + 1, fpos + 1);
+                try pdv.set(item.name, cv);
+            }
+            continue;
+        };
+        if (item.informat) |inf| if (!item.list_mod and inf.len > 0 and inf[0] != '@') {
+            const w = format.parseSpec(inf).w;
+            if (w > 0) {
+                // FLOWOVER (real SAS 9.4, 2026-11-29): a field STARTING past the
+                // record end flows, DATALINES included (`1,2` / `3,4,ABCDE` →
+                // role=`3,4,A`). A field starting inside the record but running
+                // past its end flows for an EXTERNAL file (`1,2,AB` / `3,4,ABCDE`
+                // → `3,4,A`, one observation) but reads short on DATALINES (→
+                // `AB`, two observations).
+                if (fpos < line.len and fpos + w > line.len and li + 1 < lines.len and !card_image) {
+                    li += 1;
+                    hi = @max(hi, li);
+                    flowNote(pdv, lines, li);
+                    line = lines[li];
+                    fpos = 0;
+                } else if (fpos < line.len and fpos + w > line.len and !card_image) {
+                    // ... and at the last record that is LOST CARD (`1,2,AB` alone →
+                    // 0 observations); only FLOWOVER acts on eof.
+                    eof = true;
+                }
+                while (fpos >= line.len and li + 1 < lines.len) {
+                    li += 1;
+                    hi = @max(hi, li);
+                    flowNote(pdv, lines, li);
+                    line = lines[li];
+                    fpos = 0;
+                }
+                if (fpos >= line.len) {
+                    eof = true; // FLOWOVER: no record left (p.178 stop); short-record modes ignore it
+                    if (item.type == .char) {
+                        _ = try pdv.define(item.name, .char);
+                        try pdv.set(item.name, .{ .str = "" });
+                    } else {
+                        _ = try pdv.define(item.name, .num);
+                        try pdv.set(item.name, Value.missing);
+                    }
+                    continue;
+                }
+                const s = fpos;
+                const seg = line[s..@min(s + w, line.len)];
+                fpos = @min(s + w, line.len);
+                // record ends mid-field: MISSOVER reads missing, TRUNCOVER keeps
+                // the partial (the readList rule, BUG-missovertruncover-partial).
+                if (missover and seg.len < w) {
+                    _ = try pdv.define(item.name, if (item.type == .char) .char else .num);
+                    try pdv.set(item.name, if (item.type == .char) Value{ .str = "" } else Value.missing);
+                    continue;
+                }
+                if (item.type == .char) {
+                    _ = try pdv.define(item.name, .char);
+                    format.checkCharInformat(informatName(inf));
+                    const out = try format.charInformat(pdv.arena, informatName(inf), charField(item.informat, seg, " \t"));
+                    try pdv.set(item.name, .{ .str = out });
+                } else {
+                    _ = try pdv.define(item.name, .num);
+                    const numf = if (eqi(informatName(inf), "bz")) seg else std.mem.trim(u8, seg, " ");
+                    const nv = readNum(item.informat, numf);
+                    if (nv.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
+                    try pdv.set(item.name, nv);
+                }
+                continue;
+            }
+        };
         while (fpos > line.len and flowToNextRecord(pdv, lines, &li, &hi)) {
             line = lines[li];
             fpos = 0;
@@ -3064,6 +3198,36 @@ test "BUG-dsobsvaluenovalidate: garbage obs=/firstobs= VALUES fail LOUD naming o
     try applyDatasetOptions(a, &d4, &.{ .{ .tag = .name, .text = "obs" }, .{ .tag = .eq }, .{ .tag = .name, .text = "abc" } }, &g4, false);
     try std.testing.expect(!g4.hasErrors());
     try std.testing.expectEqual(@as(usize, 5), d4.rowCount());
+}
+
+test "STAT-INPUT-001: list input leaves the pointer past its delimiter; DLM= formatted reads w columns" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var pdv = Pdv.init(arena.allocator());
+    // real SAS 9.4: `input x y role $5.;` on `1 2 TRAIN` → TRAIN (was TRAI);
+    // on `1 2   TRAIN` → cols 5-9 `  TRA` → TRA.
+    const items = [_]ast.InputItem{
+        .{ .name = "x", .type = .num },
+        .{ .name = "y", .type = .num },
+        .{ .name = "role", .type = .char, .informat = "$5." },
+    };
+    var pos: usize = 0;
+    _ = try readList(&pdv, &items, &[_][]const u8{"1 2 TRAIN 3"}, 0, null, false, false, &pos);
+    try std.testing.expectEqualStrings("TRAIN", pdv.get("role").?.str);
+    try std.testing.expectEqual(@as(usize, 9), pos); // pointer col 10 (`@@` resumes there)
+    _ = try readList(&pdv, &items, &[_][]const u8{"1 2   TRAIN"}, 0, null, false, false, null);
+    try std.testing.expectEqualStrings("TRA", pdv.get("role").?.str);
+    // DLM=',': `1,2,AB,CD` → role=`AB,CD` (formatted input ignores delimiters).
+    _ = try readList(&pdv, &items, &[_][]const u8{"1,2,AB,CD"}, 0, ",", false, false, null);
+    try std.testing.expectEqualStrings("AB,CD", pdv.get("role").?.str);
+    // `input x +1 y 1.;` on `1 2345` → y=3.
+    const rel = [_]ast.InputItem{
+        .{ .name = "x", .type = .num },
+        .{ .name = "", .type = .num, .informat = "+1" },
+        .{ .name = "y", .type = .num, .informat = "1." },
+    };
+    _ = try readList(&pdv, &rel, &[_][]const u8{"1 2345"}, 0, null, false, false, null);
+    try std.testing.expectEqual(@as(f64, 3), pdv.get("y").?.num);
 }
 
 test "list input with :informat modifiers (comma, date)" {
