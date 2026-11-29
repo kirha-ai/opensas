@@ -1,10 +1,14 @@
 /* expect-rc: 2
  * STAT-HPLOGISTIC-003: valid CLASS / MODEL requests outside the verified
- * scope fail visibly with no listing: CLASS MISSING/TRUNCATE, nested and polynomial
- * effects, products of continuous variables, an empty CLASS*CLASS cell,
- * a repeated interaction, EVENT= with REF=, ORDER=FREQ with tied counts,
- * other MODEL options, events/trials and ORDER=INTERNAL for a formatted
- * response. Invented data.
+ * scope fail visibly with no listing: CLASS MISSING, TRUNCATE=n, a
+ * continuous variable nested in two CLASS variables, a repeated CLASS
+ * variable in an effect, products of different continuous variables, an
+ * empty cell of a CLASS*CLASS*continuous interaction, an effect written both
+ * nested and crossed, ORDER=FREQ with tied counts, OFFSET= with FREQ,
+ * events/trials and ORDER=INTERNAL for a formatted response.
+ * Invented data. (Nested x(c), bar, x*x, an empty CLASS*CLASS cell, a
+ * repeated interaction, EVENT= with REF=, bare TRUNCATE and OFFSET= alone
+ * are verified against SAS 9.4 by stat_hplogistic003_effect_forms.sas.)
  */
 options nosyntaxcheck;
 data two;
@@ -26,14 +30,13 @@ set two;
 format y 1.;
 run;
 proc hplogistic data=two; class c / missing; model y = c x; run;
-proc hplogistic data=two; class c / truncate; model y = c x; run;
-proc hplogistic data=two; class c; model y = x(c); run;
-proc hplogistic data=two; model y = x*x; run;
+proc hplogistic data=two; class c / truncate=4; model y = c x; run;
+proc hplogistic data=two; class c k; model y = x(c k); run;
+proc hplogistic data=two; class c; model y = c*c; run;
 proc hplogistic data=two; model y = x*z; run;
-proc hplogistic data=cell; class c k; model y = c*k; run;
-proc hplogistic data=two; class c; model y = c*x x*c; run;
-proc hplogistic data=two; model y(event='1' ref='0') = x; run;
+proc hplogistic data=cell; class c k; model y = c*k*x; run;
+proc hplogistic data=two; class c; model y = x(c) c*x; run;
 proc hplogistic data=two; model y(order=freq) = x; run;
-proc hplogistic data=two; model y = x / offset=z; run;
+proc hplogistic data=two; model y = x / offset=z; freq f; run;
 proc hplogistic data=two; model y/f = x; run;
 proc hplogistic data=fmt; model y(order=internal) = x; run;

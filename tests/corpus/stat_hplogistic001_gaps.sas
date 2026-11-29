@@ -32,7 +32,7 @@ proc hplogistic data=two; model y = x; selection method=forward; run;
 proc hplogistic data=two; model y = x; output out=o; run;
 proc hplogistic data=two; model y = x; performance nthreads=2; run;
 proc hplogistic data=two; model y = x / link=probit; run;
-proc hplogistic data=two; class c; model y = x(c); run;
+proc hplogistic data=two; class c r; model y = x(c r); run;
 proc hplogistic data=two; model y/t = x; run;
 proc hplogistic data=d; model y = x; run;
 proc hplogistic data=huge; model y = x; freq f; run;
