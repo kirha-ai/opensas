@@ -1891,6 +1891,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                         sas.pdv.setValidVarName(.v6);
                     } else if (eqi(v, "v7") or eqi(v, "upcase") or eqi(v, "any")) {
                         sas.pdv.setValidVarName(.v7);
+                        if (eqi(v, "any")) sas.pdv.setRequestedAny();
                     } else {
                         try diags.report(.err, t.line, "Invalid value for the VALIDVARNAME option.", .{});
                         return;

@@ -30,6 +30,17 @@ var g_validvarname: ValidVarName = .v7;
 
 pub fn setValidVarName(mode: ValidVarName) void {
     g_validvarname = mode;
+    g_requested_any = false;
+}
+
+/// ponytail: VALIDVARNAME=ANY otherwise runs as V7; this records the request
+/// so a procedure whose name conversion differs under ANY can fail loudly.
+var g_requested_any = false;
+pub fn setRequestedAny() void {
+    g_requested_any = true;
+}
+pub fn requestedAny() bool {
+    return g_requested_any;
 }
 
 pub fn createNameTooLong(name: []const u8) bool {

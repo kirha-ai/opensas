@@ -561,6 +561,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     for (score_names) |raw| {
         var n = raw;
         if (try scoreName(a, raw)) |conv| {
+            // SAS keeps such names unconverted under VALIDVARNAME=ANY (verified);
+            // opensas runs ANY as V7, so converting would differ: loud gap.
+            if (pdv.requestedAny()) return gap(cx.diags, l0, "PROC SCORE: score name '{s}'n needs conversion, and keeping it unconverted under VALIDVARNAME=ANY is not implemented", .{raw});
             // ponytail: warned once per output variable (BY groups not run).
             try cx.diags.warn(l0, "The score name '{s}'n in the _NAME_ variable contains invalid character(s). It will be converted to the SAS name {s}.", .{ raw, conv });
             n = conv;
