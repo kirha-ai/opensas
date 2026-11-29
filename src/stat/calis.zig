@@ -24,9 +24,18 @@
 //! an earlier one, and TYPE=COV (N/MEAN/COV) and TYPE=CORR (N/MEAN/STD/CORR)
 //! input without record counts.
 //!
-//! Everything else (other PROC options, other model statements, two-headed
-//! or right arrows, parameter names, non-saturated models, other TYPE=
-//! shapes, METHOD=FIML missing-pattern analysis) is a D-009 gap.
+//! Second close-out (reference runs 2026-11-29): NOBS=, VARDEF=, NOPRINT,
+//! COV/CORR (correlation analysis with its Raw Residual Matrix), data set
+//! options on DATA=, TYPE=UCOV/UCORR/SSCP/FACTOR input, TYPE= sets without
+//! N/MEAN/STD rows or with half-stored matrices, FREQ/WEIGHT (ignored) and
+//! BY with TYPE= input, N <= p and not positive definite matrices (two
+//! pages, then SAS's ERROR), VAR order of exogenous variables, a BY
+//! variable in the model (ERROR), exact zero estimates printed as 0.
+//!
+//! Everything else (PRINT, the other PROC options owned by later tickets,
+//! other model statements, two-headed or right arrows, parameter names,
+//! non-saturated models, METHOD=FIML missing-pattern analysis) is a D-009
+//! gap.
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -54,9 +63,23 @@ pub const Spec = struct {
     by_cols: []const usize = &.{},
     by_desc: []const bool = &.{},
     notsorted: bool = false,
-    /// DATA= is a TYPE=COV or TYPE=CORR data set (no raw records).
+    /// DATA= is a TYPE=COV/CORR/UCOV/UCORR/SSCP/FACTOR data set (no raw
+    /// records).
     typed: bool = false,
+    kind: InputKind = .cov,
+    /// NOBS= (p.1505): replaces N in every statistic that uses it.
+    nobs: ?f64 = null,
+    vardef: Vardef = .df,
+    noprint: bool = false,
+    /// CORR option: analyse the correlation matrix (p.1495).
+    corr: bool = false,
 };
+
+/// Input TYPE= forms read as previously computed statistics (p.1650-1652).
+pub const InputKind = enum { cov, corr, ucov, ucorr, sscp, factor };
+/// VARDEF= (p.1518): DF and WDF keep n = N - 1 in the fit (chi-square,
+/// standard errors, ECVI); N and WGT use n = N (reference runs).
+pub const Vardef = enum { df, n, wdf, wgt };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -72,6 +95,10 @@ fn invalid(cx: proc.ProcCtx, t: []const lex.Token, i: usize) diag.Error {
 }
 fn gap(cx: proc.ProcCtx, line: usize, comptime text: []const u8, args: anytype) diag.Error {
     return proc.failGap(cx.diags, line, "PROC CALIS: " ++ text, args);
+}
+fn upperName(a: A, name: []const u8) ![]const u8 {
+    const upper = try std.ascii.allocUpperString(a, name);
+    return if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{upper}) else upper;
 }
 fn oneOf(name: []const u8, list: []const []const u8) bool {
     for (list) |v| if (eq(name, v)) return true;
@@ -90,26 +117,67 @@ const later_statements = [_][]const u8{ "auxiliary", "aux", "bounds", "cosan", "
 pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     var s: Spec = .{ .input = undefined };
     var name: ?[]const u8 = null;
+    var qualified: ?usize = null;
+    var cov_opt = false;
     var i: usize = 2;
     while (i < t.len and !at(t, i, .semicolon) and !at(t, i, .eof)) {
         if (!at(t, i, .name)) return invalid(cx, t, i);
-        if (eq(t[i].text, "data") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
+        const o = t[i].text;
+        if (eq(o, "data") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
             if (name != null) return invalid(cx, t, i);
             name = t[i + 2].text;
             i += 3;
             if (at(t, i, .dot) and at(t, i + 1, .name)) {
+                qualified = i - 3;
                 name = try std.fmt.allocPrint(cx.arena, "{s}.{s}", .{ name.?, t[i + 1].text });
                 i += 2;
             }
-            if (at(t, i, .lparen)) return gap(cx, t[i].line, "data set options on DATA= are not implemented", .{});
+            // Data set options are applied by procInputObs below
+            // (reference runs: WHERE=/KEEP=, FIRSTOBS=/OBS=/RENAME=).
+            if (at(t, i, .lparen)) i = proc.skipParen(t, i);
+        } else if (eq(o, "nobs") and at(t, i + 1, .eq)) {
+            const neg = at(t, i + 2, .minus);
+            const j = i + 2 + @intFromBool(neg);
+            if (!at(t, j, .number)) return invalid(cx, t, j);
+            const v = std.fmt.parseFloat(f64, t[j].text) catch return invalid(cx, t, j);
+            // Reference run: NOBS=-5 -> this ERROR, no listing.
+            if (neg and v != 0) return cx.diags.fail(error.ParseError, t[i].line, "The parameter value -{s} is less than the minimum allowed value of 0.", .{t[j].text});
+            // Reference run NOBS=0: a page, then an ERROR about a too small
+            // discrepancy function; NOBS < 2 is not verified.
+            if (v < 2) return gap(cx, t[i].line, "NOBS= below 2 is not verified against SAS output", .{});
+            s.nobs = v;
+            i = j + 1;
+        } else if (eq(o, "vardef") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
+            const v = t[i + 2].text;
+            s.vardef = if (eq(v, "df")) .df else if (eq(v, "n")) .n else if (eq(v, "wdf")) .wdf else if (eq(v, "weight") or eq(v, "wgt")) .wgt else return invalid(cx, t, i + 2);
+            i += 3;
+        } else if (oneOf(o, &.{ "noprint", "nop" })) {
+            s.noprint = true;
+            i += 1;
+        } else if (oneOf(o, &.{ "print", "pri" })) {
+            // p.1512: PRINT adds KURTOSIS, RESIDUAL, PLATCOV and EFFPART;
+            // the reference run shows kurtosis, case-level residual and
+            // leverage diagnostics, residual matrices, the elliptic corrected
+            // chi-square and effects tables (PRINT also overrides NOPRINT).
+            return gap(cx, t[i].line, "the PRINT option is not implemented (its kurtosis, case-level residual, residual-matrix and effects tables belong to STAT-CALIS-016/-022/-023/-026)", .{});
+        } else if (oneOf(o, &.{ "cov", "covariance" })) {
+            cov_opt = true;
+            i += 1;
+        } else if (oneOf(o, &.{ "corr", "correlation" })) {
+            s.corr = true;
+            i += 1;
         } else {
-            // ponytail: Table 33.1 lists over a hundred PROC options (METHOD=,
-            // COV/CORR, VARDEF=, NOBS=, OUT*=, print controls...); each belongs
-            // to a later CALIS ticket and stays loud until verified.
+            // ponytail: the other options of Table 33.1 belong to their
+            // feature tickets (user decision 2026-11-29): METHOD= to
+            // STAT-CALIS-014, optimization to -017, OUT*=/IN*= to -028,
+            // print controls to -029; each stays loud until verified there.
             return gap(cx, t[i].line, "PROC CALIS statement option {s} is not implemented (later STAT-CALIS tickets)", .{t[i].text});
         }
     }
     if (!at(t, i, .semicolon)) return invalid(cx, t, i);
+    // Reference run: "WARNING: Both the COV and CORR options are specified.
+    // The COV option is ignored."
+    if (cov_opt and s.corr) try cx.diags.warnStatus(lineOf(t, 0), "Both the COV and CORR options are specified. The COV option is ignored.", .{});
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse {
         if (name) |n| {
             const upper = try std.ascii.allocUpperString(cx.arena, n);
@@ -119,14 +187,23 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         return cx.diags.fail(error.ParseError, lineOf(t, 0), "PROC CALIS: input dataset not found", .{});
     };
     s.data_name = name orelse raw.name;
-    s.input = .{ .ds = raw };
-    const ds = raw;
+    var folded: std.ArrayList(lex.Token) = .empty;
+    if (qualified) |q| {
+        try folded.appendSlice(cx.arena, t[0..q + 2]);
+        try folded.append(cx.arena, .{ .tag = .name, .text = name.?, .line = t[q].line });
+        try folded.appendSlice(cx.arena, t[q + 5 ..]);
+    }
+    s.input = try proc.procInputObs(cx.arena, raw, if (qualified != null) folded.items else t, cx.diags);
+    const ds = s.input.ds;
     if (ds.ds_type) |ty| {
-        // p.1662: TYPE=COV/CORR hold previously computed statistics; the
-        // N/MEAN/COV and N/MEAN/STD/CORR shapes are verified (reference
-        // runs); UCOV, UCORR, SSCP, FACTOR and others stay loud.
-        if (!eq(ty, "cov") and !eq(ty, "corr")) return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented (STAT-CALIS input data sets)", .{ty});
-        s.typed = true;
+        // p.1650: TYPE=COV/UCOV/CORR/UCORR/SSCP/FACTOR hold previously
+        // computed statistics (each form checked against a reference run).
+        if (eq(ty, "cov")) s.kind = .cov else if (eq(ty, "corr")) s.kind = .corr else if (eq(ty, "ucov")) s.kind = .ucov else if (eq(ty, "ucorr")) s.kind = .ucorr else if (eq(ty, "sscp")) s.kind = .sscp else if (eq(ty, "factor")) s.kind = .factor else if (eq(ty, "weight") and ds.indexOf("_TYPE_") != null and ds.indexOf("_NAME_") != null) {
+            // Reference run: a TYPE=WEIGHT DATA= set is read as raw data
+            // after this WARNING.
+            try cx.diags.warnStatus(lineOf(t, 0), "Data set {s} has _TYPE_ and _NAME_ variables but is not TYPE=ACE, CORR, COV, EST, FACTOR, SSCP, UCORR, or UCOV.", .{try upperName(cx.arena, s.data_name)});
+        } else return gap(cx, lineOf(t, 0), "TYPE={s} input data sets are not implemented (STAT-CALIS input data sets)", .{ty});
+        s.typed = ds.ds_type != null and !eq(ty, "weight");
     }
     var bys: by.Statements = .{};
     var path: ?[2]usize = null;
@@ -185,7 +262,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (s.freq != null and s.weight != null) {
         if (s.freq.? == s.weight.?) return cx.diags.fail(error.ParseError, 0, "Variable {s} cannot serve as a WEIGHT and a FREQ variable at the same time.", .{ds.columns.items[s.freq.?].name});
     }
-    if (s.typed and (s.freq != null or s.weight != null or bys.lists.items.len > 0)) return gap(cx, 0, "FREQ, WEIGHT or BY with a TYPE= input data set is not verified against SAS output", .{});
+    // Reference runs: FREQ and WEIGHT are ignored with TYPE= input (the
+    // listing equals the run without them); BY reads one matrix per group.
     const p = path orelse return gap(cx, 0, "a model without a PATH statement (default or other model types) is not implemented (STAT-CALIS-002/-006)", .{});
     try parsePath(cx, ds, t, p[0], p[1], &s);
     if (s.var_list) |vl| {
@@ -194,14 +272,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         // variables of a non-saturated model.
         if (vl.len != s.xs.len + 1) return gap(cx, 0, "VAR variables outside the PATH model (non-saturated model) are not implemented (STAT-CALIS-002)", .{});
         for (vl) |c| if (c != s.y and std.mem.indexOfScalar(usize, s.xs, c) == null) return gap(cx, 0, "VAR variables outside the PATH model (non-saturated model) are not implemented (STAT-CALIS-002)", .{});
-        // Exogenous parameters follow data set order in every reference
-        // run; whether a VAR order that differs from it changes that is
-        // not verified.
-        var last: ?usize = null;
-        for (vl) |c| if (c != s.y) {
-            if (last) |l| if (c < l) return gap(cx, 0, "a VAR order of exogenous variables that differs from the data set order is not verified", .{});
-            last = c;
-        };
+        // Exogenous parameters follow the VAR order when VAR is given
+        // (reference run `var z x y; path y <=== x z`), see exoOrder.
     }
     const pb = try bys.resolve(cx.arena, ds, cx.diags);
     const cols = try cx.arena.alloc(usize, pb.names.len);
@@ -209,7 +281,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_cols = cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
-    for (cols) |c| if (c == s.y or std.mem.indexOfScalar(usize, s.xs, c) != null) return gap(cx, 0, "a BY variable that is also a model variable is not verified", .{});
+    for (cols) |c| if (c == s.y or std.mem.indexOfScalar(usize, s.xs, c) != null) return cx.diags.fail(error.ParseError, 0, "Variable {s} cannot serve as a BY variable and an observed variable in the associated model at the same time.", .{ds.columns.items[c].name});
     return s;
 }
 
@@ -250,38 +322,50 @@ fn parsePath(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, start: 
 pub const Group = struct {
     read: usize,
     used: usize,
-    /// N: sum of frequencies of the used records.
+    /// N: sum of frequencies of the used records (or the NOBS= value).
     nobs: f64,
+    /// The fit multiplier n (chi-square, information matrix): N - 1 for
+    /// VARDEF=DF/WDF, N for VARDEF=N/WGT.
+    n: f64,
+    /// N of the data when NOBS= replaced it ("N Obs in Dataset").
+    data_n: ?f64 = null,
     /// Records omitted for a missing model value / an invalid FREQ or WEIGHT.
     missing: usize = 0,
     dropped: usize = 0,
     mean: []f64,
-    /// Covariance matrix (divisor N - 1), row-major p x p.
+    /// Covariance matrix (VARDEF divisor), row-major p x p: the Simple
+    /// Statistics source.
     cov: []f64,
+    /// The analysed matrix: `cov`, or its correlation matrix under CORR.
+    anal: []f64 = &.{},
+    /// TYPE= input without a _TYPE_=N row (N = 10000 or NOBS=).
+    no_n: bool = false,
 };
+
+fn modelVars(a: A, s: Spec) ![]usize {
+    const vars = try a.alloc(usize, s.xs.len + 1);
+    vars[0] = s.y;
+    @memcpy(vars[1..], s.xs);
+    return vars;
+}
 
 /// Listwise deletion (p.1802: observations with a missing analysis
 /// variable are not used by default ML) and the FREQ/WEIGHT omission rules.
 pub fn moments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Group {
     const p = s.xs.len + 1;
-    const vars = try cx.arena.alloc(usize, p);
-    vars[0] = s.y;
-    @memcpy(vars[1..], s.xs);
-    var g: Group = .{ .read = rows.len, .used = 0, .nobs = 0, .mean = try cx.arena.alloc(f64, p), .cov = try cx.arena.alloc(f64, p * p) };
+    const vars = try modelVars(cx.arena, s);
+    var g: Group = .{ .read = rows.len, .used = 0, .nobs = 0, .n = 0, .mean = try cx.arena.alloc(f64, p), .cov = try cx.arena.alloc(f64, p * p) };
     @memset(g.mean, 0);
     @memset(g.cov, 0);
     var wsum: f64 = 0;
     // p.1565: only the integer part of FREQ is used; FREQ < 1 or missing
     // drops the observation. p.1662: WEIGHT must be > 0 and nonmissing.
-    // SAS counts the two kinds of omission in separate WARNINGs (reference
-    // runs); which count an observation that is both incomplete and
-    // badly weighted joins is not verified.
+    // SAS counts the two kinds of omission in separate WARNINGs; a record
+    // that is both incomplete and badly weighted joins the weight count
+    // (reference run: 1 missing + 2 weight omissions for records
+    // {y missing}, {y missing and weight 0}, {weight -1}).
     for (rows) |row| {
-        const miss = incomplete(row, vars);
-        const bad = badCase(s, row);
-        if (miss and bad) return gap(cx, 0, "an observation with both a missing model value and an invalid FREQ/WEIGHT value is not verified against SAS output", .{});
-        if (miss) g.missing += 1;
-        if (bad) g.dropped += 1;
+        if (badCase(s, row)) g.dropped += 1 else if (incomplete(row, vars)) g.missing += 1;
     }
     // Two passes: weighted means, then centred cross products.
     for (rows) |row| {
@@ -303,67 +387,209 @@ pub fn moments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
             g.cov[a * p + b] += f * w * (row[ca].num - g.mean[a]) * (row[cb].num - g.mean[b]);
         };
     }
-    // VARDEF=DF default: divisor N - 1 with N the frequency sum, weights
-    // only in the numerator (reference WEIGHT run: var x = 188/11).
-    for (g.cov) |*c| c.* /= g.nobs - 1;
+    // p.1518 VARDEF= divisors, N the frequency sum (reference runs: DF
+    // var x = 188/11 under WEIGHT; N 143/12; WDF and WGT the sum of
+    // weights minus one / the sum of weights).
+    const div = switch (s.vardef) {
+        .df => g.nobs - 1,
+        .n => g.nobs,
+        .wdf => wsum - 1,
+        .wgt => wsum,
+    };
+    for (g.cov) |*c| c.* /= div;
     return g;
 }
-/// The moments of a TYPE=COV (N, MEAN, COV rows) or TYPE=CORR (N, MEAN,
-/// STD, CORR rows) data set, p.1662; the COV/CORR values are taken as
-/// divisor N - 1 covariances. Any other row type, a missing or repeated
-/// entry, an asymmetric matrix or a missing N/MEAN/STD row is a gap.
-pub fn typedMoments(cx: proc.ProcCtx, s: Spec) diag.Error!Group {
+
+/// NOBS=, the VARDEF fit multiplier and the CORR analysis matrix.
+fn finish(cx: proc.ProcCtx, s: Spec, g: *Group) !void {
+    const p = s.xs.len + 1;
+    if (s.nobs) |v| {
+        if (!g.no_n and v != g.nobs) g.data_n = g.nobs;
+        g.nobs = v;
+    }
+    g.n = switch (s.vardef) {
+        .df, .wdf => g.nobs - 1,
+        .n, .wgt => g.nobs,
+    };
+    g.anal = g.cov;
+    if (s.corr) {
+        g.anal = try cx.arena.alloc(f64, p * p);
+        for (0..p) |a| for (0..p) |b| {
+            g.anal[a * p + b] = if (a == b) 1 else g.cov[a * p + b] / @sqrt(g.cov[a * p + a] * g.cov[b * p + b]);
+        };
+    }
+}
+
+/// The moments of a TYPE= data set (p.1650-1652), one BY group's rows:
+/// COV (N, MEAN, COV), CORR and FACTOR (N, MEAN, STD, CORR), UCOV (N,
+/// MEAN, UCOV with divisor N), UCORR (N, MEAN, USTD, UCORR) and SSCP (SSCP
+/// rows with an Intercept row and column). Other _TYPE_ rows are ignored
+/// (reference run: STD and an unknown row in a TYPE=COV set). Everything
+/// below follows reference runs; unverified shapes are gaps.
+pub fn typedMoments(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Group {
     const ds = s.input.ds;
     const p = s.xs.len + 1;
-    const vars = try cx.arena.alloc(usize, p);
-    vars[0] = s.y;
-    @memcpy(vars[1..], s.xs);
+    const a = cx.arena;
+    const vars = try modelVars(a, s);
+    const dn = try upperName(a, s.data_name);
     const tc = ds.indexOf("_TYPE_") orelse return gap(cx, 0, "a TYPE= data set without a _TYPE_ variable is not verified", .{});
     const nc = ds.indexOf("_NAME_") orelse return gap(cx, 0, "a TYPE= data set without a _NAME_ variable is not verified", .{});
-    const is_corr = eq(ds.ds_type.?, "corr");
+    const mtype: []const u8 = switch (s.kind) {
+        .cov => "COV",
+        .corr, .factor => "CORR",
+        .ucov => "UCOV",
+        .ucorr => "UCORR",
+        .sscp => "SSCP",
+    };
+    const std_type: ?[]const u8 = switch (s.kind) {
+        .corr, .factor => "STD",
+        .ucorr => "USTD",
+        else => null,
+    };
+    if (s.vardef != .df and (s.kind == .ucov or s.kind == .ucorr or s.kind == .sscp)) return gap(cx, 0, "VARDEF= with a TYPE=UCOV, UCORR or SSCP data set is not verified", .{});
     var n: ?f64 = null;
     var mean: ?[]f64 = null;
     var sd: ?[]f64 = null;
-    const m = try cx.arena.alloc(f64, p * p);
-    const seen = try cx.arena.alloc(bool, p);
+    const m = try a.alloc(f64, p * p);
+    @memset(m, std.math.nan(f64));
+    const seen = try a.alloc(bool, p);
     @memset(seen, false);
-    for (ds.rows.items) |row| {
+    // SSCP: the Intercept row and column give N and the sums.
+    var icept_row = false;
+    var icept_n: ?f64 = null;
+    const icol = if (s.kind == .sscp) (ds.indexOf("Intercept") orelse return gap(cx, 0, "a TYPE=SSCP data set without an Intercept variable is not verified", .{})) else 0;
+    const sums = try a.alloc(f64, p); // SSCP column Intercept per model row
+    for (rows) |row| {
         if (row[tc] != .str or row[nc] != .str) return gap(cx, 0, "a numeric _TYPE_ or _NAME_ variable is not verified", .{});
         const ty = std.mem.trim(u8, row[tc].str, " ");
-        const vals = try cx.arena.alloc(f64, p);
-        for (vars, 0..) |c, a| {
-            if (selection.missing(row[c])) return gap(cx, 0, "a missing value in a TYPE= data set is not verified against SAS output", .{});
-            vals[a] = row[c].num;
-        }
+        const vals = try a.alloc(f64, p);
+        for (vars, 0..) |c, k| vals[k] = if (selection.missing(row[c])) std.math.nan(f64) else row[c].num;
         if (eq(ty, "N")) {
             if (n != null) return gap(cx, 0, "a repeated _TYPE_=N row is not verified", .{});
-            for (vals) |v| if (v != vals[0]) return gap(cx, 0, "different N values per variable in a TYPE= data set are not verified", .{});
-            n = vals[0];
-        } else if (eq(ty, "MEAN") or (is_corr and eq(ty, "STD"))) {
-            const slot = if (eq(ty, "MEAN")) &mean else &sd;
-            if (slot.* != null) return gap(cx, 0, "a repeated _TYPE_={s} row is not verified", .{ty});
-            slot.* = vals;
-        } else if (eq(ty, if (is_corr) "CORR" else "COV")) {
+            // Reference run: different N values per variable -> the
+            // smallest is used.
+            var lo: f64 = std.math.inf(f64);
+            for (vals) |v| {
+                if (std.math.isNan(v)) return gap(cx, 0, "a missing value in the _TYPE_=N row is not verified", .{});
+                lo = @min(lo, v);
+            }
+            n = lo;
+        } else if (eq(ty, "MEAN") and s.kind != .sscp) {
+            if (mean != null) return gap(cx, 0, "a repeated _TYPE_=MEAN row is not verified", .{});
+            mean = vals;
+        } else if (std_type != null and eq(ty, std_type.?)) {
+            if (sd != null) return gap(cx, 0, "a repeated _TYPE_={s} row is not verified", .{ty});
+            sd = vals;
+        } else if (eq(ty, mtype)) {
             const name = std.mem.trim(u8, row[nc].str, " ");
-            const r = for (vars, 0..) |c, a| {
-                if (eq(ds.columns.items[c].name, name)) break a;
+            // A DATA step `_name_ $` keeps 8 characters: SAS accepts
+            // "Intercep" as the intercept row too (reference run).
+            if (s.kind == .sscp and (eq(name, "Intercept") or eq(name, "Intercep"))) {
+                if (icept_row) return gap(cx, 0, "a repeated _NAME_=Intercept row is not verified", .{});
+                icept_row = true;
+                if (selection.missing(row[icol])) return gap(cx, 0, "a missing Intercept count in a TYPE=SSCP data set is not verified", .{});
+                icept_n = row[icol].num;
+                continue;
+            }
+            const r = for (vars, 0..) |c, k| {
+                if (eq(ds.columns.items[c].name, name)) break k;
             } else continue; // a row of a variable outside the model
             if (seen[r]) return gap(cx, 0, "a repeated _NAME_={s} row is not verified", .{name});
             seen[r] = true;
             @memcpy(m[r * p .. r * p + p], vals);
-        } else return gap(cx, 0, "_TYPE_={s} rows in a TYPE= data set are not verified", .{ty});
+            if (s.kind == .sscp) {
+                if (selection.missing(row[icol])) return gap(cx, 0, "a missing Intercept entry in a TYPE=SSCP data set is not verified", .{});
+                sums[r] = row[icol].num;
+            }
+        }
     }
     for (seen) |b| if (!b) return gap(cx, 0, "a TYPE= data set without a matrix row for every model variable is not verified", .{});
-    const nn = n orelse return gap(cx, 0, "a TYPE= data set without a _TYPE_=N row is not verified", .{});
-    const mu = mean orelse return gap(cx, 0, "a TYPE= data set without a _TYPE_=MEAN row is not verified", .{});
-    if (is_corr and sd == null) return gap(cx, 0, "a TYPE=CORR data set without a _TYPE_=STD row (correlation analysis) is not verified", .{});
-    if (!(nn >= 1) or nn != @trunc(nn)) return gap(cx, 0, "a nonpositive or fractional N in a TYPE= data set is not verified", .{});
-    for (0..p) |a| for (0..p) |b| if (m[a * p + b] != m[b * p + a]) return gap(cx, 0, "an asymmetric matrix in a TYPE= data set is not verified", .{});
-    if (sd) |d| for (0..p) |a| for (0..p) |b| {
-        m[a * p + b] *= d[a] * d[b];
-    };
-    const used: usize = @intFromFloat(nn);
-    return .{ .read = used, .used = used, .nobs = nn, .mean = mu, .cov = m };
+    // Half-stored matrices: a missing entry takes its mirror (reference
+    // runs, lower and upper triangle); both missing is SAS's ERROR.
+    for (0..p) |r| {
+        if (std.math.isNan(m[r * p + r])) return gap(cx, 0, "a missing diagonal element in a TYPE= matrix is not verified (SAS names an unexpected variable)", .{});
+        for (0..p) |c| {
+            const x = m[r * p + c];
+            const y = m[c * p + r];
+            if (std.math.isNan(x) and std.math.isNan(y)) {
+                if (s.kind != .cov) return gap(cx, 0, "an incomplete TYPE={s} matrix is not verified", .{mtype});
+                return cx.diags.fail(error.ParseError, 0, "COV matrix incomplete in data set {s}.", .{dn});
+            }
+            if (std.math.isNan(x)) m[r * p + c] = y else if (!std.math.isNan(y) and x != y) return gap(cx, 0, "an asymmetric matrix in a TYPE= data set is not verified", .{});
+        }
+    }
+    var g: Group = .{ .read = 0, .used = 0, .nobs = 0, .n = 0, .mean = undefined, .cov = m };
+    if (s.kind == .sscp) {
+        const n0 = icept_n orelse return gap(cx, 0, "a TYPE=SSCP data set without an Intercept row is not verified", .{});
+        // Reference runs: N from the _TYPE_=N row or, without one, the
+        // Intercept-by-Intercept entry; mean = sum / N, divisor N - 1.
+        if (n) |nn| if (nn != n0) return gap(cx, 0, "a TYPE=SSCP N row that differs from the Intercept count is not verified", .{});
+        g.nobs = n0;
+        g.mean = try a.alloc(f64, p);
+        for (0..p) |k| g.mean[k] = sums[k] / n0;
+        for (0..p) |r| for (0..p) |c| {
+            m[r * p + c] = (m[r * p + c] - n0 * g.mean[r] * g.mean[c]) / (n0 - 1);
+        };
+    } else {
+        if (n) |nn| g.nobs = nn else if (s.nobs) |v| {
+            // Reference run: NOBS= supplies N; no WARNING, plain "N Obs".
+            g.nobs = v;
+            g.no_n = true;
+        } else {
+            if (s.kind != .cov and s.kind != .corr) return gap(cx, 0, "a TYPE={s} data set without a _TYPE_=N row is not verified", .{mtype});
+            try cx.diags.warnStatus(0, "The data set {s} does not indicate how many observations were used to compute the {s} matrix. The number of observations has been set to 10000. Statistics that depend on the number of observations (such as p-values) are not interpretable.", .{ dn, mtype });
+            g.nobs = 10000;
+            g.no_n = true;
+        }
+        // MEAN: absent or missing entries are 0 with a NOTE (reference
+        // runs); UCOV cannot be corrected without them (SAS ERROR).
+        var mean_missing = mean == null;
+        if (mean) |mu| for (mu) |*v| if (std.math.isNan(v.*)) {
+            v.* = 0;
+            mean_missing = true;
+        };
+        if (mean_missing and (s.kind == .ucov or s.kind == .ucorr)) {
+            if (s.kind == .ucorr) return gap(cx, 0, "a TYPE=UCORR data set without means is not verified", .{});
+            return cx.diags.fail(error.ParseError, 0, "The means of one or more variables in the input data set {s} are missing, hence the UCOV matrix cannot be corrected for the mean.", .{dn});
+        }
+        if (mean_missing) try cx.diags.note(0, "The means of one or more variables in the input data set {s} are missing and are assumed to be 0.", .{dn});
+        g.mean = mean orelse blk: {
+            const z = try a.alloc(f64, p);
+            @memset(z, 0);
+            break :blk z;
+        };
+        if (std_type != null) {
+            var sd_missing = sd == null;
+            if (sd) |d| for (d) |*v| if (std.math.isNan(v.*)) {
+                v.* = 1;
+                sd_missing = true;
+            };
+            if (sd_missing and s.kind == .ucorr) return gap(cx, 0, "a TYPE=UCORR data set without a complete _TYPE_=USTD row is not verified", .{});
+            if (sd_missing) try cx.diags.note(0, "The standard deviations of one or more variables in the input data set {s} are missing and are assumed to be 1.", .{dn});
+            const d = sd orelse blk: {
+                const o = try a.alloc(f64, p);
+                @memset(o, 1);
+                break :blk o;
+            };
+            for (0..p) |r| for (0..p) |c| {
+                m[r * p + c] *= d[r] * d[c];
+            };
+        }
+        if (s.kind == .ucov or s.kind == .ucorr) {
+            // UCOV = X'X / N (STAT-DATASET-008): corrected covariance
+            // (U - m m') N / (N - 1) (reference run: 285 - 15^2 = 60 ->
+            // 65.45455).
+            const nn = g.nobs;
+            for (0..p) |r| for (0..p) |c| {
+                m[r * p + c] = (m[r * p + c] - g.mean[r] * g.mean[c]) * nn / (nn - 1);
+            };
+        }
+    }
+    if (!(g.nobs >= 1) or g.nobs != @trunc(g.nobs)) return gap(cx, 0, "a nonpositive or fractional N in a TYPE= data set is not verified", .{});
+    const used: usize = @intFromFloat(g.nobs);
+    g.read = used;
+    g.used = used;
+    return g;
 }
 
 fn badCase(s: Spec, row: []const Value) bool {
@@ -436,7 +662,7 @@ fn covIndex(k: usize, a: usize, b: usize) usize {
 
 pub fn fit(a: A, g: Group, k: usize) !?Fit {
     const p = k + 1;
-    const S = g.cov;
+    const S = if (g.anal.len > 0) g.anal else g.cov;
     const Sinv = (try inverse(a, S, p)) orelse return null;
     // Exogenous block and least-squares paths.
     const sxx = try a.alloc(f64, k * k);
@@ -493,7 +719,7 @@ pub fn fit(a: A, g: Group, k: usize) !?Fit {
         d[0] = 2 * beta[r] * beta[c];
     };
     // Information (n/2) tr(S^-1 D_i S^-1 D_j); M_i = S^-1 D_i.
-    const n = g.nobs - 1;
+    const n = g.n;
     const M = try a.alloc(f64, t * p * p);
     for (0..t) |q| {
         const d = D[q * p * p ..][0 .. p * p];
@@ -624,6 +850,11 @@ fn tKnown(x: f64) bool {
 fn tValue(a: A, x: f64) ![]const u8 {
     return fixed(a, x, if (@abs(x) < 100) 4 else 1);
 }
+/// An estimate cell: an exact zero prints as 0 (reference run: a zero
+/// exogenous covariance, `_Add6 0 0.30151 0 1.0000`).
+fn est5(a: A, x: f64) ![]const u8 {
+    return if (x == 0) "0" else fixed(a, x, 5);
+}
 fn pvalue(a: A, p: f64) ![]const u8 {
     if (std.math.isNan(p)) return ".";
     if (p < 0.0001) return "<.0001";
@@ -659,7 +890,7 @@ const Ctx = struct {
             if (text.len > 0) try self.out.print(a, "\n{s}\n", .{text});
             try self.out.append(a, '\n');
         } else try self.out.append(a, '\n');
-        try self.out.print(a, "The CALIS Procedure\nCovariance Structure Analysis: {s}\n", .{subtitle});
+        try self.out.print(a, "The CALIS Procedure\n{s} Structure Analysis: {s}\n", .{ if (self.s.corr) "Correlation" else "Covariance", subtitle });
     }
 };
 
@@ -670,13 +901,21 @@ fn fits(text: []const u8, w: usize) bool {
 
 const Row = struct { cells: []const []const u8 };
 
-fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
+/// N as printed in the listing: an integer, or the NOBS= value as given
+/// (reference run: `N Obs Used 20.7`).
+fn nText(a: A, cx: proc.ProcCtx, v: f64) diag.Error![]const u8 {
+    if (v == @trunc(v)) return std.fmt.allocPrint(a, "{d}", .{@as(u64, @intFromFloat(v))});
+    const text = try std.fmt.allocPrint(a, "{d}", .{v});
+    if (text.len > 8) return gap(cx, 0, "a NOBS= value with more than 8 printed characters is not verified", .{});
+    return text;
+}
+
+/// Every gap check of the full listing, before anything is printed.
+fn checks(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     const a = c.a;
-    const out = c.out;
     const s = c.s;
     const k = s.xs.len;
     const p = k + 1;
-    // Check widths of every printed number first (no partial listing).
     for (0..f.nparm()) |q| {
         for ([_]f64{ f.theta[q], f.se[q], f.std[q], f.std_se[q] }) |x| if (!fits(try fixed(a, x, 5), 10)) return gap(cx, 0, "an estimate or standard error wider than the verified 10-column field is not verified", .{});
         for ([_]f64{ f.theta[q] / f.se[q], f.std[q] / f.std_se[q] }) |x| if (!std.math.isNan(x) and !tKnown(x)) return gap(cx, 0, "a t value with |t| >= 99999.95 or within 5E-5 below 100 is not verified for the listing field", .{});
@@ -687,8 +926,40 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     for (0..f.nparm()) |q| for ([_]f64{ f.theta[q], f.se[q], f.std[q], f.std_se[q] }) |x| {
         if (x != 0 and @abs(x) < 0.001) return gap(cx, 0, "an estimate or standard error below 0.001 in magnitude is not verified for the listing field", .{});
     };
-    if (f.theta[2 * k] < 0.015) return gap(cx, 0, "an error variance below 0.015 (SAS starts it at 0.01 and iterates) is not verified against SAS output", .{});
+    if (s.corr) {
+        // Raw Residual Matrix: verified for p <= 4 (p = 7 adds a residual
+        // distribution page, STAT-CALIS-026) and without line wrapping.
+        if (p > 4) return gap(cx, 0, "the CORR analysis with more than 4 variables (residual distribution, STAT-CALIS-026) is not implemented", .{});
+        if (residualWidths(c).total > 100) return gap(cx, 0, "a residual matrix wider than 100 columns (line wrapping) is not verified", .{});
+    }
+    // Reference runs: an error variance of 0.00717 makes SAS start it at
+    // 0.01 and iterate (GCONV2, STAT-CALIS-017); 0.01459 (CORR) and 0.02
+    // start at the closed form.
+    if (f.theta[2 * k] < 0.015 and !(s.corr and f.theta[2 * k] >= 0.0145)) return gap(cx, 0, "an error variance below 0.015 (SAS starts it at 0.01 and iterates, STAT-CALIS-017) is not verified against SAS output", .{});
+    const N = g.nobs;
+    _ = try nText(a, cx, N);
+}
+
+const ResW = struct { label: usize, col: usize, total: usize };
+/// Raw Residual Matrix widths: label = longest name, column = max(9,
+/// longest + 2) (reference runs, names of 1, 4/12, 5, 6/7/8, 9 characters).
+fn residualWidths(c: Ctx) ResW {
+    var l: usize = c.name(c.s.y).len;
+    for (c.s.xs) |x| l = @max(l, c.name(x).len);
+    const w = @max(9, l + 2);
+    return .{ .label = l, .col = w, .total = l + (c.s.xs.len + 1) * w };
+}
+
+/// Pages 1-2, then (when `fit` is non-null) the estimation pages.
+fn render(cx: proc.ProcCtx, c: Ctx, g: Group, fit_: ?Fit) diag.Error!void {
+    const a = c.a;
+    const out = c.out;
+    const s = c.s;
+    const k = s.xs.len;
+    const p = k + 1;
     for (g.mean) |m| if (!fits(try fixed(a, m, 5), 10)) return gap(cx, 0, "a mean wider than the verified 10-column field is not verified", .{});
+    for (0..p) |m| if (!fits(try fixed(a, @sqrt(g.cov[m * p + m]), 5), 10)) return gap(cx, 0, "a standard deviation wider than the verified 10-column field is not verified", .{});
+    if (fit_) |f| try checks(cx, c, g, f);
     // ---- page 1: Model and Initial Values
     try c.page("Model and Initial Values");
     {
@@ -696,13 +967,17 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
             const upper = try std.ascii.allocUpperString(a, s.data_name);
             break :blk if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{upper}) else upper;
         };
+        // NOBS= different from the data N: "N Obs in Dataset" / "N Obs
+        // Used" (reference runs, raw and TYPE=COV input).
+        const split = g.data_n != null;
         const rows = [_][2][]const u8{
             .{ "Data Set", dname },
             .{ "N Records Read", try std.fmt.allocPrint(a, "{d}", .{g.read}) },
             .{ "N Records Used", try std.fmt.allocPrint(a, "{d}", .{g.used}) },
-            .{ "N Obs", try std.fmt.allocPrint(a, "{d}", .{@as(u64, @intFromFloat(g.nobs))}) },
+            .{ if (split) "N Obs in Dataset" else "N Obs", try nText(a, cx, g.data_n orelse g.nobs) },
+            .{ if (split) "N Obs Used" else "", try nText(a, cx, g.nobs) },
             .{ "Model Type", "PATH" },
-            .{ "Analysis", "Covariances" },
+            .{ "Analysis", if (s.corr) "Correlations" else "Covariances" },
         };
         var vw: usize = 0;
         for (rows) |r| vw = @max(vw, r[1].len);
@@ -714,6 +989,7 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
         for (rows) |r| {
             // TYPE=COV/CORR input lists no record counts (reference runs).
             if (s.typed and std.mem.startsWith(u8, r[0], "N Records")) continue;
+            if (r[0].len == 0) continue;
             try pad(a, out, r[0], 20, false);
             try pad(a, out, r[1], vw, false);
             try out.append(a, '\n');
@@ -750,7 +1026,8 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
         try centered(a, out, "Number of Endogenous Variables = 1", cw);
         try centered(a, out, try std.fmt.allocPrint(a, "Number of Exogenous Variables  = {d}", .{k}), cw);
     }
-    try paramTables(c, f, .initial);
+    // The initial tables print '.' only (no estimates used).
+    try paramTables(c, fit_ orelse .{ .k = k, .theta = &.{}, .se = &.{}, .std = &.{}, .std_se = &.{}, .total_y = 0, .baseline_f = 0 }, .initial);
     // ---- page 2: Descriptive Statistics
     try c.page("Descriptive Statistics");
     {
@@ -771,11 +1048,14 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
         try out.appendSlice(a, "          Mean       Std Dev\n\n");
         for (order.items) |m| {
             try pad(a, out, c.name(modelColumn(s, m)), nw, false);
-            try pad(a, out, try fixed(a, g.mean[m], 5), 14, true);
+            // An exact zero mean prints as 0 (reference run, TYPE=COV
+            // without MEAN).
+            try pad(a, out, if (g.mean[m] == 0) "0" else try fixed(a, g.mean[m], 5), 14, true);
             try pad(a, out, try fixed(a, @sqrt(g.cov[m * p + m]), 5), 14, true);
             try out.append(a, '\n');
         }
     }
+    const f = fit_ orelse return;
     // ---- page 3: Optimization start. In a saturated model the start
     // values (observed moments) reproduce S exactly: the objective and its
     // gradient are identically zero (SAS prints rounding residue there).
@@ -799,7 +1079,7 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     for (try display(a, s), 0..) |q, d| {
         try out.print(a, "{d:>5}    ", .{d + 1});
         try pad(a, out, try parmName(a, k, d), 9, false);
-        try pad(a, out, try fixed(a, f.theta[q], 5), 14, true);
+        try pad(a, out, try est5(a, f.theta[q]), 14, true);
         try out.appendSlice(a, "             0\n");
     }
     try out.appendSlice(a, "\n        Value of Objective Function = 0\n");
@@ -836,14 +1116,15 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
     try c.page("Maximum Likelihood Estimation");
     {
         const N = g.nobs;
-        const n = N - 1;
+        const n = g.n;
         const t: f64 = @floatFromInt(f.nparm());
         const pf: f64 = @floatFromInt(p);
         const df0 = p * (p - 1) / 2;
         const chi0 = n * f.baseline_f;
         const dot = ".";
         const rows = [_][3][]const u8{
-            .{ "Modeling Info", "Number of Observations", try std.fmt.allocPrint(a, "{d}", .{@as(u64, @intFromFloat(N))}) },
+            // A fractional NOBS= prints rounded here (reference: 20.7 -> 21).
+            .{ "Modeling Info", "Number of Observations", try std.fmt.allocPrint(a, "{d:.0}", .{N}) },
             .{ "", "Number of Variables", try std.fmt.allocPrint(a, "{d}", .{p}) },
             .{ "", "Number of Moments", try std.fmt.allocPrint(a, "{d}", .{p * (p + 1) / 2}) },
             .{ "", "Number of Parameters", try std.fmt.allocPrint(a, "{d}", .{f.nparm()}) },
@@ -865,10 +1146,14 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
             .{ "", "Parsimonious GFI", "0.0000" },
             .{ "", "RMSEA Estimate", dot },
             .{ "", "Probability of Close Fit", dot },
-            // ECVI = F + 2t/(N - p - 2) (reference runs N = 6, 12, 14).
-            .{ "", "ECVI Estimate", try fixed(a, 2 * t / (N - pf - 2), 4) },
-            .{ "", "ECVI Lower 90% Confidence Limit", dot },
-            .{ "", "ECVI Upper 90% Confidence Limit", dot },
+            // ECVI = F + 2t/(n - p - 1), n the fit multiplier (reference
+            // runs N = 6, 12, 14, VARDEF=N/WGT); missing when n - p - 1 <= 0
+            // (reference runs N = 3, 4, 5).
+            .{ "", "ECVI Estimate", if (n - pf - 1 > 0) try fixed(a, 2 * t / (n - pf - 1), 4) else dot },
+            // Without an ECVI estimate SAS drops both limit rows (reference
+            // runs N = 3, 4).
+            .{ if (n - pf - 1 > 0) "" else "-", "ECVI Lower 90% Confidence Limit", dot },
+            .{ if (n - pf - 1 > 0) "" else "-", "ECVI Upper 90% Confidence Limit", dot },
             .{ "", "Akaike Information Criterion", try fixed(a, 2 * t, 4) },
             .{ "", "Bozdogan CAIC", try fixed(a, t * (@log(N) + 1), 4) },
             .{ "", "Schwarz Bayesian Criterion", try fixed(a, t * @log(N), 4) },
@@ -883,17 +1168,39 @@ fn render(cx: proc.ProcCtx, c: Ctx, g: Group, f: Fit) diag.Error!void {
             .{ "", "Bollen Non-normed Index Delta2", "1.0000" },
             .{ "", "James et al. Parsimonious NFI", "0.0000" },
         };
-        if (!(N - pf - 2 > 0)) return gap(cx, 0, "ECVI with N <= p + 2 is not verified", .{});
         try out.append(a, '\n');
         try centered(a, out, "Fit Summary", 66);
         try out.append(a, '\n');
         for (rows) |r| {
+            if (std.mem.eql(u8, r[0], "-")) continue;
             if (!fits(r[2], 10)) return gap(cx, 0, "a fit statistic wider than the verified field is not verified", .{});
             try pad(a, out, r[0], 21, false);
             try pad(a, out, r[1], 35, false);
             try pad(a, out, r[2], 10, true);
             try out.append(a, '\n');
         }
+    }
+    // ---- CORR: Raw Residual Matrix page (exact zeros: saturated model).
+    if (s.corr) {
+        try c.page("Maximum Likelihood Estimation");
+        const rw = residualWidths(c);
+        try out.append(a, '\n');
+        try centered(a, out, "Raw Residual Matrix", rw.total);
+        try out.appendSlice(a, " \n");
+        try out.appendNTimes(a, ' ', rw.label);
+        for (0..p) |m| try pad(a, out, c.name(modelColumn(s, m)), rw.col, true);
+        try out.appendSlice(a, "\n\n");
+        for (0..p) |r| {
+            try pad(a, out, c.name(modelColumn(s, r)), rw.label, false);
+            for (0..p) |_| try pad(a, out, "0.0000", rw.col, true);
+            try out.append(a, '\n');
+        }
+        try literal(a, out,
+            \\
+            \\Average Absolute Residual                                0
+            \\Average Off-diagonal Absolute Residual                   0
+            \\
+        );
     }
     // ---- page 6: estimates
     try c.page("Maximum Likelihood Estimation");
@@ -941,15 +1248,18 @@ fn parmName(a: A, k: usize, d: usize) ![]const u8 {
     if (d < k) return std.fmt.allocPrint(a, "_Parm{d}", .{d + 1});
     return std.fmt.allocPrint(a, "_Add{d}", .{d - k + 1});
 }
-/// Path positions of the exogenous variables in data set order: SAS lists
-/// (and numbers) exogenous variances and covariances in that order, not in
-/// PATH order (reference run `path y <=== z x`).
+/// Path positions of the exogenous variables in data set order, or in VAR
+/// order when a VAR statement is given: SAS lists (and numbers) exogenous
+/// variances and covariances in that order, not in PATH order (reference
+/// runs `path y <=== z x` and `var z x y; path y <=== x z`).
 fn exoOrder(a: A, s: Spec) ![]usize {
     const ex = try a.alloc(usize, s.xs.len);
     for (ex, 0..) |*e, j| e.* = j;
-    std.mem.sort(usize, ex, s.xs, struct {
-        fn lt(xs: []const usize, l: usize, r: usize) bool {
-            return xs[l] < xs[r];
+    const keys = try a.alloc(usize, s.xs.len);
+    for (s.xs, keys) |c, *k| k.* = if (s.var_list) |vl| std.mem.indexOfScalar(usize, vl, c).? else c;
+    std.mem.sort(usize, ex, @as([]const usize, keys), struct {
+        fn lt(ks: []const usize, l: usize, r: usize) bool {
+            return ks[l] < ks[r];
         }
     }.lt);
     return ex;
@@ -1040,25 +1350,29 @@ fn paramTables(c: Ctx, f: Fit, kind: Kind) !void {
     }
     if (k < 2) return;
     {
-        var cw: usize = 4;
-        for (s.xs) |x| cw = @max(cw, c.name(x).len);
-        const w = cw + 4 + cw + 4 + 9 + 4 + 10 + extra;
+        // Var1 and Var2 columns are sized separately (reference run: Var1
+        // `zz`, Var2 `longername10`).
+        var cw1: usize = 4;
+        var cw2: usize = 4;
+        for (1..k) |r| cw1 = @max(cw1, c.name(s.xs[ex[r]]).len);
+        for (0..k - 1) |r| cw2 = @max(cw2, c.name(s.xs[ex[r]]).len);
+        const w = cw1 + 4 + cw2 + 4 + 9 + 4 + 10 + extra;
         try out.appendSlice(a, "\n\n");
         try centered(a, out, try std.fmt.allocPrint(a, "{s}Covariances Among Exogenous Variables", .{prefix}), w);
         try out.appendSlice(a, " \n");
         if (kind != .initial) {
-            try out.appendNTimes(a, ' ', cw + 4 + cw + 4 + 9 + 4 + 10 + 6);
+            try out.appendNTimes(a, ' ', cw1 + 4 + cw2 + 4 + 9 + 4 + 10 + 6);
             try out.appendSlice(a, "Standard\n");
         }
-        try pad(a, out, "Var1", cw + 4, false);
-        try pad(a, out, "Var2", cw + 4, false);
+        try pad(a, out, "Var1", cw1 + 4, false);
+        try pad(a, out, "Var2", cw2 + 4, false);
         try out.appendSlice(a, "Parameter      Estimate");
         if (kind != .initial) try out.appendSlice(a, "         Error     t Value    Pr > |t|");
         try out.appendSlice(a, "\n\n");
         var d = 2 * k + 1;
         for (1..k) |r| for (0..r) |cc| {
-            try pad(a, out, c.name(s.xs[ex[r]]), cw + 4, false);
-            try pad(a, out, c.name(s.xs[ex[cc]]), cw + 4, false);
+            try pad(a, out, c.name(s.xs[ex[r]]), cw1 + 4, false);
+            try pad(a, out, c.name(s.xs[ex[cc]]), cw2 + 4, false);
             try cells(c, f, kind, 2 * k + 1 + covIndex(k, @max(ex[r], ex[cc]), @min(ex[r], ex[cc])), d);
             d += 1;
         };
@@ -1077,13 +1391,13 @@ fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize) !void {
         .final, .standardized => {
             const est = if (kind == .final) f.theta[q] else f.std[q];
             const se = if (kind == .final) f.se[q] else f.std_se[q];
-            try pad(a, out, try fixed(a, est, 5), 14, true);
+            try pad(a, out, try est5(a, est), 14, true);
             if (std.math.isNan(se)) {
                 try out.appendNTimes(a, ' ', 38);
             } else {
                 const tv = est / se;
                 try pad(a, out, try fixed(a, se, 5), 14, true);
-                try pad(a, out, try tValue(a, tv), 12, true);
+                try pad(a, out, if (tv == 0) "0" else try tValue(a, tv), 12, true);
                 try pad(a, out, try pvalue(a, logit.chiTail(tv * tv, 1)), 12, true);
             }
         },
@@ -1091,28 +1405,77 @@ fn cells(c: Ctx, f: Fit, kind: Kind, q: usize, d: usize) !void {
     try out.append(a, '\n');
 }
 
+/// Cholesky pivots of the analysed matrix relative to their diagonal:
+/// the smallest ratio (0 when not positive definite).
+fn pdRatio(a: A, S: []const f64, p: usize) !f64 {
+    const L = try a.dupe(f64, S);
+    var lo: f64 = std.math.inf(f64);
+    for (0..p) |j| {
+        var d = L[j * p + j];
+        for (0..j) |l| d -= L[j * p + l] * L[j * p + l];
+        if (!(S[j * p + j] > 0) or !(d > 0)) return 0;
+        lo = @min(lo, d / S[j * p + j]);
+        const r = @sqrt(d);
+        L[j * p + j] = r;
+        for (j + 1..p) |i| {
+            var x = L[i * p + j];
+            for (0..j) |l| x -= L[i * p + l] * L[j * p + l];
+            L[i * p + j] = x / r;
+        }
+    }
+    return lo;
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     const slices = try by.checkedSlices(cx.arena, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
-    const dn = blk: {
-        const upper = try std.ascii.allocUpperString(cx.arena, s.data_name);
-        break :blk if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(cx.arena, "WORK.{s}", .{upper}) else upper;
-    };
+    const dn = try upperName(cx.arena, s.data_name);
     // Reference run: an empty DATA= set is a NOTE, no listing, rc 0.
     if (ds.rows.items.len == 0) return cx.diags.note(0, "No observations in data set {s} or current by group.", .{dn});
+    if (s.corr) {
+        // The residual matrix order is verified only where the data (or
+        // VAR) order equals the model order [y, x1..xk].
+        var order: std.ArrayList(usize) = .empty;
+        if (s.var_list) |vl| {
+            try order.appendSlice(cx.arena, vl);
+        } else for (0..ds.columns.items.len) |col| if (col == s.y or std.mem.indexOfScalar(usize, s.xs, col) != null) try order.append(cx.arena, col);
+        for (order.items, 0..) |col, m| if (col != modelColumn(s, m)) return gap(cx, 0, "a CORR analysis whose variable order differs from the model order (residual matrix order) is not verified", .{});
+    }
     var first = true;
     for (slices) |slice| {
-        const g = if (s.typed) try typedMoments(cx, s) else try moments(cx, s, slice.rows);
+        var g = if (s.typed) try typedMoments(cx, s, slice.rows) else try moments(cx, s, slice.rows);
         const p = s.xs.len + 1;
         if (g.missing > 0) try cx.diags.warnStatus(0, "{d} of {d} observations in data set {s} omitted due to missing values.", .{ g.missing, g.read, dn });
         if (g.dropped > 0) try cx.diags.warnStatus(0, "{d} of {d} observations in data set {s} omitted due to nonpositive weight or truncated frequency.", .{ g.dropped, g.read, dn });
         if (g.used == 0 and s.by_cols.len == 0) return cx.diags.fail(error.ParseError, 0, "All observations in data set {s} have missing values, or the sum of weights or frequencies is nonpositive.", .{dn});
-        if (g.used == 0 or !(g.nobs > @as(f64, @floatFromInt(p)) + 2)) return gap(cx, 0, "a group with too few complete observations (N <= p + 2) is not verified against SAS output", .{});
+        if (g.used == 0) return gap(cx, 0, "a BY group without usable observations is not verified against SAS output", .{});
+        const data_n = g.nobs;
+        try finish(cx, s, &g);
+        if (g.data_n) |d| try cx.diags.note(0, "The number of observations ({s}) specified in the NOBS= or EDF= option is different from the number of observations ({s}) in the input data set. The value specified in the NOBS= or EDF= option is used in computing the model fit chi-square statistic.", .{ try nText(cx.arena, cx, g.nobs), try nText(cx.arena, cx, d) });
+        const c: Ctx = .{ .a = cx.arena, .out = out, .s = s, .ds = ds, .by_row = if (s.by_cols.len > 0) slice.rep else null, .titles = cx.listing_titles, .first = &first };
+        // Not positive definite (reference runs: N <= p, an exact linear
+        // dependence, a residual variance ratio of 5E-13): Modeling and
+        // Descriptive pages, then SAS's ERROR. Ratios between 1E-12 and
+        // 1E-4 are not verified (SINGULAR= criterion, STAT-CALIS-033).
+        const ratio = try pdRatio(cx.arena, g.anal, p);
+        if (ratio <= 1e-12) {
+            if (s.by_cols.len > 0) return gap(cx, 0, "a BY group with a singular covariance matrix is not verified against SAS output", .{});
+            if (s.typed) return gap(cx, 0, "a singular TYPE= input matrix is not verified against SAS output", .{});
+            if (!s.noprint) try render(cx, c, g, null);
+            if (data_n <= @as(f64, @floatFromInt(p))) try cx.diags.warnStatus(0, "The number of complete observations {d} is not greater than the number of variables {d}.", .{ @as(u64, @intFromFloat(data_n)), p });
+            try cx.diags.report(.err, 0, "The sample covariance or correlation matrix is not positive definite. ML or GLS estimates cannot be computed.", .{});
+            return;
+        }
+        if (ratio < 1e-4) return gap(cx, 0, "a nearly singular covariance matrix (SINGULAR= criterion, STAT-CALIS-033) is not verified against SAS output", .{});
         // LEVMAR is the default only below 40 parameters (nloptions.zig).
         if (2 * s.xs.len + 1 + s.xs.len * (s.xs.len -| 1) / 2 >= 40) return gap(cx, 0, "40 or more parameters (QUANEW default optimizer) are not implemented (STAT-CALIS optimization tickets)", .{});
         const f = (try fit(cx.arena, g, s.xs.len)) orelse return gap(cx, 0, "a singular sample covariance matrix is not verified against SAS output", .{});
-        const c: Ctx = .{ .a = cx.arena, .out = out, .s = s, .ds = ds, .by_row = if (s.by_cols.len > 0) slice.rep else null, .titles = cx.listing_titles, .first = &first };
+        if (s.noprint) {
+            // Reference run: NOPRINT prints nothing; the checks of the
+            // listing do not apply.
+            continue;
+        }
         try render(cx, c, g, f);
     }
 }

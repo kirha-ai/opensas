@@ -25,7 +25,7 @@ test "STAT-CALIS-001 saturated path estimates and standard errors match hand alg
         cov[i * 3 + j] = s / 11;
     };
     try std.testing.expectApproxEqAbs(13.0, cov[4], 1e-12); // var(1..12) = 13
-    const g: calis.Group = .{ .read = 12, .used = 12, .nobs = 12, .mean = &mean, .cov = &cov };
+    const g: calis.Group = .{ .read = 12, .used = 12, .nobs = 12, .n = 11, .mean = &mean, .cov = &cov };
     const f = (try calis.fit(a, g, 2)).?;
     // Cramer's rule for the two least-squares paths.
     const det = cov[4] * cov[8] - cov[5] * cov[5];
@@ -53,4 +53,26 @@ test "STAT-CALIS-001 saturated path estimates and standard errors match hand alg
     const r = f.std[5];
     try std.testing.expectApproxEqAbs((1 - r * r) / @sqrt(n), f.std_se[5], tol);
     try std.testing.expect(std.math.isNan(f.std_se[2]));
+}
+
+test "STAT-CALIS-001 fit multiplier n scales standard errors (VARDEF=N, NOBS=)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Bivariate [y, x]: var y 60, var x 13, cov 25 (a TYPE=COV case).
+    var mean = [_]f64{ 15, 6.5 };
+    var cov = [_]f64{ 60, 25, 25, 13 };
+    const g11: calis.Group = .{ .read = 12, .used = 12, .nobs = 12, .n = 11, .mean = &mean, .cov = &cov };
+    const g12: calis.Group = .{ .read = 12, .used = 12, .nobs = 12, .n = 12, .mean = &mean, .cov = &cov };
+    const f11 = (try calis.fit(a, g11, 1)).?;
+    const f12 = (try calis.fit(a, g12, 1)).?;
+    // Estimates do not depend on n; every SE scales with 1/sqrt(n).
+    for (f11.theta, f12.theta) |x, y| try std.testing.expectEqual(x, y);
+    for (f11.se, f12.se) |x, y| try std.testing.expectApproxEqRel(x * @sqrt(11.0 / 12.0), y, 1e-12);
+    // var(s_xx) = 2 s_xx^2 / n (reference TYPE=COV VARDEF=N: SE of the
+    // exogenous variance 13 * sqrt(2/12) = 5.30723).
+    try std.testing.expectApproxEqAbs(13.0 * @sqrt(2.0 / 12.0), f12.se[1], 1e-12);
+    // Path 25/13 and error variance 60 - 25^2/13.
+    try std.testing.expectApproxEqAbs(25.0 / 13.0, f12.theta[0], 1e-12);
+    try std.testing.expectApproxEqAbs(60.0 - 625.0 / 13.0, f12.theta[2], 1e-12);
 }

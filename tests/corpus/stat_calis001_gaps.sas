@@ -1,12 +1,14 @@
 /* expect-rc: 2
  * STAT-CALIS-001: valid PROC CALIS requests outside the verified slice must
- * fail visibly (D-009 gap) and print nothing: a t value of 1E5 or more
- * (SAS drops the decimals there; unverified), a non-saturated model (extra VAR variable), another
- * arrow form, PROC statement options (METHOD=FIML missing-pattern
- * analysis included), other model statements, a TYPE=UCOV data set,
- * several PATH entries, a model without PATH. Invented data. (FREQ with
- * WEIGHT and a fractional FREQ moved to stat_calis001_input, verified
- * against SAS, 2026-11-29.)
+ * fail visibly (D-009 gap) and print nothing: a nearly exact linear
+ * dependence (|t| of 1E5 or more; SAS's singularity criterion is not
+ * verified between the probed points), a non-saturated model (extra VAR
+ * variable), another arrow form, PROC statement options (METHOD=ULS,
+ * METHOD=FIML missing-pattern analysis: STAT-CALIS-014), other model
+ * statements, several PATH entries, a model without PATH. Invented data.
+ * The TYPE=UCOV case without MEAN is a SAS ERROR (reference run
+ * 2026-11-29, rc 1). (FREQ with WEIGHT and a fractional FREQ moved to
+ * stat_calis001_input, verified against SAS, 2026-11-29.)
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 data s;
