@@ -279,15 +279,21 @@ test "STAT-GENMOD-001 invalid declarations are user errors and valid unimplement
         .{ .source = "proc genmod; model y = x / link=power(2); run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x; repeated subject=g; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x; bayes; run;", .rc = 2 },
-        .{ .source = "proc genmod order=data order=freq; model y = x; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x / dist=normal d=poisson; run;", .rc = 2 },
         // STAT-GENMOD-001 close-out: still-unverified boundaries stay gaps.
-        .{ .source = "proc genmod namelen=30 namelen=40; model y = x; run;", .rc = 2 },
+        // STAT-GENMOD-001 dev5 close-out: repeated NAMELEN=/ORDER=/RORDER= (last
+        // wins), OBS=/FIRSTOBS= emptying and step FORMAT on CLASS levels are now
+        // SAS-verified (corpus stat_genmod001_*); their neighbours stay gaps.
+        .{ .source = "proc genmod rorder=data; model y = x; run;", .rc = 2 }, // RORDER= NOTE verified only for events/trials
+        .{ .source = "proc genmod data=sample(obs=0); where y > 0; model y = x; run;", .rc = 2 }, // WHERE with OBS=
+        .{ .source = "proc genmod data=sample; by g; format x 5.2; model y = x; run;", .rc = 2 },
+        .{ .source = "proc genmod data=sample; format f 8.; model y = x; freq f; run;", .rc = 2 },
+        .{ .source = "proc genmod data=sample; format x; model y = x; run;", .rc = 2 }, // format removal
+        .{ .source = "proc genmod data=sample; format nosuchvar 8.; model y = x; run;", .rc = 2 },
         .{ .source = "proc genmod exactonly exactonly; model y = x; exact x; run;", .rc = 2 }, // repeat is harmless; exact analysis is STAT-GENMOD-010
         .{ .source = "proc genmod trace; model y = x; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x; freq f; output out=o pred=p; run;", .rc = 2 },
         .{ .source = "proc genmod; model y = x; weight w; output out=o pred=p; run;", .rc = 2 },
-        .{ .source = "proc genmod data=sample(obs=0); model y = x; run;", .rc = 2 }, // emptied by OBS=: not verified
         .{ .source = "proc genmod data=sample; by g; model y = x; where y = .; run;", .rc = 1 }, // SAS: ERROR for every BY group, nothing printed
         // Verified SAS 9.4 user errors.
         .{ .source = "proc genmod data=sample; model y = x; where y = .; run;", .rc = 1 }, // no valid observations
