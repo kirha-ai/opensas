@@ -4,8 +4,8 @@
  * WORK DATA=, and the _LAST_ default) with PERFORMANCE NTHREADS=1 / THREADS=1
  * or none must give the same listing. Expected words: the SAS 9.4 listing of
  * tests/STAT15.4-oracle/STAT-HP-001 (PROC HPREG ... PERFORMANCE NTHREADS=1
- * DETAILS) up to the Procedure Task Timing table, which DETAILS adds and which
- * is a loud gap (STAT-HP-002, see stat_hp001_gaps.sas). Number of Threads 1
+ * DETAILS) up to the Procedure Task Timing table, which DETAILS adds (see
+ * stat_hp001_details.sas). Number of Threads 1
  * is both the SAS value for NTHREADS=1 and the truthful opensas value.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

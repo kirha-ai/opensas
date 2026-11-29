@@ -140,7 +140,10 @@ test "STAT-HPREG-001 invalid declarations are user errors and unimplemented ones
         "proc hpreg; model y = x1; output out=o p=pred;",
         "proc hpreg; model y = x1; partition fraction(validate=0.3);",
         "proc hpreg; model y = x1; performance nthreads=2;",
-        "proc hpreg; model y = x1; performance details;",
+        // STAT-HP-001: DETAILS prints the task timing table; with BY groups
+        // or NOPRINT its layout/presence is not SAS-verified.
+        "proc hpreg; by b; model y = x1; performance details;",
+        "proc hpreg noprint; model y = x1; performance details;",
         "proc hpreg; model y = x1; performance nodes=4;",
         "proc hpreg; model y = x1; code file='x.sas';",
         "proc hpreg; freq f; freq f; model y = x1;",

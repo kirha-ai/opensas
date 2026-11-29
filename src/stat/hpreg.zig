@@ -252,6 +252,12 @@ pub const Analysis = struct {
     /// frequency * weight (the ASE denominator).
     n: f64 = 0,
     sum_fw: f64 = 0,
+    /// Measured seconds for PERFORMANCE DETAILS: observation selection and
+    /// CLASS levelization, design matrix construction, and the least-squares
+    /// fit.
+    levelize_s: f64 = 0,
+    design_s: f64 = 0,
+    fit_s: f64 = 0,
 };
 
 /// Observation selection, pp.5031, 5038: an observation with a missing
@@ -263,6 +269,7 @@ pub const Analysis = struct {
 pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Analysis {
     const a = cx.arena;
     const ds = s.input.ds;
+    const t_start = hp.now();
     var used: std.ArrayList(usize) = .empty;
     var freq: std.ArrayList(f64) = .empty;
     var result: Analysis = .{ .read = rows.len, .used = 0, .levels = &.{} };
@@ -306,6 +313,8 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         map.* = built.row_to_level;
     }
     result.levels = levels;
+    const t_levels = hp.now();
+    result.levelize_s = t_levels - t_start;
     if (used.items.len == 0) return result;
     var labels: std.ArrayList([]const u8) = .empty;
     try labels.append(a, "Intercept");
@@ -347,7 +356,10 @@ pub fn analyze(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Erro
         }
     }
     result.n = @floatFromInt(total);
+    const t_design = hp.now();
+    result.design_s = t_design - t_levels;
     result.fit = reg_fit.fit(a, x, y, total, p, if (s.weight != null) w else null) catch return gap(cx, 0, "this least-squares fit cannot be computed", .{});
+    result.fit_s = hp.now() - t_design;
     return result;
 }
 
@@ -542,12 +554,19 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, an: Analysis) !void {
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
+    const t_run = hp.now();
     const s = try parse(cx, t);
+    // ponytail: the Procedure Task Timing table is SAS-verified for one
+    // unBY-grouped, printed analysis only; its placement with BY groups and
+    // its presence under NOPRINT are not, so those stay loud gaps.
+    if (s.performance.details and s.by_cols.len > 0) return gap(cx, 0, "PERFORMANCE DETAILS with a BY statement is not verified", .{});
+    if (s.performance.details and s.noprint) return gap(cx, 0, "PERFORMANCE DETAILS with NOPRINT is not verified", .{});
     if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, 0, "graphs under ODS GRAPHICS are not implemented", .{});
     if (s.effects.len == 0) return gap(cx, 0, "an intercept-only MODEL statement is not verified", .{});
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (slices.len == 0) return gap(cx, 0, "the result for an empty input data set is not verified", .{});
+    const read_s = hp.now() - t_run;
     // ponytail: the BY line prints raw values; a formatted BY variable's
     // line layout is not verified, so it stays a loud gap.
     for (s.by_cols) |c| if (ds.columns.items[c].format != null) return gap(cx, 0, "formatted BY variables are not implemented", .{});
@@ -567,6 +586,25 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try body.appendSlice(a, "\n\nThe HPREG Procedure\n\n");
         } else try body.appendSlice(a, "\n\n");
         try render(cx, &body, s, an);
+    }
+    if (s.performance.details) {
+        // Task rows and order of the SAS 9.4 HPREG listing (STAT-HP-001..004,
+        // HPREG-012 references). Values are this run's measurements:
+        // reading = parsing/reading the input data set plus observation
+        // selection and levelization; the design matrix build; the QR
+        // least-squares fit, which is the fit of SELECTION METHOD=NONE.
+        // ponytail: opensas fits by QR on the design matrix and performs no
+        // separate moments or X'X cross-products pass, so those two tasks
+        // truthfully took 0 seconds.
+        const an = results[0];
+        try body.appendSlice(a, "\n\n");
+        try hp.taskTiming(a, &body, &.{
+            .{ .name = "Reading and Levelizing Data", .seconds = read_s + an.levelize_s },
+            .{ .name = "Loading Design Matrix", .seconds = an.design_s },
+            .{ .name = "Computing Moments", .seconds = 0 },
+            .{ .name = "Computing Cross Products Matrix", .seconds = 0 },
+            .{ .name = "Performing Model Selection", .seconds = an.fit_s },
+        });
     }
     try out.appendSlice(a, body.items);
 }
