@@ -421,6 +421,21 @@ fn freqTies(a: A, lv: classes.Levels) !classes.Levels {
     return .{ .levels = sorted, .row_to_level = map, .storage = lv.storage };
 }
 
+/// True when at least 4 levels have some, but not all, frequencies equal.
+fn partialTies(lv: classes.Levels) bool {
+    const l = lv.levels;
+    if (l.len < 4) return false;
+    var all_equal = true;
+    var any_tie = false;
+    for (l, 0..) |x, i| {
+        if (x.frequency != l[0].frequency) all_equal = false;
+        for (l[i + 1 ..]) |y| if (x.frequency == y.frequency) {
+            any_tie = true;
+        };
+    }
+    return any_tie and !all_equal;
+}
+
 pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_count: *usize) PrepareError!Selection {
     const a = cx.arena;
     var kept: std.ArrayList(usize) = .empty;
@@ -478,6 +493,10 @@ pub fn prepare(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, profile_c
         listing[k] = if (all) levels[k] else try classes.build(a, s.input.ds, rows, ci, .{ .order = s.order });
         if (listing[k].levels.len != levels[k].levels.len) dropped_class_level = true;
         if (s.order == .freq) {
+            // ponytail: GENMOD/LOGISTIC (STAT-GENMOD-001) break ORDER=FREQ ties
+            // with an unstable Shell sort; for GEE only all-tied levels and
+            // fewer than 4 levels (where both orders coincide) were replayed.
+            if (partialTies(levels[k]) or partialTies(listing[k])) return proc.failGap(cx.diags, 0, "PROC GEE: ORDER=FREQ with partly tied frequencies among 4 or more CLASS levels is not verified against SAS output", .{});
             levels[k] = try freqTies(a, levels[k]);
             listing[k] = if (all) levels[k] else try freqTies(a, listing[k]);
         }
