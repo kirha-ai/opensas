@@ -1,0 +1,5 @@
+# corpus assertions
+empty-listing
+stderr-count 1 Only one FREQ statement can be specified.
+stderr-count 1 Only one WEIGHT statement can be specified.
+stderr-count 1 Only one MODEL statement can be specified.

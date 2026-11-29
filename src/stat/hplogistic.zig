@@ -178,7 +178,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (!at(t, end, .semicolon)) return invalid(cx, t, i);
         const line = t[i].line;
         if (kw(t, i, "model")) {
-            if (model_seen) return gap(cx, line, "more than one MODEL statement is not verified", .{});
+            // SAS 9.4 batched run: a user error, no listing.
+            if (model_seen) return cx.diags.fail(error.ParseError, line, "Only one MODEL statement can be specified.", .{});
             model_seen = true;
             model_tokens = .{ i, end };
         } else if (kw(t, i, "class")) {
@@ -192,7 +193,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             const is_freq = kw(t, i, "freq");
             const role: []const u8 = if (is_freq) "FREQ" else "WEIGHT";
             if (end != i + 2) return user(cx, line, "the {s} statement takes exactly one variable", .{role});
-            if ((if (is_freq) s.freq else s.weight) != null) return gap(cx, line, "more than one {s} statement is not verified", .{role});
+            if ((if (is_freq) s.freq else s.weight) != null) return cx.diags.fail(error.ParseError, line, "Only one {s} statement can be specified.", .{role});
             const c = try column(cx, s.ds, t, i + 1);
             if (s.ds.columns.items[c].type != .num) return user(cx, line, "{s} variable {s} must be numeric", .{ role, s.ds.columns.items[c].name });
             if (is_freq) s.freq = c else s.weight = c;
