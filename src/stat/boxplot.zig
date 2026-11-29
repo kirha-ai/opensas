@@ -145,8 +145,20 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     const input = try proc.procInputObs(a, raw, t, cx.diags);
     const ds = input.ds;
     // STAT-DATASET-001: BOXPLOT reads TYPE=BOXPLOT/CHARTSUM input (S154 Table
-    // A.1); the typed reads are not verified, so any typed input stays loud.
-    if (ds.ds_type) |ty| return gap(cx, line(t, 0), "TYPE={s} input data sets are not verified", .{ty});
+    // A.1). STAT-DATASET-002 (TYPE=BOXPLOT, p.10871; SAS 9.4 runs): BOX= of
+    // TYPE=BOXPLOT reads silently; BOX= of another type and HISTORY= of a type
+    // other than CHARTSUM warn and are read as the untyped layout; DATA= reads
+    // typed data as raw observations without a message. Verified for
+    // TYPE=BOXPLOT and TYPE=CORR only; every other type (CHARTSUM: STAT-
+    // DATASET-003) stays loud.
+    if (ds.ds_type) |ty| {
+        if (!(eq(ty, "boxplot") or eq(ty, "corr"))) return gap(cx, line(t, 0), "TYPE={s} input data sets are not verified", .{ty});
+        switch (source) {
+            .data => {},
+            .box => if (!eq(ty, "boxplot")) try cx.diags.warn(line(t, 0), "The TYPE designation of the BOX= data set is not BOXPLOT.", .{}),
+            .history => try cx.diags.warn(line(t, 0), "The TYPE designation of the HISTORY= data set is not CHARTSUM.", .{}),
+        }
+    }
 
     var bys: by.Statements = .{};
     var id: std.ArrayList(usize) = .empty;

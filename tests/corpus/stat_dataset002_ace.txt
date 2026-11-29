@@ -1,0 +1,157 @@
+type=ACE nobs=20 nvars=6 copy-type-length=0
+lengths 8 16
+MEAN                         58.433333    30.573333    37.580000    11.993333
+STD                           8.280661     4.358663    17.652982     7.622377
+N                           150.000000   150.000000   150.000000   150.000000
+COV      SepalLength         68.569351    -4.243400   127.431544    51.627069
+COV      SepalWidth          -4.243400    18.997942   -32.965638   -12.163937
+COV      PetalLength        127.431544   -32.965638   311.627785   129.560940
+COV      PetalWidth          51.627069   -12.163937   129.560940    58.100626
+ACE      SepalLength         11.733429     5.475504     4.953890     2.029024
+ACE      SepalWidth           5.475504     6.919926     2.421779     1.741252
+ACE      PetalLength          4.953890     2.421779     6.537464     2.353026
+ACE      PetalWidth           2.029024     1.741252     2.353026     2.051667
+EIGENVAL                     63.771581     2.612328     1.056224     0.639528
+RAWSCORE Can1                -0.012009    -0.211068     0.324705     0.266239
+RAWSCORE Can2                -0.098074    -0.000072    -0.328583     0.870434
+RAWSCORE Can3                -0.059852     0.402391     0.110383    -0.085215
+RAWSCORE Can4                 0.402352    -0.225993    -0.321069     0.320286
+SCORE    Can1                -0.099440    -0.919976     5.732004     2.029374
+SCORE    Can2                -0.812114    -0.000313    -5.800475     6.634778
+SCORE    Can3                -0.495617     1.753886     1.948586    -0.649543
+SCORE    Can4                 3.331737    -0.985027    -5.667823     2.441341
+block 1 asymmetry=0
+block 2 asymmetry=0
+score   -10.728068    -0.123633    -0.270019     0.428503
+score   -10.624863     1.139024     0.286566    -1.086610
+score   -12.612057     1.582779     0.735031    -0.574607
+score    -8.967246     1.403847    -0.254369     0.828506
+score   -11.534953    -0.285561     0.125118     2.309344
+
+The ACECLUS Procedure
+ 
+Approximate Covariance Estimation for Cluster Analysis
+
+Observations         150    Proportion      0.0500
+Variables              4    Converge       0.00100
+
+Initial Within-Cluster Covariance Estimate = Full Covariance Matrix
+
+
+Threshold =    0.427998
+
+
+                      Iteration History
+ 
+                                        Pairs
+               RMS       Distance      Within    Convergence
+Iteration    Distance     Cutoff       Cutoff      Measure
+------------------------------------------------------------
+        1       2.828       1.211       779.0     0.446903  
+        2       9.894       4.235      1186.0     0.029830  
+        3      10.522       4.503      1881.0     0.049296  
+        4      10.357       4.433      2501.0     0.051154  
+        5       9.995       4.278      2842.0     0.031769  
+        6       9.676       4.141      2977.0     0.014688  
+        7       9.543       4.084      3020.0     0.005001  
+        8       9.505       4.068      3034.0     0.002205  
+        9       9.491       4.062      3036.0     0.000649  
+
+
+Algorithm converged.                                            
+
+
+                Eigenvalues of Inv(ACE)*(COV-ACE)
+ 
+            Eigenvalue    Difference    Proportion    Cumulative
+
+       1       37.7509       35.8483        0.9199        0.9199
+       2        1.9026        0.9366        0.0464        0.9662
+       3        0.9660        0.5453        0.0235        0.9898
+       4        0.4206                      0.0102        1.0000
+
+The ACECLUS Procedure
+ 
+Approximate Covariance Estimation for Cluster Analysis
+
+Observations         150    Proportion      0.1500
+Variables              4    Converge       0.00100
+
+Initial Within-Cluster Covariance Estimate = Full Covariance Matrix
+
+
+Threshold =    0.590215
+
+
+                      Iteration History
+ 
+                                        Pairs
+               RMS       Distance      Within    Convergence
+Iteration    Distance     Cutoff       Cutoff      Measure
+------------------------------------------------------------
+        1       2.828       1.669      1769.0     0.401890  
+        2       6.738       3.977      2133.0     0.034354  
+        3       7.721       4.557      3081.0     0.064919  
+        4       7.534       4.447      3694.0     0.051913  
+        5       7.325       4.323      4022.0     0.027458  
+        6       7.089       4.184      4116.0     0.010748  
+        7       7.028       4.148      4150.0     0.005350  
+        8       7.006       4.135      4175.0     0.004179  
+        9       6.990       4.126      4175.0     0.002080  
+       10       7.001       4.132      4186.0     0.001835  
+
+
+WARNING: Iteration limit exceeded.                              
+
+
+                Eigenvalues of Inv(ACE)*(COV-ACE)
+ 
+            Eigenvalue    Difference    Proportion    Cumulative
+
+       1       18.6611       17.6390        0.9095        0.9095
+       2        1.0221        0.4605        0.0498        0.9593
+       3        0.5616        0.2876        0.0274        0.9866
+       4        0.2740                      0.0134        1.0000
+
+The ACECLUS Procedure
+ 
+Approximate Covariance Estimation for Cluster Analysis
+
+Observations         150    Proportion      0.5000
+Variables              4    Converge       0.00100
+
+Initial Within-Cluster Covariance Estimate = Full Covariance Matrix
+
+
+Threshold =    0.919775
+
+
+                      Iteration History
+ 
+                                        Pairs
+               RMS       Distance      Within    Convergence
+Iteration    Distance     Cutoff       Cutoff      Measure
+------------------------------------------------------------
+        1       2.828       2.602      5495.0     0.266506  
+        2       4.153       3.820      5641.0     0.021759  
+        3       4.153       3.820      5751.0     0.014088  
+        4       4.148       3.815      5814.0     0.009585  
+        5       4.146       3.813      5849.0     0.006153  
+        6       4.145       3.812      5860.0     0.003497  
+        7       4.148       3.815      5877.0     0.003155  
+        8       4.147       3.814      5888.0     0.002356  
+        9       4.146       3.814      5891.0     0.001647  
+       10       4.147       3.814      5899.0     0.000947  
+
+
+Algorithm converged.                                            
+
+
+                Eigenvalues of Inv(ACE)*(COV-ACE)
+ 
+            Eigenvalue    Difference    Proportion    Cumulative
+
+       1        2.0932        0.8375        0.4560        0.4560
+       2        1.2557        0.3465        0.2735        0.7295
+       3        0.9092        0.5767        0.1981        0.9276
+       4        0.3325                      0.0724        1.0000

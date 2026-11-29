@@ -311,3 +311,83 @@ test "STAT-BOXPLOT-001 HISTORY= and BOX= input data sets" {
     try t.expectEqualStrings("yS", try boxplot.summaryName(a, "y", 'S'));
     try t.expectEqualStrings("abcdefghijklmnop" ++ "rstuvwxyz012345" ++ "M", try boxplot.summaryName(a, "abcdefghijklmnopqrstuvwxyz012345", 'M'));
 }
+
+/// STAT-DATASET-002: the BOX= layout (_VAR_, _TYPE_, _VALUE_) of the SAS 9.4
+/// verification run (invented data: g=1 y 3,4,5; g=2 y 7,9) under a TYPE=.
+fn boxData(a: std.mem.Allocator, name: []const u8, ty: ?[]const u8) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, name);
+    ds.ds_type = ty;
+    _ = try ds.addColumn("g", .num);
+    _ = try ds.addColumn("_VAR_", .char);
+    _ = try ds.addColumn("_TYPE_", .char);
+    _ = try ds.addColumn("_VALUE_", .num);
+    const feats = [_][]const u8{ "N", "MIN", "Q1", "MEAN", "MEDIAN", "Q3", "MAX" };
+    const vals = [_][7]f64{ .{ 3, 3, 3, 4, 4, 5, 5 }, .{ 2, 7, 7, 8, 8, 9, 9 } };
+    for (vals, 0..) |v, gi| for (feats, 0..) |f, k|
+        try ds.appendRow(&[_]Value{ .{ .num = @floatFromInt(gi + 1) }, .{ .str = "y" }, .{ .str = f }, .{ .num = v[k] } });
+    return ds;
+}
+
+/// The HISTORY= layout of the same run (yL y1 yX yM y3 yH yS yN).
+fn historyData(a: std.mem.Allocator, name: []const u8, ty: ?[]const u8) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, name);
+    ds.ds_type = ty;
+    for ([_][]const u8{ "g", "yL", "y1", "yX", "yM", "y3", "yH", "yS", "yN" }) |c| _ = try ds.addColumn(c, .num);
+    try ds.appendRow(&[_]Value{ .{ .num = 1 }, .{ .num = 3 }, .{ .num = 3 }, .{ .num = 4 }, .{ .num = 4 }, .{ .num = 5 }, .{ .num = 5 }, .{ .num = 1 }, .{ .num = 3 } });
+    try ds.appendRow(&[_]Value{ .{ .num = 2 }, .{ .num = 7 }, .{ .num = 7 }, .{ .num = 8 }, .{ .num = 8 }, .{ .num = 9 }, .{ .num = 9 }, .{ .num = 1.4142135623730951 }, .{ .num = 2 } });
+    return ds;
+}
+
+test "STAT-DATASET-002 TYPE=BOXPLOT input contract (SAS 9.4 verified)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { text: []const u8, code: u8, warn: ?[]const u8, graphs: usize };
+    const cases = [_]Case{
+        // BOX= of TYPE=BOXPLOT: read silently (the untyped layout).
+        .{ .text = "proc boxplot box=bb; plot y*g; run;", .code = 0, .warn = null, .graphs = 1 },
+        // BOX= of another type: WARNING, then read.
+        .{ .text = "proc boxplot box=bc; plot y*g; run;", .code = 0, .warn = "The TYPE designation of the BOX= data set is not BOXPLOT.", .graphs = 1 },
+        // HISTORY= of a type other than CHARTSUM: WARNING, then read.
+        .{ .text = "proc boxplot history=hb; plot y*g; run;", .code = 0, .warn = "The TYPE designation of the HISTORY= data set is not CHARTSUM.", .graphs = 1 },
+        .{ .text = "proc boxplot history=hc; plot y*g; run;", .code = 0, .warn = "The TYPE designation of the HISTORY= data set is not CHARTSUM.", .graphs = 1 },
+        // DATA= of TYPE=BOXPLOT or CORR: raw observations, no message.
+        .{ .text = "proc boxplot data=bb; plot _value_*g; run;", .code = 0, .warn = null, .graphs = 1 },
+        .{ .text = "proc boxplot data=bc; plot _value_*g; run;", .code = 0, .warn = null, .graphs = 1 },
+        // Unverified types stay loud (CHARTSUM belongs to STAT-DATASET-003).
+        .{ .text = "proc boxplot history=hs; plot y*g; run;", .code = 2, .warn = null, .graphs = 0 },
+        .{ .text = "proc boxplot box=bf; plot y*g; run;", .code = 2, .warn = null, .graphs = 0 },
+    };
+    for (cases) |c| {
+        const e = try env(a, true);
+        try e.lib.put("bb", try boxData(a, "bb", "BOXPLOT"));
+        try e.lib.put("bc", try boxData(a, "bc", "CORR"));
+        try e.lib.put("bf", try boxData(a, "bf", "FACTOR"));
+        try e.lib.put("hb", try historyData(a, "hb", "BOXPLOT"));
+        try e.lib.put("hc", try historyData(a, "hc", "CORR"));
+        try e.lib.put("hs", try historyData(a, "hs", "CHARTSUM"));
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        const cx: proc.ProcCtx = .{ .arena = a, .lib = &e.lib, .diags = &e.diags, .graphics = &e.session };
+        boxplot.run(cx, &out, try lex.tokenize(a, c.text, &e.diags)) catch {};
+        try t.expectEqual(@as(usize, 0), out.items.len);
+        // A WARNING is not an error: the D-009 code stays 0 (SAS rc 1 comes from
+        // the warning itself, checked by text); gaps give 2.
+        try t.expectEqual(c.code, diag.exitCode(diag.gapHit(), e.diags.hasErrors()));
+        if (c.warn) |w| try logHas(e, w) else for (e.diags.list.items) |m|
+            try t.expect(std.mem.indexOf(u8, m.message, "TYPE designation") == null);
+        try t.expectEqual(c.graphs, e.session.prepared.items.len);
+        if (c.graphs == 1 and std.mem.indexOf(u8, c.text, "data=") != null) {
+            // DATA=: the seven feature rows of group 1 are raw values 3 3 3 4 4 5 5.
+            const bytes = e.session.prepared.items[0].bytes;
+            try t.expect(std.mem.indexOf(u8, bytes, "data-n=\"7\" data-min=\"3\" data-q1=\"3\" data-median=\"4\"") != null);
+        } else if (c.graphs == 1) {
+            // Group 1 of the BOX= and HISTORY= layouts: n 3, min 3, q1 3, median 4, mean 4, q3 5, max 5.
+            const bytes = e.session.prepared.items[0].bytes;
+            try t.expect(std.mem.indexOf(u8, bytes, "data-n=\"3\" data-min=\"3\" data-q1=\"3\" data-median=\"4\" data-mean=\"4\" data-q3=\"5\" data-max=\"5\"") != null);
+        }
+    }
+}

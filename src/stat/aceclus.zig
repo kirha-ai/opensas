@@ -589,6 +589,22 @@ fn sig3(a: A, x: f64) ![]const u8 {
     return fixed(a, x, @intCast(2 - e));
 }
 
+/// PROPORTION= in the option block: three significant digits, but at least
+/// four decimals (STAT-DATASET-002, SAS 9.4 reference: 0.0200, 0.0500,
+/// 0.1000, 0.1500, 0.2500, 0.3000, 0.5000).
+fn propOption(a: A, x: f64) ![]const u8 {
+    if (!(x >= 1e-6 and x < 1)) return error.Unverified;
+    const e: i32 = @intFromFloat(@floor(std.math.log10(x)));
+    return fixed(a, x, @intCast(@max(4, 2 - e)));
+}
+
+/// Threshold = line: BEST8. (STAT-DATASET-002, SAS 9.4 reference: 0.52177,
+/// 0.427998, 0.919775, 0.334211). Only thresholds in [0.1, 1) are verified.
+fn thresholdText(a: A, x: f64) ![]const u8 {
+    if (!(x >= 0.1 and x < 1)) return error.Unverified;
+    return @import("../format.zig").bestNumW(a, x, 8) catch error.Unverified;
+}
+
 fn matrix(a: A, out: *Out, s: Spec, title: []const u8, m: []const f64) !void {
     const p = s.vars.len;
     const w = varWidth(s);
@@ -683,7 +699,7 @@ pub fn render(a: A, cx: proc.ProcCtx, out: *Out, s: Spec, r: Result, rep: ?[]con
     try pad(a, out, "Observations", 24 - nobs.len, true);
     try out.appendSlice(a, nobs);
     try pad(a, out, "    Proportion", 18, true);
-    try pad(a, out, try sig3(a, s.proportion), 8, false);
+    try pad(a, out, try propOption(a, s.proportion), 8, false);
     try out.append(a, '\n');
     try pad(a, out, "Variables", 24 - nvar.len, true);
     try out.appendSlice(a, nvar);
@@ -694,7 +710,7 @@ pub fn render(a: A, cx: proc.ProcCtx, out: *Out, s: Spec, r: Result, rep: ?[]con
     if (s.short) try out.appendSlice(a, "\n\n") else try simple(a, out, s, r);
     try out.appendSlice(a, "Initial Within-Cluster Covariance Estimate = Full Covariance Matrix\n\n\n");
     try out.appendSlice(a, "Threshold = ");
-    try pad(a, out, try fixed(a, r.threshold, 6), 11, false);
+    try pad(a, out, try thresholdText(a, r.threshold), 11, false);
     try out.appendSlice(a, "\n\n\n");
     try out.appendSlice(a, "                      Iteration History\n \n" ++
         "                                        Pairs\n" ++
@@ -765,7 +781,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     for (slices, results) |slice, r| {
         if (!s.noprint) render(a, cx, out, s, r, slice.rep) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
-            else => return gap(cx, 0, "this listing variant (ODS table selection, a proportion below 0.001, coefficients of 100 or more, or a PROPORTION=/CONVERGE= display outside [1e-6, 1)) is not verified", .{}),
+            else => return gap(cx, 0, "this listing variant (ODS table selection, a proportion below 0.001, coefficients of 100 or more, a PROPORTION=/CONVERGE= display outside [1e-6, 1), or a threshold outside [0.1, 1)) is not verified", .{}),
         };
         if (r.converged) try cx.diags.note(0, "Algorithm converged.", .{}) else try cx.diags.warnStatus(0, "Iteration limit exceeded.", .{});
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, s.ds, slice.rep.?, s.by_cols);
