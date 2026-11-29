@@ -1,0 +1,1370 @@
+
+Q1 resp in class with other
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+            Data Access Information
+ 
+Data               Engine    Role     Path
+
+WORK.GETSTARTED    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.GETSTARTED            
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+        Class Level Information
+ 
+Class    Levels    Values
+
+C            10    A B C D E F G H I J 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5346877168       .            0.075196
+        1              2    0.5318284706      0.00285925    0.003486
+        2              2    0.5318174203      0.00001105    0.000013
+        3              2      0.53181742      0.00000000     3.1E-10
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                          12
+Number of Effects                      3
+Max Effect Columns                    10
+Rank of Cross-product Matrix          11
+Parameters in Optimization            11
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   106.36
+AIC (smaller is better)             128.36
+AICC (smaller is better)            131.36
+BIC (smaller is better)             157.02
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio        17.4566       10         0.0649
+
+
+                       Parameter Estimates
+ 
+                          Standard
+Parameter     Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept       0.2895      0.7624    Infty       0.38      0.7041
+C A             2.1934      1.2797    Infty       1.71      0.0865
+C B             1.5374      1.1088    Infty       1.39      0.1656
+C C             0.6440      0.9009    Infty       0.71      0.4747
+C D             1.8027      0.9324    Infty       1.93      0.0532
+C E             2.6489      1.2682    Infty       2.09      0.0367
+C F             2.6612      1.0370    Infty       2.57      0.0103
+C G             2.2256      1.0268    Infty       2.17      0.0302
+C H             1.4013      0.9714    Infty       1.44      0.1492
+C I             1.1296      0.9006    Infty       1.25      0.2098
+C J                  0           .        .        .         .    
+x2             -0.2704      0.1229    Infty      -2.20      0.0278
+
+Q2 unused class with missing
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G3    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G3                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+        Class Level Information
+ 
+Class    Levels    Values
+
+C            10    A B C D E F G H I J 
+
+
+Number of Observations Read             100
+Number of Observations Used              98
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           68
+           2    1           30
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5838320955       .            0.860663
+        1              2    0.5801278778      0.00370422    0.039279
+        2              2    0.5801049993      0.00002288    0.000175
+        3              2    0.5801049981      0.00000000    7.705E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           3
+Number of Effects                      3
+Max Effect Columns                     1
+Rank of Cross-product Matrix           3
+Parameters in Optimization             3
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   113.70
+AIC (smaller is better)             119.70
+AICC (smaller is better)            119.96
+BIC (smaller is better)             127.46
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         7.0282        2         0.0298
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      2.2669      0.6409    Infty       3.54      0.0004
+x2            -0.1993      0.1115    Infty      -1.79      0.0737
+x4           -0.02828     0.01593    Infty      -1.78      0.0758
+
+Q5 interaction class*cont
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G3    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G3                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+g             3    p q r 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5991463215       .            0.122743
+        1              2    0.5942866774      0.00485964    0.005708
+        2              2    0.5942538894      0.00003279    0.000025
+        3              2    0.5942538877      0.00000000    1.261E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           8
+Number of Effects                      4
+Max Effect Columns                     3
+Rank of Cross-product Matrix           6
+Parameters in Optimization             6
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   118.85
+AIC (smaller is better)             130.85
+AICC (smaller is better)            131.75
+BIC (smaller is better)             146.48
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         4.9694        5         0.4196
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.6337      0.7683    Infty       2.13      0.0335
+g p            0.5729      1.2466    Infty       0.46      0.6458
+g q           -0.5287      1.0407    Infty      -0.51      0.6114
+g r                 0           .        .        .         .    
+x2            -0.2506      0.1961    Infty      -1.28      0.2012
+x2*g p       -0.08587      0.2867    Infty      -0.30      0.7645
+x2*g q         0.1448      0.2581    Infty       0.56      0.5749
+x2*g r              0           .        .        .         .    
+
+Q6 interaction class*class
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G3    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G3                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+g             3    p q r 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5705635746       .            0.093186
+        1              2    0.5681827829      0.00238079    0.002799
+        2              2    0.5681741658      0.00000862    7.798E-6
+        3              2    0.5681741656      0.00000000    1.53E-10
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           5
+Number of Effects                      3
+Max Effect Columns                     3
+Rank of Cross-product Matrix           5
+Parameters in Optimization             5
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   113.63
+AIC (smaller is better)             123.63
+AICC (smaller is better)            124.27
+BIC (smaller is better)             136.66
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio        10.1853        4         0.0374
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      0.9259      0.5581    Infty       1.66      0.0971
+x2            -0.2622      0.1158    Infty      -2.26      0.0236
+x8*g p         2.2397      0.9912    Infty       2.26      0.0238
+x8*g q         1.4777      1.0221    Infty       1.45      0.1483
+x8*g r         1.4398      1.0116    Infty       1.42      0.1546
+
+Q7 noint
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+            Data Access Information
+ 
+Data               Engine    Role     Path
+
+WORK.GETSTARTED    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.GETSTARTED            
+Response Variable         y                          
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5863042782       .            0.542252
+        1              2    0.5838059332      0.00249834    0.038733
+        2              2    0.5837867145      0.00001922    0.000226
+        3              2    0.5837867136      0.00000000    1.005E-8
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           3
+Number of Effects                      3
+Max Effect Columns                     1
+Rank of Cross-product Matrix           3
+Parameters in Optimization             3
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   116.76
+AIC (smaller is better)             122.76
+AICC (smaller is better)            123.01
+BIC (smaller is better)             130.57
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio        21.8721        3         <.0001
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+x2            -0.1165     0.09873    Infty      -1.18      0.2379
+x4           -0.00468     0.01281    Infty      -0.37      0.7148
+x8             2.5168      0.7080    Infty       3.55      0.0004
+
+Q8 class first in list unused second
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G3    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G3                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+        Class Level Information
+ 
+Class    Levels    Values
+
+g             3    p q r               
+C            10    A B C D E F G H I J 
+
+
+Number of Observations Read             100
+Number of Observations Used              98
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           68
+           2    1           30
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6016215062       .            0.130149
+        1              2    0.5962107138      0.00541079    0.006434
+        2              2    0.5961674048      0.00004331    0.000033
+        3              2    0.5961674021      0.00000000    1.915E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           5
+Number of Effects                      3
+Max Effect Columns                     3
+Rank of Cross-product Matrix           4
+Parameters in Optimization             4
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   116.85
+AIC (smaller is better)             124.85
+AICC (smaller is better)            125.28
+BIC (smaller is better)             135.19
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         3.8799        3         0.2747
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.5236      0.5308    Infty       2.87      0.0041
+g p            0.1583      0.5691    Infty       0.28      0.7809
+g q          -0.03134      0.5545    Infty      -0.06      0.9549
+g r                 0           .        .        .         .    
+x2            -0.2122      0.1109    Infty      -1.91      0.0556
+
+Q10 dup class effect
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G3    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G3                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+g             3    p q r 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6035362345       .            0.128092
+        1              2     0.598287379      0.00524886    0.006176
+        2              2    0.5982451916      0.00004219    0.000032
+        3              2     0.598245189      0.00000000    1.871E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           5
+Number of Effects                      3
+Max Effect Columns                     3
+Rank of Cross-product Matrix           4
+Parameters in Optimization             4
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   119.65
+AIC (smaller is better)             127.65
+AICC (smaller is better)            128.07
+BIC (smaller is better)             138.07
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         4.1711        3         0.2436
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.5179      0.5290    Infty       2.87      0.0041
+g p            0.1801      0.5533    Infty       0.33      0.7448
+g q          -0.01116      0.5406    Infty      -0.02      0.9835
+g r                 0           .        .        .         .    
+x2            -0.2161      0.1084    Infty      -1.99      0.0462
+
+R1 cont*class, class earlier in data
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G4    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G4                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+g             3    p q r 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6038991105       .            0.047408
+        1              2    0.5986667309      0.00523238      0.0031
+        2              2     0.598625773      0.00004096    0.000021
+        3              2    0.5986257705      0.00000000    1.334E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           4
+Number of Effects                      2
+Max Effect Columns                     3
+Rank of Cross-product Matrix           4
+Parameters in Optimization             4
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   119.73
+AIC (smaller is better)             127.73
+AICC (smaller is better)            128.15
+BIC (smaller is better)             138.15
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         4.0950        3         0.2514
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.5637      0.4597    Infty       3.40      0.0007
+x2*g p        -0.2097      0.1239    Infty      -1.69      0.0905
+x2*g q        -0.1983      0.1273    Infty      -1.56      0.1192
+x2*g r        -0.2352      0.1418    Infty      -1.66      0.0973
+
+R2 class*class reversed
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G4    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G4                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+g             3    p q r 
+h             2    u v   
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6015990731       .            0.122991
+        1              2    0.5964260697      0.00517300     0.00629
+        2              2    0.5963841666      0.00004190    0.000034
+        3              2    0.5963841641      0.00000000    2.007E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           8
+Number of Effects                      3
+Max Effect Columns                     6
+Rank of Cross-product Matrix           7
+Parameters in Optimization             7
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   119.28
+AIC (smaller is better)             133.28
+AICC (smaller is better)            134.49
+BIC (smaller is better)             151.51
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         4.5433        6         0.6036
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.4686      0.6707    Infty       2.19      0.0285
+g*h p u       0.02612      0.7754    Infty       0.03      0.9731
+g*h p v        0.3739      0.7986    Infty       0.47      0.6396
+g*h q u       -0.1563      0.7597    Infty      -0.21      0.8370
+g*h q v        0.1608      0.7714    Infty       0.21      0.8348
+g*h r u       0.03267      0.7725    Infty       0.04      0.9663
+g*h r v             0           .        .        .         .    
+x2            -0.2063      0.1107    Infty      -1.86      0.0624
+
+R3 class C before x1
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G4    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G4                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+h             2    u v   
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6011069575       .            0.430779
+        1              2    0.5966454334      0.00446152    0.024605
+        2              2    0.5966304835      0.00001495    0.000111
+        3              2    0.5966304829      0.00000000    5.423E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           4
+Number of Effects                      3
+Max Effect Columns                     2
+Rank of Cross-product Matrix           3
+Parameters in Optimization             3
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   119.33
+AIC (smaller is better)             125.33
+AICC (smaller is better)            125.58
+BIC (smaller is better)             133.14
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         4.4940        2         0.1057
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      0.1953      0.4886    Infty       0.40      0.6893
+x1             0.1011     0.05507    Infty       1.84      0.0663
+x1*h u       -0.07347     0.04216    Infty      -1.74      0.0814
+x1*h v              0           .        .        .         .    
+
+R5 class C first in data
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G6    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G6                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+        Class Level Information
+ 
+Class    Levels    Values
+
+h             2    u v                 
+C            10    A B C D E F G H I J 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6011069575       .            0.263657
+        1              2    0.5966454334      0.00446152    0.014475
+        2              2    0.5966304835      0.00001495    0.000099
+        3              2    0.5966304829      0.00000000    5.359E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           3
+Number of Effects                      2
+Max Effect Columns                     2
+Rank of Cross-product Matrix           3
+Parameters in Optimization             3
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   119.33
+AIC (smaller is better)             125.33
+AICC (smaller is better)            125.58
+BIC (smaller is better)             133.14
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         4.4940        2         0.1057
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      0.1953      0.4886    Infty       0.40      0.6893
+x1*h u        0.02764     0.04289    Infty       0.64      0.5193
+x1*h v         0.1011     0.05507    Infty       1.84      0.0663
+
+S1
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G4    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G4                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+h             2    u v   
+g             3    p q r 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6211393803       .            0.051196
+        1              2    0.6143536879      0.00678569    0.003491
+        2              2    0.6143183869      0.00003530    0.000015
+        3              2    0.6143183857      0.00000000    5.78E-10
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           7
+Number of Effects                      2
+Max Effect Columns                     6
+Rank of Cross-product Matrix           6
+Parameters in Optimization             6
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   122.86
+AIC (smaller is better)             134.86
+AICC (smaller is better)            135.77
+BIC (smaller is better)             150.49
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         0.9565        5         0.9660
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      0.7885      0.5394    Infty       1.46      0.1438
+h*g u p       -0.2776      0.7467    Infty      -0.37      0.7100
+h*g u q       -0.1823      0.7406    Infty      -0.25      0.8055
+h*g u r       0.08701      0.7578    Infty       0.11      0.9086
+h*g v p        0.3902      0.7860    Infty       0.50      0.6196
+h*g v q       0.08701      0.7578    Infty       0.11      0.9086
+h*g v r             0           .        .        .         .    
+
+S2
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G7    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.G7                    
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+b             3    p q r 
+a             2    u v   
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.6211393803       .            0.051196
+        1              2    0.6143536879      0.00678569    0.003491
+        2              2    0.6143183869      0.00003530    0.000015
+        3              2    0.6143183857      0.00000000    5.78E-10
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           7
+Number of Effects                      2
+Max Effect Columns                     6
+Rank of Cross-product Matrix           6
+Parameters in Optimization             6
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   122.86
+AIC (smaller is better)             134.86
+AICC (smaller is better)            135.77
+BIC (smaller is better)             150.49
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio         0.9565        5         0.9660
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      0.7885      0.5394    Infty       1.46      0.1438
+b*a p u       -0.2776      0.7467    Infty      -0.37      0.7100
+b*a p v        0.3902      0.7860    Infty       0.50      0.6196
+b*a q u       -0.1823      0.7406    Infty      -0.25      0.8055
+b*a q v       0.08701      0.7578    Infty       0.11      0.9086
+b*a r u       0.08701      0.7578    Infty       0.11      0.9086
+b*a r v             0           .        .        .         .    
+
+S3
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+            Data Access Information
+ 
+Data               Engine    Role     Path
+
+WORK.GETSTARTED    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.GETSTARTED            
+Response Variable         y                          
+Class Parameterization    GLM                        
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+        Class Level Information
+ 
+Class    Levels    Values
+
+C            10    A B C D E F G H I J 
+
+
+Number of Observations Read             100
+Number of Observations Used             100
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0           69
+           2    1           31
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5660902479       .            0.060929
+        1              2    0.5619462527      0.00414400    0.006093
+        2              2     0.561927671      0.00001858    0.000048
+        3              2    0.5619276702      0.00000000    3.367E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                          11
+Number of Effects                      2
+Max Effect Columns                    10
+Rank of Cross-product Matrix          11
+Parameters in Optimization            11
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   112.39
+AIC (smaller is better)             134.39
+AICC (smaller is better)            137.39
+BIC (smaller is better)             163.04
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio        11.4346       10         0.3247
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      0.3959      0.5036    Infty       0.79      0.4318
+x1*C A         0.1131      0.1116    Infty       1.01      0.3108
+x1*C B        0.01472     0.09876    Infty       0.15      0.8815
+x1*C C       -0.02917     0.06169    Infty      -0.47      0.6363
+x1*C D        0.02874     0.07259    Infty       0.40      0.6922
+x1*C E        0.07305     0.07567    Infty       0.97      0.3344
+x1*C F        0.06592     0.07015    Infty       0.94      0.3474
+x1*C G        0.08197     0.07016    Infty       1.17      0.2427
+x1*C H         0.1155      0.1037    Infty       1.11      0.2652
+x1*C I         0.1250     0.09759    Infty       1.28      0.2004
+x1*C J       -0.07499     0.07136    Infty      -1.05      0.2933

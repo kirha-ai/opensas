@@ -9,9 +9,13 @@
 //! 1/6 (nonevent); each iteration is a full Newton step; GCONV at iteration k
 //! uses the Newton decrement g'H^-1 g of iteration k-1 over |f_k|, and is
 //! tested before ABSGCONV (max |g_k| <= 1E-7). Everything else documented
-//! (SELECTION, OUTPUT, CODE, PARTITION, PERFORMANCE, model options,
-//! interactions, multinomial or character responses, the other optimization
-//! options) is a D-009 gap (rc 2) raised before any listing text.
+//! (SELECTION, OUTPUT, CODE, PARTITION, PERFORMANCE, model options other
+//! than NOINT, nested/polynomial effects, multinomial responses, the other
+//! optimization options) is a D-009 gap (rc 2) raised before any listing text.
+//! STAT-HPLOGISTIC-003 (CLASS p.4752, MODEL pp.4753-4760), settled by batched
+//! SAS 9.4 runs (2026-11-29): response options DESCENDING / EVENT= / REF= /
+//! ORDER=, character responses, NOINT, CLASS*continuous and CLASS*CLASS
+//! interactions, unused CLASS variables and repeated main effects.
 //! Settled by a batched SAS 9.4 run (2026-11-29): a missing FREQ value or one
 //! below 1 leaves the row read but unused and outside both frequency sums;
 //! an input with no usable observation lists the two HP tables, then
@@ -32,7 +36,16 @@ const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
 const Out = std.ArrayList(u8);
 
-pub const Effect = struct { col: usize, class: bool };
+/// A model effect: its continuous variables (written order) and its CLASS
+/// variables (CLASS-statement order). SAS 9.4 batched runs: an interaction is
+/// named and coded with the continuous variables first, then the CLASS
+/// variables in CLASS-statement order (h*g with CLASS h g -> "h*g u p";
+/// g*x4*x2 -> "x4*x2*g p"); the first CLASS variable's level varies slowest.
+pub const Effect = struct { conts: []const usize, cls: []const usize };
+
+/// Response-variable options (MODEL statement, pp.4742-4744).
+pub const RespOrder = enum { formatted, internal, data, freq, freqdata, freqformatted, freqinternal };
+pub const Pick = union(enum) { first, last, value: []const u8 };
 
 pub const Spec = struct {
     ds: *Dataset,
@@ -49,6 +62,12 @@ pub const Spec = struct {
     noprint: bool = false,
     noitprint: bool = false,
     alpha: f64 = 0.05,
+    resp_order: RespOrder = .formatted,
+    resp_desc: bool = false,
+    noint: bool = false,
+    /// EVENT= (default FIRST); REF= is folded into it for a binary response.
+    event: Pick = .first,
+    ref: ?Pick = null,
 };
 
 fn at(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
@@ -235,42 +254,139 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     return s;
 }
 
+fn classPos(s: *const Spec, c: usize) ?usize {
+    for (s.classes, 0..) |k, p| if (k == c) return p;
+    return null;
+}
+
+fn addEffect(cx: proc.ProcCtx, s: *Spec, effects: *std.ArrayList(Effect), vars: []const usize, line: usize) diag.Error!void {
+    const a = cx.arena;
+    var conts: std.ArrayList(usize) = .empty;
+    var cls: std.ArrayList(usize) = .empty;
+    for (vars, 0..) |c, q| {
+        if (c == s.response) return user(cx, line, "the response variable {s} cannot also be an explanatory effect", .{s.ds.columns.items[c].name});
+        for (vars[0..q]) |d| if (d == c) return gap(cx, line, "a variable repeated within an effect (polynomial effects) is not verified", .{});
+        if (classPos(s, c) != null) {
+            try cls.append(a, c);
+        } else {
+            if (s.ds.columns.items[c].type != .num) return user(cx, line, "variable {s} in the MODEL statement must be numeric or listed in the CLASS statement", .{s.ds.columns.items[c].name});
+            try conts.append(a, c);
+        }
+    }
+    const Ctx = struct {
+        s: *const Spec,
+        fn less(cx2: @This(), x: usize, y: usize) bool {
+            return classPos(cx2.s, x).? < classPos(cx2.s, y).?;
+        }
+    };
+    // SAS 9.4 batched runs (x4*x2, g*x4*x2): same iterates, but SAS reports
+    // GCONV where the lagged-decrement rule here gives ABSGCONV; until the
+    // criterion is pinned, a product of continuous variables stays a gap.
+    if (conts.items.len > 1) return gap(cx, line, "an effect with two or more continuous variables is not verified", .{});
+    std.mem.sort(usize, cls.items, Ctx{ .s = s }, Ctx.less);
+    if (cls.items.len > 8) return gap(cx, line, "an interaction of more than 8 CLASS variables is not implemented", .{});
+    for (effects.items) |e| {
+        const same_cls = std.mem.eql(usize, e.cls, cls.items);
+        if (same_cls and std.mem.eql(usize, e.conts, conts.items)) {
+            // SAS 9.4 batched run: a repeated main effect (numeric or CLASS)
+            // is dropped; the model and "Number of Effects" count it once.
+            if (vars.len == 1) return;
+            return gap(cx, line, "a repeated interaction effect is not verified", .{});
+        }
+        if (same_cls and e.conts.len == conts.items.len and conts.items.len > 1) {
+            var all = true;
+            for (conts.items) |c| {
+                if (std.mem.indexOfScalar(usize, e.conts, c) == null) all = false;
+            }
+            if (all) return gap(cx, line, "an interaction repeated in another variable order is not verified", .{});
+        }
+    }
+    try effects.append(a, .{ .conts = conts.items, .cls = cls.items });
+}
+
 fn parseModel(cx: proc.ProcCtx, s: *Spec, t: []const lex.Token, start: usize, end: usize) diag.Error!void {
     const a = cx.arena;
     const line = t[start].line;
     var i = start + 1;
     if (!at(t, i, .name)) return user(cx, line, "the MODEL statement needs response = effects", .{});
     if (at(t, i + 1, .slash)) return gap(cx, line, "the events/trials response syntax is not implemented", .{});
-    if (at(t, i + 1, .lparen)) return gap(cx, line, "response variable options are not implemented", .{});
     s.response = try column(cx, s.ds, t, i);
     i += 1;
+    if (at(t, i, .lparen)) {
+        i += 1;
+        var event_seen = false;
+        while (i < end and !at(t, i, .rparen)) {
+            if (!at(t, i, .name)) return invalid(cx, t, i);
+            const w = t[i].text;
+            if (eq(w, "descending") or eq(w, "desc")) {
+                s.resp_desc = true;
+                i += 1;
+            } else if ((eq(w, "event") or eq(w, "ref")) and at(t, i + 1, .eq)) {
+                const pick: Pick = if (at(t, i + 2, .string))
+                    .{ .value = std.mem.trimEnd(u8, t[i + 2].text, " ") }
+                else if (kw(t, i + 2, "first")) .first else if (kw(t, i + 2, "last")) .last else return invalid(cx, t, i + 2);
+                if (eq(w, "event")) {
+                    event_seen = true;
+                    s.event = pick;
+                } else s.ref = pick;
+                i += 3;
+            } else if (eq(w, "order") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
+                const v = t[i + 2].text;
+                s.resp_order = inline for (@typeInfo(RespOrder).@"enum".fields) |f| {
+                    if (eq(v, f.name)) break @field(RespOrder, f.name);
+                } else return invalid(cx, t, i + 2);
+                i += 3;
+            } else return invalid(cx, t, i);
+        }
+        if (!at(t, i, .rparen)) return invalid(cx, t, i);
+        i += 1;
+        if (event_seen and s.ref != null) return gap(cx, line, "EVENT= together with REF= is not verified", .{});
+    }
     if (!at(t, i, .eq)) return user(cx, line, "the MODEL statement needs response = effects", .{});
     i += 1;
     var stop = i;
     while (stop < end and !at(t, stop, .slash)) : (stop += 1) {
-        if (at(t, stop, .star) or at(t, stop, .pipe) or at(t, stop, .lparen) or at(t, stop, .at)) return gap(cx, line, "interaction, nested and polynomial effects are not implemented", .{});
+        if (at(t, stop, .pipe) or at(t, stop, .lparen) or at(t, stop, .at)) return gap(cx, line, "nested, bar and polynomial-degree effects are not implemented", .{});
     }
-    if (stop < end) return gap(cx, line, "MODEL statement options are not implemented", .{});
+    if (stop < end) {
+        // NOINT (p.4746), verified by a SAS 9.4 batched run: no intercept
+        // column, the global null hypothesis is beta = 0 (p = 1/2), its DF is
+        // the rank. Every other model option stays a visible gap.
+        var j = stop + 1;
+        while (j < end) : (j += 1) {
+            if (kw(t, j, "noint")) {
+                s.noint = true;
+            } else return gap(cx, line, "MODEL statement options are not implemented", .{});
+        }
+    }
     if (stop == i) return gap(cx, line, "an intercept-only model is not verified", .{});
     var effects: std.ArrayList(Effect) = .empty;
-    for (try names(cx, s.ds, t, i, stop)) |c| {
-        if (c == s.response) return user(cx, line, "the response variable {s} cannot also be an explanatory effect", .{s.ds.columns.items[c].name});
-        for (effects.items) |e| if (e.col == c) return gap(cx, line, "effect {s} is listed more than once; the rule is not verified", .{s.ds.columns.items[c].name});
-        var is_class = false;
-        for (s.classes) |k| if (k == c) {
-            is_class = true;
-        };
-        if (!is_class and s.ds.columns.items[c].type != .num) return user(cx, line, "variable {s} in the MODEL statement must be numeric or listed in the CLASS statement", .{s.ds.columns.items[c].name});
-        try effects.append(a, .{ .col = c, .class = is_class });
+    var j = i;
+    while (j < stop) {
+        if (!at(t, j, .name)) return invalid(cx, t, j);
+        var vars: std.ArrayList(usize) = .empty;
+        if (at(t, j + 1, .star)) {
+            try vars.append(a, try column(cx, s.ds, t, j));
+            j += 1;
+            while (at(t, j, .star)) {
+                try vars.append(a, try column(cx, s.ds, t, j + 1));
+                j += 2;
+            }
+        } else {
+            const got = try lists.next(a, s.ds, t[0..stop], &j, cx.diags);
+            for (got) |n| {
+                const c = s.ds.indexOf(n) orelse return cx.diags.fail(error.ParseError, line, "Variable {s} not found.", .{try upper(a, n)});
+                var one = try a.alloc(usize, 1);
+                one[0] = c;
+                try addEffect(cx, s, &effects, one, line);
+            }
+            continue;
+        }
+        try addEffect(cx, s, &effects, vars.items, line);
     }
-    for (s.classes) |k| {
-        var used = k == s.response;
-        for (effects.items) |e| if (e.col == k) {
-            used = true;
-        };
-        if (!used) return gap(cx, line, "a CLASS variable that is not in the MODEL statement is not verified", .{});
-    }
-    if (s.ds.columns.items[s.response].type != .num) return gap(cx, line, "a character response variable is not verified", .{});
+    // SAS 9.4 batched run: a CLASS variable outside the MODEL statement is
+    // still levelized (Class Level Information) and its missing values
+    // exclude the observation; it adds no design column.
     if (s.ds.columns.items[s.response].format != null) return gap(cx, line, "a formatted response variable is not verified", .{});
     for (s.classes) |k| if (s.ds.columns.items[k].format != null) return gap(cx, line, "formatted CLASS variables are not verified", .{});
     s.effects = effects.items;
@@ -319,6 +435,83 @@ fn levels(a: A, rows: []const []const Value, used: []const usize, c: usize) ![]V
     std.mem.sort(Value, vals.items, {}, lessValue);
     return vals.items;
 }
+
+/// Response levels in the MODEL response-option order (Table 61.4, p.4743):
+/// formatted and internal orders coincide for the unformatted variables this
+/// procedure accepts (a formatted response is a gap); DESCENDING reverses
+/// the chosen order. null: a FREQ order with tied counts (ORDER=FREQ does not
+/// document the tie rule).
+fn responseLevels(a: A, s: Spec, rows: []const []const Value, used: []const usize) !?[]Value {
+    const c = s.response;
+    var vals: std.ArrayList(Value) = .empty;
+    var counts: std.ArrayList(f64) = .empty;
+    for (used) |r| {
+        const v = rows[r][c];
+        const fq: f64 = if (s.freq) |fc| @floor(rows[r][fc].num) else 1;
+        var found = false;
+        for (vals.items, 0..) |w, k| if (sameValue(v, w)) {
+            counts.items[k] += fq;
+            found = true;
+            break;
+        };
+        if (!found) {
+            try vals.append(a, v);
+            try counts.append(a, fq);
+        }
+    }
+    const n = vals.items.len;
+    const idx = try a.alloc(usize, n);
+    for (idx, 0..) |*x, k| x.* = k;
+    const Ctx = struct {
+        v: []const Value,
+        f: []const f64,
+        by_freq: bool,
+        by_value: bool,
+        fn less(cx: @This(), x: usize, y: usize) bool {
+            if (cx.by_freq and cx.f[x] != cx.f[y]) return cx.f[x] > cx.f[y];
+            if (cx.by_value) return lessValue({}, cx.v[x], cx.v[y]);
+            return x < y; // data order
+        }
+    };
+    const by_freq = switch (s.resp_order) {
+        .freq, .freqdata, .freqformatted, .freqinternal => true,
+        else => false,
+    };
+    const by_value = switch (s.resp_order) {
+        .formatted, .internal, .freqformatted, .freqinternal => true,
+        else => false,
+    };
+    if (s.resp_order == .freq) {
+        for (0..n) |x| for (x + 1..n) |y| if (counts.items[x] == counts.items[y]) return null;
+    }
+    std.mem.sort(usize, idx, Ctx{ .v = vals.items, .f = counts.items, .by_freq = by_freq, .by_value = by_value }, Ctx.less);
+    const out = try a.alloc(Value, n);
+    for (idx, 0..) |k, j| out[if (s.resp_desc) n - 1 - j else j] = vals.items[k];
+    return out;
+}
+
+/// Level combinations of an effect's CLASS variables, the first varying
+/// slowest (SAS 9.4 batched run: g*h -> p u, p v, q u, ...).
+const Combo = struct {
+    ix: [8]usize = .{0} ** 8,
+    len: [8]usize = .{0} ** 8,
+    n: usize,
+    fn init(s: *const Spec, e: Effect, lv: []const []Value) Combo {
+        var c: Combo = .{ .n = e.cls.len };
+        for (e.cls, 0..) |v, q| c.len[q] = lv[classPos(s, v).?].len;
+        return c;
+    }
+    fn next(c: *Combo) bool {
+        var q = c.n;
+        while (q > 0) {
+            q -= 1;
+            c.ix[q] += 1;
+            if (c.ix[q] < c.len[q]) return true;
+            c.ix[q] = 0;
+        }
+        return false;
+    }
+};
 
 pub const Iter = struct { f: f64, change: ?f64, max_grad: f64 };
 pub const Stop = enum { gconv, absgconv };
@@ -624,6 +817,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const Fitted = struct {
         g: Group,
         resp: []Value,
+        event_ix: usize,
+        /// Levels of each CLASS variable (s.classes order); the response's
+        /// entry is unused (it is not listed, SAS 9.4 batched run).
+        cls_levels: [][]Value,
         resp_freq: [2]f64,
         class_levels: [][]Value,
         names: [][]const u8,
@@ -646,7 +843,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         var freq_used: f64 = 0;
         for (slice.rows, 0..) |row, r| {
             var ok = !isMissing(row[s.response]);
-            for (s.effects) |e| if (isMissing(row[e.col])) {
+            for (s.effects) |e| {
+                for (e.conts) |c| if (isMissing(row[c])) {
+                    ok = false;
+                };
+                for (e.cls) |c| if (isMissing(row[c])) {
+                    ok = false;
+                };
+            }
+            for (s.classes) |k| if (isMissing(row[k])) {
                 ok = false;
             };
             if (s.freq) |fc| {
@@ -678,15 +883,39 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             ft.* = null;
             continue;
         }
-        const resp = try levels(a, slice.rows, used.items, s.response);
+        const resp = (try responseLevels(a, s, slice.rows, used.items)) orelse return gap(cx, 0, "ORDER=FREQ with tied response frequencies is not verified", .{});
         if (resp.len == 1) return gap(cx, 0, "a response with a single level is not verified", .{});
         if (resp.len > 2) return gap(cx, 0, "a response with more than two levels (multinomial models) is not implemented", .{});
-        const class_levels = try a.alloc([]Value, s.effects.len);
-        var columns: usize = 1;
+        // Binary event (pp.4742-4744): EVENT= FIRST (default) | LAST | value;
+        // REF= names the other category.
+        const event_ix: usize = blk: {
+            const pick = s.ref orelse s.event;
+            const ix: usize = switch (pick) {
+                .first => 0,
+                .last => 1,
+                .value => |v| for (resp, 0..) |l, k| {
+                    if (std.mem.eql(u8, try levelText(a, l), v)) break k;
+                } else {
+                    // SAS 9.4 batched run: the two HP tables, then this error
+                    // (rc 1); the match is case-sensitive ('YES' vs 'yes').
+                    if (s.by_cols.len > 0) return gap(cx, 0, "an EVENT= or REF= value that matches no level of a BY group is not verified", .{});
+                    try cx.diags.note(0, "The HPLOGISTIC procedure is executing in single-machine mode.", .{});
+                    if (!s.noprint) try opening(cx, out, s);
+                    try cx.diags.recoverableErr(0, "The chosen event or reference level '{s}' for variable {s} is not valid.", .{ v, cols[s.response].name });
+                    return;
+                },
+            };
+            break :blk if (s.ref != null) 1 - ix else ix;
+        };
+        const cls_levels = try a.alloc([]Value, s.classes.len);
+        for (s.classes, cls_levels) |k, *lv| lv.* = if (k == s.response) &.{} else try levels(a, slice.rows, used.items, k);
+        const class_levels = cls_levels;
+        const ic: usize = if (s.noint) 0 else 1;
+        var columns: usize = ic;
         var max_cols: usize = 1;
-        for (s.effects, class_levels) |e, *lv| {
-            lv.* = if (e.class) try levels(a, slice.rows, used.items, e.col) else &.{};
-            const k = if (e.class) lv.len else 1;
+        for (s.effects) |e| {
+            var k: usize = 1;
+            for (e.cls) |c| k *= cls_levels[classPos(&s, c).?].len;
             columns += k;
             max_cols = @max(max_cols, k);
         }
@@ -694,18 +923,33 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const n = used.items.len;
         const xfull = try a.alloc(f64, n * columns);
         const pnames = try a.alloc([]const u8, columns);
-        pnames[0] = "Intercept";
+        const multi = try a.alloc(bool, columns);
+        @memset(multi, false);
+        if (!s.noint) pnames[0] = "Intercept";
         {
-            var c: usize = 1;
-            for (s.effects, class_levels) |e, lv| {
-                if (e.class) {
-                    for (lv) |l| {
-                        pnames[c] = try std.fmt.allocPrint(a, "{s} {s}", .{ cols[e.col].name, try levelText(a, l) });
-                        c += 1;
+            var c: usize = ic;
+            for (s.effects) |e| {
+                var nm: Out = .empty;
+                for (e.conts) |v| {
+                    if (nm.items.len > 0) try nm.append(a, '*');
+                    try nm.appendSlice(a, cols[v].name);
+                }
+                for (e.cls) |v| {
+                    if (nm.items.len > 0) try nm.append(a, '*');
+                    try nm.appendSlice(a, cols[v].name);
+                }
+                var combo = Combo.init(&s, e, cls_levels);
+                while (true) {
+                    var full: Out = .empty;
+                    try full.appendSlice(a, nm.items);
+                    for (e.cls, 0..) |v, q| {
+                        try full.append(a, ' ');
+                        try full.appendSlice(a, try levelText(a, cls_levels[classPos(&s, v).?][combo.ix[q]]));
                     }
-                } else {
-                    pnames[c] = cols[e.col].name;
+                    pnames[c] = full.items;
+                    multi[c] = e.cls.len > 1;
                     c += 1;
+                    if (!combo.next()) break;
                 }
             }
         }
@@ -715,25 +959,28 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         for (used.items, 0..) |r, i| {
             const row = slice.rows[r];
             const xi = xfull[i * columns ..][0..columns];
-            xi[0] = 1;
-            var c: usize = 1;
-            for (s.effects, class_levels) |e, lv| {
-                if (e.class) {
-                    for (lv) |l| {
-                        xi[c] = if (sameValue(row[e.col], l)) 1 else 0;
-                        c += 1;
+            if (!s.noint) xi[0] = 1;
+            var c: usize = ic;
+            for (s.effects) |e| {
+                var prod: f64 = 1;
+                for (e.conts) |v| prod *= row[v].num;
+                var combo = Combo.init(&s, e, cls_levels);
+                while (true) {
+                    var hit = true;
+                    for (e.cls, 0..) |v, q| {
+                        if (!sameValue(row[v], cls_levels[classPos(&s, v).?][combo.ix[q]])) hit = false;
                     }
-                } else {
-                    xi[c] = row[e.col].num;
+                    xi[c] = if (hit) prod else 0;
                     c += 1;
+                    if (!combo.next()) break;
                 }
             }
-            const event = sameValue(row[s.response], resp[0]);
+            const event = sameValue(row[s.response], resp[event_ix]);
             y[i] = if (event) 1 else 0;
             const fq: f64 = if (s.freq) |fc| @floor(row[fc].num) else 1;
             const wt: f64 = if (s.weight) |wc| row[wc].num else 1;
             m[i] = fq * wt;
-            resp_freq[if (event) 0 else 1] += fq;
+            resp_freq[if (sameValue(row[s.response], resp[0])) 0 else 1] += fq;
         }
         // Aliasing: sweep X'MX in column order (GLM parameterization).
         const xtx = try a.alloc(f64, columns * columns);
@@ -743,11 +990,16 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         };
         const orig = try a.alloc(f64, columns);
         for (0..columns) |j| orig[j] = xtx[j * columns + j];
+        // An empty cell of a CLASS*CLASS interaction (an all-zero GLM column)
+        // has no SAS reference run yet.
+        for (0..columns) |j| if (multi[j] and orig[j] == 0) return gap(cx, 0, "an interaction of CLASS variables with an empty cell is not verified", .{});
         // SAS 9.4 batched run: a covariate of magnitude ~1E-5 (weighted mean
         // square ~5E-9) takes a different, non-scale-invariant Newton path
         // (ridging) that opensas does not reproduce; mean squares of 6E-6
         // and more match. Below 1E-6 is a visible gap.
-        for (1..columns) |j| if (orig[j] > 0 and orig[j] / orig[0] < 1e-6) return gap(cx, 0, "a covariate with a weighted mean square below 1E-6 (an ill-scaled Newton path) is not verified", .{});
+        var msum: f64 = 0;
+        for (m) |mv| msum += mv;
+        for (ic..columns) |j| if (orig[j] > 0 and orig[j] / msum < 1e-6) return gap(cx, 0, "a covariate with a weighted mean square below 1E-6 (an ill-scaled Newton path) is not verified", .{});
         const aliased = try a.alloc(bool, columns);
         @memset(aliased, false);
         for (0..columns) |k| {
@@ -796,10 +1048,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             te += mv * yv;
         }
         const pe = te / tm;
-        const null_ll = te * @log(pe) + (tm - te) * std.math.log1p(-pe);
+        const null_ll = if (s.noint) tm * @log(0.5) else te * @log(pe) + (tm - te) * std.math.log1p(-pe);
         ft.* = .{
             .g = .{ .read = slice.rows.len, .used = used.items, .freq_read = freq_read, .freq_used = freq_used },
             .resp = resp,
+            .event_ix = event_ix,
+            .cls_levels = cls_levels,
             .resp_freq = resp_freq,
             .class_levels = class_levels,
             .names = pnames,
@@ -839,23 +1093,27 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try mi.append(a, .{ .label = "Response Variable", .value = cols[s.response].name });
         if (s.weight) |wc| try mi.append(a, .{ .label = "Weight Variable", .value = cols[wc].name });
         if (s.freq) |fc| try mi.append(a, .{ .label = "Frequency Variable", .value = cols[fc].name });
-        if (s.classes.len > 0) try mi.append(a, .{ .label = "Class Parameterization", .value = "GLM" });
+        // SAS 9.4 batched run: a response listed in CLASS is neither
+        // levelized in Class Level Information nor counted for the
+        // Class Parameterization row.
+        var n_disp: usize = 0;
+        for (s.classes) |k| {
+            if (k != s.response) n_disp += 1;
+        }
+        if (n_disp > 0) try mi.append(a, .{ .label = "Class Parameterization", .value = "GLM" });
         try mi.append(a, .{ .label = "Distribution", .value = "Binary" });
         try mi.append(a, .{ .label = "Link Function", .value = "Logit" });
         try mi.append(a, .{ .label = "Optimization Technique", .value = "Newton-Raphson with Ridging" });
         try infoTable(a, o, "Model Information", mi.items);
 
-        if (s.classes.len > 0) {
+        if (n_disp > 0) {
             var cw: usize = 5;
             var vw: usize = 6;
             const texts = try a.alloc([]const u8, s.classes.len);
-            for (s.classes, texts) |k, *tx| {
+            for (s.classes, texts, ft.cls_levels) |k, *tx, lv| {
+                if (k == s.response) continue;
                 cw = @max(cw, cols[k].name.len);
                 var buf: Out = .empty;
-                const lv = if (k == s.response) ft.resp else blk: {
-                    for (s.effects, ft.class_levels) |e, l| if (e.col == k) break :blk l;
-                    unreachable;
-                };
                 for (lv) |l| {
                     try buf.appendSlice(a, try levelText(a, l));
                     try buf.append(a, ' ');
@@ -870,13 +1128,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try o.appendSlice(a, "Levels    ");
             try o.appendSlice(a, "Values");
             try o.appendSlice(a, "\n\n");
-            for (s.classes, texts) |k, tx| {
-                const nl = if (k == s.response) ft.resp.len else blk: {
-                    for (s.effects, ft.class_levels) |e, l| if (e.col == k) break :blk l.len;
-                    unreachable;
-                };
+            for (s.classes, texts, ft.cls_levels) |k, tx, lv| {
+                if (k == s.response) continue;
                 try left(a, o, cols[k].name, cw);
-                try right(a, o, try std.fmt.allocPrint(a, "{d}", .{nl}), 10);
+                try right(a, o, try std.fmt.allocPrint(a, "{d}", .{lv.len}), 10);
                 try pad(a, o, 4);
                 try left(a, o, tx, vw);
                 try o.append(a, '\n');
@@ -903,16 +1158,18 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try o.appendSlice(a, " \n     Ordered");
             try pad(a, o, 4 + yw + 4 + 9 - 5);
             try o.appendSlice(a, "Total\n       Value    ");
-            try right(a, o, rname, yw);
+            // SAS 9.4 batched run: a character response is left-aligned.
+            const char_resp = cols[s.response].type != .num;
+            if (char_resp) try left(a, o, rname, yw) else try right(a, o, rname, yw);
             try o.appendSlice(a, "    Frequency\n\n");
             for ([_][]const u8{ lv0, lv1 }, 0..) |lv, k| {
                 try right(a, o, try std.fmt.allocPrint(a, "{d}", .{k + 1}), 12);
                 try pad(a, o, 4);
-                try right(a, o, lv, yw);
+                if (char_resp) try left(a, o, lv, yw) else try right(a, o, lv, yw);
                 try right(a, o, try std.fmt.allocPrint(a, "{d}", .{ft.resp_freq[k]}), 13);
                 try o.append(a, '\n');
             }
-            try o.print(a, "\nYou are modeling the probability that {s}='{s}'.\n", .{ rname, lv0 });
+            try o.print(a, "\nYou are modeling the probability that {s}='{s}'.\n", .{ rname, if (ft.event_ix == 0) lv0 else lv1 });
         }
         if (!s.noitprint) {
             try o.appendSlice(a, "\n\n");
@@ -936,7 +1193,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try o.appendSlice(a, "\n\n");
         try countTable(a, o, "Dimensions", &.{
             .{ .label = "Columns in X", .value = try std.fmt.allocPrint(a, "{d}", .{ft.columns}) },
-            .{ .label = "Number of Effects", .value = try std.fmt.allocPrint(a, "{d}", .{s.effects.len + 1}) },
+            .{ .label = "Number of Effects", .value = try std.fmt.allocPrint(a, "{d}", .{s.effects.len + @intFromBool(!s.noint)}) },
             .{ .label = "Max Effect Columns", .value = try std.fmt.allocPrint(a, "{d}", .{ft.max_cols}) },
             .{ .label = "Rank of Cross-product Matrix", .value = try std.fmt.allocPrint(a, "{d}", .{ft.rank}) },
             .{ .label = "Parameters in Optimization", .value = try std.fmt.allocPrint(a, "{d}", .{ft.rank}) },
@@ -953,7 +1210,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }, 42);
         {
             const lr = 2 * (ft.res.ll - ft.null_ll);
-            const df = ft.rank - 1;
+            const df = if (s.noint) ft.rank else ft.rank - 1;
             try o.appendSlice(a, "\n\n");
             try title(a, o, "Testing Global Null Hypothesis: BETA=0", 55);
             try o.appendSlice(a, " \nTest                 Chi-Square       DF     Pr > ChiSq\n\nLikelihood Ratio");
@@ -969,7 +1226,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             }
             var nw: usize = 9;
             for (ft.names) |nm| nw = @max(nw, nm.len);
-            const ew: usize = if (any_aliased) 9 else 8;
+            // ponytail: SAS widens the Estimate column by one in its 12- and
+            // 21-row tables with an aliased row, not in 7- or 8-row ones (nor
+            // in an 11-row table without aliasing); the true rule is unknown,
+            // this reproduces all 40 SAS 9.4 reference tables seen so far.
+            const ew: usize = if (any_aliased and ft.names.len >= 10) 9 else 8;
             const width = nw + 4 + ew + 4 + 8 + 4 + 5 + 4 + 7 + 4 + 8;
             try o.appendSlice(a, "\n\n");
             try title(a, o, "Parameter Estimates", width);
@@ -995,7 +1256,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 try o.append(a, '\n');
             }
         }
-        try cx.diags.note(0, "You are modeling the probability that {s}='{s}'.", .{ rname, lv0 });
+        try cx.diags.note(0, "You are modeling the probability that {s}='{s}'.", .{ rname, if (ft.event_ix == 0) lv0 else lv1 });
         try cx.diags.note(0, "Convergence criterion ({s}) satisfied.", .{if (ft.res.stop == .gconv) "GCONV=1E-8" else "ABSGCONV=1E-7"});
     }
     if (cx.listing_titles) |titles| try titles.emitFootnotes(a, o);
@@ -1033,6 +1294,50 @@ fn pageStart(cx: proc.ProcCtx, out: *Out) !void {
         break;
     };
     try titles.emitTitles(cx.arena, out);
+}
+
+test "STAT-HPLOGISTIC-003 response order options and CLASS level combinations" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Response column 0 in data order 1, 0, 1, 1 (counts: 1 -> 3, 0 -> 1).
+    const r0 = [_]Value{.{ .num = 1 }};
+    const r1 = [_]Value{.{ .num = 0 }};
+    const rows = [_][]const Value{ &r0, &r1, &r0, &r0 };
+    const used = [_]usize{ 0, 1, 2, 3 };
+    var s: Spec = .{ .ds = undefined, .data_name = "" };
+    const first = struct {
+        fn f(v: []Value) f64 {
+            return v[0].num;
+        }
+    }.f;
+    try std.testing.expectEqual(@as(f64, 0), first((try responseLevels(a, s, &rows, &used)).?));
+    s.resp_desc = true; // Table 61.4 order, then reversed
+    try std.testing.expectEqual(@as(f64, 1), first((try responseLevels(a, s, &rows, &used)).?));
+    s.resp_desc = false;
+    s.resp_order = .data;
+    try std.testing.expectEqual(@as(f64, 1), first((try responseLevels(a, s, &rows, &used)).?));
+    s.resp_order = .freq;
+    try std.testing.expectEqual(@as(f64, 1), first((try responseLevels(a, s, &rows, &used)).?));
+    // A FREQ order with tied counts is a gap (null).
+    const tied = [_][]const Value{ &r0, &r1 };
+    try std.testing.expect((try responseLevels(a, s, &tied, &[_]usize{ 0, 1 })) == null);
+    // g (3 levels) * h (2 levels): the first CLASS variable varies slowest.
+    const lv_g = [_]Value{ .{ .str = "p" }, .{ .str = "q" }, .{ .str = "r" } };
+    const lv_h = [_]Value{ .{ .str = "u" }, .{ .str = "v" } };
+    var lvs = [_][]Value{ @constCast(&lv_g), @constCast(&lv_h) };
+    s.classes = &.{ 5, 6 };
+    var c = Combo.init(&s, .{ .conts = &.{}, .cls = &.{ 5, 6 } }, &lvs);
+    var seen: [6][2]usize = undefined;
+    var k: usize = 0;
+    while (true) {
+        seen[k] = .{ c.ix[0], c.ix[1] };
+        k += 1;
+        if (!c.next()) break;
+    }
+    try std.testing.expectEqual(@as(usize, 6), k);
+    try std.testing.expectEqual([2]usize{ 0, 1 }, seen[1]);
+    try std.testing.expectEqual([2]usize{ 1, 0 }, seen[2]);
 }
 
 test {
