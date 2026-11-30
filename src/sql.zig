@@ -289,9 +289,9 @@ pub const Titles = struct {
         slots[n - 1] = text;
         // Empty text (`title;` or `titleN;`) cancels that line AND every
         // higher-numbered line (BUG-titlecancel; same rule for FOOTNOTE).
-        if (text == null) for (slots[n - 1 ..]) |*s| {
-            s.* = null;
-        };
+        // STAT-CONTENTS-001 (SAS 9.4M9 run): a TITLEn WITH text clears every
+        // higher-numbered line too (`title 'a'; title2 'b'; title 'c';` → c).
+        for (slots[n..]) |*s| s.* = null;
         return true;
     }
 
@@ -6395,7 +6395,7 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
 /// Aligned column report: numeric columns right-justified, char left-justified,
 /// each column as wide as its header or widest value, a 2-blank gutter between.
 /// ponytail: content-fit width, not SAS's format-driven width (BEST12. would
-/// pad numerics wider); no rule line — add if a fixture pins the exact listing.
+/// pad numerics wider); the heading underline follows these widths.
 /// F7 FEEDBACK: the statement after star expansion, as echo text for the log.
 /// ponytail: minimal faithful echo — SAS lays the transform out over indented
 /// lines with two-level names and `as <alias>`; one flat `select … from …;`
@@ -6436,6 +6436,23 @@ fn report(arena: std.mem.Allocator, out: *std.ArrayList(u8), res: Result) !void 
     if (numbered) try reportCell(arena, &line, "Row", row_w, true, true);
     for (res.cols, 0..) |c, i| try reportCell(arena, &line, c.name, w[i], c.type == .num, i == 0 and !numbered);
     try reportFlush(arena, out, &line);
+
+    // STAT-SQL-001: SAS 9.4 underlines the heading with ONE continuous run of
+    // dashes from the first column's start to the last column's end — gutters
+    // and the NUMBER `Row` column included, trailing char padding included
+    // (oracle: `select c3, c12` with $3/$12 → 3+2+12 = 17 dashes). It spans
+    // this listing's own column widths.
+    // ponytail: widths are still content-fit (see above), so the dash count
+    // matches SAS only where the widths do (header-wide columns, e.g. every
+    // `count(*) as Observations` line); SAS's format-driven widths (BEST8.,
+    // char length, header splitting) are a separate gap.
+    {
+        var total: usize = if (numbered) row_w else 0;
+        for (w, 0..) |cw, i| total += cw + (if (i > 0 or numbered) @as(usize, 2) else 0);
+        line.clearRetainingCapacity();
+        try line.appendNTimes(arena, '-', total);
+        try reportFlush(arena, out, &line);
+    }
 
     for (res.rows, 0..) |row, ri| {
         line.clearRetainingCapacity();
@@ -10291,6 +10308,11 @@ test "TITLE: unquoted text sets the line, does not clear; n>10 fails loud (BUG-t
     // Bare `title;` still cancels (no tokens past the keyword → cancel form).
     try t.expect(try g.set(a, &d, try tok(a, &d, "title;")));
     try t.expect(g.titles[0] == null);
+
+    // STAT-CONTENTS-001: TITLEn with text clears the higher-numbered lines.
+    try t.expect(try g.set(a, &d, try tok(a, &d, "title2 'b';")));
+    try t.expect(try g.set(a, &d, try tok(a, &d, "title 'c';")));
+    try t.expect(std.mem.eql(u8, g.titles[0].?, "c") and g.titles[1] == null);
 
     // Unquoted FOOTNOTE sets too.
     try t.expect(try g.set(a, &d, try tok(a, &d, "footnote Bottom Line;")));

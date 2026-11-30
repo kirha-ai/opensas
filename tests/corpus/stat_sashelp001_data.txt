@@ -1,0 +1,56 @@
+VARNUM=1 NAME=X TYPE=1 LENGTH=8 LABEL=
+VARNUM=2 NAME=Y TYPE=1 LENGTH=8 LABEL=
+VARNUM=3 NAME=Elevation TYPE=1 LENGTH=8 LABEL=
+VARNUM=4 NAME=Gradient TYPE=1 LENGTH=8 LABEL=
+VARNUM=5 NAME=Aluminum TYPE=1 LENGTH=8 LABEL=
+VARNUM=6 NAME=Boron TYPE=1 LENGTH=8 LABEL=
+VARNUM=7 NAME=Calcium TYPE=1 LENGTH=8 LABEL=
+VARNUM=8 NAME=Copper TYPE=1 LENGTH=8 LABEL=
+VARNUM=9 NAME=Iron TYPE=1 LENGTH=8 LABEL=
+VARNUM=10 NAME=Potassium TYPE=1 LENGTH=8 LABEL=
+VARNUM=11 NAME=Magnesium TYPE=1 LENGTH=8 LABEL=
+VARNUM=12 NAME=Manganese TYPE=1 LENGTH=8 LABEL=
+VARNUM=13 NAME=Sodium TYPE=1 LENGTH=8 LABEL=
+VARNUM=14 NAME=Phosphorus TYPE=1 LENGTH=8 LABEL=
+VARNUM=15 NAME=Sulphur TYPE=1 LENGTH=8 LABEL=
+VARNUM=16 NAME=Zinc TYPE=1 LENGTH=8 LABEL=
+VARNUM=17 NAME=Ammonia TYPE=1 LENGTH=8 LABEL=
+VARNUM=18 NAME=Nitrate TYPE=1 LENGTH=8 LABEL=
+VARNUM=19 NAME=TotalNitro TYPE=1 LENGTH=8 LABEL=
+VARNUM=20 NAME=MinAmmonia TYPE=1 LENGTH=8 LABEL=
+VARNUM=21 NAME=MinNitrate TYPE=1 LENGTH=8 LABEL=
+VARNUM=22 NAME=MinNitrogen TYPE=1 LENGTH=8 LABEL=
+VARNUM=23 NAME=pH TYPE=1 LENGTH=8 LABEL=
+VARNUM=24 NAME=Trees TYPE=1 LENGTH=8 LABEL=
+Trees=0 N=20601 NElev=20301 SumElev=2928487.67 SumGrad=1667.3775969
+NpH=300 SumpH=1701.32 SumAl=303870.15 MinX=0 MaxX=1000 MinY=0 MaxY=500
+Trees=1 N=3604 NElev=0 SumElev=. SumGrad=.
+NpH=0 SumpH=. SumAl=. MinX=0.1 MaxX=998.9 MinY=0.1 MaxY=499.9
+_N_=1 X=11.7 Y=151.1 Elevation=. Gradient=. Calcium=. pH=. Trees=1
+_N_=3604 X=998.5 Y=431.4 Elevation=. Gradient=. Calcium=. pH=. Trees=1
+_N_=3605 X=0 Y=0 Elevation=120.63 Gradient=0.2519312 Calcium=. pH=. Trees=0
+_N_=24205 X=973.6 Y=473.6 Elevation=. Gradient=. Calcium=3130.07 pH=5.9 Trees=0
+NOBS _N_=24205
+VARNUM=1 NAME=LowBirthWgt TYPE=2 LENGTH=3 LABEL=
+VARNUM=2 NAME=Married TYPE=2 LENGTH=3 LABEL=
+VARNUM=3 NAME=AgeGroup TYPE=1 LENGTH=8 LABEL=
+VARNUM=4 NAME=Race TYPE=2 LENGTH=9 LABEL=
+VARNUM=5 NAME=Drinking TYPE=2 LENGTH=3 LABEL=
+VARNUM=6 NAME=Death TYPE=2 LENGTH=3 LABEL=
+VARNUM=7 NAME=Smoking TYPE=2 LENGTH=3 LABEL=
+VARNUM=8 NAME=SomeCollege TYPE=2 LENGTH=3 LABEL=
+_N_=1 LowBirthWgt=No Married=No AgeGroup=3 Race=Asian Drinking=No Death=No Smoking=No SomeCollege=Yes
+_N_=2 LowBirthWgt=No Married=No AgeGroup=2 Race=White Drinking=No Death=No Smoking=No SomeCollege=No
+_N_=3 LowBirthWgt=Yes Married=Yes AgeGroup=2 Race=Native Drinking=No Death=Yes Smoking=No SomeCollege=No
+_N_=4 LowBirthWgt=No Married=No AgeGroup=2 Race=White Drinking=No Death=No Smoking=No SomeCollege=No
+_N_=5 LowBirthWgt=No Married=No AgeGroup=2 Race=White Drinking=No Death=No Smoking=No SomeCollege=Yes
+Race=Asian Death=No N=5207 SumAge=11255
+Race=Asian Death=Yes N=17 SumAge=39
+Race=Black Death=No N=13978 SumAge=26919
+Race=Black Death=Yes N=155 SumAge=302
+Race=Hispanic Death=No N=22044 SumAge=43206
+Race=Hispanic Death=Yes N=95 SumAge=198
+Race=Native Death=No N=935 SumAge=1806
+Race=Native Death=Yes N=7 SumAge=14
+Race=White Death=No N=57247 SumAge=119516
+Race=White Death=Yes N=315 SumAge=622

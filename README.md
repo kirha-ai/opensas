@@ -123,8 +123,8 @@ python3 -m http.server -d web    # open http://localhost:8000
 
 Three suites run in CI on every push and before every release.
 
-- **Unit tests.** `zig build test` runs 1,588 tests across four Zig test suites.
-- **Conformance corpus.** `zig build corpus` runs the 2,301 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
+- **Unit tests.** `zig build test` runs 1,843 tests across four Zig test suites.
+- **Conformance corpus.** `zig build corpus` runs the 2,344 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
 - **End-to-end programs.** 11 whole programs in [`tests/programs/`](tests/programs), datasets in and datasets out. Every output column and value is diffed against the golden dataset.
 
 The `.sas7bdat` and `.xpt` readers and writers are round-tripped against files
@@ -132,6 +132,10 @@ written by SAS® 9.4. Fixtures use invented data or published samples such as th
 CDISC pilot study.
 
 ### Running statistical tests
+
+Completed STAT behavior is covered by self-contained corpus fixtures and Zig
+tests in the default gate, including numerical, typed-data, RNG and graph-data
+checks.
 
 Run these commands from the repository root. Build the CLI once with `zig build install`.
 The corpus runner runs the programs directly in the directory you give it.

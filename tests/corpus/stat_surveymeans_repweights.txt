@@ -1,0 +1,204 @@
+R1 repweights jk weight
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights                R
+Number of Replicates             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.250000        0.546773    11.7319160 14.7680840
+---------------------------------------------------------------------------------
+R2 repweights no weight
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights                R
+Number of Replicates             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.250000        0.546773    11.7319160 14.7680840
+---------------------------------------------------------------------------------
+R3 brr
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                         BRR
+Replicate Weights                R
+Number of Replicates             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.250000        0.315679    12.3735338 14.1264662
+---------------------------------------------------------------------------------
+R4 df jkcoefs value
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights                R
+Number of Replicates             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.250000        0.446438    12.1023948 14.3976052
+---------------------------------------------------------------------------------
+R5 jkcoefs list class
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+   Class Level Information
+
+Variable      Levels    Values
+
+g                  2    a b
+k                  2    1 2
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights                R
+Number of Replicates             4
+
+
+                                           Statistics
+
+                                                               Std Error
+Variable    Level                      N            Mean         of Mean       95% CL for Mean
+-------------------------------------------------------------------------------------------------
+y                                      7       13.250000        0.546603    11.7323856 14.7676144
+g           a                          4        0.583333        0.150798     0.1646497  1.0000000
+            b                          3        0.416667        0.150798     0.0000000  0.8353503
+k           1                          4        0.500000        0.111068     0.1916261  0.8083739
+            2                          3        0.500000        0.111068     0.1916261  0.8083739
+-------------------------------------------------------------------------------------------------
+R6 repweights with strata cluster rate
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights                R
+Number of Replicates             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.250000        0.546773    11.7319160 14.7680840
+---------------------------------------------------------------------------------
+R7 repweights missing analysis
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights               RM
+Number of Replicates             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      6       13.363636        0.629054    11.6171015 15.1101712
+---------------------------------------------------------------------------------
+R8 varmethod jk explicit repcoefs
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+Sum of Weights                    12
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights                R
+Number of Replicates             3
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.250000        0.500739    11.6564247 14.8435753
+---------------------------------------------------------------------------------

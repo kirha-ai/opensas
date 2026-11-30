@@ -1,0 +1,3 @@
+# corpus assertions
+# words: SAS 9.4 listing of this exact program (whitespace-tokenized); {any} = the MEANS rule lines, whose width is the PROC MEANS layout (not this ticket).
+words P1 print a c y 5 k 2 P2 print numeric id c a y z k 5 2 9 P3 means The MEANS Procedure Variable N Sum {any} x 1 1.0000000 a 1 5.0000000 y 1 2.0000000 z 1 9.0000000 {any} P4 means The MEANS Procedure Variable N Sum {any} y 1 2.0000000 z 1 9.0000000 {any}

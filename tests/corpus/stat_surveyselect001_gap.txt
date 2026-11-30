@@ -1,0 +1,3 @@
+# corpus assertions
+stderr-count 1 METHOD=PPS (the default with a SIZE statement) is not implemented
+empty-listing

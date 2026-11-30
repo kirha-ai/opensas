@@ -1,0 +1,10 @@
+S4 missing subject value
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.S4
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom

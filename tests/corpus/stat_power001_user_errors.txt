@@ -1,0 +1,14 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: Group weights must be integers, unless the NFRACTIONAL option is used
+stderr-count 1 PROC POWER: The GROUPMEANS and MEANDIFF options cannot be used simultaneously
+stderr-count 1 PROC POWER: unknown procedure option
+stderr-count 1 PROC POWER: No option designated as the result
+stderr-count 2 PROC POWER: MEAN (one sample) or MEANDIFF/GROUPMEANS (two samples), STDDEV, POWER and NTOTAL are required; exactly one of POWER or NTOTAL must be missing
+stderr-count 2 PROC POWER: Missing value cannot be supplied for an option when the option is used more than once
+stderr-count 1 PROC POWER: The GROUPWEIGHTS option must contain exactly 2 groups.
+stderr-count 3 PROC POWER: The GROUPMEANS option must contain exactly 2 groups
+stderr-count 1 PROC POWER: The two varieties of the GROUPMEANS option cannot be used simultaneously
+stderr-count 1 PROC POWER: group weights cannot be negative
+stderr-count 1 PROC POWER: unknown mean-analysis option
+stderr-count 1 PROC POWER: unknown analysis statement

@@ -1,0 +1,1031 @@
+
+The SURVEYPHREG Procedure
+
+          Model Information
+
+Data Set                WORK.LT      
+Dependent Variable      survival_time
+Censoring Variable      status       
+Censoring Value(s)      0            
+Weight Variable         weight       
+Stratum Variable        stratum      
+Cluster Variable        cluster      
+Ties Handling           BRESLOW      
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+Sum of Weights Read                       86
+Sum of Weights Used                       86
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      86        64.5        21.5       25.00
+
+
+       Risk Set Sum of Weights
+ 
+survival_
+     time       At Risk         Event
+
+      1.2            86          2.25
+      1.7         83.75          3.25
+      3.4         75.75          2.75
+      3.7            73           2.5
+      4.2          70.5          3.25
+      4.8         67.25          2.75
+      5.1          64.5          2.25
+      6.2            59           2.5
+      6.5          56.5          2.25
+      8.1            49          3.25
+      8.7         45.75          2.75
+      9.5            43          3.25
+     10.1         39.75           2.5
+     10.4         37.25          2.25
+     11.2            35          2.75
+     11.5         32.25           2.5
+     11.8         29.75          2.25
+     13.4         24.75          3.25
+     14.8         19.25          3.25
+     15.1            16          2.75
+     15.4         13.25           2.5
+     15.7         10.75          2.25
+     16.5           8.5          2.75
+     16.8          5.75           2.5
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         459.287        458.115
+AIC              459.287        460.115
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         1.1719         1     Infty      0.2790
+Likelihood Ratio (Adj.)           0.2913         1     Infty      0.5894
+Wald                              0.2928         1         2      0.6426
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.013753        0.025416      -0.54      0.6426       0.986
+
+The SURVEYPHREG Procedure
+
+        Model Information
+
+Data Set                WORK.LT   
+Dependent Variable      abcdefghij
+Censoring Variable      status    
+Censoring Value(s)      0         
+Stratum Variable        stratum   
+Cluster Variable        cluster   
+Ties Handling           BRESLOW   
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+        Risk Set Sum of Weights
+ 
+abcdefghij       At Risk         Event
+
+       1.2            32             1
+       1.7            31             1
+       3.4            28             1
+       3.7            27             1
+       4.2            26             1
+       4.8            25             1
+       5.1            24             1
+       6.2            22             1
+       6.5            21             1
+       8.1            18             1
+       8.7            17             1
+       9.5            16             1
+      10.1            15             1
+      10.4            14             1
+      11.2            13             1
+      11.5            12             1
+      11.8            11             1
+      13.4             9             1
+      14.8             7             1
+      15.1             6             1
+      15.4             5             1
+      15.7             4             1
+      16.5             3             1
+      16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+          Model Information
+
+Data Set                WORK.LT      
+Dependent Variable      survtime_long
+Censoring Variable      status       
+Censoring Value(s)      0            
+Stratum Variable        stratum      
+Cluster Variable        cluster      
+Ties Handling           BRESLOW      
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+survtime_
+     long       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+          Model Information
+
+Data Set                WORK.LT      
+Dependent Variable      t_a_very_long
+Censoring Variable      status       
+Censoring Value(s)      0            
+Stratum Variable        stratum      
+Cluster Variable        cluster      
+Ties Handling           BRESLOW      
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+t_a_very_
+     long       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+                   Model Information
+
+Data Set                WORK.LT                         
+Dependent Variable      abcdefghijklmnopqrstuvwxyz123456
+Censoring Variable      status                          
+Censoring Value(s)      0                               
+Stratum Variable        stratum                         
+Cluster Variable        cluster                         
+Ties Handling           BRESLOW                         
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+                   Risk Set Sum of Weights
+ 
+abcdefghijklmnopqrstuvwxyz123456       At Risk         Event
+
+                             1.2            32             1
+                             1.7            31             1
+                             3.4            28             1
+                             3.7            27             1
+                             4.2            26             1
+                             4.8            25             1
+                             5.1            24             1
+                             6.2            22             1
+                             6.5            21             1
+                             8.1            18             1
+                             8.7            17             1
+                             9.5            16             1
+                            10.1            15             1
+                            10.4            14             1
+                            11.2            13             1
+                            11.5            12             1
+                            11.8            11             1
+                            13.4             9             1
+                            14.8             7             1
+                            15.1             6             1
+                            15.4             5             1
+                            15.7             4             1
+                            16.5             3             1
+                            16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+        Model Information
+
+Data Set                WORK.LT  
+Dependent Variable      ninechars
+Censoring Variable      status   
+Censoring Value(s)      0        
+Stratum Variable        stratum  
+Cluster Variable        cluster  
+Ties Handling           BRESLOW  
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+ninechars       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+          Model Information
+
+Data Set                WORK.LT       
+Dependent Variable      abcd_efgh_ijkl
+Censoring Variable      status        
+Censoring Value(s)      0             
+Stratum Variable        stratum       
+Cluster Variable        cluster       
+Ties Handling           BRESLOW       
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+    abcd_
+efgh_ijkl       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+          Model Information
+
+Data Set                WORK.LT      
+Dependent Variable      abcdefghijk_l
+Censoring Variable      status       
+Censoring Value(s)      0            
+Stratum Variable        stratum      
+Cluster Variable        cluster      
+Ties Handling           BRESLOW      
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+         Risk Set Sum of Weights
+ 
+abcdefghijk_
+           l       At Risk         Event
+
+         1.2            32             1
+         1.7            31             1
+         3.4            28             1
+         3.7            27             1
+         4.2            26             1
+         4.8            25             1
+         5.1            24             1
+         6.2            22             1
+         6.5            21             1
+         8.1            18             1
+         8.7            17             1
+         9.5            16             1
+        10.1            15             1
+        10.4            14             1
+        11.2            13             1
+        11.5            12             1
+        11.8            11             1
+        13.4             9             1
+        14.8             7             1
+        15.1             6             1
+        15.4             5             1
+        15.7             4             1
+        16.5             3             1
+        16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+             Model Information
+
+Data Set                WORK.LT             
+Dependent Variable      abcdefgh_ijklmnopqrs
+Censoring Variable      status              
+Censoring Value(s)      0                   
+Stratum Variable        stratum             
+Cluster Variable        cluster             
+Ties Handling           BRESLOW             
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+        Risk Set Sum of Weights
+ 
+  abcdefgh_
+ijklmnopqrs       At Risk         Event
+
+        1.2            32             1
+        1.7            31             1
+        3.4            28             1
+        3.7            27             1
+        4.2            26             1
+        4.8            25             1
+        5.1            24             1
+        6.2            22             1
+        6.5            21             1
+        8.1            18             1
+        8.7            17             1
+        9.5            16             1
+       10.1            15             1
+       10.4            14             1
+       11.2            13             1
+       11.5            12             1
+       11.8            11             1
+       13.4             9             1
+       14.8             7             1
+       15.1             6             1
+       15.4             5             1
+       15.7             4             1
+       16.5             3             1
+       16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+            Model Information
+
+Data Set                WORK.LT           
+Dependent Variable      abcdefghijkl_mnopq
+Censoring Variable      status            
+Censoring Value(s)      0                 
+Stratum Variable        stratum           
+Cluster Variable        cluster           
+Ties Handling           BRESLOW           
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+         Risk Set Sum of Weights
+ 
+abcdefghijkl_
+        mnopq       At Risk         Event
+
+          1.2            32             1
+          1.7            31             1
+          3.4            28             1
+          3.7            27             1
+          4.2            26             1
+          4.8            25             1
+          5.1            24             1
+          6.2            22             1
+          6.5            21             1
+          8.1            18             1
+          8.7            17             1
+          9.5            16             1
+         10.1            15             1
+         10.4            14             1
+         11.2            13             1
+         11.5            12             1
+         11.8            11             1
+         13.4             9             1
+         14.8             7             1
+         15.1             6             1
+         15.4             5             1
+         15.7             4             1
+         16.5             3             1
+         16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988
+
+The SURVEYPHREG Procedure
+
+           Model Information
+
+Data Set                WORK.LT        
+Dependent Variable      abc_def_ghi_jkl
+Censoring Variable      status         
+Censoring Value(s)      0              
+Stratum Variable        stratum        
+Cluster Variable        cluster        
+Ties Handling           BRESLOW        
+
+
+Number of Observations Read               32
+Number of Observations Used               32
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      32          24           8       25.00
+
+
+       Risk Set Sum of Weights
+ 
+ abc_def_
+  ghi_jkl       At Risk         Event
+
+      1.2            32             1
+      1.7            31             1
+      3.4            28             1
+      3.7            27             1
+      4.2            26             1
+      4.8            25             1
+      5.1            24             1
+      6.2            22             1
+      6.5            21             1
+      8.1            18             1
+      8.7            17             1
+      9.5            16             1
+     10.1            15             1
+     10.4            14             1
+     11.2            13             1
+     11.5            12             1
+     11.8            11             1
+     13.4             9             1
+     14.8             7             1
+     15.1             6             1
+     15.4             5             1
+     15.7             4             1
+     16.5             3             1
+     16.8             2             1
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         122.664        122.331
+AIC              122.664        124.331
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.3327         1     Infty      0.5641
+Likelihood Ratio (Adj.)           0.1861         1     Infty      0.6661
+Wald                              0.1869         1         2      0.7076
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              2       -0.012046        0.027862      -0.43      0.7076       0.988

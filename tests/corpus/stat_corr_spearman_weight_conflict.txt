@@ -1,23 +1,21 @@
 # corpus assertions
-row The CORR Procedure
-row Simple Statistics
-row x 9 4.30769 2.97425 56.00000 1.00000 9.00000
-row y 9 4.07692 2.80453 53.00000 1.00000 8.00000
-row Pearson Correlation Coefficients
-row Variable x y
-row x 1.00000 -0.75389
-row P - 0.0190
-row N 9 9
-row y -0.75389 1.00000
-row P 0.0190 -
-row N 9 9
+# Listing re-pinned line by line from a SAS 9.4 run of this exact program
+# (STAT-CORRPRINT-001, 2026-11-29). Pair values SAS does not print are
+# pinned in src/stat/corr.zig "STAT-CORRPRINT-001 pair values ...".
 stderr-count 1 WARNING: Nonparametric options not allowed with WEIGHT statement.
 stderr-count 1 WARNING:
-stdout-count 1 The CORR Procedure
-row-count 1 x {any} {any} {any} {any} {any} {any}
-row-count 1 y {any} {any} {any} {any} {any} {any}
-row-count 1 x {any} {any}
-row-count 1 P - {any}
-row-count 2 N {any} {any}
-row-count 1 y {any} {any}
-row-count 1 P {any} -
+next The CORR Procedure
+next 2 Variables: x y
+next Weight Variable: n
+next Simple Statistics
+next Variable N Mean Std Dev Sum Minimum Maximum
+next x 9 4.30769 2.97425 56.00000 1.00000 9.00000
+next y 9 4.07692 2.80453 53.00000 1.00000 8.00000
+next Pearson Correlation Coefficients, N = 9
+next Prob > |r| under H0: Rho=0
+next x y
+next x 1.00000 -0.75389
+next 0.0190
+next y -0.75389 1.00000
+next 0.0190
+end-listing

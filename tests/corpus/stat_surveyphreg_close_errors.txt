@@ -1,0 +1,69 @@
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Stratum Variable        stratum 
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               48
+Sum of Weights Read                      144
+Sum of Weights Used                      144
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             6
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      48          36          12       25.00
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     144         108          36       25.00
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               48
+
+
+         Design Summary
+
+Number of Clusters             3
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      48          36          12       25.00

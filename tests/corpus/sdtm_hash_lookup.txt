@@ -1,4 +1,4 @@
-Obs   SEX   USUBJID   LBSTRESN
+Obs   USUBJID   LBSTRESN   SEX
 
-  1   M     01-001          30
-  2   F     01-002          45
+  1   01-001          30   M
+  2   01-002          45   F

@@ -1,0 +1,10 @@
+# corpus assertions
+empty-listing
+stderr-count 2 PROC POWER: PAIREDFREQ scenario lists is not implemented
+stderr-count 1 PROC POWER: OUTPUTORDER= is not implemented
+stderr-count 1 PROC POWER: PAIREDFREQ NFRACTIONAL with a supplied NPAIRS is not implemented
+stderr-count 1 PROC POWER: SIDES=1 with a zero effect is not implemented
+stderr-count 1 PROC POWER: ONESAMPLEMEANS TEST=EQUIV with DIST=LOGNORMAL is not implemented
+stderr-count 1 PROC POWER: only the default normal two-sided t test is implemented
+stderr-count 1 PROC POWER: option ci is not implemented
+stderr-count 8 ERROR

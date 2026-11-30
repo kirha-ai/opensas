@@ -1,0 +1,111 @@
+# corpus assertions
+row Obs Row Col Tmt
+next 1 3 4 3
+next 2 3 2 1
+next 3 3 1 2
+next 4 3 3 4
+next 5 4 4 1
+next 6 4 2 2
+next 7 4 1 4
+next 8 4 3 3
+next 9 2 4 2
+next 10 2 2 4
+next 11 2 1 3
+next 12 2 3 1
+next 13 1 4 4
+next 14 1 2 3
+next 15 1 1 1
+next 16 1 3 2
+row Obs Row Col Tmt
+next 1 3 4 3
+next 2 3 2 1
+next 3 3 1 2
+next 4 3 3 4
+next 5 4 4 1
+next 6 4 2 2
+next 7 4 1 4
+next 8 4 3 3
+next 9 2 4 2
+next 10 2 2 4
+next 11 2 1 3
+next 12 2 3 1
+next 13 1 4 4
+next 14 1 2 3
+next 15 1 1 1
+next 16 1 3 2
+row Obs Row Col
+next 1 1 3
+next 2 1 4
+next 3 1 2
+next 4 1 1
+next 5 2 3
+next 6 2 4
+next 7 2 2
+next 8 2 1
+next 9 3 3
+next 10 3 4
+next 11 3 2
+next 12 3 1
+row a -b-
+next 3 1 2
+next 1 1 2
+next 2 2 1
+row Obs a b
+next 1 3 2
+next 2 3 1
+next 3 1 2
+next 4 1 1
+next 5 2 1
+next 6 2 2
+row -a-
+next 1 2
+row Obs a
+next 1 5
+next 2 1
+row --Unit-
+next 1 2 3 4
+row Obs Unit x
+next 1 4 10
+next 2 2 20
+next 3 1 30
+next 4 3 40
+row Obs _NAME_ p1 p2
+next 1 v 1 2
+row --Row--
+next 1 3 2 4
+row --Col--
+next 3 2 4 1
+row --Tmt--
+next 4 3 2 1
+row Row COL1 COL2 COL3 COL4
+next 1 1 3 4 2
+next 2 3 1 2 4
+next 3 2 4 3 1
+next 4 4 2 1 3
+row Block _1 _2 _3 _4 _5 _6 _7 _8
+next 1 33 34 26 29 12 23 35 36
+next 2 18 26 27 21 15 25 4 28
+next 3 32 30 31 19 22 29 8 25
+next 4 23 17 52 21 24 11 14 22
+next 5 30 33 27 16 37 39 38 40
+next 6 6 14 44 13 9 15 3 16
+next 7 48 7 20 17 13 19 18 10
+next 8 5 6 8 7 50 47 1 36
+next 9 51 9 40 11 10 5 12 2
+next 10 4 32 43 2 46 49 1 3
+next 11 50 52 28 49 51 42 45 39
+next 12 43 37 31 44 41 34 20 42
+next 13 47 35 45 24 46 38 41 48
+stderr-count 4 At the start of processing, random number seed=37430.
+stderr-count 2 At the start of processing, random number seed=12345.
+stderr-count 1 At the start of processing, random number seed=27371.
+stderr-count 1 At the start of processing, random number seed=33373.
+stderr-count 1 At the  end  of processing, random number seed=2024442908.
+stderr-count 3 At the  end  of processing, random number seed=1017088164.
+stderr-count 2 At the  end  of processing, random number seed=625554347.
+stderr-count 1 At the  end  of processing, random number seed=1047443282.
+stderr-count 1 At the  end  of processing, random number seed=394758506.
+stderr-count 1 At the  end  of processing, random number seed=692779.
+stderr-count 1 At the  end  of processing, random number seed=474991453.
+stderr-count 0 ERROR
+stdout-count 6 The PLAN Procedure

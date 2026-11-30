@@ -1,0 +1,21 @@
+THICK nobs=75
+East=0.7 North=59.6 Thick=34.1
+East=2.1 North=82.7 Thick=42.2
+East=98.2 North=58.2 Thick=39.5
+THICK se=3754.6 sn=3568.2 st=3008.8 lt=Coal Seam Thickness le=East
+VOTE1980 nobs=3107
+LogVoteRate=-0.661558841 Pop=9.9729203273 Edu=9.2462864987 Houses=9.0040539377
+Income=12.134914932 Longitude=-0.86641472 Latitude=0.32542207
+LogVoteRate=-0.489178873 Pop=8.4854961047 Edu=7.9610214659 Houses=7.5663110148
+Income=10.86435004 Longitude=-1.04563095 Latitude=0.43835646
+SUMS s1=-1790.359452 s2=30313.68815 s3=28027.467288 s4=27149.910477
+s5=36927.194255 s6=-2847.218981 s7=1189.3935166 north=0
+nm=LogVoteRate lab=Log Votes Cast per County
+nm=Pop lab=Population of 18 Years and Older
+nm=Edu lab=Population with 12th Grade and Higher
+nm=Houses lab=Number of Owned Housing Units
+nm=Income lab=Aggregate Income
+nm=Longitude lab=Scaled Longitude
+nm=Latitude lab=Scaled Latitude
+Latitude=44.461 Longitude=-110.854 Name=Emerald Pool Area=Ashton Type=Hotspring Farenheit=158 Celsius=70
+SPRINGS nobs=1587 nhs=1587 sc=65576

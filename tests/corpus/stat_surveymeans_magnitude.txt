@@ -1,0 +1,114 @@
+M1 mean 1e5
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      4          213425           50046    54157.1612 372693.339
+---------------------------------------------------------------------------------
+M2 1e6 to 1e8, negative
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      4         2134253          500458      541571.6    3726933
+v                      4       213425250        50045805    54157161.2  372693339
+u                      4        -2134253          500458    -3726933.4    -541572
+---------------------------------------------------------------------------------
+M3 small mean, large standard error
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      4        1.500000           36742    -116929.04 116932.044
+---------------------------------------------------------------------------------
+M4 rounding to 100000
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             2
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      2          100000        0.500000    99993.1469 100005.853
+---------------------------------------------------------------------------------
+M5 mean 12087
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      4           12087      417.413968    10758.3220 13415.1170
+---------------------------------------------------------------------------------
+M6 thousands
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      4     5000.082250     4397.136042    -8993.5671 18993.7316
+---------------------------------------------------------------------------------
+M7 tiny standard error
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             3
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      3        0.000124     0.000000577    0.00012152 0.00012648
+---------------------------------------------------------------------------------

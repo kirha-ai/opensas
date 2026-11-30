@@ -1,22 +1,20 @@
 # corpus assertions
-row The CORR Procedure
-row Simple Statistics
-row x 8 4.66667 2.94392 56.00000 1.00000 8.00000
-row y 8 9.08333 6.01090 109.00000 2.00000 17.00000
-row Pearson Correlation Coefficients
-row Variable x y
-row x 1.00000 0.95531
-row P - 0.0002
-row N 8 8
-row y 0.95531 1.00000
-row P 0.0002 -
-row N 8 8
+# Listing re-pinned line by line from a SAS 9.4 run of this exact program
+# (STAT-CORRPRINT-001, 2026-11-29). Pair values SAS does not print are
+# pinned in src/stat/corr.zig "STAT-CORRPRINT-001 pair values ...".
 stderr-count 0 WARNING:
-stdout-count 1 The CORR Procedure
-row-count 1 x {any} {any} {any} {any} {any} {any}
-row-count 1 y {any} {any} {any} {any} {any} {any}
-row-count 1 x {any} {any}
-row-count 1 P - {any}
-row-count 2 N {any} {any}
-row-count 1 y {any} {any}
-row-count 1 P {any} -
+next The CORR Procedure
+next 2 Variables: x y
+next Weight Variable: w
+next Simple Statistics
+next Variable N Mean Std Dev Sum Minimum Maximum
+next x 8 4.66667 2.94392 56.00000 1.00000 8.00000
+next y 8 9.08333 6.01090 109.00000 2.00000 17.00000
+next Pearson Correlation Coefficients, N = 8
+next Prob > |r| under H0: Rho=0
+next x y
+next x 1.00000 0.95531
+next 0.0002
+next y 0.95531 1.00000
+next 0.0002
+end-listing

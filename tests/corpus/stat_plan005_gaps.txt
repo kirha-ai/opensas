@@ -1,0 +1,4 @@
+# corpus assertions
+stderr-count 1 OUTPUT factor-value-settings (Row) are not implemented (STAT-PLAN-006)
+stderr-count 0 The data set WORK.G
+stdout-count 0 The PLAN Procedure

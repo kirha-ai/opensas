@@ -1,0 +1,124 @@
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+                                Modeling Information
+                            Maximum Likelihood Estimation
+ 
+                     --Data Records--
+Group    Data Set    N Read    N Used     N Obs    Model      Type       Analysis
+
+    1    WORK.G1          8         8         8    Model 1    MSTRUCT    Covariances
+    2    WORK.G2          7         7         7    Model 1    MSTRUCT    Covariances
+    3    WORK.G3          9         9         9    Model 1    MSTRUCT    Covariances
+
+
+Model 1. Variables in the Model
+
+a  b  c                
+
+Number of Variables = 3
+
+
+      Model 1. Initial MSTRUCT _COV_ Matrix
+ 
+                a               b               c
+
+a               .               .               .
+          [_Add1]         [_Add2]         [_Add4]
+
+b               .               .               .
+          [_Add2]         [_Add3]         [_Add5]
+
+c               .               .               .
+          [_Add4]         [_Add5]         [_Add6]
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+         Fit Summary
+
+Chi-Square            18.4191
+Chi-Square DF              12
+Pr > Chi-Square        0.1035
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+                           Modeling Information
+                      Maximum Likelihood Estimation
+ 
+                     --Data Records--              Model
+Group    Data Set    N Read    N Used     N Obs    Type       Analysis
+
+    1    WORK.G1          8         8         8    MSTRUCT    Covariances
+    2    WORK.G2          7         7         7    MSTRUCT    Covariances
+
+
+Variables in the Model
+
+a  b  c                
+
+Number of Variables = 3
+
+
+          Initial MSTRUCT _COV_ Matrix
+ 
+                a               b               c
+
+a               .               .               .
+          [_Add1]         [_Add2]         [_Add4]
+
+b               .               .               .
+          [_Add2]         [_Add3]         [_Add5]
+
+c               .               .               .
+          [_Add4]         [_Add5]         [_Add6]
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+         Fit Summary
+
+Chi-Square            19.3717
+Chi-Square DF               6
+Pr > Chi-Square        0.0036
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+                                     Modeling Information
+                                 Maximum Likelihood Estimation
+ 
+                     --Data Records--     N Obs     N Obs
+Group    Data Set    N Read    N Used      Data      Used    Model      Type       Analysis
+
+    1    WORK.G1          8         8         8        30    Model 1    MSTRUCT    Covariances
+    2    WORK.G2          7         7         7         7    Model 1    MSTRUCT    Covariances
+
+
+Model 1. Variables in the Model
+
+a  b                   
+
+Number of Variables = 2
+
+
+Model 1. Initial MSTRUCT _COV_ Matrix
+ 
+                a               b
+
+a               .               .
+          [_Add1]         [_Add2]
+
+b               .               .
+          [_Add2]         [_Add3]
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+         Fit Summary
+
+Chi-Square             4.6085
+Chi-Square DF               3
+Pr > Chi-Square        0.2028

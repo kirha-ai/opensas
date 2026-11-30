@@ -1,0 +1,5 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC HPREG: option fmtlibxml is not implemented
+stderr-count 1 PROC HPREG: formatted BY variables are not implemented
+stderr-count 1 PROC HPREG: CLASS levels whose formatted value has leading blanks are not verified

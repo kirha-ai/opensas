@@ -1,0 +1,135 @@
+FREQ
+
+The TRANSREG Procedure
+
+Dependent Variable Identity(y)
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+x1            3    a b c 
+
+x2            2    a b   
+
+
+Number of Observations Read             13
+Number of Observations Used             10
+Sum of Frequencies Read                 15
+Sum of Frequencies Used                 14
+
+
+     TRANSREG Univariate Algorithm Iteration History for Identity(y)
+ 
+Iteration    Average    Maximum                Criterion
+   Number     Change     Change    R-Square       Change    Note
+-------------------------------------------------------------------------
+        1    0.00000    0.00000     0.88586                 Converged    
+
+Algorithm converged.                                                      
+
+
+The TRANSREG Procedure Hypothesis Tests for Identity(y)
+
+
+    Univariate ANOVA Table Based on the Usual Degrees of Freedom
+ 
+                             Sum of        Mean
+Source               DF     Squares      Square    F Value    Pr > F
+
+Model                 3    68.08487    22.69496      25.87    <.0001
+Error                10     8.77228     0.87723                     
+Corrected Total      13    76.85714                                 
+
+
+Root MSE           0.93660    R-Square    0.8859
+Dependent Mean     4.71429    Adj R-Sq    0.8516
+Coeff Var         19.86737                      
+
+
+            Univariate Regression Table Based on the Usual Degrees of Freedom
+ 
+                                     Type II
+                                      Sum of       Mean
+Variable        DF    Coefficient    Squares     Square    F Value    Pr > F    Label
+
+Intercept        1      4.4587459    255.124    255.124     290.83    <.0001    Intercept
+Class.x1a        1      0.9768977      6.410      6.410       7.31    0.0222    x1 a     
+Class.x1b        1     -1.5181518     11.814     11.814      13.47    0.0043    x1 b     
+Class.x2a        1      1.8217822     44.694     44.694      50.95    <.0001    x2 a     
+
+WEIGHT
+
+The TRANSREG Procedure
+
+Dependent Variable Identity(y)
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+x1            3    a b c 
+
+x2            2    a b   
+
+
+Number of Observations Read             13
+Number of Observations Used             10
+Sum of Weights Read                   14.5
+Sum of Weights Used                   13.5
+
+
+     TRANSREG Univariate Algorithm Iteration History for Identity(y)
+ 
+Iteration    Average    Maximum                Criterion
+   Number     Change     Change    R-Square       Change    Note
+-------------------------------------------------------------------------
+        1    0.00000    0.00000     0.81627                 Converged    
+
+Algorithm converged.                                                      
+
+
+The TRANSREG Procedure Hypothesis Tests for Identity(y)
+
+
+    Univariate ANOVA Table Based on the Usual Degrees of Freedom
+ 
+                             Sum of        Mean
+Source               DF     Squares      Square    F Value    Pr > F
+
+Model                 3    41.90196    13.96732       8.89    0.0126
+Error                 6     9.43137     1.57190                     
+Corrected Total       9    51.33333                                 
+
+
+Root MSE           1.25375    R-Square    0.8163
+Dependent Mean     4.88889    Adj R-Sq    0.7244
+Coeff Var         25.64494                      
+
+
+            Univariate Regression Table Based on the Usual Degrees of Freedom
+ 
+                                     Type II
+                                      Sum of       Mean
+Variable        DF    Coefficient    Squares     Square    F Value    Pr > F    Label
+
+Intercept        1      4.6840959    285.922    285.922     181.90    <.0001    Intercept
+Class.x1a        1      0.7407407      3.604      3.604       2.29    0.1808    x1 a     
+Class.x1b        1     -1.9193900     22.783     22.783      14.49    0.0089    x1 b     
+Class.x2a        1      1.7254902     30.369     30.369      19.32    0.0046    x2 a     
+
+NOSS2
+
+The TRANSREG Procedure
+
+     TRANSREG Univariate Algorithm Iteration History for Identity(y)
+ 
+Iteration    Average    Maximum                Criterion
+   Number     Change     Change    R-Square       Change    Note
+-------------------------------------------------------------------------
+        1    0.00000    0.00000     0.88144                 Converged    
+
+Algorithm converged.                                                      
+

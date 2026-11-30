@@ -33,9 +33,18 @@ tagged with your role).
 
 ## Definition of done
 
-`zig build gate` green (or equivalently `test` + `corpus` + `programs`),
-fixture included, tracker updated if the task names one (docs/sas-functions.md
-`[x]`, EBNF `(* opensas *)`), committed locally by pathspec. Then STAY RUNNING
+`zig build gate` green (or equivalently `test` + `corpus` + `programs`), **and
+all `tests/corpus/supplemental/` tests pass**. Build the current CLI with
+`zig build install`, then run the supplemental suite separately:
+
+```sh
+zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus/supplemental
+```
+
+This is a completion requirement, not a change to CI or default gate membership.
+Include a runnable regression fixture, update the tracker if the task names one
+(docs/sas-functions.md `[x]`, EBNF `(* opensas *)`), and commit locally by
+pathspec. Then STAY RUNNING
 and wait for the next task — do not exit.
 
 ## No confidential data in the tree (D-011)

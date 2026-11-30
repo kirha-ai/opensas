@@ -1,0 +1,137 @@
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function               Linear
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+
+                       Convergence Status
+
+                      Algorithm converged.                      
+
+
+        Type 3 Analysis of Effects
+ 
+Effect      DF    Chi-Square    Pr > ChiSq
+
+age          1        0.2195        0.6394
+h            1        3.3896        0.0656
+
+
+                            Analysis of Parameter Estimates
+ 
+                               Standard       95% Confidence          Chi-
+Parameter    DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Intercept     1      3.6924      1.3034      1.1379      6.2470       8.03        0.0046
+age           1      0.0121      0.0259     -0.0386      0.0628       0.22        0.6394
+h             1     -0.9768      0.5305     -2.0166      0.0631       3.39        0.0656
+
+
+           Estimated Covariance Matrix
+ 
+Parameter      Intercept          age            h
+
+Intercept         1.6987      -0.0277      -0.2887
+age              -0.0277       0.0007      -0.0019
+h                -0.2887      -0.0019       0.2815
+
+
+           Estimated Correlation Matrix
+ 
+Parameter      Intercept          age            h
+
+Intercept         1.0000      -0.8218      -0.4175
+age              -0.8218       1.0000      -0.1376
+h                -0.4175      -0.1376       1.0000
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function                  Log
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function               Linear
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+
+                       Convergence Status
+
+                      Algorithm converged.                      
+
+
+        Type 3 Analysis of Effects
+ 
+Effect       DF    Chi-Square    Pr > ChiSq
+
+age           1        0.0014        0.9706
+h             1        0.2987        0.5847
+age*h         1        0.0009        0.9763
+age*age       1        0.0000        0.9991
+
+
+                            Analysis of Parameter Estimates
+ 
+                               Standard       95% Confidence          Chi-
+Parameter    DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Intercept     1      3.7608      6.4870     -8.9535     16.4752       0.34        0.5621
+age           1      0.0106      0.2877     -0.5533      0.5745       0.00        0.9706
+h             1     -1.0288      1.8824     -4.7182      2.6606       0.30        0.5847
+age*h         1      0.0012      0.0412     -0.0794      0.0819       0.00        0.9763
+age*age       1     -0.0000      0.0033     -0.0065      0.0064       0.00        0.9991

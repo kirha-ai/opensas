@@ -53,6 +53,24 @@ pub const Listing = struct {
         try d.plainLine(try std.fmt.allocPrint(a, "Output Added:\n-------------\nName:       {s}\n{s}{s}Path:       {s}\n-------------", .{ name, label_line, template_line, path }));
     }
 
+    /// STAT-ODSSEL-001: a SELECT or EXCLUDE list of object names is active.
+    pub fn named(self: Listing) bool {
+        return self.overall == .select or self.overall == .exclude or self.destination == .select or self.destination == .exclude;
+    }
+
+    /// STAT-ODSSEL-001: every name in the active SELECT/EXCLUDE lists is a
+    /// statistical graph, which the native graphics output routes itself.
+    pub fn onlyGraphs(self: Listing) bool {
+        for ([_]List{ self.overall, self.destination }) |list| switch (list) {
+            .select, .exclude => |patterns| for (patterns) |pattern| {
+                const last = if (std.mem.lastIndexOfScalar(u8, pattern, '.')) |dot| pattern[dot + 1 ..] else pattern;
+                if (!@import("stat/graph_ods.zig").known(last)) return false;
+            },
+            else => {},
+        };
+        return true;
+    }
+
     pub fn filtered(self: Listing) bool {
         return !self.open or self.overall != .all or self.destination != .all;
     }
@@ -133,6 +151,14 @@ const Identity = struct {
 };
 
 const identities = [_]Identity{
+    .{ .name = "Statistics", .template = "Stat.TTest.Statistics", .label = "Statistics" },
+    .{ .name = "ConfLimits", .template = "Stat.TTest.ConfLimits", .label = "Confidence Limits" },
+    .{ .name = "TTests", .template = "Stat.TTest.TTests", .label = "T-Tests" },
+    .{ .name = "Equality", .template = "Stat.TTest.Equality", .label = "Equality of Variances" },
+    .{ .name = "EquivLimits", .template = "Stat.TTest.EquivLimits", .label = "Equivalence Limits" },
+    .{ .name = "EquivTests", .template = "Stat.TTest.EquivTests", .label = "Equivalence Tests" },
+    .{ .name = "Bootstrap", .template = "Stat.TTest.Bootstrap", .label = "Bootstrap Statistics and Confidence Limits" },
+    .{ .name = "CrossoverVarInfo", .template = "Stat.TTest.CrossoverVarInfo", .label = "Crossover Variable Information" },
     .{ .name = "VarInformation", .template = "base.corr.VarInfo", .label = "Variables Information" },
     .{ .name = "Sscp", .template = "base.corr.Matrix", .label = "SSCP Matrix" },
     .{ .name = "Csscp", .template = "base.corr.Matrix", .label = "CSSCP Matrix" },
@@ -179,7 +205,19 @@ fn identity(name: []const u8) ?Identity {
     for (identities) |obj| if (eq(name, obj.name)) return obj;
     return null;
 }
+// SAS/STAT15.4 physical pp.7267-7269. NPAR producers supply truthful names
+// and paths directly; template names are omitted until independently verified.
+const npar_names=[_][]const u8{"DSCF","KSExactTest","RMDDeviations","RMDTest","FPPlacements","FPTest","VarInfo","ABScores","ABTest","ABAnalysis","STScores","STTest","STAnalysis","KlotzScores","KlotzTest","KlotzAnalysis","MoodScores","MoodTest","MoodAnalysis","ConoverScores","ConoverTest","ConoverAnalysis","DataScores","DataScoresTest","DataScoresAnalysis","ClassMeans","ANOVA","WilcoxonScores","WilcoxonTest","KruskalWallisTest","MedianScores","MedianTest","MedianAnalysis","VWScores","VWTest","VWAnalysis","SavageScores","SavageTest","SavageAnalysis","KSTest","KSStats","KS2Stats","CVMTest","CVMStats","KuiperTest","KuiperStats","HodgesLehmann","StrataInfo","StrataMethod","WilcoxonStrata","WilcoxonStrataTest","MedianStrata","MedianStrataTest","VWStrata","VWStrataTest","SavageStrata","SavageStrataTest","DataScoresStrata","DataScoresStrataTest"};
+// SAS/STAT 15.4 Table 35.2 (PDF p.2168): the default PROC CANDISC tables;
+// the procedure filters each one through `Listing.accepts`.
+const candisc_names = [_][]const u8{ "Counts", "NObs", "Levels", "MultStat", "CanCorr", "TStruc", "BStruc", "PStruc", "TCoef", "PCoef", "RCoef", "CanonicalMeans" };
 fn known(name: []const u8) bool {
+    if (@import("stat/mixed_ods_route.zig").known(name)) return true;
+    for (candisc_names) |n| if (eq(name, n)) return true;
+    for(npar_names) |n| if(eq(name,n)) return true;
+    if (@import("stat/genmod_ods.zig").known(name)) return true;
+    if (eq(name, "Position")) return true; // STAT-CONTENTS-001: PROC CONTENTS VARNUM table
+    if (@import("stat/calis_groups.zig").known(name)) return true; // STAT-CALIS-003
     return identity(name) != null or @import("stat/graph_ods.zig").known(name);
 }
 

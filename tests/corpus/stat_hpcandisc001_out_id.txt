@@ -1,0 +1,113 @@
+P3 out id plain
+
+The HPCANDISC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role      Path
+
+WORK.T     V9        Input     On Client
+WORK.O3    V9        Output    On Client
+
+
+Total Sample Size          13    DF Total                    12
+Variables                   3    DF Within Classes           10
+Class Levels                3    DF Between Classes           2
+
+
+Number of Observations Read             15
+Number of Observations Used             13
+
+
+          Class Level Information
+ 
+g    Frequency         Weight     Proportion
+
+A            4        4.00000        0.30769
+B            4        4.00000        0.30769
+C            5        5.00000        0.38462
+P3 out id plain
+
+The HPCANDISC Procedure
+
+                 Multivariate Statistics and F Approximations
+ 
+                                 S=2  M=0  N=3
+ 
+Statistic                        Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                 0.040398      10.60         6        16    <.0001
+Pillai's Trace                1.432278       7.57         6        18    0.0004
+Hotelling-Lawley Trace       12.053244      15.45         6    9.0909    0.0003
+Roy's Greatest Root          10.988442      32.97         3         9    <.0001
+
+         NOTE: F Statistic for Roy's Greatest Root is an upper bound.
+                 NOTE: F Statistic for Wilks' Lambda is exact.
+P3 out id plain
+
+The HPCANDISC Procedure
+
+                                                                                                                 Test of H0: The canonical correlations in the
+                                                                          Eigenvalues of Inv(E)*H                  current row and all that follow are zero
+                          Adjusted  Approximate      Squared                = CanRsq/(1-CanRsq)
+            Canonical    Canonical     Standard    Canonical                                                  Likelihood  Approximate
+          Correlation  Correlation        Error  Correlation  Eigenvalue  Difference  Proportion  Cumulative       Ratio      F Value  Num DF  Den DF  Pr > F
+
+       1     0.957385     0.949043     0.024079     0.916586     10.9884      9.9236      0.9117      0.9117  0.04039790        10.60       6      16  <.0001
+       2     0.718117     0.710538     0.139808     0.515692      1.0648                  0.0883      1.0000  0.48430791         4.79       2       9  0.0383
+P3 out id plain
+
+The HPCANDISC Procedure
+
+      Total Canonical Structure
+ 
+Variable             Z1             Z2
+
+x1             -0.51594        0.85502
+x2              0.79992        0.49593
+x3              0.75371        0.38841
+
+
+     Between Canonical Structure
+ 
+Variable             Z1             Z2
+
+x1             -0.62682        0.77917
+x2              0.90675        0.42166
+x3              0.93274        0.36054
+
+
+  Pooled Within Canonical Structure
+ 
+Variable             Z1             Z2
+
+x1             -0.24204        0.96653
+x2              0.43150        0.64460
+x3              0.34354        0.42658
+P3 out id plain
+
+The HPCANDISC Procedure
+
+      Raw Canonical Coefficients
+ 
+Variable             Z1             Z2
+
+x1             -0.76127        0.54405
+x2              0.70046        0.14364
+x3              0.41483        0.14160
+
+
+   Class Means on Canonical
+           Variables
+ 
+g             Z1             Z2
+
+A       -0.13725       -1.35687
+B       -3.84369        0.64133
+C        3.18475        0.57244

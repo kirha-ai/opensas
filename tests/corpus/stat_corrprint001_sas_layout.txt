@@ -1,0 +1,162 @@
+
+The CORR Procedure
+
+   3  Variables:    p        q        r        
+
+
+                      SSCP Matrix
+ 
+                  p                 q                 r
+
+p        0.00382800        0.03425000       -0.02600000
+q        0.03425000        0.64180000       -3.31000000
+r       -0.02600000       -3.31000000       31.00000000
+
+
+                     CSSCP Matrix
+ 
+                  p                 q                 r
+
+p        0.00055120       -0.00722200        0.10200000
+q       -0.00722200        0.11692000       -1.69000000
+r        0.10200000       -1.69000000       26.00000000
+
+
+               Covariance Matrix, DF = 4
+ 
+                  p                 q                 r
+
+p       0.000137800      -0.001805500       0.025500000
+q      -0.001805500       0.029230000      -0.422500000
+r       0.025500000      -0.422500000       6.500000000
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+p                  5       0.02560       0.01174       0.12800       0.01100       0.04100
+q                  5       0.32400       0.17097       1.62000       0.12000       0.52000
+r                  5      -1.00000       2.54951      -5.00000      -4.00000       2.00000
+
+
+ Pearson Correlation Coefficients, N = 5 
+        Prob > |r| under H0: Rho=0
+ 
+              p             q             r
+
+p       1.00000      -0.89962       0.85204
+                       0.0376        0.0668
+
+q      -0.89962       1.00000      -0.96929
+         0.0376                      0.0064
+
+r       0.85204      -0.96929       1.00000
+         0.0668        0.0064              
+
+The CORR Procedure
+
+   3  Variables:    ht       wtkg8    age      
+
+
+                 Covariance Matrix, DF = 4
+ 
+                     ht             wtkg8               age
+
+ht            0.0250000         1.9250000         1.0750000
+wtkg8         1.9250000       159.7000000        73.5500000
+age           1.0750000        73.5500000        55.7000000
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+ht                 5       1.70000       0.15811       8.50000       1.50000       1.90000
+wtkg8              5      67.20000      12.63725     336.00000      50.00000      80.00000
+age                5      28.80000       7.46324     144.00000      20.00000      40.00000
+
+
+   Pearson Correlation Coefficients, N = 5 
+          Prob > |r| under H0: Rho=0
+ 
+                 ht         wtkg8           age
+
+ht          1.00000       0.96340       0.91098
+                           0.0084        0.0315
+
+wtkg8       0.96340       1.00000       0.77983
+             0.0084                      0.1198
+
+age         0.91098       0.77983       1.00000
+             0.0315        0.1198              
+
+The CORR Procedure
+
+   3  Variables:    x        z        y        
+
+
+                      SSCP Matrix
+ 
+                  x                 z                 y
+
+x        650.000000        270.000000       1454.000000
+z        270.000000        120.000000        611.000000
+y       1454.000000        611.000000       3275.000000
+
+
+                     CSSCP Matrix
+ 
+                  x                 z                 y
+
+x       143.0000000        49.0000000       290.5000000
+z        49.0000000        23.6666667       103.8333333
+y       290.5000000       103.8333333       604.9166667
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                 12       6.50000       3.60555      78.00000       1.00000      12.00000
+z                 12       2.83333       1.46680      34.00000       1.00000       5.00000
+y                 12      14.91667       7.41569     179.00000       4.00000      25.00000
+
+
+ Pearson Correlation Coefficients, N = 12 
+        Prob > |r| under H0: Rho=0
+ 
+              x             z             y
+
+x       1.00000       0.84229       0.98771
+                       0.0006        <.0001
+
+z       0.84229       1.00000       0.86780
+         0.0006                      0.0003
+
+y       0.98771       0.86780       1.00000
+         <.0001        0.0003              
+
+The CORR Procedure
+
+   2  Variables:    y        x        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+y                 12      14.91667       7.41569     179.00000       4.00000      25.00000
+x                 12       6.50000       3.60555      78.00000       1.00000      12.00000
+
+
+Pearson Correlation Coefficients, N = 12 
+       Prob > |r| under H0: Rho=0
+ 
+              y             x
+
+y       1.00000       0.98771
+                       <.0001
+
+x       0.98771       1.00000
+         <.0001              

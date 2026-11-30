@@ -1,0 +1,282 @@
+W
+
+The SURVEYLOGISTIC Procedure
+
+              Model Information
+
+Data Set                      WORK.RW         
+Response Variable             event           
+Number of Response Levels     2               
+Weight Variable               weight          
+Model                         Binary Logit    
+Optimization Technique        Fisher's Scoring
+
+
+Number of Observations Read          96
+Number of Observations Used          96
+Sum of Weights Read                 360
+Sum of Weights Used                 360
+
+
+                  Response Profile
+ 
+ Ordered                      Total            Total
+   Value        event     Frequency           Weight
+
+       1            0            72        262.80000
+       2            1            24         97.20000
+
+Probability modeled is event=1.
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights               RW
+Number of Replicates             8
+
+
+                    Model Convergence Status
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+         Model Fit Statistics
+ 
+                             Intercept
+              Intercept            and
+Criterion          Only     Covariates
+
+AIC             421.946        419.697
+SC              425.832        427.469
+-2 Log L        419.946        415.697
+
+
+             Testing Global Null Hypothesis: BETA=0
+ 
+Test                 F Value       Num DF       Den DF     Pr > F
+
+Likelihood Ratio        0.22            1            8     0.6485
+Score                   0.27            1            8     0.6175
+Wald                    0.22            1            8     0.6509
+
+          NOTE: First-order Rao-Scott design correction
+          5.0552 applied to the likelihood ratio test.
+
+
+        Analysis of Maximum Likelihood Estimates
+ 
+                         Standard
+Parameter    Estimate       Error    t Value    Pr > |t|
+
+Intercept     -0.1399      1.6397      -0.09      0.9341
+age           -0.0199      0.0424      -0.47      0.6509
+
+   NOTE: The degrees of freedom for the t tests is 8.
+
+
+           Odds Ratio Estimates
+                     
+             Point       95% Confidence
+Effect    Estimate           Limits
+
+age          0.980       0.889       1.081
+
+NOTE: The degrees of freedom in computing
+       the confidence limits is 8.
+
+
+Association of Predicted Probabilities and Observed Responses
+
+Percent Concordant     56.3    Somers' D    0.142
+Percent Discordant     42.0    Gamma        0.145
+Percent Tied            1.7    Tau-a        0.054
+Pairs                  1728    c            0.571
+W2
+
+The SURVEYLOGISTIC Procedure
+
+              Model Information
+
+Data Set                      WORK.RW         
+Response Variable             event           
+Number of Response Levels     2               
+Weight Variable               weight          
+Model                         Binary Logit    
+Optimization Technique        Fisher's Scoring
+
+
+Number of Observations Read          96
+Number of Observations Used          96
+Sum of Weights Read                 360
+Sum of Weights Used                 360
+
+
+                  Response Profile
+ 
+ Ordered                      Total            Total
+   Value        event     Frequency           Weight
+
+       1            0            72        262.80000
+       2            1            24         97.20000
+
+Probability modeled is event=1.
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights               RW
+Number of Replicates             8
+
+
+                    Model Convergence Status
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+         Model Fit Statistics
+ 
+                             Intercept
+              Intercept            and
+Criterion          Only     Covariates
+
+AIC             421.946        419.697
+SC              425.832        427.469
+-2 Log L        419.946        415.697
+
+
+             Testing Global Null Hypothesis: BETA=0
+ 
+Test                 F Value       Num DF       Den DF     Pr > F
+
+Likelihood Ratio        0.26            1            8     0.6229
+Score                   0.31            1            8     0.5901
+Wald                    0.26            1            8     0.6254
+
+          NOTE: First-order Rao-Scott design correction
+          4.3331 applied to the likelihood ratio test.
+
+
+        Analysis of Maximum Likelihood Estimates
+ 
+                         Standard
+Parameter    Estimate       Error    t Value    Pr > |t|
+
+Intercept     -0.1399      1.5181      -0.09      0.9289
+age           -0.0199      0.0392      -0.51      0.6254
+
+   NOTE: The degrees of freedom for the t tests is 8.
+
+
+           Odds Ratio Estimates
+                     
+             Point       95% Confidence
+Effect    Estimate           Limits
+
+age          0.980       0.895       1.073
+
+NOTE: The degrees of freedom in computing
+       the confidence limits is 8.
+
+
+Association of Predicted Probabilities and Observed Responses
+
+Percent Concordant     56.3    Somers' D    0.142
+Percent Discordant     42.0    Gamma        0.145
+Percent Tied            1.7    Tau-a        0.054
+Pairs                  1728    c            0.571
+W3
+
+The SURVEYLOGISTIC Procedure
+
+              Model Information
+
+Data Set                      WORK.RW3        
+Response Variable             event           
+Number of Response Levels     2               
+Weight Variable               weight          
+Model                         Binary Logit    
+Optimization Technique        Fisher's Scoring
+
+
+Number of Observations Read          96
+Number of Observations Used          96
+Sum of Weights Read                 360
+Sum of Weights Used                 360
+
+
+                  Response Profile
+ 
+ Ordered                      Total            Total
+   Value        event     Frequency           Weight
+
+       1            0            72        262.80000
+       2            1            24         97.20000
+
+Probability modeled is event=1.
+
+
+       Variance Estimation
+
+Method                   Jackknife
+Replicate Weights              RW3
+Number of Replicates             4
+
+
+                    Model Convergence Status
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+         Model Fit Statistics
+ 
+                             Intercept
+              Intercept            and
+Criterion          Only     Covariates
+
+AIC             421.946        419.697
+SC              425.832        427.469
+-2 Log L        419.946        415.697
+
+
+             Testing Global Null Hypothesis: BETA=0
+ 
+Test                 F Value       Num DF       Den DF     Pr > F
+
+Likelihood Ratio        2.94            1            4     0.1615
+Score                   1.30            1            4     0.3186
+Wald                    2.90            1            4     0.1639
+
+          NOTE: First-order Rao-Scott design correction
+          0.3854 applied to the likelihood ratio test.
+
+
+        Analysis of Maximum Likelihood Estimates
+ 
+                         Standard
+Parameter    Estimate       Error    t Value    Pr > |t|
+
+Intercept     -0.1399      0.4298      -0.33      0.7612
+age           -0.0199      0.0117      -1.70      0.1639
+
+   NOTE: The degrees of freedom for the t tests is 4.
+
+
+           Odds Ratio Estimates
+                     
+             Point       95% Confidence
+Effect    Estimate           Limits
+
+age          0.980       0.949       1.013
+
+NOTE: The degrees of freedom in computing
+       the confidence limits is 4.
+
+
+Association of Predicted Probabilities and Observed Responses
+
+Percent Concordant     56.3    Somers' D    0.142
+Percent Discordant     42.0    Gamma        0.145
+Percent Tied            1.7    Tau-a        0.054
+Pairs                  1728    c            0.571

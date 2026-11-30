@@ -1,0 +1,311 @@
+RATE= data set with BY and STRATA
+
+The SURVEYREG Procedure
+ 
+ 
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    4.66667
+Sum of y                    28.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square           0.08410
+Root MSE            2.1040
+Denominator DF           4
+
+
+            Stratum Information
+ 
+Stratum                            Sampling
+ Index            s       N Obs        Rate
+
+   1              1           3      10.0% 
+   2              2           3      20.0% 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.64    0.4681
+Intercept         1       3.17    0.1494
+x                 1       0.64    0.4681
+
+NOTE: The denominator degrees of freedom for the F tests is 4.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.60975610    2.02599084       1.78      0.1494
+x            0.48780488    0.60913779       0.80      0.4681
+
+NOTE: The degrees of freedom for the t tests is 4.
+
+RATE= data set with BY and STRATA
+
+The SURVEYREG Procedure
+ 
+ 
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    5.83333
+Sum of y                    35.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square           0.02338
+Root MSE            2.5596
+Denominator DF           4
+
+
+            Stratum Information
+ 
+Stratum                            Sampling
+ Index            s       N Obs        Rate
+
+   1              1           3      30.0% 
+   2              2           3      40.0% 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.38    0.5714
+Intercept         1      17.03    0.0145
+x                 1       0.38    0.5714
+
+NOTE: The denominator degrees of freedom for the F tests is 4.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.3823529    1.54663143       4.13      0.0145
+x            -0.2352941    0.38219230      -0.62      0.5714
+
+NOTE: The degrees of freedom for the t tests is 4.
+TOTAL= data set with BY, no STRATA
+
+The SURVEYREG Procedure
+ 
+ 
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    4.66667
+Sum of y                    28.00000
+
+
+      Fit Statistics
+
+R-Square           0.08410
+Root MSE            2.1040
+Denominator DF           5
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.54    0.4948
+Intercept         1       2.93    0.1475
+x                 1       0.54    0.4948
+
+NOTE: The denominator degrees of freedom for the F tests is 5.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.60975610    2.10824285       1.71      0.1475
+x            0.48780488    0.66273503       0.74      0.4948
+
+NOTE: The degrees of freedom for the t tests is 5.
+
+TOTAL= data set with BY, no STRATA
+
+The SURVEYREG Procedure
+ 
+ 
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    5.83333
+Sum of y                    35.00000
+
+
+      Fit Statistics
+
+R-Square           0.02338
+Root MSE            2.5596
+Denominator DF           5
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.30    0.6062
+Intercept         1      13.88    0.0136
+x                 1       0.30    0.6062
+
+NOTE: The denominator degrees of freedom for the F tests is 5.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.3823529    1.71284441       3.73      0.0136
+x            -0.2352941    0.42809381      -0.55      0.6062
+
+NOTE: The degrees of freedom for the t tests is 5.
+TOTAL= data set with BY and STRATA
+
+The SURVEYREG Procedure
+ 
+ 
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    4.66667
+Sum of y                    28.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square           0.08410
+Root MSE            2.1040
+Denominator DF           4
+
+
+                    Stratum Information
+ 
+Stratum                              Population    Sampling
+ Index            s       N Obs           Total        Rate
+
+   1              1           3              30      10.0% 
+   2              2           3              40      7.50% 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.56    0.4959
+Intercept         1       2.77    0.1714
+x                 1       0.56    0.4959
+
+NOTE: The denominator degrees of freedom for the F tests is 4.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    3.60975610    2.16919015       1.66      0.1714
+x            0.48780488    0.65195728       0.75      0.4959
+
+NOTE: The degrees of freedom for the t tests is 4.
+
+TOTAL= data set with BY and STRATA
+
+The SURVEYREG Procedure
+ 
+ 
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    5.83333
+Sum of y                    35.00000
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+      Fit Statistics
+
+R-Square           0.02338
+Root MSE            2.5596
+Denominator DF           4
+
+
+                    Stratum Information
+ 
+Stratum                              Population    Sampling
+ Index            s       N Obs           Total        Rate
+
+   1              1           3              50      6.00% 
+   2              2           3              60      5.00% 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.25    0.6424
+Intercept         1      11.50    0.0275
+x                 1       0.25    0.6424
+
+NOTE: The denominator degrees of freedom for the F tests is 4.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.3823529    1.88209427       3.39      0.0275
+x            -0.2352941    0.46922297      -0.50      0.6424
+
+NOTE: The degrees of freedom for the t tests is 4.

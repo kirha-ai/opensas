@@ -1,0 +1,23 @@
+# corpus assertions
+row Obs Drug Treatment
+next 1 3 2
+next 2 1 1
+next 3 2 3
+next 4 4 4
+row Obs a b t
+next 1 1 2 1
+next 2 1 3 2
+next 3 1 1 3
+next 4 2 3 3
+next 5 2 1 1
+next 6 2 2 2
+stderr-count 1 The data set WORK.H has 4 observations and 2 variables.
+stderr-count 1 The data set WORK.O has 6 observations and 3 variables.
+stderr-count 1 The data set WORK.G2 has 12 observations and 3 variables.
+stderr-count 1 At the  end  of processing, random number seed=2006061736.
+stderr-count 2 At the  end  of processing, random number seed=1846928552.
+stderr-count 1 At the  end  of processing, random number seed=1400568975.
+stderr-count 1 At the  end  of processing, random number seed=137284652.
+stderr-count 1 At the  end  of processing, random number seed=1952173194.
+stderr-count 1 At the  end  of processing, random number seed=194003808.
+stderr-count 0 ERROR

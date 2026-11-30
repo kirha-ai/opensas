@@ -1,0 +1,13 @@
+# corpus assertions
+# Expected: SAS 9.4 listing of the same steps (whitespace-tokenized).
+stderr-count 1 The value of _NSIZE_ from the SAMPSIZE= input data set is missing.
+stderr-count 1 g=B.
+stderr-count 1 The sample size, 11, is greater than the number of sampling units, 10.
+stderr-count 1 The value SAMPSIZE=0 is not a positive integer.
+stderr-count 1 The number of values in the SAMPSIZE= list must equal the number of strata. There are more strata than SAMPSIZE= values.
+stderr-count 1 Data set WORK.U is not sorted in ascending sequence. The current BY group has g = B and the next BY group has g = A.
+stderr-count 1 A SIZE statement may not be specified with METHOD=SRS.
+stderr-count 1 No observations in the DATA= input data set.
+stderr-count 1 The data set WORK.T7 has 0 observations and 0 variables.
+stderr-count 1 The data set WORK.T3 has 3 observations and 4 variables.
+words Q The SURVEYSELECT Procedure Selection Method Simple Random Sampling Strata Variable g Input Data Set S Random Number Seed 11 Sample Size Data Set NS Number of Strata 2 Total Sample Size 3 Output Data Set Q1 Q Selection Sampling Obs g x Prob Weight 1 1 0.5 2 2 A 5 0.5 2 3 A 6 0.5 2

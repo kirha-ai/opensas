@@ -1,5 +1,5 @@
-Obs   AESEV      USUBJID   AESEVN
+Obs   USUBJID   AESEVN   AESEV
 
-  1   MILD       01-001         1
-  2   SEVERE     01-002         3
-  3   MODERATE   01-003         2
+  1   01-001         1   MILD
+  2   01-002         3   SEVERE
+  3   01-003         2   MODERATE

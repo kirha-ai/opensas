@@ -75,6 +75,8 @@ pub fn main(init: std.process.Init) !void {
 /// Run one fixture and compare its outputs. Returns null on a full match, else a
 /// human-readable failure reason.
 fn runProgram(gpa: std.mem.Allocator, io: Io, bin: []const u8, pdir: Io.Dir, programs_dir: []const u8, name: []const u8, src: []const u8) !?[]const u8 {
+    // Start empty: a file left by an earlier run must not satisfy the diff.
+    pdir.deleteTree(io, "output") catch |e| return try std.fmt.allocPrint(gpa, "cannot clear output/ ({t})", .{e});
     pdir.createDirPath(io, "output") catch {}; // the program writes here (DSFILE)
 
     const dir_path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ programs_dir, name });

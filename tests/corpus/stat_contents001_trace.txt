@@ -1,0 +1,8 @@
+# corpus assertions
+stdout-count 1 Variables in Creation Order
+stdout-count 1 #    Variable    Type    Len
+stderr-count 1 Name:       Position
+stderr-count 1 Label:      Varnum
+stderr-count 1 Template:   Base.Contents.Position
+stderr-count 1 Path:       Contents.DataSet.Position
+stderr-count 0 ERROR

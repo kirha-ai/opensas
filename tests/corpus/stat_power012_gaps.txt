@@ -1,0 +1,10 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: statement plot is not implemented
+stderr-count 1 PROC POWER: ONESAMPLEFREQ confidence interval precision (CI=) is not implemented
+stderr-count 1 PROC POWER: ONESAMPLEFREQ equivalence tests (TEST=EQUIV_*) is not implemented
+stderr-count 1 PROC POWER: ONESAMPLEFREQ margins and equivalence bounds is not implemented
+stderr-count 1 PROC POWER: ONESAMPLEFREQ NFRACTIONAL is not implemented
+stderr-count 1 PROC POWER: ONESAMPLEFREQ scenario lists outside POWER= and NTOTAL= is not implemented
+stderr-count 1 PROC POWER: SIDES=1 with a zero effect under an exact method is not implemented
+stderr-count 7 ERROR

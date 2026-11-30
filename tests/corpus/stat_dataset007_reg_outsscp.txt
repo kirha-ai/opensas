@@ -1,0 +1,95 @@
+s1|SSCP|Sum of Squares and Crossproducts|5
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|z|N|8
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|9|22|45|107
+SSCP|z|22|70|137|321
+SSCP|x|45|137|285|661
+SSCP|y|107|321|661|1545
+N|9|9|9|9
+s2|SSCP|Sum of Squares and Crossproducts|6
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+-|w|N|8
+-|z|N|8
+SSCP|Intercept|9|45|107|12|22
+SSCP|x|45|285|661|60|137
+SSCP|y|107|661|1545|145|321
+SSCP|w|12|60|145|18|29
+SSCP|z|22|137|321|29|70
+N|9|9|9|9|9
+s3|SSCP|Sum of Squares and Crossproducts|4
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|10|55|130
+SSCP|x|55|385|891
+SSCP|y|130|891|2074
+N|10|10|10
+s4|SSCP|Sum of Squares and Crossproducts|4
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|13|70|168
+SSCP|x|70|478|1120
+SSCP|y|168|1120|2640
+N|10|10|10
+s5|SSCP|Sum of Squares and Crossproducts|8
+-|g|N|8
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|1|5|15|39
+SSCP|x|1|15|55|138
+SSCP|y|1|39|138|351
+N|1|5|5|5
+SSCP|Intercept|2|5|40|91
+SSCP|x|2|40|330|753
+SSCP|y|2|91|753|1723
+N|2|5|5|5
+s6|SSCP|Sum of Squares and Crossproducts|4
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|13|70|168
+SSCP|x|70|478|1120
+SSCP|y|168|1120|2640
+N|13|13|13
+s7|SSCP|Sum of Squares and Crossproducts|5
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+-|w|N|8
+SSCP|Intercept|10|55|130|13
+SSCP|x|55|385|891|70
+SSCP|y|130|891|2074|168
+SSCP|w|13|70|168|19
+N|10|10|10|10
+s8|SSCP|Sum of Squares and Crossproducts|5
+-|_TYPE_|C|8
+-|_NAME_|C|12|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8|Ex lab
+-|longername12|N|8
+-|y|N|8
+SSCP|Intercept|9|45|22|107
+SSCP|x|45|285|137|661
+SSCP|longername12|22|137|70|321
+SSCP|y|107|661|321|1545
+N|9|9|9|9

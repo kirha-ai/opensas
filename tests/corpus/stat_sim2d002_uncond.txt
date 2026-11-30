@@ -1,0 +1,185 @@
+
+The SIM2D Procedure
+Simulation: SIM1
+
+        Simulation Information
+
+Simulation Grid Points                6
+Type                      Unconditional
+Number of Realizations                2
+
+
+Covariance Model Information
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+SIM1  1  0.0  0.0   1.0513955866
+SIM1  1  0.0  1.0   1.4300526054
+SIM1  1  1.0  0.0   1.0631051934
+SIM1  1  1.0  1.0   0.9394318441
+SIM1  1  2.0  0.0   0.5785929750
+SIM1  1  2.0  1.0  -0.0399731930
+SIM1  2  0.0  0.0   0.4538524163
+SIM1  2  0.0  1.0   0.9553094814
+SIM1  2  1.0  0.0   0.5858705431
+SIM1  2  1.0  1.0   1.0070890926
+SIM1  2  2.0  0.0   0.5813654709
+SIM1  2  2.0  1.0   1.0349951913
+
+The SIM2D Procedure
+Simulation: SIM1
+
+        Simulation Information
+
+Simulation Grid Points                2
+Type                      Unconditional
+Number of Realizations                1
+
+
+Covariance Model Information
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect            0.1
+
+SIM1     1  0.0  0.0   0.0526648046
+SIM1     1  1.0  0.0   0.5061217019
+
+The SIM2D Procedure
+Simulation: SIM1, Dependent Variable: z
+
+Number of Observations Read           2
+Number of Observations Used           0
+
+
+        Simulation Information
+
+Simulation Grid Points                2
+Type                      Unconditional
+Number of Realizations                1
+
+
+Covariance Model Information
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+SIM1     1  0.0  0.0   1.0513955866
+SIM1     1  1.0  0.0   1.4300526054
+
+The SIM2D Procedure
+Simulation: first, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+  Simulation Information for first
+
+Simulation Grid Points              4
+Type                      Conditional
+Number of Realizations              2
+
+
+Covariance Model Information for first
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: longerlabel
+
+Simulation Information for longerlabel
+
+Simulation Grid Points                4
+Type                      Unconditional
+Number of Realizations                1
+
+
+Covariance Model Information for longerlabel
+
+Type                Gaussian
+Sill                       1
+Range                      2
+Effective Range    3.4641016
+Nugget Effect              0
+
+ .first       z   1  0.0  0.0   1.0000000000
+ .first       z   1  0.0  1.0   1.3119426249
+ .first       z   1  1.0  0.0   1.4642394479
+ .first       z   1  1.0  1.0   1.3466455551
+ .first       z   2  0.0  0.0   1.0000000000
+ .first       z   2  0.0  1.0   0.4110583142
+ .first       z   2  1.0  0.0   1.3745425711
+ .first       z   2  1.0  1.0   1.1298650855
+ .longerlabel     1  0.0  0.0   1.4826191033
+ .longerlabel     1  0.0  1.0   0.8787737262
+ .longerlabel     1  1.0  0.0   2.1805245925
+ .longerlabel     1  1.0  1.0   1.2916936404
+ 1SIM1        z   1  0.0  0.0   1.0000000000
+ 1SIM1        z   1  1.0  0.0   1.1694347319
+ 1SIM2            1  0.0  0.0   0.8529058861
+ 1SIM2            1  1.0  0.0   1.0973635320
+ 2SIM1        z   1  0.0  0.0   3.3527985410
+ 2SIM1        z   1  1.0  0.0   3.7171808216
+ 2SIM2            1  0.0  0.0   1.6804384307
+ 2SIM2            1  1.0  0.0   1.7659511382
+
+The SIM2D Procedure
+Simulation: aa, Dependent Variable: z
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for aa
+
+Simulation Grid Points              1
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for aa
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+The SIM2D Procedure
+Simulation: aa, Dependent Variable: zlongername
+
+Number of Observations Read           3
+Number of Observations Used           3
+
+
+    Simulation Information for aa
+
+Simulation Grid Points              1
+Type                      Conditional
+Number of Realizations              1
+
+
+Covariance Model Information for aa
+
+Type                Gaussian
+Sill                       2
+Range                      3
+Effective Range    5.1961524
+Nugget Effect              0
+
+aa z            1  0.0  0.0   1.0000000000
+aa zlongername  1  0.0  0.0   2.0000000000

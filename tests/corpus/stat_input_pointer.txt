@@ -1,0 +1,95 @@
+A1 x=1 y=2 role=TRAIN
+A1 x=1 y=2 role=TRA
+A1 x=1 y=2 role=
+A1 x=1 y=2 role=TR
+A1 x=12 y=345 role=ABCDE
+A2 x=1 y=2 role=TRAIN
+A2 x=3 y=4 role=TESTX
+A2 x=5 y=6 role=VALID
+A3 x=1 y=3
+A3 x=1 y=2
+A4 a=ab b=cde
+A4 a=ab b=cd
+A5 x=12 y=abc
+A6 x=7 y=89
+A7 x=1 y=234
+A7 x=1 y=234
+A9 x=13 y=13 z=4
+A11 x=1 y=12
+A11 x=1 y=34
+A13 x=1 y=2 role=TRAIN
+A13 x=1 y=2 role=AB,CD
+A13 x=1 y=. role=
+A14 x=1 y=2 role=TRAIN
+A14 x=1 y=. role=TRAIN
+A14 x=1 y=2 role=AB,CD
+A14 x=1 y=2 role=TRAIN
+A15 x=1 y=3
+A16 x=1 y=2 role=TR
+A16 x=1 y=2 role=
+A17 x=1 y=2 role=
+A18 x=1 y=2 345
+A19 x=1 y=23 z=45
+B1 x=1 y=2 role=TRAIN
+B1 x=1 y=2 role=3 4 V
+B2 x=1 y=2 role=
+B2 x=. y=. role=
+B2 x=1 y=2 role=TR
+B2 x=3 y=4 role=VALID
+B2 x=5 y=6 role=
+B3 x=1 y=2 role=
+B3 x=. y=. role=
+B3 x=1 y=2 role=
+B3 x=3 y=4 role=VALID
+B3 x=5 y=6 role=
+B4 x=1 y=2 z=
+B4 x=. y=. z=
+B4 x=1 y=2 z=R
+B4 x=3 y=4 z=AL
+B4 x=5 y=6 z=
+B5 x=1 y=2 z=.
+B5 x=1 y=2 z=.
+B5 x=3 y=4 z=.
+B6 x=1 d=21915 y=. z=5
+B6 x=2 d=21915 y=. z=
+B7 x=1 d=21915 y=5 z=q
+B7 x=2 d=21915 y=. z=
+B8 x=1 r=TRAIN y=.
+B9 x=1 r="AB", y=7
+B9 x=1 r=TRAIN y=.
+B10 x=1 y=23 z=5
+B11 x=1 y=2 role=TRAIN
+B11 x=3 y=4 role=TESTX
+B12 x=1 y=2 role=TRAIN
+B13 x=1 y=2 role=
+B13 x=. y=9 role=
+B15 x=1 y=2 z=
+B15 x=. y=. z=
+B15 x=1 y=2 z=TR
+B15 x=3 y=4 z=VAL
+B15 x=5 y=6 z=
+C1 st=NY rest=45
+C2 a=1 b=2
+C3 a=1 b=2
+D1 x=12 y=67890
+D1 x=12 y=abcde
+D2 y=67890
+D2 y=abcde
+D3 x=12 y=67
+D3 x=12 y=ab
+D4 x=12 y=345
+D5 x=1 y=2000
+D6 x=12 y=
+D6 x=. y=
+D7 x=1 y=.
+D7 x=234 y=.
+D8 x=12 y=345
+D8 x=67 y=890ab
+D8 x=12 y=
+D8 x=. y=cdef
+E2 line=via fileref
+E3 x=1 y=2 role=3,4,A
+E4 x=1 y=23 z=.
+F1 x=1 y=2 role=AB
+F1 x=3 y=4 role=ABCDE
+F2 x=1 y=2 role=3,4,A

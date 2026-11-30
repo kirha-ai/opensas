@@ -283,6 +283,10 @@ pub fn parse(cx: proc.ProcCtx, toks: []const lex.Token) diag.Error!Spec {
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse
         return cx.diags.fail(error.ParseError, 0, "File {s} does not exist.", .{name orelse "_last_"});
     var ds = try proc.procInput(cx.arena, raw, toks, cx.diags);
+    // STAT-DATASET-006 (SAS 9.4 runs): CORR reads these special types as
+    // ordinary data and says so. Other TYPE= values are not verified here.
+    if (ds.ds_type) |ty| if (eq(ty, "QUAD") or eq(ty, "MIXED") or eq(ty, "LOGISMOD"))
+        try cx.diags.warnStatus(0, "The input TYPE={s} data set is treated as an ordinary SAS data set in proc CORR.", .{ty});
     var formats: std.ArrayList(proc.VarSpec) = .empty;
     var vars: ?[]const usize = null;
     var with: []const usize = &.{};
@@ -607,6 +611,12 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
         try out.appendSlice(a, "The CORR Procedure\n\n");
         const header_end = out.items.len;
         var start = header_end;
+        if (sasLayout(s, g)) {
+            // STAT-CORRPRINT-001: SAS 9.4 listing for the verified shape.
+            out.shrinkRetainingCapacity(header_start);
+            try renderSas(a, out, s, g, tables);
+            continue;
+        }
         if (s.with.len > 0) {
             try out.appendSlice(a, try std.fmt.allocPrint(a, "{d} With Variables:", .{s.with.len}));
             for (s.with) |c| try out.appendSlice(a, try std.fmt.allocPrint(a, " {s}", .{s.ds.columns.items[c].name}));
@@ -687,6 +697,443 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
         try out.append(a, '\n');
     }
 }
+/// STAT-CORRPRINT-001: the SAS 9.4 layout is emitted only for the shape that
+/// real SAS runs verified (Pearson, optional SSCP/CSSCP/COV, no WITH/PARTIAL/
+/// WEIGHT/FREQ/BY, short unlabelled names, one common N >= 3, magnitudes in
+/// the fixed-decimal ranges below, tables no wider than 90 columns).
+/// ponytail: every other shape keeps the older one-token-per-cell listing;
+/// its SAS layout (D-format fallbacks, splitting at LINESIZE, rank tables,
+/// N rows) is unverified and stays a disclosed gap of this ticket.
+fn sasLayout(s: Spec, g: Group) bool {
+    const o = s.options;
+    const io = @import("../io.zig");
+    if (o.ranked) return false;
+    if (!o.pearson and !o.spearman and !o.kendall and !o.hoeffding) return false;
+    if (o.alpha or o.polychoric != null or o.polyserial != null or o.fisher != null) return false;
+    const matrices = o.cov or o.csscp or o.sscp;
+    // Spearman / Kendall: verified alone and Pearson+Spearman, plain roles only.
+    if ((o.spearman or o.kendall or o.hoeffding) and (s.with.len > 0 or s.freq != null or s.weight != null or matrices or o.nosimple or o.noprob or o.nocorr)) return false;
+    if (o.plots.requests.len > 0) return false;
+    // VARDEF= only changes the divisor (SAS 9.4: `Covariance Matrix, DF = 5`
+    // for WDF; DF = 8 for N with and without WEIGHT, DF = 13 for WEIGHT).
+    if ((o.vardef == .wdf or o.vardef == .weight) and s.weight == null) return false;
+    if (s.partial.len > 0) return false;
+    // WITH, FREQ and WEIGHT verified alone and pairwise (WITH+WEIGHT,
+    // WITH+FREQ, FREQ+WEIGHT); all three together is not.
+    if (s.freq != null and s.with.len > 0 and s.weight != null) return false;
+    if (s.freq != null and s.with.len > 0 and matrices) return false;
+    if (s.freq != null and s.weight != null and (matrices or o.nosimple or o.noprob or o.nocorr)) return false;
+    if (s.with.len > 0 and o.nocorr) return false;
+    // NOCORR / NOPROB with COV and NOSIMPLE NOCORR COV verified; NOSIMPLE
+    // NOCORR without a matrix prints nothing (unverified).
+    if (o.nosimple and o.nocorr and !matrices) return false;
+    // BY: unformatted unlabelled variables, NOCENTER (SAS prints `g=A h=1`), BYLINE.
+    if (s.by.len > 0 and (io.global_center or io.global_nobyline)) return false;
+    for (s.by) |c| if (s.ds.columns.items[c].format != null or s.ds.columns.items[c].label != null) return false;
+    if (s.vars.len < 1 or (s.with.len == 0 and s.vars.len < 2)) return false;
+    var labelled: usize = 0;
+    var long = false;
+    for ([_][]const usize{ s.vars, s.with }) |list| for (list) |c| {
+        const col = s.ds.columns.items[c];
+        if (col.name.len > 8) long = true;
+        if (col.label) |l| {
+            if (l.len == 0) return false;
+            labelled += 1;
+        }
+    };
+    var with_labelled = false;
+    for (s.with) |c| if (s.ds.columns.items[c].label != null) {
+        with_labelled = true;
+    };
+    // Verified with labels (SAS 9.4 probe Q1-Q7): COV/CSSCP/SSCP with or
+    // without long names; WITH (labelled or not) with long VAR names; FREQ and
+    // WEIGHT alone with labels. Long names with FREQ/WEIGHT are not verified,
+    // nor WITH matrices whose row-only widths differ from the all-variable ones.
+    if (long and (s.freq != null or s.weight != null)) return false;
+    if (long and s.with.len > 0 and matrices) return false;
+    if (s.with.len > 0 and matrices and labelled > 0) {
+        if (!with_labelled or maxLabel(s) != rowLabelWidth(s)) return false;
+        for (s.with) |c| if (s.ds.columns.items[c].label == null) return false;
+    }
+    if (s.with.len > 0 and long) {
+        for (s.with) |c| if (s.ds.columns.items[c].name.len > 8) return false;
+    }
+    if ((labelled > 0 or long) and matrices and (s.freq != null or s.weight != null)) return false;
+    var row_labelled: usize = 0;
+    for (corrRows(s)) |c| if (s.ds.columns.items[c].label != null) {
+        row_labelled += 1;
+    };
+    if (row_labelled > 0 and o.noprob and row_labelled != corrRows(s).len) return false;
+    if (stubWidth(s) + 18 * s.vars.len > 90) return false;
+    if (matrices and matrixStub(s) + 18 * s.vars.len > 90) return false;
+    if (corrWidth(s) > 90 or simpleWidth(s) > 112) return false;
+    const ls = io.global_linesize;
+    if (ls != 0 and (ls < 90 or ls < simpleWidth(s))) return false;
+    if (g.simple.len != s.vars.len + s.with.len) return false;
+    // N = 2 (SAS 9.4, BY groups of two): verified for the plain Pearson table
+    // only; its probabilities are missing and print as `.` on the 6.4 point.
+    const n2_ok = o.pearson and !o.spearman and !o.kendall and !o.hoeffding and !matrices and !o.noprob and !o.nocorr and s.with.len == 0 and s.freq == null and s.weight == null;
+    const min_n: f64 = if (n2_ok) 2 else 3;
+    for (g.simple) |v| {
+        if (v.n < min_n or v.n != @floor(v.n)) return false;
+        for ([_]f64{ v.mean, v.stddev, if (o.simple_median) v.median else v.sum, v.minimum, v.maximum }) |x| {
+            if (!std.math.isFinite(x)) return false;
+            if (x != 0 and (@abs(x) < 0.001 or @abs(x) >= 1000)) return false;
+        }
+    }
+    const equal = commonN(g) != null;
+    if (!equal and (o.noprob or s.freq != null or o.spearman or o.kendall or o.hoeffding or labelled > 0 or long)) return false;
+    // Unequal N moment matrices: SAS stacks the per-pair values (verified for
+    // one WITH row only; the separation of several rows is unverified).
+    if (!equal and matrices) {
+        if (s.with.len != 1) return false;
+        for (g.pairs) |p| inline for (.{ "sscp", "csscp", "cov" }) |kind| if (@field(o, kind)) {
+            for (stackedValues(p, kind)) |x| if (stackedDecimals(x) == null) return false;
+            if ((comptime eq(kind, "cov")) and p.divisor != @floor(p.divisor)) return false;
+        };
+    }
+    if (o.noprob and corrWidth(s) > 40) return false;
+    for ([_][]const Pair{ if (o.pearson) g.pairs else &.{}, g.spearman, g.kendall, g.hoeffding }) |list| for (list) |p| {
+        if (p.n < min_n or p.n != @floor(p.n) or !std.math.isFinite(p.r)) return false;
+        if (p.n == 2) {
+            if (@abs(@abs(p.r) - 1) > 1e-9 or !std.math.isNan(p.p)) return false;
+        } else if ((p.row != p.column or p.r != 1) and !std.math.isFinite(p.p)) return false;
+    };
+    for (g.pairs) |p| if (!std.math.isFinite(p.covariance)) return false;
+    if (o.cov and equal and g.pairs[0].divisor != @floor(g.pairs[0].divisor)) return false;
+    inline for (.{ "sscp", "csscp", "cov" }) |kind| {
+        if (equal and @field(o, kind) and matrixDecimals(g, kind) == null) return false;
+    }
+    return true;
+}
+fn hasLabel(s: Spec) bool {
+    for (s.vars) |c| if (s.ds.columns.items[c].label != null) return true;
+    for (s.with) |c| if (s.ds.columns.items[c].label != null) return true;
+    return false;
+}
+fn maxName(s: Spec) usize {
+    var w: usize = 1;
+    for (s.vars) |c| w = @max(w, s.ds.columns.items[c].name.len);
+    for (s.with) |c| w = @max(w, s.ds.columns.items[c].name.len);
+    return w;
+}
+/// Correlation-table stub: the longest name or label (SAS 9.4 prints the
+/// label under the name, on the probability line).
+/// Only the row variables' labels count: with WITH, the rows are the WITH
+/// variables (SAS 9.4: labelled VAR columns, unlabelled WITH row `z` -> stub 1).
+/// SAS 9.4 (WITH z; VAR abcd longername1): stub 1, so VAR names do not count.
+fn corrStub(s: Spec) usize {
+    var w: usize = 1;
+    for (corrRows(s)) |c| {
+        w = @max(w, s.ds.columns.items[c].name.len);
+        if (s.ds.columns.items[c].label) |l| w = @max(w, l.len);
+    }
+    return w;
+}
+fn rowLabelWidth(s: Spec) usize {
+    var w: usize = 0;
+    for (corrRows(s)) |c| if (s.ds.columns.items[c].label) |l| {
+        w = @max(w, l.len);
+    };
+    return w;
+}
+/// Moment-matrix stub. SAS 9.4 with labels: the name column (longest name)
+/// plus 6 blanks, then the label column (longest row label): `x      Height
+/// in cm`, `abcd             Height in cm` beside `longername1`.
+fn matrixStub(s: Spec) usize {
+    return if (rowLabel(s)) stubWidth(s) + 6 + rowLabelWidth(s) else stubWidth(s);
+}
+fn corrRows(s: Spec) []const usize {
+    return if (s.with.len > 0) s.with else s.vars;
+}
+fn rowLabel(s: Spec) bool {
+    for (corrRows(s)) |c| if (s.ds.columns.items[c].label != null) return true;
+    return false;
+}
+/// SAS 9.4: a correlation column is 14 wide, or the name plus 6.
+fn corrColumn(s: Spec, c: usize) usize {
+    return @max(14, s.ds.columns.items[c].name.len + 6);
+}
+fn corrWidth(s: Spec) usize {
+    var w = corrStub(s);
+    for (s.vars) |c| w += corrColumn(s, c);
+    return w;
+}
+fn maxLabel(s: Spec) usize {
+    var w: usize = 0;
+    for ([_][]const usize{ s.vars, s.with }) |list| for (list) |c| {
+        if (s.ds.columns.items[c].label) |l| w = @max(w, l.len);
+    };
+    return w;
+}
+fn simpleWidth(s: Spec) usize {
+    return @max(8, maxName(s)) + 82 + (if (hasLabel(s)) 4 + @max(5, maxLabel(s)) else 0);
+}
+fn commonN(g: Group) ?f64 {
+    if (g.pairs.len == 0) return null;
+    for (g.pairs) |p| if (p.n != g.pairs[0].n) return null;
+    // SAS 9.4 also switches to the per-pair layout when a variable's own N
+    // differs from the pairwise N (WITH y, x: N 5 and 5, pair N 4).
+    for (g.simple) |v| if (v.n != g.pairs[0].n) return null;
+    return g.pairs[0].n;
+}
+fn stubWidth(s: Spec) usize {
+    var w: usize = 1;
+    for (s.vars) |c| w = @max(w, s.ds.columns.items[c].name.len);
+    for (s.with) |c| w = @max(w, s.ds.columns.items[c].name.len);
+    return w;
+}
+fn matrixValue(p: Pair, comptime kind: []const u8) f64 {
+    return if (comptime eq(kind, "cov")) p.covariance else if (comptime eq(kind, "csscp")) p.cross else p.sscp;
+}
+/// SAS 9.4 prints each moment matrix with one decimal count: ten digits
+/// minus the integer digits of the largest magnitude (verified for maxima
+/// 6.5 .. 3275). Other ranges switch to per-value BEST-like text: unverified.
+fn matrixDecimals(g: Group, comptime kind: []const u8) ?usize {
+    var m: f64 = 0;
+    for (g.pairs) |p| m = @max(m, @abs(matrixValue(p, kind)));
+    if (!(m >= 1 and m < 10000)) return null;
+    const digits: usize = @intFromFloat(@floor(std.math.log10(m)) + 1);
+    return 10 - digits;
+}
+fn stackedValues(p: Pair, comptime kind: []const u8) [3]f64 {
+    return if (comptime eq(kind, "cov")) .{ p.covariance, p.variance_y, p.variance_x } else if (comptime eq(kind, "csscp")) .{ p.cross, p.css_y, p.css_x } else .{ p.sscp, p.uss_y, p.uss_x };
+}
+/// Unequal N: SAS 9.4 prints each stacked value with ten digits minus its own
+/// integer digits (`86.00000000`, `148.0000000`, `9.000000000`); verified for
+/// magnitudes 1 .. 148, accepted for [1, 10000) like the common-N rule.
+fn stackedDecimals(x: f64) ?usize {
+    const m = @abs(x);
+    if (!(m >= 1 and m < 10000)) return null;
+    return 10 - @as(usize, @intFromFloat(@floor(std.math.log10(m)) + 1));
+}
+/// Centre `text` as if it carried one trailing blank (SAS titles of the
+/// stacked tables and the Pearson title do).
+fn centerBlank(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, box: usize) !void {
+    const eff = text.len + 1;
+    if (box > eff) try out.appendNTimes(a, ' ', (box - eff) / 2);
+    try out.appendSlice(a, text);
+    try out.appendSlice(a, " \n");
+}
+fn center(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    const w = @max(width, text.len);
+    try out.appendNTimes(a, ' ', (w - text.len) / 2);
+    try out.appendSlice(a, text);
+    try out.append(a, '\n');
+}
+fn padLeft(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
+    try out.appendSlice(a, text);
+}
+fn padRight(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, width: usize) !void {
+    try out.appendSlice(a, text);
+    if (text.len < width) try out.appendNTimes(a, ' ', width - text.len);
+}
+fn varLine(a: std.mem.Allocator, out: *std.ArrayList(u8), count: ?usize, label: []const u8, width: usize, cols: []const usize, names: anytype, pad: usize) !void {
+    if (count) |k| try out.appendSlice(a, try std.fmt.allocPrint(a, "{d:>4}", .{k})) else try out.appendNTimes(a, ' ', 4);
+    try out.append(a, ' ');
+    if (std.mem.eql(u8, label, "With Variables:")) {
+        // SAS 9.4 keeps `Variables:` aligned: `With   Variables:` beside WEIGHT.
+        try out.appendSlice(a, "With");
+        try padLeft(a, out, "Variables:", width - 4);
+    } else if (std.mem.eql(u8, label, "Freq Variable: ") and width > label.len) {
+        // SAS 9.4 beside WEIGHT: `Freq   Variable:     f`.
+        try out.appendSlice(a, "Freq");
+        try padLeft(a, out, "Variable: ", width - 4);
+    } else try padLeft(a, out, label, width);
+    try out.appendNTimes(a, ' ', 4);
+    for (cols) |c| try padRight(a, out, names[c].name, pad);
+    try out.append(a, '\n');
+}
+fn renderSas(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
+    const o = s.options;
+    const k = s.vars.len;
+    const names = s.ds.columns.items;
+    // The SAS page starts with one blank line; earlier opensas output already
+    // ends with one, so the separator is not doubled.
+    // ponytail: the page-eject blank before a TITLE line is the shared page
+    // model's (not emitted here).
+    const page_start = out.items.len;
+    if (!std.mem.endsWith(u8, out.items, "\n\n")) try out.append(a, '\n');
+    if (g.by_values) |row| {
+        // SAS 9.4 with NOCENTER: `g=A`, blank, procedure title.
+        for (s.by, 0..) |c, i| try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}{s}={s}", .{ if (i > 0) " " else "", names[c].name, std.mem.trim(u8, try proc.cellText(a, row[c]), " ") }));
+        try out.appendSlice(a, "\n\n");
+    }
+    try out.appendSlice(a, "The CORR Procedure\n\n");
+    const header_end = out.items.len;
+    defer if (out.items.len == header_end) out.shrinkRetainingCapacity(page_start);
+    var start = out.items.len;
+    const freq_label = "Freq Variable: ";
+    const weight_label = "Weight Variable: ";
+    const lw: usize = if (s.weight != null) weight_label.len else if (s.with.len > 0) 15 else if (s.freq != null) freq_label.len else 11;
+    // SAS 9.4 pads each name to the longest (at least 8) plus one.
+    const pad = @max(8, maxName(s)) + 1;
+    if (s.with.len > 0) try varLine(a, out, s.with.len, "With Variables:", lw, s.with, names, pad);
+    try varLine(a, out, k, "Variables:", lw, s.vars, names, pad);
+    if (s.freq) |c| try varLine(a, out, null, freq_label, lw, &.{c}, names, pad);
+    if (s.weight) |c| try varLine(a, out, null, weight_label, lw, &.{c}, names, pad);
+    try tables.finish(a, out, start, "VarInformation");
+    const stub = matrixStub(s);
+    const name_width = stubWidth(s);
+    const matrix_labels = rowLabel(s);
+    inline for (.{ "sscp", "csscp", "cov" }) |kind| {
+        if (@field(o, kind)) {
+            start = out.items.len;
+            const width = stub + 18 * k;
+            const mrows = if (s.with.len > 0) s.with else s.vars;
+            try out.appendSlice(a, "\n\n");
+            if (commonN(g) == null) {
+                // SAS 9.4 unequal N: two-line title, values stacked per pair.
+                const t1 = if (comptime eq(kind, "cov")) "Variances and Covariances" else if (comptime eq(kind, "csscp")) "Corrected Sums of Squares and Crossproducts" else "Sums of Squares and Crossproducts";
+                const t2 = if (comptime eq(kind, "cov")) "Covariance / Row Var Variance / Col Var Variance / DF" else if (comptime eq(kind, "csscp")) "CSSCP / Row Var CSS / Col Var CSS" else "SSCP / Row Var SS / Col Var SS";
+                const box = @max(width, @max(t1.len + 1, t2.len));
+                try centerBlank(a, out, t1, box);
+                try center(a, out, t2, box);
+                try out.appendSlice(a, " \n");
+                try out.appendNTimes(a, ' ', stub);
+                for (s.vars) |c| try padLeft(a, out, names[c].name, 18);
+                try out.appendSlice(a, "\n\n");
+                for (mrows, 0..) |c, i| {
+                    const ps = g.pairs[i * k ..][0..k];
+                    for (0..3) |line| {
+                        try padRight(a, out, if (line == 0) names[c].name else "", stub);
+                        for (ps) |p| {
+                            const x = stackedValues(p, kind)[line];
+                            try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ x, stackedDecimals(x).? }), 18);
+                        }
+                        try out.append(a, '\n');
+                    }
+                    if (comptime eq(kind, "cov")) {
+                        try out.appendNTimes(a, ' ', stub);
+                        for (ps) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{p.divisor}), 18);
+                        try out.append(a, '\n');
+                    }
+                }
+            } else {
+                const title = if (comptime eq(kind, "cov")) try std.fmt.allocPrint(a, "Covariance Matrix, DF = {d:.0}", .{g.pairs[0].divisor}) else if (comptime eq(kind, "csscp")) "CSSCP Matrix" else "SSCP Matrix";
+                try center(a, out, title, width);
+                try out.appendSlice(a, " \n");
+                try out.appendNTimes(a, ' ', stub);
+                for (s.vars) |c| try padLeft(a, out, names[c].name, 18);
+                try out.appendSlice(a, "\n\n");
+                const d = matrixDecimals(g, kind).?;
+                for (mrows, 0..) |c, i| {
+                    if (matrix_labels) {
+                        try padRight(a, out, names[c].name, name_width + 6);
+                        try padRight(a, out, names[c].label orelse "", stub - name_width - 6);
+                    } else try padRight(a, out, names[c].name, stub);
+                    for (g.pairs[i * k ..][0..k]) |p| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.[1]}", .{ matrixValue(p, kind), d }), 18);
+                    try out.append(a, '\n');
+                }
+            }
+            try tables.finish(a, out, start, if (comptime eq(kind, "csscp")) "Csscp" else if (comptime eq(kind, "sscp")) "Sscp" else "Cov");
+        }
+    }
+    start = out.items.len;
+    if (!o.nosimple) {
+        const vw = @max(8, maxName(s));
+        const labels = hasLabel(s);
+        const lwid = @max(5, maxLabel(s));
+        try out.appendSlice(a, "\n\n");
+        try center(a, out, "Simple Statistics", simpleWidth(s));
+        try out.appendSlice(a, " \n");
+        try padRight(a, out, "Variable", vw);
+        try out.appendSlice(a, if (o.simple_median) "           N          Mean       Std Dev        Median       Minimum       Maximum" else "           N          Mean       Std Dev           Sum       Minimum       Maximum");
+        if (labels) try out.appendSlice(a, "    Label");
+        try out.appendSlice(a, "\n\n");
+        for (g.simple) |v| {
+            try padRight(a, out, names[v.column].name, vw);
+            try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{v.n}), 12);
+            // SAS 9.4 prints an exact zero as `0` (supplemental stat_option_corr_*).
+            for ([_]f64{ v.mean, v.stddev, if (o.simple_median) v.median else v.sum, v.minimum, v.maximum }) |x| try padLeft(a, out, if (x == 0) "0" else try std.fmt.allocPrint(a, "{d:.5}", .{x}), 14);
+            if (labels) {
+                try out.appendNTimes(a, ' ', 4);
+                try padRight(a, out, names[v.column].label orelse "", lwid);
+            }
+            try out.append(a, '\n');
+        }
+    }
+    try tables.finish(a, out, start, "SimpleStats");
+    if (!o.nocorr) {
+        if (o.pearson) {
+            start = out.items.len;
+            try corrTable(a, out, s, g, g.pairs, "Pearson Correlation Coefficients", "Prob > |r| under H0: Rho=0");
+            try tables.finish(a, out, start, "PearsonCorr");
+        }
+        if (o.spearman) {
+            start = out.items.len;
+            try corrTable(a, out, s, g, g.spearman, "Spearman Correlation Coefficients", "Prob > |r| under H0: Rho=0");
+            try tables.finish(a, out, start, "SpearmanCorr");
+        }
+        if (o.kendall) {
+            start = out.items.len;
+            try corrTable(a, out, s, g, g.kendall, "Kendall Tau b Correlation Coefficients", "Prob > |tau| under H0: Tau=0");
+            try tables.finish(a, out, start, "KendallCorr");
+        }
+        if (o.hoeffding) {
+            start = out.items.len;
+            try corrTable(a, out, s, g, g.hoeffding, "Hoeffding Dependence Coefficients", "Prob > D under H0: D=0");
+            try tables.finish(a, out, start, "HoeffdingCorr");
+        }
+    }
+    try out.append(a, '\n');
+}
+fn corrTable(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, pairs: []const Pair, heading: []const u8, prob: []const u8) !void {
+    const o = s.options;
+    const k = s.vars.len;
+    const names = s.ds.columns.items;
+    const stub = corrStub(s);
+    const width = corrWidth(s);
+    const n = commonN(g);
+    try out.appendSlice(a, "\n\n");
+    // SAS centres the title as if it carried one trailing blank.
+    const title = if (n) |v| try std.fmt.allocPrint(a, "{s}, N = {d:.0}", .{ heading, v }) else heading;
+    const eff = if (o.noprob) title.len else title.len + 1;
+    const box = @max(width, eff);
+    try out.appendNTimes(a, ' ', (box - eff) / 2);
+    try out.appendSlice(a, title);
+    if (!o.noprob) try out.append(a, ' ');
+    try out.append(a, '\n');
+    if (!o.noprob) {
+        if (n == null) try centerBlank(a, out, prob, box) else try center(a, out, prob, box);
+    }
+    if (n == null) try center(a, out, "Number of Observations", box);
+    try out.appendSlice(a, " \n");
+    try out.appendNTimes(a, ' ', stub);
+    for (s.vars) |c| try padLeft(a, out, names[c].name, corrColumn(s, c));
+    try out.append(a, '\n');
+    const rows = if (s.with.len > 0) s.with else s.vars;
+    const labels = rowLabel(s);
+    const hoeffding = std.mem.startsWith(u8, heading, "Hoeffding");
+    for (rows, 0..) |c, i| {
+        const ps = pairs[i * k ..][0..k];
+        try out.append(a, '\n');
+        try padRight(a, out, names[c].name, stub);
+        for (ps, s.vars) |p, col| try padLeft(a, out, try number(a, p.r, false), corrColumn(s, col));
+        try out.append(a, '\n');
+        if (!o.noprob) {
+            try padRight(a, out, names[c].label orelse "", stub);
+            for (ps, s.vars) |p, col| {
+                // SAS 9.4 Hoeffding: a diagonal D below 1 keeps its p-value.
+                const blank = p.row == p.column and (!hoeffding or p.r == 1) and p.n > 2;
+                // SAS 9.4 N = 2: missing probability `.` sits on the decimal
+                // point of the 6.4 field (`         .    `), the diagonal too.
+                const text = if (blank) "" else if (std.math.isNan(p.p)) ".    " else try number(a, p.p, true);
+                try padLeft(a, out, text, corrColumn(s, col));
+            }
+            try out.append(a, '\n');
+        } else if (labels) {
+            try padRight(a, out, names[c].label orelse "", width);
+            try out.append(a, '\n');
+        }
+        if (n == null) {
+            try out.appendNTimes(a, ' ', stub);
+            for (ps, s.vars) |p, col| try padLeft(a, out, try std.fmt.allocPrint(a, "{d:.0}", .{p.n}), corrColumn(s, col));
+            try out.append(a, '\n');
+        }
+    }
+}
 /// BEST=/RANK change the listing for each response separately. OUTP/OUTS
 /// still consume the complete coefficient matrix in variable order.
 fn renderRanked(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, pairs: []const Pair, hoeffding: bool, probabilities: bool) !void {
@@ -763,6 +1210,23 @@ const Testing = struct {
         const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
         return compute(cx, try parse(cx, try lex.tokenize(a, source, &d)));
     }
+    /// Listing with each non-blank line reduced to single-space tokens.
+    fn lines(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        try out.append(a, '\n');
+        var it = std.mem.splitScalar(u8, text, '\n');
+        while (it.next()) |line| {
+            var words = std.mem.tokenizeAny(u8, line, " \t\r");
+            var first = true;
+            while (words.next()) |w| {
+                if (!first) try out.append(a, ' ');
+                try out.appendSlice(a, w);
+                first = false;
+            }
+            if (!first) try out.append(a, '\n');
+        }
+        return out.items;
+    }
     fn near(expected: f64, actual: f64) !void {
         try std.testing.expectApproxEqAbs(expected, actual, 1e-10);
     }
@@ -774,6 +1238,94 @@ const Testing = struct {
         });
     }
 };
+test "STAT-CORRPRINT-001 pair values the SAS listing does not print" {
+    // Pinned from the older one-row-per-pair listing of corr_moments and
+    // stat_base_corr_nonpositive_{default,exclude} before they moved to the
+    // SAS 9.4 matrix layout (which shows only the covariance and one DF).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const near5 = struct {
+        fn f(e: f64, x: f64) !void {
+            try std.testing.expectApproxEqAbs(e, x, 5e-6);
+        }
+    }.f;
+    const d = try Testing.dataset(a, &.{ "x", "y", "w" }, &.{ &.{ 1, 2, 1 }, &.{ 3, 4, 2 }, &.{ 5, 8, 3 } });
+    const r1 = try Testing.analyze(a, d, "proc corr cov vardef=wdf; var x; with y; weight w; run;");
+    const p1 = r1.groups[0].pairs[0];
+    try near5(4.26667, p1.covariance);
+    try near5(7.06667, p1.variance_y);
+    try near5(2.66667, p1.variance_x);
+    try near5(5, p1.divisor);
+    try near5(3, p1.n);
+    const s = try Testing.dataset(a, &.{ "x", "y", "w" }, &.{ &.{ 1, 5, 1 }, &.{ 2, 2, -1 }, &.{ 3, 6, 2 }, &.{ 4, 9, 0 }, &.{ 5, 3, 3 }, &.{ 8, 1, nan } });
+    for ([_][]const u8{ "proc corr cov; var x y; weight w; run;", "proc corr cov exclnpwgt; var x y; weight w; run;" }, [_][4]f64{ .{ 3.333333333, -2.333333333, 2.833333333, 4 }, .{ 6.666666667, -4.666666667, 5.666666667, 2 } }, [_]f64{ 5, 3 }) |src, e, n| {
+        const g = (try Testing.analyze(a, s, src)).groups[0];
+        const xy = g.pairs[1];
+        try near5(e[1], xy.covariance);
+        try near5(e[0], xy.variance_y); // row variable x
+        try near5(e[2], xy.variance_x);
+        try near5(e[3], xy.divisor);
+        try near5(n, xy.n);
+        try near5(e[0], g.pairs[0].covariance);
+        try near5(e[2], g.pairs[3].covariance);
+    }
+}
+test "STAT-CORRPRINT-001 weighted WITH marginals the SAS matrices do not print" {
+    // Pinned from the older listing of supplemental stat_option_corr_vardef_contrasts
+    // (VARDEF=DF and WDF now print only the covariance and DF).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const d = try Testing.dataset(a, &.{ "x", "y", "w" }, &.{ &.{ 1, 2, 2 }, &.{ 2, 0, 1 }, &.{ 4, 6, 3 } });
+    for ([_][]const u8{ "df", "wdf" }, [_][4]f64{ .{ 8.666666666666666, 17.66667, 5.66667, 2 }, .{ 3.466666666666667, 7.06667, 2.26667, 5 } }) |v, e| {
+        const src = try std.fmt.allocPrint(a, "proc corr cov vardef={s}; var x; with y; weight w; run;", .{v});
+        const p = (try Testing.analyze(a, d, src)).groups[0].pairs[0];
+        try std.testing.expectApproxEqAbs(e[0], p.covariance, 5.1e-5);
+        try std.testing.expectApproxEqAbs(e[1], p.variance_y, 5.1e-5);
+        try std.testing.expectApproxEqAbs(e[2], p.variance_x, 5.1e-5);
+        try std.testing.expectApproxEqAbs(e[3], p.divisor, 5.1e-5);
+        try std.testing.expectApproxEqAbs(@as(f64, 3), p.n, 0);
+    }
+}
+test "STAT-CORRPRINT-001 moment matrix decimals and verified-shape gate" {
+    const mk = struct {
+        var buf: [4]Pair = undefined;
+        fn group(values: []const f64) Group {
+            for (values, 0..) |v, i| buf[i] = .{ .row = 0, .column = i, .covariance = v, .cross = v, .sscp = v };
+            return .{ .by_values = null, .simple = &.{}, .pairs = buf[0..values.len] };
+        }
+    };
+    // SAS 9.4: max 3275 -> 6 decimals, 604.9 -> 7, 54.99 -> 8, 6.5 -> 9.
+    try std.testing.expectEqual(@as(?usize, 6), matrixDecimals(mk.group(&.{ 650, -3275, 120 }), "sscp"));
+    try std.testing.expectEqual(@as(?usize, 7), matrixDecimals(mk.group(&.{ 49, 604.9166 }), "csscp"));
+    try std.testing.expectEqual(@as(?usize, 8), matrixDecimals(mk.group(&.{ 13, 54.99 }), "cov"));
+    try std.testing.expectEqual(@as(?usize, 9), matrixDecimals(mk.group(&.{ 0.0001378, -0.4225, 6.5 }), "cov"));
+    // SAS switches to per-value text (1.0206E12, 3.3333333E-9): not in the gate.
+    try std.testing.expectEqual(@as(?usize, null), matrixDecimals(mk.group(&.{ 1.0206e12, 166.0625 }), "sscp"));
+    try std.testing.expectEqual(@as(?usize, null), matrixDecimals(mk.group(&.{ 3.3e-8, 1.6e-8 }), "cov"));
+}
+test "STAT-CORRPRINT-001 unverified label and N=2 shapes keep the older listing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ds = try Testing.dataset(a, &.{ "abcdefghij", "y", "f" }, &.{ &.{ 1, 2, 1 }, &.{ 2, 5, 2 }, &.{ 3, 5, 1 }, &.{ 4, 9, 2 } });
+    // Long name with FREQ: SAS layout not verified.
+    var r = try Testing.analyze(a, ds, "proc corr data=d; var abcdefghij y; freq f; run;");
+    try std.testing.expect(!sasLayout(r.spec, r.groups[0]));
+    // Long name alone: verified (labels_methods fixture).
+    r = try Testing.analyze(a, ds, "proc corr data=d; var abcdefghij y; run;");
+    try std.testing.expect(sasLayout(r.spec, r.groups[0]));
+    // N = 2: plain Pearson verified (label_roles fixture); Spearman, COV and
+    // NOPROB at N = 2 are not.
+    const two = try Testing.dataset(a, &.{ "x", "y" }, &.{ &.{ 1, 2 }, &.{ 2, 5 } });
+    r = try Testing.analyze(a, two, "proc corr data=d; var x y; run;");
+    try std.testing.expect(sasLayout(r.spec, r.groups[0]));
+    inline for (.{ "spearman", "cov", "noprob" }) |opt| {
+        r = try Testing.analyze(a, two, "proc corr data=d " ++ opt ++ "; var x y; run;");
+        try std.testing.expect(!sasLayout(r.spec, r.groups[0]));
+    }
+}
 test "CORR SAS reference Pearson, p-value, descriptions and variable order" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1617,9 +2169,9 @@ test "CORR incompatible rank and ALPHA requests retain the SAS M9 listing and wa
     var lib = @import("../exec.zig").Library.init(a);
     try lib.put("d", ds);
     const cases = [_]struct { source: []const u8, warning: []const u8, output: []const u8, pearson: bool }{
-        .{ .source = "proc corr spearman; var x y; weight n;", .warning = "Nonparametric options not allowed with WEIGHT statement.", .output = "-0.75389", .pearson = true },
+        .{ .source = "proc corr spearman; var x y; weight n;", .warning = "Nonparametric options not allowed with WEIGHT statement.", .output = "\nx 1.00000 -0.75389\n0.0190\ny -0.75389 1.00000\n0.0190\n", .pearson = true },
         .{ .source = "proc corr hoeffding; var x y; partial z;", .warning = "HOEFFDING option not allowed with PARTIAL statement.", .output = "Median Minimum Maximum", .pearson = false },
-        .{ .source = "proc corr alpha; var x y; with z;", .warning = "ALPHA option not allowed with WITH statement.", .output = "0.34076 0.09129", .pearson = true },
+        .{ .source = "proc corr alpha; var x y; with z;", .warning = "ALPHA option not allowed with WITH statement.", .output = "\nz 0.34076 0.09129\n0.3695 0.8153\n", .pearson = true },
     };
     for (cases) |case| {
         var d = diag.Diagnostics.init(a);
@@ -1629,7 +2181,8 @@ test "CORR incompatible rank and ALPHA requests retain the SAS M9 listing and wa
         try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
         try std.testing.expectEqual(.warning, d.list.items[0].severity);
         try std.testing.expectEqualStrings(case.warning, d.list.items[0].message);
-        try std.testing.expect(std.mem.indexOf(u8, listing.items, case.output) != null);
+        // The SAS 9.4 layout pads cells; compare whitespace-normalised lines.
+        try std.testing.expect(std.mem.indexOf(u8, try Testing.lines(a, listing.items), case.output) != null);
         try std.testing.expectEqual(case.pearson, std.mem.indexOf(u8, listing.items, "Pearson") != null);
         for ([_][]const u8{ "spearman", "hoeffding", "Cronbach" }) |ignored| try std.testing.expect(std.mem.indexOf(u8, listing.items, ignored) == null);
     }
@@ -2451,9 +3004,14 @@ test "CORR Hoeffding listing suppresses perfect self-dependence but shows distin
     const g = try Testing.analyze(a, ds, "proc corr hoeffding;var x clone tied;run;");
     var listing: std.ArrayList(u8) = .empty;
     try render(a, &listing, g);
-    try std.testing.expect(std.mem.indexOf(u8, listing.items, "x x 1.00000 . 8") != null);
-    try std.testing.expect(std.mem.indexOf(u8, listing.items, "x clone 1.00000 <.0001 8") != null);
-    try std.testing.expect(std.mem.indexOf(u8, listing.items, "tied tied 0.87667 <.0001 8") != null);
+    // SAS 9.4 run of this exact data (STAT-CORRPRINT-001, 2026-11-29): the
+    // perfect self-dependence of x and clone has a blank p-value, x with clone
+    // shows <.0001, and the tied diagonal 0.87667 keeps its <.0001.
+    const text = try Testing.lines(a, listing.items);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nHoeffding Dependence Coefficients, N = 8\nProb > D under H0: D=0\nx clone tied\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nx 1.00000 1.00000 0.38839\n<.0001 0.0018\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nclone 1.00000 1.00000 0.38839\n<.0001 0.0018\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\ntied 0.38839 0.38839 0.87667\n0.0018 0.0018 <.0001\n") != null);
 }
 
 test "CORR reversed item uses eight columns for negative Cronbach alpha" {

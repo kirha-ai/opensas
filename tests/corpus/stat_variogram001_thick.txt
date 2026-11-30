@@ -1,0 +1,61 @@
+Spatial Correlation Analysis with PROC VARIOGRAM
+
+The VARIOGRAM Procedure
+Dependent Variable: Thick
+
+Number of Observations Read          75
+Number of Observations Used          75
+
+Spatial Correlation Analysis with PROC VARIOGRAM
+
+The VARIOGRAM Procedure
+Dependent Variable: Thick
+
+                              Empirical Semivariogram
+ 
+                               --------------------Semivariance-------------------
+  Lag      Pair     Average                          Standard      95% Confidence
+Class     Count    Distance      Robust Classical       Error          Limits
+
+    0         7        2.64       0.028     0.034       0.018           0    0.069
+    1        82        7.29       0.210     0.394       0.061       0.273    0.514
+    2       138       14.16       1.008     1.179       0.142       0.901    1.458
+    3       169       21.08       3.018     2.799       0.304       2.202    3.396
+    4       205       27.93       4.811     4.602       0.455       3.711    5.493
+    5       213       35.17       5.990     5.928       0.574       4.802    7.054
+    6       214       42.20       8.104     7.518       0.727       6.094    8.943
+    7       250       48.78       7.533     7.221       0.646       5.955    8.487
+    8       247       56.16       8.066     7.195       0.647       5.926    8.464
+    9       281       62.89       8.279     6.845       0.577       5.713    7.976
+   10       250       69.93       8.144     6.358       0.569       5.243    7.472
+
+Spatial Correlation Analysis with PROC VARIOGRAM
+
+The VARIOGRAM Procedure
+Dependent Variable: Thick
+
+Number of Observations Read          75
+Number of Observations Used          75
+
+Spatial Correlation Analysis with PROC VARIOGRAM
+
+The VARIOGRAM Procedure
+Dependent Variable: Thick
+
+        Empirical Semivariogram
+ 
+  Lag      Pair     Average
+Class     Count    Distance     Semivariance 
+
+    0         7        2.64       0.034
+    1        82        7.29       0.394
+    2       138       14.16       1.179
+    3       169       21.08       2.799
+    4       205       27.93       4.602
+    5       213       35.17       5.928
+    6       214       42.20       7.518
+    7       250       48.78       7.221
+    8       247       56.16       7.195
+    9       281       62.89       6.845
+   10       250       69.93       6.358
+

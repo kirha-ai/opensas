@@ -1,0 +1,51 @@
+
+The NLIN Procedure
+Dependent Variable y
+Method: Gauss-Newton
+
+       Iterative Phase
+                       Sum of
+ Iter           b     Squares
+
+    0      2.0000      4.0000
+
+
+NOTE: Convergence criterion met.                                
+
+
+         Estimation Summary
+
+Method                  Gauss-Newton
+Iterations                         0
+R                                  0
+PPC                                0
+RPC                                .
+Object                             .
+Objective                          4
+Observations Read                  4
+Observations Used                  4
+Observations Missing               0
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      1     40.0000     40.0000      30.00    0.0120
+Error                      3      4.0000      1.3333                     
+Uncorrected Total          4     44.0000                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+b                2.0000       0.3651      0.8379      3.1621
+
+
+   Approximate
+   Correlation
+     Matrix
+                b
+
+b       1.0000000

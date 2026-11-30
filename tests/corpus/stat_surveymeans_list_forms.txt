@@ -1,0 +1,117 @@
+L1 list cluster
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Clusters                 5
+Number of Observations             7
+
+
+                       Stratum Information
+
+Stratum
+ Index             s       N Obs    Variable           N      Clus
+------------------------------------------------------------------
+   1               1           3    y                  3         2
+   2               2           4    y                  4         3
+------------------------------------------------------------------
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.000000        0.285714    12.0907296 13.9092704
+---------------------------------------------------------------------------------
+L2 list character two strata
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   4
+Number of Observations             7
+
+
+                        Stratum Information
+
+Stratum
+ Index      g                  s       N Obs    Variable           N
+--------------------------------------------------------------------
+   1        a                  1           2    y                  2
+   2        a                  2           2    y                  2
+   3        b                  1           1    y                  1
+   4        b                  2           2    y                  2
+--------------------------------------------------------------------
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.000000        0.782461    10.5098605 15.4901395
+---------------------------------------------------------------------------------
+L3 nocollapse
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.000000        0.791107    10.9663946 15.0336054
+---------------------------------------------------------------------------------
+A1 alpha 0.123
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             7
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean      87.7% CL for Mean
+---------------------------------------------------------------------------------
+y                      7       13.000000        0.816497    11.5353494 14.4646506
+---------------------------------------------------------------------------------
+F3 formatted strata list
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             5
+
+
+                Stratum Information
+
+Stratum
+ Index      j          N Obs    Variable           N
+----------------------------------------------------
+   1        low            2    y                  2
+   2        high           3    y                  3
+----------------------------------------------------
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      5        4.000000        0.748331    1.61847525 6.38152475
+---------------------------------------------------------------------------------

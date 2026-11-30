@@ -1,0 +1,3 @@
+# corpus assertions
+# words: SAS 9.4 listing of this exact program (whitespace-tokenized).
+words V02 x=1 a=5 y=2 V04 c=k V05 x=1 y=2 V07 n=2 V08 n=2 y=2 V10 n=1 c=k V36 d=7 e=2 f=2 g=-3 h=7 i=7 j=7 V37 if V38 z=8 w=5 v=7 u=3

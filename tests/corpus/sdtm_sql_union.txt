@@ -1,4 +1,5 @@
 USUBJID  AETERM
+-----------------
 01-001   HEADACHE
 01-002   NAUSEA
 01-003   RASH

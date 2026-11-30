@@ -88,6 +88,13 @@ pub fn read(a: std.mem.Allocator, bytes: []const u8, name: []const u8) Error!*Da
     const spl: usize = if (u64f) 24 else 12; // one subheader-pointer entry
     const rs_len_off: usize = if (u64f) 40 else 20; // ROW_SIZE row_length
     const rs_cnt_off: usize = if (u64f) 48 else 24; // ROW_SIZE total_row_count
+    // STAT-DATASET-001: ROW_SIZE carries the data set TYPE= as a text-pool ref
+    // (index, offset, length u16s) — u64 +684, 32-bit +356 (readstat's 328-byte
+    // u64 delta). Located by diffing SAS 9.4 files written with no TYPE=, CORR,
+    // COV and a user type (MIX-only and MIX+DATA layouts); the ref points at
+    // pool +20 (8 bytes, blank = ordinary set). The 32-bit offset is confirmed by
+    // the real hadley/tagged_na files (blank type, DATASTEP creator ref at +374).
+    const type_ref: usize = if (u64f) 684 else 356;
     const fmt_ref: usize = if (u64f) 46 else 34; // COL_FORMAT FORMAT text-ref (idx/off/len u16s); the LABEL ref is the triple at fmt_ref+6
     // COL_ATTR: entries start at soff+w+8, one entry is w+8 wide, its width field is
     // at e+w (a u32) and its type byte at e+w+6 (all derived from w, no extra locals).
@@ -101,6 +108,8 @@ pub fn read(a: std.mem.Allocator, bytes: []const u8, name: []const u8) Error!*Da
     // string pool (COLUMN_TEXT) may span subheaders, so index those first.
     var row_len: usize = 0;
     var row_count: usize = 0;
+    var rs_soff: usize = 0;
+    var rs_slen: usize = 0;
     var texts = std.ArrayList(usize).empty; // pool base = subheader start + w
     defer texts.deinit(a);
     var attrs = std.ArrayList(struct { off: usize, width: usize, is_char: bool }).empty;
@@ -145,6 +154,8 @@ pub fn read(a: std.mem.Allocator, bytes: []const u8, name: []const u8) Error!*Da
                 sig_row_size => {
                     row_len = rdw(bytes, soff + rs_len_off, u64f);
                     row_count = rdw(bytes, soff + rs_cnt_off, u64f);
+                    rs_soff = soff;
+                    rs_slen = slen;
                 },
                 sig_col_attr => {
                     // (w+8)-byte header, then (w+8)-byte entries; width @ e+w (u32),
@@ -247,6 +258,7 @@ pub fn read(a: std.mem.Allocator, bytes: []const u8, name: []const u8) Error!*Da
     // schema pages themselves were truncated mid-sweep — damaged, NOT a valid
     // empty dataset (a real 0-obs dataset still declares row_length > 0).
     if (row_len == 0) return error.Damaged;
+    ds.ds_type = try readType(a, bytes, rs_soff, rs_slen, type_ref, texts.items, u64f);
 
     // Rows live in MIX (metadata + data) and DATA pages, in page order. A MIX
     // page's data begins after its subheader-pointer array (8-aligned); its row
@@ -344,6 +356,10 @@ pub fn write(a: std.mem.Allocator, ds: *const Dataset) Error![]u8 {
         name_len[i] = c.name.len;
         try pool.appendSlice(a, c.name);
     }
+    // STAT-DATASET-001: TYPE= text in the pool, referenced from ROW_SIZE +356.
+    const type_off = pool.items.len;
+    const type_txt: []const u8 = ds.ds_type orelse "";
+    try pool.appendSlice(a, type_txt);
 
     // Subheader layout inside page 0 (offsets relative to the page base).
     const sp_start = page_header_len + 8; // 24: subheader-pointer array
@@ -351,7 +367,9 @@ pub fn write(a: std.mem.Allocator, ds: *const Dataset) Error![]u8 {
     const text_off = align8(sp_start + nsub * sp_len);
     const text_len = 4 + pool.items.len;
     const rowsize_off = align8(text_off + text_len);
-    const rowsize_len: usize = 28; // reader reads row_len@+20, row_count@+24
+    // reader reads row_len@+20, row_count@+24, the TYPE= ref @+356; 480 is the
+    // real 32-bit ROW_SIZE length (hadley.sas7bdat).
+    const rowsize_len: usize = 480;
     const attr_off = align8(rowsize_off + rowsize_len);
     const attr_len = 12 + 12 * ncol;
     const cname_off = align8(attr_off + attr_len);
@@ -395,6 +413,11 @@ pub fn write(a: std.mem.Allocator, ds: *const Dataset) Error![]u8 {
     wr32(buf, p0 + rowsize_off, sig_row_size);
     wr32(buf, p0 + rowsize_off + 20, row_len);
     wr32(buf, p0 + rowsize_off + 24, nrows);
+    if (type_txt.len > 0) {
+        wr16(buf, p0 + rowsize_off + 356, 0); // pool index
+        wr16(buf, p0 + rowsize_off + 358, type_off);
+        wr16(buf, p0 + rowsize_off + 360, type_txt.len);
+    }
     // COLUMN_TEXT (pool base = subheader start + 4)
     wr32(buf, p0 + text_off, sig_col_text);
     @memcpy(buf[p0 + text_off + 4 ..][0..pool.items.len], pool.items);
@@ -448,6 +471,35 @@ pub fn write(a: std.mem.Allocator, ds: *const Dataset) Error![]u8 {
     }
     return buf;
 }
+
+/// STAT-DATASET-001: the data set TYPE= from the ROW_SIZE subheader's text ref
+/// (null = ordinary set). Fail loud: a ref outside the pools, or text that is
+/// not a SAS name, is Damaged — a typed file must never read back as raw rows
+/// (a TYPE=CORR set read as plain data feeds a Table A.1 consumer its _TYPE_
+/// rows as observations). The only short ROW_SIZE accepted is opensas's own
+/// legacy 28-byte 32-bit writer layout, whose TYPE= rides in the `.labels`
+/// sidecar (ponytail: legacy files only; the current writer stamps the ref).
+fn readType(a: std.mem.Allocator, bytes: []const u8, soff: usize, slen: usize, type_ref: usize, texts: []const usize, u64f: bool) Error!?[]const u8 {
+    if (slen < type_ref + 6) {
+        if (!u64f and slen == legacy_rowsize_len) return null;
+        return error.Damaged;
+    }
+    const idx = rd16(bytes, soff + type_ref);
+    const off = rd16(bytes, soff + type_ref + 2);
+    const len = rd16(bytes, soff + type_ref + 4);
+    if (len == 0) return null;
+    if (idx >= texts.len or texts[idx] + off + len > bytes.len) return error.Damaged;
+    const raw = std.mem.trim(u8, bytes[texts[idx] + off ..][0..len], " \x00");
+    if (raw.len == 0) return null;
+    for (raw, 0..) |c, i| {
+        const ok = std.ascii.isAlphabetic(c) or c == '_' or (i > 0 and std.ascii.isDigit(c));
+        if (!ok) return error.Damaged;
+    }
+    return try std.ascii.allocUpperString(a, raw);
+}
+
+/// The ROW_SIZE length opensas's writer emitted before it carried TYPE=.
+const legacy_rowsize_len: usize = 28;
 
 fn align8(x: usize) usize {
     return std.mem.alignForward(usize, x, 8);
@@ -602,7 +654,8 @@ test "multi-page: rows accumulate across separate DATA pages (E-sas7read)" {
     std.mem.writeInt(u16, buf[p0 + 20 ..][0..2], 2, .little); // nsub
     const sp = p0 + 24; // subheader-pointer array
     std.mem.writeInt(u32, buf[sp..][0..4], 48, .little); // ROW_SIZE @ +48
-    std.mem.writeInt(u32, buf[sp + 4 ..][0..4], 32, .little);
+    // 28 = opensas's legacy writer ROW_SIZE (no TYPE= ref; STAT-DATASET-001)
+    std.mem.writeInt(u32, buf[sp + 4 ..][0..4], 28, .little);
     std.mem.writeInt(u32, buf[sp + 12 ..][0..4], 80, .little); // COL_ATTR @ +80
     std.mem.writeInt(u32, buf[sp + 16 ..][0..4], 24, .little);
     std.mem.writeInt(u32, buf[p0 + 48 ..][0..4], sig_row_size, .little);
@@ -937,4 +990,93 @@ test "read test7.sas7bdat: real 64-bit (u64) file (SAS7BDAT-u64, non-circular vs
     // reader stores the base format NAME only (width/decimal are a separate field it
     // doesn't read, same as the 32-bit path), so "MMDDYY10." surfaces as "MMDDYY".
     try t.expectEqualStrings("MMDDYY", ds.columns.items[3].format.?);
+}
+
+// STAT-DATASET-001 (d): data set TYPE= in the sas7bdat ROW_SIZE subheader.
+// The four files were written by SAS 9.4 (u64 Linux, BUFSIZE=8192) from invented
+// data and copied byte-for-byte: no TYPE=, TYPE=CORR (+ data set label, rows
+// MEAN STD N CORR CORR), a user type MYTYP, and TYPE=COV with 300 rows over
+// MIX + 4 DATA pages. Non-circular: the writer cannot share a wrong offset.
+test "STAT-DATASET-001: SAS-written sas7bdat files carry TYPE= in ROW_SIZE" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plain = try read(a, @embedFile("testdata/stat_dataset001_plain.sas7bdat"), "work.p");
+    try t.expect(plain.ds_type == null);
+    try t.expectEqual(@as(usize, 2), plain.rowCount());
+    const corr = try read(a, @embedFile("testdata/stat_dataset001_corr.sas7bdat"), "work.c");
+    try t.expectEqualStrings("CORR", corr.ds_type.?);
+    try t.expectEqual(@as(usize, 5), corr.rowCount());
+    try t.expectEqualStrings("CORR", corr.row(3)[0].str);
+    const my = try read(a, @embedFile("testdata/stat_dataset001_mytyp.sas7bdat"), "work.m");
+    try t.expectEqualStrings("MYTYP", my.ds_type.?);
+    const cov = try read(a, @embedFile("testdata/stat_dataset001_cov_multipage.sas7bdat"), "work.v");
+    try t.expectEqualStrings("COV", cov.ds_type.?);
+    try t.expectEqual(@as(usize, 300), cov.rowCount());
+    // The 32-bit offset (+356) on real 32-bit SAS files: blank type = ordinary.
+    try t.expect((try read(a, @embedFile("testdata/hadley.sas7bdat"), "work.h")).ds_type == null);
+    try t.expect((try read(a, @embedFile("testdata/tagged_na.sas7bdat"), "work.n")).ds_type == null);
+    try t.expect((try read(a, @embedFile("testdata/test7.sas7bdat"), "work.t7")).ds_type == null);
+}
+
+test "STAT-DATASET-001: an undeterminable TYPE= fails loud (Damaged), never reads as raw" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = @embedFile("testdata/stat_dataset001_corr.sas7bdat");
+    const pool_type = std.mem.indexOf(u8, src, "CORR    DATASTEP").?;
+    // (1) type text that is not a SAS name
+    const bad_txt = try a.dupe(u8, src);
+    @memcpy(bad_txt[pool_type..][0..4], "C-RR");
+    try t.expectError(error.Damaged, read(a, bad_txt, "work.b"));
+    // (2) type ref naming a text pool that does not exist: the ROW_SIZE ref
+    // (0, 20, 8) is the only such triple in the file.
+    const ref = std.mem.indexOf(u8, src, &[_]u8{ 0, 0, 20, 0, 8, 0 }).?;
+    const bad_idx = try a.dupe(u8, src);
+    bad_idx[ref] = 7;
+    try t.expectError(error.Damaged, read(a, bad_idx, "work.b"));
+}
+
+test "STAT-DATASET-001: write -> read round-trips TYPE= in-file (no sidecar)" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = Dataset.init(a, "work.w");
+    _ = try ds.addColumn("_TYPE_", .char);
+    _ = try ds.addColumn("x", .num);
+    const r = try a.alloc(Value, 2);
+    r[0] = .{ .str = "CORR" };
+    r[1] = .{ .num = 1 };
+    try ds.rows.append(a, r);
+    ds.ds_type = "CORR";
+    const typed = try read(a, try write(a, &ds), "work.w");
+    try t.expectEqualStrings("CORR", typed.ds_type.?);
+    try t.expectEqualStrings("CORR", typed.row(0)[0].str);
+    ds.ds_type = null;
+    try t.expect((try read(a, try write(a, &ds), "work.w")).ds_type == null);
+}
+
+test "STAT-DATASET-004: TYPE=COV / CSSCP / DISTANCE survive write -> read in-file" {
+    // S154 p.10888-10889: the member type is what makes these rows a matrix;
+    // "DISTANCE" fills the whole 8-byte TYPE= field.
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = Dataset.init(a, "work.w");
+    _ = try ds.addColumn("a", .num);
+    _ = try ds.addColumn("b", .num);
+    const r = try a.alloc(Value, 2);
+    r[0] = .{ .num = 0 };
+    r[1] = .{ .num = 3 };
+    try ds.rows.append(a, r);
+    for ([_][]const u8{ "COV", "CSSCP", "DISTANCE" }) |ty| {
+        ds.ds_type = ty;
+        const back = try read(a, try write(a, &ds), "work.w");
+        try t.expectEqualStrings(ty, back.ds_type.?);
+        try t.expectEqual(@as(f64, 3), back.row(0)[1].num);
+    }
 }

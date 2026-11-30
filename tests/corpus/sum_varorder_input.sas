@@ -18,14 +18,9 @@
    by the order in which the variables are defined in the DATA step").
    Report 3 is the minimal repro shape from the ticket.
 
-   REPORT 4 IS THE CONVERSE AND IT IS *NOT* DOC-SETTLED — pinned to make the
-   asymmetry visible, NOT to bless it. With the sum statement BEFORE the INPUT,
-   opensas still emits `Runner Pts Cnt`; p.47's textual rule argues for
-   `Cnt Runner Pts`, the way `retain t 0; set a;` orders t first. The 9.4
-   volumes show no example of this shape, and INPUT variables are pre-declared
-   at a fixed point in the prologue rather than at their statement node, so
-   changing it is a separate ticket with its own golden movement. If that
-   ticket lands, THIS report is the one that moves. */
+   REPORT 4 is the converse: with the sum statement BEFORE the INPUT, the
+   accumulator comes first, `Cnt Runner Pts` (real SAS 9.4 run, 2026-11-29,
+   STAT-PDVORDER-001: INPUT defines its variables at its own position). */
 data race_points (drop=Club);
    input Club $ Runner $ Leg1 Leg2 Leg3;
    RunTotal + (Leg1 + Leg2 + Leg3);

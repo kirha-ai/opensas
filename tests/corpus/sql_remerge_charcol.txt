@@ -1,4 +1,5 @@
 ub  mv
+------
 AB   2
 CD   2
                           The CONTENTS Procedure
@@ -15,6 +16,7 @@ Variables      2
 REMERGE set ub=[AB ] lengthc=2
 REMERGE set ub=[CD ] lengthc=2
 b   ub  mv
+----------
 AB  AB   1
 CD  CD   2
                           The CONTENTS Procedure
@@ -42,22 +44,28 @@ Variables      1
 #  Variable  Type  Len  Format  Informat  Label
 1  ub        Char    2
 l
+-
 2
 2
 having char alias, remerge — one row
 ub  mv
+------
 AB   2
 having char alias, grouped — one row
 b   ub  mv
+----------
 CD  CD   2
 control: having numeric computed alias
 b   vv  mv
+----------
 CD  20   2
 control: having aggregate alias
 b   mv
+------
 CD   2
 control: having char CASE alias (caseResultType already typed it char)
 b   w    mv
+-----------
 AB  one   1
                           The CONTENTS Procedure
 

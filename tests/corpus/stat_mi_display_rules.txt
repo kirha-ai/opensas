@@ -1,0 +1,1449 @@
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74     4.635381E-8       10.809524    -0.000000172
+    2    X     X     .            4       12.90      4.71095E-8       10.137500               .
+    3    X     .     .            3        9.68    5.2461667E-8               .               .
+    4    .     X     X            1        3.23               .       11.950000    -0.000000176
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28    4.71162E-8    5.41305E-9     3.7388E-8     6.0055E-8           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22    -1.7186E-7    1.01432E-8      -1.86E-7      -1.48E-7           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                  4.7116179E-8       10.688214    -0.000000172
+COV       x1          2.930108E-17               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0    1.028853E-16
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0    -1782.781802   4.7116179E-8       10.688214    -0.000000172
+          1    -1808.777095   4.7116179E-8       10.688214    -0.000000172
+          2    -1816.475271   4.7139089E-8       10.603506    -0.000000172
+          3    -1817.710156   4.7122353E-8       10.571685    -0.000000171
+          4    -1817.831613    4.711108E-8       10.560585    -0.000000171
+          5    -1817.842611   4.7106523E-8       10.556768    -0.000000171
+          6    -1817.843664   4.7104899E-8       10.555485    -0.000000171
+          7    -1817.843771   4.7104348E-8       10.555062    -0.000000171
+          8    -1817.843782   4.7104165E-8       10.554923    -0.000000171
+          9    -1817.843784   4.7104105E-8       10.554878    -0.000000171
+         10    -1817.843784   4.7104086E-8       10.554864    -0.000000171
+         11    -1817.843784   4.7104079E-8       10.554859    -0.000000171
+         12    -1817.843784   4.7104077E-8       10.554858    -0.000000171
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                  4.7104077E-8       10.554858    -0.000000171
+COV       x1          2.779793E-17    -6.457975E-9     1.80313E-17
+COV       x2          -6.457975E-9        2.015514    -3.516287E-9
+COV       x3           1.80313E-17    -3.516287E-9    9.776686E-17
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74        0.004635       10.809524       -0.017167
+    2    X     X     .            4       12.90        0.004711       10.137500               .
+    3    X     .     .            3        9.68        0.005246               .               .
+    4    .     X     X            1        3.23               .       11.950000       -0.017600
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28       0.00471     0.0005413       0.00374       0.00601           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22      -0.01719       0.00101      -0.01860      -0.01480           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                      0.004712       10.688214       -0.017186
+COV       x1           0.000000293               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0     0.000001029
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0     -631.489256       0.004712       10.688214       -0.017186
+          1     -657.484548       0.004712       10.688214       -0.017186
+          2     -665.182725       0.004714       10.603506       -0.017154
+          3     -666.417609       0.004712       10.571685       -0.017143
+          4     -666.539066       0.004711       10.560585       -0.017140
+          5     -666.550064       0.004711       10.556768       -0.017139
+          6     -666.551117       0.004710       10.555485       -0.017139
+          7     -666.551224       0.004710       10.555062       -0.017138
+          8     -666.551236       0.004710       10.554923       -0.017138
+          9     -666.551237       0.004710       10.554878       -0.017138
+         10     -666.551237       0.004710       10.554864       -0.017138
+         11     -666.551237       0.004710       10.554859       -0.017138
+         12     -666.551237       0.004710       10.554858       -0.017138
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                      0.004710       10.554858       -0.017138
+COV       x1           0.000000278       -0.000646     0.000000180
+COV       x2             -0.000646        2.015514       -0.000352
+COV       x3           0.000000180       -0.000352     0.000000978
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74        0.463538       10.809524       -1.716667
+    2    X     X     .            4       12.90        0.471095       10.137500               .
+    3    X     .     .            3        9.68        0.524617               .               .
+    4    .     X     X            1        3.23               .       11.950000       -1.760000
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28       0.47116       0.05413       0.37388       0.60055           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22      -1.71864       0.10143      -1.86000      -1.48000           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                      0.471162       10.688214       -1.718636
+COV       x1              0.002930               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0        0.010289
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0     -170.972237       0.471162       10.688214       -1.718636
+          1     -196.967530       0.471162       10.688214       -1.718636
+          2     -204.665706       0.471391       10.603506       -1.715382
+          3     -205.900591       0.471224       10.571685       -1.714268
+          4     -206.022048       0.471111       10.560585       -1.713983
+          5     -206.033046       0.471065       10.556768       -1.713892
+          6     -206.034099       0.471049       10.555485       -1.713853
+          7     -206.034206       0.471043       10.555062       -1.713833
+          8     -206.034217       0.471042       10.554923       -1.713824
+          9     -206.034218       0.471041       10.554878       -1.713820
+         10     -206.034219       0.471041       10.554864       -1.713818
+         11     -206.034219       0.471041       10.554859       -1.713817
+         12     -206.034219       0.471041       10.554858       -1.713817
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                      0.471041       10.554858       -1.713817
+COV       x1              0.002780       -0.064580        0.001803
+COV       x2             -0.064580        2.015514       -0.035163
+COV       x3              0.001803       -0.035163        0.009777
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74      927.076190       10.809524    -3433.333333
+    2    X     X     .            4       12.90      942.190000       10.137500               .
+    3    X     .     .            3        9.68     1049.233333               .               .
+    4    .     X     X            1        3.23               .       11.950000    -3520.000000
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28     942.32357     108.26094     747.76000          1201           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22         -3437     202.86476         -3720         -2960           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                    942.323571       10.688214    -3437.272727
+COV       x1                 11720               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0           41154
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0      589.118009     942.323571       10.688214    -3437.272727
+          1      563.122716     942.323571       10.688214    -3437.272727
+          2      555.424540     942.781781       10.603506    -3430.764063
+          3      554.189655     942.447063       10.571685    -3428.535800
+          4      554.068198     942.221608       10.560585    -3427.965926
+          5      554.057200     942.130455       10.556768    -3427.784165
+          6      554.056147     942.097978       10.555485    -3427.705136
+          7      554.056040     942.086952       10.555062    -3427.666890
+          8      554.056029     942.083298       10.554923    -3427.648472
+          9      554.056027     942.082102       10.554878    -3427.639849
+         10      554.056027     942.081714       10.554864    -3427.635914
+         11      554.056027     942.081588       10.554859    -3427.634152
+         12      554.056027     942.081548       10.554858    -3427.633375
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                    942.081548       10.554858    -3427.633375
+COV       x1                 11119     -129.159491     7212.519328
+COV       x2           -129.159491        2.015514      -70.325731
+COV       x3           7212.519328      -70.325731           39107
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74           46354       10.809524         -171667
+    2    X     X     .            4       12.90           47110       10.137500               .
+    3    X     .     .            3        9.68           52462               .               .
+    4    .     X     X            1        3.23               .       11.950000         -176000
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28         47116          5413         37388         60055           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22       -171864         10143       -186000       -148000           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                         47116       10.688214         -171864
+COV       x1              29301078               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0       102885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0      980.320310          47116       10.688214         -171864
+          1      954.325017          47116       10.688214         -171864
+          2      946.626840          47139       10.603506         -171538
+          3      945.391956          47122       10.571685         -171427
+          4      945.270499          47111       10.560585         -171398
+          5      945.259501          47107       10.556768         -171389
+          6      945.258448          47105       10.555485         -171385
+          7      945.258341          47104       10.555062         -171383
+          8      945.258329          47104       10.554923         -171382
+          9      945.258328          47104       10.554878         -171382
+         10      945.258328          47104       10.554864         -171382
+         11      945.258328          47104       10.554859         -171382
+         12      945.258328          47104       10.554858         -171382
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                         47104       10.554858         -171382
+COV       x1              27797931    -6457.974541        18031298
+COV       x2          -6457.974541        2.015514    -3516.286539
+COV       x3              18031298    -3516.286539        97766857
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74          463538       10.809524        -1716667
+    2    X     X     .            4       12.90          471095       10.137500               .
+    3    X     .     .            3        9.68          524617               .               .
+    4    .     X     X            1        3.23               .       11.950000        -1760000
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28        471162         54130        373880        600550           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22      -1718636        101432      -1860000      -1480000           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                        471162       10.688214        -1718636
+COV       x1            2930107756               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0     10288528139
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0     1210.578819         471162       10.688214        -1718636
+          1     1184.583526         471162       10.688214        -1718636
+          2     1176.885349         471391       10.603506        -1715382
+          3     1175.650465         471224       10.571685        -1714268
+          4     1175.529008         471111       10.560585        -1713983
+          5     1175.518010         471065       10.556768        -1713892
+          6     1175.516957         471049       10.555485        -1713853
+          7     1175.516850         471043       10.555062        -1713833
+          8     1175.516839         471042       10.554923        -1713824
+          9     1175.516837         471041       10.554878        -1713820
+         10     1175.516837         471041       10.554864        -1713818
+         11     1175.516837         471041       10.554859        -1713817
+         12     1175.516837         471041       10.554858        -1713817
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                        471041       10.554858        -1713817
+COV       x1            2779793093          -64580      1803129832
+COV       x2                -64580        2.015514          -35163
+COV       x3            1803129832          -35163      9776685714
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74        46353810       10.809524      -171666667
+    2    X     X     .            4       12.90        47109500       10.137500               .
+    3    X     .     .            3        9.68        52461667               .               .
+    4    .     X     X            1        3.23               .       11.950000      -176000000
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28      47116179       5413047      37388000      60055000           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22    -171863636      10143238    -186000000    -148000000           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                      47116179       10.688214      -171863636
+COV       x1          2.9301078E13               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0    1.0288528E14
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0     1671.095837       47116179       10.688214      -171863636
+          1     1645.100545       47116179       10.688214      -171863636
+          2     1637.402368       47139089       10.603506      -171538203
+          3     1636.167484       47122353       10.571685      -171426790
+          4     1636.046027       47111080       10.560585      -171398296
+          5     1636.035029       47106523       10.556768      -171389208
+          6     1636.033976       47104899       10.555485      -171385257
+          7     1636.033869       47104348       10.555062      -171383345
+          8     1636.033857       47104165       10.554923      -171382424
+          9     1636.033856       47104105       10.554878      -171381992
+         10     1636.033856       47104086       10.554864      -171381796
+         11     1636.033856       47104079       10.554859      -171381708
+         12     1636.033856       47104077       10.554858      -171381669
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                      47104077       10.554858      -171381669
+COV       x1          2.7797931E13        -6457975    1.8031298E13
+COV       x2              -6457975        2.015514        -3516287
+COV       x3          1.8031298E13        -3516287    9.7766857E13
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74     4.635381E13       10.809524    -1.716667E14
+    2    X     X     .            4       12.90      4.71095E13       10.137500               .
+    3    X     .     .            3        9.68    5.2461667E13               .               .
+    4    .     X     X            1        3.23               .       11.950000        -1.76E14
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28    4.71162E13    5.41305E12     3.7388E13     6.0055E13           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22    -1.7186E14    1.01432E13      -1.86E14      -1.48E14           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000      -0.849118562       0.343961742
+x2      -0.849118562       1.000000000      -0.247258191
+x3       0.343961742      -0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                  4.7116179E13       10.688214    -1.718636E14
+COV       x1          2.9301078E25               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0    1.0288528E26
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0     3052.646893   4.7116179E13       10.688214    -1.718636E14
+          1     3026.651600   4.7116179E13       10.688214    -1.718636E14
+          2     3018.953424   4.7139089E13       10.603506    -1.715382E14
+          3     3017.718539   4.7122353E13       10.571685    -1.714268E14
+          4     3017.597083    4.711108E13       10.560585    -1.713983E14
+          5     3017.586085   4.7106523E13       10.556768    -1.713892E14
+          6     3017.585032   4.7104899E13       10.555485    -1.713853E14
+          7     3017.584924   4.7104348E13       10.555062    -1.713833E14
+          8     3017.584913   4.7104165E13       10.554923    -1.713824E14
+          9     3017.584912   4.7104105E13       10.554878     -1.71382E14
+         10     3017.584912   4.7104086E13       10.554864    -1.713818E14
+         11     3017.584912   4.7104079E13       10.554859    -1.713817E14
+         12     3017.584912   4.7104077E13       10.554858    -1.713817E14
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                  4.7104077E13       10.554858    -1.713817E14
+COV       x1          2.7797931E25    -6.457975E12    1.8031298E25
+COV       x2          -6.457975E12        2.015514    -3.516287E12
+COV       x3          1.8031298E25    -3.516287E12    9.7766857E25
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.S                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                     Missing Data Patterns
+ 
+                                                   -----------------Group Means----------------
+Group    x1    x2    x3        Freq     Percent              x1              x2              x3
+
+    1    X     X     X           21       67.74       -0.000927       10.809524        0.003433
+    2    X     X     .            4       12.90       -0.000942       10.137500               .
+    3    X     .     .            3        9.68       -0.001049               .               .
+    4    .     X     X            1        3.23               .       11.950000        0.003520
+    5    .     X     .            2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+x1                28    -0.0009423     0.0001083      -0.00120    -0.0007478           3       9.68
+x2                28      10.68821       1.37988       8.63000      14.03000           3       9.68
+x3                22       0.00344     0.0002029       0.00296       0.00372           9      29.03
+
+
+                 Pairwise Correlations
+ 
+                  x1                x2                x3
+
+x1       1.000000000       0.849118562       0.343961742
+x2       0.849118562       1.000000000       0.247258191
+x3       0.343961742       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                     -0.000942       10.688214        0.003437
+COV       x1          1.1720431E-8               0               0
+COV       x2                     0        1.904067               0
+COV       x3                     0               0    4.1154113E-8
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L             x1              x2              x3
+
+          0     -792.433047      -0.000942       10.688214        0.003437
+          1     -818.428340      -0.000942       10.688214        0.003437
+          2     -826.126516      -0.000943       10.603506        0.003431
+          3     -827.361401      -0.000942       10.571685        0.003429
+          4     -827.482857      -0.000942       10.560585        0.003428
+          5     -827.493855      -0.000942       10.556768        0.003428
+          6     -827.494909      -0.000942       10.555485        0.003428
+          7     -827.495016      -0.000942       10.555062        0.003428
+          8     -827.495027      -0.000942       10.554923        0.003428
+          9     -827.495028      -0.000942       10.554878        0.003428
+         10     -827.495028      -0.000942       10.554864        0.003428
+         11     -827.495029      -0.000942       10.554859        0.003428
+         12     -827.495029      -0.000942       10.554858        0.003428
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                x1              x2              x3
+
+MEAN                     -0.000942       10.554858        0.003428
+COV       x1          1.1119172E-8        0.000129    7.2125193E-9
+COV       x2              0.000129        2.015514     0.000070326
+COV       x3          7.2125193E-9     0.000070326    3.9106743E-8
+
+g=1
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.B                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                          Missing Data Patterns
+ 
+                   Run     Run                              -----------------Group Means----------------
+Group    Oxygen    Time    Pulse        Freq     Percent          Oxygen         RunTime        RunPulse
+
+    1    X         X       X              21       67.74       46.353810       10.809524      171.666667
+    2    X         X       .               4       12.90       47.109500       10.137500               .
+    3    X         .       .               3        9.68       52.461667               .               .
+    4    .         X       X               1        3.23               .       11.950000      176.000000
+    5    .         X       .               2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+Oxygen            28      47.11618       5.41305      37.38800      60.05500           3       9.68
+RunTime           28      10.68821       1.37988       8.63000      14.03000           3       9.68
+RunPulse          22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                    Pairwise Correlations
+ 
+                    Oxygen           RunTime          RunPulse
+
+Oxygen         1.000000000      -0.849118562      -0.343961742
+RunTime       -0.849118562       1.000000000       0.247258191
+RunPulse      -0.343961742       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_            Oxygen         RunTime        RunPulse
+
+MEAN                     47.116179       10.688214      171.863636
+COV       Oxygen         29.301078               0               0
+COV       RunTime                0        1.904067               0
+COV       RunPulse               0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L         Oxygen         RunTime        RunPulse
+
+          0      289.544782      47.116179       10.688214      171.863636
+          1      263.549489      47.116179       10.688214      171.863636
+          2      255.851312      47.139089       10.603506      171.538203
+          3      254.616428      47.122353       10.571685      171.426790
+          4      254.494971      47.111080       10.560585      171.398296
+          5      254.483973      47.106523       10.556768      171.389208
+          6      254.482920      47.104899       10.555485      171.385257
+          7      254.482813      47.104348       10.555062      171.383345
+          8      254.482801      47.104165       10.554923      171.382424
+          9      254.482800      47.104105       10.554878      171.381992
+         10      254.482800      47.104086       10.554864      171.381796
+         11      254.482800      47.104079       10.554859      171.381708
+         12      254.482800      47.104077       10.554858      171.381669
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_            Oxygen         RunTime        RunPulse
+
+MEAN                     47.104077       10.554858      171.381669
+COV       Oxygen         27.797931       -6.457975      -18.031298
+COV       RunTime        -6.457975        2.015514        3.516287
+COV       RunPulse      -18.031298        3.516287       97.766857
+
+g=2
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.B                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                          Missing Data Patterns
+ 
+                   Run     Run                              -----------------Group Means----------------
+Group    Oxygen    Time    Pulse        Freq     Percent          Oxygen         RunTime        RunPulse
+
+    1    X         X       X              21       67.74         4635381       10.809524      171.666667
+    2    X         X       .               4       12.90         4710950       10.137500               .
+    3    X         .       .               3        9.68         5246167               .               .
+    4    .         X       X               1        3.23               .       11.950000      176.000000
+    5    .         X       .               2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+Oxygen            28       4711618        541305       3738800       6005500           3       9.68
+RunTime           28      10.68821       1.37988       8.63000      14.03000           3       9.68
+RunPulse          22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                    Pairwise Correlations
+ 
+                    Oxygen           RunTime          RunPulse
+
+Oxygen         1.000000000      -0.849118562      -0.343961742
+RunTime       -0.849118562       1.000000000       0.247258191
+RunPulse      -0.343961742       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_            Oxygen         RunTime        RunPulse
+
+MEAN                       4711618       10.688214      171.863636
+COV       Oxygen      293010775595               0               0
+COV       RunTime                0        1.904067               0
+COV       RunPulse               0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L         Oxygen         RunTime        RunPulse
+
+          0      934.268608        4711618       10.688214      171.863636
+          1      908.273315        4711618       10.688214      171.863636
+          2      900.575138        4713909       10.603506      171.538203
+          3      899.340254        4712235       10.571685      171.426790
+          4      899.218797        4711108       10.560585      171.398296
+          5      899.207799        4710652       10.556768      171.389208
+          6      899.206746        4710490       10.555485      171.385257
+          7      899.206639        4710435       10.555062      171.383345
+          8      899.206627        4710416       10.554923      171.382424
+          9      899.206626        4710411       10.554878      171.381992
+         10      899.206626        4710409       10.554864      171.381796
+         11      899.206626        4710408       10.554859      171.381708
+         12      899.206626        4710408       10.554858      171.381669
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_            Oxygen         RunTime        RunPulse
+
+MEAN                       4710408       10.554858      171.381669
+COV       Oxygen      277979309317         -645797        -1803130
+COV       RunTime          -645797        2.015514        3.516287
+COV       RunPulse        -1803130        3.516287       97.766857
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.Z                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                      Missing Data Patterns
+ 
+                   Run                              -----------------Group Means----------------
+Group    z    u    Pulse        Freq     Percent               z               u        RunPulse
+
+    1    X    X    X              21       67.74        0.047619        2.179524      171.666667
+    2    X    X    .               4       12.90               0        1.507500               .
+    3    X    .    .               3        9.68       -0.333333               .               .
+    4    .    X    X               1        3.23               .        3.320000      176.000000
+    5    .    X    .               2        6.45               .        1.255000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+z                 28             0       1.01835      -1.00000       1.00000           3       9.68
+u                 28       2.05821       1.37988             0       5.40000           3       9.68
+RunPulse          22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                    Pairwise Correlations
+ 
+                         z                 u          RunPulse
+
+z              1.000000000       0.141472384      -0.437350416
+u              0.141472384       1.000000000       0.247258191
+RunPulse      -0.437350416       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_                 z               u        RunPulse
+
+MEAN                             0        2.058214      171.863636
+COV       z               1.037037               0               0
+COV       u                      0        1.904067               0
+COV       RunPulse               0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L              z               u        RunPulse
+
+          0      195.989596              0        2.058214      171.863636
+          1      189.034168              0        2.058214      171.863636
+          2      187.812161      -0.003565        2.053194      171.775272
+          3      187.642653      -0.004405        2.051934      171.722166
+          4      187.622688      -0.004603        2.051668      171.698683
+          5      187.620461      -0.004656        2.051612      171.689278
+          6      187.620215      -0.004672        2.051600      171.685655
+          7      187.620187      -0.004677        2.051597      171.684284
+          8      187.620184      -0.004679        2.051597      171.683770
+          9      187.620184      -0.004679        2.051596      171.683579
+         10      187.620184      -0.004679        2.051596      171.683509
+         11      187.620184      -0.004679        2.051596      171.683483
+         12      187.620184      -0.004679        2.051596      171.683473
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_                 z               u        RunPulse
+
+MEAN                     -0.004679        2.051596      171.683473
+COV       z               0.990164        0.186093       -4.485516
+COV       u               0.186093        1.836134        3.525130
+COV       RunPulse       -4.485516        3.525130       99.637120
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.N                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                            Missing Data Patterns
+ 
+                                                                -----------------Group Means----------------
+Group    base_val    a_b    ab_cdefg        Freq     Percent        base_val             a_b        ab_cdefg
+
+    1    X           X      X                 21       67.74       46.353810       10.809524      171.666667
+    2    X           X      .                  4       12.90       47.109500       10.137500               .
+    3    X           .      .                  3        9.68       52.461667               .               .
+    4    .           X      X                  1        3.23               .       11.950000      176.000000
+    5    .           X      .                  2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                ---Missing Values--
+Variable           N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+base_val          28      47.11618       5.41305      37.38800      60.05500           3       9.68
+a_b               28      10.68821       1.37988       8.63000      14.03000           3       9.68
+ab_cdefg          22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                    Pairwise Correlations
+ 
+                  base_val               a_b          ab_cdefg
+
+base_val       1.000000000      -0.849118562      -0.343961742
+a_b           -0.849118562       1.000000000       0.247258191
+ab_cdefg      -0.343961742       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_          base_val             a_b        ab_cdefg
+
+MEAN                     47.116179       10.688214      171.863636
+COV       base_val       29.301078               0               0
+COV       a_b                    0        1.904067               0
+COV       ab_cdefg               0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L       base_val             a_b        ab_cdefg
+
+          0      289.544782      47.116179       10.688214      171.863636
+          1      263.549489      47.116179       10.688214      171.863636
+          2      255.851312      47.139089       10.603506      171.538203
+          3      254.616428      47.122353       10.571685      171.426790
+          4      254.494971      47.111080       10.560585      171.398296
+          5      254.483973      47.106523       10.556768      171.389208
+          6      254.482920      47.104899       10.555485      171.385257
+          7      254.482813      47.104348       10.555062      171.383345
+          8      254.482801      47.104165       10.554923      171.382424
+          9      254.482800      47.104105       10.554878      171.381992
+         10      254.482800      47.104086       10.554864      171.381796
+         11      254.482800      47.104079       10.554859      171.381708
+         12      254.482800      47.104077       10.554858      171.381669
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_          base_val             a_b        ab_cdefg
+
+MEAN                     47.104077       10.554858      171.381669
+COV       base_val       27.797931       -6.457975      -18.031298
+COV       a_b            -6.457975        2.015514        3.516287
+COV       ab_cdefg      -18.031298        3.516287       97.766857
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.N                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                                Missing Data Patterns
+ 
+                                                                        -----------------Group Means----------------
+Group    base_valu    aval_chg1    a_b_c_d_e        Freq     Percent       base_valu       aval_chg1       a_b_c_d_e
+
+    1    X            X            X                  21       67.74       46.353810       10.809524      171.666667
+    2    X            X            .                   4       12.90       47.109500       10.137500               .
+    3    X            .            .                   3        9.68       52.461667               .               .
+    4    .            X            X                   1        3.23               .       11.950000      176.000000
+    5    .            X            .                   2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                 ---Missing Values--
+Variable            N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+base_valu          28      47.11618       5.41305      37.38800      60.05500           3       9.68
+aval_chg1          28      10.68821       1.37988       8.63000      14.03000           3       9.68
+a_b_c_d_e          22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                     Pairwise Correlations
+ 
+                  base_valu         aval_chg1         a_b_c_d_e
+
+base_valu       1.000000000      -0.849118562      -0.343961742
+aval_chg1      -0.849118562       1.000000000       0.247258191
+a_b_c_d_e      -0.343961742       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_          base_valu       aval_chg1       a_b_c_d_e
+
+MEAN                      47.116179       10.688214      171.863636
+COV       base_valu       29.301078               0               0
+COV       aval_chg1               0        1.904067               0
+COV       a_b_c_d_e               0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L      base_valu       aval_chg1       a_b_c_d_e
+
+          0      289.544782      47.116179       10.688214      171.863636
+          1      263.549489      47.116179       10.688214      171.863636
+          2      255.851312      47.139089       10.603506      171.538203
+          3      254.616428      47.122353       10.571685      171.426790
+          4      254.494971      47.111080       10.560585      171.398296
+          5      254.483973      47.106523       10.556768      171.389208
+          6      254.482920      47.104899       10.555485      171.385257
+          7      254.482813      47.104348       10.555062      171.383345
+          8      254.482801      47.104165       10.554923      171.382424
+          9      254.482800      47.104105       10.554878      171.381992
+         10      254.482800      47.104086       10.554864      171.381796
+         11      254.482800      47.104079       10.554859      171.381708
+         12      254.482800      47.104077       10.554858      171.381669
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_          base_valu       aval_chg1       a_b_c_d_e
+
+MEAN                      47.104077       10.554858      171.381669
+COV       base_valu       27.797931       -6.457975      -18.031298
+COV       aval_chg1       -6.457975        2.015514        3.516287
+COV       a_b_c_d_e      -18.031298        3.516287       97.766857
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.N                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                           Missing Data Patterns
+ 
+         Base     visit                                       -----------------Group Means----------------
+Group    Value    Number    chg_bl        Freq     Percent       BaseValue     visitNumber          chg_bl
+
+    1    X        X         X               21       67.74       46.353810       10.809524      171.666667
+    2    X        X         .                4       12.90       47.109500       10.137500               .
+    3    X        .         .                3        9.68       52.461667               .               .
+    4    .        X         X                1        3.23               .       11.950000      176.000000
+    5    .        X         .                2        6.45               .        9.885000               .
+
+
+                                        Univariate Statistics
+ 
+                                                                                   ---Missing Values--
+Variable              N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+BaseValue            28      47.11618       5.41305      37.38800      60.05500           3       9.68
+visitNumber          28      10.68821       1.37988       8.63000      14.03000           3       9.68
+chg_bl               22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                      Pairwise Correlations
+ 
+                    BaseValue       visitNumber            chg_bl
+
+BaseValue         1.000000000      -0.849118562      -0.343961742
+visitNumber      -0.849118562       1.000000000       0.247258191
+chg_bl           -0.343961742       0.247258191       1.000000000
+
+
+                 Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_            BaseValue     visitNumber          chg_bl
+
+MEAN                        47.116179       10.688214      171.863636
+COV       BaseValue         29.301078               0               0
+COV       visitNumber               0        1.904067               0
+COV       chg_bl                    0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L      BaseValue     visitNumber          chg_bl
+
+          0      289.544782      47.116179       10.688214      171.863636
+          1      263.549489      47.116179       10.688214      171.863636
+          2      255.851312      47.139089       10.603506      171.538203
+          3      254.616428      47.122353       10.571685      171.426790
+          4      254.494971      47.111080       10.560585      171.398296
+          5      254.483973      47.106523       10.556768      171.389208
+          6      254.482920      47.104899       10.555485      171.385257
+          7      254.482813      47.104348       10.555062      171.383345
+          8      254.482801      47.104165       10.554923      171.382424
+          9      254.482800      47.104105       10.554878      171.381992
+         10      254.482800      47.104086       10.554864      171.381796
+         11      254.482800      47.104079       10.554859      171.381708
+         12      254.482800      47.104077       10.554858      171.381669
+
+
+                    EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_            BaseValue     visitNumber          chg_bl
+
+MEAN                        47.104077       10.554858      171.381669
+COV       BaseValue         27.797931       -6.457975      -18.031298
+COV       visitNumber       -6.457975        2.015514        3.516287
+COV       chg_bl           -18.031298        3.516287       97.766857
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.N                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                           Missing Data Patterns
+ 
+         base             abcdefghi                            -----------------Group Means----------------
+Group    Value1    x_Y    Jk               Freq     Percent      baseValue1             x_Y     abcdefghiJk
+
+    1    X         X      X                  21       67.74       46.353810       10.809524      171.666667
+    2    X         X      .                   4       12.90       47.109500       10.137500               .
+    3    X         .      .                   3        9.68       52.461667               .               .
+    4    .         X      X                   1        3.23               .       11.950000      176.000000
+    5    .         X      .                   2        6.45               .        9.885000               .
+
+
+                                        Univariate Statistics
+ 
+                                                                                   ---Missing Values--
+Variable              N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+baseValue1           28      47.11618       5.41305      37.38800      60.05500           3       9.68
+x_Y                  28      10.68821       1.37988       8.63000      14.03000           3       9.68
+abcdefghiJk          22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                      Pairwise Correlations
+ 
+                   baseValue1               x_Y       abcdefghiJk
+
+baseValue1        1.000000000      -0.849118562      -0.343961742
+x_Y              -0.849118562       1.000000000       0.247258191
+abcdefghiJk      -0.343961742       0.247258191       1.000000000
+
+
+                 Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_           baseValue1             x_Y     abcdefghiJk
+
+MEAN                        47.116179       10.688214      171.863636
+COV       baseValue1        29.301078               0               0
+COV       x_Y                       0        1.904067               0
+COV       abcdefghiJk               0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L     baseValue1             x_Y     abcdefghiJk
+
+          0      289.544782      47.116179       10.688214      171.863636
+          1      263.549489      47.116179       10.688214      171.863636
+          2      255.851312      47.139089       10.603506      171.538203
+          3      254.616428      47.122353       10.571685      171.426790
+          4      254.494971      47.111080       10.560585      171.398296
+          5      254.483973      47.106523       10.556768      171.389208
+          6      254.482920      47.104899       10.555485      171.385257
+          7      254.482813      47.104348       10.555062      171.383345
+          8      254.482801      47.104165       10.554923      171.382424
+          9      254.482800      47.104105       10.554878      171.381992
+         10      254.482800      47.104086       10.554864      171.381796
+         11      254.482800      47.104079       10.554859      171.381708
+         12      254.482800      47.104077       10.554858      171.381669
+
+
+                    EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_           baseValue1             x_Y     abcdefghiJk
+
+MEAN                        47.104077       10.554858      171.381669
+COV       baseValue1        27.797931       -6.457975      -18.031298
+COV       x_Y               -6.457975        2.015514        3.516287
+COV       abcdefghiJk      -18.031298        3.516287       97.766857
+
+The MI Procedure
+
+                     Model Information
+
+Data Set                             WORK.N                 
+Method                               MCMC                   
+Multiple Imputation Chain            Single Chain           
+Initial Estimates for MCMC           EM Posterior Mode      
+Start                                Starting Value         
+Prior                                Jeffreys               
+Number of Imputations                0                      
+Number of Burn-in Iterations         200                    
+Number of Iterations                 100                    
+Seed for random number generator     1                      
+
+
+                                              Missing Data Patterns
+ 
+                                                                     -----------------Group Means----------------
+Group    Base_Val    RUN_PULSE    A_B_C_D        Freq     Percent        Base_Val       RUN_PULSE         A_B_C_D
+
+    1    X           X            X                21       67.74       46.353810       10.809524      171.666667
+    2    X           X            .                 4       12.90       47.109500       10.137500               .
+    3    X           .            .                 3        9.68       52.461667               .               .
+    4    .           X            X                 1        3.23               .       11.950000      176.000000
+    5    .           X            .                 2        6.45               .        9.885000               .
+
+
+                                       Univariate Statistics
+ 
+                                                                                 ---Missing Values--
+Variable            N          Mean       Std Dev       Minimum       Maximum       Count    Percent
+
+Base_Val           28      47.11618       5.41305      37.38800      60.05500           3       9.68
+RUN_PULSE          28      10.68821       1.37988       8.63000      14.03000           3       9.68
+A_B_C_D            22     171.86364      10.14324     148.00000     186.00000           9      29.03
+
+
+                     Pairwise Correlations
+ 
+                   Base_Val         RUN_PULSE           A_B_C_D
+
+Base_Val        1.000000000      -0.849118562      -0.343961742
+RUN_PULSE      -0.849118562       1.000000000       0.247258191
+A_B_C_D        -0.343961742       0.247258191       1.000000000
+
+
+                Initial Parameter Estimates for EM
+ 
+_TYPE_    _NAME_           Base_Val       RUN_PULSE         A_B_C_D
+
+MEAN                      47.116179       10.688214      171.863636
+COV       Base_Val        29.301078               0               0
+COV       RUN_PULSE               0        1.904067               0
+COV       A_B_C_D                 0               0      102.885281
+
+
+                        EM (MLE) Iteration History
+ 
+_Iteration_        -2 Log L       Base_Val       RUN_PULSE         A_B_C_D
+
+          0      289.544782      47.116179       10.688214      171.863636
+          1      263.549489      47.116179       10.688214      171.863636
+          2      255.851312      47.139089       10.603506      171.538203
+          3      254.616428      47.122353       10.571685      171.426790
+          4      254.494971      47.111080       10.560585      171.398296
+          5      254.483973      47.106523       10.556768      171.389208
+          6      254.482920      47.104899       10.555485      171.385257
+          7      254.482813      47.104348       10.555062      171.383345
+          8      254.482801      47.104165       10.554923      171.382424
+          9      254.482800      47.104105       10.554878      171.381992
+         10      254.482800      47.104086       10.554864      171.381796
+         11      254.482800      47.104079       10.554859      171.381708
+         12      254.482800      47.104077       10.554858      171.381669
+
+
+                   EM (MLE) Parameter Estimates
+ 
+_TYPE_    _NAME_           Base_Val       RUN_PULSE         A_B_C_D
+
+MEAN                      47.104077       10.554858      171.381669
+COV       Base_Val        27.797931       -6.457975      -18.031298
+COV       RUN_PULSE       -6.457975        2.015514        3.516287
+COV       A_B_C_D        -18.031298        3.516287       97.766857

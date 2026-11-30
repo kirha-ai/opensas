@@ -1,0 +1,274 @@
+Factor Scoring Example
+
+The FACTOR Procedure
+
+Input Data Type                 Raw Data
+Number of Records Read                12
+Number of Records Used                12
+N for Significance Tests              12
+Factor Scoring Example
+
+The FACTOR Procedure
+Initial Factor Method: Principal Components
+
+Prior Communality Estimates: ONE    
+
+
+
+Eigenvalues of the Correlation Matrix: Total = 5  Average = 1
+ 
+        Eigenvalue    Difference    Proportion    Cumulative
+
+   1    2.30930638    1.11710686        0.4619        0.4619
+   2    1.19219952    0.30997249        0.2384        0.7003
+   3    0.88222702    0.37965990        0.1764        0.8767
+   4    0.50256713    0.38886717        0.1005        0.9773
+   5    0.11369996                      0.0227        1.0000
+
+2 factors will be retained by the MINEIGEN criterion.
+
+
+
+             Factor Pattern
+ 
+                  Factor1         Factor2
+
+Age               0.29795         0.93675
+Weight            0.43282        -0.17750
+RunTime           0.91983         0.28782
+RunPulse          0.72671        -0.38191
+RestPulse         0.81179        -0.23344
+
+
+Variance Explained by Each Factor
+ 
+   Factor1         Factor2
+
+ 2.3093064       1.1921995
+
+
+               Final Communality Estimates: Total = 3.501506
+ 
+       Age          Weight         RunTime        RunPulse       RestPulse
+
+0.96628351      0.21883401      0.92893333      0.67396207      0.71349297
+Factor Scoring Example
+
+The FACTOR Procedure
+Rotation Method: Varimax
+
+
+    Orthogonal Transformation Matrix
+ 
+                       1               2
+
+       1         0.92536         0.37908
+       2        -0.37908         0.92536
+
+
+
+         Rotated Factor Pattern
+ 
+                  Factor1         Factor2
+
+Age              -0.07939         0.97979
+Weight            0.46780        -0.00018
+RunTime           0.74207         0.61503
+RunPulse          0.81725        -0.07792
+RestPulse         0.83969         0.09172
+
+
+Variance Explained by Each Factor
+ 
+   Factor1         Factor2
+
+ 2.1487753       1.3527306
+
+
+               Final Communality Estimates: Total = 3.501506
+ 
+       Age          Weight         RunTime        RunPulse       RestPulse
+
+0.96628351      0.21883401      0.92893333      0.67396207      0.71349297
+Factor Scoring Example
+
+The FACTOR Procedure
+Rotation Method: Varimax
+
+Scoring Coefficients Estimated by Regression
+
+
+
+Squared Multiple Correlations of the Variables with Each Factor
+ 
+   Factor1         Factor2
+
+ 1.0000000       1.0000000
+
+
+    Standardized Scoring Coefficients
+ 
+                  Factor1         Factor2
+
+Age              -0.17846         0.77600
+Weight            0.22987        -0.06672
+RunTime           0.27707         0.37440
+RunPulse          0.41263        -0.17714
+RestPulse         0.39952        -0.04793
+Factor Scoring Example
+Data Set from PROC FACTOR
+Obs   _TYPE_     _NAME_             Age       Weight      RunTime     RunPulse    RestPulse
+
+  1   MEAN                    42.416667    80.512500    10.648333   172.916667    55.666667
+  2   STD                      2.843120     6.766033     1.844416     8.918401     9.276886
+  3   N                       12.000000    12.000000    12.000000    12.000000    12.000000
+  4   CORR       Age           1.000000     0.012842     0.500466    -0.095309    -0.008042
+  5   CORR       Weight        0.012842     1.000000     0.263699     0.173122     0.239585
+  6   CORR       RunTime       0.500466     0.263699     1.000000     0.555529     0.661974
+  7   CORR       RunPulse     -0.095309     0.173122     0.555529     1.000000     0.485303
+  8   CORR       RestPulse    -0.008042     0.239585     0.661974     0.485303     1.000000
+  9   COMMUNAL                 0.966284     0.218834     0.928933     0.673962     0.713493
+ 10   PRIORS                   1.000000     1.000000     1.000000     1.000000     1.000000
+ 11   EIGENVAL                 2.309306     1.192200     0.882227     0.502567     0.113700
+ 12   UNROTATE   Factor1       0.297953     0.432815     0.919832     0.726712     0.811788
+ 13   UNROTATE   Factor2       0.936754    -0.177496     0.287825    -0.381905    -0.233436
+ 14   TRANSFOR   Factor1       0.925363    -0.379081            .            .            .
+ 15   TRANSFOR   Factor2       0.379081     0.925363            .            .            .
+ 16   PATTERN    Factor1      -0.079391     0.467797     0.742070     0.817246     0.839691
+ 17   PATTERN    Factor2       0.979786    -0.000177     0.615033    -0.077918     0.091720
+ 18   SCORE      Factor1      -0.178465     0.229872     0.277067     0.412635     0.399517
+ 19   SCORE      Factor2       0.776001    -0.066721     0.374398    -0.177135    -0.047931
+Factor Scoring Example
+Data Set from PROC SCORE
+                                Run    Rest     Run
+Obs   Age   Weight   Oxygen    Time   Pulse   Pulse    Factor1    Factor2
+
+  1    44    89.47   44.609   11.37      62     178    0.82129    0.35663
+  2    40    75.07   45.313   10.07      62     185    0.71173   -0.99605
+  3    44    85.84   54.297    8.65      45     156   -1.46064    0.36508
+  4    42    68.15   59.571    8.17      40     166   -1.76087   -0.27657
+  5    38    89.02   49.874    9.22      55     178    0.55819   -1.67684
+  6    47    77.45   44.811   11.63      58     176   -0.00113    1.40715
+  7    40    75.98   45.681   11.95      70     176    0.95318   -0.48598
+  8    43    81.19   49.091   10.85      64     162   -0.12951    0.36724
+  9    44    81.42   39.442   13.08      63     174    0.66267    0.85740
+ 10    38    81.87   60.055    8.63      48     170   -0.44496   -1.53103
+ 11    44    73.03   50.541   10.13      45     168   -1.11832    0.55349
+ 12    45    87.66   37.388   14.03      56     186    1.20836    1.05948
+Regression Scoring Example
+
+The REG Procedure
+Model: OxyHat
+Dependent Variable: Oxygen
+
+Number of Observations Read 12
+Number of Observations Used 12
+
+Analysis of Variance
+
+Sum of Mean
+Source DF Squares Square F Value Pr > F
+
+Model 5 509.62201 101.92440 15.80 0.0021
+Error 6 38.70060 6.45010
+Corrected Total 11 548.32261
+
+Root MSE 2.53970 R-Square 0.9294
+Dependent Mean 48.38942 Adj R-Sq 0.8706
+Coeff Var 5.24847
+
+Parameter Estimates
+
+Parameter Standard
+Variable DF Estimate Error t Value Pr > |t|
+
+Intercept 1 151.91550 31.04738 4.89 0.0027
+Age 1 -0.63045 0.42503 -1.48 0.1885
+Weight 1 -0.10586 0.11869 -0.89 0.4068
+RunTime 1 -1.75698 0.93844 -1.87 0.1103
+RunPulse 1 -0.22891 0.12169 -1.88 0.1090
+RestPulse 1 -0.17910 0.13005 -1.38 0.2176
+Regression Scoring Example
+OUTEST= Data Set from PROC REG
+                                                                                                          Rest
+Obs   _MODEL_   _TYPE_   _DEPVAR_    _RMSE_   Intercept        Age     Weight    RunTime   RunPulse      Pulse   Oxygen
+
+  1   OxyHat    PARMS    Oxygen     2.53970     151.916   -0.63045   -0.10586   -1.75698   -0.22891   -0.17910       -1
+Regression Scoring Example
+Predicted Scores for Regression
+                                Run    Rest     Run
+Obs   Age   Weight   Oxygen    Time   Pulse   Pulse    OxyHat
+
+  1    44    89.47   44.609   11.37      62     178   42.8771
+  2    40    75.07   45.313   10.07      62     185   47.6050
+  3    44    85.84   54.297    8.65      45     156   56.1211
+  4    42    68.15   59.571    8.17      40     166   58.7044
+  5    38    89.02   49.874    9.22      55     178   51.7386
+  6    47    77.45   44.811   11.63      58     176   42.9756
+  7    40    75.98   45.681   11.95      70     176   44.8329
+  8    43    81.19   49.091   10.85      64     162   48.6020
+  9    44    81.42   39.442   13.08      63     174   41.4613
+ 10    38    81.87   60.055    8.63      48     170   56.6171
+ 11    44    73.03   50.541   10.13      45     168   52.1299
+ 12    45    87.66   37.388   14.03      56     186   37.0080
+Regression Scoring Example
+Negative Residual Scores for Regression
+                                Run    Rest     Run
+Obs   Age   Weight   Oxygen    Time   Pulse   Pulse     OxyHat
+
+  1    44    89.47   44.609   11.37      62     178   -1.73195
+  2    40    75.07   45.313   10.07      62     185    2.29197
+  3    44    85.84   54.297    8.65      45     156    1.82407
+  4    42    68.15   59.571    8.17      40     166   -0.86657
+  5    38    89.02   49.874    9.22      55     178    1.86460
+  6    47    77.45   44.811   11.63      58     176   -1.83542
+  7    40    75.98   45.681   11.95      70     176   -0.84811
+  8    43    81.19   49.091   10.85      64     162   -0.48897
+  9    44    81.42   39.442   13.08      63     174    2.01935
+ 10    38    81.87   60.055    8.63      48     170   -3.43787
+ 11    44    73.03   50.541   10.13      45     168    1.58892
+ 12    45    87.66   37.388   14.03      56     186   -0.38002
+Regression Scoring Example
+New Raw Data Set to be Scored
+                                Run    Rest     Run
+Obs   Age   Weight   Oxygen    Time   Pulse   Pulse
+
+  1    45    66.45   44.754   11.12      51     176
+  2    47    79.15   47.273   10.60      47     162
+  3    54    83.12   51.855   10.33      50     166
+  4    49    81.42   49.156    8.95      44     180
+Regression Scoring Example
+Predicted Scores for Regression
+for Additional Data from FITNESS2
+                                Run    Rest     Run
+Obs   Age   Weight   Oxygen    Time   Pulse   Pulse    OxyHat
+
+  1    45    66.45   44.754   11.12      51     176   47.5507
+  2    47    79.15   47.273   10.60      47     162   49.7802
+  3    54    83.12   51.855   10.33      50     166   43.9682
+  4    49    81.42   49.156    8.95      44     180   47.5949
+Constructed Scoring Example
+Scoring Coefficients
+                                         Run     Run    Rest
+Obs   _type_   _name_    Age   Weight   Time   Pulse   Pulse
+
+  1   SCORE    AGE_WGT     1       -1      0       0       0
+  2   SCORE    RUN_RST     0        0      0       1      -1
+  3   SCORE    TOTAL       1        1      1       1       1
+Constructed Scoring Example
+Scored Data
+                                Run    Rest     Run
+Obs   Age   Weight   Oxygen    Time   Pulse   Pulse   AGE_WGT   RUN_RST    TOTAL
+
+  1    44    89.47   44.609   11.37      62     178    -45.47       116   384.84
+  2    40    75.07   45.313   10.07      62     185    -35.07       123   372.14
+  3    44    85.84   54.297    8.65      45     156    -41.84       111   339.49
+  4    42    68.15   59.571    8.17      40     166    -26.15       126   324.32
+  5    38    89.02   49.874    9.22      55     178    -51.02       123   369.24
+  6    47    77.45   44.811   11.63      58     176    -30.45       118   370.08
+  7    40    75.98   45.681   11.95      70     176    -35.98       106   373.93
+  8    43    81.19   49.091   10.85      64     162    -38.19        98   361.04
+  9    44    81.42   39.442   13.08      63     174    -37.42       111   375.50
+ 10    38    81.87   60.055    8.63      48     170    -43.87       122   346.50
+ 11    44    73.03   50.541   10.13      45     168    -29.03       123   340.16
+ 12    45    87.66   37.388   14.03      56     186    -42.66       130   388.69

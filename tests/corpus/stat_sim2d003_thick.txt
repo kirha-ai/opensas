@@ -1,0 +1,26 @@
+Using PROC SIM2D for Spatial Simulation
+
+The SIM2D Procedure
+Simulation: SIM1, Dependent Variable: Thick
+
+Number of Observations Read          75
+Number of Observations Used          75
+
+
+       Simulation Information
+
+Simulation Grid Points             25
+Type                      Conditional
+Number of Realizations            100
+
+
+Covariance Model Information
+
+Type                Gaussian
+Sill                  7.4599
+Range                30.1111
+Effective Range    52.153955
+Nugget Effect           1E-8
+
+gxc=0 gyc=0 n=100 mean=40.6268569 std= 0.5017187 max=41.7791959
+gxc=75 gyc=75 n=100 mean=40.1087879 std= 0.0022770 max=40.1150259

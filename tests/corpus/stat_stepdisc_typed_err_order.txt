@@ -1,0 +1,4 @@
+# corpus assertions
+empty-listing
+stderr-count 1 Within-class CSSCP matrix missing for CLASS=2 in DATA= data set or BY group.
+stderr-count 0 Within-class N missing

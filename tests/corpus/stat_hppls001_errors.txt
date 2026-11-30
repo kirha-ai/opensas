@@ -1,0 +1,46 @@
+P7 by not sorted desc
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+P9 empty
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.E    V9        Input    On Client
+P16 all missing
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.M    V9        Input    On Client
+

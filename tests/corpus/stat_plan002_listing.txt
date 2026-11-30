@@ -1,0 +1,568 @@
+
+Completely Randomized Design
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+Unit            12          12    Random 
+
+
+----------------Unit---------------
+
+ 8  5  1  4  6  2 12  7  3  9 10 11
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+Drug             4           4    Random 
+
+
+--Drug-
+
+3 2 4 1
+
+The PLAN Procedure
+
+Factor         Select      Levels     Order
+
+Replicate           3           3    Ordered
+Drug                4           4    Random 
+
+
+Replicate      --Drug-
+
+        1      3 2 4 1
+        2      1 2 4 3
+        3      4 1 2 3
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+A                2           2    Ordered
+B                3           3    Ordered
+C                2           2    Ordered
+
+
+       A        B      -C-
+
+       1        1      1 2
+                2      1 2
+                3      1 2
+       2        1      1 2
+                2      1 2
+                3      1 2
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+A                2           2    Random 
+B                3           3    Random 
+C                2           2    Random 
+
+
+       A        B      -C-
+
+       2        3      2 1
+                1      2 1
+                2      1 2
+       1        2      1 2
+                3      1 2
+                1      2 1
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+a                2           2    Random 
+b                2           2    Random 
+c                2           2    Random 
+d                3           3    Random 
+
+
+       a        b        c      --d--
+
+       2        2        2      1 3 2
+                         1      2 1 3
+                1        2      1 2 3
+                         1      2 1 3
+       1        1        1      3 2 1
+                         2      1 3 2
+                2        2      2 3 1
+                         1      2 3 1
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+Row              4           4    Ordered
+Col              4           4    Ordered
+
+
+                    Treatment Factors
+ 
+                                             Initial Block
+Factor      Select      Levels     Order     / Increment
+
+Tmt              4           4    Cyclic     (1 2 3 4) / 1
+
+
+     Row      --Col--      --Tmt--
+
+       1      1 2 3 4      1 2 3 4
+       2      1 2 3 4      2 3 4 1
+       3      1 2 3 4      3 4 1 2
+       4      1 2 3 4      4 1 2 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+Block            7           7    Ordered
+Plot             3           3    Ordered
+
+
+                   Treatment Factors
+ 
+                                             Initial
+                                             Block /
+Factor      Select      Levels     Order     Increment
+
+Tmt              3           7    Cyclic     (1 2 4) / 1
+
+
+   Block      --Plot-      -Tmt-
+
+       1      1  2  3      1 2 4
+       2      1  2  3      2 3 5
+       3      1  2  3      3 4 6
+       4      1  2  3      4 5 7
+       5      1  2  3      5 6 1
+       6      1  2  3      6 7 2
+       7      1  2  3      7 1 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+Block            4           4    Ordered
+Plot             3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+Tmt              3           4    Comb   
+
+
+   Block      --Plot-      -Tmt-
+
+       1      3  1  2      1 2 3
+       2      1  3  2      1 2 4
+       3      3  1  2      1 3 4
+       4      1  2  3      2 3 4
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+p                3           3    Perm   
+
+
+--p--
+
+1 2 3
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+c                2           4    Comb   
+
+
+-c-
+
+1 2
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+r                5           5    Random 
+
+
+----r----
+
+5 1 2 4 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+Unit             8           8    Random 
+
+
+                        Treatment Factors
+ 
+                                             Initial Block
+Factor      Select      Levels     Order     / Increment
+
+T1               8           8    Cyclic     (1 1 2 2 1 1 2 2) / 1
+T2               8           8    Cyclic     (1 2 1 2 1 2 1 2) / 1
+
+
+------Unit-----      -------T1------      -------T2------
+
+8 7 1 5 2 3 6 4      1 1 2 2 1 1 2 2      1 2 1 2 1 2 1 2
+
+The PLAN Procedure
+
+                Plot Factors
+ 
+Factor         Select      Levels     Order
+
+Replicate           3           3    Ordered
+Drug                4           4    Random 
+
+
+             Treatment Factors
+ 
+Factor         Select      Levels     Order
+
+Treatment           4           4    Random 
+
+
+Replicate      --Drug-      --Treatment--
+
+        1      3 1 2 4      2   1   3   4
+        2      4 3 2 1      4   1   2   3
+        3      3 2 4 1      1   4   2   3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+Drug             4           4    Random 
+
+
+             Treatment Factors
+ 
+Factor         Select      Levels     Order
+
+Treatment           4           4    Random 
+
+
+--Drug-      --Treatment--
+
+3 1 2 4      2   1   3   4
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                4           4    Ordered
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                4           4    Random 
+
+
+       a      ---b---      ---t---
+
+       1      1 2 3 4      3 2 4 1
+       2      1 2 3 4      1 2 4 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           6    Random 
+
+
+       a      --b--      --t--
+
+       1      2 3 1      2 1 3
+       2      3 1 2      6 1 2
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                5           5    Random 
+
+
+       a      --b--      --t--
+
+       1      2 3 1      2 1 3
+       2      3 1 2      5 1 2
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+u                3           3    Random 
+
+
+       a      --b--      --t--      --u--
+
+       1      2 1 3      1 2 3      2 1 3
+       2      3 2 1      2 3 1      3 1 2
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+                   Treatment Factors
+ 
+                                             Initial
+                                             Block /
+Factor      Select      Levels     Order     Increment
+
+t                3           3    Cyclic     (1 2 3) / 1
+u                3           3    Random                
+
+
+       a      --b--      --t--      --u--
+
+       1      2 3 1      1 2 3      1 2 3
+       2      3 1 2      2 3 1      3 1 2
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+u                3           3    Ordered
+
+
+       a      --b--      --t--      --u--
+
+       1      2 3 1      1 2 3      1 2 3
+       2      3 1 2      3 1 2      1 2 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Random 
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+
+
+       a      --b--      --t--
+
+       2      1 2 3      2 1 3
+       1      3 1 2      3 1 2
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           5    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+
+
+       a      --b--      --t--
+
+       1      4 1 3      1 2 3
+       2      5 1 4      3 1 2
+
+The PLAN Procedure
+
+                      Plot Factors
+ 
+                                             Initial
+                                             Block /
+Factor      Select      Levels     Order     Increment
+
+a                2           2    Ordered               
+b                3           3    Cyclic     (1 2 3) / 1
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+
+
+       a      --b--      --t--
+
+       1      1 2 3      2 1 3
+       2      2 3 1      1 2 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Perm   
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+
+
+       a      --b--      --t--
+
+       1      1 2 3      2 1 3
+       2      1 3 2      1 2 3
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+
+
+       a      --b--      --t--
+
+       1      2 3 1      1 2 3
+       2      3 1 2      3 1 2
+
+The PLAN Procedure
+
+              Plot Factors
+ 
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+b                3           3    Random 
+
+
+            Treatment Factors
+ 
+Factor      Select      Levels     Order
+
+t                3           3    Random 
+
+
+       a      --b--      --t--
+
+       1      2 3 1      1 2 3
+       2      3 1 2      3 1 2
+
+Completely Randomized Design
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+a                2           2    Ordered
+
+
+-a-
+
+1 2
+
+Completely Randomized Design
+
+The PLAN Procedure
+
+Factor      Select      Levels     Order
+
+b                3           3    Ordered
+
+
+--b--
+
+1 2 3

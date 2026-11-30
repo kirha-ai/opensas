@@ -1,0 +1,353 @@
+P1 numeric class unformatted
+
+The HPREG Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+          Data Access Information
+ 
+Data           Engine    Role     Path
+
+WORK.SAMPLE    V9        Input    On Client
+
+
+          Model Information
+
+Data Source               WORK.SAMPLE
+Dependent Variable        y          
+Class Parameterization    GLM        
+
+
+Number of Observations Read              12
+Number of Observations Used              12
+
+
+   Class Level Information
+ 
+Class    Levels    Values
+
+z             5    1 2 3 4 5 
+
+
+           Dimensions
+
+Number of Effects              3
+Number of Parameters           7
+
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   5      601.32187      120.26437     200.73    <.0001
+Error                   6        3.59480        0.59913                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE        0.77404
+R-Square        0.99406
+Adj R-Sq        0.98911
+AIC            11.53498
+AICC           39.53498
+SBC             0.44442
+ASE             0.29957
+
+
+                         Parameter Estimates
+ 
+                                       Standard
+Parameter    DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept     1        5.160550        1.395908       3.70      0.0101
+x             1        1.733945        0.128413      13.50      <.0001
+z 1           1       -2.873089        1.211824      -2.37      0.0555
+z 2           1       -3.463303        1.047833      -3.31      0.0163
+z 3           1       -0.120795        0.767500      -0.16      0.8801
+z 4           1       -1.133028        0.776696      -1.46      0.1949
+z 5           0               0               .        .         .    
+P2 char class FORMAT statement merging
+
+The HPREG Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+          Data Access Information
+ 
+Data           Engine    Role     Path
+
+WORK.SAMPLE    V9        Input    On Client
+
+
+          Model Information
+
+Data Source               WORK.SAMPLE
+Dependent Variable        y          
+Class Parameterization    GLM        
+
+
+Number of Observations Read              12
+Number of Observations Used              12
+
+
+      Class Level Information
+ 
+Class    Levels    Values
+
+group         2    Group one Grp 2 
+
+
+           Dimensions
+
+Number of Effects              3
+Number of Parameters           4
+
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   2      591.33274      295.66637     195.89    <.0001
+Error                   9       13.58393        1.50933                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE        1.22855
+R-Square        0.97754
+Adj R-Sq        0.97255
+AIC            21.48777
+AICC           27.20206
+SBC             8.94249
+ASE             1.13199
+
+
+                            Parameter Estimates
+ 
+                                             Standard
+Parameter          DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept           1        1.168979        0.972381       1.20      0.2600
+x                   1        2.045658        0.103970      19.68      <.0001
+group Group one     1        0.676365        0.761366       0.89      0.3975
+group Grp 2         0               0               .        .         .    
+P3 numeric class user format
+
+The HPREG Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+          Data Access Information
+ 
+Data           Engine    Role     Path
+
+WORK.SAMPLE    V9        Input    On Client
+
+
+          Model Information
+
+Data Source               WORK.SAMPLE
+Dependent Variable        y          
+Class Parameterization    GLM        
+
+
+Number of Observations Read              12
+Number of Observations Used              12
+
+
+    Class Level Information
+ 
+Class    Levels    Values
+
+z             3    high low mid 
+
+
+           Dimensions
+
+Number of Effects              3
+Number of Parameters           5
+
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   3      590.25229      196.75076     107.34    <.0001
+Error                   8       14.66438        1.83305                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE        1.35390
+R-Square        0.97576
+Adj R-Sq        0.96667
+AIC            24.40618
+AICC           34.40618
+SBC            12.34580
+ASE             1.22203
+
+
+                         Parameter Estimates
+ 
+                                       Standard
+Parameter    DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept     1        1.956119        1.382378       1.42      0.1948
+x             1        2.006856        0.194175      10.34      <.0001
+z high        1       -0.022969        1.117142      -0.02      0.9841
+z low         1       -0.305451        1.265372      -0.24      0.8153
+z mid         0               0               .        .         .    
+P4 format attached in data
+
+The HPREG Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+         Data Access Information
+ 
+Data         Engine    Role     Path
+
+WORK.FMTD    V9        Input    On Client
+
+
+         Model Information
+
+Data Source               WORK.FMTD
+Dependent Variable        y        
+Class Parameterization    GLM      
+
+
+Number of Observations Read              12
+Number of Observations Used              12
+
+
+      Class Level Information
+ 
+Class    Levels    Values
+
+group         2    Group one Grp 2 
+
+
+           Dimensions
+
+Number of Effects              3
+Number of Parameters           4
+
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   2      591.33274      295.66637     195.89    <.0001
+Error                   9       13.58393        1.50933                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE        1.22855
+R-Square        0.97754
+Adj R-Sq        0.97255
+AIC            21.48777
+AICC           27.20206
+SBC             8.94249
+ASE             1.13199
+
+
+                            Parameter Estimates
+ 
+                                             Standard
+Parameter          DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept           1        1.168979        0.972381       1.20      0.2600
+x                   1        2.045658        0.103970      19.68      <.0001
+group Group one     1        0.676365        0.761366       0.89      0.3975
+group Grp 2         0               0               .        .         .    
+P5 both classes
+
+The HPREG Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+         Data Access Information
+ 
+Data         Engine    Role     Path
+
+WORK.FMTD    V9        Input    On Client
+
+
+         Model Information
+
+Data Source               WORK.FMTD
+Dependent Variable        y        
+Class Parameterization    GLM      
+
+
+Number of Observations Read              12
+Number of Observations Used              12
+
+
+      Class Level Information
+ 
+Class    Levels    Values
+
+z             3    high low mid    
+group         2    Group one Grp 2 
+
+
+           Dimensions
+
+Number of Effects              4
+Number of Parameters           7
+
+
+                            Analysis of Variance
+ 
+                                  Sum of           Mean
+Source                 DF        Squares         Square    F Value    Pr > F
+
+Model                   4      592.23103      148.05776      81.70    <.0001
+Error                   7       12.68563        1.81223                     
+Corrected Total        11      604.91667                                    
+
+
+Root MSE        1.34619
+R-Square        0.97903
+Adj R-Sq        0.96705
+AIC            24.66676
+AICC           41.46676
+SBC            13.09130
+ASE             1.05714
+
+
+                            Parameter Estimates
+ 
+                                             Standard
+Parameter          DF        Estimate           Error    t Value    Pr > |t|
+
+Intercept           1        1.790423        1.383624       1.29      0.2367
+x                   1        1.938931        0.203719       9.52      <.0001
+z high              1        0.304650        1.154182       0.26      0.7994
+z low               1       -0.981957        1.414968      -0.69      0.5101
+z mid               0               0               .        .         .    
+group Group one     1        1.000694        0.957664       1.04      0.3308
+group Grp 2         0               0               .        .         .    

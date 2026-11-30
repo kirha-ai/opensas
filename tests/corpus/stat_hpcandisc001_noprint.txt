@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 1 NOTE: The HPCANDISC procedure is executing in single-machine mode.
+stderr-count 1 WARNING: 1 observations in DATA= data set or BY group will not be included in the analysis due to missing values.
+stderr-count 1 WARNING: 1 observations in DATA= data set or BY group are excluded from the development of the classification criterion due to missing values on CLASS variable.
+stderr-count 1 WARNING: A total of 2 of the 15 observations in the DATA= data set were excluded (frequency sum = 13).
+stderr-count 1 NOTE: The data set WORK.O8 has 15 observations and 2 variables.

@@ -20,7 +20,11 @@
    oob2: `a +99 b` on "12 34" alone             → step ends, NO obs (no crash).
    flow1: `+99 a` on "12" / "77"                → a=77 (flowed to the next record).
    flow2: `a +99 b` on "12 34" / "88"           → a=12, b=88 (flowed).
-   ctrl: `a +2 b` on "1  22" (in range)          → a=1, b=22 (normal skip, unchanged). */
+   ctrl: `a +2 b` on "1  22" (in range)          → a=1, b=2 (normal skip).
+   STAT-INPUT-001 corrected ctrl: list input leaves the pointer one column PAST
+   the delimiter (col 3), +2 → col 5, so b reads "2" — real SAS 9.4 2026-11-29
+   prints a=1 b=2 with COLUMN= 7; the earlier expected b=22 had the pointer ON
+   the delimiter. */
 data oob1;
   input +99 a;
   datalines;

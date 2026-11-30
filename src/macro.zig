@@ -608,7 +608,10 @@ fn seedAutomatics(st: *State) Error!void {
     try st.setVar("sysindex", "0");
     try st.setVar("sysmacroname", "");
     try st.setVar("sysparm", functions.sysparm_text); // GAP-sysparm-opt: the shared session value (reads are live — getVar)
-    try st.setVar("sysver", "9.4");
+    try st.setVar("sysver", "9.4"); // language compatibility, not runtime identity
+    // STAT-COMMON-001: report the actual OpenSAS build, never a SAS build ID.
+    // Reuse the CLI's -Dversion / git describe / dev metadata on every target.
+    try st.setVar("sysvlong4", "opensas " ++ @import("build_options").version);
     try st.setVar("sysscp", switch (@import("builtin").os.tag) {
         .windows => "WIN X64",
         .macos => "MAC",
@@ -2145,6 +2148,7 @@ fn upperDup(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
 fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) Error!usize {
     var k = skipWs(src, from);
     var path: []const u8 = "";
+    const bare = !(k < src.len and (src[k] == '"' or src[k] == '\''));
     if (k < src.len and (src[k] == '"' or src[k] == '\'')) {
         const q = src[k];
         k += 1;
@@ -2161,6 +2165,9 @@ fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     while (k < src.len and src[k] != ';') k += 1;
     if (k < src.len) k += 1; // consume the terminating `;`
 
+    if (bare) {
+        if (st.fileref_fn) |resolve| path = resolve(path) orelse path;
+    }
     if (readFileText(st.a, path)) |text| {
         try process(st, text, out); // splice + expand the included source in place
     } else {
@@ -3740,7 +3747,7 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     }
     // BUG-badaritywrongtype: dispatch now aborts the DATA step on a wrong-arity
     // call, but the %SYSFUNC boundary must keep real SAS's macro semantics —
-    // oracle (sasrun 2026-10-31): `%put x=%sysfunc(abs(1,2));` logs "ERROR: The
+    // SAS 9.4 reference (2026-10-31): `%put x=%sysfunc(abs(1,2));` logs "ERROR: The
     // function ABS referenced by the %SYSFUNC or %QSYSFUNC macro function has
     // too many arguments." and STILL runs later steps (`data _null_; put
     // 'stepran';` printed, rc 2). So the swallow stays, but the hard step error
@@ -7873,4 +7880,21 @@ test "BUG-sysfuncmissingdot: %sysfunc maps bare `.`/`.A`–`.Z` to numeric missi
     try std.testing.expectEqualStrings("2", try expand(a, "%sysfunc(n(1,.,3))", &d4));
     try std.testing.expectEqualStrings("4", try expand(a, "%sysfunc(sum(1,.,3))", &d4));
     try std.testing.expectEqualStrings("", try d4.render());
+}
+
+test "STAT-COMMON-001: runtime identity reaches macro expansion and SYMGET" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    functions.unbindLibrary();
+    defer functions.clearLetVars();
+    const expected = "opensas " ++ @import("build_options").version;
+    try std.testing.expect(@import("build_options").version.len > 0);
+    try std.testing.expectEqualStrings(expected, try expand(a, "&SYSVLONG4", &diags));
+    var pdv = Pdv.init(a);
+    var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = &diags };
+    try std.testing.expectEqualStrings(expected, (try functions.dispatch(&ev, "symget", &.{.{ .str = "SySvLoNg4" }})).str);
+    try std.testing.expectEqualStrings("9.4", (try functions.dispatch(&ev, "symget", &.{.{ .str = "sysver" }})).str);
+    try std.testing.expectEqualStrings("", try diags.render());
 }

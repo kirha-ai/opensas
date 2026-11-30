@@ -1,0 +1,163 @@
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+          Data Access Information
+ 
+Data           Engine    Role     Path
+
+WORK.SAMPLE    V9        Input    On Client
+
+
+                Model Information
+
+Data Source                 WORK.SAMPLE          
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+                Dimensions
+
+Number of Response Variables             3
+Number of Effects                       27
+Number of Predictor Parameters          27
+Number of Factors                       15
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       97.46068       97.46068       41.91546       41.91546
+        2        2.18296       99.64365       24.24355       66.15900
+        3        0.17806       99.82170       24.53393       90.69293
+        4        0.11973       99.94143        3.78978       94.48271
+        5        0.04146       99.98289        1.00454       95.48725
+        6        0.01058       99.99347        2.28084       97.76809
+        7        0.00168       99.99515        1.16935       98.93744
+        8     0.00097586       99.99613        0.50410       99.44153
+        9        0.00142       99.99755        0.12292       99.56446
+       10     0.00097037       99.99852        0.11027       99.67472
+       11     0.00032725       99.99884        0.15227       99.82699
+       12     0.00029338       99.99914        0.12907       99.95606
+       13     0.00024792       99.99939        0.03121       99.98727
+       14     0.00042742       99.99981        0.00651       99.99378
+       15     0.00018639      100.00000        0.00622      100.00000
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+             Data Access Information
+ 
+Data                  Engine    Role     Path
+
+WORK.SPECTRA_TWICE    V9        Input    On Client
+
+copy=1
+
+The HPPLS Procedure
+
+                Model Information
+
+Data Source                 WORK.SPECTRA_TWICE   
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+                Dimensions
+
+Number of Response Variables             3
+Number of Effects                       27
+Number of Predictor Parameters          27
+Number of Factors                       15
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       97.46068       97.46068       41.91546       41.91546
+        2        2.18296       99.64365       24.24355       66.15900
+        3        0.17806       99.82170       24.53393       90.69293
+        4        0.11973       99.94143        3.78978       94.48271
+        5        0.04146       99.98289        1.00454       95.48725
+        6        0.01058       99.99347        2.28084       97.76809
+        7        0.00168       99.99515        1.16935       98.93744
+        8     0.00097586       99.99613        0.50410       99.44153
+        9        0.00142       99.99755        0.12292       99.56446
+       10     0.00097037       99.99852        0.11027       99.67472
+       11     0.00032725       99.99884        0.15227       99.82699
+       12     0.00029338       99.99914        0.12907       99.95606
+       13     0.00024792       99.99939        0.03121       99.98727
+       14     0.00042742       99.99981        0.00651       99.99378
+       15     0.00018639      100.00000        0.00622      100.00000
+
+copy=2
+
+The HPPLS Procedure
+
+                Model Information
+
+Data Source                 WORK.SPECTRA_TWICE   
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+                Dimensions
+
+Number of Response Variables             3
+Number of Effects                       27
+Number of Predictor Parameters          27
+Number of Factors                       15
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       97.46068       97.46068       41.91546       41.91546
+        2        2.18296       99.64365       24.24355       66.15900
+        3        0.17806       99.82170       24.53393       90.69293
+        4        0.11973       99.94143        3.78978       94.48271
+        5        0.04146       99.98289        1.00454       95.48725
+        6        0.01058       99.99347        2.28084       97.76809
+        7        0.00168       99.99515        1.16935       98.93744
+        8     0.00097586       99.99613        0.50410       99.44153
+        9        0.00142       99.99755        0.12292       99.56446
+       10     0.00097037       99.99852        0.11027       99.67472
+       11     0.00032725       99.99884        0.15227       99.82699
+       12     0.00029338       99.99914        0.12907       99.95606
+       13     0.00024792       99.99939        0.03121       99.98727
+       14     0.00042742       99.99981        0.00651       99.99378
+       15     0.00018639      100.00000        0.00622      100.00000

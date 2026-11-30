@@ -1,0 +1,9 @@
+# corpus assertions
+empty-listing
+stderr-count 1 WARNING(L7): m < n for a: setting m = n.
+stderr-count 1 m < n for t: setting m = n.
+stderr-count 1 Truncating non-integer n value for c.
+stderr-count 1 Truncating non-integer m value for d.
+stderr-count 1 Truncating non-integer n value for e.
+stderr-count 1 Truncating non-integer m value for e.
+stderr-count 1 The data set WORK.O has 2 observations and 1 variables.

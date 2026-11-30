@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: NULLDISCPROPRATIO= other than 1 is not available for METHOD=CONNOR or METHOD=MIETTINEN
+stderr-count 1 PROC POWER: NPAIRS is not available as a result option for METHOD=EXACT
+stderr-count 1 PROC POWER: METHOD=CONNOR and METHOD=MIETTINEN are valid only for DIST=NORMAL
+stderr-count 1 PROC POWER: specify exactly one PAIREDFREQ effect parameterization (p.7784)
+stderr-count 4 ERROR

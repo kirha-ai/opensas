@@ -1,0 +1,63 @@
+A1 n=2
+A1E i=1 v=a
+A1E i=2 v=b
+A2 n=1
+A3 tot=1
+A4 tot=2
+A5 tot=3
+A6 n=2
+A7 n=0
+A8 n=2
+A9 n=2
+A10 n=2
+A11 n=3
+A11E v=z
+A11E v=w
+A11E v=a
+A15 a=1 b=2 _ERROR_=0 _N_=1
+A16 a=1 b=2 _ERROR_=0 _N_=1
+A17 a=1 s=x b=2 t=y _ERROR_=0 _N_=1
+A18 a=1.500 b=2.5
+A19 n=3
+A20 n=2
+A21 n=2
+A22 a=. b=2
+A23 x=a
+A24 n=1
+A25 n=0
+A26 v=b
+A26 v=a
+A27 tot=1
+A29 a=1.0 b=2
+B1 t=1
+B2 t=1
+B3 z=1
+B3b t=1
+B4 a=. b=10
+B5 t=1
+B6 t=11
+B7 n=2
+B8 n=2
+B11 a=5 c=7
+B11 a=5 c=.
+B12 t=2
+B13 v=a
+B15 t=5
+B17 t=1
+B22 n=1
+B24 n=1
+B25 n=2
+C1 a=1 s=x
+C2 s=x
+C4 z=.
+C5 i=2
+C7 x1=1 x2=2 a=1
+C8 q=2
+C9 y=1
+name=Bob city=Rome age=42 later=. _ERROR_=0 _N_=1
+name=Bob city=Rome
+age=42
+B16 t=a
+B18 n=3
+B20 n=2
+B21 n=1

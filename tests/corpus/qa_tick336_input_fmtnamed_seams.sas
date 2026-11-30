@@ -56,7 +56,10 @@ datalines;
 run;
 
 /* S6 BZ: blanks are ZEROS, including an ALL-blank field -> 0, and the cursor
-   still lands past the 4-wide field (c reads the trailing 9). */
+   still lands past the 4-wide field (c reads the trailing 9). STAT-INPUT-001
+   corrected c with real SAS 9.4 (2026-11-29): the DATALINES record is an
+   80-column card image, so c's field `9` + three padding blanks reads 900
+   under BZ (SAS prints `S6 a=1200  b=0  c=900`). */
 data _null_; infile datalines truncover;
   input a bz4. b bz4. c bz4.;
   put "S6 a=" a " b=" b " c=" c;

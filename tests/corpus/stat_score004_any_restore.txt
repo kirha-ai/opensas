@@ -1,0 +1,10 @@
+ANY with a valid name
+Obs   x1   x2   s1
+
+  1    1    2    3
+  2    3    5    8
+V7 restored
+Obs   x1   x2   a_b
+
+  1    1    2     3
+  2    3    5     8

@@ -1,0 +1,310 @@
+P1 missing values
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+                Model Information
+
+Data Source                 WORK.D               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          11
+Number of Observations Used           8
+
+
+                Dimensions
+
+Number of Response Variables             2
+Number of Effects                        3
+Number of Predictor Parameters           3
+Number of Factors                        3
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       77.65765       77.65765       50.58895       50.58895
+        2       11.13609       88.79374       20.83352       71.42246
+        3       11.20626      100.00000        7.27890       78.70136
+P8 by grp nfac=1
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+P8 by grp nfac=1
+
+grp=1
+
+The HPPLS Procedure
+
+                Model Information
+
+Data Source                 WORK.D               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read           4
+Number of Observations Used           4
+
+
+                Dimensions
+
+Number of Response Variables             2
+Number of Effects                        3
+Number of Predictor Parameters           3
+Number of Factors                        1
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       66.79030       66.79030       21.65989       21.65989
+P8 by grp nfac=1
+
+grp=2
+
+The HPPLS Procedure
+
+                Model Information
+
+Data Source                 WORK.D               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read           7
+Number of Observations Used           4
+
+
+                Dimensions
+
+Number of Response Variables             2
+Number of Effects                        3
+Number of Predictor Parameters           3
+Number of Factors                        1
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       93.22873       93.22873       92.32413       92.32413
+P10 dup option
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+                Model Information
+
+Data Source                 WORK.D               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          11
+Number of Observations Used           8
+
+
+                Dimensions
+
+Number of Response Variables             2
+Number of Effects                        3
+Number of Predictor Parameters           3
+Number of Factors                        2
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       77.65765       77.65765       50.58895       50.58895
+        2       11.13609       88.79374       20.83352       71.42246
+P14 nfac too big
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+                Model Information
+
+Data Source                 WORK.D               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          11
+Number of Observations Used           8
+
+
+                Dimensions
+
+Number of Response Variables             2
+Number of Effects                        3
+Number of Predictor Parameters           3
+Number of Factors                        5
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       77.65765       77.65765       50.58895       50.58895
+        2       11.13609       88.79374       20.83352       71.42246
+        3       11.20626      100.00000        7.27890       78.70136
+P15 where
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+                Model Information
+
+Data Source                 WORK.D               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read           7
+Number of Observations Used           4
+
+
+                Dimensions
+
+Number of Response Variables             2
+Number of Effects                        3
+Number of Predictor Parameters           3
+Number of Factors                        2
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       93.22873       93.22873       92.32413       92.32413
+        2        6.61011       99.83884        7.14425       99.46838
+P17 small values
+
+The HPPLS Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.S    V9        Input    On Client
+
+
+                Model Information
+
+Data Source                 WORK.S               
+Factor Extraction Method    Partial Least Squares
+PLS Algorithm               NIPALS               
+Validation Method           None                 
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+                Dimensions
+
+Number of Response Variables             1
+Number of Effects                        4
+Number of Predictor Parameters           4
+Number of Factors                        4
+
+
+   Percent Variation Accounted for by Partial Least Squares Factors
+ 
+Number of
+Extracted           Model Effects              Dependent Variables
+  Factors        Current          Total        Current          Total
+
+        1       55.98063       55.98063       95.77639       95.77639
+        2       18.77520       74.75583        3.02243       98.79882
+        3       21.26105       96.01688        0.22622       99.02504
+        4        3.98312      100.00000        0.97496      100.00000

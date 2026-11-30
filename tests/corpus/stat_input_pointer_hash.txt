@@ -1,0 +1,11 @@
+H2 x=1 y=2 z=3
+H2 x=4 y=5 z=6
+H4 x=1 y=2
+H5 x=1 y=3 z=3
+H6 l=85 y=AAXY
+H6 l=4 y=
+H7 y=XY
+H7z z=
+H7 y=
+H7z z=
+H10 y=AAAAA

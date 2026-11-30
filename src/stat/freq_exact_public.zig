@@ -246,12 +246,13 @@ pub const Tables = struct {
     fisher: ?renderers.Fisher = null,
     fisher_table_probability: ?f64 = null,
     odds_ratio: ?@import("freq_exact.zig").Interval = null,
+    odds_listing: []const u8 = "",
     simulations: std.ArrayList(@import("ods_freq_mc.zig").Simulation) = .empty,
     barnard: ?exec.Barnard = null,
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
 };
-pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64) diag.Error!Tables {
+pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
     var limits: Tables = .{};
     if (req.exact.families.count() == 0) return limits;
     var total: f64 = 0;
@@ -267,7 +268,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
         .stutc,   .smdcr, .smdrc, .pcorr,  .scorr, .trend,    .barnard,  .binomial, .oddsratio, .riskdiff,
         .relrisk, .comor, .eqor,  .agree,  .chisq, .measures,
     };
-    const order = if (req.exact.mc) &mc_order else std.enums.values(parse.Family);
+    const order = &mc_order;
     var concordance_seed: ?u64 = null;
     for (order) |requested_family| {
         if (!req.exact.families.contains(requested_family)) continue;
@@ -332,7 +333,19 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
             },
             .exact_test => |p| {
                 limits.exact_tests.set(f, p);
-                try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
+                const comparison: ?@import("freq_tests.zig").Test = if (asymptotic.goodness_of_fit) |g| switch (f) {
+                    .pchi => g.pearson,
+                    .lrchi => g.likelihood_ratio,
+                    else => null,
+                } else if (asymptotic.chi_square) |g| switch (f) {
+                    .pchi => g.pearson,
+                    .lrchi => g.likelihood_ratio,
+                    .mhchi => g.mantel_haenszel,
+                    else => null,
+                } else null;
+                if (comparison) |test_value| {
+                    try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                } else try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
             },
             .fisher => |r| {
                 const fisher = renderers.Fisher{ .first_cell = r.first_cell, .table_probability = r.table_probability, .left = if (r.cell_tails) |t| t.left else null, .right = if (r.cell_tails) |t| t.right else null, .p = r.probabilities.two_sided, .point = r.probabilities.point };
@@ -383,7 +396,11 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
             },
             .interval => |ci| {
                 limits.odds_ratio = ci;
-                try interval(a, out, title(f), ci, c.alpha);
+                const risk = @import("freq_risk.zig");
+                const estimate = try risk.ratio(.{ .cells = m.counts[0..4].* }, .first, .odds_ratio, c.alpha, .wald, true);
+                var listing: Out = .empty;
+                try renderers.oddsRatio(a, &listing, estimate, ci, c.alpha);
+                limits.odds_listing = listing.items;
             },
             .risk_intervals => |r| {
                 const columns = if (f == .relrisk) &limits.relative_risk else &limits.difference;
@@ -486,6 +503,99 @@ const Harness = struct {
         return out.items;
     }
 };
+
+test "STAT-FREQ-013 public JT ordering scores tails and captured inapplicability" {
+    // S154 physical pp.3214-3216: row order determines the alternative;
+    // score spacing does not enter J. The 60 labeled allocations enumerated
+    // in freq_stratified_exact.zig give J=10, E(J)=5.5, Var(J)=201/40.
+    // Integrating the standard normal density gives p1=.0223509477452600.
+    // Exact tails are 3/60 one-sided, 3/60 point, and 4/60 two-sided.
+    // Reversing rows changes J to 1 and Z's sign but preserves these tails.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const check = struct {
+        fn tokens(expected: []const u8, actual: []const u8) !void {
+            var want = std.mem.tokenizeAny(u8, expected, " \t\r\n");
+            var got = std.mem.tokenizeAny(u8, actual, " \t\r\n");
+            while (want.next()) |word| try std.testing.expectEqualStrings(word, got.next() orelse return error.TestExpectedEqual);
+            try std.testing.expect(got.next() == null);
+        }
+    }.tokens;
+    var h = try Harness.init(a, &.{}, 3);
+    const ds = h.lib.sets.items[0];
+    for ([_]f64{ 1, 0, 0, 2, 0, 0, 0, 2, 1 }, 0..) |count, i|
+        try ds.appendRow(&.{ .{ .num = @floatFromInt(30 - 10 * (i / 3)) }, .{ .num = @floatFromInt(10 + 10 * (i % 3)) }, .{ .num = count } });
+    for ([_][]const u8{ "data", "internal" }) |order| {
+        for ([_][]const u8{ "table", "rank", "ridit", "modridit" }) |scores| {
+            var d = diag.Diagnostics.init(a);
+            const source = try std.fmt.allocPrint(a, "proc freq data=d order={s}; weight w / zeros; tables r*c / jt noprint scores={s}; exact jt / point; run;", .{ order, scores });
+            const out = try h.run(source, &d);
+            try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
+            const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
+            const expected = if (std.mem.eql(u8, order, "data"))
+                "Jonckheere-Terpstra Test One-sided Pr >= Statistic 0.0500 Point Pr = Statistic 0.0500 Two-sided Pr >= |Statistic| 0.0667 " ++
+                    "Jonckheere-Terpstra Test Statistic 10.0000 Z 2.0074 One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 Sample Size = 6"
+            else
+                "Jonckheere-Terpstra Test One-sided Pr <= Statistic 0.0500 Point Pr = Statistic 0.0500 Two-sided Pr >= |Statistic| 0.0667 " ++
+                    "Jonckheere-Terpstra Test Statistic 1.0000 Z -2.0074 One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 Sample Size = 6";
+            try check(expected, out[start..]);
+        }
+    }
+    var central = try Harness.init(a, &.{ 1, 1, 1, 1 }, 2);
+    var d = diag.Diagnostics.init(a);
+    const out = try central.run("proc freq data=d; weight w; tables r*c / jt noprint; run;", &d);
+    const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
+    try check("Jonckheere-Terpstra Test Statistic 2.0000 Z 0.0000 One-sided Pr < Z 0.5000 Two-sided Pr > |Z| 1.0000 Sample Size = 4", out[start..]);
+    try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
+
+    // Negative WEIGHT counts exclude inference (S154 physical pp.3157-3158).
+    // Exercise the real captured reporter, with no aborting child process.
+    var negative = try Harness.init(a, &.{ 1, -1, 1, 1 }, 2);
+    var notes = diag.Diagnostics.init(a);
+    const suppressed = try negative.run("proc freq data=d; weight w; tables r*c / jt noprint; run;", &notes);
+    try std.testing.expect(std.mem.indexOf(u8, suppressed, "Jonckheere-Terpstra Test") == null);
+    var found = false;
+    for (notes.list.items) |note| {
+        if (std.mem.indexOf(u8, note.message, "negative weights") != null) {
+            try std.testing.expectEqual(diag.Severity.note, note.severity);
+            found = true;
+        }
+    }
+    try std.testing.expect(found);
+    try std.testing.expectEqual(@as(u8, 0), diag.exitCode(false, notes.hasErrors() or notes.warning_status));
+}
+
+test "STAT-FREQ-004 exact comparison tables retain every field and listing order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h = try Harness.init(a, &.{ 11, 4, 2, 6 }, 2);
+    var d = diag.Diagnostics.init(a);
+    const out = try h.run("proc freq data=d; weight w; tables r*c / chisq relrisk noprint; exact pchi or; run;", &d);
+    try std.testing.expect(!d.hasErrors());
+    const chi = std.mem.indexOf(u8, out, "Pearson Chi-Square Test").?;
+    const fisher = std.mem.indexOf(u8, out, "Fisher's Exact Test").?;
+    const risks = std.mem.indexOf(u8, out, "Odds Ratio and Relative Risks").?;
+    const odds = std.mem.indexOf(u8, out, "\nOdds Ratio\n").?;
+    const sample = std.mem.indexOf(u8, out, "Sample Size = 23").?;
+    try std.testing.expect(chi < fisher and fisher < risks and risks < odds and odds < sample);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, "Fisher's Exact Test"));
+    try std.testing.expect(std.mem.indexOf(u8, out, "(Asymptotic) Chi-Square may not be a valid test.") != null);
+    const check = struct {
+        fn tokens(expected: []const u8, actual: []const u8) !void {
+            var want = std.mem.tokenizeAny(u8, expected, " \t\r\n");
+            var got = std.mem.tokenizeAny(u8, actual, " \t\r\n");
+            while (want.next()) |word| try std.testing.expectEqualStrings(word, got.next() orelse return error.TestExpectedEqual);
+            try std.testing.expect(got.next() == null);
+        }
+    }.tokens;
+    try check("Pearson Chi-Square Test ---------------------------------- " ++
+        "Chi-Square 4.9597 DF 1 Asymptotic Pr > ChiSq 0.0259 Exact Pr >= ChiSq 0.0393", out[chi..fisher]);
+    try check("Odds Ratio ----------------------------------- Odds Ratio 8.2500 " ++
+        "Asymptotic Conf Limits 95% Lower Conf Limit 1.1535 95% Upper Conf Limit 59.0029 " ++
+        "Exact Conf Limits 95% Lower Conf Limit 0.8677 95% Upper Conf Limit 105.5488", out[odds..sample]);
+}
 
 test "public Monte Carlo MAXTIME retains raw Fisher mass, missing tail rows and requested sample metadata" {
     const t = std.testing;

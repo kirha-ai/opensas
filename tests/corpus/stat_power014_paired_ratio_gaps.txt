@@ -1,0 +1,6 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: a correlation outside the lognormal valid range (SAS prints Invalid input with an ill-defined-effect WARNING) is not implemented
+stderr-count 1 PROC POWER: PAIREDMEANS TEST=EQUIV_DIFF/EQUIV_RATIO is not implemented
+stderr-count 1 PROC POWER: PAIREDMEANS scenario lists (several values for one option) is not implemented
+stderr-count 3 ERROR

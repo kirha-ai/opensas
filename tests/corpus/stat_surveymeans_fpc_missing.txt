@@ -1,0 +1,120 @@
+T1 total data with missing analysis
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7        6.000000        0.389488    4.99878995 7.00121005
+z                      5        3.000000        0.352136    1.87934501 4.12065499
+---------------------------------------------------------------------------------
+T2 total value with missing analysis list
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                                Stratum Information
+
+Stratum                         Pop.       Samp
+ Index             s           Total       Rate       N Obs    Variable           N
+-----------------------------------------------------------------------------------
+   1               1              50      6.00%           3    y                  3
+                                                               z                  2
+   2               2              50      8.00%           4    y                  4
+                                                               z                  3
+-----------------------------------------------------------------------------------
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7        6.000000        0.427459    4.90118198 7.09881802
+z                      5        3.000000        0.384708    1.77568846 4.22431154
+---------------------------------------------------------------------------------
+T3 rate data
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7        6.000000        0.380655    5.02149608 6.97850392
+z                      5        3.000000        0.343511    1.90679379 4.09320621
+---------------------------------------------------------------------------------
+T4 rate data percent list
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                        Stratum Information
+
+Stratum                    Samp
+ Index             s       Rate       N Obs    Variable           N
+-------------------------------------------------------------------
+   1               1      30.0%           3    y                  3
+   2               2      25.0%           4    y                  4
+-------------------------------------------------------------------
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7        6.000000        0.380655    5.02149608 6.97850392
+---------------------------------------------------------------------------------
+T5 rate value list
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             7
+
+
+                        Stratum Information
+
+Stratum                    Samp
+ Index             s       Rate       N Obs    Variable           N
+-------------------------------------------------------------------
+   1               1      20.0%           3    y                  3
+   2               2      20.0%           4    y                  4
+-------------------------------------------------------------------
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      7        6.000000        0.397270    4.97878600 7.02121400
+---------------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 2 PROC POWER: ONEWAYANOVA scenario lists (several parenthesized groups) is not implemented
+stderr-count 1 PROC POWER: ONEWAYANOVA a scenario without error degrees of freedom (SAS prints Error = Invalid input) is not implemented
+stderr-count 1 PROC POWER: ONEWAYANOVA NTOTAL allocation adjustment (nominal versus actual total sample size) is not implemented
+stderr-count 1 PROC POWER: ONEWAYANOVA NFRACTIONAL except when solving NPERGROUP is not implemented
+stderr-count 5 ERROR

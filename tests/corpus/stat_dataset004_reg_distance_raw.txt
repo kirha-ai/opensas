@@ -1,0 +1,25 @@
+
+The REG Procedure
+Model: MODEL1
+Dependent Variable: a
+
+Analysis of Variance
+
+Sum of Mean
+Source DF Squares Square F Value Pr > F
+
+Model 1 3.84615 3.84615 4.69 0.2755
+Error 1 0.82051 0.82051
+Corrected Total 2 4.66667
+
+Root MSE 0.90582 R-Square 0.8242
+Dependent Mean 4.33333 Adj R-Sq 0.6484
+Coeff Var 20.90358
+
+Parameter Estimates
+
+Parameter Standard
+Variable DF Estimate Error t Value Pr > |t|
+
+Intercept 1 2.79487 0.88229 3.17 0.1947
+b 1 0.38462 0.17765 2.17 0.2755

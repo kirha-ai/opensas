@@ -1,8 +1,8 @@
-Obs   param   USUBJID   aval
+Obs   USUBJID   param   aval
 
-  1   SBP     01-001     120
-  2   DBP     01-001      80
-  3   HR      01-001      72
-  4   SBP     01-002     130
-  5   DBP     01-002      85
-  6   HR      01-002      68
+  1   01-001    SBP      120
+  2   01-001    DBP       80
+  3   01-001    HR        72
+  4   01-002    SBP      130
+  5   01-002    DBP       85
+  6   01-002    HR        68

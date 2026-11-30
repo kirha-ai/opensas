@@ -1,0 +1,601 @@
+                                         C1 center ls100 by
+
+                                       The HPNLMOD Procedure
+
+                                      Performance Information
+
+                                Execution Mode       Single-Machine
+                                Number of Threads    1             
+
+
+                                      Data Access Information
+ 
+                              Data       Engine    Role     Path
+
+                              WORK.E2    V9        Input    On Client
+
+
+                                           Specifications
+
+                  Data Source                                 E2                  
+                  Dependent Variable                          rate                
+                  Distribution                                None (Nonlinear     
+                                                              Least Squares)      
+                  Optimization Technique                      Levenberg-Marquardt 
+
+                                         C1 center ls100 by
+
+----------------------------------------------- g=0 ------------------------------------------------
+
+                                       The HPNLMOD Procedure
+
+                            Number of Observations Read               7
+                            Number of Observations Used               7
+
+
+                                             Dimensions
+
+                              Parameters                             2
+
+
+                                      Initial Parameter Values
+ 
+                                   theta1      theta2     Objective
+
+                                      160         0.1    26.4838192
+
+
+                                          Iteration History
+ 
+                                               Objective                         Max
+                Iteration    Evaluations        Function          Change    Gradient
+
+                        0              5    26.483819218                    2296.482
+                        1              2    0.8265746897     25.65724453    289.7687
+                        2              2    0.4838688145      0.34270588    3.324067
+                        3              2      0.48382128      0.00004753    0.001259
+                        4              2    0.4838212799      0.00000000    3.269E-6
+
+                           Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+                                           Fit Statistics
+
+                             SS(Error)                           3.3867
+                             Error Variance                      0.6773
+
+
+                                       Analysis of Variance
+ 
+                                               Sum of        Mean               Approx
+             Source                    DF     Squares      Square    F Value    Pr > F
+
+             Model                      2      128842     64421.0    95107.5    <.0001
+             Error                      5      3.3867      0.6773                     
+             Uncorrected Total          7      128845                                 
+
+                           An intercept was not specified for this model.
+
+
+                                        Parameter Estimates
+ 
+                               Standard                         Approx    Approximate 95% Confidence
+      Parameter    Estimate       Error      DF    t Value    Pr > |t|              Limits
+
+      theta1          154.3      1.0894       1     141.66      <.0001       151.5       157.1
+      theta2         0.0627     0.00355       1      17.67      <.0001      0.0535      0.0718
+
+                                         C1 center ls100 by
+
+----------------------------------------------- g=1 ------------------------------------------------
+
+                                       The HPNLMOD Procedure
+
+                            Number of Observations Read               7
+                            Number of Observations Used               7
+
+
+                                             Dimensions
+
+                              Parameters                             2
+
+
+                                      Initial Parameter Values
+ 
+                                   theta1      theta2     Objective
+
+                                      160         0.1    1.39639182
+
+
+                                          Iteration History
+ 
+                                               Objective                         Max
+                Iteration    Evaluations        Function          Change    Gradient
+
+                        0              5    1.3963918249                    132.8325
+                        1              2    0.8111420537      0.58524977    0.455006
+                        2              2    0.8111349478      0.00000711    0.000159
+                        3              2    0.8111349477      0.00000000      4.6E-7
+
+                           Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+                                           Fit Statistics
+
+                             SS(Error)                           5.6779
+                             Error Variance                      1.1356
+
+
+                                       Analysis of Variance
+ 
+                                               Sum of        Mean               Approx
+             Source                    DF     Squares      Square    F Value    Pr > F
+
+             Model                      2      161284     80642.1    71013.5    <.0001
+             Error                      5      5.6779      1.1356                     
+             Uncorrected Total          7      161290                                 
+
+                           An intercept was not specified for this model.
+
+
+                                        Parameter Estimates
+ 
+                               Standard                         Approx    Approximate 95% Confidence
+      Parameter    Estimate       Error      DF    t Value    Pr > |t|              Limits
+
+      theta1          160.3      1.5378       1     104.27      <.0001       156.4       164.3
+      theta2         0.0949      0.0165       1       5.74      0.0022      0.0524      0.1373
+                                                                       C2 center ls160 by
+                                                                          second title
+
+                                                                     The HPNLMOD Procedure
+
+                                                                    Performance Information
+
+                                                              Execution Mode       Single-Machine
+                                                              Number of Threads    1             
+
+
+                                                                    Data Access Information
+ 
+                                                            Data       Engine    Role     Path
+
+                                                            WORK.E2    V9        Input    On Client
+
+
+                                                                         Specifications
+
+                                                Data Source                                 E2                  
+                                                Dependent Variable                          rate                
+                                                Distribution                                None (Nonlinear     
+                                                                                            Least Squares)      
+                                                Optimization Technique                      Levenberg-Marquardt 
+
+                                                                       C2 center ls160 by
+                                                                          second title
+
+----------------------------------------------------------------------------- g=0 ------------------------------------------------------------------------------
+
+                                                                     The HPNLMOD Procedure
+
+                                                          Number of Observations Read               7
+                                                          Number of Observations Used               7
+
+
+                                                                           Dimensions
+
+                                                            Parameters                             2
+
+
+                                                                    Initial Parameter Values
+ 
+                                                                 theta1      theta2     Objective
+
+                                                                    160         0.1    26.4838192
+
+                                                         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+                                                                         Fit Statistics
+
+                                                           SS(Error)                           3.3867
+                                                           Error Variance                      0.6773
+
+
+                                                                     Analysis of Variance
+ 
+                                                                             Sum of        Mean               Approx
+                                           Source                    DF     Squares      Square    F Value    Pr > F
+
+                                           Model                      2      128842     64421.0    95107.5    <.0001
+                                           Error                      5      3.3867      0.6773                     
+                                           Uncorrected Total          7      128845                                 
+
+                                                         An intercept was not specified for this model.
+
+
+                                                                      Parameter Estimates
+ 
+                                                             Standard                         Approx
+                                    Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits
+
+                                    theta1          154.3      1.0894       1     141.66      <.0001       151.5       157.1
+                                    theta2         0.0627     0.00355       1      17.67      <.0001      0.0535      0.0718
+
+                                                                       C2 center ls160 by
+                                                                          second title
+
+----------------------------------------------------------------------------- g=1 ------------------------------------------------------------------------------
+
+                                                                     The HPNLMOD Procedure
+
+                                                          Number of Observations Read               7
+                                                          Number of Observations Used               7
+
+
+                                                                           Dimensions
+
+                                                            Parameters                             2
+
+
+                                                                    Initial Parameter Values
+ 
+                                                                 theta1      theta2     Objective
+
+                                                                    160         0.1    1.39639182
+
+                                                         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+                                                                         Fit Statistics
+
+                                                           SS(Error)                           5.6779
+                                                           Error Variance                      1.1356
+
+
+                                                                     Analysis of Variance
+ 
+                                                                             Sum of        Mean               Approx
+                                           Source                    DF     Squares      Square    F Value    Pr > F
+
+                                           Model                      2      161284     80642.1    71013.5    <.0001
+                                           Error                      5      5.6779      1.1356                     
+                                           Uncorrected Total          7      161290                                 
+
+                                                         An intercept was not specified for this model.
+
+
+                                                                      Parameter Estimates
+ 
+                                                             Standard                         Approx
+                                    Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits
+
+                                    theta1          160.3      1.5378       1     104.27      <.0001       156.4       164.3
+                                    theta2         0.0949      0.0165       1       5.74      0.0022      0.0524      0.1373
+                                                    C3 center ls120
+
+                                                 The HPNLMOD Procedure
+
+                                                Performance Information
+
+                                          Execution Mode       Single-Machine
+                                          Number of Threads    1             
+
+
+                                                Data Access Information
+ 
+                                      Data           Engine    Role     Path
+
+                                      WORK.ENZYME    V9        Input    On Client
+
+
+                                                     Specifications
+
+                            Data Source                                 ENZYME              
+                            Dependent Variable                          rate                
+                            Distribution                                None (Nonlinear     
+                                                                        Least Squares)      
+                            Optimization Technique                      Levenberg-Marquardt 
+
+
+                                      Number of Observations Read              14
+                                      Number of Observations Used              14
+
+
+                                                       Dimensions
+
+                                        Parameters                             2
+
+
+                                                Initial Parameter Values
+ 
+                                             theta1      theta2     Objective
+
+                                                160         0.1    13.9401055
+
+                                     Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+                                                     Fit Statistics
+
+                                       SS(Error)                          19.6606
+                                       Error Variance                      1.6384
+
+
+                                                 Analysis of Variance
+ 
+                                                         Sum of        Mean               Approx
+                       Source                    DF     Squares      Square    F Value    Pr > F
+
+                       Model                      2      290116      145058    88537.2    <.0001
+                       Error                     12     19.6606      1.6384                     
+                       Uncorrected Total         14      290135                                 
+
+                                     An intercept was not specified for this model.
+
+
+                                                  Parameter Estimates
+ 
+                                         Standard                         Approx
+                Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits
+
+                theta1          158.1      0.6737       1     234.67      <.0001       156.6       159.6
+                theta2         0.0741     0.00313       1      23.69      <.0001      0.0673      0.0809
+C4 nocenter ls100
+
+The HPNLMOD Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+          Data Access Information
+ 
+Data           Engine    Role     Path
+
+WORK.ENZYME    V9        Input    On Client
+
+
+                         Specifications
+
+Data Source                                 ENZYME              
+Dependent Variable                          rate                
+Distribution                                None (Nonlinear     
+                                            Least Squares)      
+Optimization Technique                      Levenberg-Marquardt 
+
+
+Number of Observations Read              14
+Number of Observations Used              14
+
+
+               Dimensions
+
+Parameters                             2
+
+
+     Initial Parameter Values
+ 
+  theta1      theta2     Objective
+
+     160         0.1    13.9401055
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+              Fit Statistics
+
+SS(Error)                          19.6606
+Error Variance                      1.6384
+
+
+                          Analysis of Variance
+ 
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      290116      145058    88537.2    <.0001
+Error                     12     19.6606      1.6384                     
+Uncorrected Total         14      290135                                 
+
+An intercept was not specified for this model.
+
+
+                                  Parameter Estimates
+ 
+                         Standard                         Approx       Approximate 95% Confidence
+Parameter    Estimate       Error      DF    t Value    Pr > |t|                 Limits
+
+theta1          158.1      0.6737       1     234.67      <.0001       156.6       159.6
+theta2         0.0741     0.00313       1      23.69      <.0001      0.0673      0.0809
+C5 nocenter ls101
+
+The HPNLMOD Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+          Data Access Information
+ 
+Data           Engine    Role     Path
+
+WORK.ENZYME    V9        Input    On Client
+
+
+                         Specifications
+
+Data Source                                 ENZYME              
+Dependent Variable                          rate                
+Distribution                                None (Nonlinear     
+                                            Least Squares)      
+Optimization Technique                      Levenberg-Marquardt 
+
+
+Number of Observations Read              14
+Number of Observations Used              14
+
+
+               Dimensions
+
+Parameters                             2
+
+
+     Initial Parameter Values
+ 
+  theta1      theta2     Objective
+
+     160         0.1    13.9401055
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+              Fit Statistics
+
+SS(Error)                          19.6606
+Error Variance                      1.6384
+
+
+                          Analysis of Variance
+ 
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      290116      145058    88537.2    <.0001
+Error                     12     19.6606      1.6384                     
+Uncorrected Total         14      290135                                 
+
+An intercept was not specified for this model.
+
+
+                                  Parameter Estimates
+ 
+                         Standard                         Approx
+Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits
+
+theta1          158.1      0.6737       1     234.67      <.0001       156.6       159.6
+theta2         0.0741     0.00313       1      23.69      <.0001      0.0673      0.0809
+C6 nobyline
+
+The HPNLMOD Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.E2    V9        Input    On Client
+
+
+                         Specifications
+
+Data Source                                 E2                  
+Dependent Variable                          rate                
+Distribution                                None (Nonlinear     
+                                            Least Squares)      
+Optimization Technique                      Levenberg-Marquardt 
+
+C6 nobyline
+
+The HPNLMOD Procedure
+
+Number of Observations Read               7
+Number of Observations Used               7
+
+
+               Dimensions
+
+Parameters                             2
+
+
+     Initial Parameter Values
+ 
+  theta1      theta2     Objective
+
+     160         0.1    26.4838192
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+              Fit Statistics
+
+SS(Error)                           3.3867
+Error Variance                      0.6773
+
+
+                          Analysis of Variance
+ 
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      128842     64421.0    95107.5    <.0001
+Error                      5      3.3867      0.6773                     
+Uncorrected Total          7      128845                                 
+
+An intercept was not specified for this model.
+
+
+                                  Parameter Estimates
+ 
+                         Standard                         Approx
+Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits
+
+theta1          154.3      1.0894       1     141.66      <.0001       151.5       157.1
+theta2         0.0627     0.00355       1      17.67      <.0001      0.0535      0.0718
+
+C6 nobyline
+
+The HPNLMOD Procedure
+
+Number of Observations Read               7
+Number of Observations Used               7
+
+
+               Dimensions
+
+Parameters                             2
+
+
+     Initial Parameter Values
+ 
+  theta1      theta2     Objective
+
+     160         0.1    1.39639182
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+              Fit Statistics
+
+SS(Error)                           5.6779
+Error Variance                      1.1356
+
+
+                          Analysis of Variance
+ 
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      161284     80642.1    71013.5    <.0001
+Error                      5      5.6779      1.1356                     
+Uncorrected Total          7      161290                                 
+
+An intercept was not specified for this model.
+
+
+                                  Parameter Estimates
+ 
+                         Standard                         Approx
+Parameter    Estimate       Error      DF    t Value    Pr > |t|    Approximate 95% Confidence Limits
+
+theta1          160.3      1.5378       1     104.27      <.0001       156.4       164.3
+theta2         0.0949      0.0165       1       5.74      0.0022      0.0524      0.1373

@@ -1,0 +1,10 @@
+# corpus assertions
+# Column sets and log-line counts from SAS 9.4 runs (STAT-KEEPDROP-001); opensas omits the final period.
+words c15 x=1 a=. b=. y=3 c16 x=1 a=. b=. y=3 c17 x=1 a=. b=. y=3 c18 x=1 a=. b=. y=3 c19 x=1 a=. b=. y=3 c20 x=1 a=. b=. y=. c21 x=1 a=. b=2 y=. c22 x=1 a=. b=. y=. c23 x=1 a=. b=. y=3 c24 x=1 a=. b=. y=3 c25 x=1 a=. b=. y=3 c26 x=1 a=. b=2 y=. c27 x=1 a=. b=2 y=3 c37 x=1 a=. b=. y=. p11 x=1 a=. b=. y=. q11 x=1 a=. b=. y=3 q05 x=2 a=. b=. y=. q12 x=1 a=. b=. y=. q13 x=1 a=. b=. y=3 q14 x=1 a=2 b=. y=3 q15 x=1 a=. b=. y=. q16 x=1 a=2 b=. y=3 q22 x=1 a=. b=. y=3 r01 x=1 a=2 b=. y=3 q21 x=1 a=. b=. y=. r03 x=1 a=. b=. y=3 r04 x=1 a=. b=. y=. c28 x=1 a=. b=. y=3 c29 x=1 a=. b=. y=3 c31 x=1 a=. b=2 y=. c32 x=. a=. b=. y=. c33 x=1 a=. b=. y=3 c34 x=1 a=. b=. y=. c35 x=1 a=. b=2 y=. c36 x=1 a=. b=. y=. q17 x=1 a=. b=. y=. q18 x=1 a=2 b=. y=3 q05 i=.
+stderr-count 20 The variable a in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 1 The variable b in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 1 The variable i in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 3 The variable e in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 1 The variable f in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 26 has never been referenced
+stderr-count 0 ERROR

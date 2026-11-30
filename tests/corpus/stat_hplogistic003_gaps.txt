@@ -1,0 +1,13 @@
+# corpus assertions
+empty-listing
+stderr-count 1 the CLASS global option MISSING is not implemented
+stderr-count 1 the CLASS global option TRUNCATE is not implemented
+stderr-count 1 a nested effect other than continuous(one CLASS variable) is not verified
+stderr-count 1 a CLASS variable repeated within an effect is not verified
+stderr-count 1 an effect with two or more different continuous variables is not verified
+stderr-count 1 an interaction of CLASS and continuous variables with an empty cell is not verified
+stderr-count 1 an effect repeated as both a nested and a crossed effect is not verified
+stderr-count 1 ORDER=FREQ with tied response frequencies is not verified
+stderr-count 1 an OFFSET= variable that is the response or a CLASS variable is not verified
+stderr-count 1 the events/trials response syntax is not implemented
+stderr-count 1 ORDER=FREQINTERNAL for a formatted CLASS variable is not verified

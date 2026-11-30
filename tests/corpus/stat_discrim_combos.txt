@@ -1,0 +1,793 @@
+O1
+
+b=1
+
+The DISCRIM Procedure
+
+Total Sample Size                   13          DF Total                            12
+Variables                            2          DF Within Classes                    9
+Classes                              4          DF Between Classes                   3
+
+
+Number of Observations Read             13
+Number of Observations Used             13
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       4.0000      0.307692       0.250000
+     2    2                   4       4.0000      0.307692       0.250000
+     3    3                   4       4.0000      0.307692       0.250000
+     4    4                   1       1.0000      0.076923       0.250000
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+O1
+
+b=1
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+               Generalized Squared Distance to g
+ 
+From g             1             2             3             4
+
+     1             0      24.01685      66.61517       8.16573
+     2      24.01685             0      25.82865       4.45787
+     3      66.61517      25.82865             0      41.25843
+     4       8.16573       4.45787      41.25843             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+               Linear Discriminant Function for g
+ 
+Variable             1             2             3             4
+
+Constant      -5.16152     -32.29635     -54.60674     -18.33708
+y1             2.39326       7.11236      11.86517       4.85393
+y2             2.46067       4.98876       1.21348       4.31461
+O1
+
+b=1
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.ONEB
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+          Number of Observations and Percent Classified into g
+ 
+From g            1            2            3            4        Total
+
+     1            4            0            0            0            4
+             100.00         0.00         0.00         0.00       100.00
+
+     2            0            4            0            0            4
+               0.00       100.00         0.00         0.00       100.00
+
+     3            0            0            4            0            4
+               0.00         0.00       100.00         0.00       100.00
+
+     4            0            0            0            1            1
+               0.00         0.00         0.00       100.00       100.00
+
+ Total            4            4            4            1           13
+              30.77        30.77        30.77         7.69       100.00
+
+Priors         0.25         0.25         0.25         0.25             
+                                                                       
+
+                      Error Count Estimates for g
+ 
+                       1           2           3           4       Total
+
+Rate              0.0000      0.0000      0.0000      0.0000      0.0000
+Priors            0.2500      0.2500      0.2500      0.2500            
+O1
+
+b=2
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       4.0000      0.333333       0.333333
+     2    2                   4       4.0000      0.333333       0.333333
+     3    3                   4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+O1
+
+b=2
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+        Generalized Squared Distance to g
+ 
+From g             1             2             3
+
+     1             0      24.01685      66.61517
+     2      24.01685             0      25.82865
+     3      66.61517      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable             1             2             3
+
+Constant      -5.16152     -32.29635     -54.60674
+y1             2.39326       7.11236      11.86517
+y2             2.46067       4.98876       1.21348
+O1
+
+b=2
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.ONEB
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+   Number of Observations and Percent Classified into g
+ 
+From g            1            2            3        Total
+
+     1            4            0            0            4
+             100.00         0.00         0.00       100.00
+
+     2            0            4            0            4
+               0.00       100.00         0.00       100.00
+
+     3            0            0            4            4
+               0.00         0.00       100.00       100.00
+
+ Total            4            4            4           12
+              33.33        33.33        33.33       100.00
+
+Priors      0.33333      0.33333      0.33333             
+                                                          
+
+                Error Count Estimates for g
+ 
+                       1           2           3       Total
+
+Rate              0.0000      0.0000      0.0000      0.0000
+Priors            0.3333      0.3333      0.3333            
+O2
+
+The DISCRIM Procedure
+
+Total Sample Size                   13          DF Total                            12
+Variables                            2          DF Within Classes                    9
+Classes                              4          DF Between Classes                   3
+
+
+Number of Observations Read             13
+Number of Observations Used             13
+Sum of Weights Read                     16
+Sum of Weights Used                     16
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       5.0000      0.307692       0.250000
+     2    2                   4       5.0000      0.307692       0.250000
+     3    3                   4       5.0000      0.307692       0.250000
+     4    4                   1       1.0000      0.076923       0.250000
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.16150
+O2
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+               Generalized Squared Distance to g
+ 
+From g             1             2             3             4
+
+     1             0      21.47673      56.42159       6.51050
+     2      21.47673             0      22.09518       4.41486
+     3      56.42159      22.09518             0      34.15717
+     4       6.51050       4.41486      34.15717             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+               Linear Discriminant Function for g
+ 
+Variable             1             2             3             4
+
+Constant      -4.63424     -28.82612     -46.20453     -15.46140
+y1             2.08938       6.31515      10.31109       4.28323
+y2             2.12072       4.20488       0.83575       3.44748
+O2
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.ONE
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+          Number of Observations and Percent Classified into g
+ 
+From g            1            2            3            4        Total
+
+     1            4            0            0            0            4
+             100.00         0.00         0.00         0.00       100.00
+
+     2            0            3            0            1            4
+               0.00        75.00         0.00        25.00       100.00
+
+     3            0            0            4            0            4
+               0.00         0.00       100.00         0.00       100.00
+
+     4            0            0            0            1            1
+               0.00         0.00         0.00       100.00       100.00
+
+ Total            4            3            4            2           13
+              30.77        23.08        30.77        15.38       100.00
+
+Priors         0.25         0.25         0.25         0.25             
+                                                                       
+
+                      Error Count Estimates for g
+ 
+                       1           2           3           4       Total
+
+Rate              0.0000      0.2500      0.0000      0.0000      0.0625
+Priors            0.2500      0.2500      0.2500      0.2500            
+O5
+
+The DISCRIM Procedure
+
+Total Sample Size                   13          DF Total                            12
+Variables                            2          DF Within Classes                    9
+Classes                              4          DF Between Classes                   3
+
+
+Number of Observations Read             13
+Number of Observations Used             13
+
+
+                        Class Level Information
+ 
+         Variable                                                  Prior
+g        Name        Frequency       Weight    Proportion    Probability
+
+Four     Four                1       1.0000      0.076923       0.250000
+One      One                 4       4.0000      0.307692       0.250000
+Three    Three               4       4.0000      0.307692       0.250000
+Two      Two                 4       4.0000      0.307692       0.250000
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+O5
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+              Generalized Squared Distance to g
+ 
+From g          Four           One         Three           Two
+
+Four               0       8.16573      41.25843       4.45787
+One          8.16573             0      66.61517      24.01685
+Three       41.25843      66.61517             0      25.82865
+Two          4.45787      24.01685      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+               Linear Discriminant Function for g
+ 
+Variable          Four           One         Three           Two
+
+Constant     -18.33708      -5.16152     -54.60674     -32.29635
+y1             4.85393       2.39326      11.86517       7.11236
+y2             4.31461       2.46067       1.21348       4.98876
+O5
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.ONE
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+         Number of Observations and Percent Classified into g
+ 
+From g         Four          One        Three          Two        Total
+
+Four              1            0            0            0            1
+             100.00         0.00         0.00         0.00       100.00
+
+One               0            4            0            0            4
+               0.00       100.00         0.00         0.00       100.00
+
+Three             0            0            4            0            4
+               0.00         0.00       100.00         0.00       100.00
+
+Two               0            0            0            4            4
+               0.00         0.00         0.00       100.00       100.00
+
+Total             1            4            4            4           13
+               7.69        30.77        30.77        30.77       100.00
+
+Priors         0.25         0.25         0.25         0.25             
+                                                                       
+
+                      Error Count Estimates for g
+ 
+                    Four         One       Three         Two       Total
+
+Rate              0.0000      0.0000      0.0000      0.0000      0.0000
+Priors            0.2500      0.2500      0.2500      0.2500            
+O3
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+
+
+                        Class Level Information
+ 
+         Variable                                                  Prior
+g        Name        Frequency       Weight    Proportion    Probability
+
+One      One                 4       4.0000      0.333333       0.333333
+Three    Three               4       4.0000      0.333333       0.333333
+Two      Two                 4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+O3
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+       Generalized Squared Distance to g
+ 
+From g           One         Three           Two
+
+One                0      66.61517      24.01685
+Three       66.61517             0      25.82865
+Two         24.01685      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable           One         Three           Two
+
+Constant      -5.16152     -54.60674     -32.29635
+y1             2.39326      11.86517       7.11236
+y2             2.46067       1.21348       4.98876
+O3
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.NUMS
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+   Number of Observations and Percent Classified into g
+ 
+From g          One        Three          Two        Total
+
+One               4            0            0            4
+             100.00         0.00         0.00       100.00
+
+Three             0            4            0            4
+               0.00       100.00         0.00       100.00
+
+Two               0            0            4            4
+               0.00         0.00       100.00       100.00
+
+Total             4            4            4           12
+              33.33        33.33        33.33       100.00
+
+Priors      0.33333      0.33333      0.33333             
+                                                          
+
+                Error Count Estimates for g
+ 
+                     One       Three         Two       Total
+
+Rate              0.0000      0.0000      0.0000      0.0000
+Priors            0.3333      0.3333      0.3333            
+O4
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       4.0000      0.333333       0.333333
+     2    2                   4       4.0000      0.333333       0.333333
+     3    3                   4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+O4
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+        Generalized Squared Distance to g
+ 
+From g             1             2             3
+
+     1             0      24.01685      66.61517
+     2      24.01685             0      25.82865
+     3      66.61517      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable             1             2             3
+
+Constant      -5.16152     -32.29635     -54.60674
+y1             2.39326       7.11236      11.86517
+y2             2.46067       4.98876       1.21348
+O4
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.ATT
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+   Number of Observations and Percent Classified into g
+ 
+From g            1            2            3        Total
+
+     1            4            0            0            4
+             100.00         0.00         0.00       100.00
+
+     2            0            4            0            4
+               0.00       100.00         0.00       100.00
+
+     3            0            0            4            4
+               0.00         0.00       100.00       100.00
+
+ Total            4            4            4           12
+              33.33        33.33        33.33       100.00
+
+Priors      0.33333      0.33333      0.33333             
+                                                          
+
+                Error Count Estimates for g
+ 
+                       1           2           3       Total
+
+Rate              0.0000      0.0000      0.0000      0.0000
+Priors            0.3333      0.3333      0.3333            
+W1
+
+The DISCRIM Procedure
+
+Total Sample Size                   60          DF Total                            59
+Variables                           17          DF Within Classes                   57
+Classes                              3          DF Between Classes                   2
+
+
+Number of Observations Read             60
+Number of Observations Used             60
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                  20      20.0000      0.333333       0.333333
+     2    2                  20      20.0000      0.333333       0.333333
+     3    3                  20      20.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+         17              48.40691
+W1
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+        Generalized Squared Distance to g
+ 
+From g             1             2             3
+
+     1             0       0.66902       0.61956
+     2       0.66902             0       0.52255
+     3       0.61956       0.52255             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable             1             2             3
+
+Constant      -1.51244      -1.64242      -2.10474
+z1             0.21593       0.33452       0.45561
+z2            -0.16846      -0.14445      -0.17649
+z3             0.00209      -0.01613      -0.00830
+z4            -0.07975      -0.03808      -0.12349
+z5            -0.00290    -0.0009053       0.06397
+z6            -0.21650       0.26202      -0.13913
+z7             0.01614       0.00716      -0.00249
+z8            -0.01186      -0.01214       0.00645
+z9            -0.00759    -0.0009130       0.01179
+z10            0.00216       0.00623      -0.01128
+z11           -0.20414       0.23450      -0.14651
+z12            0.01786      -0.02865       0.06067
+z13            0.07683       0.03543       0.11737
+z14           -0.00797       0.01078      -0.00307
+z15            0.16306       0.13672       0.16684
+z16            0.21279       0.30789       0.42908
+z17            1.40693       1.33437       1.43379
+W1
+
+The DISCRIM Procedure
+Classification Summary for Calibration Data: WORK.WIDE
+Resubstitution Summary using Linear Discriminant Function
+
+Generalized Squared Distance Function
+
+ 2         _       -1   _  
+D (X) = (X-X )' COV  (X-X )
+ j          j            j 
+
+Posterior Probability of Membership in Each g
+
+                   2                    2    
+Pr(j|X) = exp(-.5 D (X)) / SUM exp(-.5 D (X))
+                   j        k           k    
+
+
+   Number of Observations and Percent Classified into g
+ 
+From g            1            2            3        Total
+
+     1           11            4            5           20
+              55.00        20.00        25.00       100.00
+
+     2            7            8            5           20
+              35.00        40.00        25.00       100.00
+
+     3            5            6            9           20
+              25.00        30.00        45.00       100.00
+
+ Total           23           18           19           60
+              38.33        30.00        31.67       100.00
+
+Priors      0.33333      0.33333      0.33333             
+                                                          
+
+                Error Count Estimates for g
+ 
+                       1           2           3       Total
+
+Rate              0.4500      0.6000      0.5500      0.5333
+Priors            0.3333      0.3333      0.3333            

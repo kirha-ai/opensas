@@ -1,0 +1,233 @@
+P01 varnum, selection inside the step
+
+The CONTENTS Procedure
+
+                                                Variables in Creation Order
+ 
+#    Variable                            Type     Len    Format    Informat    Label
+
+1    abcdefghijklmnopqrstuvwxyz_12345    Num        8                                                                      
+2    c                                   Char    1200                          Code                                        
+3    x                                   Num        8    8.2                   Measured value with a fairly long label text
+4    dt                                  Num        8    DATE9.    DATE9.                                                  
+5    y                                   Num        8                                                                      
+
+P04 order=varnum
+second title line
+
+The CONTENTS Procedure
+
+       Variables in Creation Order
+ 
+#    Variable    Type    Len    Informat
+
+1    q           Char      5    $CHAR5. 
+2    z           Num       8            
+
+P05 selection before the step
+
+The CONTENTS Procedure
+
+ Variables in Creation Order
+ 
+#    Variable    Type    Len
+
+1    a           Num       8
+2    b           Char      1
+
+P07 repeated selection, data=_all_
+
+The CONTENTS Procedure
+
+                                                Variables in Creation Order
+ 
+#    Variable                            Type     Len    Format    Informat    Label
+
+1    abcdefghijklmnopqrstuvwxyz_12345    Num        8                                                                      
+2    c                                   Char    1200                          Code                                        
+3    x                                   Num        8    8.2                   Measured value with a fairly long label text
+4    dt                                  Num        8    DATE9.    DATE9.                                                  
+5    y                                   Num        8                                                                      
+
+P07 repeated selection, data=_all_
+
+The CONTENTS Procedure
+
+ Variables in Creation Order
+ 
+#    Variable    Type    Len
+
+1    a           Num       8
+2    b           Char      1
+
+P07 repeated selection, data=_all_
+
+The CONTENTS Procedure
+
+       Variables in Creation Order
+ 
+#    Variable    Type    Len    Informat
+
+1    q           Char      5    $CHAR5. 
+2    z           Num       8            
+
+P08 ended by quit, path form
+
+The CONTENTS Procedure
+
+ Variables in Creation Order
+ 
+#    Variable    Type    Len
+
+1    a           Num       8
+2    b           Char      1
+
+P09 listing-specific selection
+
+The CONTENTS Procedure
+
+       Variables in Creation Order
+ 
+#    Variable    Type    Len    Informat
+
+1    q           Char      5    $CHAR5. 
+2    z           Num       8            
+
+P12 the documented SASHELP step
+
+The CONTENTS Procedure
+
+ Variables in Creation Order
+ 
+#    Variable    Type    Len
+
+1    Name        Char      8
+2    Sex         Char      1
+3    Age         Num       8
+4    Height      Num       8
+5    Weight      Num       8
+
+P13 106 variables
+
+The CONTENTS Procedure
+
+  Variables in Creation Order
+ 
+  #    Variable    Type    Len
+
+  1    v1          Num       8
+  2    v2          Num       8
+  3    v3          Num       8
+  4    v4          Num       8
+  5    v5          Num       8
+  6    v6          Num       8
+  7    v7          Num       8
+  8    v8          Num       8
+  9    v9          Num       8
+ 10    v10         Num       8
+ 11    v11         Num       8
+ 12    v12         Num       8
+ 13    v13         Num       8
+ 14    v14         Num       8
+ 15    v15         Num       8
+ 16    v16         Num       8
+ 17    v17         Num       8
+ 18    v18         Num       8
+ 19    v19         Num       8
+ 20    v20         Num       8
+ 21    v21         Num       8
+ 22    v22         Num       8
+ 23    v23         Num       8
+ 24    v24         Num       8
+ 25    v25         Num       8
+ 26    v26         Num       8
+ 27    v27         Num       8
+ 28    v28         Num       8
+ 29    v29         Num       8
+ 30    v30         Num       8
+ 31    v31         Num       8
+ 32    v32         Num       8
+ 33    v33         Num       8
+ 34    v34         Num       8
+ 35    v35         Num       8
+ 36    v36         Num       8
+ 37    v37         Num       8
+ 38    v38         Num       8
+ 39    v39         Num       8
+ 40    v40         Num       8
+ 41    v41         Num       8
+ 42    v42         Num       8
+ 43    v43         Num       8
+ 44    v44         Num       8
+ 45    v45         Num       8
+ 46    v46         Num       8
+ 47    v47         Num       8
+ 48    v48         Num       8
+ 49    v49         Num       8
+ 50    v50         Num       8
+ 51    v51         Num       8
+ 52    v52         Num       8
+ 53    v53         Num       8
+ 54    v54         Num       8
+ 55    v55         Num       8
+ 56    v56         Num       8
+ 57    v57         Num       8
+ 58    v58         Num       8
+ 59    v59         Num       8
+ 60    v60         Num       8
+ 61    v61         Num       8
+ 62    v62         Num       8
+ 63    v63         Num       8
+ 64    v64         Num       8
+ 65    v65         Num       8
+ 66    v66         Num       8
+ 67    v67         Num       8
+ 68    v68         Num       8
+ 69    v69         Num       8
+ 70    v70         Num       8
+ 71    v71         Num       8
+ 72    v72         Num       8
+ 73    v73         Num       8
+ 74    v74         Num       8
+ 75    v75         Num       8
+ 76    v76         Num       8
+ 77    v77         Num       8
+ 78    v78         Num       8
+ 79    v79         Num       8
+ 80    v80         Num       8
+ 81    v81         Num       8
+ 82    v82         Num       8
+ 83    v83         Num       8
+ 84    v84         Num       8
+ 85    v85         Num       8
+ 86    v86         Num       8
+ 87    v87         Num       8
+ 88    v88         Num       8
+ 89    v89         Num       8
+ 90    v90         Num       8
+ 91    v91         Num       8
+ 92    v92         Num       8
+ 93    v93         Num       8
+ 94    v94         Num       8
+ 95    v95         Num       8
+ 96    v96         Num       8
+ 97    v97         Num       8
+ 98    v98         Num       8
+ 99    v99         Num       8
+100    v100        Num       8
+101    v101        Num       8
+102    v102        Num       8
+103    v103        Num       8
+104    v104        Num       8
+105    v105        Num       8
+106    i           Num       8
+
+P14 linesize 64
+
+The CONTENTS Procedure
+
+                  Variables in Creation Order
+ 
+#   Variable                          Type   Len   Label
+
+1   averyveryverylongvariablename_x   Num      8   Short label
