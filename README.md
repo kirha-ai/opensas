@@ -177,7 +177,7 @@ concatenation, and the dataset options (`keep=`, `drop=`, `rename=`, `where=`,
 the quoting functions, `&&` indirection, `%include`, autocall libraries, and
 `CALL SYMPUT`/`SYMPUTX` resolved at step boundaries.
 
-**Functions and formats.** 468 built-in functions with missing-value semantics
+**Functions and formats.** 469 built-in functions with missing-value semantics
 ([full list](docs/sas-functions.md)). Numeric, character and date/time formats
 and informats, `PERCENT`, and user formats through `PROC FORMAT`.
 
