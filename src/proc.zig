@@ -4927,10 +4927,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     const side_by_side = extra.plots.requested and obcols.items.len > 0 and !extra.plots.nobyplot and
         (if (cx.listing) |listing| listing.accepts("Univariate.SSPlots") else true);
     if (side_by_side) {
-        const graphics_on = cx.graphics != null and cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled;
-        // The line printer schematic plot scales its axis to PAGESIZE with
-        // rules that are not established; fail before listing anything.
-        if (!graphics_on) return failGap(diags, 0, "PROC UNIVARIATE: line printer side-by-side box plots (PLOTS with BY) are not supported; specify NOBYPLOT or enable ODS Graphics", .{});
+        if (wcol != null) return failGap(diags, 0, "PROC UNIVARIATE: side-by-side box plots with a WEIGHT statement are not supported; specify NOBYPLOT", .{});
         if (ccols.items.len > 0) return failGap(diags, 0, "PROC UNIVARIATE: side-by-side box plots with a CLASS statement are not supported; specify NOBYPLOT", .{});
     }
     const header_start = out.items.len;
@@ -4941,7 +4938,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     // number formatted exactly like the per-group answer asked for). bySlices
     // yields one null-rep slice without BY, so the pooled path is byte-identical.
     var input_offset: usize = 0;
-    var by_labels: std.ArrayList([]const u8) = .empty;
+    var by_values: std.ArrayList([]const []const u8) = .empty;
     var plot_boxes: std.ArrayList(summary_plots.BoxRecord) = .empty;
     if (side_by_side) extra.plot_boxes = &plot_boxes;
     for (try univ.bySlices(arena, cds.rows.items, obcols.items, extra), 1..) |bs, by_number| {
@@ -4950,13 +4947,12 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         input_offset += bs.rows.len;
         extra.plots.by_number = if (bs.rep != null) by_number else null;
         if (bs.rep) |r| {
-            var label: std.ArrayList(u8) = .empty;
-            for (obcols.items, 0..) |ci, k| {
+            const values = try arena.alloc([]const u8, obcols.items.len);
+            for (values, obcols.items) |*value, ci| {
                 const column = formatted_input.columns.items[ci];
-                if (k > 0) try label.append(arena, ' ');
-                try label.appendSlice(arena, std.mem.trim(u8, if (column.format) |spec| try format.apply(arena, r[ci], spec) else try classCell(arena, r[ci]), " "));
+                value.* = std.mem.trim(u8, if (column.format) |spec| try format.apply(arena, r[ci], spec) else try classCell(arena, r[ci]), " ");
             }
-            try by_labels.append(arena, label.items);
+            try by_values.append(arena, values);
         }
         extra.listing = .{ .selection = cx.listing, .prefix = if (bs.rep != null and cx.listing != null and (filtered or cx.listing.?.trace != null)) try std.fmt.allocPrint(arena, "Univariate.ByGroup{d}", .{by_number}) else "Univariate" };
         if (cx.listing) |traced| if (traced.trace_label) {
@@ -5017,8 +5013,12 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             }
         }
     }
+    if (side_by_side) {
+        const by_columns = try arena.alloc(Column, obcols.items.len);
+        for (by_columns, obcols.items) |*column, ci| column.* = formatted_input.columns.items[ci];
+        try summary_plots.emitSideBySide(cx, out, extra.plots, cds.columns.items, acols.items, by_columns, by_values.items, plot_boxes.items);
+    }
     if (filtered and out.items.len == header_end) out.shrinkRetainingCapacity(header_start);
-    if (side_by_side) try summary_plots.emitSideBySide(cx, extra.plots, cds.columns.items, acols.items, try std.mem.join(arena, " ", checked_by.names), by_labels.items, plot_boxes.items);
     try univ_distributions.execute(cx, out, cds, acols.items, ccols.items, obcols.items, wcol, pctldef, extra, fmt_levels.items, histograms.items, vars.items.len > 0);
     if (overflow) |stop| try stop.report(diags);
 }
@@ -16495,7 +16495,7 @@ test "BUG-univmu0freq: MU0= + FREQ + fail-loud unrecognized option/statement (ca
     // ROOT-CAUSE: an unrecognized option / unmodeled statement now fails loud.
     const Case = struct { src: []const u8, needle: []const u8 };
     const bad = [_]Case{
-        .{ .src = "proc univariate data=d plots; var x; run;", .needle = "plots" },
+        .{ .src = "proc univariate data=d novarcontents; var x; run;", .needle = "novarcontents" },
         .{ .src = "proc univariate data=d; inset x; var x; run;", .needle = "inset" },
     };
     for (bad) |c| {
@@ -17093,11 +17093,11 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FREQ: TABLES option chisqq is not supported") != null);
     }
-    { // UNIVARIATE header: PLOTS is documented (rc 2); `nromal` is a typo (rc 1)
+    { // UNIVARIATE header: NOVARCONTENTS is documented (rc 2); `nromal` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc univariate data=have plots; var age; run;", &d);
+        const toks = try lex.tokenize(a, "proc univariate data=have novarcontents; var age; run;", &d);
         try t.expectError(error.ParseError, runUnivariate(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }

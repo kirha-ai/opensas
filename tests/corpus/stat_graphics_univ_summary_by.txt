@@ -15,7 +15,7 @@ svg-has 3 data-min="6" data-q1="7" data-median="8"
 svg-has 3 class="outlier" data-value="5"
 svg-has 4 data-kind="ssplots"
 svg-count-text 4 3 class="group"
-svg-has 4 >Site</text>
+svg-has 4 >Site Number</text>
 svg-has 5 <title>Ozone at Ozone</title>
 svg-has 7 data-kind="summary"
 stderr-count 3 Name:       Plots

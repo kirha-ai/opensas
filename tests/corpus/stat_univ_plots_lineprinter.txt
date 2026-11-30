@@ -149,6 +149,21 @@ Variable:  x
 
 
    Stem Leaf                     #  Boxplot                        Normal Probability Plot
+      6 1                        1     0          70+                                         +*++++
+      4 9                        1     |            |                                   ++*+++
+      2 01                       2  +-----+         |                             +++*+*
+      0 00011122                 8  *--+--*       10+                  * * **+*+** *
+     -0                                             |                +++++++
+     -2 0                        1     0            |          ++++++*
+     -4 19                       2     0         -50+    ++++*+   *
+        ----+----+----+----+                         +----+----+----+----+----+----+----+----+----+----+
+    Multiply Stem.Leaf by 10**+1                         -2        -1         0        +1        +2
+                                 The UNIVARIATE Procedure
+
+Variable:  x
+
+
+   Stem Leaf                     #  Boxplot                        Normal Probability Plot
      40 0000000000              10     *         410+                                  ******* * * ++*
      38                                             |                                             +
      36                                          370+                                            +

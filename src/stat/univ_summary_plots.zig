@@ -249,7 +249,7 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, pagesize: usize, plots
 
     // Box plot. Fences lie 1.5 interquartile ranges beyond the box and are
     // inclusive; beyond them '0' marks a value within 3 ranges and '*' one
-    // farther out, the lowest value in a row deciding its mark.
+    // farther out; a row holding both kinds shows '0'.
     const iqr = sample.q3 - sample.q1;
     const slack = 1e-12 * @max(1, @max(@abs(sample.q1), @abs(sample.q3)));
     const low_fence = sample.q1 - 1.5 * iqr - slack;
@@ -284,13 +284,14 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, pagesize: usize, plots
     if (mean_row >= bottom and mean_row <= top) rows[at(top, mean_row)].box[3] = '+';
     {
         var marked: ?i64 = null;
+        var mild = false;
         for (x) |v| {
             if (v >= low_fence and v <= high_fence) continue;
             const r = boxRow(scale, bars, v);
-            if (marked != null and marked.? == r) continue;
+            if (marked == null or marked.? != r) mild = false;
             marked = r;
-            const far = v < sample.q1 - 3 * iqr - slack or v > sample.q3 + 3 * iqr + slack;
-            rows[at(top, r)].box = if (far) "   *   ".* else "   0   ".*;
+            if (!(v < sample.q1 - 3 * iqr - slack or v > sample.q3 + 3 * iqr + slack)) mild = true;
+            rows[at(top, r)].box = if (mild) "   0   ".* else "   *   ".*;
         }
     }
 
@@ -630,13 +631,14 @@ fn drawSideBySide(a: A, w: *W, column: Column, by_label: []const u8, groups: []c
     try w.writeAll("</text></g></svg>");
 }
 
-pub const BoxRecord = struct { column: usize, by_number: usize, box: Boxplot };
+pub const BoxRecord = struct { column: usize, by_number: usize, sample: Sample };
 
 /// Emit the PLOTS panel of one analysis cell after its tables: an SVG when
 /// ODS Graphics delivers to a plot consumer, else the line printer panel.
 pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_listing.zig").Tables, request: Request, column: Column, column_index: usize, sample: Sample, weighted: bool, class_path: []const u8, boxes: ?*std.ArrayList(BoxRecord)) diag.Error!void {
     const a = cx.arena;
     if (!request.requested or sample.sorted.len == 0) return;
+    if (boxes) |list| if (request.by_number) |number| if (!weighted) try list.append(a, .{ .column = column_index, .by_number = number, .sample = sample });
     const graphics = if (cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled) cx.graphics else null;
     const by_prefix = if (request.by_number) |number| try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{number}) else "Univariate";
     const path = try std.fmt.allocPrint(a, "{s}.{s}{s}.Plots", .{ by_prefix, try @import("../ods_listing.zig").pathPart(a, column.name), class_path });
@@ -645,13 +647,11 @@ pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_
     // neither is implemented.
     if (weighted) return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: PLOTS with a WEIGHT statement is not supported", .{});
     if (graphics) |session| {
-        // SAS 9.4M9 line printer output creates no panel for a single or
-        // constant value; the ODS Graphics panel for one is not established.
-        if (!sample.drawable()) return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the PLOTS panel for a constant or single-value sample of {s} is not supported with ODS Graphics", .{column.name});
+        // SAS 9.4M9 creates no panel for a single or constant value.
+        if (!sample.drawable()) return;
         const bytes = try panel(a, cx.diags, column, sample, request, cx.graph_title);
         // SAS 9.4M9 ODS TRACE: Name Plots, Label "Plots for <variable>".
         try session.queue(0, "summary", bytes, .{ .name = .Plots, .label = try std.fmt.allocPrint(a, "Plots for {s}", .{column.name}), .template = "base.univariate.Graphics.Plots", .path = path });
-        if (boxes) |list| if (request.by_number) |number| try list.append(a, .{ .column = column_index, .by_number = number, .box = try Boxplot.of(a, sample) });
         return;
     }
     const linesize = if (@import("../io.zig").global_linesize == 0) 132 else @import("../io.zig").global_linesize;
@@ -681,18 +681,225 @@ pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_
     }
 }
 
-/// Queue the side-by-side box plots collected over the BY groups.
-pub fn emitSideBySide(cx: proc.ProcCtx, request: Request, columns: []const Column, order: []const usize, by_label: []const u8, group_labels: []const []const u8, boxes: []const BoxRecord) diag.Error!void {
+/// Side-by-side box plots collected over the BY groups: one SVG per analysis
+/// variable with ODS Graphics, else the line printer schematic plots.
+pub fn emitSideBySide(cx: proc.ProcCtx, out: *std.ArrayList(u8), request: Request, columns: []const Column, order: []const usize, by: []const Column, by_values: []const []const []const u8, boxes: []const BoxRecord) diag.Error!void {
     const a = cx.arena;
-    const session = cx.graphics orelse return;
+    const graphics = if (cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled) cx.graphics else null;
+    const io = @import("../io.zig");
+    var first = true;
     for (order) |column_index| {
-        var groups: std.ArrayList(Group) = .empty;
-        for (boxes) |record| if (record.column == column_index) try groups.append(a, .{ .label = group_labels[record.by_number - 1], .box = record.box });
-        if (groups.items.len == 0) continue;
-        const bytes = try sideBySide(a, columns[column_index], by_label, groups.items, request);
-        // SAS 9.4M9 ODS TRACE: Name SSPlots, Label "Panel 1", Path Univariate.SSPlots.
-        try session.queue(1, "ssplots", bytes, .{ .name = .SSPlots, .label = "Panel 1", .template = "base.univariate.Graphics.SSPlots", .path = "Univariate.SSPlots" });
+        var samples: std.ArrayList(Sample) = .empty;
+        var numbers: std.ArrayList(usize) = .empty;
+        for (boxes) |record| if (record.column == column_index) {
+            try samples.append(a, record.sample);
+            try numbers.append(a, record.by_number);
+        };
+        if (samples.items.len == 0) continue;
+        const column = columns[column_index];
+        if (graphics) |session| {
+            const groups = try a.alloc(Group, samples.items.len);
+            for (groups, samples.items, numbers.items) |*group, sample, number| group.* = .{ .label = try std.mem.join(a, " ", by_values[number - 1]), .box = try Boxplot.of(a, sample) };
+            var names: std.ArrayList([]const u8) = .empty;
+            for (by) |by_column| try names.append(a, by_column.label orelse by_column.name);
+            const bytes = try sideBySide(a, column, try std.mem.join(a, " ", names.items), groups, request);
+            // SAS 9.4M9 ODS TRACE: Name SSPlots, Label "Panel 1", Path Univariate.SSPlots.
+            try session.queue(1, "ssplots", bytes, .{ .name = .SSPlots, .label = "Panel 1", .template = "base.univariate.Graphics.SSPlots", .path = "Univariate.SSPlots" });
+            continue;
+        }
+        // Page lines left for the plot: PAGESIZE less the title lines, the
+        // footnote block (a blank line and the footnotes), the two heading
+        // lines with their blanks, and one label line per BY variable (SAS
+        // 9.4M9, PAGESIZE 38..47 with 1-3 titles, 0-2 footnotes, 1-2 BY
+        // variables). An unset PAGESIZE is the SAS batch default of 60.
+        var titles: usize = 1;
+        var footnotes: usize = 0;
+        if (cx.page_titles) |page| {
+            for (page.titles, 1..) |title, n| if (title != null) {
+                titles = n;
+            };
+            for (page.footnotes, 1..) |note, n| if (note != null) {
+                footnotes = n + 1;
+            };
+        }
+        const pagesize: usize = if (io.global_pagesize == 0) 60 else io.global_pagesize;
+        const used = 5 + titles + footnotes + by.len;
+        if (pagesize < used + 4) return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: PAGESIZE={d} leaves no room for the side-by-side box plots", .{pagesize});
+        const schematic_by = try a.alloc(SchematicBy, by.len);
+        for (schematic_by, by, 0..) |*entry, by_column, k| {
+            const values_of = try a.alloc([]const u8, numbers.items.len);
+            for (values_of, numbers.items) |*value, number| value.* = by_values[number - 1][k];
+            entry.* = .{ .name = by_column.name, .values = values_of };
+            if (first) {
+                // SAS notes any BY variable whose format is wider than eight.
+                const width: usize = if (by_column.format) |spec| formatWidth(spec) else if (by_column.type == .num) 12 else by_column.len orelse 8;
+                if (width > 8) try cx.diags.note(0, "Formatted values of BY variable {s} truncated to 8 characters in side-by-side box plots.", .{by_column.name});
+            }
+        }
+        const linesize = if (io.global_linesize == 0) 132 else io.global_linesize;
+        switch (try schematic(a, samples.items, schematic_by, pagesize - used, first, linesize)) {
+            .unsupported => return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: line printer side-by-side box plots of {s} are not supported for these data; specify NOBYPLOT", .{column.name}),
+            .page_break => return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the line printer side-by-side box plots of {s} need a page break (PAGESIZE={d}, LINESIZE={d}), which is not supported; specify NOBYPLOT or enable ODS Graphics", .{ column.name, pagesize, linesize }),
+            .text => |text| {
+                const label = std.mem.trimEnd(u8, column.label orelse "", " ");
+                try out.appendSlice(a, if (label.len > 0) try std.fmt.allocPrint(a, "\nVariable:  {s} ({s})\n\nSchematic Plots\n\n", .{ column.name, label }) else try std.fmt.allocPrint(a, "\nVariable:  {s}\n\nSchematic Plots\n\n", .{column.name}));
+                try out.appendSlice(a, text);
+                if (cx.listing) |selection| if (selection.trace) |trace|
+                    try trace.plainLine("Output Added:\n-------------\nName:       SSPlots\nLabel:      Side-by-side Box Plots\nData Name:  BatchOutput\nPath:       Univariate.SSPlots\n-------------");
+            },
+        }
+        first = false;
     }
+}
+
+fn formatWidth(spec: []const u8) usize {
+    var end = spec.len;
+    if (std.mem.lastIndexOfScalar(u8, spec, '.')) |dot| end = dot;
+    var start = end;
+    while (start > 0 and std.ascii.isDigit(spec[start - 1])) start -= 1;
+    return std.fmt.parseInt(usize, spec[start..end], 10) catch 0;
+}
+
+// ---- Line printer side-by-side box plots ("Schematic Plots") ----
+
+pub const SchematicBy = struct { name: []const u8, values: []const []const u8 };
+
+pub const Schematic = union(enum) {
+    text: []const u8,
+    /// SAS starts a new page for the axis or for further groups; this build
+    /// does not paginate procedure output.
+    page_break,
+    unsupported,
+};
+
+const Axis = struct { rows_per_tick: usize, intervals: usize, step: f64, top: f64 };
+
+/// Vertical axis of the schematic plots for `available` plot lines. Ticks
+/// sit three rows apart below 14 lines and four apart otherwise; the step is
+/// the smallest of 1, 2, 2.5, 5 x 10**j whose ticks, covering the data to
+/// within half a row, need no more lines than are available.
+fn schematicAxis(low: f64, high: f64, available: usize) ?Axis {
+    if (available < 4 or !(high > low)) return null;
+    const per_tick: usize = if (available < 14) 3 else 4;
+    const most = (available - 1) / per_tick;
+    var j: i32 = @as(i32, @intFromFloat(@floor(@log10(high - low)))) - 3;
+    while (j < 320) : (j += 1) {
+        const decade = std.math.pow(f64, 10, @floatFromInt(j));
+        for ([_]f64{ 1, 2, 2.5, 5 }) |m| {
+            const step = m * decade;
+            const half_row = step / @as(f64, @floatFromInt(per_tick)) / 2;
+            const bottom = @floor((low + half_row) / step + 1e-9);
+            const top = @ceil((high - half_row) / step - 1e-9);
+            const intervals = top - bottom;
+            if (intervals >= 1 and intervals <= @as(f64, @floatFromInt(most)))
+                return .{ .rows_per_tick = per_tick, .intervals = @intFromFloat(intervals), .step = step, .top = top * step };
+        }
+    }
+    return null;
+}
+
+/// Side-by-side box plots of one analysis variable over the BY groups, as
+/// SAS 9.4M9 prints them after the last BY group. `capacity` is the number
+/// of plot lines on the page: PAGESIZE less the title lines, the footnote
+/// block, the procedure and variable headings and the BY label lines; SAS
+/// keeps two of them back for every variable after the first. Layout rules
+/// reproduce 149 SAS pages (PAGESIZE 16..110, nine scales) byte for byte.
+pub fn schematic(a: A, groups: []const Sample, by: []const SchematicBy, capacity: usize, first: bool, linesize: usize) !Schematic {
+    var low = std.math.inf(f64);
+    var high = -std.math.inf(f64);
+    for (groups) |group| {
+        low = @min(low, group.sorted[0]);
+        high = @max(high, group.sorted[group.sorted.len - 1]);
+    }
+    const available = if (first) capacity else capacity -| 2;
+    const axis = schematicAxis(low, high, available) orelse return .unsupported;
+    const rows = axis.rows_per_tick * axis.intervals + 1;
+    const row_step = axis.step / @as(f64, @floatFromInt(axis.rows_per_tick));
+    const top_line = available > rows;
+    if (rows + @intFromBool(top_line) + 2 > capacity) return .page_break;
+    if (linesize < 22 or groups.len > (linesize - 22) / 12) return .page_break;
+
+    const width = 22 + 12 * groups.len;
+    const grid = try a.alloc([]u8, rows);
+    for (grid) |*line| {
+        line.* = try a.alloc(u8, width);
+        @memset(line.*, ' ');
+    }
+    const Draw = struct {
+        grid: [][]u8,
+        top: f64,
+        row_step: f64,
+        fn row(self: @This(), v: f64) i64 {
+            return @intFromFloat(roundHalfEven((self.top - v) / self.row_step));
+        }
+        fn put(self: @This(), r: i64, centre: usize, glyph: []const u8) void {
+            if (r < 0 or r >= self.grid.len) return;
+            @memcpy(self.grid[@intCast(r)][centre - 3 ..][0..7], glyph);
+        }
+        fn mark(self: @This(), r: i64, centre: usize, c: u8) void {
+            if (r < 0 or r >= self.grid.len) return;
+            self.grid[@intCast(r)][centre] = c;
+        }
+    };
+    const canvas: Draw = .{ .grid = grid, .top = axis.top, .row_step = row_step };
+    for (groups, 0..) |group, g| {
+        const centre = 22 + 12 * g;
+        const box = try Boxplot.of(a, group);
+        var r = canvas.row(box.high);
+        while (r <= canvas.row(box.low)) : (r += 1) canvas.mark(r, centre, '|');
+        r = canvas.row(box.q3);
+        while (r <= canvas.row(box.q1)) : (r += 1) canvas.put(r, centre, "|     |");
+        // Here the median overprints either edge of the box.
+        canvas.put(canvas.row(box.q1), centre, "+-----+");
+        canvas.put(canvas.row(box.q3), centre, "+-----+");
+        canvas.put(canvas.row(box.median), centre, "*-----*");
+        canvas.mark(canvas.row(box.mean), centre, '+');
+        const iqr = box.q3 - box.q1;
+        const slack = 1e-12 * @max(1, @max(@abs(box.q1), @abs(box.q3)));
+        var marked: ?i64 = null;
+        var mild = false;
+        for (box.outliers) |v| {
+            const at = canvas.row(v);
+            if (marked == null or marked.? != at) mild = false;
+            marked = at;
+            const far = v < box.q1 - 3 * iqr - slack or v > box.q3 + 3 * iqr + slack;
+            if (!far) mild = true;
+            canvas.put(at, centre, if (mild) "   0   " else "   *   ");
+        }
+    }
+
+    var out: std.ArrayList(u8) = .empty;
+    if (top_line) try out.appendSlice(a, (" " ** 9) ++ "|\n");
+    for (grid, 0..) |line, k| {
+        var text: std.ArrayList(u8) = .empty;
+        if (k % axis.rows_per_tick == 0) {
+            var value = axis.top - @as(f64, @floatFromInt(k / axis.rows_per_tick)) * axis.step;
+            if (@abs(value) < 1e-9 * axis.step) value = 0;
+            try pad(a, &text, try best(a, value, "BEST8."), 8, true);
+            try text.appendSlice(a, " +");
+        } else try text.appendSlice(a, (" " ** 9) ++ "|");
+        try text.appendSlice(a, line[10..]);
+        try out.appendSlice(a, std.mem.trimEnd(u8, text.items, " "));
+        try out.append(a, '\n');
+    }
+    try out.appendSlice(a, (" " ** 10) ++ ("-" ** 12) ++ "+");
+    for (1..groups.len) |_| try out.appendSlice(a, ("-" ** 11) ++ "+");
+    try out.appendSlice(a, ("-" ** 11) ++ "\n");
+    // One label line per BY variable, the last BY variable first; a value
+    // keeps its first eight characters.
+    var index = by.len;
+    while (index > 0) {
+        index -= 1;
+        var text: std.ArrayList(u8) = .empty;
+        try pad(a, &text, by[index].name, 8, true);
+        for (by[index].values, 0..) |value, g| {
+            try text.appendNTimes(a, ' ', (18 + 12 * g) -| text.items.len);
+            try pad(a, &text, value[0..@min(value.len, 8)], 8, true);
+        }
+        try out.appendSlice(a, std.mem.trimEnd(u8, text.items, " "));
+        try out.append(a, '\n');
+    }
+    return .{ .text = out.items };
 }
 
 test "line printer panel reproduces SAS 9.4M9 stem, box and probability plots" {

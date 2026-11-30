@@ -4,7 +4,7 @@
  * probability plot. Every panel below is byte-identical to the SAS 9.4M9
  * listing of the same step (invented data): side-by-side and stacked layouts,
  * "Multiply Stem.Leaf", half-stem and two-stem rows, negative stems, '0' and
- * '*' outliers, a mean above the upper whisker, the bar chart for a row of
+ * '*' outliers (a row holding both shows '0'), a mean above the upper whisker, the bar chart for a row of
  * more than 48 values, PLOTSIZE=, FREQ, CLASS and BY with NOBYPLOT. A constant
  * sample prints no panel. */
 options nodate nonumber linesize=120 pagesize=60;
@@ -26,6 +26,9 @@ data strength; input x @@; datalines;
 data tails; input x @@; datalines;
 -90 -91 -30 10 10 10 11 11 11 12 12 30 31 90 91
 ;
+data mixed; input x @@; datalines;
+-51 -49 -30 10 10 10 11 11 11 12 12 30 31 59 61
+;
 data pulled; do x=1 to 45; output; end; do i=1 to 10; x=400; output; end; drop i; run;
 data bars; do j=1 to 100; x=round((j-1)*2/99); output; end; drop j; run;
 data flat; do i=1 to 6; x=5; output; end; run;
@@ -42,6 +45,7 @@ ods select Plots; proc univariate data=strength plots; var x; run;
 ods select Plots; proc univariate data=strength plots plotsize=8; var x; run;
 ods select Plots; proc univariate data=strength plots plotsize=20; var x; run;
 ods select Plots; proc univariate data=tails plots; var x; run;
+ods select Plots; proc univariate data=mixed plots; var x; run;
 ods select Plots; proc univariate data=pulled plots; var x; run;
 ods select Plots; proc univariate data=bars plots; var x; run;
 ods select Plots; proc univariate data=flat plots; var x; run;
