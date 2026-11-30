@@ -7101,26 +7101,30 @@ fn compPairCol(arena: std.mem.Allocator, b: *const Dataset, c: *const Dataset, b
 }
 
 /// PROC COMPARE METHOD= — how CRITERION=γ bounds the numeric difference
-/// (BUG-comparecriterion).
-const CompMethod = enum { absolute, relative, percent };
+/// (BUG-comparecriterion, corrected by GH#68 against SAS 9.4 runs).
+const CompMethod = enum { exact, absolute, relative, percent };
 
-/// COMPARE's equality judgement: exact equality (incl. both-missing) always
-/// passes; otherwise numerics are fuzzed per METHOD= — ABSOLUTE |a-b|<=γ,
-/// RELATIVE (default) |a-b|/max(|a|,|b|)<=γ, PERCENT that ratio×100<=γ.
-/// Chars and one-side-missing never fuzz away. Default γ=1e-8: SAS's default
-/// comparison is not bit-exact, so exact-but-noise diffs aren't flagged.
+/// COMPARE's equality judgement, pinned against SAS 9.4 (GH#68): the default
+/// is METHOD=EXACT — `0.1+0.2` vs `0.3` and `1` vs `1+1e-9` both compare
+/// UNEQUAL with no CRITERION= — and a both-missing pair of the same kind is
+/// equal. With a criterion γ: ABSOLUTE |c-b|<=γ; RELATIVE
+/// |c-b|/((|b|+|c|)/2)<=γ (the MEAN magnitude, not the larger one); PERCENT
+/// 100·|c-b|/|b|<=γ against the BASE value, never equal when the base is 0.
+/// The bounds are inclusive. Chars, a one-side-missing pair and two different
+/// missing kinds never fuzz away.
 fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
     if (cmpValue(x, y) == .eq) return true;
+    if (method == .exact) return false;
     if (x != .num or y != .num) return false;
     const a = x.num;
     const bv = y.num;
     if (std.math.isNan(a) or std.math.isNan(bv)) return false;
     const d = @abs(a - bv);
-    const rel = d / @max(@abs(a), @abs(bv));
     return switch (method) {
+        .exact => false,
         .absolute => d <= crit,
-        .relative => rel <= crit,
-        .percent => rel * 100 <= crit,
+        .relative => d / ((@abs(a) + @abs(bv)) / 2) <= crit,
+        .percent => a != 0 and 100 * d / @abs(a) <= crit,
     };
 }
 
@@ -7147,8 +7151,11 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     const diags = cx.diags;
     var base_name: ?[]const u8 = null;
     var comp_name: ?[]const u8 = null;
-    var criterion: f64 = 1e-8; // SAS's default fuzz — the comparison is not bit-exact (BUG-comparecriterion)
-    var method: CompMethod = .relative;
+    // GH#68, pinned against SAS 9.4: no METHOD=/CRITERION= means EXACT;
+    // CRITERION= alone selects RELATIVE; METHOD= alone uses γ=0.00001;
+    // METHOD=EXACT ignores CRITERION= (SAS warns and ignores it too).
+    var criterion_opt: ?f64 = null;
+    var method_opt: ?CompMethod = null;
     var out_name: ?[]const u8 = null; // BUG-compareout
     var out_base = false;
     var out_comp = false;
@@ -7167,12 +7174,19 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             comp_name = v;
             i += 3;
         } else if (optAt(toks, i, "method")) |v| {
-            method = if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use ABSOLUTE|RELATIVE|PERCENT)", .{v});
+            method_opt = if (eqi(v, "exact")) .exact else if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use EXACT|ABSOLUTE|RELATIVE|PERCENT)", .{v});
             i += 3;
+            if (atTag(toks, i, .lparen)) {
+                // METHOD=RELATIVE(δ) changes the denominator; silently dropping
+                // δ would move the verdict, so it is a named gap.
+                unsupported("PROC COMPARE: METHOD=RELATIVE(delta) is not supported");
+                return;
+            }
         } else if (tkKw(toks[i], "criterion") and i + 2 < toks.len and
             toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
         {
-            criterion = std.fmt.parseFloat(f64, toks[i + 2].text) catch criterion;
+            criterion_opt = std.fmt.parseFloat(f64, toks[i + 2].text) catch
+                return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE CRITERION={s} is not a number", .{toks[i + 2].text});
             i += 3;
         } else if (optAt(toks, i, "out")) |v| {
             out_name = v;
@@ -7230,10 +7244,15 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                 }
                 return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: unknown option {s}", .{toks[i].text});
             }
-            i += 1;
+            // GH#68: a stray non-name token used to be skipped silently, which
+            // is how `base=a(where=…)` lost its parenthesis; it is the same
+            // fail-loud case as an unknown word.
+            return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: unexpected \"{s}\" in the PROC COMPARE statement", .{toks[i].text});
         }
     }
     if (i < toks.len) i += 1; // past ';'
+    const method: CompMethod = method_opt orelse if (criterion_opt != null) .relative else .exact;
+    const criterion: f64 = criterion_opt orelse 0.00001;
 
     var varlist: std.ArrayList([]const u8) = .empty;
     var withlist: std.ArrayList([]const u8) = .empty; // BUG-comparewith
@@ -17513,3 +17532,60 @@ pub const UnivariateHelpers = struct {
     pub const numV = @import("proc.zig").numV;
     pub const applyOutOptions = @import("proc.zig").applyOutOptions;
 };
+
+test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= formulas (SAS 9.4 verdicts)" {
+    const n = numV;
+    // Each row is one SAS 9.4 run: base, compare, method, criterion → equal?
+    // 0.30000000000000004 is the f64 sum 0.1+0.2 (a comptime sum would be exact).
+    // The default (no METHOD=/CRITERION=) is EXACT; METHOD= alone is γ=0.00001.
+    const Case = struct { b: f64, c: f64, m: CompMethod, g: f64, eq: bool };
+    const cases = [_]Case{
+        .{ .b = 0.30000000000000004, .c = 0.3, .m = .exact, .g = 0, .eq = false },
+        .{ .b = 1, .c = 1.0 + 1e-9, .m = .exact, .g = 0, .eq = false },
+        .{ .b = 0.30000000000000004, .c = 0.3, .m = .relative, .g = 1e-8, .eq = true },
+        .{ .b = 1, .c = 1.0 + 1e-9, .m = .relative, .g = 1e-12, .eq = false },
+        // RELATIVE divides by the MEAN magnitude: 0.0101/1.00505 > 0.01.
+        .{ .b = 1, .c = 1.0101, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = 1.0101, .c = 1, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = 1, .c = 1.01, .m = .relative, .g = 0.01, .eq = true },
+        .{ .b = 100, .c = 101.1, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = -1, .c = 1, .m = .relative, .g = 1.5, .eq = false },
+        .{ .b = -1, .c = 1, .m = .relative, .g = 2, .eq = true },
+        .{ .b = 4, .c = 5, .m = .relative, .g = 0.21, .eq = false },
+        .{ .b = 4, .c = 5, .m = .relative, .g = 0.23, .eq = true },
+        .{ .b = 0, .c = 1e-12, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = 1, .c = 1.000005, .m = .relative, .g = 0.00001, .eq = true },
+        .{ .b = 1, .c = 1.00002, .m = .relative, .g = 0.00001, .eq = false },
+        // PERCENT divides by the BASE value, so it is not symmetric.
+        .{ .b = 4, .c = 5, .m = .percent, .g = 22, .eq = false },
+        .{ .b = 5, .c = 4, .m = .percent, .g = 22, .eq = true },
+        .{ .b = 4, .c = 5, .m = .percent, .g = 26, .eq = true },
+        .{ .b = 1, .c = 1.01, .m = .percent, .g = 1, .eq = false },
+        .{ .b = 0, .c = 1e-12, .m = .percent, .g = 1, .eq = false },
+        .{ .b = 0, .c = 5, .m = .percent, .g = 1000, .eq = false },
+        .{ .b = 1e-12, .c = 0, .m = .percent, .g = 1, .eq = false },
+        .{ .b = 0, .c = 0, .m = .percent, .g = 1, .eq = true },
+        .{ .b = 1, .c = 1.00000005, .m = .percent, .g = 0.00001, .eq = true },
+        .{ .b = 1, .c = 1.0000002, .m = .percent, .g = 0.00001, .eq = false },
+        // ABSOLUTE, inclusive bound.
+        .{ .b = 1, .c = 1.5, .m = .absolute, .g = 0.5, .eq = true },
+        .{ .b = 1, .c = 3, .m = .absolute, .g = 2, .eq = true },
+        .{ .b = 1, .c = 3, .m = .absolute, .g = 1.9, .eq = false },
+        .{ .b = 1, .c = 1.000001, .m = .absolute, .g = 0.00001, .eq = true },
+        .{ .b = 1, .c = 1.0001, .m = .absolute, .g = 0.00001, .eq = false },
+    };
+    for (cases) |cs| {
+        t.expectEqual(cs.eq, compEqual(n(cs.b), n(cs.c), cs.m, cs.g)) catch |e| {
+            std.debug.print("compEqual({d}, {d}, {s}, {d}) expected {}\n", .{ cs.b, cs.c, @tagName(cs.m), cs.g, cs.eq });
+            return e;
+        };
+    }
+    // Missing values never fuzz away: `.` vs 0 and `.` vs `.A` stay unequal
+    // under any criterion; `.` vs `.` is equal.
+    const miss = Value.missing;
+    try t.expect(!compEqual(miss, n(0), .absolute, 5));
+    try t.expect(compEqual(miss, miss, .exact, 0));
+    try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01));
+    try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5));
+    try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0));
+}
