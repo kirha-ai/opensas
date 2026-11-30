@@ -512,6 +512,15 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
             if (!ctx.diags.syntax_check) ctx.diags.spendStepErrors();
             ctx.reg_session = null; // a new DATA/PROC step terminates REG
             ctx.glm_session = null; // and retained GLM state
+            // GH#68: every DATA/PROC step starts by resetting &SYSINFO to 0
+            // (SAS 9.4: it reads 0 after any step following a PROC COMPARE,
+            // and survives global statements); PROC COMPARE then sets it.
+            // ponytail: SAS resets when the step's first statement is read, so
+            // an `&sysinfo` written INSIDE the next step's own text resolves to
+            // 0 there; here that text was already expanded with the COMPARE
+            // value. The divergence can only read a difference SAS would hide,
+            // never hide one.
+            try ctx.lib.setMacroVar("sysinfo", "0");
             const step_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
@@ -2093,6 +2102,17 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                         return;
                     },
                 }
+            } else if (eqi(t.text, "cardimage") or eqi(t.text, "errorabend")) {
+                // GH#65 ISS-nocardimage: real SAS 9.4 system options whose ON
+                // half changes results — CARDIMAGE processes source and data
+                // lines as 80-byte card images (long DATALINES records are cut),
+                // ERRORABEND turns an ERROR into an abend. opensas implements
+                // neither, so the truth is "unimplemented" (rc 2), not the
+                // catch-all's "not recognized" (rc 1, a typo's verdict). The
+                // default halves NOCARDIMAGE/NOERRORABEND are inert below.
+                sas.diag.markGap();
+                try diags.report(.err, t.line, "system option {s} is not implemented (only the default NO{s} behaviour is supported)", .{ t.text, t.text });
+                return;
             } else if (isInertOption(t.text)) {
                 // STAT-CONTENTS-001: CENTER/NOCENTER stay inert elsewhere; the
                 // CONTENTS Position listing reads the flag and gaps under CENTER.
@@ -2435,6 +2455,10 @@ fn isInertOption(name: []const u8) bool {
         "sortsize",     "memsize",     "realmemsize", "sumsize",    "cpucount",
         "threads",      "nothreads",   "s",          "s2",          "spool",
         "nospool",      "dtreset",     "nodtreset",  "noerrorabend", "replace",
+        // GH#65: NOCARDIMAGE is the SAS 9.4 default and what opensas does —
+        // DATALINES records are never cut or padded to 80-byte card images
+        // (fixture options_nocardimage). CARDIMAGE itself is a loud gap above.
+        "nocardimage",
         // format search order: there are no format catalogs — PROC FORMAT
         // registers into the single global table (format.zig), nothing to search
         "fmtsearch",
@@ -3214,7 +3238,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // SUMMARY inverts MEANS: it lists (and so prints titles) only when PRINT is
     // given (BUG-summarydefaultprint).
     const listing = eqi(proc, "print") or eqi(proc, "means") or
-        eqi(proc, "report") or eqi(proc, "tabulate") or eqi(proc, "compare") or
+        eqi(proc, "report") or eqi(proc, "tabulate") or (eqi(proc, "compare") and !procHasKw(toks, "noprint")) or
         eqi(proc, "univariate") or eqi(proc, "contents") or (eqi(proc, "reg") and !procHasKw(toks, "noprint")) or (eqi(proc, "corr") and !procHasKw(toks, "noprint")) or
         (eqi(proc, "summary") and procHasKw(toks, "print"));
     // BUG-byvaltitle: a TITLE/FOOTNOTE carrying #BYVAL/#BYVAR is re-resolved
@@ -9239,6 +9263,28 @@ test "STAT-FREQ-020 path-less DBMS LIBNAME is diagnosed, never silently inert" {
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "libname t clear;\ndata _null_; run;\n", &log));
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "libname t list;\ndata _null_; run;\n", &log));
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "libname t;\ndata _null_; run;\n", &log));
+}
+
+// GH#65 ISS-nocardimage: NOCARDIMAGE (the SAS 9.4 default) is accepted and the
+// run continues; CARDIMAGE and ERRORABEND are real options opensas does not
+// implement — rc 2 "not implemented", never rc 1 "not recognized".
+test "GH#65 NOCARDIMAGE is inert; CARDIMAGE and ERRORABEND are loud gaps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options nocardimage;\ndata _null_; put 'RAN'; run;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "RAN") != null);
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options NoCardImage noerrorabend nodate;\ndata _null_; put 'RAN'; run;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "RAN") != null);
+    for ([_][]const u8{ "cardimage", "errorabend" }) |opt| {
+        const src = try std.fmt.allocPrint(a, "options {s};\ndata _null_; put 'RAN'; run;\n", .{opt});
+        try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, src, &log));
+        const want = try std.fmt.allocPrint(a, "system option {s} is not implemented", .{opt});
+        try std.testing.expect(std.mem.indexOf(u8, log, want) != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "not recognized") == null);
+    }
 }
 
 // STAT-FREQ-020: SQLGENERATION= (OPTIONS and LIBNAME). Accepted forms and the

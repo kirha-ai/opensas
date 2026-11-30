@@ -605,6 +605,10 @@ pub fn expand(a: std.mem.Allocator, src: []const u8, diags: *diag.Diagnostics) E
 /// the macro layer doesn't carry) — add one if reproducible stamps are needed.
 fn seedAutomatics(st: *State) Error!void {
     try st.setVar("syserr", "0");
+    // GH#68: &SYSINFO is the return code some procedures publish (PROC COMPARE's
+    // difference mask). SAS 9.4 reads 0 before any step ran; main.zig resets it
+    // at every DATA/PROC step and runCompare sets it.
+    try st.setVar("sysinfo", "0");
     try st.setVar("sysindex", "0");
     try st.setVar("sysmacroname", "");
     try st.setVar("sysparm", functions.sysparm_text); // GAP-sysparm-opt: the shared session value (reads are live — getVar)
@@ -1286,6 +1290,23 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             try process(st, src[i + 1 .. se], out);
             if (out.items.len > mark) try applyFilenameStmt(st, out.items[mark..]);
             i = se;
+        } else if (!in_dq and (c == 'l' or c == 'L') and st.plain_put and stmtBoundary(out.items) and stmtKw(src, i, "libname")) {
+            // `LIBNAME ref "path";` / `LIBNAME ref CLEAR;` — same window as
+            // FILENAME above: main.zig binds librefs in a whole-program
+            // pre-pass, so nothing else knows WHEN the statement ran. Publish
+            // the assignment as READ so a following `%sysfunc(libref(ref))`
+            // (or a later step's LIBREF()) sees statement order (GH#67).
+            var e = i;
+            while (e < src.len) : (e += 1) {
+                if (src[e] == ';') break;
+                if (src[e] == '\'' or src[e] == '"') e = skipQuoted(src, e) -| 1;
+            }
+            const mark = out.items.len;
+            try out.append(st.a, c);
+            const se = if (e < src.len) e + 1 else e;
+            try process(st, src[i + 1 .. se], out);
+            if (out.items.len > mark) applyLibnameStmt(out.items[mark..]);
+            i = se;
         } else if (!in_dq and (c == 'o' or c == 'O') and stmtBoundary(out.items) and stmtKw(src, i, "options")) {
             // `OPTIONS MINOPERATOR [MINDELIMITER='c'];` — the SYSTEM-option form
             // of the `in`/`#` gate (BUG-minoperatoropt). It takes effect when
@@ -1768,6 +1789,29 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     const spec = try parseSasautosSpec(st.a, stmt, &p);
     if (spec.bare or spec.text.len == 0) return;
     bind(try st.a.dupe(u8, name), try st.a.dupe(u8, spec.text));
+}
+
+/// Read-time LIBNAME apply for LIBREF() (GH#67 ISS-libref): `libname REF
+/// [engine] "path" …;` assigns, `libname REF|_ALL_ clear;` deassigns. Only the
+/// quoted-path form assigns — it is the one form main.zig binds; `list`, a
+/// bare `libname ref;` and the path-less engine form (rejected by main.zig)
+/// leave the state alone. ponytail: the concatenation form `libname x (a b);`
+/// assigns in SAS but opensas does not bind it, so LIBREF stays 70006 there.
+/// Silent by design: main.zig validates the statement.
+fn applyLibnameStmt(stmt: []const u8) void {
+    var p: usize = "libname".len;
+    p = skipOptsSpace(stmt, p);
+    const name = parseBareWord(stmt, &p);
+    if (name.len == 0) return;
+    p = skipOptsSpace(stmt, p);
+    if (p < stmt.len and isNameStart(stmt[p])) {
+        const word = parseBareWord(stmt, &p);
+        p = skipOptsSpace(stmt, p);
+        if (eqi(word, "clear") and (p >= stmt.len or stmt[p] == ';')) return functions.noteLibname(name, false);
+        if (eqi(word, "list")) return;
+    }
+    if (eqi(name, "_all_")) return;
+    if (p < stmt.len and (stmt[p] == '\'' or stmt[p] == '"')) functions.noteLibname(name, true);
 }
 
 /// Read-time SASAUTOS= apply (ch.20 p.482): `spec` or `(spec, spec, …)` — comma
@@ -2335,7 +2379,12 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     }
     if (st.mlogic and st.macro_call_depth > 0)
         try traceLine(st, "MLOGIC({s}):  %LET (variable name is {s})", .{ st.scopes.items[st.scopes.items.len - 1].owner, try upperDup(st.a, name) });
-    const val = try resolveText(st, std.mem.trim(u8, src[vs..k], " \t\r\n"));
+    // GH#64: the value is stripped of leading/trailing blanks AFTER resolution
+    // too — `%let n=&n;` is THE idiom for trimming a blank-padded value (PROC SQL
+    // `INTO :n`, CALL SYMPUT of a PUT result); SAS 9.4 stores `2`, not `       2`.
+    // Only REAL blanks go: one quoted by %str & co. is a mask_blank sentinel here
+    // and survives (`%let g=%str( )&n;` keeps its lead blank, as SAS does).
+    const val = std.mem.trim(u8, try resolveText(st, std.mem.trim(u8, src[vs..k], " \t\r\n")), " ");
     // BUG-macrobareletscope: a bare %let of a BRAND-NEW name inside a macro is
     // LOCAL to that invocation in SAS 9.4 (was leaking to global). A name any
     // active scope already owns (findLocal — %local/param/earlier auto-local,
@@ -2764,7 +2813,7 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
                 };
                 if (valid) {
                     for (m.params) |pp| if (pp.is_keyword and eqi(pp.name, kname)) {
-                        try kw.put(st.a, try lowerDup(st.a, kname), try resolveText(st, std.mem.trim(u8, raw[eq + 1 ..], " \t")));
+                        try kw.put(st.a, try lowerDup(st.a, kname), std.mem.trim(u8, try resolveText(st, std.mem.trim(u8, raw[eq + 1 ..], " \t")), " "));
                         handled = true;
                     };
                     // A clean `name=value` arg whose name is not a declared keyword
@@ -2781,7 +2830,10 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
                     }
                 }
             }
-            if (!handled) try pos.append(st.a, try resolveText(st, raw));
+            // GH#64: an argument's unquoted leading/trailing blanks are dropped
+            // AFTER resolution as well (SAS 9.4: `%m(&n)` with n=`       2` binds
+            // `2`); a %str-quoted blank is a sentinel here and is kept.
+            if (!handled) try pos.append(st.a, std.mem.trim(u8, try resolveText(st, raw), " "));
             if (k < src.len and src[k] == ',') k += 1;
         }
         if (k < src.len and src[k] == ')') k += 1;
@@ -2933,7 +2985,10 @@ fn macroFn(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), ki
     // handleSysfunc already does one function over — the mask_comma doc calls that
     // "the %sysfunc argument boundary", and its Q-result comment already claims to
     // "mirror the Q-form macro fns (%qscan/…)"; macroFn is the half that drifted.
-    for (args.items) |*arg| arg.* = try unmaskTriggers(st.a, arg.*);
+    // GH#64: unquoted leading/trailing blanks of an argument are not part of it
+    // (SAS 9.4: with n=`       2`, %length(&n) is 1 and %upcase(&n) is `2`).
+    // Strip BEFORE unmasking, while a %str-quoted blank is still its sentinel.
+    for (args.items) |*arg| arg.* = try unmaskTriggers(st.a, std.mem.trim(u8, arg.*, " "));
     // Numeric position/length (substr) and count (scan) args carry implicit
     // %eval semantics: `%substr(x,1+1,%length(x)-3)` uses 2 and len-3, not the
     // raw text (BUG-domainrows-empty). Evaluate those slots before computing.

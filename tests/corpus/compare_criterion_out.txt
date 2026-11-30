@@ -45,13 +45,14 @@
     Variables compared: 1
     Variables all equal: 0
     Variables with unequal values: 1
-    Total unequal values: 1
+    Total unequal values: 2
 
   Value Comparison Results
 
     id=1  x: base=1.0000001 compare=1.0000002
+    id=2  x: base=2.5 compare=2.500000000001
 
-  NOTE: 1 unequal values found across 1 variable(s).
+  NOTE: 2 unequal values found across 1 variable(s).
 Obs   id              x   _TYPE_   _OBS_
 
   1    1      0.0000001   DIF          1

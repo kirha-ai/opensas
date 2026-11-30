@@ -619,6 +619,10 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 if (outputs[k] == null) {
                     const combined = try a.create(Dataset);
                     combined.* = Dataset.init(a, name);
+                    // GH#68: SAS 9.4 labels the TABLES OUT= data set, and PROC
+                    // COMPARE sees a data set label difference (SYSINFO 1)
+                    // against a DATA-step copy of it.
+                    combined.label = "Frequency Counts and Percentages";
                     for (bc) |ci| try combined.columns.append(a, input.columns.items[ci]);
                     for (part.columns.items, 0..) |column, j| {
                         if (j < output_cols.len and std.mem.indexOfScalar(usize, bc, output_cols[j]) != null) continue;

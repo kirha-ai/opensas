@@ -36,6 +36,7 @@ pub fn resetPerRun() void {
     disk_loaded = .empty;
     bound = null;
     librefs = &.{};
+    assigned = .empty;
 }
 
 fn arena() std.mem.Allocator {
@@ -70,6 +71,38 @@ pub fn bindLibrefs(refs: []const Libref) void {
 pub fn librefDir(name: []const u8) ?[]const u8 {
     for (librefs) |lr| if (eqi(lr.name, name)) return lr.dir;
     return null;
+}
+
+/// Librefs assigned AT THIS POINT of the run, in statement order (GH#67
+/// ISS-libref). `librefs` above cannot answer LIBREF(): it is the whole-program
+/// pre-pass map (a libref declared on the LAST line is bound from the first)
+/// and it never forgets a `libname x clear;`. The macro layer feeds this list
+/// as each LIBNAME statement is READ (macro.zig applyLibnameStmt), which is
+/// execution order at statement granularity — steps flush at their boundary.
+var assigned: std.ArrayList([]const u8) = .empty;
+
+/// One read LIBNAME statement: `on` assigns `name`, else deassigns it;
+/// `_all_` deassigns every user libref (`libname _all_ clear;`).
+pub fn noteLibname(name: []const u8, on: bool) void {
+    if (!on and eqi(name, "_all_")) {
+        assigned.clearRetainingCapacity();
+        return;
+    }
+    for (assigned.items, 0..) |n, i| if (eqi(n, name)) {
+        if (!on) _ = assigned.swapRemove(i);
+        return;
+    };
+    if (!on) return;
+    const own = arena().dupe(u8, name) catch return;
+    assigned.append(arena(), own) catch {};
+}
+
+/// LIBREF(): is `name` an assigned libref right now? WORK, SASHELP and SASUSER
+/// are session librefs SAS never deassigns (0 after `libname _all_ clear;`).
+pub fn librefAssigned(name: []const u8) bool {
+    if (eqi(name, "work") or eqi(name, "sashelp") or eqi(name, "sasuser")) return true;
+    for (assigned.items) |n| if (eqi(n, name)) return true;
+    return false;
 }
 
 /// Every bound libref — SASHELP.VTABLE enumerates their dirs so disk-only

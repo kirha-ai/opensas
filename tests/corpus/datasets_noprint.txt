@@ -1,0 +1,6 @@
+# corpus assertions
+words t1=0 t2=0 k=1
+stderr-count 1 The file WORK.NOSUCH (memtype=DATA) was not found, but appears on a DELETE statement.
+stderr-count 0 WARNING
+stderr-count 0 ERROR
+stderr-count 0 UNSUPPORTED

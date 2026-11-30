@@ -390,6 +390,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         o.* = Dataset.init(arena, out_name.?);
         o.sortseq_linguistic = src.sortseq_linguistic;
         o.ds_type = src.ds_type; // STAT-DATASET-001: SORT OUT= keeps TYPE= (SAS 9.4 run: CORR stays CORR)
+        o.label = src.label; // GH#68: and the data set label (SAS 9.4: a FREQ OUT= sorted with OUT= compares with no label difference)
         for (src.columns.items) |c| try o.columns.append(arena, c); // full struct: keep format/informat/label (GH#49)
         try o.rows.appendSlice(arena, src.rows.items);
         if (!out_null) try lib.put(out_name.?, o);
@@ -2995,10 +2996,21 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     };
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
-    for (bycols) |ci| _ = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
+    for (bycols) |ci| {
+        const oi = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
+        // GH#68: a BY/CLASS variable keeps its length in the OUTPUT data set
+        // (SAS 9.4: class var $7 → $7), and _STAT_ is $8.
+        o.columns.items[oi].len = ds.columns.items[ci].len;
+    }
     _ = try o.addColumn("_TYPE_", .num);
     _ = try o.addColumn("_FREQ_", .num);
-    _ = try o.addColumn("_STAT_", .char);
+    o.columns.items[try o.addColumn("_STAT_", .char)].len = 8;
+    // GH#68: SAS 9.4 writes the default-statistics OUTPUT data set (the _STAT_
+    // form, with or without BY, MEANS or SUMMARY) as TYPE=SUMMARY labelled
+    // "SUMMARY STATISTICS"; the keyword form (`mean=`) has neither. PROC
+    // COMPARE reads both (SYSINFO 1 + 2 against a DATA-step or SQL copy).
+    o.ds_type = "SUMMARY";
+    o.label = "SUMMARY STATISTICS";
     for (acols) |ci| _ = try o.addColumn(ds.columns.items[ci].name, .num);
     const ncol = bycols.len + 3 + acols.len;
 
@@ -3372,8 +3384,17 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
 
     const out = try arena.create(Dataset);
     out.* = Dataset.init(arena, oname);
-    for (byIdx.items) |bx| _ = try out.addColumn(ds.columns.items[bx].name, ds.columns.items[bx].type);
-    _ = try out.addColumn(name_col, .char);
+    for (byIdx.items) |bx| {
+        const oi = try out.addColumn(ds.columns.items[bx].name, ds.columns.items[bx].type);
+        out.columns.items[oi].len = ds.columns.items[bx].len; // GH#68: BY variables keep their length
+    }
+    {
+        // GH#68: the name column is $8, or as long as the longest transposed
+        // variable name (SAS 9.4: `var n id` → 8; a 25-character name → 25).
+        var name_len: usize = 8;
+        for (varIdx.items) |vx| name_len = @max(name_len, ds.columns.items[vx].name.len);
+        out.columns.items[try out.addColumn(name_col, .char)].len = name_len;
+    }
     if (any_label) _ = try out.addColumn(label_col, .char);
     for (val_names.items, 0..) |vn, k| {
         const ci = try out.addColumn(vn, val_type);
@@ -6599,9 +6620,21 @@ fn joinFmt(arena: std.mem.Allocator, toks: []const Token) ![]const u8 {
 /// the user's typo (rc 1). Closed set from the "Summary of Optional
 /// Arguments" (printed pp. 578-579, === pdf 627/628 ===).
 fn isDatasetsGapOption(kw: []const u8) bool {
-    inline for (.{ "alter", "encryptkey", "force", "gennum", "noprint", "nowarn", "pw", "read" }) |opt|
+    inline for (.{ "alter", "encryptkey", "force", "gennum", "pw", "read" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
+}
+
+/// DELETE named a member (or a `pfx:` family) that does not exist. SAS 9.4
+/// writes a NOTE, not a WARNING, and carries on — text read off a SAS run
+/// (GH#66): "NOTE: The file WORK.NOSUCH (memtype=DATA) was not found, but
+/// appears on a DELETE statement."; a zero-match prefix prints the name with
+/// its colon (WORK.MISSING_PREFIX_:).
+fn dsDeleteNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, line_no: usize, libname: ?[]const u8, member: []const u8, suffix: []const u8) !void {
+    const dot = std.mem.indexOfScalar(u8, member, '.');
+    const lref = try std.ascii.allocUpperString(arena, if (dot) |d| member[0..d] else libname orelse "WORK");
+    const mem = try std.ascii.allocUpperString(arena, if (dot) |d| member[d + 1 ..] else member);
+    try diags.note(line_no, "The file {s}.{s}{s} (memtype=DATA) was not found, but appears on a DELETE statement.", .{ lref, mem, suffix });
 }
 
 pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
@@ -6612,9 +6645,25 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     var kill = false;
     var data_only = false;
     var libname: ?[]const u8 = null;
+    // NOWARN (GH#66 ISS-datasetsnowarn), effects read off SAS 9.4 runs: a
+    // missing member on DELETE is skipped without its NOTE, and a missing
+    // member on CHANGE is skipped without an ERROR while the rest of the
+    // statement and RUN group still run (status 0). It does NOT cover MODIFY —
+    // SAS still errors there — nor anything else below, which stays loud.
+    var nowarn = false;
+    // NOPRINT (GH#66, SAS 9.4 runs): accepted, status 0; it suppresses the
+    // CONTENTS statement's listing for the whole step. DELETE's not-found NOTE
+    // is NOT affected (that is NOWARN's job).
+    var noprint = false;
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (tkKw(toks[i], "kill")) {
             kill = true;
+            i += 1;
+        } else if (tkKw(toks[i], "nowarn")) {
+            nowarn = true;
+            i += 1;
+        } else if (tkKw(toks[i], "noprint")) {
+            noprint = true;
             i += 1;
         } else if ((tkKw(toks[i], "library") or tkKw(toks[i], "lib")) and
             i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .name)
@@ -6651,8 +6700,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // SPLIT: the PROC DATASETS statement's "Summary of Optional
             // Arguments" closes the set (printed pp. 578-579,
             // === pdf 627/628 ===): KILL/LIBRARY=/NOLIST/DETAILS/NODETAILS/
-            // MEMTYPE= are handled, so ALTER=/ENCRYPTKEY=/FORCE/GENNUM=/
-            // NOPRINT/NOWARN/PW=/READ= are the recognized gaps (rc 2); any
+            // MEMTYPE=/NOWARN/NOPRINT are handled, so ALTER=/ENCRYPTKEY=/FORCE/
+            // GENNUM=/PW=/READ= are the recognized gaps (rc 2); any
             // other name is the user's typo (rc 1).
             if (isDatasetsGapOption(toks[i].text))
                 return failGap(diags, toks[i].line, "PROC DATASETS: option {s} is not supported", .{toks[i].text});
@@ -6720,8 +6769,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // `delete pfx:;` — every member with the name prefix
                     // (GAP-datasetsdeletecolon). Zero matches warns, not fails:
                     // the idiom clears scratch families that may never exist.
-                    if (dsDeletePrefix(arena, lib, try dsQualify(arena, libname, stmt[k].text)) == 0)
-                        diags.warn(stmt[k].line, "PROC DATASETS: DELETE {s}: matched no members", .{stmt[k].text}) catch {};
+                    if (dsDeletePrefix(arena, lib, try dsQualify(arena, libname, stmt[k].text)) == 0 and !nowarn)
+                        try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, ":");
                     k += 1; // past ':'
                 } else if (!dsDelete(arena, lib, try dsQualify(arena, libname, stmt[k].text))) {
                     // Real SAS notes a never-existed member on DELETE and moves on
@@ -6729,7 +6778,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // member is provably absent everywhere (memory + disk, dsDelete
                     // checks both), so nothing silent is lost. UNSUPPORTED here
                     // exit-2-polluted count-equal domains (GAP-vtabledisk #2).
-                    diags.warn(stmt[k].line, "PROC DATASETS: DELETE {s}: member not found", .{stmt[k].text}) catch {};
+                    // NOWARN drops the NOTE too (GH#66).
+                    if (!nowarn) try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, "");
                 }
             }
         } else if (tkKw(kw, "change")) {
@@ -6743,7 +6793,13 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // members (one shadowed/destroyed). A free target renames as before.
                     if (lib.find(newq) != null)
                         return diags.fail(error.ExecError, stmt[k].line, "PROC DATASETS: cannot CHANGE {s} to {s}: a member named {s} already exists", .{ stmt[k].text, stmt[k + 2].text, stmt[k + 2].text });
-                    if (!dsRename(lib, try dsQualify(arena, libname, stmt[k].text), newq))
+                    // Under NOWARN a missing old-name is skipped silently and the
+                    // remaining pairs still rename (GH#66, SAS run); without it
+                    // SAS errors and abandons the RUN group, which stays loud here.
+                    // The skip needs the member PROVABLY absent: a disk-only
+                    // member we cannot rename is still a loud gap.
+                    const oldq = try dsQualify(arena, libname, stmt[k].text);
+                    if (!dsRename(lib, oldq, newq) and !(nowarn and !dsfns.onDisk(oldq)))
                         unsupported("PROC DATASETS: CHANGE member not found");
                 } else break;
             }
@@ -6912,7 +6968,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // printOneContents standalone CONTENTS uses. But OUT= CREATES a dataset
             // a later step reads and we don't build it → fail LOUD, never a silent
             // drop (a downstream "not found" with no cause) (GAP-datasetscontents-loud).
-            var has_noprint = false;
+            var has_noprint = noprint; // the PROC statement's NOPRINT covers every CONTENTS (GH#66)
             var has_out = false;
             var data_name: ?[]const u8 = null;
             for (stmt[1..], 1..) |tk, k| {
@@ -7066,54 +7122,138 @@ fn compPairCol(arena: std.mem.Allocator, b: *const Dataset, c: *const Dataset, b
 }
 
 /// PROC COMPARE METHOD= — how CRITERION=γ bounds the numeric difference
-/// (BUG-comparecriterion).
-const CompMethod = enum { absolute, relative, percent };
+/// (BUG-comparecriterion, corrected by GH#68 against SAS 9.4 runs).
+const CompMethod = enum { exact, absolute, relative, percent };
 
-/// COMPARE's equality judgement: exact equality (incl. both-missing) always
-/// passes; otherwise numerics are fuzzed per METHOD= — ABSOLUTE |a-b|<=γ,
-/// RELATIVE (default) |a-b|/max(|a|,|b|)<=γ, PERCENT that ratio×100<=γ.
-/// Chars and one-side-missing never fuzz away. Default γ=1e-8: SAS's default
-/// comparison is not bit-exact, so exact-but-noise diffs aren't flagged.
+/// COMPARE's equality judgement, pinned against SAS 9.4 (GH#68): the default
+/// is METHOD=EXACT — `0.1+0.2` vs `0.3` and `1` vs `1+1e-9` both compare
+/// UNEQUAL with no CRITERION= — and a both-missing pair of the same kind is
+/// equal. With a criterion γ: ABSOLUTE |c-b|<=γ; RELATIVE
+/// |c-b|/((|b|+|c|)/2)<=γ (the MEAN magnitude, not the larger one); PERCENT
+/// 100·|c-b|/|b|<=γ against the BASE value, never equal when the base is 0.
+/// The bounds are inclusive. Chars, a one-side-missing pair and two different
+/// missing kinds never fuzz away.
 fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
     if (cmpValue(x, y) == .eq) return true;
+    if (method == .exact) return false;
     if (x != .num or y != .num) return false;
     const a = x.num;
     const bv = y.num;
     if (std.math.isNan(a) or std.math.isNan(bv)) return false;
     const d = @abs(a - bv);
-    const rel = d / @max(@abs(a), @abs(bv));
     return switch (method) {
+        .exact => false,
         .absolute => d <= crit,
-        .relative => rel <= crit,
-        .percent => rel * 100 <= crit,
+        .relative => d / ((@abs(a) + @abs(bv)) / 2) <= crit,
+        .percent => a != 0 and 100 * d / @abs(a) <= crit,
     };
 }
 
-/// The join of a row's ID-column values into one comparison key (an in-band
-/// separator keeps distinct values from colliding, e.g. "a"+"bc" vs "ab"+"c").
-fn idKey(arena: std.mem.Allocator, ds: *const Dataset, idcols: []const usize, row: usize) ![]const u8 {
-    var buf: std.ArrayList(u8) = .empty;
-    for (idcols, 0..) |ci, k| {
-        if (k > 0) try buf.append(arena, 0x01);
-        try buf.appendSlice(arena, try cellText(arena, ds.row(row)[ci]));
+/// A format/informat split the way SAS stores it: name, width, decimals.
+const CompFmt = struct { name: []const u8, w: usize, d: usize };
+
+fn compFmtParse(f: ?[]const u8) CompFmt {
+    const raw = std.mem.trim(u8, f orelse "", " ");
+    const dot = std.mem.lastIndexOfScalar(u8, raw, '.');
+    const head = if (dot) |k| raw[0..k] else raw;
+    const tail = if (dot) |k| raw[k + 1 ..] else "";
+    var j = head.len;
+    while (j > 0 and std.ascii.isDigit(head[j - 1])) j -= 1;
+    return .{
+        .name = head[0..j],
+        .w = std.fmt.parseInt(usize, head[j..], 10) catch 0,
+        .d = std.fmt.parseInt(usize, tail, 10) catch 0,
+    };
+}
+
+/// PROC COMPARE's "differing format/informat" test, pinned against SAS 9.4:
+/// name (case-blind), width and decimals must all match, so `8.` = `8.0` and
+/// `Z8.` = `z8.`, while `8.2` ≠ `F8.2`, `BEST12.` ≠ `BEST.`, `DATE9.` ≠ `DATE.`,
+/// `$1.` ≠ `$CHAR1.` and no format ≠ any format.
+fn compFmtEql(x: ?[]const u8, y: ?[]const u8) bool {
+    const a = compFmtParse(x);
+    const b = compFmtParse(y);
+    return a.w == b.w and a.d == b.d and eqi(a.name, b.name);
+}
+
+/// Labels (variable or data set) compare case-SENSITIVELY with trailing blanks
+/// ignored; no label equals a blank one (SAS 9.4).
+fn compLabelEql(x: ?[]const u8, y: ?[]const u8) bool {
+    return std.mem.eql(u8, std.mem.trimEnd(u8, x orelse "", " "), std.mem.trimEnd(u8, y orelse "", " "));
+}
+
+/// Whether two same-type variables differ in LENGTH, or null when a character
+/// length is not recorded on the data set (only a declared length is; the
+/// widest stored value is NOT the length, so guessing from it could hide a
+/// real difference).
+fn compLenDiffers(bc: Column, cc: Column) ?bool {
+    if (bc.type == .num) {
+        const bl: usize = if (bc.len) |l| (if (l >= 3 and l < 8) l else 8) else 8;
+        const cl: usize = if (cc.len) |l| (if (l >= 3 and l < 8) l else 8) else 8;
+        return bl != cl;
     }
-    return buf.items;
+    const bl = bc.len orelse return null;
+    const cl = cc.len orelse return null;
+    return bl != cl;
+}
+
+/// Order of base row `br` against compare row `cr` on the ID variables, in
+/// PROC SORT's default collation (missing lowest, chars blank-padded).
+fn compIdOrder(b: *const Dataset, bcols: []const usize, br: usize, c: *const Dataset, ccols: []const usize, cr: usize) std.math.Order {
+    for (bcols, ccols) |bi, ci| {
+        const o = cmpValue(b.row(br)[bi], c.row(cr)[ci]);
+        if (o != .eq) return o;
+    }
+    return .eq;
+}
+
+/// True when `ds` is in non-descending order of the ID variables.
+fn compIdSorted(ds: *const Dataset, idcols: []const usize) bool {
+    var r: usize = 1;
+    while (r < ds.rowCount()) : (r += 1)
+        if (compIdOrder(ds, idcols, r - 1, ds, idcols, r) == .gt) return false;
+    return true;
 }
 
 /// `proc compare base=B compare=C [var …];` — the clinical double-programming QC
 /// report: compare two datasets and summarise variable / observation overlap and
 /// a value-level verdict (the all-equal note, or the count of unequal values).
-/// ponytail: observations are matched by POSITION (ID-key matching not modeled)
-/// and the report is a compact summary, not SAS's full multi-panel listing — the
-/// QC signal (exactly-equal vs how many values differ) is complete.
+/// Observations are matched by position, or by the ID statement's key on data
+/// sets sorted by it.
+///
+/// GH#68: the step publishes the automatic macro variable &SYSINFO, the mask
+/// validation macros test after `proc compare … noprint;`. Bits, each pinned
+/// against SAS 9.4 runs: 1 data set labels differ, 2 data set types differ,
+/// 4 informat, 8 format, 16 length, 32 label of a common variable differs,
+/// 64 / 128 observation only in base / compare, 1024 / 2048 variable only in
+/// base / compare, 4096 a value compares unequal, 8192 a common variable has
+/// conflicting types, 32768 the step ended in error. With a VAR (or WITH)
+/// statement SAS reports no attribute bits (4/8/16/32) and no 2048, and 1024
+/// means a VAR variable is missing from the compare data set. When nothing is
+/// left to compare SAS skips the observation pass, so 64/128 stay clear.
+/// BY groups (256, 512, 16384) are not implemented: BY fails loud.
+/// A situation whose bits cannot be evaluated never publishes a smaller
+/// mask: either the step fails loud and &SYSINFO reads 32768, or (an
+/// unrecorded character length) the step runs and bit 16 is set with a WARNING.
+/// ponytail: the report is a compact summary, not SAS's full multi-panel
+/// listing — the QC signal (exactly-equal vs how many values differ) is complete.
 pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
     const diags = cx.diags;
+    // GH#68: pessimistic until the comparison completes — every early exit
+    // below (a SAS error such as a missing data set, where SAS 9.4 also reads
+    // 32768, or an opensas gap) leaves the ERROR bit, never a stale or zero
+    // "no differences".
+    try lib.setMacroVar("sysinfo", "32768");
     var base_name: ?[]const u8 = null;
     var comp_name: ?[]const u8 = null;
-    var criterion: f64 = 1e-8; // SAS's default fuzz — the comparison is not bit-exact (BUG-comparecriterion)
-    var method: CompMethod = .relative;
+    var noprint = false; // NOPRINT: no report; OUT= and &SYSINFO are still produced
+    // GH#68, pinned against SAS 9.4: no METHOD=/CRITERION= means EXACT;
+    // CRITERION= alone selects RELATIVE; METHOD= alone uses γ=0.00001;
+    // METHOD=EXACT ignores CRITERION= (SAS warns and ignores it too).
+    var criterion_opt: ?f64 = null;
+    var method_opt: ?CompMethod = null;
     var out_name: ?[]const u8 = null; // BUG-compareout
     var out_base = false;
     var out_comp = false;
@@ -7132,12 +7272,19 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             comp_name = v;
             i += 3;
         } else if (optAt(toks, i, "method")) |v| {
-            method = if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use ABSOLUTE|RELATIVE|PERCENT)", .{v});
+            method_opt = if (eqi(v, "exact")) .exact else if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use EXACT|ABSOLUTE|RELATIVE|PERCENT)", .{v});
             i += 3;
+            if (atTag(toks, i, .lparen)) {
+                // METHOD=RELATIVE(δ) changes the denominator; silently dropping
+                // δ would move the verdict, so it is a named gap.
+                unsupported("PROC COMPARE: METHOD=RELATIVE(delta) is not supported");
+                return;
+            }
         } else if (tkKw(toks[i], "criterion") and i + 2 < toks.len and
             toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
         {
-            criterion = std.fmt.parseFloat(f64, toks[i + 2].text) catch criterion;
+            criterion_opt = std.fmt.parseFloat(f64, toks[i + 2].text) catch
+                return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE CRITERION={s} is not a number", .{toks[i + 2].text});
             i += 3;
         } else if (optAt(toks, i, "out")) |v| {
             out_name = v;
@@ -7156,6 +7303,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             i += 1;
         } else if (tkKw(toks[i], "outnoequal")) {
             out_noequal = true;
+            i += 1;
+        } else if (tkKw(toks[i], "noprint")) {
+            noprint = true;
             i += 1;
         } else if (tkKw(toks[i], "novalues")) {
             b_novalues = true; // suppress the value-difference detail (NOTE-compareoptsnoop)
@@ -7195,18 +7345,26 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                 }
                 return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: unknown option {s}", .{toks[i].text});
             }
-            i += 1;
+            // GH#68: a stray non-name token used to be skipped silently, which
+            // is how `base=a(where=…)` lost its parenthesis; it is the same
+            // fail-loud case as an unknown word.
+            return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: unexpected \"{s}\" in the PROC COMPARE statement", .{toks[i].text});
         }
     }
     if (i < toks.len) i += 1; // past ';'
+    const method: CompMethod = method_opt orelse if (criterion_opt != null) .relative else .exact;
+    const criterion: f64 = criterion_opt orelse 0.00001;
 
     var varlist: std.ArrayList([]const u8) = .empty;
     var withlist: std.ArrayList([]const u8) = .empty; // BUG-comparewith
     var with_line: usize = 0;
+    var var_line: usize = 0;
     var idlist: std.ArrayList([]const u8) = .empty;
+    var id_line: usize = 0;
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
         if (tkKw(toks[i], "var")) {
+            var_line = toks[i].line;
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
                 if (toks[i].tag == .name) try varlist.append(arena, toks[i].text);
@@ -7216,9 +7374,19 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
                 if (toks[i].tag == .name) try withlist.append(arena, toks[i].text);
         } else if (tkKw(toks[i], "id")) {
+            id_line = toks[i].line;
             i += 1;
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
-                if (toks[i].tag == .name) try idlist.append(arena, toks[i].text);
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                if (toks[i].tag != .name) continue;
+                if (tkKw(toks[i], "descending") or tkKw(toks[i], "notsorted")) {
+                    // GH#68: both change how observations are matched; taking
+                    // the keyword for a variable name used to drop the whole ID
+                    // statement and match by position.
+                    unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: ID statement option {s} is not supported", .{toks[i].text}));
+                    return;
+                }
+                try idlist.append(arena, toks[i].text);
+            }
         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
             // Mid-step global statement the top level actually handles here:
             // hoisted (TITLE/FOOTNOTE/OPTIONS, applied via the global segment)
@@ -7269,6 +7437,10 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // — but never the ID variables (those key the match, they are not compared).
     var cols: std.ArrayList(CompCol) = .empty;
     var type_mism: std.ArrayList([]const u8) = .empty; // BUG-comparetypemismatch: same-name vars with conflicting types, excluded
+    var var_not_in_comp: usize = 0; // VAR variables absent from the compare data set (SYSINFO 1024)
+    // SAS 9.4: "ERROR: A VAR statement must be used when a WITH statement is specified."
+    if (withlist.items.len > 0 and varlist.items.len == 0)
+        return diags.fail(error.ParseError, with_line, "A VAR statement must be used when a WITH statement is specified", .{});
     if (withlist.items.len > 0) {
         // BUG-comparewith: WITH pairs positionally with VAR — base.VAR[k] is
         // compared against compare.WITH[k]. A shorter WITH leaves the trailing
@@ -7289,8 +7461,15 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     } else if (varlist.items.len > 0) {
         for (varlist.items) |vn| {
             if (nameIn(idlist.items, vn)) continue;
-            if (b.indexOf(vn)) |bi| if (c.indexOf(vn)) |ci|
-                try compPairCol(arena, b, c, bi, ci, &cols, &type_mism);
+            // GH#68: a VAR variable missing from the base is SAS's "ERROR:
+            // Variable W not found."; missing only from the compare data set
+            // it is a warning and SYSINFO bit 1024. Both used to be dropped
+            // from the comparison without a word.
+            const bi = b.indexOf(vn) orelse return diags.fail(error.ParseError, var_line, "Variable {s} not found", .{vn});
+            if (c.indexOf(vn)) |ci|
+                try compPairCol(arena, b, c, bi, ci, &cols, &type_mism)
+            else
+                var_not_in_comp += 1;
         }
     } else {
         for (b.columns.items, 0..) |bc, bi| {
@@ -7315,22 +7494,40 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     const nb = b.rowCount();
     const nc = c.rowCount();
 
-    // BUG-compareid: an `id v…;` whose vars exist in BOTH datasets aligns the
-    // observations by that key (SAS sort-merges on it); otherwise fall back to the
-    // positional obs-number match. ponytail: keys are assumed unique per dataset
-    // (clinical QC data always has a unique subject/visit key).
+    // BUG-compareid, reworked for GH#68 against SAS 9.4: an `id v…;` matches
+    // observations by key. SAS merges the two data sets in ID order, pairing
+    // duplicate keys one-to-one in sequence (a duplicate only in the base is a
+    // base-only observation; the same duplicate on both sides pairs up).
+    // The old hash match treated a duplicate as its last occurrence and
+    // accepted unsorted input, which SAS does NOT compare as equal: it warns
+    // and switches to its NOTSORTED matching (a base 1,2,3 against 3,1,2
+    // reports observations on both sides unmatched). That fallback is not
+    // modeled, so unsorted input fails loud.
     var id_bi: std.ArrayList(usize) = .empty;
     var id_ci: std.ArrayList(usize) = .empty;
-    var use_id = idlist.items.len > 0;
+    const use_id = idlist.items.len > 0;
     for (idlist.items) |idn| {
-        const bi = b.indexOf(idn);
-        const ci = c.indexOf(idn);
-        if (bi != null and ci != null) {
-            try id_bi.append(arena, bi.?);
-            try id_ci.append(arena, ci.?);
-        } else use_id = false; // an ID var missing on one side → cannot key
+        // SAS: "ERROR: Variable NOSUCH not found."
+        const bi = b.indexOf(idn) orelse return diags.fail(error.ParseError, id_line, "Variable {s} not found", .{idn});
+        const ci = c.indexOf(idn) orelse {
+            // SAS warns "ID variables are not in <compare>" and carries on with
+            // a matching rule that is not modeled.
+            unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: ID variable {s} is not in the comparison data set {s}", .{ idn, c.name }));
+            return;
+        };
+        if (b.columns.items[bi].type != c.columns.items[ci].type)
+            return diags.fail(error.ParseError, id_line, "The ID variable {s} has inconsistent types in the base and comparison data sets", .{idn});
+        try id_bi.append(arena, bi);
+        try id_ci.append(arena, ci);
     }
-    if (id_bi.items.len == 0) use_id = false;
+    if (use_id) {
+        inline for (.{ .{ b, &id_bi }, .{ c, &id_ci } }) |side| {
+            if (!compIdSorted(side[0], side[1].items)) {
+                unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: data set {s} is not sorted by the ID variables (NOTSORTED matching is not supported; sort it first)", .{side[0].name}));
+                return;
+            }
+        }
+    }
 
     // matched (base,comp) observation pairs + the per-side unmatched counts
     var pairs: std.ArrayList(CompPair) = .empty;
@@ -7338,20 +7535,26 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var obs_base_only: usize = 0;
     var obs_comp_only: usize = 0;
     if (use_id) {
-        var cmap = std.StringHashMap(usize).init(arena);
-        for (0..nc) |cr| try cmap.put(try idKey(arena, c, id_ci.items, cr), cr);
-        const matched_comp = try arena.alloc(bool, nc);
-        @memset(matched_comp, false);
-        for (0..nb) |br| {
-            if (cmap.get(try idKey(arena, b, id_bi.items, br))) |cr| {
+        var br: usize = 0;
+        var cr: usize = 0;
+        while (br < nb and cr < nc) switch (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr)) {
+            .eq => {
                 try pairs.append(arena, .{ .br = br, .cr = cr });
-                matched_comp[cr] = true;
                 obs_common += 1;
-            } else obs_base_only += 1;
-        }
-        for (0..nc) |cr| if (!matched_comp[cr]) {
-            obs_comp_only += 1;
+                br += 1;
+                cr += 1;
+            },
+            .lt => {
+                obs_base_only += 1;
+                br += 1;
+            },
+            .gt => {
+                obs_comp_only += 1;
+                cr += 1;
+            },
         };
+        obs_base_only += nb - br;
+        obs_comp_only += nc - cr;
     } else {
         obs_common = @min(nb, nc);
         obs_base_only = nb - obs_common;
@@ -7381,6 +7584,59 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             }
         }
         if (any) vars_unequal += 1;
+    }
+
+    // GH#68: the &SYSINFO mask (bit table on runCompare's doc comment).
+    const has_var = varlist.items.len > 0 or withlist.items.len > 0;
+    const dslabel_diff = !compLabelEql(b.label, c.label);
+    const dstype_diff = !eqi(b.ds_type orelse "", c.ds_type orelse "");
+    if (cols.items.len == 0 and (use_id or dslabel_diff or dstype_diff)) {
+        // With nothing to compare SAS skips the observation pass; what it
+        // reports for the ID variables' attributes and the data set
+        // label/type in that case was not pinned, so no mask is published.
+        unsupported("PROC COMPARE: no variables are left to compare and an ID statement or a data set label/type difference is present");
+        return;
+    }
+    var info: u32 = 0;
+    var len_unknown: std.ArrayList([]const u8) = .empty;
+    if (dslabel_diff) info |= 1;
+    if (dstype_diff) info |= 2;
+    if (!has_var) {
+        for (b.columns.items) |bc| {
+            const cc = c.columns.items[c.indexOf(bc.name) orelse continue];
+            if (bc.type != cc.type) continue; // a conflicting-type pair reports 8192 only
+            if (!compFmtEql(bc.informat, cc.informat)) info |= 4;
+            if (!compFmtEql(bc.format, cc.format)) info |= 8;
+            // A character length opensas did not record cannot be compared.
+            // The step still runs and lists; bit 16 is then SET (with a
+            // WARNING naming the variable), so the mask can read higher than
+            // SAS's but never as a false "equal".
+            const len_differs = compLenDiffers(bc, cc) orelse blk: {
+                try len_unknown.append(arena, bc.name);
+                break :blk true;
+            };
+            if (len_differs) info |= 16;
+            if (!compLabelEql(bc.label, cc.label)) info |= 32;
+        }
+        if (base_only > 0) info |= 1024;
+        if (comp_only > 0) info |= 2048;
+    } else if (var_not_in_comp > 0) info |= 1024;
+    if (cols.items.len > 0) {
+        if (obs_base_only > 0) info |= 64;
+        if (obs_comp_only > 0) info |= 128;
+    }
+    if (total_unequal > 0) info |= 4096;
+    if (type_mism.items.len > 0) info |= 8192;
+    try lib.setMacroVar("sysinfo", try std.fmt.allocPrint(arena, "{d}", .{info}));
+    const len_unknown_names = try std.mem.join(arena, " ", len_unknown.items);
+    if (len_unknown.items.len > 0)
+        try diags.warn(if (toks.len > 1) toks[1].line else 0, "PROC COMPARE: the length of character variable(s) {s} is not recorded on both data sets; a length difference cannot be ruled out, so &SYSINFO includes 16 (declare the length with LENGTH, or name the compared variables in a VAR statement)", .{len_unknown_names});
+    if (has_var and cols.items.len == 0) {
+        // SAS 9.4: "ERROR: No matching variables were found in the comparison
+        // dataset WORK.V2." — the step ends in error with the mask already
+        // published (1024 for a missing VAR variable, 8192 for a type conflict).
+        diags.report(.err, var_line, "No matching variables were found in the comparison dataset {s}", .{c.name}) catch {};
+        return;
     }
 
     // BUG-compareout: OUT= materializes the comparison as a dataset for
@@ -7440,6 +7696,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try lib.put(on, o);
     }
 
+    if (noprint) return;
     try out.appendSlice(arena, "\n" ++ " " ** 26 ++ "The COMPARE Procedure\n");
     try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  Comparison of {s} with {s}\n\n", .{ b.name, c.name }));
     // Summary reports — suppressed by NOSUMMARY / BRIEF (NOTE-compareoptsnoop).
@@ -7464,6 +7721,28 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         }
     }
 
+    // Bit 16 set only because a length is unrecorded is not a known
+    // difference: the listing says so instead of claiming one.
+    var known_len_diff = false;
+    if (!has_var) for (b.columns.items) |bc| {
+        const cc = c.columns.items[c.indexOf(bc.name) orelse continue];
+        if (bc.type == cc.type and (compLenDiffers(bc, cc) orelse false)) known_len_diff = true;
+    };
+    const shown: u32 = if (known_len_diff) info else info & ~@as(u32, 16);
+    if (len_unknown.items.len > 0)
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n  NOTE: Length not recorded for character variable(s) {s}: a length difference cannot be ruled out.\n", .{len_unknown_names}));
+    if (shown & 63 != 0) {
+        // GH#68: attribute differences used to be invisible in the report —
+        // it went straight to "No unequal values". Name the differing kinds.
+        var kinds: std.ArrayList(u8) = .empty;
+        inline for (.{ .{ 1, "data set label" }, .{ 2, "data set type" }, .{ 4, "informat" }, .{ 8, "format" }, .{ 16, "length" }, .{ 32, "label" } }) |k| {
+            if (shown & k[0] != 0) {
+                if (kinds.items.len > 0) try kinds.appendSlice(arena, ", ");
+                try kinds.appendSlice(arena, k[1]);
+            }
+        }
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n  NOTE: Attributes differ between base and compare: {s}.\n", .{kinds.items}));
+    }
     if (total_unequal == 0) {
         try out.appendSlice(arena, "\n  NOTE: No unequal values were found. All values compared are exactly equal.\n");
         return;
@@ -9829,12 +10108,12 @@ fn isContentsGapOption(kw: []const u8) bool {
 
 /// PROC COMPARE (printed pp. 428-435): the documented set opensas does NOT
 /// implement (BASE=/COMPARE=/METHOD=/CRITERION=/OUT=/OUTBASE/OUTCOMP/OUTDIF/
-/// OUTNOEQUAL/NOVALUES/NOSUMMARY/BRIEF/MAXPRINT= are handled upstream; LISTALL/
+/// OUTNOEQUAL/NOPRINT/NOVALUES/NOSUMMARY/BRIEF/MAXPRINT= are handled upstream; LISTALL/
 /// PRINTALL/TRANSPOSE/CLIST already fail loud as gaps on their own arm).
 /// OUTPERCENT is the documented name opensas only accepts under its OUTPCT
 /// alias — valid SAS, so a gap here; C= is the documented COMPARE= alias.
 fn isCompareGapOption(kw: []const u8) bool {
-    inline for (.{ "allobs", "allstats", "allvars", "briefsummary", "c", "error", "fuzz", "list", "listbase", "listbaseobs", "listbasevar", "listcomp", "listcompobs", "listcompvar", "listequalvar", "listobs", "listvar", "nodate", "nomissbase", "nomisscomp", "nomissing", "nomiss", "noprint", "note", "outall", "outpercent", "outstats", "stats", "warning" }) |opt|
+    inline for (.{ "allobs", "allstats", "allvars", "briefsummary", "c", "error", "fuzz", "list", "listbase", "listbaseobs", "listbasevar", "listcomp", "listcompobs", "listcompvar", "listequalvar", "listobs", "listvar", "nodate", "nomissbase", "nomisscomp", "nomissing", "nomiss", "note", "outall", "outpercent", "outstats", "stats", "warning" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -11425,6 +11704,8 @@ test "PROC DATASETS CONTENTS: NOPRINT no-op; non-NOPRINT prints the listing; OUT
         .{ .src = "proc datasets lib=work nolist; contents data=d; quit;", .wants_err = false, .wants_listing = true },
         // OUT=: would create a dataset a later step reads → fail loud (captured).
         .{ .src = "proc datasets lib=work nolist; contents data=d out=c noprint; quit;", .wants_err = true, .wants_listing = false },
+        // GH#66: NOPRINT on the PROC statement suppresses the listing too (SAS run).
+        .{ .src = "proc datasets lib=work nolist noprint; contents data=d; quit;", .wants_err = false, .wants_listing = false },
     };
     for (cases) |c| {
         var diags = diag.Diagnostics.init(a);
@@ -16850,11 +17131,12 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         runAppend(.{ .arena = a, .lib = &lib, .diags = &d }, toks) catch {};
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    { // DATASETS header: NOPRINT is documented (rc 2); `kll` is a typo (rc 1)
+    { // DATASETS header: FORCE is documented (rc 2); `kll` is a typo (rc 1).
+        // (NOPRINT was the pinned gap until GH#66 implemented it.)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc datasets library=work noprint nolist; run; quit;", &d);
+        const toks = try lex.tokenize(a, "proc datasets library=work force nolist; run; quit;", &d);
         try t.expectError(error.ParseError, runDatasets(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
@@ -17475,3 +17757,232 @@ pub const UnivariateHelpers = struct {
     pub const numV = @import("proc.zig").numV;
     pub const applyOutOptions = @import("proc.zig").applyOutOptions;
 };
+
+test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= formulas (SAS 9.4 verdicts)" {
+    const n = numV;
+    // Each row is one SAS 9.4 run: base, compare, method, criterion → equal?
+    // 0.30000000000000004 is the f64 sum 0.1+0.2 (a comptime sum would be exact).
+    // The default (no METHOD=/CRITERION=) is EXACT; METHOD= alone is γ=0.00001.
+    const Case = struct { b: f64, c: f64, m: CompMethod, g: f64, eq: bool };
+    const cases = [_]Case{
+        .{ .b = 0.30000000000000004, .c = 0.3, .m = .exact, .g = 0, .eq = false },
+        .{ .b = 1, .c = 1.0 + 1e-9, .m = .exact, .g = 0, .eq = false },
+        .{ .b = 0.30000000000000004, .c = 0.3, .m = .relative, .g = 1e-8, .eq = true },
+        .{ .b = 1, .c = 1.0 + 1e-9, .m = .relative, .g = 1e-12, .eq = false },
+        // RELATIVE divides by the MEAN magnitude: 0.0101/1.00505 > 0.01.
+        .{ .b = 1, .c = 1.0101, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = 1.0101, .c = 1, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = 1, .c = 1.01, .m = .relative, .g = 0.01, .eq = true },
+        .{ .b = 100, .c = 101.1, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = -1, .c = 1, .m = .relative, .g = 1.5, .eq = false },
+        .{ .b = -1, .c = 1, .m = .relative, .g = 2, .eq = true },
+        .{ .b = 4, .c = 5, .m = .relative, .g = 0.21, .eq = false },
+        .{ .b = 4, .c = 5, .m = .relative, .g = 0.23, .eq = true },
+        .{ .b = 0, .c = 1e-12, .m = .relative, .g = 0.01, .eq = false },
+        .{ .b = 1, .c = 1.000005, .m = .relative, .g = 0.00001, .eq = true },
+        .{ .b = 1, .c = 1.00002, .m = .relative, .g = 0.00001, .eq = false },
+        // PERCENT divides by the BASE value, so it is not symmetric.
+        .{ .b = 4, .c = 5, .m = .percent, .g = 22, .eq = false },
+        .{ .b = 5, .c = 4, .m = .percent, .g = 22, .eq = true },
+        .{ .b = 4, .c = 5, .m = .percent, .g = 26, .eq = true },
+        .{ .b = 1, .c = 1.01, .m = .percent, .g = 1, .eq = false },
+        .{ .b = 0, .c = 1e-12, .m = .percent, .g = 1, .eq = false },
+        .{ .b = 0, .c = 5, .m = .percent, .g = 1000, .eq = false },
+        .{ .b = 1e-12, .c = 0, .m = .percent, .g = 1, .eq = false },
+        .{ .b = 0, .c = 0, .m = .percent, .g = 1, .eq = true },
+        .{ .b = 1, .c = 1.00000005, .m = .percent, .g = 0.00001, .eq = true },
+        .{ .b = 1, .c = 1.0000002, .m = .percent, .g = 0.00001, .eq = false },
+        // ABSOLUTE, inclusive bound.
+        .{ .b = 1, .c = 1.5, .m = .absolute, .g = 0.5, .eq = true },
+        .{ .b = 1, .c = 3, .m = .absolute, .g = 2, .eq = true },
+        .{ .b = 1, .c = 3, .m = .absolute, .g = 1.9, .eq = false },
+        .{ .b = 1, .c = 1.000001, .m = .absolute, .g = 0.00001, .eq = true },
+        .{ .b = 1, .c = 1.0001, .m = .absolute, .g = 0.00001, .eq = false },
+    };
+    for (cases) |cs| {
+        t.expectEqual(cs.eq, compEqual(n(cs.b), n(cs.c), cs.m, cs.g)) catch |e| {
+            std.debug.print("compEqual({d}, {d}, {s}, {d}) expected {}\n", .{ cs.b, cs.c, @tagName(cs.m), cs.g, cs.eq });
+            return e;
+        };
+    }
+    // Missing values never fuzz away: `.` vs 0 and `.` vs `.A` stay unequal
+    // under any criterion; `.` vs `.` is equal.
+    const miss = Value.missing;
+    try t.expect(!compEqual(miss, n(0), .absolute, 5));
+    try t.expect(compEqual(miss, miss, .exact, 0));
+    try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01));
+    try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5));
+    try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0));
+}
+
+test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unsorted input is a gap" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    // SAS 9.4: base ids 1,2,3,4 against 1,2,2,3,4 leaves one observation only
+    // in the compare data set (&SYSINFO 128); swapped, one only in the base
+    // (64); the duplicated data set against itself matches fully (0).
+    const Spec = struct { name: []const u8, ids: []const f64 };
+    inline for (.{
+        Spec{ .name = "uniq", .ids = &.{ 1, 2, 3, 4 } },
+        Spec{ .name = "dup", .ids = &.{ 1, 2, 2, 3, 4 } },
+        Spec{ .name = "rev", .ids = &.{ 4, 3, 2, 1 } },
+    }) |sp| {
+        const d = try a.create(Dataset);
+        d.* = Dataset.init(a, sp.name);
+        _ = try d.addColumn("id", .num);
+        _ = try d.addColumn("x", .num);
+        for (sp.ids) |v| try d.appendRow(try a.dupe(Value, &.{ numV(v), numV(v * 10) }));
+        try lib.put(sp.name, d);
+    }
+    const Case = struct { prog: []const u8, common: []const u8, bonly: []const u8, conly: []const u8 };
+    for ([_]Case{
+        .{ .prog = "proc compare base=uniq compare=dup; id id; run;", .common = "Observations in common: 4", .bonly = "In uniq only: 0", .conly = "In dup only: 1" },
+        .{ .prog = "proc compare base=dup compare=uniq; id id; run;", .common = "Observations in common: 4", .bonly = "In dup only: 1", .conly = "In uniq only: 0" },
+        .{ .prog = "proc compare base=dup compare=dup; id id; run;", .common = "Observations in common: 5", .bonly = "In dup only: 0", .conly = "In dup only: 0" },
+    }) |cs| {
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, cs.prog, &d));
+        const obs = out.items[std.mem.indexOf(u8, out.items, "Observation Summary").?..];
+        try t.expect(std.mem.indexOf(u8, obs, cs.common) != null);
+        try t.expect(std.mem.indexOf(u8, obs, cs.bonly) != null);
+        try t.expect(std.mem.indexOf(u8, obs, cs.conly) != null);
+        try t.expect(std.mem.indexOf(u8, out.items, "No unequal values") != null);
+    }
+    // Unsorted ID input, the DESCENDING/NOTSORTED keywords and an ID variable
+    // absent from the compare data set are gaps (rc 2), never a positional or
+    // order-blind match.
+    for ([_][2][]const u8{
+        .{ "proc compare base=uniq compare=rev; id id; run;", "PROC COMPARE: data set rev is not sorted by the ID variables (NOTSORTED matching is not supported; sort it first)" },
+        .{ "proc compare base=rev compare=rev; id descending id; run;", "PROC COMPARE: ID statement option descending is not supported" },
+        .{ "proc compare base=uniq compare=uniq; id id notsorted; run;", "PROC COMPARE: ID statement option notsorted is not supported" },
+    }) |cs| {
+        diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, cs[0], &d));
+        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try t.expectEqualStrings(cs[1], g_test_last_unsup);
+        try t.expectEqual(@as(usize, 0), out.items.len);
+    }
+    diag.resetGap();
+    // An ID variable in neither data set is the user's error, as in SAS.
+    var d = diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try t.expectError(error.ParseError, runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc compare base=uniq compare=uniq; id nosuch; run;", &d)));
+    try t.expect(std.mem.indexOf(u8, try d.render(), "Variable nosuch not found") != null);
+}
+
+test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the error paths SAS still fills" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    {
+        // v1(x y z num), v2(x y w num), v4(x CHAR, y z num), c1/c2: char s with
+        // no recorded length.
+        const v1 = try a.create(Dataset);
+        v1.* = Dataset.init(a, "v1");
+        inline for (.{ "x", "y", "z" }) |nm| _ = try v1.addColumn(nm, .num);
+        try v1.appendRow(&.{ numV(1), numV(2), numV(3) });
+        try lib.put("v1", v1);
+        const v2 = try a.create(Dataset);
+        v2.* = Dataset.init(a, "v2");
+        inline for (.{ "x", "y", "w" }) |nm| _ = try v2.addColumn(nm, .num);
+        try v2.appendRow(&.{ numV(1), numV(5), numV(4) });
+        try lib.put("v2", v2);
+        const v4 = try a.create(Dataset);
+        v4.* = Dataset.init(a, "v4");
+        _ = try v4.addColumn("x", .char);
+        _ = try v4.addColumn("y", .num);
+        _ = try v4.addColumn("z", .num);
+        try v4.appendRow(&.{ strV("1"), numV(2), numV(3) });
+        try lib.put("v4", v4);
+        inline for (.{ "c1", "c2" }) |nm| {
+            const d = try a.create(Dataset);
+            d.* = Dataset.init(a, nm);
+            _ = try d.addColumn("s", .char);
+            _ = try d.addColumn("n", .num);
+            try d.appendRow(&.{ strV("ab"), numV(1) });
+            try lib.put(nm, d);
+        }
+    }
+    const Outcome = enum { ok, user_error, raised, gap };
+    const Case = struct { prog: []const u8, sysinfo: []const u8, outcome: Outcome };
+    for ([_]Case{
+        // SAS 9.4 values: a clean mask, then the error paths.
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; run;", .sysinfo = "7168", .outcome = .ok }, // 4096+2048+1024
+        .{ .prog = "proc compare base=v1 compare=v4 noprint; var y; run;", .sysinfo = "0", .outcome = .ok },
+        .{ .prog = "proc compare base=nosuch compare=v1 noprint; run;", .sysinfo = "32768", .outcome = .user_error },
+        .{ .prog = "proc compare base=v1 compare=nosuch noprint; run;", .sysinfo = "32768", .outcome = .user_error },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint badopt; run;", .sysinfo = "32768", .outcome = .raised },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; var nosuch; run;", .sysinfo = "32768", .outcome = .raised },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; var x w; run;", .sysinfo = "32768", .outcome = .raised },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; with y; run;", .sysinfo = "32768", .outcome = .raised },
+        // "ERROR: No matching variables were found…" still leaves the mask.
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; var z; run;", .sysinfo = "1024", .outcome = .user_error },
+        .{ .prog = "proc compare base=v1 compare=v4 noprint; var x; run;", .sysinfo = "8192", .outcome = .user_error },
+        .{ .prog = "proc compare base=v1 compare=v4 noprint; var y; with x; run;", .sysinfo = "8192", .outcome = .user_error },
+        // opensas gaps: rc 2 and the error bit, never a partial mask.
+        // an unrecorded character length: the step runs, bit 16 is set.
+        .{ .prog = "proc compare base=c1 compare=c2 noprint; run;", .sysinfo = "16", .outcome = .ok },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by x; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint outstats=s; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(1) criterion=0.1; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v4 noprint; id y; var x; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; id z; run;", .sysinfo = "32768", .outcome = .gap },
+        // with VAR the unrecorded character length is not needed (no bit 16).
+        .{ .prog = "proc compare base=c1 compare=c2 noprint; var s n; run;", .sysinfo = "0", .outcome = .ok },
+    }) |cs| {
+        errdefer std.debug.print("case: {s}\n", .{cs.prog});
+        diag.resetGap();
+        try lib.setMacroVar("sysinfo", "0");
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, cs.prog, &d);
+        const res = runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks);
+        switch (cs.outcome) {
+            .raised => try t.expectError(error.ParseError, res),
+            else => try res,
+        }
+        try t.expectEqualStrings(cs.sysinfo, lib.macroVar("sysinfo").?);
+        try t.expectEqual(@as(u8, switch (cs.outcome) {
+            .ok => 0,
+            .user_error, .raised => 1,
+            .gap => 2,
+        }), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try t.expectEqual(@as(usize, 0), out.items.len); // NOPRINT, and no report on failure
+    }
+    diag.resetGap();
+    // Without NOPRINT the report names attribute differences instead of going
+    // straight to "No unequal values".
+    lib.find("c2").?.columns.items[1].format = "8.2";
+    lib.find("c2").?.columns.items[1].label = "N";
+    lib.find("c1").?.columns.items[0].len = 2;
+    lib.find("c2").?.columns.items[0].len = 5;
+    var d = diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc compare base=c1 compare=c2; run;", &d));
+    try t.expectEqualStrings("56", lib.macroVar("sysinfo").?); // 8 + 16 + 32
+    try t.expect(std.mem.indexOf(u8, out.items, "NOTE: Attributes differ between base and compare: format, length, label.") != null);
+}
+
+test "GH#68 PROC COMPARE format/informat and label comparison rules (SAS 9.4)" {
+    try t.expect(compFmtEql("8.", "8.0"));
+    try t.expect(compFmtEql("Z8.", "z8."));
+    try t.expect(compFmtEql(null, ""));
+    try t.expect(!compFmtEql("8.2", "F8.2"));
+    try t.expect(!compFmtEql("8.2", "8.3"));
+    try t.expect(!compFmtEql("BEST12.", "BEST."));
+    try t.expect(!compFmtEql("DATE9.", "DATE."));
+    try t.expect(!compFmtEql("$1.", "$CHAR1."));
+    try t.expect(!compFmtEql("$1.", "$5."));
+    try t.expect(!compFmtEql(null, "BEST12."));
+    try t.expect(!compFmtEql("BEST12.", "12."));
+    try t.expect(compLabelEql("Lab", "Lab  "));
+    try t.expect(compLabelEql(null, " "));
+    try t.expect(!compLabelEql("Lab", "lab"));
+    try t.expect(!compLabelEql(null, "Lab"));
+}

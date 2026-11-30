@@ -330,6 +330,10 @@ pub fn bindLibrary(lib: *@import("exec.zig").Library) void {
 /// nothing preloaded (BUG-existdisk). Re-exported like bindLibrary so callers
 /// needn't import `dsfns` directly.
 pub const DiskLibref = dsfns.Libref;
+/// A LIBNAME statement was read: feed LIBREF()'s statement-order view (GH#67).
+pub fn noteLibname(name: []const u8, on: bool) void {
+    dsfns.noteLibname(name, on);
+}
 pub fn bindLibrefs(refs: []const DiskLibref) void {
     dsfns.bindLibrefs(refs);
 }
@@ -556,6 +560,22 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (eqi(ref, "work")) return .{ .str = "/tmp" };
         const dir = dsfns.librefDir(ref) orelse "";
         return .{ .str = try ev.arena.dupe(u8, dir) };
+    }
+    if (eqi(name, "libref")) {
+        // LIBREF(libref): 0 when the libref is assigned, else 70006 (GH#67
+        // ISS-libref; every value below read off a SAS 9.4 run). Trailing
+        // blanks are padding, a LEADING blank is part of the name (' WORK' →
+        // 70006; %sysfunc strips both before we see it). A name longer than 8
+        // characters is truncated with a NOTE and the first 8 are looked up.
+        // Assignment is tracked in statement order (dsfns.noteLibname), so a
+        // libref reads 70006 before its LIBNAME and after `libname x clear;`.
+        if (args.len != 1) return badArity(ev, name, "1", args.len);
+        var ref = std.mem.trimEnd(u8, try toStr(ev, args[0]), " ");
+        if (ref.len > 8) {
+            note(ev, "In a call to the LIBREF routine, the libref {s} exceeds 8 characters, and will be truncated.", .{ref});
+            ref = ref[0..8];
+        }
+        return .{ .num = if (dsfns.librefAssigned(ref)) 0 else 70006 };
     }
     if (eqi(name, "close")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);

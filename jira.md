@@ -1,8 +1,8 @@
 # OpenSAS — open backlog
 
 Known gaps and bugs, filed against the SAS 9.4 documentation. Every item is
-either fail-loud today (exit code 2 or 1) or a documented divergence; nothing
-here is a silent wrong result that we know of.
+either fail-loud today (exit code 2 or 1) or a documented divergence, except
+those marked `silent-wrong`.
 
 House rules for anyone picking one up: `CLAUDE.md`. Settled design decisions:
 `docs/decisions.md`. Every fix ships a `test` block or a `tests/corpus/*.sas`
@@ -15,6 +15,18 @@ reproduced locally, `perf` = measured, `oracle` = real-SAS run, `GH#N` = user
 report. A `(likely: path)` tail is a hint, not a constraint — the dev decides
 what it changes.
 `needs-oracle` = the in-repo docs do not settle it; a run against real SAS 9.4 does.
+
+---
+
+## Found while fixing GitHub issues
+
+- [TODO] BUG-sysfuncifc (qa, oracle, P1 silent-wrong) — `%sysfunc(ifc(2=2,yes,no))` returns `no` with only a NOTE and status 0; SAS returns `yes` (found at GH#64, reproduced 2026-11-30). (likely: src/macro.zig %sysfunc argument evaluation)
+- [TODO] BUG-best8small (qa, oracle, P2 silent-wrong) — BEST8. of 0.000012345 prints `1.235E-5`; SAS prints `0.000012` (found at GH#64). (likely: src/format.zig)
+- [TODO] BUG-leadingblanks (qa, oracle, P2 silent-wrong) — the PROC PRINT listing keeps a character value's leading blanks where SAS left-aligns it, and named PUT `y= $char10.` keeps them where SAS prints `y=2` (found at GH#64). (likely: src/proc.zig, PUT in src/exec.zig)
+- [TODO] BUG-sqlintoprint (qa, P2) — `SELECT ... INTO` without NOPRINT prints the listing in SAS; opensas suppresses it. (likely: src/sql.zig)
+- [TODO] GAP-sysinfometa (qa, silent-wrong) — procedure outputs other than the MEANS and FREQ ones may lack the label, TYPE=, format or informat SAS attaches, so `PROC COMPARE` against a copy can read &SYSINFO lower than SAS on bits 1/2/4/8/32 (GH#68 follow-up). (likely: output data set producers in src/proc.zig, src/stat/)
+- [TODO] GAP-charlenunknown (qa) — character length is unrecorded for keyword-form MEANS output with CLASS, PROC RANK and CONTENTS OUT=, SQL computed columns, ARRAY `$w` elements and similar; `PROC COMPARE` then warns and sets bit 16 although the data sets may be identical (GH#68 follow-up). (likely: those producers)
+- [TODO] GAP-comparemore (qa, oracle) — unsorted ID input and `ID ... NOTSORTED/DESCENDING`, BY-variable SYSINFO bits and `METHOD=RELATIVE(delta)` are fail-loud; SAS resets &SYSINFO when the next step is read, opensas later; OUT= layout differs (SAS: DIF rows by default, `_TYPE_ _OBS_` first). (likely: src/proc.zig runCompare, src/macro.zig)
 
 ---
 

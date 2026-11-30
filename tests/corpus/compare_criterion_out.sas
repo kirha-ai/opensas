@@ -1,6 +1,7 @@
 /* BUG-comparecriterion + BUG-compareout: CRITERION=/METHOD= fuzz the numeric
-   equality judgement (SAS is not bit-exact); OUT=/OUTDIF materialize the
-   comparison as a dataset for downstream QC steps. */
+   equality judgement; OUT=/OUTDIF materialize the comparison as a dataset for
+   downstream QC steps. GH#68: without METHOD=/CRITERION= SAS 9.4 compares
+   EXACTLY (Method=EXACT in its report header). */
 data b;
   input id x;
   datalines;
@@ -19,8 +20,9 @@ run;
 proc compare base=b compare=c criterion=0.01 method=absolute;
   id id;
 run;
-/* No CRITERION=: default fuzz (relative 1e-8) absorbs the 1e-12 diff on obs 2
-   but flags the 1e-7 diff on obs 1. OUTDIF writes the base-compare DIF rows. */
+/* No CRITERION=: the comparison is exact, so SAS 9.4 reports "Total Number of
+   Values which Compare Unequal: 2" - both the 1e-7 diff on obs 1 and the 1e-12
+   diff on obs 2. OUTDIF writes the base-compare DIF rows. */
 proc compare base=b compare=c out=d outdif;
   id id;
 run;

@@ -760,6 +760,9 @@ pub const Executor = struct {
     // no compile-time length in stampTextualWidths (an INPUT variable) — the
     // runtime assign site stamps target from src once src has its length.
     copy_firsts: std.ArrayList(ast.RenamePair) = .empty, // .old = target, .new = src
+    /// GH#68: descriptor-only lengths of char variables created by a computed
+    /// first assignment (`u = substr(name,2,3);`), see exprDescLen.
+    desc_lens: std.ArrayList(struct { name: []const u8, len: usize }) = .empty,
     set_names: ?[]const []const u8 = null,
     extra_sets: std.ArrayList(ExtraSet) = .empty, // MULTISET-impl: 2nd/conditional SET nodes, each with its own cursor
     // BUG-nestedsetopts: non-driver SET nodes with their end=/point= sentinels
@@ -2513,6 +2516,84 @@ pub const Executor = struct {
         }
     }
 
+    /// GH#68: the length SAS 9.4 gives a char variable CREATED by assigning
+    /// this expression, for the shapes pinned by SAS runs; null = not modelled
+    /// (the output column then carries no length). Pinned: a literal is its own
+    /// length; a char variable its length; SUBSTR/SUBSTRN/UPCASE/LOWCASE/STRIP/
+    /// TRIM/LEFT/COMPRESS/TRANSLATE/PROPCASE/REVERSE/COMPBL/SCAN take the first
+    /// argument's length; `a||b` the sum; CAT/CATS/CATT/CATX/TRANWRD/REPEAT/
+    /// IFC/COALESCEC/QUOTE/VVALUE are 200; BYTE/CHAR/FIRST are 1; PUT with an
+    /// explicit width is that width (`put(n,8.2)` 8, `put(id,z3.)` 3,
+    /// `put(s,$5.)` 5, `put(n,date9.)` 9). Descriptor-only: nothing is truncated.
+    fn exprDescLen(self: *Executor, e: *const ast.Expr) ?usize {
+        switch (e.*) {
+            .str => |lit| return if (lit.len > 0) lit.len else null,
+            .variable => |nm| {
+                const vr = self.pdv.vars.items[self.pdv.indexOf(nm) orelse return null];
+                if (vr.type != .char) return null;
+                return if (vr.len > 0) vr.len else self.inputItemLen(nm);
+            },
+            .binary => |b| {
+                if (b.op != .concat) return null;
+                const l = self.exprDescLen(b.lhs) orelse return null;
+                const r = self.exprDescLen(b.rhs) orelse return null;
+                return if (l + r <= pdv_mod.max_char_len) l + r else null;
+            },
+            .call => |c| {
+                inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+                    if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
+                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue" }) |f|
+                    if (eqi(c.name, f)) return 200;
+                inline for (.{ "byte", "char", "first" }) |f|
+                    if (eqi(c.name, f)) return 1;
+                if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
+                    .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
+                    .str => |spec| {
+                        const w = format.parseSpec(spec).w;
+                        return if (w > 0) w else null;
+                    },
+                    else => return null,
+                };
+                return null;
+            },
+            else => return null,
+        }
+    }
+
+    /// GH#68: the length of a char variable read by INPUT with an inline width
+    /// (see seedSchema), or null. The parser keeps the `$` on the item's type,
+    /// so the spec text is `12.`/`char4.`; column input rides as `@start-end`
+    /// (`c $ 20-25` → 6).
+    fn inputItemLen(self: *Executor, name: []const u8) ?usize {
+        if (self.set_names != null or self.merge_names != null or self.update_names != null or self.modify_names != null) return null;
+        for (self.in_items orelse return null) |it| {
+            if (it.name.len == 0 or !eqi(it.name, name)) continue;
+            if (it.type != .char) return null;
+            const inf = it.informat orelse return null; // the first INPUT reference decides
+            if (inf.len > 1 and inf[0] == '@') {
+                const dash = std.mem.indexOfScalar(u8, inf, '-') orelse return null;
+                const st = std.fmt.parseInt(usize, inf[1..dash], 10) catch return null;
+                const en = std.fmt.parseInt(usize, inf[dash + 1 ..], 10) catch return null;
+                return if (st > 0 and en >= st) en - st + 1 else null;
+            }
+            const w = format.parseSpec(inf).w;
+            return if (w > 0) w else null;
+        }
+        return null;
+    }
+
+    /// GH#68: true unless `name` is certainly NOT a column of a SET/MERGE/
+    /// UPDATE/MODIFY source (a source column's length wins over an assignment).
+    fn maybeSourceColumn(self: *Executor, name: []const u8) bool {
+        inline for (.{ self.set_names, self.merge_names, self.update_names, self.modify_names }) |list| {
+            for (list orelse &.{}) |nm| {
+                const ds = self.lib.find(nm) orelse return true; // unresolvable here → assume yes
+                if (ds.indexOf(name) != null) return true;
+            }
+        }
+        return false;
+    }
+
     fn stampTextualStmt(self: *Executor, s: *const ast.Stmt, w: *TextualWalk) Error!void {
         switch (s.*) {
             // The runtime assignment site's exact predicate, moved to compile
@@ -2538,6 +2619,10 @@ pub const Executor = struct {
                     const src = a.value.variable;
                     if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
                         try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                {
+                    if (self.exprDescLen(a.value)) |L| try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
                 }
                 try w.assigned.append(self.arena, a.target);
                 try w.mentioned.append(self.arena, a.target);
@@ -8620,6 +8705,22 @@ pub const Executor = struct {
                 const ispec = format.parseSpec(inf);
                 if (ispec.is_char and ispec.w > 0) out.setLen(c.name, ispec.w);
             }
+        };
+        // GH#68: a char variable read by INPUT with an inline `$w.` informat
+        // (`input name $12.;`, `:$15.`, `$char4.`) has that width as its length
+        // (SAS 9.4 runs: 12, 15, 4). Descriptor-only like the INFORMAT-statement
+        // case above, so PROC COMPARE can tell whether two lengths differ.
+        // ponytail: only in steps without SET/MERGE/UPDATE/MODIFY (a source
+        // column's length would win there), and a variable first created by an
+        // earlier computed assignment is not modelled.
+        for (out.columns.items) |c| if (c.type == .char and c.len == null) {
+            if (self.inputItemLen(c.name)) |L| out.setLen(c.name, L);
+        };
+        // GH#68: a variable created by a computed assignment whose SAS length
+        // is pinned (exprDescLen), unless a source data set supplies it.
+        for (self.desc_lens.items) |dl| if (out.indexOf(dl.name)) |ci| {
+            const c = out.columns.items[ci];
+            if (c.type == .char and c.len == null and !self.maybeSourceColumn(dl.name)) out.setLen(dl.name, dl.len);
         };
         // Declared numeric byte-length (3..7) → output column, so a `length x 5;`
         // reaches the dataset descriptor: PROC CONTENTS shows Num 5 (not 8), and a

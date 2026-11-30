@@ -123,9 +123,9 @@ python3 -m http.server -d web    # open http://localhost:8000
 
 Three suites run in CI on every push and before every release.
 
-- **Unit tests.** `zig build test` runs 1,843 tests across four Zig test suites.
-- **Conformance corpus.** `zig build corpus` runs the 2,344 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
-- **End-to-end programs.** 11 whole programs in [`tests/programs/`](tests/programs), datasets in and datasets out. Every output column and value is diffed against the golden dataset.
+- **Unit tests.** `zig build test` runs 3,272 tests across four Zig test suites.
+- **Conformance corpus.** `zig build corpus` runs the 3,521 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
+- **End-to-end programs.** 12 whole programs in [`tests/programs/`](tests/programs), datasets in and datasets out. Every output column and value is diffed against the golden dataset.
 
 The `.sas7bdat` and `.xpt` readers and writers are round-tripped against files
 written by SAS® 9.4. Fixtures use invented data or published samples such as the
@@ -177,7 +177,7 @@ concatenation, and the dataset options (`keep=`, `drop=`, `rename=`, `where=`,
 the quoting functions, `&&` indirection, `%include`, autocall libraries, and
 `CALL SYMPUT`/`SYMPUTX` resolved at step boundaries.
 
-**Functions and formats.** 468 built-in functions with missing-value semantics
+**Functions and formats.** 469 built-in functions with missing-value semantics
 ([full list](docs/sas-functions.md)). Numeric, character and date/time formats
 and informats, `PERCENT`, and user formats through `PROC FORMAT`.
 
