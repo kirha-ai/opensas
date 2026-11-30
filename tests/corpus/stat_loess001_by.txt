@@ -1,0 +1,62 @@
+
+g=1
+
+The LOESS Procedure
+
+      Independent Variable Scaling
+ 
+          Scaling applied: None
+ 
+Statistic                            Year
+
+Minimum Value                  1936.00000
+Maximum Value                  1972.00000
+
+g=1
+
+The LOESS Procedure
+Smoothing Parameter: 0.4
+Dependent Variable: Incidences
+
+                Fit Summary
+
+Fit Method                          kd Tree
+Blending                             Linear
+Number of Observations                   37
+Number of Fitting Points                 22
+kd Tree Bucket Size                       2
+Degree of Local Polynomials               1
+Smoothing Parameter                 0.40000
+Points in Local Neighborhood             14
+Residual Sum of Squares             3.38741
+
+g=2
+
+The LOESS Procedure
+
+      Independent Variable Scaling
+ 
+          Scaling applied: None
+ 
+Statistic                            Year
+
+Minimum Value                  1936.00000
+Maximum Value                  1972.00000
+
+g=2
+
+The LOESS Procedure
+Smoothing Parameter: 0.4
+Dependent Variable: Incidences
+
+                Fit Summary
+
+Fit Method                          kd Tree
+Blending                             Linear
+Number of Observations                   35
+Number of Fitting Points                 20
+kd Tree Bucket Size                       2
+Degree of Local Polynomials               1
+Smoothing Parameter                 0.40000
+Points in Local Neighborhood             14
+Residual Sum of Squares             3.33296

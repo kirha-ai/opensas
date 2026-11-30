@@ -1,0 +1,14 @@
+# corpus assertions
+empty-listing
+stderr-count 1 The CORR option is required for TEST=RATIO.
+stderr-count 1 The STDDEV option is invalid for TEST=RATIO and DIST=LOGNORMAL.
+stderr-count 2 Either the CV option or the PAIREDCVS option is required for TEST=RATIO.
+stderr-count 1 The MEANRATIO option is invalid for TEST=DIFF.
+stderr-count 1 The CV option is invalid for TEST=DIFF and DIST=NORMAL.
+stderr-count 1 Either the PAIREDMEANS option or the MEANDIFF option is required for TEST=DIFF.
+stderr-count 1 Either the STDDEV option or the PAIREDSTDDEVS option is required for TEST=DIFF.
+stderr-count 1 DIST=LOGNORMAL is invalid for TEST=DIFF.
+stderr-count 1 The MEANDIFF option is invalid for TEST=RATIO.
+stderr-count 1 Either the PAIREDMEANS option or the MEANRATIO option is required for TEST=RATIO.
+stderr-count 1 The NULLDIFF option is invalid for TEST=RATIO.
+stderr-count 12 ERROR

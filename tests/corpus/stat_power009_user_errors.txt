@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 2 PROC POWER: The NTOTAL and GROUPNS options cannot be used simultaneously
+stderr-count 1 PROC POWER: The GROUPNS and GROUPWEIGHTS options cannot be used simultaneously
+stderr-count 1 PROC POWER: The GROUPNS option must contain exactly 2 groups.
+stderr-count 2 PROC POWER: The GROUPMEANS option must contain exactly 2 groups.
+stderr-count 1 PROC POWER: unknown mean-analysis option

@@ -1,0 +1,239 @@
+L1 numeric label
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                               Statistics
+
+                                                                       Std Error
+Variable    Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------
+y           Spend amount                       4        4.500000        0.645497    2.44573974 6.55426026
+---------------------------------------------------------------------------------------------------------
+L2 labelled and unlabelled numeric
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                               Statistics
+
+                                                                       Std Error
+Variable    Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------
+y           Spend amount                       4        4.500000        0.645497     2.4457397 6.55426026
+z                                              4        3.000000        1.354006    -1.3090527 7.30905267
+---------------------------------------------------------------------------------------------------------
+L3 labelled categorical
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+               Class Level Information
+
+Variable    Label                     Levels    Values
+
+g           Group of student               2    a b
+
+
+                                                     Statistics
+
+                                                                                   Std Error
+Variable    Level       Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------------------
+y                       Spend amount                       4        4.500000        0.645497     2.4457397 6.55426026
+z                                                          4        3.000000        1.354006    -1.3090527 7.30905267
+g           a           Group of student                   2        0.500000        0.288675     0.0000000 1.00000000
+            b           Group of student                   2        0.500000        0.288675     0.0000000 1.00000000
+---------------------------------------------------------------------------------------------------------------------
+L4 strata list
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             4
+
+
+               Class Level Information
+
+Variable    Label                     Levels    Values
+
+g           Group of student               2    a b
+
+
+                                    Stratum Information
+
+Stratum
+ Index             s       N Obs    Variable    Level       Label                          N
+--------------------------------------------------------------------------------------------
+   1               1           2    y                       Spend amount                   2
+                                    g           a           Group of student               1
+                                                b                                          1
+   2               2           2    y                       Spend amount                   2
+                                    g           a           Group of student               1
+                                                b                                          1
+--------------------------------------------------------------------------------------------
+
+
+                                                     Statistics
+
+                                                                                   Std Error
+Variable    Level       Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------------------
+y                       Spend amount                       4        4.500000        0.353553    2.97878254 6.02121746
+g           a           Group of student                   2        0.500000        0.353553    0.00000000 1.00000000
+            b           Group of student                   2        0.500000        0.353553    0.00000000 1.00000000
+---------------------------------------------------------------------------------------------------------------------
+L5 strata list numeric only
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Strata                   2
+Number of Observations             4
+
+
+                              Stratum Information
+
+Stratum
+ Index             s       N Obs    Variable    Label                          N
+--------------------------------------------------------------------------------
+   1               1           2    y           Spend amount                   2
+                                    z                                          2
+   2               2           2    y           Spend amount                   2
+                                    z                                          2
+--------------------------------------------------------------------------------
+
+
+                                               Statistics
+
+                                                                       Std Error
+Variable    Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------
+y           Spend amount                       4        4.500000        0.353553     2.9787825 6.02121746
+z                                              4        3.000000        1.274755    -2.4848276 8.48482756
+---------------------------------------------------------------------------------------------------------
+L6 wrapped labels, blank categorical label
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+   Class Level Information
+
+Variable      Levels    Values
+
+g                  2    a b
+
+
+                                                     Statistics
+
+                                                                                   Std Error
+Variable    Level       Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------------------
+y                       A very long label                  4        4.500000        0.645497     2.4457397 6.55426026
+                        for the spending
+                        amount variable in
+                        dollars
+z                       Averyveryverylongwor               4        3.000000        1.354006    -1.3090527 7.30905267
+                        dlabelthatexceeds
+g           a                                              2        0.500000        0.288675     0.0000000 1.00000000
+            b                                              2        0.500000        0.288675     0.0000000 1.00000000
+---------------------------------------------------------------------------------------------------------------------
+L7 short label, unlabelled class
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+   Class Level Information
+
+Variable      Levels    Values
+
+g                  2    a b
+
+
+                                                     Statistics
+
+                                                                                   Std Error
+Variable    Level       Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------------------
+y                       ab                                 4        4.500000        0.645497    2.44573974 6.55426026
+g           a                                              2        0.500000        0.288675    0.00000000 1.00000000
+            b                                              2        0.500000        0.288675    0.00000000 1.00000000
+---------------------------------------------------------------------------------------------------------------------
+L8 only the categorical variable labelled
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+               Class Level Information
+
+Variable    Label                     Levels    Values
+
+g           Grp                            2    a b
+
+
+                                                     Statistics
+
+                                                                                   Std Error
+Variable    Level       Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------------------
+y                                                          4        4.500000        0.645497    2.44573974 6.55426026
+g           a           Grp                                2        0.500000        0.288675    0.00000000 1.00000000
+            b           Grp                                2        0.500000        0.288675    0.00000000 1.00000000
+---------------------------------------------------------------------------------------------------------------------
+L9 ODS OUTPUT
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+               Class Level Information
+
+Variable    Label                     Levels    Values
+
+g           Group of student               2    a b
+
+
+                                                     Statistics
+
+                                                                                   Std Error
+Variable    Level       Label                              N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------------------------------
+y                       Spend amount                       4        4.500000        0.645497     2.4457397 6.55426026
+z                                                          4        3.000000        1.354006    -1.3090527 7.30905267
+g           a           Group of student                   2        0.500000        0.288675     0.0000000 1.00000000
+            b           Group of student                   2        0.500000        0.288675     0.0000000 1.00000000
+---------------------------------------------------------------------------------------------------------------------
+VarName=y VarLevel=  VarLabel=Spend amount N=4 len=16
+VarName=z N=4 len=16
+VarName=g VarLevel=a VarLabel=Group of student N=2 len=16
+VarName=g VarLevel=b VarLabel=Group of student N=2 len=16

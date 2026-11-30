@@ -7,6 +7,7 @@ city   flag
 Oslo      1
 Lima      1
 city  flag
+----------
 Oslo     1
 Lima     1
 city   flag

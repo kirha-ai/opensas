@@ -1,0 +1,126 @@
+
+The LIFETEST Procedure
+ 
+Stratum 1: sex = Female
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+ 0.00000       1.0000           0           0      0         5   
+ 1.00000       0.8000      0.2000      0.1789      1         4   
+ 2.00000       0.6000      0.4000      0.2191      2         3   
+ 3.00000       0.4000      0.6000      0.2191      3         2   
+ 5.00000*           .           .           .      3         1   
+ 6.00000*           .           .           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75      .         LOGLOG        1.00000      .     
+     50     3.00000    LOGLOG        1.00000      .     
+     25     2.00000    LOGLOG        1.00000      .     
+
+
+            Standard
+    Mean       Error
+
+ 2.40000     0.43818
+
+NOTE: The mean survival time and its standard error were underestimated because the largest observation was censored and the estimation was restricted to the 
+      largest event time.
+
+The LIFETEST Procedure
+ 
+Stratum 2: sex = Male
+
+                 Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left
+
+ 0.00000       1.0000           0           0      0         5   
+ 1.00000*           .           .           .      0         4   
+ 2.00000*           .           .           .      0         3   
+ 4.00000            .           .           .      1         2   
+ 4.00000       0.3333      0.6667      0.2722      2         1   
+ 7.00000            0      1.0000           .      3         0   
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        4.00000      .     
+     50     4.00000    LOGLOG        4.00000      .     
+     25     4.00000    LOGLOG        4.00000      .     
+
+
+            Standard
+    Mean       Error
+
+ 5.00000     1.00000
+
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    sex            Total  Failed    Censored    Censored
+
+      1    Female             5       3           2       40.00
+      2    Male               5       3           2       40.00
+---------------------------------------------------------------
+  Total                      10       6           4       40.00
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+sex         Log-Rank    Wilcoxon
+
+Female       0.70000      8.0000
+Male        -0.70000     -8.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+sex           Female          Male
+
+Female       1.11000      -1.11000
+Male        -1.11000       1.11000
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+sex           Female          Male
+
+Female       59.0000      -59.0000
+Male        -59.0000       59.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.4414       1      0.5064  
+Wilcoxon      1.0847       1      0.2976  
+-2Log(LR)     0.0049       1      0.9442  

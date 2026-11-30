@@ -1,0 +1,11 @@
+# corpus assertions
+empty-listing
+stderr-count 1 The number of observations must be an exact multiple of the number of variables. There are 1 extra observation(s).
+stderr-count 1 The number of WEIGHT variables (1) must equal the number of VAR variables (2).
+stderr-count 1 Variable City in list does not match type prescribed for this list.
+stderr-count 1 is not sorted in ascending sequence.
+stderr-count 2 PROC MDS: invalid statement or token bogus
+stderr-count 1 Variable NOSUCH not found.
+stderr-count 1 PROC MDS: input data set nosuch not found
+stderr-count 1 PROC MDS: DIMENSION= must be a positive integer
+stderr-count 1 PROC MDS: GCONVERGE= must be between 0 and 1

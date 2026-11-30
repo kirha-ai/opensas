@@ -1,0 +1,73 @@
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      t       
+Censoring Variable      c       
+Censoring Value(s)      0       
+Weight Variable         w       
+Stratum Variable        st      
+Cluster Variable        psu     
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read                8
+Number of Observations Used                8
+Sum of Weights Read                       23
+Sum of Weights Used                       23
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+       8           7           1       12.50
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      23          20           3       13.04
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L          93.578         80.030
+AIC               93.578         82.030
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)        13.5476         1     Infty      0.0002
+Likelihood Ratio (Adj.)           2.5920         1     Infty      0.1074
+Wald                              1.6616         1         2      0.3264
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+x                2       -2.246955        1.743132      -1.29      0.3264       0.106

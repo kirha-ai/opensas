@@ -1,0 +1,32 @@
+
+Q3 event nomatch
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+            Data Access Information
+ 
+Data               Engine    Role     Path
+
+WORK.GETSTARTED    V9        Input    On Client
+
+Q9 event lowercase char
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role     Path
+
+WORK.G2    V9        Input    On Client

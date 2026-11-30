@@ -1,0 +1,185 @@
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.A
+Outcome Variable                 y
+Treatment Variable               t
+Mediator Variable                m
+Outcome Distribution        Normal
+Outcome Link Function     Identity
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read          20
+Number of Observations Used          20
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+t               2    0 1   
+m               2    0 1   
+
+
+     Mediator Profile
+ 
+ Ordered             Total
+   Value    m    Frequency
+
+       1    0           10
+       2    1           10
+
+Mediator probability modeled is m='0'.
+
+
+     Treatment Profile
+ 
+ Ordered             Total
+   Value    t    Frequency
+
+       1    0           10
+       2    1           10
+
+The CAUSALMED Procedure
+
+                                         Summary of Effects
+ 
+                                              Standard          Wald 95% 
+                                  Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Total Effect                       -2.2011      0.5874     -3.3525     -1.0498      -3.75      0.0002
+Controlled Direct Effect (CDE)     -2.3190      0.3793     -3.0624     -1.5756      -6.11      <.0001
+Natural Direct Effect (NDE)        -1.8754      0.3331     -2.5283     -1.2224      -5.63      <.0001
+Natural Indirect Effect (NIE)      -0.3258      0.3833     -1.0771      0.4256      -0.85      0.3954
+Percentage Mediated                14.7997     14.2302    -13.0910     42.6903       1.04      0.2983
+Percentage Due to Interaction     -30.2330     17.9691    -65.4517      4.9858      -1.68      0.0925
+Percentage Eliminated              -5.3557     28.1064    -60.4432     49.7319      -0.19      0.8489
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.A
+Outcome Variable                 y
+Treatment Variable               t
+Mediator Variable                m
+Outcome Distribution        Normal
+Outcome Link Function     Identity
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read          20
+Number of Observations Used          20
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+t               2    0 1   
+m               2    0 1   
+
+
+     Mediator Profile
+ 
+ Ordered             Total
+   Value    m    Frequency
+
+       1    0           10
+       2    1           10
+
+Mediator probability modeled is m='0'.
+
+
+     Treatment Profile
+ 
+ Ordered             Total
+   Value    t    Frequency
+
+       1    0           10
+       2    1           10
+
+The CAUSALMED Procedure
+
+                                         Summary of Effects
+ 
+                                              Standard          Wald 95% 
+                                  Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Total Effect                       -2.1200      0.5660     -3.2293     -1.0107      -3.75      0.0002
+Controlled Direct Effect (CDE)     -1.6833      0.3088     -2.2886     -1.0781      -5.45      <.0001
+Natural Direct Effect (NDE)        -1.6833      0.3088     -2.2886     -1.0781      -5.45      <.0001
+Natural Indirect Effect (NIE)      -0.4367      0.4823     -1.3820      0.5087      -0.91      0.3653
+Percentage Mediated                20.5975     18.3877    -15.4418     56.6368       1.12      0.2626
+Percentage Due to Interaction            0           .           .           .        .         .    
+Percentage Eliminated              20.5975     18.3877    -15.4418     56.6368       1.12      0.2626
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.A
+Outcome Variable                 c
+Treatment Variable               t
+Mediator Variable                m
+Outcome Distribution       Poisson
+Outcome Link Function          Log
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read          20
+Number of Observations Used          20
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+t               2    0 1   
+m               2    0 1   
+
+
+     Mediator Profile
+ 
+ Ordered             Total
+   Value    m    Frequency
+
+       1    0           10
+       2    1           10
+
+Mediator probability modeled is m='0'.
+
+
+     Treatment Profile
+ 
+ Ordered             Total
+   Value    t    Frequency
+
+       1    0           10
+       2    1           10
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Mean Ratio Total Effect                        0.4011      0.1639     0.07979      0.7223      -3.65      0.0003
+Mean Ratio Controlled Direct Effect (CDE)      0.4083      0.1700     0.07511      0.7415      -3.48      0.0005
+Mean Ratio Natural Direct Effect (NDE)         0.4083      0.1700     0.07511      0.7415      -3.48      0.0005
+Mean Ratio Natural Indirect Effect (NIE)       0.9822     0.07436      0.8365      1.1280      -0.24      0.8109
+Total Excess Mean Ratio                       -0.5989      0.1639     -0.9202     -0.2777      -3.65      0.0003
+Excess Mean Ratio Due to CDE                  -0.6127      0.1798     -0.9651     -0.2604      -3.41      0.0007
+Excess Mean Ratio Due to NDE                  -0.5917      0.1700     -0.9249     -0.2585      -3.48      0.0005
+Excess Mean Ratio Due to NIE                 -0.00726     0.03108    -0.06818     0.05366      -0.23      0.8152
+Percentage Mediated                            1.2127      5.2347     -9.0472     11.4725       0.23      0.8168
+Percentage Due to Interaction                 -5.2715     20.9761    -46.3840     35.8410      -0.25      0.8016
+Percentage Eliminated                         -2.3017      9.3938    -20.7131     16.1098      -0.25      0.8064
+

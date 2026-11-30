@@ -1,0 +1,204 @@
+
+numeric ID
+
+The LIFETEST Procedure
+
+                       Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left          nid
+
+ 0.00000       1.0000           0           0       0        11             .
+ 1.00000       0.9091      0.0909      0.0867       1        10             1
+ 1.00000*           .           .           .       1         9             6
+ 2.00000       0.8081      0.1919      0.1225       2         8             3
+ 2.00000*           .           .           .       2         7             2
+ 3.00000            .           .           .       3         6             7
+ 3.00000       0.5772      0.4228      0.1634       4         5            11
+ 4.00000            .           .           .       5         4             4
+ 4.00000       0.3463      0.6537      0.1600       6         3             8
+ 5.00000*           .           .           .       6         2             5
+ 6.00000*           .           .           .       6         1             9
+ 7.00000            0      1.0000           .       7         0            10
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        3.00000      .     
+     50     4.00000    LOGLOG        2.00000      .     
+     25     3.00000    LOGLOG        1.00000     4.00000
+
+
+            Standard
+    Mean       Error
+
+ 4.33333     0.74506
+
+
+Summary of the Number of Censored and Uncensored Values
+ 
+                                 Percent
+   Total  Failed    Censored    Censored
+
+      11       7           4       36.36
+
+character ID of length 12
+
+The LIFETEST Procedure
+
+                         Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left     lid
+
+ 0.00000       1.0000           0           0       0        11                  
+ 1.00000       0.9091      0.0909      0.0867       1        10      alpha_long_1
+ 1.00000*           .           .           .       1         9      zeta_long_66
+ 2.00000       0.8081      0.1919      0.1225       2         8      gamma_3     
+ 2.00000*           .           .           .       2         7      beta_long_22
+ 3.00000            .           .           .       3         6      eta         
+ 3.00000       0.5772      0.4228      0.1634       4         5      lam         
+ 4.00000            .           .           .       5         4      delta_44444 
+ 4.00000       0.3463      0.6537      0.1600       6         3      theta_8     
+ 5.00000*           .           .           .       6         2      eps         
+ 6.00000*           .           .           .       6         1      iota_99999  
+ 7.00000            0      1.0000           .       7         0      kappa       
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        3.00000      .     
+     50     4.00000    LOGLOG        2.00000      .     
+     25     3.00000    LOGLOG        1.00000     4.00000
+
+
+            Standard
+    Mean       Error
+
+ 4.33333     0.74506
+
+
+Summary of the Number of Censored and Uncensored Values
+ 
+                                 Percent
+   Total  Failed    Censored    Censored
+
+      11       7           4       36.36
+
+two ID variables
+
+The LIFETEST Procedure
+
+                             Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left          nid    id
+
+ 0.00000       1.0000           0           0       0        11             .            
+ 1.00000       0.9091      0.0909      0.0867       1        10             1    a1      
+ 1.00000*           .           .           .       1         9             6    b1      
+ 2.00000       0.8081      0.1919      0.1225       2         8             3    a3      
+ 2.00000*           .           .           .       2         7             2    a2      
+ 3.00000            .           .           .       3         6             7    b2      
+ 3.00000       0.5772      0.4228      0.1634       4         5            11    b6      
+ 4.00000            .           .           .       5         4             4    a4      
+ 4.00000       0.3463      0.6537      0.1600       6         3             8    b3      
+ 5.00000*           .           .           .       6         2             5    a5      
+ 6.00000*           .           .           .       6         1             9    b4      
+ 7.00000            0      1.0000           .       7         0            10    b5      
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        3.00000      .     
+     50     4.00000    LOGLOG        2.00000      .     
+     25     3.00000    LOGLOG        1.00000     4.00000
+
+
+            Standard
+    Mean       Error
+
+ 4.33333     0.74506
+
+
+Summary of the Number of Censored and Uncensored Values
+ 
+                                 Percent
+   Total  Failed    Censored    Censored
+
+      11       7           4       36.36
+
+ID with FREQ
+
+The LIFETEST Procedure
+
+                           Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard    Number    Number
+    time     Survival    Failure      Error      Failed     Left     Freq    id
+
+ 0.00000       1.0000           0           0       0        12         0            
+ 1.00000*           .           .           .       0        10         2    b1      
+ 2.00000       0.8000      0.2000      0.1265       2         8         2    a3      
+ 2.00000*           .           .           .       2         7         1    a2      
+ 3.00000       0.6857      0.3143      0.1515       3         6         1    b6      
+ 4.00000            .           .           .       4         5         1    a4      
+ 4.00000       0.4571      0.5429      0.1662       5         4         1    b3      
+ 5.00000*           .           .           .       5         3         1    a5      
+ 6.00000*           .           .           .       5         1         2    b4      
+ 7.00000            0      1.0000           .       6         0         1    b5      
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        4.00000      .     
+     50     4.00000    LOGLOG        2.00000      .     
+     25     3.00000    LOGLOG        2.00000     4.00000
+
+
+            Standard
+    Mean       Error
+
+ 4.85714     0.74424
+
+
+Summary of the Number of Censored and Uncensored Values
+ 
+                                 Percent
+   Total  Failed    Censored    Censored
+
+      12       6           6       50.00
+
+NOTE: 2 observations with invalid time, censoring, or frequency values were deleted.

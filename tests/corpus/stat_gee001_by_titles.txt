@@ -1,0 +1,284 @@
+G2 one
+
+City=greenhil
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.CH
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read          32
+Number of Observations Used          32
+Number of Events                     21
+Number of Trials                     32
+
+
+         Class Level Information
+ 
+Class      Levels    Values
+
+ID              8    4 6 8 9 12 14 16 17 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          0           21
+       2          1           11
+
+PROC GEE is modeling the probability that Symptom='0'. One way to change this to model the probability that Symptom='1' is to specify the DESCENDING option in 
+the PROC statement.
+
+
+            GEE Model Information
+
+Correlation Structure            Exchangeable
+Subject Effect                  ID (8 levels)
+Number of Clusters                          8
+Correlation Matrix Dimension                4
+Maximum Cluster Size                        4
+Minimum Cluster Size                        4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.1483
+
+
+  GEE Fit Criteria
+
+QIC           47.4241
+QICu          47.0749
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept     -0.8228      2.7208     -6.1555      4.5099      -0.30      0.7623
+Age            0.1705      0.2880     -0.3939      0.7350       0.59      0.5538
+Smoke         -0.2729      0.5422     -1.3355      0.7897      -0.50      0.6147
+
+G2 one
+
+City=steelcit
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.CH
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read          40
+Number of Observations Used          40
+Number of Events                     22
+Number of Trials                     40
+
+
+           Class Level Information
+ 
+Class      Levels    Values
+
+ID             10    1 2 3 5 7 10 11 13 15 18 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          0           22
+       2          1           18
+
+PROC GEE is modeling the probability that Symptom='0'. One way to change this to model the probability that Symptom='1' is to specify the DESCENDING option in 
+the PROC statement.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (10 levels)
+Number of Clusters                          10
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.1833
+
+
+  GEE Fit Criteria
+
+QIC           54.2921
+QICu          53.8588
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept     -3.3820      3.2504     -9.7527      2.9886      -1.04      0.2981
+Age            0.4540      0.3104     -0.1545      1.0625       1.46      0.1436
+Smoke         -0.8750      0.3693     -1.5988     -0.1512      -2.37      0.0178
+G1 main
+G1 second
+
+City=greenhil
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.CH
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read          32
+Number of Observations Used          32
+Number of Events                     21
+Number of Trials                     32
+
+
+         Class Level Information
+ 
+Class      Levels    Values
+
+ID              8    4 6 8 9 12 14 16 17 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          0           21
+       2          1           11
+
+PROC GEE is modeling the probability that Symptom='0'. One way to change this to model the probability that Symptom='1' is to specify the DESCENDING option in 
+the PROC statement.
+
+
+            GEE Model Information
+
+Correlation Structure            Exchangeable
+Subject Effect                  ID (8 levels)
+Number of Clusters                          8
+Correlation Matrix Dimension                4
+Maximum Cluster Size                        4
+Minimum Cluster Size                        4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.1483
+
+
+  GEE Fit Criteria
+
+QIC           47.4241
+QICu          47.0749
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept     -0.8228      2.7208     -6.1555      4.5099      -0.30      0.7623
+Age            0.1705      0.2880     -0.3939      0.7350       0.59      0.5538
+Smoke         -0.2729      0.5422     -1.3355      0.7897      -0.50      0.6147
+
+G1 main
+G1 second
+
+City=steelcit
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.CH
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read          40
+Number of Observations Used          40
+Number of Events                     22
+Number of Trials                     40
+
+
+           Class Level Information
+ 
+Class      Levels    Values
+
+ID             10    1 2 3 5 7 10 11 13 15 18 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          0           22
+       2          1           18
+
+PROC GEE is modeling the probability that Symptom='0'. One way to change this to model the probability that Symptom='1' is to specify the DESCENDING option in 
+the PROC statement.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (10 levels)
+Number of Clusters                          10
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.1833
+
+
+  GEE Fit Criteria
+
+QIC           54.2921
+QICu          53.8588
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept     -3.3820      3.2504     -9.7527      2.9886      -1.04      0.2981
+Age            0.4540      0.3104     -0.1545      1.0625       1.46      0.1436
+Smoke         -0.8750      0.3693     -1.5988     -0.1512      -2.37      0.0178

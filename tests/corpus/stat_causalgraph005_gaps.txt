@@ -1,0 +1,2 @@
+# corpus assertions
+stderr-count 1 a TESTID set of more than 20 variables is not implemented

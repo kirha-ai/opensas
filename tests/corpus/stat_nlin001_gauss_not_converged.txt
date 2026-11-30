@@ -1,0 +1,107 @@
+
+The NLIN Procedure
+Dependent Variable Velocity
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter      theta1      theta2     Squares
+
+    0       100.0      0.5000     91407.4
+    1       107.4      0.1285     37595.3
+WARNING: Maximum number of iterations exceeded.
+
+
+WARNING: PROC NLIN failed to converge.                          
+
+
+ Estimation Summary (Not Converged)
+
+Method                   Gauss-Newton
+Iterations                          1
+Subiterations                       2
+Average Subiterations               2
+R                            0.999671
+PPC(theta2)                  0.716785
+RPC(theta2)                  2.972107
+Object                       0.588706
+Objective                    37595.28
+Observations Read                  14
+Observations Used                  14
+Observations Missing                0
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      252540      126270      40.30    <.0001
+Error                     12     37595.3      3132.9                     
+Uncorrected Total         14      290135                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+theta1            107.4      32.6032     36.3628       178.4
+theta2           0.1285       0.2588     -0.4354      0.6923
+
+
+    Approximate Correlation Matrix
+                theta1          theta2
+
+theta1       1.0000000       0.8456437
+theta2       0.8456437       1.0000000
+
+The NLIN Procedure
+Dependent Variable Velocity
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter      theta1      theta2     Squares
+
+    0       155.0      0.0600     58.1130
+WARNING: Maximum number of iterations exceeded.
+
+
+WARNING: PROC NLIN failed to converge.                          
+
+
+ Estimation Summary (Not Converged)
+
+Method                  Gauss-Newton
+Iterations                         0
+R                           0.809378
+PPC(theta2)                 0.227292
+RPC                                .
+Object                             .
+Objective                   58.11302
+Observations Read                 14
+Observations Used                 14
+Observations Missing               0
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      290077      145039    29949.6    <.0001
+Error                     12     58.1130      4.8428                     
+Uncorrected Total         14      290135                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+theta1            155.0       1.1264       152.5       157.5
+theta2           0.0600      0.00511      0.0489      0.0711
+
+
+    Approximate Correlation Matrix
+                theta1          theta2
+
+theta1       1.0000000       0.8256182
+theta2       0.8256182       1.0000000

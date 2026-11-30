@@ -1,0 +1,4 @@
+# corpus assertions
+# SAS 9.4: the ERROR below, no listing.
+empty-listing
+stderr-count 1 ERROR: Starting variable after ending variable in data set.

@@ -30,6 +30,17 @@ var g_validvarname: ValidVarName = .v7;
 
 pub fn setValidVarName(mode: ValidVarName) void {
     g_validvarname = mode;
+    g_requested_any = false;
+}
+
+/// ponytail: VALIDVARNAME=ANY otherwise runs as V7; this records the request
+/// so a procedure whose name conversion differs under ANY can fail loudly.
+var g_requested_any = false;
+pub fn setRequestedAny() void {
+    g_requested_any = true;
+}
+pub fn requestedAny() bool {
+    return g_requested_any;
 }
 
 pub fn createNameTooLong(name: []const u8) bool {
@@ -153,6 +164,11 @@ pub const Var = struct {
     // The over-cap char-length ERROR (max_char_len) fires ONCE per var, not
     // per row — loadRow writes by slot on every row of every source.
     len_err_reported: bool = false,
+    // STAT-PDVORDER-001: slot held by a statement that positions but does not
+    // define a variable (LABEL, ATTRIB LABEL=). SAS 9.4 runs: `label q='l'; x=1;
+    // input p q;` -> q x p, while `label q='l'; x=1;` outputs only x. The first defining mention
+    // (define/declare) clears it; a still-reserved var is not written out.
+    reserved: bool = false,
 };
 
 pub const Pdv = struct {
@@ -169,6 +185,14 @@ pub const Pdv = struct {
     /// `Executor.init` so `set` can fail LOUD instead of silently dropping a
     /// mistyped char assignment to missing.
     diags: ?*diag.Diagnostics = null,
+    /// STAT-ARRAYLIST-001: `_numeric_`/`_character_`/`_all_` cover only the
+    /// variables defined BEFORE the statement that names them (SAS 9.4 runs:
+    /// `a=1; b=2; array nn{*} _numeric_; c=3;` -> dim 2). The executor's declare
+    /// walk freezes each special-list ARRAY's members here (lowercased array
+    /// name) and each `of _numeric_`-style call argument (keyed by the argument
+    /// node's address); eval resolves those instead of the whole PDV.
+    frozen_arrays: std.StringHashMapUnmanaged([]const []const u8) = .empty,
+    frozen_of: std.AutoHashMapUnmanaged(usize, []const []const u8) = .empty,
 
     pub fn init(arena: std.mem.Allocator) Pdv {
         return .{ .arena = arena, .vars = .empty, .index = .empty };
@@ -198,6 +222,7 @@ pub const Pdv = struct {
     pub fn define(self: *Pdv, name: []const u8, t: VarType) !usize {
         if (self.indexOf(name)) |i| {
             const vr = &self.vars.items[i];
+            vr.reserved = false; // STAT-PDVORDER-001: first defining mention
             if (vr.guessed) {
                 vr.type = t;
                 vr.value = missingOf(t);
@@ -223,9 +248,27 @@ pub const Pdv = struct {
     /// creates is marked `guessed` so the first runtime `set` can correct the
     /// type — a certain `define` (input/length/SET schema) is never disturbed.
     pub fn declare(self: *Pdv, name: []const u8, t: VarType) !usize {
-        if (self.indexOf(name)) |i| return i;
+        if (self.indexOf(name)) |i| {
+            const vr = &self.vars.items[i];
+            if (vr.reserved) { // STAT-PDVORDER-001: the reserving statement set no type
+                vr.reserved = false;
+                vr.type = t;
+                vr.value = missingOf(t);
+            }
+            return i;
+        }
         const i = try self.define(name, t);
         self.vars.items[i].guessed = true;
+        return i;
+    }
+
+    /// STAT-PDVORDER-001: hold `name`'s PDV position without defining it (LABEL,
+    /// ATTRIB LABEL=). A later define/declare
+    /// keeps this slot; a var never defined stays `reserved` and is not output.
+    pub fn reserve(self: *Pdv, name: []const u8) !usize {
+        if (self.indexOf(name)) |i| return i;
+        const i = try self.declare(name, .num);
+        self.vars.items[i].reserved = true;
         return i;
     }
 
@@ -375,6 +418,30 @@ pub const Pdv = struct {
         if (charSpecWidth(vr.informat) != null) return;
         if (lit.len == 0 or lit.len > max_char_len) return;
         vr.len = lit.len;
+    }
+
+    /// STAT-VARATTR-001: `target = src;` — an undeclared char `target` takes the
+    /// storage length of the char variable `src` (SAS 9.4: the length of a
+    /// variable first defined by assigning a character variable is that
+    /// variable's length). `src`'s length is its declared/stamped len, else
+    /// `fmt_w`, the width of the char FORMAT/INFORMAT statement that created it
+    /// (exec's textual walk decides creation: `format q $5.;` → 5, `informat q
+    /// $7.;` → 7, but `q='ab'; format q $10.;` → 2 — SAS 9.4 runs). Same no-op
+    /// guards as stampLiteralLen for the target. Returns false when src has no
+    /// length yet (the caller may retry at run time), true otherwise.
+    pub fn stampCopyLen(self: *Pdv, target: []const u8, src: []const u8, fmt_w: ?usize) bool {
+        const si = self.indexOf(src) orelse return false;
+        const sv = self.vars.items[si];
+        if (sv.type != .char) return true;
+        const w = if (sv.len != 0) sv.len else fmt_w orelse return false;
+        const ti = self.indexOf(target) orelse return true;
+        const vr = &self.vars.items[ti];
+        if (vr.type != .char or vr.len != 0) return true;
+        if (charSpecWidth(vr.format) != null) return true;
+        if (charSpecWidth(vr.informat) != null) return true;
+        if (w > max_char_len) return true;
+        vr.len = w;
+        return true;
     }
 
     /// Keep the high `n` bytes (n=3..7) of the 8-byte IEEE double, zeroing the
@@ -838,4 +905,53 @@ test "GH#27 slice: stampLiteralLen fixes an undeclared char width at the first l
     // absent var: a no-op, never a crash
     pdv.stampLiteralLen("ghost", "abc");
     try std.testing.expect(pdv.indexOf("ghost") == null);
+}
+
+test "STAT-PDVORDER-001: reserve holds a position, the first defining mention keeps it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var p = Pdv.init(arena.allocator());
+    // SAS 9.4: `label q='l'; x=1; q='abc';` -> q x with q character;
+    // `label r='m'; x=1;` never outputs r.
+    _ = try p.reserve("q");
+    _ = try p.reserve("r");
+    _ = try p.declare("x", .num);
+    _ = try p.declare("Q", .char);
+    try std.testing.expectEqual(@as(usize, 0), p.indexOf("q").?);
+    try std.testing.expect(!p.vars.items[0].reserved);
+    try std.testing.expectEqual(VarType.char, p.vars.items[0].type);
+    try std.testing.expect(p.vars.items[1].reserved);
+    _ = try p.define("r", .num);
+    try std.testing.expect(!p.vars.items[1].reserved);
+}
+
+test "STAT-VARATTR-001: stampCopyLen gives a copy target its char source's length" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pdv = Pdv.init(a);
+    // `length q $3; y=q; y='abcdefgh';` → y $3, 'abc' (SAS 9.4 run)
+    const qi = try pdv.define("q", .char);
+    pdv.vars.items[qi].len = 3;
+    _ = try pdv.define("y", .char);
+    try std.testing.expect(pdv.stampCopyLen("y", "q", null));
+    try pdv.set("y", .{ .str = "abcdefgh" });
+    try std.testing.expectEqualStrings("abc", pdv.get("y").?.str);
+    // first wins: a longer source cannot re-stamp
+    const wi = try pdv.define("w", .char);
+    pdv.vars.items[wi].len = 9;
+    try std.testing.expect(pdv.stampCopyLen("y", "w", null));
+    try std.testing.expectEqual(@as(usize, 3), pdv.vars.items[pdv.indexOf("y").?].len);
+    // a source with no length yet (INPUT var before its read) → retry later
+    _ = try pdv.define("r", .char);
+    _ = try pdv.define("z", .char);
+    try std.testing.expect(!pdv.stampCopyLen("z", "r", null));
+    // a creating `format r $5.;` width stands in for it
+    try std.testing.expect(pdv.stampCopyLen("z", "r", 5));
+    try std.testing.expectEqual(@as(usize, 5), pdv.vars.items[pdv.indexOf("z").?].len);
+    // numeric source: no stamp
+    _ = try pdv.define("n", .num);
+    _ = try pdv.define("c", .char);
+    try std.testing.expect(pdv.stampCopyLen("c", "n", null));
+    try std.testing.expectEqual(@as(usize, 0), pdv.vars.items[pdv.indexOf("c").?].len);
 }

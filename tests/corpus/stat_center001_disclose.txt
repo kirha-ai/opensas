@@ -1,0 +1,6 @@
+# corpus assertions
+stderr-count 1 STAT-CENTER-001
+stderr-count 1 NOTE: The PROC CANCORR listing is printed in the NOCENTER layout; opensas does not centre it under OPTIONS CENTER (STAT-CENTER-001).
+stderr-count 0 PROC HPNLMOD listing
+stderr-count 0 ERROR:
+stdout-count 2 The CANCORR Procedure

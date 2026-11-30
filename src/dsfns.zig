@@ -186,9 +186,56 @@ pub fn onDisk(name: []const u8) bool {
 /// a within-run DELETE then re-OPEN of the same disk member serves the cached
 /// rows — evict on delete if a real program ever does that.
 pub fn open(name: []const u8) f64 {
+    // STAT-DATASET-001: OPEN('member(TYPE=name)') — the TYPE= override is the
+    // only data set option honoured here (SAS 9.4 run: ATTRC TYPE then reads
+    // COV); the dsid sees a shallow copy whose type is the override.
+    if (typeOverride(name)) |ov| {
+        const src = find(ov.member) orelse loadFromDisk(ov.member) orelse return 0;
+        const copy = arena().create(Dataset) catch return 0;
+        copy.* = src.*;
+        copy.ds_type = std.ascii.allocUpperString(arena(), ov.type_name) catch return 0;
+        opens.append(arena(), .{ .ds = copy }) catch return 0;
+        return @floatFromInt(opens.items.len);
+    }
     const ds = find(name) orelse loadFromDisk(name) orelse return 0;
     opens.append(arena(), .{ .ds = ds }) catch return 0;
     return @floatFromInt(opens.items.len);
+}
+
+const TypeOverride = struct { member: []const u8, type_name: []const u8 };
+
+/// STAT-DATASET-001 (g): `member(... type=x ...)` that is NOT a lone TYPE=
+/// option (other data set options beside it, or a malformed value). OPEN does
+/// not implement those, so the caller must fail loud instead of returning a
+/// silent dsid 0 that drops the TYPE= override.
+pub fn typeAmongOtherOptions(name: []const u8) bool {
+    if (typeOverride(name) != null) return false;
+    const lp = std.mem.indexOfScalar(u8, name, '(') orelse return false;
+    var i = lp + 1;
+    while (i + 4 <= name.len) : (i += 1) {
+        if (!std.ascii.eqlIgnoreCase(name[i..][0..4], "type")) continue;
+        if (i > 0 and (std.ascii.isAlphanumeric(name[i - 1]) or name[i - 1] == '_')) continue;
+        var j = i + 4;
+        while (j < name.len and name[j] == ' ') j += 1;
+        if (j < name.len and name[j] == '=') return true;
+    }
+    return false;
+}
+
+
+/// `member(type=name)` (blanks allowed, nothing else in the parentheses) →
+/// its parts; null for any other spelling.
+fn typeOverride(name: []const u8) ?TypeOverride {
+    const lp = std.mem.indexOfScalar(u8, name, '(') orelse return null;
+    const inner = std.mem.trim(u8, name[lp + 1 ..], " ");
+    if (inner.len == 0 or inner[inner.len - 1] != ')') return null;
+    const body = std.mem.trim(u8, inner[0 .. inner.len - 1], " ");
+    const eqp = std.mem.indexOfScalar(u8, body, '=') orelse return null;
+    if (!eqi(std.mem.trim(u8, body[0..eqp], " "), "type")) return null;
+    const v = std.mem.trim(u8, body[eqp + 1 ..], " ");
+    if (v.len == 0 or v.len > 32) return null;
+    for (v, 0..) |c, k| if (!(std.ascii.isAlphabetic(c) or c == '_' or (k > 0 and std.ascii.isDigit(c)))) return null;
+    return .{ .member = std.mem.trim(u8, name[0..lp], " "), .type_name = v };
 }
 
 /// CLOSE(dsid): 0 on success (the id is retired), a non-zero SAS-ish error else.
@@ -213,6 +260,10 @@ pub fn attrn(dsid: f64, attr: []const u8) f64 {
 pub fn attrc(dsid: f64, attr: []const u8) []const u8 {
     const o = entry(dsid) orelse return "";
     if (eqi(attr, "MEMNAME")) return o.ds.name;
+    // STAT-DATASET-001: the data set TYPE= attribute, blank for an ordinary set (SAS).
+    if (eqi(attr, "TYPE")) return o.ds.ds_type orelse "";
+    // STAT-DATASET-003: the data set label (S154 Figure A.2), blank when unset.
+    if (eqi(attr, "LABEL")) return o.ds.label orelse "";
     return "";
 }
 
@@ -489,6 +540,14 @@ test "SCL engine: open/exist/attrn/varnum/fetch/getvar/curobs/fetchobs/close" {
     try t.expectEqual(@as(f64, 2), attrn(id, "NOBS"));
     try t.expectEqual(@as(f64, 2), attrn(id, "NVARS"));
     try t.expectEqualStrings("have", attrc(id, "MEMNAME"));
+    try t.expectEqualStrings("", attrc(id, "TYPE")); // STAT-DATASET-001: ordinary set → blank
+    ds.ds_type = "CORR";
+    try t.expectEqualStrings("CORR", attrc(id, "TYPE")); // STAT-DATASET-001
+    ds.ds_type = null;
+    try t.expectEqualStrings("", attrc(id, "LABEL")); // STAT-DATASET-003: no label → blank
+    ds.label = "Pearson Correlation Matrix";
+    try t.expectEqualStrings("Pearson Correlation Matrix", attrc(id, "LABEL")); // STAT-DATASET-003
+    ds.label = null;
     try t.expectEqual(@as(f64, 1), varnum(id, "name"));
     try t.expectEqual(@as(f64, 2), varnum(id, "age"));
     try t.expectEqual(@as(f64, 0), varnum(id, "missing"));
@@ -572,4 +631,33 @@ test "GAP-opendisk: OPEN lazy-loads a disk-only member into the dsfns arena, not
     // absent member / unbound libref still 0
     try t.expectEqual(@as(f64, 0), open("l.nope"));
     try t.expectEqual(@as(f64, 0), open("nolib.te"));
+}
+
+test "STAT-DATASET-001: OPEN member(TYPE=name) overrides the type on the dsid only" {
+    var ga = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer ga.deinit();
+    const a = ga.allocator();
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "raw");
+    _ = try ds.addColumn("x", .num);
+    try ds.appendRow(&.{.{ .num = 1 }});
+    try lib.put("raw", ds);
+    bind(&lib);
+    const id = open("raw( type = cov )");
+    try t.expect(id >= 1);
+    try t.expectEqualStrings("COV", attrc(id, "TYPE"));
+    try t.expectEqual(@as(f64, 1), attrn(id, "NOBS"));
+    try t.expect(ds.ds_type == null); // the member itself is unchanged
+    // (g) TYPE= beside other options is not the lone override: flagged so
+    // OPEN fails loud instead of dropping it.
+    try t.expect(typeAmongOtherOptions("c(type=cov keep=x)"));
+    try t.expect(typeAmongOtherOptions("c(keep=x TYPE = cov)"));
+    try t.expect(!typeAmongOtherOptions("c(type=cov)"));
+    try t.expect(!typeAmongOtherOptions("c(keep=x)"));
+    try t.expect(!typeAmongOtherOptions("c(keep=mytype)"));
+    try t.expectEqualStrings("", attrc(open("raw"), "TYPE"));
+    try t.expectEqual(@as(f64, 0), open("nope(type=cov)"));
+    try t.expect(typeOverride("raw(type=1x)") == null); // not a SAS name
+    try t.expect(typeOverride("raw(where=(x>1))") == null);
 }

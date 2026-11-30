@@ -10,7 +10,15 @@ const eq = std.ascii.eqlIgnoreCase;
 pub const Order = @import("class_levels.zig").Order;
 pub const Effect = struct { name: []const u8, variables: []const usize };
 pub const Spec = struct {
+    store: ?@import("store.zig").Request = null,
     input: proc.ProcInput,
+    repeated: ?@import("glm_repeated.zig").Request = null,
+    nouni: bool = false,
+    means: []const @import("glm_means.zig").Request = &.{},
+    hov: ?@import("glm_hov.zig").Request = null,
+    random: ?@import("glm_random.zig").Request = null,
+    contrasts: []const @import("glm_contrast.zig").Request = &.{},
+    test_requests: []const @import("glm_test_statement.zig").Request = &.{},
     estimates: []const @import("glm_estimate.zig").Request = &.{},
     lsmeans: []const @import("glm_lsmeans.zig").Request = &.{},
     classes: []const usize = &.{},
@@ -24,12 +32,15 @@ pub const Spec = struct {
     ids: []const usize = &.{},
     absorb: []const usize = &.{},
     alpha: f64 = 0.05,
+    proc_alpha: f64 = 0.05,
     singular: f64 = 1e-9,
     namelen: usize = 20,
     order: Order = .formatted,
     manova: bool = false,
     multipass: bool = false,
     noprint: bool = false,
+    /// MODEL / SOLUTION: parameter table in the singular GLM parameterization.
+    solution: bool = false,
     plots_none: bool = false,
     intercept: bool = true,
     /// Explicit SS requests replace the default Type I + Type III tables.
@@ -88,7 +99,10 @@ pub fn parse(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!Spec {
                 i += 2;
             }
             if (at(tokens, i, .lparen)) i = proc.skipParen(tokens, i);
-        } else if (kw(tokens, i, "alpha")) result.alpha = try real(cx, tokens, &i) else if (kw(tokens, i, "namelen")) {
+        } else if (kw(tokens, i, "alpha")) {
+            result.alpha = try real(cx, tokens, &i);
+            result.proc_alpha = result.alpha;
+        } else if (kw(tokens, i, "namelen")) {
             if (!at(tokens, i + 1, .eq) or !at(tokens, i + 2, .number)) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: NAMELEN= requires an integer", .{});
             result.namelen = std.fmt.parseInt(usize, tokens[i + 2].text, 10) catch return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: invalid NAMELEN", .{});
             if (result.namelen < 20 or result.namelen > 200) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: NAMELEN must be 20 through 200", .{});
@@ -129,6 +143,9 @@ pub fn parse(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!Spec {
     var model_seen = false;
     var ended = false;
     var effects: std.ArrayList(Effect) = .empty;
+    var means: std.ArrayList(@import("glm_means.zig").Request) = .empty;
+    var contrasts: std.ArrayList(@import("glm_contrast.zig").Request) = .empty;
+    var tests: std.ArrayList(@import("glm_test_statement.zig").Request) = .empty;
     var estimates: std.ArrayList(@import("glm_estimate.zig").Request) = .empty;
     var lsmeans: std.ArrayList(@import("glm_lsmeans.zig").Request) = .empty;
     i += 1;
@@ -206,7 +223,10 @@ pub fn parse(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!Spec {
             }
             if (at(tokens, j, .slash)) j += 1;
             while (j < end) {
-                if (kw(tokens, j, "noint")) {
+                if (kw(tokens, j, "nouni")) {
+                    result.nouni = true;
+                    j += 1;
+                } else if (kw(tokens, j, "noint")) {
                     result.intercept = false;
                     j += 1;
                 } else if (kw(tokens, j, "ss1")) {
@@ -221,8 +241,48 @@ pub fn parse(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!Spec {
                 } else if (kw(tokens, j, "ss4")) {
                     result.ss4 = true;
                     j += 1;
-                } else if (kw(tokens, j, "alpha")) result.alpha = try real(cx, tokens[0..end], &j) else if (kw(tokens, j, "singular")) result.singular = try real(cx, tokens[0..end], &j) else return unsupported(cx, tokens[j], &.{ "solution", "e", "e1", "e2", "e3", "e4", "clparm", "cli", "clm", "p", "r", "nouni", "intercept", "tolerance", "inverse", "xpx", "effectsize" });
+                } else if (kw(tokens, j, "solution")) {
+                    result.solution = true;
+                    j += 1;
+                } else if (kw(tokens, j, "alpha")) result.alpha = try real(cx, tokens[0..end], &j) else if (kw(tokens, j, "singular")) result.singular = try real(cx, tokens[0..end], &j) else return unsupported(cx, tokens[j], &.{ "e", "e1", "e2", "e3", "e4", "clparm", "cli", "clm", "p", "r", "nouni", "intercept", "tolerance", "inverse", "xpx", "effectsize" });
             }
+        } else if (kw(tokens, i, "repeated")) {
+            if (!model_seen) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: REPEATED must follow MODEL", .{});
+            if (result.repeated != null) return proc.failGap(cx.diags, tokens[i].line, "PROC GLM: multiple REPEATED statements are not implemented", .{});
+            result.repeated = try @import("glm_repeated.zig").read(cx, tokens[i..end], result);
+        } else if (kw(tokens, i, "contrast")) {
+            if (result.repeated != null) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: CONTRAST must precede REPEATED", .{});
+            if (!model_seen) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: CONTRAST must follow MODEL", .{});
+            if (tests.items.len > 0 or result.random != null) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: CONTRAST must precede TEST and RANDOM", .{});
+            try contrasts.append(cx.arena, try @import("glm_contrast.zig").read(cx, tokens[i..end], result, effects.items));
+        } else if (kw(tokens, i, "test")) {
+            if (result.repeated != null) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: TEST must precede REPEATED", .{});
+            if (!model_seen) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: TEST must follow MODEL", .{});
+            try tests.append(cx.arena, try @import("glm_test_statement.zig").read(cx, tokens[i..end], result, effects.items));
+        } else if (kw(tokens, i, "means")) {
+            if (!model_seen) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: MEANS must follow MODEL", .{});
+            var requests_hov = false;
+            for (tokens[i..end]) |option| if (eq(option.text, "hovtest")) { requests_hov = true; };
+            if (requests_hov) {
+                if (result.hov != null or means.items.len > 0) return proc.failGap(cx.diags, tokens[i].line, "PROC GLM: mixed or repeated HOVTEST MEANS requests are not implemented", .{});
+                result.hov = try @import("glm_hov.zig").read(cx, tokens[i..end], result);
+            } else {
+                if (result.hov != null) return proc.failGap(cx.diags, tokens[i].line, "PROC GLM: mixed HOVTEST and descriptive MEANS requests are not implemented", .{});
+                try @import("glm_means.zig").read(cx, tokens[i..end], result, effects.items, &means);
+            }
+        } else if (kw(tokens, i, "store")) {
+            if (result.store != null) return proc.failGap(cx.diags, tokens[i].line, "PROC GLM: repeated STORE statements are not implemented", .{});
+            result.store = try @import("store.zig").parse(cx, tokens[i + 1 .. end]);
+        } else if (kw(tokens, i, "random")) {
+            if (!model_seen) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: RANDOM must follow MODEL", .{});
+            const request = try @import("glm_random.zig").read(cx, tokens[i..end], result, effects.items);
+            if (result.random) |*first| {
+                var tail = first;
+                while (tail.next) |next| tail = next;
+                const node = try cx.arena.create(@import("glm_random.zig").Request);
+                node.* = request;
+                tail.next = node;
+            } else result.random = request;
         } else if (kw(tokens, i, "estimate")) {
             if (!model_seen) return cx.diags.fail(error.ParseError, tokens[i].line, "PROC GLM: ESTIMATE must follow MODEL", .{});
             try estimates.append(cx.arena, try @import("glm_estimate.zig").read(cx, tokens[i..end], result, effects.items));
@@ -246,15 +306,18 @@ pub fn parse(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!Spec {
         i = end + 1;
     }
     if (!model_seen) return cx.diags.fail(error.ParseError, 0, "PROC GLM: MODEL statement required", .{});
+    if (result.nouni and result.repeated == null) return proc.failGap(cx.diags, 0, "PROC GLM: NOUNI without REPEATED is not implemented", .{});
     result.effects = effects.items;
     result.lsmeans = lsmeans.items;
+    result.means = means.items;
     result.estimates = estimates.items;
+    result.contrasts = contrasts.items;
+    result.test_requests = tests.items;
     if (result.absorb.len > 0) {
         result.intercept = true; // MODEL NOINT is ignored with ABSORB (S154 p.4094).
         for (result.effects) |effect| for (effect.variables) |ci| {
             if (std.mem.indexOfScalar(usize, result.absorb, ci) != null) return proc.failGap(cx.diags, 0, "PROC GLM: an ABSORB variable also used in MODEL is not implemented", .{});
         };
-        if (result.estimates.len > 0) return proc.failGap(cx.diags, 0, "PROC GLM: ESTIMATE with ABSORB is not implemented", .{});
     }
     const parsed = try bys.resolve(cx.arena, ds, cx.diags);
     const indices = try cx.arena.alloc(usize, parsed.names.len);

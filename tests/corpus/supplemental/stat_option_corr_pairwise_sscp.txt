@@ -1,6 +1,25 @@
 # corpus assertions
-stdout-count 1 Sums of Squares and Crossproducts
-stdout-count 1 x 4 3.57143
-stdout-count 1 y 3 3.66667
-row y x 76~5.1e-05 116~5.1e-05 54~5.1e-05 2~5.1e-05 3~5.1e-05
-row-count 1 y x {any} {any} {any} {any} {any}
+# Listing re-pinned line by line from a SAS 9.4 run of this exact program
+# (STAT-CORRPRINT-001, 2026-11-29).
+next The CORR Procedure
+next 1 With Variables: y
+next 1 Variables: x
+next Weight Variable: w
+next Sums of Squares and Crossproducts
+next SSCP / Row Var SS / Col Var SS
+next x
+next y 76.00000000
+next 116.0000000
+next 54.00000000
+next Simple Statistics
+next Variable N Mean Std Dev Sum Minimum Maximum
+next y 3 3.66667 4.20317 22.00000 0 6.00000
+next x 4 3.57143 3.90360 25.00000 1.00000 9.00000
+next Pearson Correlation Coefficients
+next Prob > |r| under H0: Rho=0
+next Number of Observations
+next x
+next y 0.86619
+next 0.3331
+next 3
+end-listing

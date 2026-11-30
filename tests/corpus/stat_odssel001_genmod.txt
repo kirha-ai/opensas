@@ -1,0 +1,180 @@
+P1 select ClassLevels
+
+The GENMOD Procedure
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+c               3    a b c 
+P2 select ModelInfo ParameterEstimates
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                        WORK.E
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.4418      0.4272     -0.3956      1.2792          1.07        0.3011
+c            a     1     -1.0014      0.6156     -2.2080      0.2051          2.65        0.1038
+c            b     1     -0.6425      0.6201     -1.8579      0.5729          1.07        0.3002
+c            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+P3 exclude ClassLevels ModelFit
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                        WORK.E
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read           6
+Number of Observations Used           6
+Number of Events                     31
+Number of Trials                     65
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              31
+       2    Nonevent           34
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.4418      0.4272     -0.3956      1.2792          1.07        0.3011
+c            a     1     -1.0014      0.6156     -2.2080      0.2051          2.65        0.1038
+c            b     1     -0.6425      0.6201     -1.8579      0.5729          1.07        0.3002
+c            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+P4 select NObs ResponseProfile ConvergenceStatus
+
+The GENMOD Procedure
+
+Number of Observations Read           6
+Number of Observations Used           6
+Number of Events                     31
+Number of Trials                     65
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              31
+       2    Nonevent           34
+
+
+Algorithm converged.                                                       
+P6 noint select LagrangeStatistics
+
+The GENMOD Procedure
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept         2.0122        0.1560
+P10 exclude Genmod.ClassLevels path
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                        WORK.E
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read           6
+Number of Observations Used           6
+Number of Events                     31
+Number of Trials                     65
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              31
+       2    Nonevent           34
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                       3          3.8991          1.2997
+Scaled Deviance                3          3.8991          1.2997
+Pearson Chi-Square             3          3.7567          1.2522
+Scaled Pearson X2              3          3.7567          1.2522
+Log Likelihood                          -43.5779                
+Full Log Likelihood                     -10.2261                
+AIC (smaller is better)                  26.4522                
+AICC (smaller is better)                 38.4522                
+BIC (smaller is better)                  25.8274                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.4418      0.4272     -0.3956      1.2792          1.07        0.3011
+c            a     1     -1.0014      0.6156     -2.2080      0.2051          2.65        0.1038
+c            b     1     -0.6425      0.6201     -1.8579      0.5729          1.07        0.3002
+c            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q7 listing select
+
+The GENMOD Procedure
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.4418      0.4272     -0.3956      1.2792          1.07        0.3011
+c            a     1     -1.0014      0.6156     -2.2080      0.2051          2.65        0.1038
+c            b     1     -0.6425      0.6201     -1.8579      0.5729          1.07        0.3002
+c            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.

@@ -1,0 +1,6 @@
+# corpus assertions
+empty-listing
+stderr-count 5 PROC POWER: solving for a member of a grouped-number-list is not implemented
+stderr-count 1 PROC POWER: GROUPNS scenario tables with adjusted group sample sizes are not implemented
+stderr-count 2 PROC POWER: an invalid-input scenario
+stderr-count 8 ERROR

@@ -1,8 +1,8 @@
 id   name       score
 
 42   ALICE        100
-99                  .
-55   CAROLINE       .
+99   BO             .
+55   CAROLINE       9
 id   name       score
 
 42   ALICE        100

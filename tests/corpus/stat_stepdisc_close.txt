@@ -1,0 +1,984 @@
+A3
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                            158          Variable(s) in the Analysis                    4
+Class Levels                                   7          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+Number of Observations Read            159
+Number of Observations Used            158
+
+
+                   Class Level Information
+ 
+             Variable
+Species      Name         Frequency       Weight    Proportion
+
+Bream        Bream               34      34.0000      0.215190
+Parkki       Parkki              11      11.0000      0.069620
+Perch        Perch               56      56.0000      0.354430
+Pike         Pike                17      17.0000      0.107595
+Roach        Roach               20      20.0000      0.126582
+Smelt        Smelt               14      14.0000      0.088608
+Whitefish    Whitefish            6       6.0000      0.037975
+
+A3
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+          Statistics for Entry, DF = 6, 151
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+Weight        0.3750      15.10    <.0001       1.0000
+Length1       0.6017      38.02    <.0001       1.0000
+Height        0.7553      77.69    <.0001       1.0000
+Width         0.4806      23.29    <.0001       1.0000
+
+                    Variable Height will be entered.                    
+
+Variable(s) That Have Been Entered
+
+Height
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.244670      77.69         6       151    <.0001
+Pillai's Trace                               0.755330      77.69         6       151    <.0001
+Average Squared Canonical Correlation        0.125888                                         
+
+A3
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+   Statistics for Removal, DF = 6, 151
+ 
+Variable    R-Square    F Value    Pr > F
+
+Height        0.7553      77.69    <.0001
+
+                      No variables can be removed.                      
+
+
+          Statistics for Entry, DF = 6, 150
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+Weight        0.7388      70.71    <.0001       0.4690
+Length1       0.9220     295.35    <.0001       0.6083
+Width         0.8783     180.44    <.0001       0.3699
+
+                   Variable Length1 will be entered.                    
+
+Variable(s) That Have Been Entered
+
+Length1 Height
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.019094     155.92        12       300    <.0001
+Pillai's Trace                               1.545867      85.67        12       302    <.0001
+Average Squared Canonical Correlation        0.257644                                         
+
+                 The number of steps equals MAXSTEP=2.                  
+
+A3
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    Height                  0.7553      77.69    <.0001    0.24466983    <.0001     0.12588836    <.0001
+    2         2    Length1                 0.9220     295.35    <.0001    0.01909420    <.0001     0.25764443    <.0001
+A4
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    2
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+A4
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y2            0.7115      11.10    0.0037       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+                 The number of steps equals MAXSTEP=1.                  
+
+A4
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+A7
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             13          Variable(s) in the Analysis                    2
+Class Levels                                   4          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+Number of Observations Read             13
+Number of Observations Used             13
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.307692
+     2    2                   4       4.0000      0.307692
+     3    3                   4       4.0000      0.307692
+     4    4                   1       1.0000      0.076923
+
+A7
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 3, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9371      44.66    <.0001       1.0000
+y2            0.7214       7.77    0.0072       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.062948      44.66         3         9    <.0001
+Pillai's Trace                               0.937052      44.66         3         9    <.0001
+Average Squared Canonical Correlation        0.312351                                         
+
+A7
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 3, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9371      44.66    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 3, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y2            0.7239       6.99    0.0126       0.9979
+
+                      Variable y2 will be entered.                      
+
+                    All variables have been entered.                    
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.017377      17.56         6        16    <.0001
+Pillai's Trace                               1.656480      14.47         6        18    <.0001
+Average Squared Canonical Correlation        0.552160                                         
+
+A7
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 3, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9376      40.08    <.0001
+y2            0.7239       6.99    0.0126
+
+                      No variables can be removed.                      
+
+                     No further steps are possible.                     
+
+A7
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9371      44.66    <.0001    0.06294835    <.0001     0.31235055    <.0001
+    2         2    y2                      0.7239       6.99    0.0126    0.01737724    <.0001     0.55216010    <.0001
+A9
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    3
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+A9
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y3            0.9357      65.44    <.0001       1.0000
+y2            0.7115      11.10    0.0037       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+A9
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      65.44    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y3             .            .       .           0.0000
+y2            0.7146      10.02    0.0066       0.9996
+
+                      Variable y2 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1 y2
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.018359      25.52         4        16    <.0001
+Pillai's Trace                               1.646522      20.96         4        18    <.0001
+Average Squared Canonical Correlation        0.823261                                         
+
+A9
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9364      58.85    <.0001
+y2            0.7146      10.02    0.0066
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 7
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y3             .            .       .           0.0000
+
+                      No variables can be entered.                      
+
+                     No further steps are possible.                     
+
+A9
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+    2         2    y2                      0.7146      10.02    0.0066    0.01835921    <.0001     0.82326111    <.0001
+B1
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    2
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+B1
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y2            0.7115      11.10    0.0037       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+B1
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      65.44    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y2            0.7146      10.02    0.0066       0.9996
+
+                      Variable y2 will be entered.                      
+
+                    All variables have been entered.                    
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.018359      25.52         4        16    <.0001
+Pillai's Trace                               1.646522      20.96         4        18    <.0001
+Average Squared Canonical Correlation        0.823261                                         
+
+B1
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9364      58.85    <.0001
+y2            0.7146      10.02    0.0066
+
+                      No variables can be removed.                      
+
+                     No further steps are possible.                     
+
+B1
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+    2         2    y2                      0.7146      10.02    0.0066    0.01835921    <.0001     0.82326111    <.0001
+B2
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    2
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+B2
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y2            0.7115      11.10    0.0037       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+B2
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      65.44    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y2            0.7146      10.02    0.0066       0.9996
+
+                      Variable y2 will be entered.                      
+
+                    All variables have been entered.                    
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.018359      25.52         4        16    <.0001
+Pillai's Trace                               1.646522      20.96         4        18    <.0001
+Average Squared Canonical Correlation        0.823261                                         
+
+B2
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9364      58.85    <.0001
+y2            0.7146      10.02    0.0066
+
+                      No variables can be removed.                      
+
+                     No further steps are possible.                     
+
+B2
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+    2         2    y2                      0.7146      10.02    0.0066    0.01835921    <.0001     0.82326111    <.0001
+B4
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    2
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+B4
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y2            0.7115      11.10    0.0037       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+B4
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      65.44    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y2            0.7117       9.87    0.0069       0.9992
+
+                      Variable y2 will be entered.                      
+
+                    All variables have been entered.                    
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.018551      25.37         4        16    <.0001
+Pillai's Trace                               1.646635      20.97         4        18    <.0001
+Average Squared Canonical Correlation        0.823318                                         
+
+B4
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      58.20    <.0001
+y2            0.7117       9.87    0.0069
+
+                      No variables can be removed.                      
+
+                     No further steps are possible.                     
+
+B4
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+    2         2    y2                      0.7117       9.87    0.0069    0.01855107    <.0001     0.82331764    <.0001
+B5
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    2
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+B5
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y2            0.7184      11.48    0.0033       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+B5
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      65.44    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y2            0.7186      10.21    0.0063       0.9992
+
+                      Variable y2 will be entered.                      
+
+                    All variables have been entered.                    
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.018106      25.73         4        16    <.0001
+Pillai's Trace                               1.653544      21.48         4        18    <.0001
+Average Squared Canonical Correlation        0.826772                                         
+
+B5
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      58.20    <.0001
+y2            0.7186      10.21    0.0063
+
+                      No variables can be removed.                      
+
+                     No further steps are possible.                     
+
+B5
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+    2         2    y2                      0.7186      10.21    0.0063    0.01810618    <.0001     0.82677184    <.0001
+B6
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             12          Variable(s) in the Analysis                    2
+Class Levels                                   3          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+                  Class Level Information
+ 
+          Variable
+     g    Name        Frequency       Weight    Proportion
+
+     1    1                   4       4.0000      0.333333
+     2    2                   4       4.0000      0.333333
+     3    3                   4       4.0000      0.333333
+
+B6
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y1            0.9357      65.44    <.0001       1.0000
+y2            0.7115      11.10    0.0037       1.0000
+
+                      Variable y1 will be entered.                      
+
+Variable(s) That Have Been Entered
+
+y1
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.064337      65.44         2         9    <.0001
+Pillai's Trace                               0.935663      65.44         2         9    <.0001
+Average Squared Canonical Correlation        0.467832                                         
+
+B6
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 2, 9
+ 
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9357      65.44    <.0001
+
+                      No variables can be removed.                      
+
+
+           Statistics for Entry, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+y2            0.7146      10.02    0.0066       0.9996
+
+                      Variable y2 will be entered.                      
+
+                    All variables have been entered.                    
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.018359      25.52         4        16    <.0001
+Pillai's Trace                               1.646522      20.96         4        18    <.0001
+Average Squared Canonical Correlation        0.823261                                         
+
+B6
+
+The STEPDISC Procedure
+Stepwise Selection: Step 3
+
+    Statistics for Removal, DF = 2, 8
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F
+
+y1            0.9364      58.85    <.0001
+y2            0.7146      10.02    0.0066
+
+                      No variables can be removed.                      
+
+                     No further steps are possible.                     
+
+B6
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y1                      0.9357      65.44    <.0001    0.06433678    <.0001     0.46783161    <.0001
+    2         2    y2                      0.7146      10.02    0.0066    0.01835921    <.0001     0.82326111    <.0001

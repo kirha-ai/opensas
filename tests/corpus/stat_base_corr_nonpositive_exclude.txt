@@ -1,16 +1,23 @@
 # corpus assertions
-row x x 6.666666667~5e-06 6.666666667~5e-06 6.666666667~5e-06 2~0 3
-row x y -4.666666667~5e-06 6.666666667~5e-06 5.666666667~5e-06 2~0 3
-row y x -4.666666667~5e-06 5.666666667~5e-06 6.666666667~5e-06 2~0 3
-row y y 5.666666667~5e-06 5.666666667~5e-06 5.666666667~5e-06 2~0 3
-row Simple Statistics
-row x 3 3.66667 2.58199 22.00000 1.00000 5.00000
-row y 3 4.33333 2.38048 26.00000 3.00000 6.00000
-row x 1.00000 -0.75926
-row y -0.75926 1.00000
-row-count 1 x x {any} {any} {any} {any} {any}
-row-count 1 x y {any} {any} {any} {any} {any}
-row-count 1 y x {any} {any} {any} {any} {any}
-row-count 1 y y {any} {any} {any} {any} {any}
-row-count 1 x {any} {any}
-row-count 1 y {any} {any}
+# Listing re-pinned line by line from a SAS 9.4 run of this exact program
+# (STAT-CORRPRINT-001, 2026-11-29). Pair values SAS does not print are
+# pinned in src/stat/corr.zig "STAT-CORRPRINT-001 pair values ...".
+next The CORR Procedure
+next 2 Variables: x y
+next Weight Variable: w
+next Covariance Matrix, DF = 2
+next x y
+next x 6.666666667 -4.666666667
+next y -4.666666667 5.666666667
+next Simple Statistics
+next Variable N Mean Std Dev Sum Minimum Maximum
+next x 3 3.66667 2.58199 22.00000 1.00000 5.00000
+next y 3 4.33333 2.38048 26.00000 3.00000 6.00000
+next Pearson Correlation Coefficients, N = 3
+next Prob > |r| under H0: Rho=0
+next x y
+next x 1.00000 -0.75926
+next 0.4511
+next y -0.75926 1.00000
+next 0.4511
+end-listing

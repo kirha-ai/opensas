@@ -1,0 +1,181 @@
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function               Linear
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+
+      Class Level Information
+ 
+Class     Value     Design Variables
+
+g         a          1      0      0
+          b          0      1      0
+          c          0      0      1
+
+
+                       Convergence Status
+
+                      Algorithm converged.                      
+
+
+        Type 3 Analysis of Effects
+ 
+Effect      DF    Chi-Square    Pr > ChiSq
+
+g            2        0.1148        0.9442
+age          1        0.2307        0.6310
+
+
+                               Analysis of Parameter Estimates
+ 
+                                    Standard       95% Confidence          Chi-
+Parameter         DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Intercept          1      3.2565      1.3316      0.6465      5.8665       5.98        0.0145
+g            a     1      0.0630      0.7828     -1.4713      1.5972       0.01        0.9359
+g            b     1      0.2229      0.7128     -1.1741      1.6198       0.10        0.7545
+g            c     0      0.0000
+age                1     -0.0143      0.0298     -0.0726      0.0440       0.23        0.6310
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function               Linear
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+
+   Class Level Information
+ 
+                      Design
+Class     Value     Variables
+
+g         a          0      0
+          b          1      0
+          c          0      1
+h         1          1
+          2          0
+
+
+                       Convergence Status
+
+                      Algorithm converged.                      
+
+
+        Type 3 Analysis of Effects
+ 
+Effect      DF    Chi-Square    Pr > ChiSq
+
+g            2        0.3979        0.8196
+h            1        2.4006        0.1213
+
+
+                                 Analysis of Parameter Estimates
+ 
+                                         Standard       95% Confidence          Chi-
+Parameter              DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Intercept               1      2.2651      0.6101      1.0694      3.4608      13.79        0.0002
+g            b          1      0.2402      0.6354     -1.0051      1.4855       0.14        0.7054
+g            c          1     -0.1509      0.7561     -1.6328      1.3310       0.04        0.8418
+h                 1     1      0.8984      0.5799     -0.2381      2.0350       2.40        0.1213
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function               Linear
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+
+   Class Level Information
+ 
+                      Design
+Class     Value     Variables
+
+g         a          1      0
+          b          0      1
+          c         -1     -1
+h         1          1
+          2         -1
+
+
+                       Convergence Status
+
+                      Algorithm converged.                      
+
+
+               Joint Tests
+ 
+Effect      DF    Chi-Square    Pr > ChiSq
+
+g            2        0.5453        0.7614
+h            1        2.7353        0.0982
+g*h          2        0.4779        0.7875
+
+NOTE: Under full-rank parameterizations, Type 3 effect tests are replaced by joint tests.  The joint test for an effect is a test that all of the parameters 
+      associated with that effect are zero.  Such joint tests might not be equivalent to Type 3 effect tests under GLM parameterization.
+
+
+                                 Analysis of Parameter Estimates
+ 
+                                         Standard       95% Confidence          Chi-
+Parameter              DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Intercept               1      2.7576      0.2812      2.2065      3.3087      96.18        <.0001
+g            a          1     -0.0433      0.4139     -0.8544      0.7678       0.01        0.9167
+g            b          1      0.2409      0.3320     -0.4098      0.8916       0.53        0.4681
+h                 1     1      0.4650      0.2812     -0.0861      1.0161       2.74        0.0982
+g*h          a    1     1     -0.2055      0.4139     -1.0166      0.6056       0.25        0.6195
+g*h          b    1     1      0.2043      0.3320     -0.4464      0.8550       0.38        0.5383

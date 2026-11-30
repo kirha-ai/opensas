@@ -1,0 +1,6 @@
+
+The GLMSELECT Procedure
+
+Data Set              WORK.SAMPLE
+Dependent Variable              y
+Selection Method             None

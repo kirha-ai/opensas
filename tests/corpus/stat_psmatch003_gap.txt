@@ -1,0 +1,8 @@
+# corpus assertions
+empty-listing
+stderr-count 3 The maximum likelihood estimates for the logistic regression model might not exist. The maximum likelihood estimates are based on the last maximum likelihood iteration.
+stderr-count 3 continuing after a propensity score fit without maximum likelihood estimates (separation) is not implemented
+stderr-count 1 the @n bar modifier in PSMODEL is not verified
+stderr-count 1 crossing after a nested PSMODEL effect is not implemented
+stderr-count 1 two available controls tied for the nearest match; the SAS tie rule is not verified
+stderr-count 1 a CLASS variable nested within CLASS variables is not verified

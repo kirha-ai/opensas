@@ -1,0 +1,54 @@
+
+The CAUSALTRT Procedure
+
+       Model Information
+
+Data Set              WORK.DRUGS
+Distribution            Binomial
+Estimation Method           IPWR
+Treatment Variable          Drug
+Outcome Variable       Diabetes2
+
+
+Number of Observations Read         200
+Number of Observations Used         200
+
+
+  Class Level Information
+ 
+Class       Levels    Values
+
+Gender           2    F M   
+
+
+         Response Profile
+ 
+ Ordered                     Total
+   Value    Diabetes2    Frequency
+
+       1    Yes                 63
+       2    No                 137
+
+PROC CAUSALTRT is modeling the probability that Diabetes2='Yes'.
+
+
+       Treatment Profile
+ 
+ Ordered                  Total
+   Value    Drug      Frequency
+
+       1    Drug_B           97
+       2    Drug_A          103
+
+PROC CAUSALTRT is modeling the probability that Drug='Drug_B'.
+
+The CAUSALTRT Procedure
+
+                                  Analysis of Causal Effect
+ 
+             Treatment                  Robust          Wald 95% 
+Parameter    Level        Estimate     Std Err      Confidence Limits           Z    Pr > |Z|
+
+POM          Drug_B         0.3503      0.0485      0.2553      0.4453       7.23      <.0001
+POM          Drug_A         0.2812      0.0435      0.1959      0.3665       6.46      <.0001
+ATE                        0.06904      0.0650    -0.05827      0.1964       1.06      0.2878

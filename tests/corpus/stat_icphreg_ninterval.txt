@@ -1,0 +1,114 @@
+
+The ICPHREG Procedure
+
+          Model Information
+
+Data Set                    WORK.HIV2
+Left Boundary                    Left
+Right Boundary                  Right
+Baseline Hazard    Piecewise Constant
+
+
+Number of Observations Read             33
+Number of Observations Used             33
+Right Censored Observations             15
+Interval Censored Observations           5
+Left Censored Observations              13
+
+
+  Class Level Information
+ 
+Name       Levels    Values
+
+Stage           2    1 0   
+
+
+  Constant Hazard Time Intervals
+ 
+      Interval          Hazard
+  [Lower      Upper)    Parameter
+
+       0        7.25    Haz1     
+    7.25        13.5    Haz2     
+    13.5       Infty    Haz3     
+
+
+          Optimization Information
+
+Optimization Technique        Newton-Raphson
+Parameters in Optimization    4             
+
+      Convergence criterion (ABSGCONV=0.00001) satisfied.       
+
+
+                 Fit Statistics
+
+-2 Log Likelihood                         41.771
+AIC (Smaller is Better)                   49.771
+AICC (Smaller is Better)                  51.199
+BIC (Smaller is Better)                   55.757
+
+
+                       Analysis of Maximum Likelihood Parameter Estimates
+ 
+                                        Standard       95% Confidence          Chi-
+Effect       Stage    DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Haz1                   1      0.0224      0.0192      0.0000      0.0601                         
+Haz2                   1      0.0474      0.0341      0.0000      0.1143                         
+Haz3                   1      0.0517      0.0518      0.0000      0.1533                         
+Stage        1         1      1.1928      0.5325      0.1491      2.2366       5.02        0.0251
+Stage        0         0      0.0000                                                             
+
+The ICPHREG Procedure
+
+          Model Information
+
+Data Set                     WORK.INV
+Left Boundary                      lo
+Right Boundary                     hi
+Baseline Hazard    Piecewise Constant
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+Right Censored Observations              4
+Interval Censored Observations           5
+Left Censored Observations               3
+
+
+
+
+  Constant Hazard Time Intervals
+ 
+      Interval          Hazard
+  [Lower      Upper)    Parameter
+
+       0         3.5    Haz1     
+     3.5       Infty    Haz2     
+
+
+          Optimization Information
+
+Optimization Technique        Newton-Raphson
+Parameters in Optimization    3             
+
+      Convergence criterion (ABSGCONV=0.00001) satisfied.       
+
+
+                 Fit Statistics
+
+-2 Log Likelihood                         17.091
+AIC (Smaller is Better)                   23.091
+AICC (Smaller is Better)                  26.091
+BIC (Smaller is Better)                   24.545
+
+
+                   Analysis of Maximum Likelihood Parameter Estimates
+ 
+                               Standard       95% Confidence          Chi-
+Effect       DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Haz1          1      0.0503      0.0436      0.0000      0.1357                         
+Haz2          1      0.3627      0.2068      0.0000      0.7680                         
+x             1      1.7768      0.7422      0.3222      3.2315       5.73        0.0167

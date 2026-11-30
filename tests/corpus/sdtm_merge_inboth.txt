@@ -1,6 +1,6 @@
-Obs   src    USUBJID
+Obs   USUBJID   src
 
-  1   DM     01-001
-  2   BOTH   01-002
-  3   BOTH   01-003
-  4   AE     01-004
+  1   01-001    DM
+  2   01-002    BOTH
+  3   01-003    BOTH
+  4   01-004    AE

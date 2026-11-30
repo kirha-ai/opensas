@@ -10,6 +10,7 @@ rust       2
 go         5
 go         1
 tool  level
+-----------
 rust      2
 go        5
 go        1
@@ -22,6 +23,7 @@ tool   level
 go         5
 go         1
 tool  level
+-----------
 go        5
 go        1
 NE   rust 2
@@ -38,6 +40,7 @@ GT   rust 5
 GT   rust 2
 GT   go 5
 tool  level
+-----------
 rust      2
 go        1
 PAR  rust 2

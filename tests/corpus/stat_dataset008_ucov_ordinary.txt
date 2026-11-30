@@ -1,0 +1,179 @@
+CANDISC
+
+The CANDISC Procedure
+
+Total Sample Size                   10          DF Total                             9
+Variables                            2          DF Within Classes                    8
+Classes                              2          DF Between Classes                   1
+
+
+Number of Observations Read             10
+Number of Observations Used             10
+
+
+                Class Level Information
+ 
+       Variable
+grp    Name        Frequency       Weight    Proportion
+
+A      A                   5       5.0000      0.500000
+B      B                   5       5.0000      0.500000
+CANDISC
+
+The CANDISC Procedure
+
+                Multivariate Statistics and Exact F Statistics
+ 
+                              S=1    M=0    N=2.5
+ 
+Statistic                        Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda               0.09859836      32.00         2         7    0.0003
+Pillai's Trace              0.90140164      32.00         2         7    0.0003
+Hotelling-Lawley Trace      9.14215686      32.00         2         7    0.0003
+Roy's Greatest Root         9.14215686      32.00         2         7    0.0003
+CANDISC
+
+The CANDISC Procedure
+
+                                                                                                                 Test of H0: The canonical correlations in the
+                                                                          Eigenvalues of Inv(E)*H                  current row and all that follow are zero
+                          Adjusted  Approximate      Squared                = CanRsq/(1-CanRsq)
+            Canonical    Canonical     Standard    Canonical                                                  Likelihood  Approximate
+          Correlation  Correlation        Error  Correlation  Eigenvalue  Difference  Proportion  Cumulative       Ratio      F Value  Num DF  Den DF  Pr > F
+
+       1     0.949422     0.948853     0.032866     0.901402      9.1422                  1.0000      1.0000  0.09859836        32.00       2       7  0.0003
+
+NOTE: The F statistic is exact.
+CANDISC
+
+The CANDISC Procedure
+
+Total Canonical Structure
+ 
+Variable              Can1
+
+x                 0.938330
+y                 0.988912
+
+
+Between Canonical Structure
+ 
+Variable              Can1
+
+x                 1.000000
+y                 1.000000
+
+
+Pooled Within Canonical Structure
+ 
+Variable              Can1
+
+x                 0.648618
+y                 0.902144
+CANDISC
+
+The CANDISC Procedure
+
+Total-Sample Standardized Canonical Coefficients
+ 
+Variable              Can1
+
+x              0.926506071
+y              2.157089795
+
+
+Class Means on Canonical Variables
+ 
+grp              Can1
+
+A        -2.704390040
+B         2.704390040
+STEPDISC
+
+The STEPDISC Procedure
+
+                              The Method for Selecting Variables is STEPWISE
+
+Total Sample Size                             10          Variable(s) in the Analysis                    2
+Class Levels                                   2          Variable(s) Will Be Included                   0
+                                                          Significance Level to Enter                 0.15
+                                                          Significance Level to Stay                  0.15
+
+
+Number of Observations Read             10
+Number of Observations Used             10
+
+
+                Class Level Information
+ 
+       Variable
+grp    Name        Frequency       Weight    Proportion
+
+A      A                   5       5.0000      0.500000
+B      B                   5       5.0000      0.500000
+
+STEPDISC
+
+The STEPDISC Procedure
+Stepwise Selection: Step 1
+
+           Statistics for Entry, DF = 1, 8
+ 
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+x             0.7937      30.77    0.0005       1.0000
+y             0.8815      59.52    <.0001       1.0000
+
+                      Variable y will be entered.
+
+Variable(s) That Have Been Entered
+
+y
+
+
+                                   Multivariate Statistics
+ 
+Statistic                                       Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                                0.118477      59.52         1         8    <.0001
+Pillai's Trace                               0.881523      59.52         1         8    <.0001
+Average Squared Canonical Correlation        0.881523
+
+STEPDISC
+
+The STEPDISC Procedure
+Stepwise Selection: Step 2
+
+    Statistics for Removal, DF = 1, 8
+ 
+Variable    R-Square    F Value    Pr > F
+
+y             0.8815      59.52    <.0001
+
+                      No variables can be removed.
+
+
+           Statistics for Entry, DF = 1, 7
+ 
+             Partial
+Variable    R-Square    F Value    Pr > F    Tolerance
+
+x             0.1678       1.41    0.2736       0.2316
+
+                      No variables can be entered.
+
+                     No further steps are possible.
+
+STEPDISC
+
+The STEPDISC Procedure
+
+                                               Stepwise Selection Summary
+ 
+                                                                                                      Average
+                                                                                                      Squared
+         Number                           Partial                             Wilks'      Pr <      Canonical      Pr >
+ Step        In    Entered    Removed    R-Square    F Value    Pr > F        Lambda    Lambda    Correlation      ASCC
+
+    1         1    y                       0.8815      59.52    <.0001    0.11847673    <.0001     0.88152327    <.0001

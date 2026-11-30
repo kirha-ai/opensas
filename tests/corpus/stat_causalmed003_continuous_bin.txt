@@ -1,0 +1,180 @@
+
+Q2 binary Y bin M cont T
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.B
+Outcome Variable                yb
+Treatment Variable               x
+Mediator Variable                m
+Outcome Distribution      Binomial
+Outcome Link Function        Logit
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read          20
+Number of Observations Used          20
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+yb              2    0 1   
+m               2    0 1   
+
+
+      Response Profile
+ 
+ Ordered              Total
+   Value    yb    Frequency
+
+       1    0            10
+       2    1            10
+
+Outcome probability modeled is yb='0'.
+
+
+     Mediator Profile
+ 
+ Ordered             Total
+   Value    m    Frequency
+
+       1    0           10
+       2    1           10
+
+Mediator probability modeled is m='0'.
+
+Q2 binary Y bin M cont T
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Odds Ratio Total Effect                        2.5388      2.2383     -1.8482      6.9259       0.69      0.4918
+Odds Ratio Controlled Direct Effect (CDE)      7.0604      8.6711     -9.9346     24.0555       0.70      0.4846
+Odds Ratio Natural Direct Effect (NDE)         2.4907      2.1921     -1.8058      6.7872       0.68      0.4965
+Odds Ratio Natural Indirect Effect (NIE)       1.0193      0.1256      0.7732      1.2655       0.15      0.8777
+Total Excess Relative Risk                     1.5388      2.2383     -2.8482      5.9259       0.69      0.4918
+Excess Relative Risk Due to CDE                2.9801      3.7002     -4.2722     10.2323       0.81      0.4206
+Excess Relative Risk Due to NDE                1.4907      2.1921     -2.8058      5.7872       0.68      0.4965
+Excess Relative Risk Due to NIE               0.04814      0.3132     -0.5658      0.6621       0.15      0.8779
+Percentage Mediated                            3.1286     19.8769    -35.8295     42.0866       0.16      0.8749
+Percentage Due to Interaction                -92.0381     98.4364     -284.97      100.89      -0.94      0.3498
+Percentage Eliminated                        -93.6589     98.6511     -287.01     99.6937      -0.95      0.3424
+
+Q3 binary Y cont M cont T
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.B
+Outcome Variable                yb
+Treatment Variable               x
+Mediator Variable                c
+Outcome Distribution      Binomial
+Outcome Link Function        Logit
+Mediator Distribution       Normal
+Mediator Link Function    Identity
+
+
+Number of Observations Read          20
+Number of Observations Used          20
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+yb              2    0 1   
+
+
+      Response Profile
+ 
+ Ordered              Total
+   Value    yb    Frequency
+
+       1    0            10
+       2    1            10
+
+Outcome probability modeled is yb='0'.
+
+Q3 binary Y cont M cont T
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Odds Ratio Total Effect                        2.5955      1.7755     -0.8845      6.0755       0.90      0.3689
+Odds Ratio Controlled Direct Effect (CDE)      2.4708      1.7037     -0.8684      5.8100       0.86      0.3880
+Odds Ratio Natural Direct Effect (NDE)         2.4708      1.7037     -0.8684      5.8100       0.86      0.3880
+Odds Ratio Natural Indirect Effect (NIE)       1.0505      0.1489      0.7586      1.3423       0.34      0.7347
+Total Excess Relative Risk                     1.5955      1.7755     -1.8845      5.0755       0.90      0.3689
+Excess Relative Risk Due to CDE                1.4823      1.7244     -1.8976      4.8621       0.86      0.3900
+Excess Relative Risk Due to NDE                1.4708      1.7037     -1.8684      4.8100       0.86      0.3880
+Excess Relative Risk Due to NIE                0.1247      0.3659     -0.5924      0.8418       0.34      0.7332
+Percentage Mediated                            7.8160     21.9916    -35.2868     50.9188       0.36      0.7223
+Percentage Due to Interaction                  3.9348     14.7044    -24.8852     32.7549       0.27      0.7890
+Percentage Eliminated                          7.0982     23.7337    -39.4190     53.6154       0.30      0.7649
+
+Q4 normal Y cont M bin T no interaction
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.B
+Outcome Variable                 y
+Treatment Variable               t
+Mediator Variable                c
+Outcome Distribution        Normal
+Outcome Link Function     Identity
+Mediator Distribution       Normal
+Mediator Link Function    Identity
+
+
+Number of Observations Read          20
+Number of Observations Used          20
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+t               2    0 1   
+
+
+     Treatment Profile
+ 
+ Ordered             Total
+   Value    t    Frequency
+
+       1    0           10
+       2    1           10
+
+Q4 normal Y cont M bin T no interaction
+
+The CAUSALMED Procedure
+
+                                         Summary of Effects
+ 
+                                              Standard          Wald 95% 
+                                  Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Total Effect                       -2.2616      0.5863     -3.4107     -1.1124      -3.86      0.0001
+Controlled Direct Effect (CDE)     -2.3055      0.6660     -3.6107     -1.0002      -3.46      0.0005
+Natural Direct Effect (NDE)        -2.3055      0.6660     -3.6107     -1.0002      -3.46      0.0005
+Natural Indirect Effect (NIE)      0.04390      0.3169     -0.5771      0.6649       0.14      0.8898
+Percentage Mediated                -1.9409     14.0202    -29.4200     25.5382      -0.14      0.8899
+Percentage Due to Interaction            0           .           .           .        .         .    
+Percentage Eliminated              -1.9409     14.0202    -29.4200     25.5382      -0.14      0.8899

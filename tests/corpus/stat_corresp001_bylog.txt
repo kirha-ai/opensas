@@ -1,0 +1,5 @@
+# corpus assertions
+stdout-count 2 The CORRESP Procedure
+stdout-count 2 Inertia and Chi-Square Decomposition
+stderr-count 0 The above message was for the following BY group
+stderr-count 1 The data set WORK.RESULTS has 26 observations and 15 variables.

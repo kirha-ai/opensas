@@ -1,0 +1,113 @@
+PU TYPE=UCOV NOBS=9
+COPY TYPE= (SET does not copy TYPE=)
+OVERRIDE TYPE=UCOV
+REG on TYPE=UCOV with MEAN: the raw fit with intercept
+
+The REG Procedure
+Model: MODEL1
+Dependent Variable: y
+
+Analysis of Variance
+
+Sum of Mean
+Source DF Squares Square F Value Pr > F
+
+Model 2 592.81972 296.40986 220.53 <.0001
+Error 9 12.09695 1.34411
+Corrected Total 11 604.91667
+
+Root MSE 1.15936 R-Square 0.9800
+Dependent Mean 14.91667 Adj R-Sq 0.9756
+Coeff Var 7.77222
+
+Parameter Estimates
+
+Parameter Standard
+Variable DF Estimate Error t Value Pr > |t|
+
+Intercept 1 1.33390 0.76219 1.75 0.1140
+x 1 1.81763 0.17986 10.11 <.0001
+z 1 0.62407 0.44211 1.41 0.1917
+REG NOINT on TYPE=UCOV: the raw no-intercept fit
+
+The REG Procedure
+Model: MODEL1
+Dependent Variable: y
+
+NOTE: No intercept in model. R-Square is redefined.
+
+Analysis of Variance
+
+Sum of Mean
+Source DF Squares Square F Value Pr > F
+
+Model 2 3258.78627 1629.39314 1004.95 <.0001
+Error 10 16.21373 1.62137
+Uncorrected Total 12 3275.00000
+
+Root MSE 1.27333 R-Square 0.9950
+Dependent Mean 14.91667 Adj R-Sq 0.9941
+Coeff Var 8.53630
+
+Parameter Estimates
+
+Parameter Standard
+Variable DF Estimate Error t Value Pr > |t|
+
+x 1 1.86471 0.19532 9.55 <.0001
+z 1 0.89608 0.45458 1.97 0.0770
+TYPE=UCOV without MEAN: means are taken as 0
+
+The REG Procedure
+Model: MODEL1
+Dependent Variable: y
+
+Analysis of Variance
+
+Sum of Mean
+Source DF Squares Square F Value Pr > F
+
+Model 2 3672.70270 1836.35135 741.22 <.0001
+Error 9 22.29730 2.47748
+Corrected Total 11 3695.00000
+
+Root MSE 1.57400 R-Square 0.9940
+Dependent Mean 0 Adj R-Sq 0.9926
+Coeff Var .
+
+Parameter Estimates
+
+Parameter Standard
+Variable DF Estimate Error t Value Pr > |t|
+
+Intercept 1 0 0.45437 0.00 1.0000
+x 1 2.30270 0.20515 11.22 <.0001
+z 1 0.18919 0.49870 0.38 0.7132
+TYPE=UCOV without N: N is set to 10000
+
+The REG Procedure
+Model: MODEL1
+Dependent Variable: y
+
+NOTE: No intercept in model. R-Square is redefined.
+
+Analysis of Variance
+
+Sum of Mean
+Source DF Squares Square F Value Pr > F
+
+Model 2 3060586 1530293 823411 <.0001
+Error 9998 18581 1.85848
+Uncorrected Total 10000 3079167
+
+Root MSE 1.36326 R-Square 0.9940
+Dependent Mean 0 Adj R-Sq 0.9940
+Coeff Var .
+
+Parameter Estimates
+
+Parameter Standard
+Variable DF Estimate Error t Value Pr > |t|
+
+x 1 2.30270 0.00616 374.10 <.0001
+z 1 0.18919 0.01496 12.64 <.0001

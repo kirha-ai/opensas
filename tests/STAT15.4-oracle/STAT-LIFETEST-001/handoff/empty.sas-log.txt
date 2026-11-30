@@ -1,0 +1,89 @@
+The SAS System
+
+36         
+37         options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7
+37       ! validmemname=compatible locale=en_US;
+38         title; footnote;
+39         ods _all_ close;
+40         ods listing;
+41         ods graphics off;
+42         data d;
+43         input time status g $ f w b;
+44         datalines;
+
+NOTE: The data set WORK.D has 3 observations and 6 variables.
+
+48         ;
+49         run;
+50         title 'P1 notable all dropped';
+51         proc lifetest data=d notable; time time*status(0); strata g; run;
+
+NOTE: 3 observations with invalid time, censoring, or strata values were deleted.
+ERROR: No valid observations in the input data.
+NOTE: The SAS System stopped processing this step because of errors.
+52         title 'P2 by all dropped';
+
+
+53         proc lifetest data=d; time time*status(0); by b; run;
+
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify 
+      CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: 2 observations with invalid time or censoring values were deleted.
+ERROR: No valid observations in the input data.
+NOTE: The above message was for the following BY group:
+      b=1
+NOTE: 1 observation with invalid time or censoring values was deleted.
+ERROR: No valid observations in the input data.
+NOTE: The above message was for the following BY group:
+      b=2
+
+54         title 'P3 freq all dropped';
+55         proc lifetest data=d; time time*status(0); freq f; run;
+
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify 
+      CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: 3 observations with invalid time, censoring, or frequency values were deleted.
+ERROR: No valid observations in the input data.
+NOTE: The SAS System stopped processing this step because of errors.
+56         title 'P4 weight all dropped';
+
+
+57         proc lifetest data=d; time time*status(0); weight w; run;
+
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify 
+      CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: 3 observations with invalid time, censoring, or weight values were deleted.
+ERROR: No valid observations in the input data.
+NOTE: The SAS System stopped processing this step because of errors.
+58         title 'P5 obs=0';
+
+
+59         proc lifetest data=d(obs=0); time time*status(0); run;
+
+NOTE: No observations in data set WORK.D.
+NOTE: The SAS System stopped processing this step because of errors.
+60         title 'P6 firstobs beyond';
+
+
+61         proc lifetest data=d(firstobs=5); time time*status(0); run;
+WARNING: FIRSTOBS option > number of observations in WORK.D.
+
+NOTE: No observations in data set WORK.D.
+NOTE: The SAS System stopped processing this step because of errors.
+62         title 'P7 data omitted';
+
+
+63         proc lifetest; time time*status(0); run;
+
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify 
+      CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: 3 observations with invalid time or censoring values were deleted.
+ERROR: No valid observations in the input data.
+NOTE: The SAS System stopped processing this step because of errors.
+64         
+65         
+66         
+67         
+The SAS System
+
+68         

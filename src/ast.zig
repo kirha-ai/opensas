@@ -108,6 +108,9 @@ pub const ArrayDecl = struct {
     temporary: bool = false,
     type: VarType = .num, // `array a{n} $ …;` → .char members
     special: ?SpecialArr = null, // `array v{*} _numeric_;` — members from the PDV (GH#48)
+    /// STAT-NAMERANGE-001: `array v{*} a--b;` — `first\x00last\x00kind`; `special`
+    /// is set too, so every reference treats the members as walk-frozen.
+    range: ?[]const u8 = null,
 };
 
 /// `a{i} = expr;` — assignment to an array element (subscripted lvalue).
@@ -266,6 +269,10 @@ pub const Stmt = union(enum) {
     do_: Do,
     output: []const []const u8, // `output;` → empty slice = the implicit dataset
     drop: []const []const u8,
+    // STAT-PDVORDER-001: the variables a LENGTH statement (or a length-only
+    // ATTRIB) names, in order — inert at run time; exec's declare walk seeds
+    // their main.lengthVars declarations at this statement's position.
+    length_pos: []const []const u8,
     keep: []const []const u8,
     rename: []const RenamePair, // `rename a=b c=d;` — rename output vars (statement form)
     retain: []const RetainItem,

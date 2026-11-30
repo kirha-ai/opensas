@@ -1,0 +1,10 @@
+m=r.corrin ty=CORR n=5
+m=r.covin ty=COV n=300
+m=r.plainin ty= n=2
+m=w ty= n=5
+m=r.plainin(type=cov) ty=COV n=2
+_type_=MEAN _name_= x=1 y=2
+_type_=STD _name_= x=1 y=1
+_type_=N _name_= x=4 y=4
+_type_=CORR _name_=x x=1 y=0.5
+_type_=CORR _name_=y x=0.5 y=1

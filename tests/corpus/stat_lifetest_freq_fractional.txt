@@ -1,0 +1,184 @@
+
+fractional freq
+
+The LIFETEST Procedure
+
+                         Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard     Number      Number
+    time     Survival    Failure      Error       Failed       Left          Freq
+
+ 0.00000       1.0000           0           0           0     14.5000           0
+ 1.00000       0.9655      0.0345      0.0479      0.5000     14.0000      0.5000
+ 1.00000*           .           .           .      0.5000     12.0000      2.0000
+ 2.00000       0.7644      0.2356      0.1194      3.0000      9.5000      2.5000
+ 2.00000*           .           .           .      3.0000      8.0000      1.5000
+ 3.00000            .           .           .      4.0000      7.0000      1.0000
+ 3.00000       0.5972      0.4028      0.1455      4.7500      6.2500      0.7500
+ 4.00000            .           .           .      5.7500      5.2500      1.0000
+ 4.00000       0.4061      0.5939      0.1490      6.7500      4.2500      1.0000
+ 5.00000*           .           .           .      6.7500      3.0000      1.2500
+ 6.00000*           .           .           .      6.7500      1.0000      2.0000
+ 7.00000            0      1.0000           .      7.7500           0      1.0000
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        4.00000      .     
+     50     4.00000    LOGLOG        2.00000      .     
+     25     3.00000    LOGLOG        1.00000     4.00000
+
+
+            Standard
+    Mean       Error
+
+ 4.54526     0.68106
+
+
+Summary of the Number of Censored and Uncensored Values
+ 
+                                 Percent
+   Total  Failed    Censored    Censored
+
+    14.5    7.75        6.75       46.55
+
+fractional freq strata
+
+The LIFETEST Procedure
+ 
+Stratum 1: sex = F
+
+                         Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard     Number      Number
+    time     Survival    Failure      Error       Failed       Left          Freq
+
+ 0.00000       1.0000           0           0           0      6.2500           0
+ 1.00000       0.9200      0.0800      0.1085      0.5000      5.7500      0.5000
+ 2.00000       0.5200      0.4800      0.1998      3.0000      3.2500      2.5000
+ 5.00000*           .           .           .      3.0000      2.0000      1.2500
+ 6.00000*           .           .           .      3.0000           0      2.0000
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75      .         LOGLOG        2.00000      .     
+     50      .         LOGLOG        1.00000      .     
+     25     2.00000    LOGLOG        1.00000      .     
+
+
+            Standard
+    Mean       Error
+
+ 1.92000     0.13291
+
+NOTE: The mean survival time and its standard error were underestimated because the largest observation was censored and the estimation was restricted to the 
+      largest event time.
+
+fractional freq strata
+
+The LIFETEST Procedure
+ 
+Stratum 2: sex = M
+
+                         Product-Limit Survival Estimates
+ 
+                                     Survival
+                                     Standard     Number      Number
+    time     Survival    Failure      Error       Failed       Left          Freq
+
+ 0.00000       1.0000           0           0           0      6.5000           0
+ 1.00000*           .           .           .           0      4.5000      2.0000
+ 2.00000*           .           .           .           0      3.0000      1.5000
+ 4.00000            .           .           .      1.0000      2.0000      1.0000
+ 4.00000       0.3333      0.6667      0.2722      2.0000      1.0000      1.0000
+ 7.00000            0      1.0000           .      3.0000           0      1.0000
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable time
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     7.00000    LOGLOG        4.00000      .     
+     50     4.00000    LOGLOG        4.00000      .     
+     25     4.00000    LOGLOG        4.00000      .     
+
+
+            Standard
+    Mean       Error
+
+ 5.00000     1.00000
+
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    sex            Total  Failed    Censored    Censored
+
+      1    F               6.25       3        3.25       52.00
+      2    M                6.5       3         3.5       53.85
+---------------------------------------------------------------
+  Total                   12.75       6        6.75       52.94
+
+NOTE: 2 observations with invalid time, censoring, frequency, or strata values were deleted.
+
+fractional freq strata
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+sex         Log-Rank    Wilcoxon
+
+F            0.31246      8.0000
+M           -0.31246     -8.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+sex             F             M
+
+F         1.05024      -1.05024
+M        -1.05024       1.05024
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+sex             F             M
+
+F         91.1602      -91.1602
+M        -91.1602       91.1602
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.0930       1      0.7604  
+Wilcoxon      0.7021       1      0.4021  
+-2Log(LR)     0.0442       1      0.8334  

@@ -1,0 +1,173 @@
+The PLS Procedure
+
+Data Set                                    WORK.SAMPLE
+Factor Extraction Method          Partial Least Squares
+PLS Algorithm                                    NIPALS
+Number of Response Variables                          3
+Number of Predictor Parameters                       27
+Missing Value Handling                          Exclude
+Number of Factors                                    15
+
+Number of Observations Read             16
+Number of Observations Used             16
+
+The PLS Procedure
+
+             Percent Variation Accounted for
+             by Partial Least Squares Factors
+
+Number of
+Extracted        Model Effects        Dependent Variables
+  Factors     Current       Total     Current       Total
+
+        1     97.4607     97.4607     41.9155     41.9155
+        2      2.1830     99.6436     24.2435     66.1590
+        3      0.1781     99.8217     24.5339     90.6929
+        4      0.1197     99.9414      3.7898     94.4827
+        5      0.0415     99.9829      1.0045     95.4873
+        6      0.0106     99.9935      2.2808     97.7681
+        7      0.0017     99.9952      1.1693     98.9374
+        8      0.0010     99.9961      0.5041     99.4415
+        9      0.0014     99.9975      0.1229     99.5645
+       10      0.0010     99.9985      0.1103     99.6747
+       11      0.0003     99.9988      0.1523     99.8270
+       12      0.0003     99.9991      0.1291     99.9561
+       13      0.0002     99.9994      0.0312     99.9873
+       14      0.0004     99.9998      0.0065     99.9938
+       15      0.0002    100.0000      0.0062    100.0000
+
+_oracle_by=1
+
+The PLS Procedure
+
+Data Set                             WORK._ORACLE_INPUT
+Factor Extraction Method          Partial Least Squares
+PLS Algorithm                                    NIPALS
+Number of Response Variables                          3
+Number of Predictor Parameters                       27
+Missing Value Handling                          Exclude
+Number of Factors                                    15
+
+Number of Observations Read             16
+Number of Observations Used             16
+
+_oracle_by=1
+
+The PLS Procedure
+
+             Percent Variation Accounted for
+             by Partial Least Squares Factors
+
+Number of
+Extracted        Model Effects        Dependent Variables
+  Factors     Current       Total     Current       Total
+
+        1     97.4607     97.4607     41.9155     41.9155
+        2      2.1830     99.6436     24.2435     66.1590
+        3      0.1781     99.8217     24.5339     90.6929
+        4      0.1197     99.9414      3.7898     94.4827
+        5      0.0415     99.9829      1.0045     95.4873
+        6      0.0106     99.9935      2.2808     97.7681
+        7      0.0017     99.9952      1.1693     98.9374
+        8      0.0010     99.9961      0.5041     99.4415
+        9      0.0014     99.9975      0.1229     99.5645
+       10      0.0010     99.9985      0.1103     99.6747
+       11      0.0003     99.9988      0.1523     99.8270
+       12      0.0003     99.9991      0.1291     99.9561
+       13      0.0002     99.9994      0.0312     99.9873
+       14      0.0004     99.9998      0.0065     99.9938
+       15      0.0002    100.0000      0.0062    100.0000
+
+_oracle_by=2
+
+The PLS Procedure
+
+Data Set                             WORK._ORACLE_INPUT
+Factor Extraction Method          Partial Least Squares
+PLS Algorithm                                    NIPALS
+Number of Response Variables                          3
+Number of Predictor Parameters                       27
+Missing Value Handling                          Exclude
+Number of Factors                                    15
+
+Number of Observations Read             16
+Number of Observations Used             16
+
+_oracle_by=2
+
+The PLS Procedure
+
+             Percent Variation Accounted for
+             by Partial Least Squares Factors
+
+Number of
+Extracted        Model Effects        Dependent Variables
+  Factors     Current       Total     Current       Total
+
+        1     97.4607     97.4607     41.9155     41.9155
+        2      2.1830     99.6436     24.2435     66.1590
+        3      0.1781     99.8217     24.5339     90.6929
+        4      0.1197     99.9414      3.7898     94.4827
+        5      0.0415     99.9829      1.0045     95.4873
+        6      0.0106     99.9935      2.2808     97.7681
+        7      0.0017     99.9952      1.1693     98.9374
+        8      0.0010     99.9961      0.5041     99.4415
+        9      0.0014     99.9975      0.1229     99.5645
+       10      0.0010     99.9985      0.1103     99.6747
+       11      0.0003     99.9988      0.1523     99.8270
+       12      0.0003     99.9991      0.1291     99.9561
+       13      0.0002     99.9994      0.0312     99.9873
+       14      0.0004     99.9998      0.0065     99.9938
+       15      0.0002    100.0000      0.0062    100.0000
+
+The PLS Procedure
+
+Data Set                                       WORK.ALL
+Factor Extraction Method          Partial Least Squares
+PLS Algorithm                                    NIPALS
+Number of Response Variables                          3
+Number of Predictor Parameters                       27
+Missing Value Handling                          Exclude
+Number of Factors                                     3
+
+Number of Observations Read             18
+Number of Observations Used             16
+
+The PLS Procedure
+
+             Percent Variation Accounted for
+             by Partial Least Squares Factors
+
+Number of
+Extracted        Model Effects        Dependent Variables
+  Factors     Current       Total     Current       Total
+
+        1     97.4607     97.4607     41.9155     41.9155
+        2      2.1830     99.6436     24.2435     66.1590
+        3      0.1781     99.8217     24.5339     90.6929
+
+The PLS Procedure
+
+Data Set                                    WORK.SAMPLE
+Factor Extraction Method          Partial Least Squares
+PLS Algorithm                                    NIPALS
+Number of Response Variables                          3
+Number of Predictor Parameters                       27
+Missing Value Handling                          Exclude
+Number of Factors                                     3
+
+Number of Observations Read             16
+Number of Observations Used             16
+
+The PLS Procedure
+
+             Percent Variation Accounted for
+             by Partial Least Squares Factors
+
+Number of
+Extracted        Model Effects        Dependent Variables
+  Factors     Current       Total     Current       Total
+
+        1     97.4607     97.4607     41.9155     41.9155
+        2      2.1830     99.6436     24.2435     66.1590
+        3      0.1781     99.8217     24.5339     90.6929

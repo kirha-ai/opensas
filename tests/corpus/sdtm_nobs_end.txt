@@ -1,5 +1,5 @@
-Obs   AVAL   total   seq   lastfl
+Obs   AVAL   seq   lastfl
 
-  1     10       3     1        0
-  2     20       3     2        0
-  3     30       3     3        1
+  1     10     1        0
+  2     20     2        0
+  3     30     3        1

@@ -1,0 +1,264 @@
+
+Large fit statistics and estimates
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data        Engine    Role     Path
+
+WORK.BIG    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.BIG                   
+Response Variable         y                          
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+Number of Observations Read             400
+Number of Observations Used             400
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0          167
+           2    1          233
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5752472821       .            0.002276
+        1              2    0.5724803554      0.00276693    0.000669
+        2              2     0.572460073      0.00002028    6.663E-6
+        3              2    0.5724600721      0.00000000    3.65E-10
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           2
+Number of Effects                      2
+Max Effect Columns                     1
+Rank of Cross-product Matrix           2
+Parameters in Optimization             2
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   457.97
+AIC (smaller is better)             461.97
+AICC (smaller is better)            462.00
+BIC (smaller is better)             469.95
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio        85.6097        1         <.0001
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.2635      0.2152    Infty       5.87      <.0001
+x2            -280.39     33.7606    Infty      -8.31      <.0001
+
+Large fit statistics and estimates
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data        Engine    Role     Path
+
+WORK.BIG    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.BIG                   
+Response Variable         y                          
+Frequency Variable        f2                         
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+Number of Observations Read             400
+Number of Observations Used             400
+Sum of Frequencies Read              120000
+Sum of Frequencies Used              120000
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0        50100
+           2    1        69900
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5752472821       .            0.002276
+        1              2    0.5724803554      0.00276693    0.000669
+        2              2     0.572460073      0.00002028    6.663E-6
+        3              2    0.5724600721      0.00000000    3.65E-10
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           2
+Number of Effects                      2
+Max Effect Columns                     1
+Rank of Cross-product Matrix           2
+Parameters in Optimization             2
+
+
+              Fit Statistics
+
+-2 Log Likelihood                   137390
+AIC (smaller is better)             137394
+AICC (smaller is better)            137394
+BIC (smaller is better)             137414
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio     25682.9182        1         <.0001
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.2635     0.01243    Infty     101.67      <.0001
+x2            -280.39      1.9492    Infty    -143.85      <.0001
+
+Large fit statistics and estimates
+
+The HPLOGISTIC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data        Engine    Role     Path
+
+WORK.BIG    V9        Input    On Client
+
+
+                  Model Information
+
+Data Source               WORK.BIG                   
+Response Variable         y                          
+Frequency Variable        f3                         
+Distribution              Binary                     
+Link Function             Logit                      
+Optimization Technique    Newton-Raphson with Ridging
+
+
+Number of Observations Read             400
+Number of Observations Used             400
+Sum of Frequencies Read             1200000
+Sum of Frequencies Used             1200000
+
+
+       Response Profile
+ 
+     Ordered             Total
+       Value    y    Frequency
+
+           1    0       501000
+           2    1       699000
+
+You are modeling the probability that y='0'.
+
+
+                          Iteration History
+ 
+                               Objective                         Max
+Iteration    Evaluations        Function          Change    Gradient
+
+        0              4    0.5752472821       .            0.117233
+        1              2    0.5724803554      0.00276693     0.01283
+        2              2     0.572460073      0.00002028    0.000094
+        3              2    0.5724600721      0.00000000    4.529E-9
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+               Dimensions
+
+Columns in X                           2
+Number of Effects                      2
+Max Effect Columns                     1
+Rank of Cross-product Matrix           2
+Parameters in Optimization             2
+
+
+              Fit Statistics
+
+-2 Log Likelihood                  1373904
+AIC (smaller is better)            1373908
+AICC (smaller is better)           1373908
+BIC (smaller is better)            1373932
+
+
+        Testing Global Null Hypothesis: BETA=0
+ 
+Test                 Chi-Square       DF     Pr > ChiSq
+
+Likelihood Ratio     256829.182        1         <.0001
+
+
+                       Parameter Estimates
+ 
+                         Standard
+Parameter    Estimate       Error       DF    t Value    Pr > |t|
+
+Intercept      1.2635    0.003930    Infty     321.52      <.0001
+x             -0.2804    0.000616    Infty    -454.90      <.0001

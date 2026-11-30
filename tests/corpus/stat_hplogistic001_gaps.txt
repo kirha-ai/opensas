@@ -1,0 +1,14 @@
+# corpus assertions
+empty-listing
+stderr-count 1 the GCONV option is not implemented
+stderr-count 1 the TECHNIQUE option is not implemented
+stderr-count 1 the ITDETAILS option is not implemented
+stderr-count 1 the SELECTION statement is not implemented
+stderr-count 1 the OUTPUT statement is not implemented
+stderr-count 1 PERFORMANCE nthreads=2 is not implemented
+stderr-count 1 MODEL statement options are not implemented
+stderr-count 1 a nested effect other than continuous(one CLASS variable) is not verified
+stderr-count 1 the events/trials response syntax is not implemented
+stderr-count 1 a response with more than two levels (multinomial models) is not implemented
+stderr-count 1 the display of a chi-square of 10000000 or more is not verified
+stderr-count 1 a covariate with a weighted mean square below 1E-6 (an ill-scaled Newton path) is not verified

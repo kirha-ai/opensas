@@ -1,0 +1,2 @@
+# corpus assertions
+words The REG Procedure Model: MODEL1 Dependent Variable: y Analysis of Variance Sum of Mean Source DF Squares Square F Value Pr > F Model 2 2.71388 1.35694 0.17 0.8501 Error 3 23.73612 7.91204 Corrected Total 5 26.45000 Root MSE 2.81283 R-Square 0.1026 Dependent Mean 0 Adj R-Sq -0.4957 Coeff Var . Parameter Estimates Parameter Standard Variable DF Estimate Error t Value Pr > |t| Intercept 1 0 1.14834 0.00 1.0000 x1 1 0.20272 0.98760 0.21 0.8505 x2 1 0.33542 0.67573 0.50 0.6537

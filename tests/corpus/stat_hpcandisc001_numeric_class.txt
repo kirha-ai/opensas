@@ -1,0 +1,121 @@
+P4 no var numeric class, out no ncan
+
+The HPCANDISC Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+        Data Access Information
+ 
+Data       Engine    Role      Path
+
+WORK.T4    V9        Input     On Client
+WORK.O4    V9        Output    On Client
+
+
+Total Sample Size          11    DF Total                    10
+Variables                   5    DF Within Classes            8
+Class Levels                3    DF Between Classes           2
+
+
+Number of Observations Read             15
+Number of Observations Used             11
+
+
+          Class Level Information
+ 
+k    Frequency         Weight     Proportion
+
+1            4        4.00000        0.36364
+2            4        4.00000        0.36364
+3            3        3.00000        0.27273
+P4 no var numeric class, out no ncan
+
+The HPCANDISC Procedure
+
+                 Multivariate Statistics and F Approximations
+ 
+                                 S=2  M=1  N=1
+ 
+Statistic                        Value    F Value    Num DF    Den DF    Pr > F
+
+Wilks' Lambda                 0.026567       4.11        10         8    0.0284
+Pillai's Trace                1.530952       3.26        10        10    0.0378
+Hotelling-Lawley Trace       15.655375       6.26        10         4    0.0460
+Roy's Greatest Root          14.174904      14.17         5         5    0.0056
+
+         NOTE: F Statistic for Roy's Greatest Root is an upper bound.
+                 NOTE: F Statistic for Wilks' Lambda is exact.
+P4 no var numeric class, out no ncan
+
+The HPCANDISC Procedure
+
+                                                                                                                 Test of H0: The canonical correlations in the
+                                                                          Eigenvalues of Inv(E)*H                  current row and all that follow are zero
+                          Adjusted  Approximate      Squared                = CanRsq/(1-CanRsq)
+            Canonical    Canonical     Standard    Canonical                                                  Likelihood  Approximate
+          Correlation  Correlation        Error  Correlation  Eigenvalue  Difference  Proportion  Cumulative       Ratio      F Value  Num DF  Den DF  Pr > F
+
+       1     0.966489     0.951833     0.020839     0.934102     14.1749     12.6944      0.9054      0.9054  0.02656685         4.11      10       8  0.0284
+       2     0.772561     0.715945     0.127487     0.596851      1.4805                  0.0946      1.0000  0.40314936         1.85       4       5  0.2572
+P4 no var numeric class, out no ncan
+
+The HPCANDISC Procedure
+
+      Total Canonical Structure
+ 
+Variable           Can1           Can2
+
+x1             -0.49900        0.81806
+x2              0.71187        0.47689
+x3              0.72274        0.40933
+w               0.12657        0.11028
+f              -0.20104       -0.11717
+
+
+     Between Canonical Structure
+ 
+Variable           Can1           Can2
+
+x1             -0.60664        0.79497
+x2              0.88156        0.47207
+x3              0.91099        0.41242
+w               0.82060        0.57151
+f              -0.90645       -0.42231
+
+
+  Pooled Within Canonical Structure
+ 
+Variable           Can1           Can2
+
+x1             -0.21117        0.85626
+x2              0.29229        0.48431
+x3              0.28903        0.40487
+w               0.03286        0.07081
+f              -0.05284       -0.07617
+P4 no var numeric class, out no ncan
+
+The HPCANDISC Procedure
+
+      Raw Canonical Coefficients
+ 
+Variable           Can1           Can2
+
+x1             -0.86964        0.55063
+x2              0.93897        0.13968
+x3              0.50587        0.16909
+w               0.32721        0.44577
+f               0.48150       -0.17868
+
+
+   Class Means on Canonical
+           Variables
+ 
+k           Can1           Can2
+
+1        0.53824       -1.36161
+2       -3.76514        0.63531
+3        4.30253        0.96840

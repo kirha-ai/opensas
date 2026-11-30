@@ -47,6 +47,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const @import(".
     try execute(cx, out, spec);
 }
 pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error!void {
+    try @import("store_glm.zig").validate(cx, spec);
+    // SOLUTION is rendered only by the ordinary fixed-effects path; the ABSORB
+    // and REPEATED renderers would otherwise drop the request silently.
+    if (spec.solution and (spec.absorb.len > 0 or spec.repeated != null)) return proc.failGap(cx.diags, 0, "PROC GLM: SOLUTION with ABSORB or REPEATED is not implemented", .{});
     const view = try selection.View.init(cx.arena, spec.input, .{ .by = spec.by, .frequency = spec.freq, .weight = spec.weight, .id = spec.ids });
     const groups = try view.groups(cx.arena, spec.descending, spec.notsorted, cx.diags);
     if (groups.len == 0) return cx.diags.fail(error.ExecError, 0, "PROC GLM: no observations", .{});
@@ -54,15 +58,26 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
     for (groups) |group| {
         if (spec.absorb.len > 0) try @import("glm_absorb.zig").validate(cx, spec, group);
         if (!spec.noprint and spec.by.len > 0 and group.observations.len > 0) try @import("by_groups.zig").appendLine(cx.arena, out, spec.input.ds, group.observations[0].cells, spec.by);
+        if (spec.repeated != null) {
+            try @import("glm_repeated.zig").execute(cx, out, spec, group);
+            continue;
+        }
         for (spec.responses) |response| {
-            const d = try design.build(cx, spec, group, response);
+            const d = try design.buildListing(cx, if (spec.noprint) null else out, spec, group, response);
             if (spec.absorb.len > 0) {
-                if (@hasField(Spec, "estimates")) if (spec.estimates.len > 0) return proc.failGap(cx.diags, 0, "PROC GLM: ESTIMATE with ABSORB requires an absorbed estimable-function mapping", .{});
+                if (spec.contrasts.len > 0) return proc.failGap(cx.diags, 0, "PROC GLM: CONTRAST with ABSORB is not implemented", .{});
+                if (spec.test_requests.len > 0) return proc.failGap(cx.diags, 0, "PROC GLM: TEST with ABSORB is not implemented", .{});
+                if (spec.hov != null) return proc.failGap(cx.diags, 0, "PROC GLM: MEANS with ABSORB is not implemented", .{});
+                if (spec.random != null) return proc.failGap(cx.diags, 0, "PROC GLM: RANDOM with ABSORB is not implemented", .{});
                 if (@hasField(Spec, "lsmeans")) if (spec.lsmeans.len > 0) return cx.diags.fail(error.ParseError, 0, "PROC GLM: LSMEANS is unavailable with ABSORB", .{});
-                if (@hasField(Spec, "ss4")) if (spec.ss4) return proc.failGap(cx.diags, 0, "PROC GLM: ABSORB Type IV tests are not implemented", .{});
                 var absorbed = try @import("glm_absorb.zig").fit(cx, spec, d);
                 defer absorbed.deinit(cx.arena);
-                if (!spec.noprint) try @import("glm_absorb_render.zig").render(cx, out, spec, d, absorbed);
+                const estimates = try @import("glm_estimate.zig").computeAbsorbed(cx, spec, d, absorbed);
+                if (!spec.noprint) {
+                    try @import("glm_absorb_render.zig").render(cx, out, spec, d, absorbed);
+                    try @import("glm_estimate.zig").renderResults(cx, out, estimates);
+                }
+                try @import("glm_means.zig").execute(cx, out, spec, d);
                 if (!spec.noprint and !spec.plots_none) if (cx.graphics) |g| {
                     if (g.enabled == true) return proc.failGap(cx.diags, 0, "PROC GLM: default graphics with ABSORB are not implemented; use PLOTS=NONE", .{});
                 };
@@ -70,16 +85,36 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
             }
             var result = try fitDesign(cx, spec, d);
             defer result.deinit(cx.arena);
+            if (spec.contrasts.len > 0 and (spec.random != null or spec.test_requests.len > 0)) return proc.failGap(cx.diags, 0, "PROC GLM: CONTRAST integration with RANDOM/TEST is not implemented", .{});
+            const contrasts = try @import("glm_contrast.zig").compute(cx, spec, d, result.model.fit.mse, result.model.fit.df_error);
+            const tests = try @import("glm_test_statement.zig").compute(cx, spec, result);
+            const hov = if (spec.hov != null) try @import("glm_hov.zig").compute(cx, spec, d) else null;
+            const random = try @import("glm_random.zig").computeAll(cx, spec, d, result);
             const estimates = try @import("glm_estimate.zig").computeAll(cx, spec, d, result.model.fit.mse, result.model.fit.df_error);
             if (!spec.noprint) try @import("glm_render.zig").renderPrepared(cx, out, spec, d, result, estimates);
-            try @import("glm_lsmeans.zig").execute(cx, out, spec, d, result.model.fit.mse, result.model.fit.df_error);
+            if (!spec.noprint) try @import("glm_contrast.zig").render(cx, out, contrasts);
+            try @import("glm_test_statement.zig").render(cx, out, spec, tests);
+            try @import("glm_means.zig").execute(cx, out, spec, d);
+            if (hov) |values| try @import("glm_hov.zig").render(cx, out, spec, d, values);
+            for (random) |analysis| {
+                var random_spec = spec;
+                random_spec.random = analysis.request;
+                try @import("glm_random.zig").render(cx, out, random_spec, d, result, analysis.result);
+            }
+            try @import("glm_lsmeans.zig").executeWithFit(cx, out, spec, d, result);
             try @import("glm_plots.zig").emit(cx, spec, d, result, graph_order);
+            try @import("store_glm.zig").save(cx, spec, d, result);
             graph_order += 1;
         }
     }
 }
 
 test {
+    _ = @import("store_tests.zig");
+    _ = @import("glm_computational_tests.zig");
+    _ = @import("glm_resources_tests.zig");
+    _ = @import("glm_repeated.zig");
+    _ = @import("glm_effectsize.zig");
     _ = @import("glm_tests.zig");
     _ = @import("glm_persistence_tests.zig");
 }

@@ -1,0 +1,532 @@
+FW1 FREQ and WEIGHT
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.FW
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+Weight Variable              w
+Frequency Variable           f
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Sum of Frequencies Read             120
+Sum of Frequencies Used             120
+Sum of Weights                     99.5
+Number of Events                     51
+Number of Trials                    120
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+City            2    greenhil steelcit                                 
+
+
+              Response Profile
+ 
+ Ordered                   Total       Total
+   Value    Symptom    Frequency      Weight
+
+       1          1           51        43.5
+       2          0           69          56
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.1144
+
+
+  GEE Fit Criteria
+
+QIC          164.6551
+QICu         161.5949
+
+
+                           Parameter Estimates for Response Model
+                          with Empirical Standard Error Estimates
+ 
+                                     Standard       95% Confidence
+Parameter                Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept                  1.8209      1.9886     -2.0767      5.7185       0.92      0.3598
+City         greenhil      0.3016      0.5632     -0.8023      1.4054       0.54      0.5924
+City         steelcit      0.0000      0.0000      0.0000      0.0000        .         .    
+Age                       -0.2838      0.1900     -0.6562      0.0886      -1.49      0.1352
+Smoke                      0.7965      0.3000      0.2085      1.3845       2.65      0.0079
+FW2 FREQ and WEIGHT held out
+
+The GEE Procedure
+
+      Model Information
+
+Data Set              WORK.FW2
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+Weight Variable              w
+Frequency Variable           f
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Sum of Frequencies Read             200
+Sum of Frequencies Used             200
+Sum of Weights                    125.5
+Number of Events                     86
+Number of Trials                    200
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+City            2    greenhil steelcit                                 
+
+
+              Response Profile
+ 
+ Ordered                   Total       Total
+   Value    Symptom    Frequency      Weight
+
+       1          1           86       51.75
+       2          0          114       73.75
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+        Parameter Information
+ 
+Parameter       Effect       City
+
+Prm1            Intercept            
+Prm2            City         greenhil
+Prm3            City         steelcit
+Prm4            Age                  
+Prm5            Smoke                
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+                Covariance Matrix (Model-Based)
+ 
+               Prm1           Prm2           Prm4           Prm5
+
+Prm1        1.36087       -0.06148       -0.13403       -0.05243
+Prm2       -0.06148        0.09325       0.001141        0.01472
+Prm4       -0.13403       0.001141        0.01384       0.002240
+Prm5       -0.05243        0.01472       0.002240        0.04072
+
+
+                 Covariance Matrix (Empirical)
+ 
+               Prm1           Prm2           Prm4           Prm5
+
+Prm1        2.02963       -0.27482       -0.18859       -0.12961
+Prm2       -0.27482        0.14637        0.01955        0.04550
+Prm4       -0.18859        0.01955        0.01823       0.008976
+Prm5       -0.12961        0.04550       0.008976        0.04629
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0839
+
+
+  GEE Fit Criteria
+
+QIC          339.2769
+QICu         335.7997
+
+
+                           Parameter Estimates for Response Model
+                          with Empirical Standard Error Estimates
+ 
+                                     Standard       95% Confidence
+Parameter                Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept                  2.8015      1.4247      0.0093      5.5938       1.97      0.0492
+City         greenhil      0.1152      0.3826     -0.6347      0.8650       0.30      0.7634
+City         steelcit      0.0000      0.0000      0.0000      0.0000        .         .    
+Age                       -0.3582      0.1350     -0.6228     -0.0936      -2.65      0.0080
+Smoke                      0.4458      0.2152      0.0241      0.8675       2.07      0.0383
+G1 estimate 0.0082 relative
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.G1
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           42
+       2          0           58
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2173
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept      2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+gh             0.0082      0.1066     -0.2008      0.2172       0.08      0.9387
+Age           -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke          0.6506      0.2821      0.0978      1.2035       2.31      0.0211
+G2 estimate 0.0078 absolute
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.G2
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           42
+       2          0           58
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2172
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept      2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+gh             0.0078      0.1014     -0.1910      0.2066       0.08      0.9387
+Age           -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke          0.6506      0.2821      0.0978      1.2035       2.31      0.0211
+C1 CONVERGE=1E-3
+
+The GEE Procedure
+
+         Model Information
+
+Data Set              WORK.CHILDREN
+Distribution               Binomial
+Link Function                 Logit
+Dependent Variable          Symptom
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+City            2    greenhil steelcit                                 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           42
+       2          0           58
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2172
+
+
+                           Parameter Estimates for Response Model
+                          with Empirical Standard Error Estimates
+ 
+                                     Standard       95% Confidence
+Parameter                Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept                  2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+City         greenhil      0.0418      0.5435     -1.0234      1.1070       0.08      0.9387
+City         steelcit      0.0000      0.0000      0.0000      0.0000        .         .    
+Age                       -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke                      0.6506      0.2821      0.0978      1.2035       2.31      0.0211
+C7 CONVERGE=1E-5 estimate 0.0009 absolute
+
+The GEE Procedure
+
+      Model Information
+
+Data Set               WORK.G3
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable     Symptom
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           42
+       2          0           58
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2173
+
+
+                     Parameter Estimates for Response Model
+                    with Empirical Standard Error Estimates
+ 
+                         Standard       95% Confidence
+Parameter    Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept      2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+gh             0.0009      0.0117     -0.0220      0.0238       0.08      0.9387
+Age           -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke          0.6506      0.2821      0.0978      1.2035       2.31      0.0211
+C5 CONVERGE=1E-5
+
+The GEE Procedure
+
+         Model Information
+
+Data Set              WORK.CHILDREN
+Distribution               Binomial
+Link Function                 Logit
+Dependent Variable          Symptom
+
+
+Number of Observations Read         100
+Number of Observations Used         100
+Number of Events                     42
+Number of Trials                    100
+
+
+                        Class Level Information
+ 
+Class      Levels    Values
+
+ID             25    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+                     21 22 23 24 25                                    
+City            2    greenhil steelcit                                 
+
+
+        Response Profile
+ 
+ Ordered                   Total
+   Value    Symptom    Frequency
+
+       1          1           42
+       2          0           58
+
+PROC GEE is modeling the probability that Symptom='1'.
+
+
+            GEE Model Information
+
+Correlation Structure             Exchangeable
+Subject Effect                  ID (25 levels)
+Number of Clusters                          25
+Correlation Matrix Dimension                 4
+Maximum Cluster Size                         4
+Minimum Cluster Size                         4
+
+
+ Exchangeable Working
+     Correlation
+
+Correlation     0.0883
+
+
+  GEE Fit Criteria
+
+QIC          137.1373
+QICu         136.2173
+
+
+                           Parameter Estimates for Response Model
+                          with Empirical Standard Error Estimates
+ 
+                                     Standard       95% Confidence
+Parameter                Estimate       Error           Limits                 Z    Pr > |Z|
+
+Intercept                  2.2615      2.0243     -1.7060      6.2290       1.12      0.2639
+City         greenhil      0.0418      0.5435     -1.0234      1.1070       0.08      0.9387
+City         steelcit      0.0000      0.0000      0.0000      0.0000        .         .    
+Age                       -0.3201      0.1884     -0.6894      0.0492      -1.70      0.0893
+Smoke                      0.6506      0.2821      0.0978      1.2035       2.31      0.0211

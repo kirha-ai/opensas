@@ -5,8 +5,9 @@
    NOTHING plus a misleading "never referenced" warning, `drop _character_`
    dropping nothing. */
 
-/* retain _numeric_ 0: x/t accumulate (retained + seeded 0), the char var s is
-   NOT retained, and no `_numeric_` column may appear. */
+/* retain _numeric_ 0 as the FIRST statement covers no variable (SAS 9.4,
+   sasrun 2026-11-29, STAT-ARRAYLIST-001: the list holds only variables defined
+   before it), so t stays missing; no `_numeric_` column may appear. */
 data a;
   retain _numeric_ 0;
   input c $ x;
@@ -20,7 +21,7 @@ run;
 
 proc print data=a; run;
 
-/* retain _all_ 0: every var retained and seeded (numeric-only PDV here). */
+/* retain _all_ 0 first: nothing defined yet, so x and y stay missing (SAS 9.4). */
 data a2;
   retain _all_ 0;
   x = x + 1;

@@ -1,9 +1,11 @@
 narrow arm first — the wide value must survive whole
 b       lb
+----------
 ABC      3
 ABCDEF   6
 wide arm first — same result column width, same values
 b       lb
+----------
 ABCDEF   6
 ABC      3
                           The CONTENTS Procedure
@@ -46,7 +48,9 @@ Obs   b
   2   ABCDEF
 except
 b
+------
 ABCDEF
 intersect
 b
+------
 ABCDEF

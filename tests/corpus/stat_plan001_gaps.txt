@@ -1,0 +1,6 @@
+# corpus assertions
+empty-listing
+stderr-count 1 OUTPUT factor-value-settings (a) are not implemented
+stderr-count 1 a plan line wider than LINESIZE=64 with nested factors
+stderr-count 1 a repeated OUTPUT statement is not implemented
+stderr-count 1 OUTPUT DATA= with TREATMENTS is not implemented

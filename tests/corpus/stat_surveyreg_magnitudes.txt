@@ -1,0 +1,328 @@
+Group 1
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights               3.00000
+Weighted Mean of y         0.0015780
+Weighted Sum of y          0.0047340
+
+
+      Fit Statistics
+
+R-Square           0.02504
+Root MSE          0.000543
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.05    0.8418
+Intercept         1       5.36    0.1466
+x                 1       0.05    0.8418
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    0.00148400    0.00064093       2.32      0.1466
+x            0.00004029    0.00017776       0.23      0.8418
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 2
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights               3.00000
+Weighted Mean of y           0.01262
+Weighted Sum of y            0.03785
+
+
+      Fit Statistics
+
+R-Square          0.001463
+Root MSE          0.000484
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.00    0.9618
+Intercept         1     486.70    0.0020
+x                 1       0.00    0.9618
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    0.01259500    0.00057091      22.06      0.0020
+x            0.00000857    0.00015834       0.05      0.9618
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 3
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights               3.00000
+Weighted Mean of y         0.0001000
+Weighted Sum of y          0.0003000
+
+
+      Fit Statistics
+
+R-Square            0.4286
+Root MSE          0.000321
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       1.50    0.3453
+Intercept         1       1.12    0.4014
+x                 1       1.50    0.3453
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     0.0004000    0.00037850       1.06      0.4014
+x            -0.0001286    0.00010498      -1.22      0.3453
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 4
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights               3.00000
+Weighted Mean of y           0.51667
+Weighted Sum of y            1.55000
+
+
+      Fit Statistics
+
+R-Square            0.2500
+Root MSE           0.09354
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.67    0.5000
+Intercept         1      27.13    0.0349
+x                 1       0.67    0.5000
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     0.5750000    0.11039701       5.21      0.0349
+x            -0.0250000    0.03061862      -0.82      0.5000
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 5
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights                4800.0
+Weighted Mean of y           6.70833
+Weighted Sum of y            32200.0
+
+
+      Fit Statistics
+
+R-Square            0.2327
+Root MSE            1.8571
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.58    0.5273
+Intercept         1       5.98    0.1343
+x                 1       0.58    0.5273
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    5.58018217    2.28128762       2.45      0.1343
+x            0.47088049    0.62078194       0.76      0.5273
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 6
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights              480000.0
+Weighted Mean of y           6.70833
+Weighted Sum of y          3220000.0
+
+
+      Fit Statistics
+
+R-Square            0.2327
+Root MSE            1.8571
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.58    0.5273
+Intercept         1       5.98    0.1343
+x                 1       0.58    0.5273
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    5.58018217    2.28128762       2.45      0.1343
+x            0.47088049    0.62078194       0.76      0.5273
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 7
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights              67037034
+Weighted Mean of y           6.96501
+Weighted Sum of y          466913560
+
+
+      Fit Statistics
+
+R-Square           0.09735
+Root MSE            1.7012
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.14    0.7444
+Intercept         1       5.29    0.1482
+x                 1       0.14    0.7444
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    6.23369437    2.71089118       2.30      0.1482
+x            0.26298275    0.70350150       0.37      0.7444
+
+NOTE: The degrees of freedom for the t tests is 2.
+Group 8
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             3
+Sum of Weights               3.00000
+Weighted Mean of y          -0.51667
+Weighted Sum of y           -1.55000
+
+
+      Fit Statistics
+
+R-Square            0.2500
+Root MSE           0.09354
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1       0.67    0.5000
+Intercept         1      27.13    0.0349
+x                 1       0.67    0.5000
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    -0.5750000    0.11039701      -5.21      0.0349
+x             0.0250000    0.03061862       0.82      0.5000
+
+NOTE: The degrees of freedom for the t tests is 2.

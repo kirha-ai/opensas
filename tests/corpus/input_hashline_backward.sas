@@ -29,16 +29,10 @@ datalines;
 ;
 run;
 
-data _null_;
-  input x / y #1 z;
-  put 'SL n=' _n_ ' x=' x ' y=' y ' z=' z;
-datalines;
-1
-2
-3
-4
-;
-run;
+/* (STAT-INPUT-001 removed the `input x / y #1 z;` case: real SAS 9.4 stops
+   that step with "ERROR: Old line ... wanted but SAS is at line ..." — the
+   buffer holds only the largest #n (1) records. That ERROR is now pinned by
+   stat_input_oldline.sas; its old SL lines here were never SAS output.) */
 
 data _null_;
   infile datalines dlm=',';

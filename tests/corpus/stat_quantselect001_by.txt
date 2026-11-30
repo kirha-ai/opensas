@@ -1,0 +1,33 @@
+
+The QUANTSELECT Procedure
+
+        Model Information
+
+Data Set                    WORK.W
+Dependent Variable               y
+Selection Method           Forward
+Quantile Type         Single Level
+Select Criterion               SBC
+Stop Criterion                 SBC
+Choose Criterion               SBC
+
+g=.
+
+The QUANTSELECT Procedure
+
+Number of Observations Read                        6
+Number of Observations Used                        6
+Number of Observations Used for Training           6
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+c               2    a b   
+
+
+       Dimensions
+
+Number of Effects       4
+Number of Parameters    5

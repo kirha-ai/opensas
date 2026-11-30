@@ -1,0 +1,148 @@
+
+The GLMPOWER Procedure
+
+         Fixed Scenario Elements
+
+Dependent Variable                      Y
+Weight Variable                         W
+Error Standard Deviation                5
+Nominal Total Sample Size              60
+Actual Total Sample Size               52
+Alpha                                0.05
+Error Degrees of Freedom               46
+
+
+           Computed Power
+ 
+                      Test
+   Index    Source      DF    Power
+
+       1     V           1    0.883
+       2     E           2    0.528
+       3     V*E         2    0.396
+
+The GLMPOWER Procedure
+
+        Fixed Scenario Elements
+
+Dependent Variable                     Y
+Error Standard Deviation               5
+Total Sample Size                     60
+Alpha                               0.05
+Error Degrees of Freedom              54
+
+
+                 Computed Power
+ 
+                                  Test
+   Index      Type      Source      DF    Power
+
+       1    Effect       V           1    0.718
+       2    Effect       E           2    0.957
+       3    Effect       V*E         2    0.191
+       4    Contrast     c1          1    0.462
+       5    Contrast     c2          2    0.957
+
+The GLMPOWER Procedure
+
+        Fixed Scenario Elements
+
+Dependent Variable                     Y
+Error Standard Deviation               5
+Total Sample Size                     60
+Alpha                               0.05
+Error Degrees of Freedom               .
+
+
+                   Computed Power
+ 
+                      Test
+   Index    Source      DF    Power    Error
+
+       1     V           .     .       Invalid input
+       2     E           .     .       Invalid input
+       3     V*E         .     .       Invalid input
+
+The GLMPOWER Procedure
+
+         Fixed Scenario Elements
+
+Dependent Variable                      Y
+Weight Variable                         W
+Alpha                                 0.1
+Error Standard Deviation                5
+Nominal Total Sample Size              57
+Actual Total Sample Size               50
+Error Degrees of Freedom               44
+
+
+           Computed Power
+ 
+                      Test
+   Index    Source      DF    Power
+
+       1     V           1    0.711
+       2     E           2    0.913
+       3     V*E         2    0.288
+
+h=1
+
+The GLMPOWER Procedure
+
+        Fixed Scenario Elements
+
+Dependent Variable                     Y
+Error Standard Deviation               3
+Total Sample Size                     40
+Alpha                               0.05
+Error Degrees of Freedom              36
+
+
+                 Computed Power
+ 
+                                  Test
+   Index      Type      Source      DF    Power
+
+       1    Effect       V           1    0.636
+       2    Effect       E           1    0.915
+       3    Effect       V*E         1    0.250
+       4    Contrast     v           1    0.636
+
+The GLMPOWER Procedure
+
+        Fixed Scenario Elements
+
+Dependent Variable                     Y
+Error Standard Deviation               5
+Total Sample Size                     30
+Alpha                               0.05
+Error Degrees of Freedom              27
+
+
+                        Computed Power
+ 
+                                  Test
+   Index      Type      Source      DF    Power    Error
+
+       1    Effect       E           2    0.692               
+       2    Contrast     bad         .     .       Inestimable
+
+The GLMPOWER Procedure
+
+        Fixed Scenario Elements
+
+Dependent Variable                     Y
+Error Standard Deviation               5
+Total Sample Size                      6
+Alpha                               0.05
+Error Degrees of Freedom               0
+
+
+                   Computed Power
+ 
+                      Test
+   Index    Source      DF    Power    Error
+
+       1     V           1     .       Invalid input
+       2     E           2     .       Invalid input
+       3     V*E         2     .       Invalid input

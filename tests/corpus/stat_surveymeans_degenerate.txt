@@ -1,0 +1,51 @@
+D1 big and negative
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             4
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+z                      4      -38.750000        6.574889    -59.674232 -17.825768
+u                      4       -3.500000        0.645497     -5.554260  -1.445740
+---------------------------------------------------------------------------------
+D2 all missing
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             3
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      0               .               .             .          .
+z                      3        2.000000        0.577350    -0.4841377 4.48413771
+---------------------------------------------------------------------------------
+D3 one cluster df 0
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Clusters                 1
+Number of Observations             3
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      3        2.000000               .             .          .
+---------------------------------------------------------------------------------

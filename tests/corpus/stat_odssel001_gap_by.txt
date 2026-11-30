@@ -1,0 +1,3 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC GENMOD: ODS SELECT/EXCLUDE with BY groups is not verified

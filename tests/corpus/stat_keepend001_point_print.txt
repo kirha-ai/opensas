@@ -1,0 +1,5 @@
+# corpus assertions
+# SAS 9.4 run of this program (STAT-KEEPEND-001): PROC PRINT VAR i fails, nothing printed.
+empty-listing
+stderr-count 1 ERROR: Variable I not found.
+stderr-count 1 ERROR

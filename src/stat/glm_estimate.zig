@@ -18,35 +18,38 @@ fn sameEffect(left: []const usize, right: []const usize) bool {
     for (left) |v| if (std.mem.count(usize, left, &.{v}) != std.mem.count(usize, right, &.{v})) return false;
     return true;
 }
-fn signedNumber(cx: proc.ProcCtx, tokens: []const lex.Token, i: *usize, line: usize) diag.Error!f64 {
+fn signedNumber(comptime statement: []const u8, cx: proc.ProcCtx, tokens: []const lex.Token, i: *usize, line: usize) diag.Error!f64 {
     var sign: f64 = 1;
     if (i.* < tokens.len and (tokens[i.*].tag == .minus or tokens[i.*].tag == .plus)) {
         if (tokens[i.*].tag == .minus) sign = -1;
         i.* += 1;
     }
-    if (i.* >= tokens.len or tokens[i.*].tag != .number) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE requires a finite numeric coefficient", .{});
-    const value = sign * (std.fmt.parseFloat(f64, tokens[i.*].text) catch return cx.diags.fail(error.ParseError, line, "PROC GLM: invalid ESTIMATE number", .{}));
+    if (i.* >= tokens.len or tokens[i.*].tag != .number) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " requires a finite numeric coefficient", .{});
+    const value = sign * (std.fmt.parseFloat(f64, tokens[i.*].text) catch return cx.diags.fail(error.ParseError, line, "PROC GLM: invalid " ++ statement ++ " number", .{}));
     i.* += 1;
-    if (!std.math.isFinite(value)) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE requires finite numbers", .{});
+    if (!std.math.isFinite(value)) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " requires finite numbers", .{});
     return value;
 }
 pub fn read(cx: proc.ProcCtx, tokens: []const lex.Token, spec: parse.Spec, effects: []const parse.Effect) diag.Error!Request {
+    return readFor("ESTIMATE", cx, tokens, spec, effects);
+}
+pub fn readFor(comptime statement: []const u8, cx: proc.ProcCtx, tokens: []const lex.Token, spec: parse.Spec, effects: []const parse.Effect) diag.Error!Request {
     const line = tokens[0].line;
-    if (tokens.len < 2 or tokens[1].tag != .string) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE requires a quoted label", .{});
+    if (tokens.len < 2 or tokens[1].tag != .string) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " requires a quoted label", .{});
     var terms: std.ArrayList(Term) = .empty;
     var i: usize = 2;
     while (i < tokens.len and tokens[i].tag != .slash) {
-        if (tokens[i].tag == .comma or tokens[i].tag == .lbrace) return proc.failGap(cx.diags, line, "PROC GLM: multirow/nonpositional ESTIMATE syntax is not supported", .{});
-        if (tokens[i].tag != .name) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE requires an effect name", .{});
+        if (tokens[i].tag == .comma or tokens[i].tag == .lbrace) return proc.failGap(cx.diags, line, "PROC GLM: multirow/nonpositional " ++ statement ++ " syntax is not supported", .{});
+        if (tokens[i].tag != .name) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " requires an effect name", .{});
         var index: ?usize = null;
         if (eq(tokens[i].text, "intercept")) {
-            if (!spec.intercept) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE INTERCEPT is unavailable with NOINT", .{});
+            if (!spec.intercept) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " INTERCEPT is unavailable with NOINT", .{});
             i += 1;
         } else {
             var variables: std.ArrayList(usize) = .empty;
             while (true) {
-                if (i >= tokens.len or tokens[i].tag != .name) return cx.diags.fail(error.ParseError, line, "PROC GLM: incomplete ESTIMATE effect", .{});
-                const ci = spec.input.ds.indexOf(tokens[i].text) orelse return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE variable {s} not found", .{tokens[i].text});
+                if (i >= tokens.len or tokens[i].tag != .name) return cx.diags.fail(error.ParseError, line, "PROC GLM: incomplete " ++ statement ++ " effect", .{});
+                const ci = spec.input.ds.indexOf(tokens[i].text) orelse return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " variable {s} not found", .{tokens[i].text});
                 try variables.append(cx.arena, ci);
                 i += 1;
                 if (i == tokens.len or tokens[i].tag != .star) break;
@@ -56,35 +59,35 @@ pub fn read(cx: proc.ProcCtx, tokens: []const lex.Token, spec: parse.Spec, effec
                 index = e;
                 break;
             };
-            if (index == null) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE effect is not in MODEL", .{});
+            if (index == null) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " effect is not in MODEL", .{});
         }
-        for (terms.items) |term| if (term.effect == index) return proc.failGap(cx.diags, line, "PROC GLM: repeated ESTIMATE effect specifications are not implemented", .{});
+        for (terms.items) |term| if (term.effect == index) return proc.failGap(cx.diags, line, "PROC GLM: repeated " ++ statement ++ " effect specifications are not implemented", .{});
         var values: std.ArrayList(f64) = .empty;
-        while (i < tokens.len and (tokens[i].tag == .number or tokens[i].tag == .minus or tokens[i].tag == .plus)) try values.append(cx.arena, try signedNumber(cx, tokens, &i, line));
-        if (values.items.len == 0) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE effect requires coefficients", .{});
+        while (i < tokens.len and (tokens[i].tag == .number or tokens[i].tag == .minus or tokens[i].tag == .plus)) try values.append(cx.arena, try signedNumber(statement, cx, tokens, &i, line));
+        if (values.items.len == 0) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " effect requires coefficients", .{});
         try terms.append(cx.arena, .{ .effect = index, .values = values.items });
     }
-    if (terms.items.len == 0) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE requires an effect and coefficients", .{});
+    if (terms.items.len == 0) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " requires an effect and coefficients", .{});
     var request: Request = .{ .label = tokens[1].text, .terms = terms.items, .line = line };
     if (i < tokens.len) i += 1;
     while (i < tokens.len) {
         const token = tokens[i];
         i += 1;
-        if (token.tag != .name) return cx.diags.fail(error.ParseError, line, "PROC GLM: invalid ESTIMATE option", .{});
+        if (token.tag != .name) return cx.diags.fail(error.ParseError, line, "PROC GLM: invalid " ++ statement ++ " option", .{});
         if (eq(token.text, "e") and !(i < tokens.len and tokens[i].tag == .eq)) {
             request.e = true;
         } else if (eq(token.text, "divisor") or eq(token.text, "singular")) {
-            if (i == tokens.len or tokens[i].tag != .eq) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE option requires =number", .{});
+            if (i == tokens.len or tokens[i].tag != .eq) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " option requires =number", .{});
             i += 1;
-            const value = try signedNumber(cx, tokens, &i, line);
+            const value = try signedNumber(statement, cx, tokens, &i, line);
             if (eq(token.text, "divisor")) {
-                if (value == 0) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE DIVISOR must be nonzero", .{});
+                if (value == 0) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " DIVISOR must be nonzero", .{});
                 request.divisor = value;
             } else {
-                if (value <= 0 or value >= 1) return cx.diags.fail(error.ParseError, line, "PROC GLM: ESTIMATE SINGULAR must be between zero and one", .{});
+                if (value <= 0 or value >= 1) return cx.diags.fail(error.ParseError, line, "PROC GLM: " ++ statement ++ " SINGULAR must be between zero and one", .{});
                 request.singular = value;
             }
-        } else return proc.failGap(cx.diags, line, "PROC GLM: ESTIMATE option {s} is not supported", .{token.text});
+        } else return proc.failGap(cx.diags, line, "PROC GLM: " ++ statement ++ " option {s} is not supported", .{token.text});
     }
     return request;
 }
@@ -107,6 +110,9 @@ fn compatible(source: coded.Column, target: coded.Column) bool {
 /// Missing coefficient positions are zero; extra positions warn and are
 /// ignored as specified on physical p.4127. Explicit zero effects suppress fill.
 pub fn map(cx: proc.ProcCtx, spec: parse.Spec, matrix: coded.Design, request: Request) diag.Error![]const f64 {
+    return mapFor("GLM", cx, spec, matrix, request);
+}
+pub fn mapFor(comptime procedure: []const u8, cx: proc.ProcCtx, spec: parse.Spec, matrix: coded.Design, request: Request) diag.Error![]const f64 {
     const a = cx.arena;
     const l = try a.alloc(f64, matrix.p);
     @memset(l, 0);
@@ -119,7 +125,7 @@ pub fn map(cx: proc.ProcCtx, spec: parse.Spec, matrix: coded.Design, request: Re
             l[j] = if (count < term.values.len) term.values[count] else 0;
             count += 1;
         };
-        if (term.values.len > count) try cx.diags.warn(request.line, "PROC GLM: extra ESTIMATE coefficients for {s} are ignored", .{if (term.effect) |e| spec.effects[e].name else "Intercept"});
+        if (term.values.len > count) try cx.diags.warn(request.line, "PROC " ++ procedure ++ ": extra ESTIMATE coefficients for {s} are ignored", .{if (term.effect) |e| spec.effects[e].name else "Intercept"});
     }
     // Fill an omitted higher-order CLASS effect from the most specific
     // explicitly supplied contained effect. Intercept spreads over CLASS
@@ -146,7 +152,7 @@ pub fn map(cx: proc.ProcCtx, spec: parse.Spec, matrix: coded.Design, request: Re
                 tied = false;
             }
         }
-        if (tied) return proc.failGap(cx.diags, request.line, "PROC GLM: tied ESTIMATE coefficient fill sources are not implemented; specify the higher-order effect", .{});
+        if (tied) return proc.failGap(cx.diags, request.line, "PROC " ++ procedure ++ ": tied ESTIMATE coefficient fill sources are not implemented; specify the higher-order effect", .{});
         if (best) |t| {
             const source = request.terms[t].effect;
             for (matrix.columns, 0..) |source_column, s| if (source_column.effect_index == source) {
@@ -163,7 +169,7 @@ pub fn map(cx: proc.ProcCtx, spec: parse.Spec, matrix: coded.Design, request: Re
     }
     for (l) |*value| {
         value.* /= request.divisor;
-        if (!std.math.isFinite(value.*)) return cx.diags.fail(error.ExecError, request.line, "PROC GLM: ESTIMATE coefficient overflow", .{});
+        if (!std.math.isFinite(value.*)) return cx.diags.fail(error.ExecError, request.line, "PROC " ++ procedure ++ ": ESTIMATE coefficient overflow", .{});
     }
     return l;
 }
@@ -182,6 +188,47 @@ pub fn computeAll(cx: proc.ProcCtx, spec: parse.Spec, d: design.Design, mse: f64
     }
     return tables;
 }
+/// S154 physical pp.4124–4128: the explicit-effect estimable functions after
+/// absorption are free of nuisance parameters. For a full-rank continuous
+/// design the projected coefficients have the same parameter order as MODEL,
+/// and the absorbed fit already carries the full model's MSE and error DF.
+/// CLASS uses its full projected indicator basis so L=LH detects nonestimable
+/// means rather than reporting arbitrary generalized-inverse coefficients.
+/// Intercept coefficients and E displays require additional mappings.
+pub fn computeAbsorbed(cx: proc.ProcCtx, spec: parse.Spec, d: design.Design, absorbed: @import("glm_absorb.zig").Result) diag.Error![]const Table {
+    if (spec.estimates.len == 0) return &.{};
+    const conditional = absorbed.conditional orelse return proc.failGap(cx.diags, 0, "PROC GLM: ABSORB ESTIMATE requires explicit continuous effects", .{});
+    if (conditional.model.fit.rank != d.p - 1) return proc.failGap(cx.diags, 0, "PROC GLM: rank-deficient ABSORB ESTIMATE is not implemented", .{});
+    for (spec.estimates) |request| {
+        if (request.e) return proc.failGap(cx.diags, request.line, "PROC GLM: ESTIMATE E display with ABSORB is not implemented", .{});
+        for (request.terms) |term| if (term.effect == null) return proc.failGap(cx.diags, request.line, "PROC GLM: INTERCEPT ESTIMATE with ABSORB is not implemented", .{});
+    }
+    var conditional_spec = spec;
+    conditional_spec.intercept = false;
+    var matrix = try estimability.codedDesign(cx, conditional_spec, d);
+    var full_basis: ?@import("reg_diagnostics.zig").Result = null;
+    defer if (full_basis) |*model| model.deinit(cx.arena);
+    if (spec.classes.len == 0) {
+        // Preserve the already-tested continuous coefficient basis.
+        matrix.x = try cx.arena.dupe(f64, absorbed.within_x);
+        if (matrix.p != conditional.model.fit.coefficients.len) return error.ExecError;
+    } else {
+        matrix.x = try @import("glm_absorb.zig").projectColumns(cx, spec, d, absorbed.weights, matrix.x, matrix.p);
+        full_basis = try @import("reg_diagnostics.zig").fit(cx.arena, matrix.x, absorbed.within_y, matrix.n, matrix.p, absorbed.weights, false, spec.singular);
+        if (full_basis.?.fit.rank != conditional.model.fit.rank) return cx.diags.fail(error.ExecError, 0, "PROC GLM: absorbed ESTIMATE parameterizations disagree in rank", .{});
+        full_basis.?.fit.mse = absorbed.mse;
+        full_basis.?.fit.df_error = absorbed.df_error;
+        full_basis.?.fit.n_used = absorbed.n_used;
+    }
+    const fitted = full_basis orelse conditional.model;
+    const tables = try cx.arena.alloc(Table, spec.estimates.len);
+    for (spec.estimates, tables) |request, *table| {
+        const coefficients = try map(cx, conditional_spec, matrix, request);
+        table.* = .{ .request = request, .matrix = matrix, .coefficients = coefficients, .inference = try estimability.evaluate(fitted, coefficients, request.singular) };
+    }
+    return tables;
+}
+
 fn number(a: std.mem.Allocator, v: ?f64, decimals: usize) ![]const u8 {
     const value = v orelse return ".";
     return std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = value }, try std.fmt.allocPrint(a, "32.{d}", .{decimals})), " ");
@@ -381,7 +428,7 @@ test "COMMON025 invalid coefficients and GLM-inapplicable shared options are cap
     }
 }
 
-test "COMMON025 ABSORB combination fails instead of silently using the wrong basis" {
+test "COMMON025 absorbed INTERCEPT estimate fails instead of silently using the wrong basis" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -389,11 +436,17 @@ test "COMMON025 ABSORB combination fails instead of silently using the wrong bas
     _ = try sample(a, &lib);
     var diagnostics = diag.Diagnostics.init(a);
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &diagnostics };
-    // Remains a gap before and after the independently owned ABSORB parser
-    // lands; the ESTIMATE-specific guard then protects the absorbed branch.
-    const tokens = try lex.tokenize(a, "proc glm; absorb group; model y=x; estimate 'slope' x 1; run;", &diagnostics);
-    try testing.expectError(error.ParseError, parse.parse(cx, tokens));
-    try testing.expect(diagnostics.hasErrors());
+    // Explicit-effect contrasts now use the nuisance-projected basis. An
+    // absorbed intercept still has no supported parameter mapping and must
+    // fail at execution, not fabricate an arbitrary group/generalized mean.
+    const tokens = try lex.tokenize(a, "proc glm; absorb group; model y=x; estimate 'intercept' intercept 1; run;", &diagnostics);
+    diag.resetGap();
+    defer diag.resetGap();
+    var output: std.ArrayList(u8) = .empty;
+    try testing.expectError(error.ParseError, glm.run(cx, &output, tokens));
+    try testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), diagnostics.hasErrors()));
+    try testing.expectEqual(@as(usize, 0), output.items.len);
+    try testing.expect(std.mem.indexOf(u8, try diagnostics.render(), "INTERCEPT ESTIMATE with ABSORB is not implemented") != null);
 }
 
 test "COMMON025 saturated estimate retains its value with missing inference" {

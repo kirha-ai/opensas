@@ -1,0 +1,187 @@
+Default exclusions
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations            12
+Sum of Weights              24.00000
+Weighted Mean of y           6.37500
+Weighted Sum of y          153.00000
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             4
+
+
+      Fit Statistics
+
+R-Square            0.9195
+Root MSE            0.7866
+Denominator DF           2
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1    1203.75    0.0008
+Intercept         1     356.04    0.0028
+x                 1    1203.75    0.0008
+
+NOTE: The denominator degrees of freedom for the F tests is 2.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    1.71619366    0.09095256      18.87      0.0028
+x            1.18948247    0.03428382      34.70      0.0008
+
+NOTE: The degrees of freedom for the t tests is 2.
+MISSING
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations            15
+Sum of Weights              30.00000
+Weighted Mean of y           5.96667
+Weighted Sum of y          179.00000
+
+
+         Design Summary
+
+Number of Strata               3
+Number of Clusters             7
+
+
+      Fit Statistics
+
+R-Square            0.9284
+Root MSE            0.6943
+Denominator DF           4
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1    1501.32    <.0001
+Intercept         1     366.95    <.0001
+x                 1    1501.32    <.0001
+
+NOTE: The denominator degrees of freedom for the F tests is 4.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    1.65429918    0.08635946      19.16      <.0001
+x            1.19787986    0.03091554      38.75      <.0001
+
+NOTE: The degrees of freedom for the t tests is 4.
+No design, missing y and x
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations            18
+Mean of y                    5.83333
+Sum of y                   105.00000
+
+
+      Fit Statistics
+
+R-Square            0.9272
+Root MSE            0.6828
+Denominator DF          17
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1     152.71    <.0001
+Intercept         1      33.76    <.0001
+x                 1     152.71    <.0001
+
+NOTE: The denominator degrees of freedom for the F tests is 17.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    1.64912281    0.28382929       5.81      <.0001
+x            1.19548872    0.09674160      12.36      <.0001
+
+NOTE: The degrees of freedom for the t tests is 17.
+Missing CLASS value
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations            11
+Mean of y                    6.63636
+Sum of y                    73.00000
+
+
+      Fit Statistics
+
+R-Square            0.9191
+Root MSE            0.9403
+Denominator DF          10
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+g                  3    a b c 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             3      27.16    <.0001
+Intercept         1       8.81    0.0141
+x                 1      67.45    <.0001
+g                 2       0.72    0.5102
+
+NOTE: The denominator degrees of freedom for the F tests is 10.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     1.6852207    0.63343273       2.66      0.0239
+x             1.2264875    0.14934084       8.21      <.0001
+g a          -0.5676583    0.89133766      -0.64      0.5385
+g b           0.0786948    0.71975974       0.11      0.9151
+g c           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 10.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.

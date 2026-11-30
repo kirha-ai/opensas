@@ -1,4 +1,4 @@
-NAME      TYPE   LENGTH   VARNUM   FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD   LABEL
+LIBNAME   MEMNAME   MEMLABEL   TYPEMEM   NAME      TYPE   LENGTH   VARNUM   LABEL         FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD
 
-usubjid      2        3        1                  0         0                    0         0
-sbp          1        8        2                  6         1                    0         0   Systolic BP
+WORK      VS                             usubjid      2        3        1                                0         0                    0         0
+WORK      VS                             sbp          1        8        2   Systolic BP                  6         1                    0         0

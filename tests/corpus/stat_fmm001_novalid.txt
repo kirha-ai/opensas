@@ -1,0 +1,50 @@
+
+grp=1
+
+The FMM Procedure
+
+                  Model Information
+
+Data Set                      WORK.BX                 
+Response Variable (Events)    y                       
+Response Variable (Trials)    n                       
+Type of Model                 Generalized Linear (GLM)
+Distribution                  Binomial                
+Components                    1                       
+Link Function                 Logit                   
+Estimation Method             Maximum Likelihood      
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                     24
+Number of Trials                     56
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    1                
+Mean Function Parameters      1                
+Scale Parameters              0                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood            36.9277
+AIC  (Smaller is Better)     38.9277
+AICC (Smaller is Better)     39.4277
+BIC  (Smaller is Better)     39.2303
+Pearson Statistic            17.2343
+
+
+               Parameter Estimates for Binomial Model
+ 
+                                                             Inverse
+                         Standard                             Linked
+Effect       Estimate       Error    z Value    Pr > |z|    Estimate
+
+Intercept     -0.2877      0.2700      -1.07      0.2867      0.4286

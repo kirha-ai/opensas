@@ -1,0 +1,14 @@
+Observations
+------------
+           2
+  x     z
+---------
+  1   1.5
+ 22     .
+Quantity  code
+--------------
+       1  ab
+      22  abcd
+TotalAmount
+-----------
+      23.00

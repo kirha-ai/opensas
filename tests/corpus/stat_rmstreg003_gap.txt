@@ -1,0 +1,69 @@
+
+The RMSTREG Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Time Variable                 time
+Censoring Variable          status
+Censoring Value(s)               0
+Link Function                  Log
+Estimation Method     Pseudo Value
+Tau Value                        4
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+
+
+Summary of the Number of Event and Censored Values
+ 
+   Total       Event    Censored
+
+      16          12           4
+
+
+      Class Level Information
+ 
+Class     Value     Design Variables
+
+g         a          1      0      0
+          b          0      1      0
+          c          0      0      1
+h         1          1      0
+          2          0      1
+
+
+                       Convergence Status
+
+                      Algorithm converged.                      
+
+
+        Type 3 Analysis of Effects
+ 
+Effect      DF    Chi-Square    Pr > ChiSq
+
+g            2        0.3195        0.8523
+h            1        2.3652        0.1241
+g*h          2        0.2352        0.8890
+age          1        0.0940        0.7591
+
+
+                                 Analysis of Parameter Estimates
+ 
+                                         Standard       95% Confidence          Chi-
+Parameter              DF    Estimate       Error           Limits            Square    Pr > ChiSq
+
+Intercept               1      0.5827      0.7104     -0.8097      1.9751       0.67        0.4121
+g            a          1      0.1645      0.5768     -0.9659      1.2950       0.08        0.7754
+g            b          1      0.1278      0.5462     -0.9427      1.1984       0.05        0.8150
+g            c          0      0.0000
+h                 1     1      0.4135      0.5370     -0.6390      1.4661       0.59        0.4413
+h                 2     0      0.0000
+g*h          a    1     1     -0.1791      0.6475     -1.4483      1.0900       0.08        0.7820
+g*h          a    2     0      0.0000
+g*h          b    1     1      0.0479      0.5961     -1.1206      1.2163       0.01        0.9360
+g*h          b    2     0      0.0000
+g*h          c    1     0      0.0000
+g*h          c    2     0      0.0000
+age                     1      0.0031      0.0100     -0.0165      0.0226       0.09        0.7591

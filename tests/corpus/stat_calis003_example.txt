@@ -1,0 +1,41 @@
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+                             Modeling Information
+                        Maximum Likelihood Estimation
+ 
+Group    Label     Data Set        N Obs    Model      Type       Analysis
+
+    1    Expert    WORK.EXPERT        20    Model 1    MSTRUCT    Covariances
+    2    Novice    WORK.NOVICE        18    Model 1    MSTRUCT    Covariances
+
+
+Model 1. Variables in the Model
+
+high  medium  low      
+
+Number of Variables = 3
+
+
+        Model 1. Initial MSTRUCT _COV_ Matrix
+ 
+                  high          medium             low
+
+high                 .               .               .
+               [_Add1]         [_Add2]         [_Add4]
+
+medium               .               .               .
+               [_Add2]         [_Add3]         [_Add5]
+
+low                  .               .               .
+               [_Add4]         [_Add5]         [_Add6]
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+         Fit Summary
+
+Chi-Square             2.4924
+Chi-Square DF               6
+Pr > Chi-Square        0.8693

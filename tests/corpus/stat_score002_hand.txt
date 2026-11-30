@@ -1,0 +1,51 @@
+Hand factor
+Obs   _TYPE_     _NAME_          x         y
+
+  1   MEAN                 2.50000   2.50000
+  2   STD                  1.29099   1.29099
+  3   N                    4.00000   4.00000
+  4   CORR       x         1.00000   0.80000
+  5   CORR       y         0.80000   1.00000
+  6   COMMUNAL             0.90000   0.90000
+  7   PRIORS               1.00000   1.00000
+  8   EIGENVAL             1.80000   0.20000
+  9   PATTERN    Factor1   0.94868   0.94868
+ 10   SCORE      Factor1   0.52705   0.52705
+Hand factor
+Obs   x   y        Factor1
+
+  1   1   1    -1.22474487
+  2   2   3     0.00000000
+  3   3   2     0.00000000
+  4   4   4     1.22474487
+Hand coefficients
+Obs   x   y        f
+
+  1   1   2   -0.625
+  2   3   5    0.750
+  3   4   4    1.125
+REG outest
+Obs   _MODEL_   _TYPE_   _DEPVAR_    _RMSE_   Intercept     x    y
+
+  1   MODEL1    PARMS    y          0.79582         1.3   0.9   -1
+REG outest
+Obs   x   y   MODEL1
+
+  1   1   2      2.2
+  2   2   3      3.1
+  3   3   5      4.0
+  4   4   4      4.9
+  5   5   6      5.8
+REG outest
+Obs   x   y   MODEL1
+
+  1   1   2     -0.2
+  2   2   3     -0.1
+  3   3   5      1.0
+  4   4   4     -0.9
+  5   5   6      0.2
+Figure 109.1 rows
+Obs   Type      Factor1
+
+  1   p       -0.176015
+  2   p       -0.802511

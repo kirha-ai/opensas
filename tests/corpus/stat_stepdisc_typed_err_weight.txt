@@ -1,0 +1,5 @@
+# corpus assertions
+empty-listing
+stderr-count 1 N not equal across variables for CLASS=1 in DATA= data set; this analysis may not be appropriate.
+stderr-count 1 N not equal across variables for CLASS=3 in DATA= data set; this analysis may not be appropriate.
+stderr-count 1 Within-class CSSCP matrix missing for CLASS=1 in DATA= data set or BY group.

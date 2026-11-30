@@ -138,6 +138,8 @@ pub var g_abort_rc: ?u8 = null;
 /// main.writeLibOutputs / PROC CONTENTS / vtable); `index` maps the case-folded,
 /// WORK-stripped name → slot for O(1) create/find/SET (PERF-libscan, was O(M²)).
 pub const Library = struct {
+    /// Session-owned native ITEMSTOR bytes; separate from DATA members.
+    item_stores: std.StringHashMapUnmanaged([]const u8) = .empty,
     arena: std.mem.Allocator,
     names: std.ArrayList([]const u8),
     sets: std.ArrayList(*Dataset),
@@ -416,6 +418,14 @@ pub const DeclVar = struct {
     // pre-pass. (main.lengthVars decides; SET steps keep the old pre-pass order
     // because seedColumnsOf's GH#69/#70 conflict checks need the pin in place.)
     late: bool = false,
+    // STAT-PDVORDER-001: this LENGTH/ATTRIB statement sits textually after the
+    // step's first SET/MERGE/UPDATE/MODIFY (any type; `after_input` is char-only).
+    after_set: bool = false,
+    // STAT-PDVORDER-001: may be seeded at its statement's position in the
+    // declare walk (a `.length_pos` node); main.lengthVars sets it, and
+    // exec.planWalkDecls keeps a decl before the first SET to the pre-input
+    // prefix (the lenient schema-pin needs it before the source columns).
+    walk_pos: bool = false,
 };
 
 /// How a false subsetting `if` unwinds the current iteration.
@@ -426,7 +436,7 @@ const Flow = enum { normal, deleted, stop, continue_, leave, returned, goto_, li
 const RetainInit = struct { name: []const u8, expr: *const ast.Expr, from_array: bool = false };
 /// A `retain _NUMERIC_ 0;`-style item: the kind of special name list plus its
 /// optional seed, expanded against the PDV once declareVars completes it.
-const SpecialRetain = struct { kind: ast.SpecialArr, init: ?*const ast.Expr };
+const SpecialRetain = struct { kind: ast.SpecialArr, init: ?*const ast.Expr, key: usize = 0 }; // key: item name address (STAT-ARRAYLIST-001 snapshot)
 
 /// Match-merge cursor. `by_cols[d][j]` is the column index of BY-var `j` in
 /// dataset `d` (null if that dataset lacks it → its key reads missing). Each
@@ -594,6 +604,15 @@ const ExtraSet = struct {
     di: usize = 0, // current source dataset
     ri: usize = 0, // current row within `di`
     slots: []const []usize = &.{}, // per-source column→PDV-slot maps for loadRow (PERF-loadrowdual)
+    // STAT-SETEND-001: per-source IN= flag (null = none). SAS 9.4: 1 for the
+    // source this statement just read, 0 for its other sources, retained
+    // between reads and 0 before the first one.
+    in_vars: []const ?[]const u8 = &.{},
+    // STAT-SETEND-001: THIS statement's own END= variable. SAS gives every
+    // SET statement its own end flag (`set one end=e1; set two end=e2;` —
+    // e1 tracks one, e2 tracks two); the single shared set_end_var let the
+    // second statement's END= silently replace the first's.
+    end_var: ?[]const u8 = null,
 };
 
 /// `modify master trans; by k;` input. TRANSACTION-driven (BUG-modifybymasterdriven):
@@ -708,9 +727,25 @@ pub const Executor = struct {
     array_names: std.ArrayList([]const u8) = .empty, // every ARRAY name this step (bare-name misuse check, BUG-arrayinitvalidate)
     retain_inits: std.ArrayList(RetainInit) = .empty,
     special_retains: std.ArrayList(SpecialRetain) = .empty, // `retain _numeric_ 0;` — expanded post-declareVars
+    // STAT-ARRAYLIST-001: RETAIN/FORMAT/INFORMAT/ATTRIB special-list members
+    // frozen by the declare walk at the naming statement (key: item name address).
+    special_snaps: std.AutoHashMapUnmanaged(usize, []const []const u8) = .empty,
+    // non-null while the walk cannot place every variable at its statement
+    // (a second SET, a late LENGTH/ATTRIB): a special list there is a loud gap.
+    special_snap_gap: ?[]const u8 = null,
+    src_total: usize = 0, // source statements in a multi-source step (0 = single source)
+    src_seen: usize = 0, // source statements the declare walk has reached
     keep_mode: bool = false, // a KEEP stmt was seen — stays on even if `_numeric_` expands to 0 names
     drops: std.ArrayList([]const u8) = .empty,
     keeps: std.ArrayList([]const u8) = .empty,
+    // STAT-KEEPDROP-001: the DROP-statement names alone (drops also carries
+    // executor temps: in=/end=/point= …) and the KEEP-statement names written
+    // literally (no special list, name range, numbered range or `pfx:`), deduped
+    // — the only KEEP names SAS 9.4 warns about when a DROP removes them.
+    stmt_drops: std.ArrayList([]const u8) = .empty,
+    keep_explicit: std.ArrayList([]const u8) = .empty,
+    // DKROCOND=ERROR hit by a statement name: the step writes 0 observations.
+    dkr_stop: bool = false,
     // PERF-arraydeclquad: lowercased-name membership sets backing drops/keeps/
     // retained — a linear nameIn scan per PDV var per row is O(N²) for a
     // `_temporary_` array of N (and O(C²) for a wide RETAIN reset). Built once
@@ -721,6 +756,10 @@ pub const Executor = struct {
     keeps_set: std.StringHashMapUnmanaged(void) = .empty,
     retained_set: std.StringHashMapUnmanaged(void) = .empty,
     renames: std.ArrayList(ast.RenamePair) = .empty, // `rename a=b;` → output-var renames
+    // STAT-VARATTR-001: `target = src;` first textual assignments whose src had
+    // no compile-time length in stampTextualWidths (an INPUT variable) — the
+    // runtime assign site stamps target from src once src has its length.
+    copy_firsts: std.ArrayList(ast.RenamePair) = .empty, // .old = target, .new = src
     set_names: ?[]const []const u8 = null,
     extra_sets: std.ArrayList(ExtraSet) = .empty, // MULTISET-impl: 2nd/conditional SET nodes, each with its own cursor
     // BUG-nestedsetopts: non-driver SET nodes with their end=/point= sentinels
@@ -748,7 +787,15 @@ pub const Executor = struct {
     // 20.3: LINK "return[s] control of the program to the next statement
     // following the LINK statement", so it can never skip or re-run the read.
     link_stack: std.ArrayList(usize) = .empty,
-    set_end_var: ?[]const u8 = null, // `set a end=e;` → 1 on the last obs (BUG-setend)
+    set_end_var: ?[]const u8 = null, // `set a end=e;` → 1 on the last obs (BUG-setend) — the DRIVER's END= only
+    // STAT-SETEND-001: END= variables of the NON-driver source statements
+    // (extra SETs, nested MERGE/UPDATE). Each is a retained automatic that
+    // starts at 0 (a never-executed `if 0 then set b end=e;` leaves e=0 —
+    // SAS 9.4 verified) and is written only by its own statement's reads.
+    extra_end_vars: std.ArrayList([]const u8) = .empty, // also the extra SETs' IN= flags (same retained-0 automatics)
+    nobs_assigns: usize = 0, // STAT-SETEND-001: desugared `v = _setobs_` statements scan saw (any depth)
+    nobs_static: bool = false, // STAT-SETEND-001: NOBS= vars set once per statement; the desugared assigns are inert
+    extra_end_by_node: std.AutoHashMapUnmanaged(*const ast.Stmt, []const u8) = .empty,
     set_point_var: ?[]const u8 = null, // `set a point=i;` → direct-access obs i (BUG-setpoint)
     // BUG-pointredefinesnobs: ALL the datasets point= reads from, in statement
     // order, addressed as ONE concatenation — `set a b point=p;` reaches obs
@@ -847,6 +894,8 @@ pub const Executor = struct {
     extra_outs: []const *Dataset = &.{},
     hashes: std.ArrayList(*HashObject) = .empty, // `declare hash …` objects, live for the step
     declared: []const DeclVar = &.{}, // `length` variables, in declaration order (fixes column order)
+    decl_walk: []bool = &.{}, // STAT-PDVORDER-001: declared[k] is seeded by the declare walk
+    decl_done: []bool = &.{}, // STAT-PDVORDER-001: declared[k] already seeded by the walk
     n_iter: usize = 0, // `_N_` automatic iteration counter
     // `_INFILE_` was referenced this step (BUG-infilebufvar): maybeNoteUninit
     // defines it as a char automatic; execInput then publishes each record.
@@ -928,7 +977,12 @@ pub const Executor = struct {
         // and variables SET adds appear after. (main supplies this list.)
         // BUG-varorder: vars whose LENGTH/ATTRIB follows another declaring
         // statement (`.late`) are NOT seeded here — see the declareVars call below.
-        for (self.declared) |dv| if (!dv.late) try self.seedDeclVar(dv);
+        // STAT-PDVORDER-001: a decl whose LENGTH statement the declare walk
+        // reaches (a `.length_pos` node naming it) is seeded THERE, at its
+        // statement's position (SAS 9.4: `x=1; length q 8; y=2; q=3;` -> x q y,
+        // `set a; length l 8; x=1;` -> i l x); the pre-pass/late loops skip it.
+        try self.planWalkDecls(program);
+        for (self.declared, 0..) |dv, k| if (!dv.late and !self.decl_walk[k]) try self.seedDeclVar(dv);
 
         // GAP-varorder-assignset / BUG-varorder-setretain: every statement BEFORE
         // the step's input statement establishes its variables ahead of the input
@@ -945,7 +999,21 @@ pub const Executor = struct {
         // equivalent `retain y 1; set a;` ordered it before); one walk cannot drift
         // from itself. `declare_split` is 0 with no input statement, leaving the
         // datalines/INPUT case exactly as it was.
-        const declare_split = firstInputStmt(program) orelse 0;
+        // STAT-DATASET-003: a step with no SET-family read splits at its first
+        // top-level INPUT statement instead, so `_type_='corr'; input _name_ $ a;`
+        // orders _type_ first (S154 Figure A.3, Language Reference p.47); the
+        // walk then defines every INPUT statement's variables at its position.
+        // STAT-PDVORDER-001: an INPUT nested in IF/DO also defines in place
+        // (SAS 9.4 run: `x=1; if _n_>0 then do; input a b; y=1; end; z=1;` ->
+        // x a b y z; `do j=1 to 1; input a; end; x=1;` -> j a x).
+        const top_input_split = anyInput(program); // the walk defines INPUT vars in place
+        const declare_split = firstInputStmt(program) orelse firstTopInput(program) orelse 0;
+        // STAT-ARRAYLIST-001: a `.late` LENGTH/ATTRIB var is seeded only after
+        // both walks, so a special list's snapshot would miss it — loud gap.
+        // A decl the walk places (STAT-PDVORDER-001 `.length_pos`) is exact.
+        for (self.declared, 0..) |dv, k| if (dv.late and !self.decl_walk[k]) {
+            self.special_snap_gap = "a LENGTH or ATTRIB statement after another declaring statement";
+        };
         try self.declareVars(program[0..declare_split]);
 
         // Then the SET/MERGE input columns, in schema order — SAS orders output
@@ -957,6 +1025,16 @@ pub const Executor = struct {
         // if-guarded `set summary;`) as an executable node with its own cursor, and
         // seed its columns AFTER the driver's so output var order stays source order.
         try self.collectExtraSets(program);
+        // STAT-SETEND-001: NOBS= is a per-statement COMPILE-TIME count in SAS
+        // (`if _n_=1 then set two nobs=n2; set one nobs=n1;` keeps n2=2 on every
+        // iteration, and a PUT before any read already sees it — SAS 9.4
+        // verified), but the parser desugars every NOBS= to `v = _setobs_`, ONE
+        // helper stamped by whichever source read last, so a second source
+        // statement silently rewrote it. With two or more source statements,
+        // set each NOBS= variable once from ITS statement's data sets and make
+        // the desugared assignments inert. Single-source steps keep the old path.
+        if (self.nobs_var != null and (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0))
+            try self.setStaticNobs(program);
 
         // A fatal error while seeding input columns halts the step before any row
         // runs — a char/numeric type conflict (GH#69/#70) or an INPUT-side
@@ -966,10 +1044,17 @@ pub const Executor = struct {
         // option error is reported once, not again when the driver re-resolves.
         // Only this step's seeding errors reach here: main.zig skips a step once
         // any prior step errored, so hasStepErrors() is this step's alone.
-        if (self.diags.hasStepErrors()) {
-            if (out.columns.items.len == 0) try self.seedSchema(out);
-            return;
-        }
+        // GATEFIX-1: this gate no longer RETURNS here. SAS compiles the whole
+        // step even when an early statement is in error, so a stopped step's new
+        // member carries EVERY compile-time variable (SAS 9.4 run: `data c; set
+        // src(keep=nope); y=1; length q $2;` -> 0 obs, columns y q; `data c;
+        // length fa $3 fb 8; y=1; goto nowhere; z=2;` -> fa fb y z). Returning
+        // here seeded the schema from a half-built PDV: since STAT-PDVORDER-001
+        // a LENGTH variable is defined in the declare walk BELOW, so `length fa
+        // $3 fb 8; goto nowhere;` left a 0-variable member that cannot be
+        // stored at all. The rest of the compile-time declaration now runs
+        // (define-only, nothing executes) and the gate after it stops the step.
+        const early_stop = self.diags.hasStepErrors();
 
         if (self.by_vars) |bys| try self.buildByNames(bys);
 
@@ -977,7 +1062,13 @@ pub const Executor = struct {
         // any retain_order/sum vars already seeded above, so those keep their lead)
         // so an empty datalines block (0 rows read) still yields a dataset with its
         // columns (BUG-emptycols). Define-only; the driver fills values per row.
-        if (self.in_items) |items| for (items) |it| {
+        // STAT-DATASET-003: with a top-level INPUT the declare walks define each
+        // INPUT statement's variables in place (SAS 9.4 run: `x=1; input a; y=2;
+        // input b;` -> x a y b; `set a; x=1; input z;` -> i x z; `input z; set a;`
+        // -> z i), so this accumulated pre-define is skipped. LABEL/RETAIN-only
+        // positioning is pdv.reserve (STAT-PDVORDER-001); LENGTH/ATTRIB LENGTH=
+        // seed at their own statement in the walk (planWalkDecls).
+        if (!top_input_split) if (self.in_items) |items| for (items) |it| {
             // Pointer / position controls (`@n`, `+n`, `#n`, `/`, `@`, `@@`) carry an
             // empty name — they move the read cursor, they are NOT variables. Defining
             // them materialized a phantom blank-named column in the output dataset
@@ -1003,6 +1094,16 @@ pub const Executor = struct {
         // executed paths keep exact runtime typing.
         // The pre-input prefix was already walked above (see `declare_split`); this is the
         // remainder, so nothing is declared twice and no diagnostic is doubled.
+        // STAT-ARRAYLIST-001: a second SET/MERGE's columns were seeded before
+        // this walk (collectExtraSets), ahead of their statement — loud gap.
+        // Only a list textually BEFORE a later source statement can differ
+        // (SAS 9.4: `set two; set one; array` dim 3 = the seeded PDV), so the
+        // gap fires at a snapshot taken while a source statement is unwalked.
+        if (self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0) {
+            var total: usize = 0;
+            for (program) |*ps| total += countSourceStmts(ps);
+            self.src_total = total;
+        }
         try self.declareVars(program[declare_split..]);
 
         // BUG-varorder: now seed the `.late` LENGTH/ATTRIB vars — SAS establishes a
@@ -1010,7 +1111,14 @@ pub const Executor = struct {
         // INFORMAT/assignment BEFORE the LENGTH owns the earlier PDV slots
         // (`retain r1 r2; length l1 $3 l2 $3;` → r1 r2 l1 l2, not l1 l2 r1 r2).
         // Runs after declareVars so those earlier statements' vars exist first.
-        for (self.declared) |dv| if (dv.late) try self.seedDeclVar(dv);
+        for (self.declared, 0..) |dv, k| {
+            if (self.decl_walk[k]) {
+                // ponytail: a walk decl no `.length_pos` node reached (not
+                // expected: the plan only marks names such a node carries)
+                // falls back to the old after-the-walk position.
+                if (!self.decl_done[k]) try self.seedWalkDecl(k);
+            } else if (dv.late) try self.seedDeclVar(dv);
+        }
 
         // BUG-speciallistphantom (GH#79): FORMAT/INFORMAT statement and ATTRIB
         // items whose "name" is `_ALL_`/`_NUMERIC_`/`_CHARACTER_` apply to every
@@ -1025,10 +1133,10 @@ pub const Executor = struct {
         // compile-time ERROR — a mixed num/char ARRAY member list
         // (BUG-mixedtypearray). Gate like the seeding gate above: halt
         // before a single observation runs.
-        if (self.diags.hasStepErrors()) {
-            if (out.columns.items.len == 0) try self.seedSchema(out);
-            return;
-        }
+        // GATEFIX-1: `early_stop` is the seeding gate above (same error class,
+        // spelled out so a later spend of the step-error flag cannot let an
+        // early-stopped step run).
+        if (early_stop or self.diags.hasStepErrors()) return self.stopAtCompile(out);
 
         // `_ALL_`/`_NUMERIC_`/`_CHARACTER_` in RETAIN/KEEP/DROP lists — expand
         // against the now-complete compile-time PDV (BUG-retainspecial /
@@ -1053,7 +1161,7 @@ pub const Executor = struct {
         // literal — source order, dead branches included — before any store
         // runs (see stampTextualWidths). Must precede the retain-init loop so
         // a textually-first assignment's width truncates the init's own store.
-        self.stampTextualWidths(program);
+        try self.stampTextualWidths(program);
         for (self.retain_inits.items) |ri| {
             try self.pdv.set(ri.name, try self.ev.eval(ri.expr));
             // GH#27 (EPIC-charfixedwidth-slice1): the retain-store twin of the
@@ -1142,8 +1250,7 @@ pub const Executor = struct {
             .sets, .merge, .update, .modify => {},
             .lines, .once => {
                 self.diags.report(.err, 0, "No input data sets available for WHERE statement.", .{}) catch {};
-                if (out.columns.items.len == 0) try self.seedSchema(out);
-                return;
+                return self.stopAtCompile(out);
             },
         };
         // BUG-setpointtemp: the SET point=/nobs= vars are temporary control vars —
@@ -1162,6 +1269,7 @@ pub const Executor = struct {
         for (self.first_names) |nm| try self.keepReadFlag(nm);
         for (self.last_names) |nm| try self.keepReadFlag(nm);
         if (self.set_end_var) |ev| try self.keepReadFlag(ev);
+        for (self.extra_end_vars.items) |ev| try self.keepReadFlag(ev);
         switch (driver) {
             .sets => |*sd| for (sd.in_vars) |iv| {
                 if (iv) |v| try self.keepReadFlag(v);
@@ -1181,7 +1289,7 @@ pub const Executor = struct {
         try self.freezeNameLists();
         // nobs= must be known BEFORE the step's loops run (BUG-setpoint-doloop) —
         // set it to the source row count up front, not at first read.
-        if (self.nobs_var) |nv| {
+        if (if (self.nobs_static) null else self.nobs_var) |nv| {
             var n: usize = 0;
             if (self.nobs_total) |tot| {
                 n = tot; // multi-source SET total, PHYSICAL counts (GAP-nobsmultisrc, BUG-pointnobs)
@@ -1393,7 +1501,7 @@ pub const Executor = struct {
         // PDV now holds every var the step ever created (never pruned mid-step),
         // so a var created LATER than the statement stays legal; only a true typo
         // resolves to no slot and fails loud.
-        try self.validateKeepDropRefs();
+        try self.validateKeepDropRefs(out);
 
         // A 0-row step never called output(), so the schema was never seeded —
         // SAS still defines the columns at compile time (BUG-emptycols). Seed now
@@ -1585,16 +1693,28 @@ pub const Executor = struct {
                     // `_ALL_`/`_NUMERIC_`/`_CHARACTER_` are name lists, not var
                     // names — defer PDV expansion to expandSpecialVarLists.
                     if (specialVarList(it.name)) |kind| {
-                        try self.special_retains.append(self.arena, .{ .kind = kind, .init = it.init });
+                        try self.special_retains.append(self.arena, .{ .kind = kind, .init = it.init, .key = @intFromPtr(it.name.ptr) });
                     } else {
                         try self.retained.append(self.arena, it.name);
                         if (it.init) |e| try self.retain_inits.append(self.arena, .{ .name = it.name, .expr = e });
                     }
                 },
-                .drop => |names| try self.drops.appendSlice(self.arena, names),
+                .drop => |names| {
+                    try self.drops.appendSlice(self.arena, names);
+                    try self.stmt_drops.appendSlice(self.arena, names);
+                },
                 .keep => |names| {
                     self.keep_mode = true;
-                    try self.keeps.appendSlice(self.arena, names);
+                    for (names) |n0| {
+                        // parseNameList marks numbered-range members (`x1-x3`)
+                        // with \x05: SAS 9.4 does not warn for them
+                        // (`keep x1-x3; drop x2;` is silent).
+                        const implicit = n0.len > 0 and n0[0] == 5;
+                        const n = if (implicit) n0[1..] else n0;
+                        try self.keeps.append(self.arena, n);
+                        if (implicit or specialVarList(n) != null or (n.len > 0 and (n[0] == 3 or n[n.len - 1] == ':'))) continue;
+                        if (!nameIn(self.keep_explicit.items, n)) try self.keep_explicit.append(self.arena, n);
+                    }
                 },
                 .rename => |pairs| try self.renames.appendSlice(self.arena, pairs),
                 // The FIRST TOP-LEVEL SET drives the loop; any later SET is an
@@ -1663,6 +1783,7 @@ pub const Executor = struct {
                 .format => |items| for (items) |it| {
                     // A LABEL statement / ATTRIB label= rides the `.format` node with a
                     // NUL-prefixed fmt (parser sentinel) — route those to the label store.
+                    if (it.fmt.len > 0 and it.fmt[0] == 2) continue; // STAT-PDVORDER-001: ATTRIB LENGTH= position marker
                     if (it.fmt.len > 0 and it.fmt[0] == 0) {
                         try self.lib.setVarLabel(it.name, it.fmt[1..]);
                         try self.attrs.append(self.arena, .{ .name = it.name, .fmt = it.fmt });
@@ -1756,6 +1877,7 @@ pub const Executor = struct {
                 // its bound — SAS makes nobs= available up front (BUG-setpoint-doloop).
                 .assign => |aa| if (aa.value.* == .variable and eqi(aa.value.variable, "_setobs_")) {
                     self.nobs_var = aa.target;
+                    self.nobs_assigns += 1; // STAT-SETEND-001: setStaticNobs must map every one
                     try self.retained.append(self.arena, aa.target); // survive the per-iter reset
                     // PERF-loadrowdual: `_setobs_` itself is stamped once per
                     // source (stampObs), so it too must survive the reset.
@@ -1796,6 +1918,28 @@ pub const Executor = struct {
         return null;
     }
 
+    fn firstTopInput(program: ast.Program) ?usize {
+        for (program, 0..) |*s, i| if (s.* == .input) return i;
+        return null;
+    }
+
+    /// STAT-PDVORDER-001: true when any INPUT statement sits in the step,
+    /// top level or nested in IF/ELSE/DO bodies (the shapes declareStmt walks).
+    fn anyInput(program: ast.Program) bool {
+        for (program) |*s| if (stmtHasInput(s)) return true;
+        return false;
+    }
+
+    fn stmtHasInput(s: *const ast.Stmt) bool {
+        return switch (s.*) {
+            .input => true,
+            .if_ => |f| (if (f.then_branch) |b| stmtHasInput(b) else false) or
+                (if (f.else_branch) |b| stmtHasInput(b) else false),
+            .do_ => |d| anyInput(d.body),
+            else => false,
+        };
+    }
+
     fn hasInputStmt(s: *const ast.Stmt) bool {
         return switch (s.*) {
             .set, .merge, .update, .modify => true,
@@ -1808,18 +1952,170 @@ pub const Executor = struct {
         };
     }
 
+    /// STAT-PDVORDER-001: mark which `declared` entries the declare walk seeds
+    /// (walk_pos and named by some `.length_pos` node, top level or nested).
+    fn planWalkDecls(self: *Executor, program: ast.Program) Error!void {
+        self.decl_walk = try self.arena.alloc(bool, self.declared.len);
+        self.decl_done = try self.arena.alloc(bool, self.declared.len);
+        @memset(self.decl_done, false);
+        // A decl before the step's first SET is walk-seeded only from the
+        // pre-input prefix (still ahead of the source columns, so the lenient
+        // schema-pin and the GH#69/#70 checks see it first; SAS 9.4: `x=1;
+        // length q 8; set a;` -> x q c i). One inside the SET's own top-level
+        // statement (a DOW body) keeps the pre-pass.
+        const prefix = program[0 .. firstInputStmt(program) orelse program.len];
+        for (self.declared, 0..) |dv, k| self.decl_walk[k] = dv.walk_pos and (if (dv.after_set)
+            lengthPosNames(program, dv.name)
+        else
+            lengthPosNames(prefix, dv.name));
+    }
+
+    fn lengthPosNames(program: ast.Program, name: []const u8) bool {
+        for (program) |*s| if (stmtLengthPosNames(s, name)) return true;
+        return false;
+    }
+
+    fn stmtLengthPosNames(s: *const ast.Stmt, name: []const u8) bool {
+        return switch (s.*) {
+            .length_pos => |names| for (names) |n| {
+                if (eqi(n, name)) break true;
+            } else false,
+            .format => |items| for (items) |it| {
+                if (it.fmt.len > 0 and it.fmt[0] == 2 and eqi(it.name, name)) break true;
+            } else false,
+            .if_ => |f| (if (f.then_branch) |b| stmtLengthPosNames(b, name) else false) or
+                (if (f.else_branch) |b| stmtLengthPosNames(b, name) else false),
+            .do_ => |d| lengthPosNames(d.body, name),
+            else => false,
+        };
+    }
+
+    /// STAT-PDVORDER-001: seed walk decl `k` at the current walk position.
+    /// After a SET the source columns are already in the PDV (the pre-pass used
+    /// to seed the decl BEFORE them), so the two checks seedColumnsOf ran with
+    /// the decl first are repeated here with the column first: a char LENGTH
+    /// on a numeric source column is the fatal GH#70 conflict, and a numeric
+    /// LENGTH differing from a source's carried byte-length warns (GH#72
+    /// analogue) — the declared length still wins, as before.
+    fn seedWalkDecl(self: *Executor, k: usize) Error!void {
+        self.decl_done[k] = true;
+        const dv = self.declared[k];
+        if (dv.after_set) if (self.pdv.indexOf(dv.name)) |i| {
+            const vr = self.pdv.vars.items[i];
+            const clash = !vr.guessed and vr.type != dv.type;
+            if (clash) {
+                // SAS 9.4 (run 2026-11-29): `set a; length i $3;` with i numeric
+                // and `set a; length c 4;` with c character both stop the step.
+                if (dv.type == .char)
+                    self.diags.report(.err, 0, "Character length cannot be used with numeric variable {s}.", .{dv.name}) catch {}
+                else
+                    self.diags.report(.err, 0, "Numeric length cannot be used with character variable {s}.", .{dv.name}) catch {};
+                // one ERROR per variable: its char sentinel + late copy share it
+                for (self.declared, 0..) |o, j| if (eqi(o.name, dv.name)) {
+                    self.decl_done[j] = true;
+                };
+                return;
+            }
+            if (dv.type == .num and vr.type == .num and dv.len >= 3 and dv.len < 8 and vr.numlen > 0 and vr.numlen != dv.len)
+                self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{dv.name}) catch {};
+        };
+        try self.seedDeclVar(dv);
+    }
+
+    /// STAT-PDVORDER-001: seed every not-yet-seeded walk decl named `n`.
+    fn seedWalkName(self: *Executor, n: []const u8) Error!void {
+        if (self.decl_walk.len != self.declared.len) return; // no plan (not run())
+        for (self.declared, 0..) |dv, k|
+            if (self.decl_walk[k] and !self.decl_done[k] and eqi(dv.name, n)) try self.seedWalkDecl(k);
+    }
+
+    fn countSourceStmts(s: *const ast.Stmt) usize {
+        return switch (s.*) {
+            .set, .merge, .update, .modify => 1,
+            .if_ => |f| (if (f.then_branch) |b| countSourceStmts(b) else 0) +
+                (if (f.else_branch) |b| countSourceStmts(b) else 0),
+            .do_ => |d| blk: {
+                var n: usize = 0;
+                for (d.body) |*b| n += countSourceStmts(b);
+                break :blk n;
+            },
+            else => 0,
+        };
+    }
+
     fn declareStmt(self: *Executor, s: *const ast.Stmt) Error!void {
         switch (s.*) {
+            .set, .merge, .update, .modify => self.src_seen += 1,
+            else => {},
+        }
+        switch (s.*) {
+            .length_pos => |names| for (names) |n| try self.seedWalkName(n),
             // `_infile_ = …` (BUG-infilevarnoop): an automatic, not an ordinary
             // PDV var — route through the ONE recogniser so refs_infile is set
             // even when the assignment sits on a dead branch.
+            // STAT-DATASET-003: INPUT defines its variables at its own position.
+            .input => |items| for (items) |it| {
+                if (it.name.len == 0) continue; // pointer controls (BUG-inputptrvar)
+                _ = try self.pdv.define(it.name, it.type);
+            },
             .assign => |aa| {
                 if (eqi(aa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(aa.target, self.staticType(aa.value));
+                // STAT-ARRAYLIST-001: SAS 9.4 `a=1; t=nmiss(of _numeric_);` -> 1,
+                // so the target is defined before the list resolves.
+                try self.freezeOfLists(aa.value);
             },
             .substr_assign => |sa| {
                 if (eqi(sa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(sa.target, .char);
+                try self.freezeOfLists(sa.pos);
+                if (sa.len) |l| try self.freezeOfLists(l);
+                try self.freezeOfLists(sa.value);
+            },
+            .array_assign => |aa| {
+                try self.freezeOfLists(aa.array.index);
+                try self.freezeOfLists(aa.value);
+            },
+            .call_ => |c| {
+                // CALL routines other than MISSING with a special list are not
+                // SAS-verified here (STAT-ARRAYLIST-001) — loud, not a guess.
+                if (!eqi(c.name, "missing")) for (c.args) |*a| if (a.* == .variable and specialVarList(a.variable) != null) {
+                    diag.markGap();
+                    self.diags.report(.err, 0, "CALL {s} with OF {s} is not supported by opensas.", .{ c.name, a.variable }) catch {};
+                } else if (isOfRange(a)) {
+                    // STAT-NAMERANGE-001: only CALL MISSING is SAS-verified.
+                    diag.markGap();
+                    return self.diags.fail(error.ExecError, 0, "CALL {s} with an OF name range list ({s} through {s}) is not supported by opensas.", .{ c.name, a.call.args[0].str, a.call.args[1].str });
+                };
+                try self.freezeOfArgs(c.args);
+            },
+            .where_ => |e| try self.freezeOfLists(e),
+            // STAT-ARRAYLIST-001 (SAS 9.4 runs): `put _all_;` lists the whole PDV
+            // (handled at run time); `put _numeric_;` / `put _character_;` are
+            // ERRORs; `put (_all_) (=);` lists only the variables defined so far
+            // (no automatics). A special list under a format list is a gap.
+            .put => |items| for (items) |it| switch (it) {
+                .variable => |v| if (specialVarList(v.name)) |kind| {
+                    if (v.fmt != null) {
+                        diag.markGap();
+                        self.diags.report(.err, 0, "PUT ({s}) with a format list is not supported by opensas.", .{v.name}) catch {};
+                    } else if (kind != .all) {
+                        self.diags.report(.err, 0, "Cannot use {s} as a variable name.", .{v.name}) catch {};
+                    }
+                },
+                .named => |n| if (specialVarList(n.name)) |kind| {
+                    try self.special_snaps.put(self.arena, @intFromPtr(n.name.ptr), try self.specialSnapshot(kind));
+                } else if (n.name.len > 0 and n.name[0] == 3) {
+                    // STAT-NAMERANGE-001: `put (a--b) (=);` at this statement.
+                    var parts = std.mem.splitScalar(u8, n.name[1..], 0);
+                    const first = parts.next() orelse "";
+                    const last = parts.next() orelse "";
+                    try self.special_snaps.put(self.arena, @intFromPtr(n.name.ptr), try self.rangeMembers(first, last, parts.next() orelse "all"));
+                },
+                .col_expr => |e| try self.freezeOfLists(e),
+                .array_elem => |ae| if (ae.index) |ix| try self.freezeOfLists(ix),
+                else => {},
             },
             .if_ => |f| {
+                try self.freezeOfLists(f.cond);
                 if (f.then_branch) |b| try self.declareStmt(b);
                 if (f.else_branch) |b| try self.declareStmt(b);
             },
@@ -1831,6 +2127,7 @@ pub const Executor = struct {
                     // numeric missing on dead-branch rows, so `"Z"||a1` rendered
                     // "Z." instead of "Z" (BUG-doindexchar, gen2 AE AEACNOTH).
                     .list => |l| _ = try self.pdv.declare(l.name, if (l.specs.len > 0) self.staticType(l.specs[0].start) else .num),
+                    .while_, .until_ => |e| try self.freezeOfLists(e),
                     else => {},
                 }
                 try self.declareVars(d.body);
@@ -1840,13 +2137,33 @@ pub const Executor = struct {
             // alone does not settle a type we'd want to guess from). ATTRIB informat=
             // items ride with a \x01 sentinel (BUG-attribinformat) — unwrap for `$`.
             .format, .informat => |items| for (items) |it| {
+                // STAT-PDVORDER-001: an ATTRIB LENGTH= position marker — seed
+                // that name's LENGTH declaration here, nothing else.
+                if (it.fmt.len > 0 and it.fmt[0] == 2) {
+                    try self.seedWalkName(it.name);
+                    continue;
+                }
                 // `_ALL_`/`_NUMERIC_`/`_CHARACTER_` are name lists, not variables
                 // (BUG-speciallistphantom, GH#79) — the same guard the .retain arm
                 // below runs, so no phantom column is declared for the keyword.
                 // scan() kept the item; expandSpecialFormats maps it to the PDV
                 // members once the compile-time PDV is complete.
-                if (specialVarList(it.name) != null) continue;
-                if (it.fmt.len > 0 and it.fmt[0] == 0) continue;
+                if (specialVarList(it.name)) |kind| {
+                    // STAT-ARRAYLIST-001: FORMAT/INFORMAT/ATTRIB `_numeric_` cover
+                    // the variables defined so far (SAS 9.4: `a=1; format _numeric_
+                    // 6.2; b=2;` -> a F6.2, b BEST12.). ponytail: the LABEL
+                    // statement form `label _numeric_='x';` is a SAS ERROR ("Cannot
+                    // use _numeric_ as a variable name.") but rides the same \x00
+                    // item as the valid `attrib _all_ label=' ';`, so both expand.
+                    try self.special_snaps.put(self.arena, @intFromPtr(it.name.ptr), try self.specialSnapshot(kind));
+                    continue;
+                }
+                // STAT-PDVORDER-001: LABEL / ATTRIB LABEL= positions the var
+                // without defining it (SAS: `label q='l'; x=1; input p q;` -> q x p).
+                if (it.fmt.len > 0 and it.fmt[0] == 0) {
+                    _ = try self.pdv.reserve(it.name);
+                    continue;
+                }
                 const spec = if (it.fmt.len > 0 and it.fmt[0] == 1) it.fmt[1..] else it.fmt;
                 const rides_informat = it.fmt.len > 0 and it.fmt[0] == 1; // ATTRIB informat= — read side, unchecked here
                 // NOTE-fmtnumoncharcoerce: a display format whose type
@@ -1879,13 +2196,25 @@ pub const Executor = struct {
             .retain => |items| for (items) |it| {
                 // a special name LIST (`_numeric_` &c.) is not a variable —
                 // expandSpecialVarLists maps it to PDV members (BUG-retainspecial).
-                if (specialVarList(it.name) != null) continue;
+                // STAT-ARRAYLIST-001: the members defined so far (SAS 9.4: `if k=1
+                // then a=5; retain _numeric_; if k=1 then c=7;` retains a, not c).
+                if (specialVarList(it.name)) |kind| {
+                    try self.special_snaps.put(self.arena, @intFromPtr(it.name.ptr), try self.specialSnapshot(kind));
+                    continue;
+                }
+                // ponytail (STAT-PDVORDER-001): SAS does not output a RETAIN-only
+                // var (`retain q; x=1;` -> x) but outputs it once anything names
+                // it — VNAME/VLABEL/VVALUE args and `q:` lists included, which the
+                // reference walk does not see — so it stays declared (output) here.
                 _ = try self.pdv.declare(it.name, if (it.init) |e| self.staticType(e) else .num);
             },
             // an ARRAY declares all its members (scan() already hard-defines the
             // `$` ones; declare is a no-op there and guesses num for the rest)
             .array => |decl| {
                 try self.checkArrayTypes(decl);
+                if (decl.range) |spec| {
+                    try self.freezeRangeArray(decl.name, spec);
+                } else if (decl.special) |kind| try self.freezeSpecialArray(decl.name, kind);
                 for (decl.elements) |e| {
                     _ = try self.pdv.declare(e, decl.type);
                 }
@@ -1919,6 +2248,134 @@ pub const Executor = struct {
             },
             else => {},
         }
+    }
+
+    /// STAT-ARRAYLIST-001: the `_numeric_`/`_character_`/`_all_` members at this
+    /// point of the declare walk — every variable defined so far, in PDV order
+    /// (SAS 9.4 runs: assignments, SET/MERGE/INPUT columns, LENGTH, RETAIN,
+    /// FORMAT, ARRAY members and a LABEL-positioned name count — the latter as
+    /// numeric; `_N_`, `_ERROR_`, FIRST./LAST., IN= and END= flags do not).
+    fn specialSnapshot(self: *Executor, kind: ast.SpecialArr) Error![]const []const u8 {
+        if (self.special_snap_gap == null and self.src_total > 0 and self.src_seen < self.src_total)
+            self.special_snap_gap = "a SET/MERGE/UPDATE statement after the list beside another source";
+        if (self.special_snap_gap) |why| {
+            diag.markGap();
+            self.diags.report(.err, 0, "a _NUMERIC_/_CHARACTER_/_ALL_ list in a step with {s} is not supported by opensas (the list's members at its statement are not tracked there).", .{why}) catch {};
+        }
+        var out: std.ArrayList([]const u8) = .empty;
+        for (self.pdv.vars.items) |v| {
+            if (eval.isAutoVar(v.name) or eqi(v.name, "_iorc_") or eqi(v.name, "_infile_")) continue;
+            if (self.isFlagVar(v.name)) continue;
+            const num = v.type == .num;
+            const match = switch (kind) { .all => true, .numeric => num, .character => !num };
+            if (match) try out.append(self.arena, v.name);
+        }
+        return out.toOwnedSlice(self.arena);
+    }
+
+    /// IN=/END= flags are temporary automatics, never special-list members
+    /// (SAS 9.4: `set one(in=ina) end=eof; array nn{*} _numeric_;` -> dim 2).
+    fn isFlagVar(self: *Executor, name: []const u8) bool {
+        for (self.uninit_exempt.items) |n| if (eqi(n, name)) return true;
+        if (self.set_end_var) |e| if (eqi(e, name)) return true;
+        for (self.infile_specs.items) |sp| if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
+        for (self.extra_sets.items) |es| if (es.end_var) |e| if (eqi(e, name)) return true;
+        return false;
+    }
+
+    /// STAT-NAMERANGE-001: `array q{*} a--b;` — the range at this statement
+    /// (SAS 9.4: same errors as an OF list; a mixed-type `--` range is the
+    /// same-type ERROR; a failed range warns of zero elements).
+    fn freezeRangeArray(self: *Executor, name: []const u8, spec: []const u8) Error!void {
+        var it = std.mem.splitScalar(u8, spec, 0);
+        const first = it.next() orelse "";
+        const last = it.next() orelse "";
+        const kind = it.next() orelse "all";
+        const names = try self.rangeMembers(first, last, kind);
+        try self.freezeArrayNames(name, if (eqi(kind, "all")) .all else .numeric, names);
+    }
+
+    fn freezeSpecialArray(self: *Executor, name: []const u8, kind: ast.SpecialArr) Error!void {
+        try self.freezeArrayNames(name, kind, try self.specialSnapshot(kind));
+    }
+
+    fn freezeArrayNames(self: *Executor, name: []const u8, kind: ast.SpecialArr, names: []const []const u8) Error!void {
+        if (kind == .all) {
+            var saw_num = false;
+            var saw_char = false;
+            for (names) |n| if (self.pdv.indexOf(n)) |i| {
+                if (self.pdv.vars.items[i].type == .char) saw_char = true else saw_num = true;
+            };
+            if (saw_num and saw_char)
+                self.diags.report(.err, 0, "All variables in array list must be the same type, i.e., all numeric or character.", .{}) catch {};
+        }
+        if (names.len == 0) self.diags.warn(0, "Defining an array with zero elements.", .{}) catch {};
+        try self.pdv.frozen_arrays.put(self.arena, try std.ascii.allocLowerString(self.arena, name), names);
+    }
+
+    /// Freeze every `of _numeric_`-style argument of the calls inside `e`.
+    fn freezeOfLists(self: *Executor, e: *const ast.Expr) Error!void {
+        switch (e.*) {
+            .call => |c| try self.freezeOfArgs(c.args),
+            .unary => |u| try self.freezeOfLists(u.operand),
+            .binary => |b| {
+                try self.freezeOfLists(b.lhs);
+                try self.freezeOfLists(b.rhs);
+            },
+            .array_ref => |ar| try self.freezeOfLists(ar.index),
+            else => {},
+        }
+    }
+
+    fn freezeOfArgs(self: *Executor, args: []const ast.Expr) Error!void {
+        for (args) |*arg| {
+            if (isOfRange(arg)) {
+                try self.pdv.frozen_of.put(self.arena, @intFromPtr(arg), try self.rangeSnapshot(arg.call.args));
+                continue;
+            }
+            if (arg.* == .variable) if (specialVarList(arg.variable)) |kind| {
+                try self.pdv.frozen_of.put(self.arena, @intFromPtr(arg), try self.specialSnapshot(kind));
+                continue;
+            };
+            try self.freezeOfLists(arg);
+        }
+    }
+
+    /// STAT-NAMERANGE-001: the members of `of a--b` (`a-numeric-b`,
+    /// `a-character-b`) at this point of the declare walk — the variables from
+    /// `a` through `b` in order of definition, as far as defined before the
+    /// statement (SAS 9.4 runs: `x=1; a=1; y=2; sum(of x--y)` = 4; `length y
+    /// 8; x=1; a=4; sum(of y--a)` = 5; an end defined later, or before the
+    /// start, is `b does not follow a ...`; an unknown start is `Variable a
+    /// cannot be found ...`; both compile ERRORs that stop the step).
+    fn rangeSnapshot(self: *Executor, args: []const ast.Expr) Error![]const []const u8 {
+        return self.rangeMembers(args[0].str, args[1].str, args[2].str);
+    }
+
+    fn rangeMembers(self: *Executor, first: []const u8, last: []const u8, kind: []const u8) Error![]const []const u8 {
+        const all = try self.specialSnapshot(.all);
+        // A compile ERROR: reported, and the hasStepErrors gate after the
+        // declare walk stops this step before any observation (SAS 9.4 runs
+        // the following steps).
+        const lo = for (all, 0..) |n, k| {
+            if (eqi(n, first)) break k;
+        } else {
+            try self.diags.report(.err, 0, "Variable {s} cannot be found on the list of previously defined variables.", .{first});
+            return &.{};
+        };
+        const hi = for (all[lo..], lo..) |n, k| {
+            if (eqi(n, last)) break k;
+        } else {
+            try self.diags.report(.err, 0, "{s} does not follow {s} on the list of previously defined variables.", .{ last, first });
+            return &.{};
+        };
+        var out: std.ArrayList([]const u8) = .empty;
+        for (all[lo .. hi + 1]) |n| {
+            const num = if (self.pdv.indexOf(n)) |vi| self.pdv.vars.items[vi].type == .num else true;
+            if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                try out.append(self.arena, n);
+        }
+        return out.toOwnedSlice(self.arena);
     }
 
     /// True when `name` has a numeric LENGTH/ATTRIB declaration in this step —
@@ -2008,19 +2465,87 @@ pub const Executor = struct {
     /// runtime sites stay as the FALLBACK for shapes the walk cannot see: a
     /// var whose compile-time type GUESS says numeric, corrected to char only
     /// by an earlier runtime store.
-    fn stampTextualWidths(self: *Executor, program: ast.Program) void {
-        for (program) |*s| self.stampTextualStmt(s);
+    fn stampTextualWidths(self: *Executor, program: ast.Program) Error!void {
+        var w: TextualWalk = .{};
+        for (program) |*s| try self.stampTextualStmt(s, &w);
     }
 
-    fn stampTextualStmt(self: *Executor, s: *const ast.Stmt) void {
+    /// STAT-VARATTR-001: source-order state of stampTextualWidths' walk.
+    const TextualWalk = struct {
+        assigned: std.ArrayList([]const u8) = .empty, // assignment targets seen so far
+        mentioned: std.ArrayList([]const u8) = .empty, // vars a statement already created
+        // char FORMAT/INFORMAT statements that CREATE their variable (no earlier
+        // mention), name → spec width: `format q $5.; y=q;` → y $5 (SAS 9.4 run).
+        fmt_created: std.ArrayList(struct { name: []const u8, w: usize }) = .empty,
+
+        fn has(list: []const []const u8, name: []const u8) bool {
+            for (list) |n| if (eqi(n, name)) return true;
+            return false;
+        }
+        fn fmtWidth(self: *const TextualWalk, name: []const u8) ?usize {
+            for (self.fmt_created.items) |f| if (eqi(f.name, name)) return f.w;
+            return null;
+        }
+    };
+
+    /// FORMAT/INFORMAT arm of the walk: a char spec with a width creates a var
+    /// not mentioned by an earlier statement. Only in steps without SET/MERGE/
+    /// UPDATE/MODIFY: a source column is created by that statement, whatever
+    /// the textual order, and its length is the column's (ponytail: the walk
+    /// does not model which source columns exist, so it stays out).
+    fn walkFmtItems(self: *Executor, items: []const ast.FormatItem, w: *TextualWalk) Error!void {
+        const has_src = self.set_names != null or self.merge_names != null or
+            self.update_names != null or self.modify_names != null;
+        for (items) |it| {
+            if (!has_src and !TextualWalk.has(w.mentioned.items, it.name) and w.fmtWidth(it.name) == null) {
+                const ps = format.parseSpec(it.fmt);
+                if (ps.is_char and ps.w > 0) {
+                    try w.fmt_created.append(self.arena, .{ .name = it.name, .w = ps.w });
+                    // the created var's own storage length too: `format q $5.;
+                    // q='abcdefgh';` stores 'abcde', vlength 5 (SAS 9.4 run)
+                    if (self.pdv.indexOf(it.name)) |vi| {
+                        const vr = &self.pdv.vars.items[vi];
+                        if (vr.type == .char and vr.len == 0 and ps.w <= pdv_mod.max_char_len) vr.len = ps.w;
+                    }
+                }
+            }
+            try w.mentioned.append(self.arena, it.name);
+        }
+    }
+
+    fn stampTextualStmt(self: *Executor, s: *const ast.Stmt, w: *TextualWalk) Error!void {
         switch (s.*) {
             // The runtime assignment site's exact predicate, moved to compile
             // time: a BARE `.str` RHS to a named target. `a{i}='x'` rides
             // .array_assign (an ARRAY member's width comes from the ARRAY
             // statement's $w, never an init literal) and `_infile_`'s width
             // is the LRECL — both excluded there, both excluded here.
-            .assign => |a| if (a.value.* == .str and !eqi(a.target, "_infile_"))
-                self.pdv.stampLiteralLen(a.target, a.value.str),
+            .assign => |a| {
+                if (a.value.* == .str and !eqi(a.target, "_infile_")) {
+                    self.pdv.stampLiteralLen(a.target, a.value.str);
+                } else if (a.value.* == .variable and !eqi(a.target, "_infile_") and
+                    !TextualWalk.has(w.assigned.items, a.target))
+                {
+                    // STAT-VARATTR-001: `y = q;` (parentheses are transparent in the
+                    // AST) where q is a character variable with a known length — from
+                    // LENGTH/ATTRIB, a SET source, a literal, a creating char
+                    // FORMAT/INFORMAT or an earlier such copy — gives an undeclared y
+                    // q's length, and later stores truncate at it (SAS 9.4 runs:
+                    // `length q $3; y=q; y='abcdefgh';` → vlength 3, y='abc'; also
+                    // inside DO and a dead IF branch). Only the target's FIRST
+                    // textual assignment counts (SAS's first-reference rule): a
+                    // computed earlier RHS keeps its own (unmodelled) width.
+                    const src = a.value.variable;
+                    if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
+                        try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                }
+                try w.assigned.append(self.arena, a.target);
+                try w.mentioned.append(self.arena, a.target);
+            },
+            .format => |items| try self.walkFmtItems(items, w),
+            .informat => |items| try self.walkFmtItems(items, w),
+            .input => |items| for (items) |it| if (it.name.len > 0) try w.mentioned.append(self.arena, it.name),
+            .array => |ad| try w.mentioned.appendSlice(self.arena, ad.elements),
             // A char-literal RETAIN init stamps at its SOURCE position: ahead
             // of any assignment written before the statement (GH#31's p7),
             // behind any written after it (p5) — first textual occurrence
@@ -2031,13 +2556,14 @@ pub const Executor = struct {
             .retain => |items| for (items) |it| {
                 if (it.init) |e| if (e.* == .str and specialVarList(it.name) == null)
                     self.pdv.stampLiteralLen(it.name, e.str);
+                try w.mentioned.append(self.arena, it.name);
             },
             // then before else — the order the source spells them
             .if_ => |f| {
-                if (f.then_branch) |b| self.stampTextualStmt(b);
-                if (f.else_branch) |b| self.stampTextualStmt(b);
+                if (f.then_branch) |b| try self.stampTextualStmt(b, w);
+                if (f.else_branch) |b| try self.stampTextualStmt(b, w);
             },
-            .do_ => |d| for (d.body) |*b| self.stampTextualStmt(b),
+            .do_ => |d| for (d.body) |*b| try self.stampTextualStmt(b, w),
             else => {},
         }
     }
@@ -2125,7 +2651,7 @@ pub const Executor = struct {
             .put => |items| for (items) |it| switch (it) {
                 .variable => |v| if (specialPutList(v.name) == null and !eqi(v.name, "_page_"))
                     try self.maybeNoteUninit(v.name, noted),
-                .named => |n| if (specialPutList(n.name) == null and !eqi(n.name, "_page_"))
+                .named => |n| if (specialPutList(n.name) == null and !eqi(n.name, "_page_") and !(n.name.len > 0 and n.name[0] == 3))
                     try self.maybeNoteUninit(n.name, noted),
                 .array_elem => |ae| if (ae.index) |ix| try self.uninitScanExpr(ix, noted),
                 else => {},
@@ -2233,7 +2759,14 @@ pub const Executor = struct {
         // defined here (blank until the first INPUT publishes the buffer) so a
         // read never fabricates a bogus NUMERIC `.` + this NOTE.
         if (eqi(name, "_infile_")) return self.useInfileVar();
-        if (self.pdv.indexOf(name) != null) return; // assigned/INPUT/retained/SET/MERGE'd → known
+        if (self.pdv.indexOf(name)) |i| { // assigned/INPUT/retained/SET/MERGE'd → known
+            // STAT-PDVORDER-001: a read defines a var a LABEL only positioned
+            // (SAS 9.4: `label q='l'; x=1; y=q;` -> q x y) and, never assigned,
+            // it still gets SAS's uninitialized NOTE (same run) — fall through.
+            if (!self.pdv.vars.items[i].reserved) return;
+            self.pdv.vars.items[i].reserved = false;
+        }
+
         // Automatics never note: _N_, _ERROR_, _IORC_, the parser's _setobs_
         // helper, and the SET end=/point= option vars (populated at runtime, so
         // absent from the compile-time PDV this pass sees).
@@ -2264,6 +2797,7 @@ pub const Executor = struct {
             // not a BY var's flag → fall through to the uninitialized NOTE
         }
         if (self.set_end_var) |ev| if (eqi(name, ev)) return;
+        for (self.extra_end_vars.items) |ev| if (eqi(name, ev)) return;
         if (self.set_point_var) |pv| if (eqi(name, pv)) return;
         for (self.uninit_exempt.items) |x| if (eqi(name, x)) return; // in= flags + hash targets (BUG-spuriousnote)
         for (noted.items) |n| if (eqi(n, name)) return; // once per var
@@ -2356,9 +2890,15 @@ pub const Executor = struct {
     /// SET-only: on MERGE/UPDATE the sentinel stays in the list so it still
     /// fails loud downstream (POINT=+BY is not meaningful SAS).
     fn extractSetOptions(self: *Executor, program: ast.Program) Error!void {
-        self.set_names = try self.stripSourceOpts(self.set_names, true);
-        self.merge_names = try self.stripSourceOpts(self.merge_names, false);
-        self.update_names = try self.stripSourceOpts(self.update_names, false);
+        // STAT-SETEND-001: only the DRIVER's END= lands in set_end_var. A
+        // top-level SET beside a MERGE/UPDATE/MODIFY driver is an extra (it is
+        // re-stripped per node in the walk below), so its END= must not become
+        // the driver's flag.
+        const set_drives = self.merge_names == null and self.update_names == null and self.modify_names == null;
+        var throwaway: ?[]const u8 = null;
+        self.set_names = try self.stripSourceOpts(self.set_names, true, if (set_drives) &self.set_end_var else &throwaway);
+        self.merge_names = try self.stripSourceOpts(self.merge_names, false, &self.set_end_var);
+        self.update_names = try self.stripSourceOpts(self.update_names, false, &self.set_end_var);
         // BUG-nestedsetopts: a NESTED (IF-branch) source never registers in
         // set_names (BUG-nestedsetdriver), so its end=/point= sentinels were
         // never extracted — `do until(e); if 1 then set a end=e; end;` never
@@ -2511,10 +3051,16 @@ pub const Executor = struct {
                         return self.diags.fail(error.ExecError, 0, "END= cannot be used with POINT=", .{});
                     self.set_point_node = s;
                 }
-                const clean = (try self.stripSourceOpts(expanded, true)).?; // non-null in, non-null out
+                var node_end: ?[]const u8 = null;
+                const clean = (try self.stripSourceOpts(expanded, true, &node_end)).?; // non-null in, non-null out
                 if (self.set_names == null and (in_dow or self.set_point_var != null)) {
                     self.set_names = clean; // nested-only source that must drive
+                    if (node_end) |ev| self.set_end_var = ev;
                     return;
+                }
+                if (node_end) |ev| {
+                    try self.extra_end_vars.append(self.arena, ev);
+                    try self.extra_end_by_node.put(self.arena, s, ev);
                 }
                 try self.extra_src_names.put(self.arena, s, clean);
             },
@@ -2541,7 +3087,7 @@ pub const Executor = struct {
         try self.drops.append(self.arena, name);
     }
 
-    fn stripSourceOpts(self: *Executor, maybe: ?[]const []const u8, is_set: bool) Error!?[]const []const u8 {
+    fn stripSourceOpts(self: *Executor, maybe: ?[]const []const u8, is_set: bool, end_out: *?[]const u8) Error!?[]const []const u8 {
         const names = maybe orelse return maybe;
         var real: std.ArrayList([]const u8) = .empty;
         for (names) |nm| {
@@ -2549,7 +3095,7 @@ pub const Executor = struct {
                 const body = nm[1..]; // "end=e" or "point=i"
                 const eq = std.mem.indexOfScalar(u8, body, '=') orelse continue;
                 if (eqi(body[0..eq], "end")) {
-                    self.set_end_var = body[eq + 1 ..];
+                    end_out.* = body[eq + 1 ..];
                     try self.drops.append(self.arena, body[eq + 1 ..]); // end= var is temporary
                     continue;
                 }
@@ -2645,6 +3191,10 @@ pub const Executor = struct {
         const mode = if (self.infile) |inf| inf.overflow else .flowover;
         const patched = try self.patchInformats(items);
         const hold = inputHold(patched);
+        // STAT-INPUT-001: DATALINES/CARDS records read as 80-column card images.
+        io.card_image = if (self.infile) |inf| inf.inline_data else true;
+        if (io.card_image) try io.setCardBlock(self.arena, full);
+        defer io.card_image = false;
         // Resume mid-record only when the line is currently held; a fresh read starts
         // at column 0 (readList tokenizes lines[cur] from the start with pos = 0).
         const continuing = self.li.hold_iter or self.li.hold_across;
@@ -2765,6 +3315,7 @@ pub const Executor = struct {
                             self.li.eof = true;
                             return .stop;
                         }
+                        try io.checkOldLine(self.pdv, patched, rec, r); // STAT-INPUT-001
                         rec = r;
                         hi = @max(hi, rec);
                     }
@@ -3036,7 +3587,15 @@ pub const Executor = struct {
                 // `\x00end=e`, which leaked into "File  end=e does not exist".
                 const names = self.extra_src_names.get(s) orelse node_names;
                 var dss: std.ArrayList(*Dataset) = .empty;
+                var invs: std.ArrayList(?[]const u8) = .empty;
                 for (names) |name| {
+                    // STAT-SETEND-001: this statement's own IN= flags.
+                    const iv = try self.inVarOf(name);
+                    if (iv) |v| {
+                        try self.extra_end_vars.append(self.arena, v);
+                        try self.drops.append(self.arena, v);
+                    }
+                    try invs.append(self.arena, iv);
                     if (try self.resolveDataset(name, true, null)) |src| {
                         try dss.append(self.arena, src);
                         try self.seedColumnsOf(src);
@@ -3048,7 +3607,7 @@ pub const Executor = struct {
                         return error.ExecError;
                     }
                 }
-                try self.extra_sets.append(self.arena, .{ .node = s, .dss = dss.items, .slots = try self.slotsOf(dss.items) });
+                try self.extra_sets.append(self.arena, .{ .node = s, .dss = dss.items, .slots = try self.slotsOf(dss.items), .end_var = self.extra_end_by_node.get(s), .in_vars = invs.items });
             },
             // Recurse into IF branches and DO bodies so a conditional SET is
             // found. A source inside a DO body is NESTED (never the driver),
@@ -3096,7 +3655,12 @@ pub const Executor = struct {
             .modify => |n| n,
             else => return,
         };
-        names = (try self.stripSourceOpts(names, false)).?; // end= shares the one end flag
+        // STAT-SETEND-001: a nested MERGE/UPDATE's END= is its OWN flag (0
+        // until that node reads — and reaching the node fails loud today,
+        // BUG-mergebesideset), never the driver's.
+        var node_end: ?[]const u8 = null;
+        names = (try self.stripSourceOpts(names, false, &node_end)).?;
+        if (node_end) |ev| try self.extra_end_vars.append(self.arena, ev);
         const needs_by = s.* == .update or (s.* == .modify and names.len >= 2);
         if (needs_by and self.by_vars == null)
             return self.diags.fail(error.ExecError, 0, "The BY statement is required for the UPDATE statement", .{});
@@ -3115,6 +3679,72 @@ pub const Executor = struct {
         }
     }
 
+    /// STAT-SETEND-001: give every NOBS= variable its OWN statement's count, once,
+    /// before the first iteration. The parser injects `v = _setobs_` right after
+    /// the TOP-LEVEL statement that carries the NOBS=, so each run of those
+    /// assignments belongs to the one source statement inside the preceding
+    /// top-level statement. Anything that does not map one-to-one (two sources
+    /// in one top-level block, an assignment the walk cannot place) fails loud.
+    /// Textual order: a repeated name ends with the LAST statement's count
+    /// (SAS 9.4 verified both ways).
+    fn setStaticNobs(self: *Executor, program: ast.Program) Error!void {
+        self.nobs_static = true;
+        var mapped: usize = 0;
+        var i: usize = 0;
+        while (i < program.len) : (i += 1) {
+            var j = i + 1;
+            while (j < program.len and isNobsAssign(&program[j])) j += 1;
+            if (j == i + 1) continue;
+            var nodes: std.ArrayList(*const ast.Stmt) = .empty;
+            try collectSourceNodes(self.arena, &program[i], &nodes);
+            if (nodes.items.len != 1)
+                return failGap(self.diags, "NOBS= on a statement block holding {d} SET/MERGE/UPDATE statements is not supported yet", .{nodes.items.len});
+            const n = try self.stmtNobs(nodes.items[0]);
+            for (program[i + 1 .. j]) |st| {
+                try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(n) });
+                try self.dropSetControlTemp(st.assign.target);
+                mapped += 1;
+            }
+            i = j - 1;
+        }
+        if (mapped != self.nobs_assigns)
+            return failGap(self.diags, "NOBS= inside a DO block beside another SET/MERGE/UPDATE statement is not supported yet", .{});
+    }
+
+    fn isNobsAssign(s: *const ast.Stmt) bool {
+        return s.* == .assign and s.assign.value.* == .variable and eqi(s.assign.value.variable, "_setobs_");
+    }
+
+    fn collectSourceNodes(a: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(*const ast.Stmt)) Error!void {
+        switch (s.*) {
+            .set, .merge, .update, .modify => try out.append(a, s),
+            .if_ => |f| {
+                if (f.then_branch) |b| try collectSourceNodes(a, b, out);
+                if (f.else_branch) |b| try collectSourceNodes(a, b, out);
+            },
+            .do_ => |d| for (d.body) |*b| try collectSourceNodes(a, b, out),
+            else => {},
+        }
+    }
+
+    /// The physical observation count of one source statement's data sets.
+    fn stmtNobs(self: *Executor, node: *const ast.Stmt) Error!usize {
+        const raw: []const []const u8 = switch (node.*) {
+            .set => |n| n,
+            .merge => |n| n,
+            .update => |n| n,
+            .modify => |n| n,
+            else => return 0,
+        };
+        const names = (try self.expandPrefixes(raw)) orelse raw;
+        var n: usize = 0;
+        for (names) |nm| {
+            if (nm.len > 0 and nm[0] == 0) continue; // end=/point=/updatemode= sentinels
+            if (try self.resolveDataset(nm, false, null)) |ds| n += self.physNobs(ds);
+        }
+        return n;
+    }
+
     /// Read the next observation from an executable (non-driver) SET into the PDV
     /// via its own cursor. Sources concatenate (di/ri). SAS: a SET hitting EOF
     /// ends the DATA step at once — the current obs is NOT output, so return .stop.
@@ -3122,11 +3752,19 @@ pub const Executor = struct {
         while (es.di < es.dss.len) {
             const ds = es.dss[es.di];
             if (es.ri < ds.rowCount()) {
+                // STAT-SETEND-001: starting a data set of a multi-data-set
+                // statement resets every variable that statement reads (SAS 9.4:
+                // `set one; set two one;` shows x=. on the read from two).
+                if (es.ri == 0 and es.dss.len > 1) for (es.dss) |d| for (d.columns.items) |c|
+                    try self.pdv.set(c.name, missingOf(c.type));
                 try io.loadRow(self.pdv, ds, es.ri, es.slots[es.di]);
                 try self.stampObs(ds);
                 es.ri += 1;
+                for (es.in_vars, 0..) |iv, d| if (iv) |v|
+                    try self.pdv.set(v, .{ .num = if (d == es.di) 1 else 0 });
                 // end= (BUG-nestedsetopts): 1 when this read was the last obs.
-                if (self.set_end_var != null) try self.setEndFlag(!extraHasMore(es));
+                // STAT-SETEND-001: the statement's OWN END= variable.
+                if (es.end_var) |ev| try self.pdv.set(ev, .{ .num = if (extraHasMore(es)) 0 else 1 });
                 // BUG-nestedsetopts: when the nested SET is the step's ONLY source
                 // the driver is the single-pass .once — `if 1 then set d end=e;`
                 // must iterate until d is exhausted (2 obs), while `if 0 then
@@ -4960,6 +5598,9 @@ pub const Executor = struct {
     fn runStmt(self: *Executor, s: *const ast.Stmt) Error!Flow {
         switch (s.*) {
             .assign => |a| {
+                // STAT-SETEND-001: the parser's `v = _setobs_` NOBS= desugar is
+                // inert once setStaticNobs fixed v per statement.
+                if (self.nobs_static and a.value.* == .variable and eqi(a.value.variable, "_setobs_")) return .normal;
                 // A combinatorics FUNCTION form (rc = allcomb(...)) mutates its variable
                 // args like the CALL routine and returns a status — handle it before the
                 // plain value assignment (Phase-F-final).
@@ -4974,6 +5615,16 @@ pub const Executor = struct {
                     // LRECL, and a short literal assignment must not shrink it.
                     if (a.value.* == .str and !eqi(a.target, "_infile_"))
                         self.pdv.stampLiteralLen(a.target, a.value.str);
+                    // STAT-VARATTR-001: the copy-length fallback for a source whose
+                    // length only exists at run time (an INPUT `$` variable: `input
+                    // r $; z=r;` → z $8, SAS 9.4 run) — only for the pair the
+                    // textual walk recorded as the target's first assignment.
+                    if (a.value.* == .variable) for (self.copy_firsts.items) |cf| {
+                        if (eqi(cf.old, a.target) and eqi(cf.new, a.value.variable)) {
+                            _ = self.pdv.stampCopyLen(a.target, a.value.variable, null);
+                            break;
+                        }
+                    };
                     // `_infile_ = …` also writes through to the held record
                     // (BUG-infilevarnoop). Read the stored cell back so a numeric
                     // RHS applies the PDV's own num→char rendering (compact BEST).
@@ -5134,7 +5785,7 @@ pub const Executor = struct {
             },
             // declaratives and top-level driver readers: consumed by `scan` /
             // loadNext, inert when reached in statement order.
-            .drop, .keep, .rename, .retain, .by, .array, .datalines, .format, .informat, .file => {},
+            .drop, .length_pos, .keep, .rename, .retain, .by, .array, .datalines, .format, .informat, .file => {},
         }
         return .normal;
     }
@@ -5243,8 +5894,33 @@ pub const Executor = struct {
             c.args = resolved;
         }
         if (std.ascii.eqlIgnoreCase(c.name, "missing")) {
-            for (c.args) |arg| switch (arg) {
-                .variable => |name| if (self.pdv.get(name)) |cur| {
+            for (c.args) |*argp| switch (argp.*) {
+                // STAT-NAMERANGE-001: `call missing(of x--y);` (SAS 9.4: x a y
+                // all missing) — the members the declare walk froze.
+                .call => if (isOfRange(argp)) {
+                    const members = self.pdv.frozen_of.get(@intFromPtr(argp)) orelse {
+                        diag.markGap();
+                        return self.diags.fail(error.ExecError, 0, "CALL MISSING: the OF name range list was not resolved at its statement (not supported by opensas here).", .{});
+                    };
+                    for (members) |m| if (self.pdv.get(m)) |cur| {
+                        try self.pdv.set(m, switch (cur) {
+                            .str => .{ .str = "" },
+                            .num => Value.missing,
+                        });
+                    };
+                },
+                // STAT-ARRAYLIST-001: `call missing(of _all_);` blanks the
+                // variables defined before the statement (SAS 9.4: `a=1; call
+                // missing(of _all_); retain b 10;` -> a=. b=10), never a
+                // variable named `_all_`.
+                .variable => |name| if (specialVarList(name) != null) {
+                    for (self.pdv.frozen_of.get(@intFromPtr(argp)) orelse &.{}) |m| if (self.pdv.get(m)) |cur| {
+                        try self.pdv.set(m, switch (cur) {
+                            .str => .{ .str = "" },
+                            .num => Value.missing,
+                        });
+                    };
+                } else if (self.pdv.get(name)) |cur| {
                     try self.pdv.set(name, switch (cur) {
                         .str => .{ .str = "" },
                         .num => Value.missing,
@@ -5848,6 +6524,10 @@ pub const Executor = struct {
     fn callStreamInit(self: *Executor, c: ast.Call) Error!void {
         if (c.args.len < 1) return;
         const v = try self.ev.eval(&c.args[0]);
+        // STAT-RAND-001: SAS 9.4 ignores every STREAMINIT after the first one in
+        // a DATA step, silently (a real run of `streaminit(5); z1=rand('normal');
+        // streaminit(5); z2=rand('normal');` gives z2 = z1's polar partner).
+        if (self.ev.lag.get("\x00rnginit")) |iv| if (iv.items.len > 0) return;
         if (v == .num and !std.math.isNan(v.num)) try self.setRngStream(@intFromFloat(@trunc(v.num)));
     }
 
@@ -6237,7 +6917,7 @@ pub const Executor = struct {
     fn runArrayAssign(self: *Executor, aa: ast.ArrayAssign) Error!void {
         // A special-list array (`array v{*} _numeric_;`) resolves its members from
         // the live PDV so writes bind to the real variables, not phantoms (GH#48).
-        const elements = if (aa.array.special) |k| try eval.specialArrayNames(self.arena, self.pdv, k) else aa.array.elements;
+        const elements = if (aa.array.special) |k| try eval.specialArrayMembers(self.arena, self.pdv, aa.array.name, k) else aa.array.elements;
         const x = toF64(try self.ev.eval(aa.array.index));
         const xf = @floor(x);
         // The parser folds `{lo:hi}` subscripts to 1-based offsets at parse time
@@ -7359,7 +8039,7 @@ pub const Executor = struct {
                 // `put a[i]` (runtime index) / `put a[*]` (every element) — BUG-putarrayref
                 .array_elem => |ae| {
                     // special-list array members come from the live PDV (GH#48)
-                    const elements = if (ae.special) |k| try eval.specialArrayNames(self.arena, self.pdv, k) else ae.elements;
+                    const elements = if (ae.special) |k| try eval.specialArrayMembers(self.arena, self.pdv, ae.name, k) else ae.elements;
                     if (ae.index) |ix| {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
                         if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
@@ -7451,7 +8131,11 @@ pub const Executor = struct {
                 },
                 // `put x=;` — "name=" with no gap before the value, spaced from siblings
                 .named => |n| {
-                    if (specialPutList(n.name)) |kind| {
+                    if (self.special_snaps.get(@intFromPtr(n.name.ptr))) |names| {
+                        // STAT-ARRAYLIST-001: `put (_all_) (=);` — the frozen members
+                        for (names) |nm| if (self.pdv.indexOf(nm)) |vi|
+                            try self.putOneVar(.all, self.pdv.vars.items[vi], &need_space, &owe_blank);
+                    } else if (specialPutList(n.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
                     } else {
                         if (need_space) try self.putWriteByte(sep);
@@ -7862,6 +8546,22 @@ pub const Executor = struct {
         return null;
     }
 
+    /// GATEFIX-1: the ONE exit for a step stopped at compile time. Every output
+    /// the DATA statement names gets the compile-time columns, not only the
+    /// primary: SAS 9.4 creates each NEW member with 0 observations and the
+    /// full PDV (`data c3a c3b; x=1; length q 8; goto nowhere;` -> both have
+    /// x q), and main.zig's commitOut then withholds the ones that would
+    /// replace an existing member. KEEP/DROP statements are honoured through
+    /// seedSchema's `included` (`retain r 5; format f date9.; keep r f k2;
+    /// k2=1; goto nowhere;` -> r f k2).
+    /// ponytail: a `_ALL_`/`_NUMERIC_`/`_CHARACTER_` or name-range KEEP/DROP
+    /// list is not expanded on this path (expandSpecialVarLists also runs
+    /// RETAIN initialisers, which a stopped step must not evaluate).
+    fn stopAtCompile(self: *Executor, out: *Dataset) Error!void {
+        if (out.columns.items.len == 0) try self.seedSchema(out);
+        for (self.extra_outs) |x| if (x.columns.items.len == 0) try self.seedSchema(x);
+    }
+
     fn output(self: *Executor, out: *Dataset) Error!void {
         if (out.columns.items.len == 0) try self.seedSchema(out);
         try io.snapshot(out, self.pdv);
@@ -7881,6 +8581,7 @@ pub const Executor = struct {
         // ponytail: column order follows first-creation order, not SAS's
         // source-appearance order — cosmetic until PROC PRINT cares.
         for (self.pdv.vars.items) |v| {
+            if (v.reserved) continue; // STAT-PDVORDER-001: positioned, never defined
             if (self.included(v.name)) _ = try out.addColumn(v.name, v.type);
         }
         self.applyAttrs(); // ensure PDV vars carry their attrs before stamping columns
@@ -7992,10 +8693,43 @@ pub const Executor = struct {
     /// full PDV (superset of every var created), so a later-created var is legal;
     /// automatics are exempt. RENAME options are validated in
     /// io.applyDatasetOptions; only the statement OLD names come here.
-    fn validateKeepDropRefs(self: *Executor) Error!void {
+    fn validateKeepDropRefs(self: *Executor, out: *Dataset) Error!void {
         for (self.keeps.items) |name| try self.assertReferenced(name);
+        // STAT-KEEPDROP-001 (SAS 9.4 runs): DROP is applied before KEEP, so a
+        // literal KEEP name that a DROP statement removes "has never been
+        // referenced" — once per distinct name, in the KEEP spelling (`keep X A
+        // y; drop a;` warns `A`). Special lists, name ranges, numbered ranges
+        // and `pfx:` in KEEP are silent (`keep _numeric_; drop a;`).
+        for (self.keep_explicit.items) |name| {
+            if (self.pdv.indexOf(name) != null and nameIn(self.stmt_drops.items, name))
+                self.reportDkr(name);
+        }
         for (self.drops.items) |name| try self.assertReferenced(name);
-        for (self.renames.items) |p| try self.assertReferenced(p.old);
+        for (self.renames.items) |p| {
+            try self.assertReferenced(p.old);
+            // A RENAME of a variable the output does not carry warns, once per
+            // pair: removed by KEEP/DROP (`drop a; rename a=b a=c;` warns
+            // twice) or an executor temp (`set s end=e; rename e=z;`).
+            if (self.pdv.indexOf(p.old) == null) continue;
+            if (!self.included(p.old)) self.reportDkr(p.old);
+        }
+        // DKROCOND=ERROR: SAS stops the step — 0 observations, columns kept.
+        if (self.dkr_stop) {
+            out.rows = .empty;
+            for (self.extra_outs) |x| x.rows = .empty;
+        }
+    }
+
+    /// One DKROCOND-governed "never been referenced" message (statement path).
+    fn reportDkr(self: *Executor, name: []const u8) void {
+        switch (io.global_dkrocond) {
+            .nowarn => {},
+            .warn => self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {},
+            .err => {
+                self.diags.report(.err, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {};
+                self.dkr_stop = true;
+            },
+        }
     }
 
     fn assertReferenced(self: *Executor, name: []const u8) Error!void {
@@ -8010,9 +8744,10 @@ pub const Executor = struct {
         // the PDV (an unassigned point var) — not a typo (BUG-setpointtemp).
         if (self.set_point_var) |pv| if (eqi(name, pv)) return;
         if (self.nobs_var) |nv| if (eqi(name, nv)) return;
-        const up = try std.ascii.allocUpperString(self.arena, name);
-        // DKROCOND=WARN default: WARN and continue, do NOT poison later steps.
-        self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{up}) catch {};
+        // Printed as written, as SAS 9.4 does (`keep x zz;` warns `zz`).
+        // DKROCOND= governs it (SAS 9.4: NOWARN silent, ERROR stops the step);
+        // the WARN default continues and does NOT poison later steps.
+        self.reportDkr(name);
     }
 
     /// `_ALL_`/`_NUMERIC_`/`_CHARACTER_` in a RETAIN/KEEP/DROP list are SAS name
@@ -8024,28 +8759,91 @@ pub const Executor = struct {
     /// write can correct a guess) — move to live resolution in included()/
     /// isRetained() if a program ever depends on runtime-typed membership.
     fn expandSpecialVarLists(self: *Executor) Error!void {
-        try self.expandSpecialVarList(&self.keeps);
-        try self.expandSpecialVarList(&self.drops);
-        try self.expandSpecialVarList(&self.retained);
+        try self.expandSpecialVarList(&self.keeps, null);
+        // stmt_drops reuses the drops expansion of the same entries (a name
+        // range expands once, so its endpoint warnings are not repeated).
+        var cache: std.AutoHashMapUnmanaged(usize, []const []const u8) = .empty;
+        try self.expandSpecialVarList(&self.drops, &cache);
+        try self.expandSpecialVarList(&self.stmt_drops, &cache);
+        try self.expandSpecialVarList(&self.retained, null);
         for (self.special_retains.items) |sr| {
-            for (try eval.specialArrayNames(self.arena, self.pdv, sr.kind)) |n| {
+            for (self.special_snaps.get(sr.key) orelse try eval.specialArrayNames(self.arena, self.pdv, sr.kind)) |n| {
                 try self.retained.append(self.arena, n);
                 if (sr.init) |e| try self.pdv.set(n, try self.ev.eval(e));
             }
         }
     }
 
-    fn expandSpecialVarList(self: *Executor, list: *std.ArrayList([]const u8)) Error!void {
+    fn expandSpecialVarList(self: *Executor, list: *std.ArrayList([]const u8), cache: ?*std.AutoHashMapUnmanaged(usize, []const []const u8)) Error!void {
         var special = false;
-        for (list.items) |n| special = special or specialVarList(n) != null;
+        for (list.items) |n| special = special or specialVarList(n) != null or (n.len > 0 and n[0] == 3);
         if (!special) return; // common case: no special names, list untouched
         var out: std.ArrayList([]const u8) = .empty;
         for (list.items) |n| {
-            if (specialVarList(n)) |kind| {
-                try out.appendSlice(self.arena, try eval.specialArrayNames(self.arena, self.pdv, kind));
-            } else try out.append(self.arena, n);
+            const is_range = n.len > 0 and n[0] == 3;
+            const kind = specialVarList(n);
+            if (!is_range and kind == null) {
+                try out.append(self.arena, n);
+                continue;
+            }
+            if (cache) |c| if (c.get(@intFromPtr(n.ptr))) |hit| {
+                try out.appendSlice(self.arena, hit);
+                continue;
+            };
+            const names = if (is_range) try self.stmtRangeNames(n[1..]) else try eval.specialArrayNames(self.arena, self.pdv, kind.?);
+            if (cache) |c| try c.put(self.arena, @intFromPtr(n.ptr), names);
+            try out.appendSlice(self.arena, names);
         }
         list.* = out;
+    }
+
+    /// STAT-NAMERANGE-001: a KEEP/DROP statement name range (`first\x00last\x00kind`
+    /// marker from parseNameList) over the complete compile-time PDV in order of
+    /// definition — SAS 9.4 resolves it at the end of the step (`x=1; keep x--y;
+    /// a=1; y=2;` keeps x a y). A bad endpoint is a WARNING, not an ERROR (SAS
+    /// 9.4 `keep` runs): reversed or unknown start -> empty list; unknown end ->
+    /// from the start through the last variable.
+    fn stmtRangeNames(self: *Executor, spec: []const u8) Error![]const []const u8 {
+        var it = std.mem.splitScalar(u8, spec, 0);
+        const first = it.next() orelse "";
+        const last = it.next() orelse "";
+        const kind = it.next() orelse "all";
+        const all = try eval.specialArrayNames(self.arena, self.pdv, .all);
+        const lo_opt: ?usize = for (all, 0..) |n, k| {
+            if (eqi(n, first)) break k;
+        } else null;
+        const hi_opt: ?usize = for (all, 0..) |n, k| {
+            if (eqi(n, last)) break k;
+        } else null;
+        const dd = "double-dash";
+        if (!eqi(kind, "all") and (lo_opt == null or hi_opt == null or hi_opt.? < lo_opt.?)) {
+            // ponytail: the -NUMERIC-/-CHARACTER- endpoint warnings are not SAS-verified.
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "KEEP/DROP name range {s}-{s}-{s} with a missing or reversed end is not supported by opensas.", .{ first, kind, last });
+        }
+        const lo = lo_opt orelse {
+            if (hi_opt != null) {
+                self.diags.warn(0, "Starting variable {s} of {s} list does not exist, but ending variable {s} does.", .{ first, dd, last }) catch {};
+            } else {
+                // ponytail: both ends unknown is not SAS-verified — loud.
+                diag.markGap();
+                return self.diags.fail(error.ExecError, 0, "KEEP/DROP name range {s}--{s}: neither end exists (not supported by opensas).", .{ first, last });
+            }
+            return &.{};
+        };
+        const hi = hi_opt orelse all.len - 1;
+        if (hi_opt == null) self.diags.warn(0, "Starting variable {s} of {s} list exists, but ending variable {s} does not.", .{ first, dd, last }) catch {};
+        if (hi < lo) {
+            self.diags.warn(0, "Starting variable {s} of {s} list comes after ending variable {s}.", .{ first, dd, last }) catch {};
+            return &.{};
+        }
+        var out: std.ArrayList([]const u8) = .empty;
+        for (all[lo .. hi + 1]) |n| {
+            const num = if (self.pdv.indexOf(n)) |vi| self.pdv.vars.items[vi].type == .num else true;
+            if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                try out.append(self.arena, n);
+        }
+        return out.toOwnedSlice(self.arena);
     }
 
     /// `_ALL_`/`_NUMERIC_`/`_CHARACTER_` as a FORMAT/INFORMAT statement or ATTRIB
@@ -8094,7 +8892,7 @@ pub const Executor = struct {
                 };
                 const typed = class_match and spec.len > 0 and !eqi(spec, "$.") and !eqi(spec, ".");
                 const noun: []const u8 = if (check == .informat) "informat" else "format";
-                for (try eval.specialArrayNames(self.arena, self.pdv, kind)) |n| {
+                for (self.special_snaps.get(@intFromPtr(it.name.ptr)) orelse try eval.specialArrayNames(self.arena, self.pdv, kind)) |n| {
                     if (typed) if (self.pdv.indexOf(n)) |vi| {
                         const vr = self.pdv.vars.items[vi];
                         const fmt_char = format.specIsChar(spec);
@@ -8123,7 +8921,15 @@ pub const Executor = struct {
     fn included(self: *const Executor, name: []const u8) bool {
         // first./last., `_N_`, `_ERROR_`, `_IORC_` and `_INFILE_` are automatics — never written out.
         if (isByFlag(name) or eqi(name, "_n_") or eqi(name, "_error_") or eqi(name, "_iorc_") or eqi(name, "_infile_")) return false;
-        if (self.keep_mode) return self.nameInFast(&self.keeps_set, self.keeps.items, name);
+        // STAT-KEEPDROP-001: KEEP AND NOT DROP — SAS 9.4 applies a DROP even
+        // to a name KEEP also lists (`keep x a y; drop a;` writes x y).
+        // STAT-KEEPEND-001: a KEEP never writes an executor temporary either
+        // (END=, IN=, NOBS=, POINT=, INFILE END=, _TEMPORARY_ elements all
+        // live in `drops`). SAS 9.4 batched runs: `set s end=e; keep x e;`,
+        // `set s(in=f); keep x f;`, `set s nobs=n; keep x n;`,
+        // `set s point=i; keep i x;` and MERGE/UPDATE IN= write only the
+        // real variables, silently; even after `e=5;` the END= var stays out.
+        if (self.keep_mode) return self.nameInFast(&self.keeps_set, self.keeps.items, name) and !self.nameInFast(&self.drops_set, self.drops.items, name);
         return !self.nameInFast(&self.drops_set, self.drops.items, name);
     }
 
@@ -8762,6 +9568,12 @@ fn onlyWsFrom(line: []const u8, pos: usize) bool {
 /// `_ALL_`/`_NUMERIC_`/`_CHARACTER_` — the special variable name lists, or null
 /// for an ordinary name (RETAIN/KEEP/DROP expansion; mirrors eval's ARRAY/`of`
 /// specialList and the `put _all_` specialPutList).
+/// STAT-NAMERANGE-001: the parser's synthetic `__ofrange("a","b","kind")` OF argument.
+fn isOfRange(e: *const ast.Expr) bool {
+    return e.* == .call and eqi(e.call.name, "__ofrange") and e.call.args.len == 3 and
+        e.call.args[0] == .str and e.call.args[1] == .str and e.call.args[2] == .str;
+}
+
 fn specialVarList(name: []const u8) ?ast.SpecialArr {
     if (eqi(name, "_numeric_")) return .numeric;
     if (eqi(name, "_character_")) return .character;
@@ -9056,6 +9868,39 @@ fn diagsWarn(d: *const diag.Diagnostics, needle: []const u8) bool {
     return false;
 }
 
+test "STAT-KEEPDROP-001: DROP beats KEEP; DKROCOND=ERROR stops the step with 0 observations" {
+    const saved = io.global_dkrocond;
+    defer io.global_dkrocond = saved;
+    inline for (.{ io.CondLevel.warn, io.CondLevel.err }) |lvl| {
+        io.global_dkrocond = lvl;
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const keepn = [_][]const u8{ "x", "a", "y" };
+        const dropn = [_][]const u8{"a"};
+        const prog = [_]ast.Stmt{
+            .{ .assign = .{ .target = "x", .value = f.num(1) } },
+            .{ .assign = .{ .target = "a", .value = f.num(2) } },
+            .{ .assign = .{ .target = "y", .value = f.num(3) } },
+            .{ .keep = &keepn },
+            .{ .drop = &dropn },
+        };
+        var out = Dataset.init(f.a(), "work.out");
+        try x.run(&prog, &out);
+        // SAS 9.4: `keep x a y; drop a;` writes x y and reports `a`.
+        try t.expect(out.indexOf("a") == null);
+        try t.expect(out.indexOf("x") != null and out.indexOf("y") != null);
+        if (lvl == .warn) {
+            try t.expect(diagsWarn(&f.diags, "The variable a in the DROP, KEEP, or RENAME list has never been referenced"));
+            try t.expect(out.rowCount() == 1);
+        } else {
+            try t.expect(diagsHave(&f.diags, "The variable a in the DROP, KEEP, or RENAME list has never been referenced"));
+            try t.expect(out.rowCount() == 0); // `options dkrocond=error;` stops the step
+        }
+    }
+}
+
 test "GH#22 ISS-dkrocondwarn: KEEP statement of a never-referenced var WARNs and continues; a later-created var stays legal" {
     // typo — KEEP names YY, but the step only ever holds x → DKROCOND=WARN:
     // WARN, step still runs and writes its output, no syntax-check poison.
@@ -9070,7 +9915,7 @@ test "GH#22 ISS-dkrocondwarn: KEEP statement of a never-referenced var WARNs and
         const prog = [_]ast.Stmt{ .{ .input = &items }, .{ .datalines = &lines }, .{ .keep = &keepn } };
         var out = Dataset.init(f.a(), "work.out");
         try x.run(&prog, &out);
-        try t.expect(diagsWarn(&f.diags, "YY")); // uppercased, as SAS renders it
+        try t.expect(diagsWarn(&f.diags, "yy")); // as written, as SAS 9.4 renders it (STAT-KEEPDROP-001)
         try t.expect(diagsWarn(&f.diags, "never been referenced"));
         try t.expect(!diagsHave(&f.diags, "never been referenced")); // WARNING, not ERROR
         try t.expect(!f.diags.hasStepErrors()); // no abort / syntax-check poison
@@ -9258,7 +10103,9 @@ test "BUG-putpagenote: put _page_/_all_/_numeric_/_character_ emit NO uninit NOT
     const items = [_]ast.PutItem{
         .{ .variable = .{ .name = "_page_" } },
         .{ .variable = .{ .name = "_all_" } },
-        .{ .variable = .{ .name = "_numeric_" } },
+        // STAT-ARRAYLIST-001: a bare `put _numeric_;` is a SAS 9.4 compile ERROR
+        // ("Cannot use _numeric_ as a variable name."); the group form is valid.
+        .{ .named = .{ .name = "_numeric_" } },
         .{ .named = .{ .name = "_character_" } },
         .{ .variable = .{ .name = "ghost" } },
     };
@@ -11141,6 +11988,59 @@ test "iterative DO with explicit output writes a row per pass" {
     try t.expectEqual(@as(f64, 1), out.row(0)[si].num);
     try t.expectEqual(@as(f64, 3), out.row(2)[ii].num);
     try t.expectEqual(@as(f64, 9), out.row(2)[si].num);
+}
+
+test "STAT-PDVORDER-001: assignments before INPUT keep their first-appearance order" {
+    // SAS 9.4 run: `x=1; input a; y=2; input b;` orders x a y b; S154 Figure A.3
+    // (`_type_='corr'; input _Name_ $ ...`) puts _type_ first.
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const ia = [_]ast.InputItem{.{ .name = "a", .type = .num }};
+    const ib = [_]ast.InputItem{.{ .name = "b", .type = .num }};
+    const lines = [_][]const u8{ "1", "2" };
+    const prog = [_]ast.Stmt{
+        .{ .assign = .{ .target = "x", .value = f.num(1) } },
+        .{ .input = &ia },
+        .{ .assign = .{ .target = "y", .value = f.num(2) } },
+        .{ .input = &ib },
+        .{ .datalines = &lines },
+    };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 4), out.columns.items.len);
+    for ([_][]const u8{ "x", "a", "y", "b" }, 0..) |name, i| try t.expectEqual(i, out.indexOf(name).?);
+    try t.expectEqual(@as(f64, 2), out.row(0)[3].num);
+}
+
+test "STAT-PDVORDER-001: LENGTH after another declaring statement seeds at its own position" {
+    // SAS 9.4 run: `x=1; length q 8; y=2; q=3;` orders x q y (the decl used
+    // to be seeded after the whole declare walk: x y q). A walk decl named by
+    // an ATTRIB `.format` node's \x02 marker seeds there too.
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const decls = [_]DeclVar{
+        .{ .name = "q", .type = .num, .late = true, .walk_pos = true },
+        .{ .name = "a", .type = .char, .len = 4, .late = true, .walk_pos = true },
+    };
+    x.declared = &decls;
+    const qn = [_][]const u8{"q"};
+    const fa = [_]ast.FormatItem{ .{ .name = "a", .fmt = "\x02" }, .{ .name = "b", .fmt = "8." } };
+    const prog = [_]ast.Stmt{
+        .{ .assign = .{ .target = "x", .value = f.num(1) } },
+        .{ .length_pos = &qn },
+        .{ .assign = .{ .target = "y", .value = f.num(2) } },
+        .{ .format = &fa },
+        .{ .assign = .{ .target = "q", .value = f.num(3) } },
+    };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 5), out.columns.items.len);
+    for ([_][]const u8{ "x", "q", "y", "a", "b" }, 0..) |name, i| try t.expectEqual(i, out.indexOf(name).?);
+    try t.expect(out.columns.items[3].type == .char);
 }
 
 test "output columns order by first appearance: SET before a retained/sum var (BUG-varorder)" {
@@ -14404,7 +15304,10 @@ test "array with a mixed num/char member list fails LOUD at bind time (BUG-mixed
             .{ .array = .{ .name = "n", .elements = en, .inits = &inits } },
             .{ .array = .{ .name = "c", .elements = ec, .inits = &.{}, .type = .char } },
             .{ .assign = .{ .target = "s", .value = f.e(.{ .str = "a" }) } },
-            .{ .array = .{ .name = "v", .elements = &.{}, .inits = &.{}, .special = .all } },
+            // STAT-ARRAYLIST-001: `array v{*} _all_;` over mixed types is a SAS 9.4
+            // ERROR ("All variables in array list must be the same type"), so
+            // the special-list exemption is pinned with `_numeric_`.
+            .{ .array = .{ .name = "v", .elements = &.{}, .inits = &.{}, .special = .numeric } },
             .{ .array_assign = .{ .array = .{ .name = "n", .elements = en, .index = f.num(2) }, .value = f.num(21) } },
             .{ .array_assign = .{ .array = .{ .name = "c", .elements = ec, .index = f.num(2) }, .value = f.e(.{ .str = "z" }) } },
         };
@@ -16158,4 +17061,84 @@ test "D-009 §5c: an unwritten CALL routine exits 2; a misspelled one still exit
         try t.expectEqual(@as(u8, 1), rcOf(&f));
     }
     diag.resetGap(); // leave the process-global clean for whatever test runs next
+}
+
+test "STAT-SETEND-001: each SET statement keeps its own END=, NOBS= and IN= values" {
+    // 1. `set a end=e1; if 0 then set b end=e2;` — e1 tracks a (1 on the last
+    // obs, SAS 9.4 verified), e2 is never written and stays 0.
+    {
+        diag.resetGap();
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const aa = f.newDs("a");
+        _ = try aa.addColumn("x", .num);
+        try aa.appendRow(&.{.{ .num = 1 }});
+        try aa.appendRow(&.{.{ .num = 2 }});
+        try f.lib.put("a", aa);
+        const bb = f.newDs("b");
+        _ = try bb.addColumn("y", .num);
+        try bb.appendRow(&.{.{ .num = 9 }});
+        try f.lib.put("b", bb);
+        const na = [_][]const u8{ "a", "\x00end=e1" };
+        const nb = [_][]const u8{ "b", "\x00end=e2" };
+        const inner = [_]ast.Stmt{.{ .set = &nb }};
+        const prog = [_]ast.Stmt{
+            .{ .set = &na },
+            .{ .if_ = .{ .cond = f.num(0), .then_branch = &inner[0], .else_branch = null } },
+            .{ .assign = .{ .target = "f1", .value = f.vbl("e1") } },
+            .{ .assign = .{ .target = "f2", .value = f.vbl("e2") } },
+        };
+        var out = Dataset.init(f.a(), "o");
+        try x.run(&prog, &out);
+        try t.expectEqual(@as(usize, 2), out.rowCount());
+        const c1 = out.indexOf("f1").?;
+        const c2 = out.indexOf("f2").?;
+        try t.expectEqual(@as(f64, 0), out.rows.items[0][c1].num);
+        try t.expectEqual(@as(f64, 1), out.rows.items[1][c1].num);
+        try t.expectEqual(@as(f64, 0), out.rows.items[1][c2].num);
+        try t.expect(out.indexOf("e1") == null); // END= vars are temporary
+        try t.expectEqual(@as(u8, 0), rcOf(&f));
+    }
+    // 2. NOBS= beside a second SET statement is the STATEMENT's compile-time
+    // count: `set a; n = _setobs_ (nobs=n desugar); set b;` → n = 2 (a's), not
+    // b's 3 stamped by the later read. 3. IN= on the second SET is 1 after its
+    // read (SAS 9.4 verified).
+    {
+        diag.resetGap();
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        const aa = f.newDs("a");
+        _ = try aa.addColumn("x", .num);
+        try aa.appendRow(&.{.{ .num = 1 }});
+        try aa.appendRow(&.{.{ .num = 2 }});
+        try f.lib.put("a", aa);
+        const bb = f.newDs("b");
+        _ = try bb.addColumn("y", .num);
+        for (0..3) |k| try bb.appendRow(&.{.{ .num = @floatFromInt(k) }});
+        try f.lib.put("b", bb);
+        const na = [_][]const u8{"a"};
+        const nb = [_][]const u8{"b(in=ib)"};
+        const prog = [_]ast.Stmt{
+            .{ .set = &na },
+            .{ .assign = .{ .target = "n", .value = f.vbl("_setobs_") } },
+            .{ .set = &nb },
+            .{ .assign = .{ .target = "nn", .value = f.vbl("n") } },
+            .{ .assign = .{ .target = "fb", .value = f.vbl("ib") } },
+        };
+        var out = Dataset.init(f.a(), "o");
+        try x.run(&prog, &out);
+        try t.expectEqual(@as(usize, 2), out.rowCount());
+        const cn = out.indexOf("nn").?;
+        const cf = out.indexOf("fb").?;
+        try t.expectEqual(@as(f64, 2), out.rows.items[0][cn].num);
+        try t.expectEqual(@as(f64, 2), out.rows.items[1][cn].num);
+        try t.expectEqual(@as(f64, 1), out.rows.items[1][cf].num);
+        try t.expect(out.indexOf("ib") == null); // IN= vars are temporary
+        try t.expectEqual(@as(u8, 0), rcOf(&f));
+    }
+    diag.resetGap();
 }

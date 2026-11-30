@@ -1,0 +1,114 @@
+R1 binary select ResponseProfile ModelFit
+
+The GENMOD Procedure
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            6
+       2    1            6
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -8.0650                
+Full Log Likelihood                      -8.0650                
+AIC (smaller is better)                  24.1300                
+AICC (smaller is better)                 29.8443                
+BIC (smaller is better)                  26.0696                
+R2 binary exclude ClassLevels
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.Y
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+Number of Events                      6
+Number of Trials                     12
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            6
+       2    1            6
+
+PROC GENMOD is modeling the probability that y='0'. One way to change this to model the probability that y='1' is to specify the 
+DESCENDING option in the PROC statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -8.0650                
+Full Log Likelihood                      -8.0650                
+AIC (smaller is better)                  24.1300                
+AICC (smaller is better)                 29.8443                
+BIC (smaller is better)                  26.0696                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -1.0223      1.7827     -4.5163      2.4717          0.33        0.5663
+c            a     1      0.1278      1.4645     -2.7425      2.9981          0.01        0.9305
+c            b     1      0.3834      1.5368     -2.6288      3.3955          0.06        0.8030
+c            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+x                  1      0.2556      0.3655     -0.4607      0.9719          0.49        0.4843
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+R3 normal select ParameterEstimates
+
+The GENMOD Procedure
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1      0.6818      0.3051      0.0839      1.2798          4.99        0.0254
+x             1     -0.0545      0.0811     -0.2134      0.1043          0.45        0.5010
+Scale         1      0.4908      0.1002      0.3290      0.7323                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.
+R4 normal exclude ModelInfo ModelFit
+
+The GENMOD Procedure
+
+Number of Observations Read          12
+Number of Observations Used          12
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1      0.6818      0.3051      0.0839      1.2798          4.99        0.0254
+x             1     -0.0545      0.0811     -0.2134      0.1043          0.45        0.5010
+Scale         1      0.4908      0.1002      0.3290      0.7323                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.

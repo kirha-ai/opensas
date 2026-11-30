@@ -1,0 +1,9 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: MULTREG R-square effect options is not implemented
+stderr-count 1 PROC POWER: MULTREG NOINT is not implemented
+stderr-count 1 PROC POWER: MULTREG NREDUCEDPREDICTORS= is not implemented
+stderr-count 1 PROC POWER: a total below the minimum sample size (SAS prints Error = Invalid input) is not implemented
+stderr-count 1 PROC POWER: MULTREG/ONECORR scenario lists outside POWER= and NTOTAL= is not implemented
+stderr-count 1 PROC POWER: MULTREG/ONECORR NFRACTIONAL is not implemented
+stderr-count 6 ERROR

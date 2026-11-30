@@ -1,0 +1,13 @@
+# corpus assertions
+stdout-count 1 The GLMPOWER Procedure
+stdout-count 1 V*E
+stderr-count 1 the PLOT statement (power graphics) is not implemented
+stderr-count 1 a MODEL that is not the full factorial of its CLASS variables is not implemented
+stderr-count 1 continuous MODEL effect X is not implemented
+stderr-count 1 solving for NTOTAL= is not implemented
+stderr-count 1 more than one POWER statement is not implemented
+stderr-count 1 the manova statement (multivariate models) is not implemented
+stderr-count 1 DOLIST TO/BY value lists are not implemented
+stderr-count 1 CONTRAST statement options are not implemented
+stderr-count 1 ORDER=FREQ is not implemented
+stderr-count 1 non-integer WEIGHT values (fractional cell allocation) are not implemented

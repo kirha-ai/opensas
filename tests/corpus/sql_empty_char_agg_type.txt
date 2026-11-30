@@ -27,5 +27,6 @@ Variables      4
 lotype=C hitype=C nlotype=N nhitype=N
 loblank=1 hiblank=1 lowidth=2 hiwidth=2 nlo=. nhi=.
 loblank  hiblank  lowidth  hiwidth
+----------------------------------
       1        1        2        2
 lo=10 hi=9 nlo=9 nhi=10 lotype=C hitype=C

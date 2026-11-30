@@ -1,0 +1,55 @@
+Q11 normal class
+
+The GENMOD Procedure
+
+       Model Information
+
+Data Set              WORK.DRUG
+Distribution             Normal
+Link Function          Identity
+Dependent Variable            x
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+
+
+    Class Level Information
+ 
+Class      Levels    Values
+
+drug            5    A B C D E 
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      13          0.9490          0.0730
+Scaled Deviance               13         18.0000          1.3846
+Pearson Chi-Square            13          0.9490          0.0730
+Scaled Pearson X2             13         18.0000          1.3846
+Log Likelihood                            0.9437                
+Full Log Likelihood                       0.9437                
+AIC (smaller is better)                  10.1125                
+AICC (smaller is better)                 17.7489                
+BIC (smaller is better)                  15.4548                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.4750      0.1148      0.2500      0.7000         17.12        <.0001
+drug         A     1     -0.1417      0.1754     -0.4854      0.2020          0.65        0.4192
+drug         B     1     -0.0425      0.1624     -0.3607      0.2757          0.07        0.7935
+drug         C     1     -0.1125      0.1624     -0.4307      0.2057          0.48        0.4884
+drug         D     1      0.0717      0.1754     -0.2720      0.4154          0.17        0.6828
+drug         E     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              1      0.2296      0.0383      0.1656      0.3183                            
+
+NOTE: The scale parameter was estimated by maximum likelihood.

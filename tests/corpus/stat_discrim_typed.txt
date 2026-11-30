@@ -1,0 +1,295 @@
+K1
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       4.0000      0.333333       0.333333
+     2    2                   4       4.0000      0.333333       0.333333
+     3    3                   4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+K1
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+        Generalized Squared Distance to g
+ 
+From g             1             2             3
+
+     1             0      24.01685      66.61517
+     2      24.01685             0      25.82865
+     3      66.61517      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable             1             2             3
+
+Constant      -5.16152     -32.29635     -54.60674
+y1             2.39326       7.11236      11.86517
+y2             2.46067       4.98876       1.21348
+K2
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       4.0000      0.333333       0.333333
+     2    2                   4       4.0000      0.333333       0.333333
+     3    3                   4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+K2
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+        Generalized Squared Distance to g
+ 
+From g             1             2             3
+
+     1             0      24.01685      66.61517
+     2      24.01685             0      25.82865
+     3      66.61517      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable             1             2             3
+
+Constant      -5.16152     -32.29635     -54.60674
+y1             2.39326       7.11236      11.86517
+y2             2.46067       4.98876       1.21348
+K3
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+                        Class Level Information
+ 
+         Variable                                                  Prior
+g        Name        Frequency       Weight    Proportion    Probability
+
+One      One                 4       4.0000      0.333333       0.333333
+Three    Three               4       4.0000      0.333333       0.333333
+Two      Two                 4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+K3
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+       Generalized Squared Distance to g
+ 
+From g           One         Three           Two
+
+One                0      66.61517      24.01685
+Three       66.61517             0      25.82865
+Two         24.01685      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable           One         Three           Two
+
+Constant      -5.16152     -54.60674     -32.29635
+y1             2.39326      11.86517       7.11236
+y2             2.46067       1.21348       4.98876
+K4
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+                        Class Level Information
+ 
+         Variable                                                  Prior
+g        Name        Frequency       Weight    Proportion    Probability
+
+One      One                 4       4.0000      0.333333       0.333333
+Three    Three               4       4.0000      0.333333       0.333333
+Two      Two                 4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+K4
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+       Generalized Squared Distance to g
+ 
+From g           One         Three           Two
+
+One                0      66.61517      24.01685
+Three       66.61517             0      25.82865
+Two         24.01685      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable           One         Three           Two
+
+Constant      -5.16152     -54.60674     -32.29635
+y1             2.39326      11.86517       7.11236
+y2             2.46067       1.21348       4.98876
+K5
+
+The DISCRIM Procedure
+
+Total Sample Size                   12          DF Total                            11
+Variables                            2          DF Within Classes                    9
+Classes                              3          DF Between Classes                   2
+
+
+                         Class Level Information
+ 
+          Variable                                                  Prior
+     g    Name        Frequency       Weight    Proportion    Probability
+
+     1    1                   4       4.0000      0.333333       0.333333
+     2    2                   4       4.0000      0.333333       0.333333
+     3    3                   4       4.0000      0.333333       0.333333
+
+
+Pooled Covariance Matrix Information
+ 
+               Natural Log of the
+ Covariance    Determinant of the
+Matrix Rank     Covariance Matrix
+
+          2              -0.48118
+K5
+
+The DISCRIM Procedure
+
+Pairwise Generalized Squared Distances Between Groups
+
+ 2         _   _       -1  _   _  
+D (i|j) = (X - X )' COV   (X - X )
+            i   j           i   j 
+
+
+        Generalized Squared Distance to g
+ 
+From g             1             2             3
+
+     1             0      24.01685      66.61517
+     2      24.01685             0      25.82865
+     3      66.61517      25.82865             0
+
+Linear Discriminant Function
+
+               _     -1 _                              -1 _ 
+Constant = -.5 X' COV   X      Coefficient Vector = COV   X 
+                j        j                                 j
+
+
+        Linear Discriminant Function for g
+ 
+Variable             1             2             3
+
+Constant      -5.16152     -32.29635     -54.60674
+y2             2.46067       4.98876       1.21348
+y1             2.39326       7.11236      11.86517
