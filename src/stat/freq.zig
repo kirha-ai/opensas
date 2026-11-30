@@ -482,7 +482,8 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     // A TABLES statement can expand to several requests. SAS diagnoses each
     // final specification, including all invalid RISKDIFF/RELRISK nulls.
     const risk_messages = cx.diags.count();
-    for (opts.requests.items) |req| try req.risk.validateTests(cx.diags);
+    var risk_noted = risk_parse.Options.Noted{};
+    for (opts.requests.items) |req| try req.risk.validate(cx.diags, &risk_noted);
     if (cx.diags.errSince(risk_messages)) return error.ParseError;
     if (opts.output != null and opts.tables_statement_count == 0) return parser.fail("OUTPUT requires a TABLES statement.");
     try opts.tests.finish(opts.tables_statement_count, cx.diags);
@@ -563,6 +564,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         const listing_start = out.items.len;
         const messages = cx.diags.count();
         const noted_newcombe = analysis.noted_newcombe;
+        const table_notes = analysis.table_notes;
         var view = input.*;
         view.rows = .empty;
         for (group.rows) |row| if (weightKeepsRow(row, wc, opts.zeros)) {
@@ -692,7 +694,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             try out.replaceRange(a, at, SUMMARY_PAGE.len, repeat);
             page_scan = at + repeat.len;
         }
-        if (bc.len > 0 and (cx.diags.errSince(messages) or noted_newcombe != analysis.noted_newcombe)) if (group.rep) |row|
+        if (bc.len > 0 and (cx.diags.errSince(messages) or noted_newcombe != analysis.noted_newcombe or table_notes != analysis.table_notes)) if (group.rep) |row|
             try by_groups.reportNote(a, cx.diags, &view, row, bc);
     }
     for (opts.requests.items, 0..) |req, k| if (outputs[k]) |ds| {
@@ -2008,6 +2010,12 @@ pub fn analysisStrata(a: std.mem.Allocator, table: *const Table) ![]usize {
 const AnalysisState = struct {
     simulation_seed: u64 = 1,
     noted_newcombe: bool = false,
+    /// "EQUAL test does not use the MARGIN= value": once per step for
+    /// RISKDIFF and once for RELRISK, at the first table that runs the test.
+    noted_equal_margin: [2]bool = .{ false, false },
+    /// Notes written by table analyses; a BY group that adds one gets the
+    /// "above message" trailer.
+    table_notes: usize = 0,
 };
 fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, analysis: *AnalysisState, stratified: strat_exec.Report, writer: ?*stat_output.Writer, source: *const Dataset, by: []const usize, by_row: ?[]const Value) diag.Error!void {
     const a = cx.arena;
@@ -2081,6 +2089,15 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
                 if (writer) |w| try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, scored.matrix.rows == 2 and scored.matrix.cols == 2);
                 const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), req.risk, req.statistics.alpha);
+                if (risk_report.sections.len > 0) {
+                    inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
+                        if (family) |f| if (f.equalIgnoresMargin() and !analysis.noted_equal_margin[slot]) {
+                            analysis.noted_equal_margin[slot] = true;
+                            analysis.table_notes += 1;
+                            try cx.diags.note(0, "The " ++ name ++ " EQUAL test does not use the MARGIN= value.", .{});
+                        };
+                    }
+                }
                 if (!analysis.noted_newcombe and risk_report.sections.len > 0) {
                     if (req.risk.difference) |rd| if (rd.equal and rd.method == .newcombe) {
                         try cx.diags.note(0, "METHOD=NEWCOMBE is not available for RISKDIFF EQUAL. By default, RISKDIFF EQUAL uses METHOD=WALD. To compute Newcombe confidence limits, specify CL=NEWCOMBE.", .{});
