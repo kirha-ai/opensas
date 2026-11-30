@@ -1,0 +1,18 @@
+p1|CORR|Pearson Correlation Matrix
+s1|CORR|Spearman Correlation Matrix
+k1|CORR|Kendall Correlation Matrix
+h1|CORR|Hoeffding Dependence Matrix
+p2|CORR|Pearson Correlation Matrix
+p3|CORR|Pearson Correlation Matrix
+p4|CORR|Pearson Correlation Matrix
+p5|CORR|Pearson Partial Correlation Matrix
+p6|CORR|Pearson Correlation Matrix
+p7|CORR|Pearson Correlation Matrix
+p8|CORR|Pearson Correlation Matrix
+p9|CORR|Pearson Correlation Matrix
+s5|CORR|Spearman Partial Correlation Matrix
+k5|CORR|Kendall Partial Correlation Matrix
+pc|CORR|Polychoric Correlation Matrix
+ps|CORR|Polyserial Correlation Matrix
+datacorr|CORR
+o3|z a x

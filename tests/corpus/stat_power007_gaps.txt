@@ -1,0 +1,6 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL option groupsurvexphazards is not implemented
+stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL option totaltime is not implemented
+stderr-count 1 PROC POWER: TWOSAMPLESURVIVAL GROUPMEDLOSSTIMES= varying in both groups is not implemented
+stderr-count 3 ERROR

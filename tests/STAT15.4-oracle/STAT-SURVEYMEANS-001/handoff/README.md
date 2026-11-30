@@ -1,0 +1,6 @@
+# STAT-SURVEYMEANS-001: handoff material (2026-11-29)
+
+Material for resuming this ticket on any machine; status and next step are in `stat-jira.md`. Probes on invented or published sample data, not acceptance references. Delete with the ticket folder once the ticket is DONE.
+
+- `probe3.sas` — SAS 9.4 probe program
+- `probe3.sas-listing.txt` — its SAS 9.4 listing (partial-missing Missing column)

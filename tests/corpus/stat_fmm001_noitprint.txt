@@ -1,0 +1,379 @@
+
+The FMM Procedure
+
+                Model Information
+
+Data Set                      WORK.YEAST         
+Response Variable (Events)    count              
+Response Variable (Trials)    n                  
+Frequency Variable            f                  
+Type of Model                 Homogeneous Mixture
+Distribution                  Binomial           
+Components                    2                  
+Link Function                 Logit              
+Estimation Method             Maximum Likelihood 
+Random Number Seed            314159             
+
+
+Number of Observations Read           6
+Number of Observations Used           6
+Sum of Frequencies Read             400
+Sum of Frequencies Used             400
+Number of Events                    273
+Number of Trials                   2000
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    3                
+Mean Function Parameters      2                
+Scale Parameters              0                
+Mixing Prob Parameters        1                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood              891.2
+AIC  (Smaller is Better)       897.2
+AICC (Smaller is Better)       897.3
+BIC  (Smaller is Better)       909.2
+Pearson Statistic              396.7
+Effective Parameters               3
+Effective Components               2
+
+
+                        Parameter Estimates for Binomial Model
+ 
+                                                                              Inverse
+                                          Standard                             Linked
+   Component    Parameter     Estimate       Error    z Value    Pr > |z|    Estimate
+
+           1    Intercept      -2.2316      0.1522     -14.66      <.0001     0.09695
+           2    Intercept      -0.2974      0.3655      -0.81      0.4158      0.4262
+
+
+               Parameter Estimates for Mixing Probabilities
+ 
+                            -----------------Linked Scale-----------------
+                  Mixing                   Standard
+Component    Probability    Logit(Prob)       Error    z Value    Pr > |z|
+
+        1         0.8799         1.9913      0.5725       3.48      0.0005
+        2         0.1201        -1.9913                                   
+
+The FMM Procedure
+
+                  Model Information
+
+Data Set                      WORK.YEAST              
+Response Variable (Events)    count                   
+Response Variable (Trials)    n                       
+Frequency Variable            f                       
+Type of Model                 Generalized Linear (GLM)
+Distribution                  Binomial                
+Components                    1                       
+Link Function                 Logit                   
+Estimation Method             Maximum Likelihood      
+
+
+Number of Observations Read           6
+Number of Observations Used           6
+Sum of Frequencies Read             400
+Sum of Frequencies Used             400
+Number of Events                    273
+Number of Trials                   2000
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    1                
+Mean Function Parameters      1                
+Scale Parameters              0                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood              919.3
+AIC  (Smaller is Better)       921.3
+AICC (Smaller is Better)       921.3
+BIC  (Smaller is Better)       925.3
+Pearson Statistic              550.9
+
+
+               Parameter Estimates for Binomial Model
+ 
+                                                             Inverse
+                         Standard                             Linked
+Effect       Estimate       Error    z Value    Pr > |z|    Estimate
+
+Intercept     -1.8447     0.06513     -28.32      <.0001      0.1365
+
+grp=1
+
+The FMM Procedure
+
+                Model Information
+
+Data Set                      WORK.TWICE         
+Response Variable (Events)    count              
+Response Variable (Trials)    n                  
+Frequency Variable            f                  
+Type of Model                 Homogeneous Mixture
+Distribution                  Binomial           
+Components                    2                  
+Link Function                 Logit              
+Estimation Method             Maximum Likelihood 
+
+
+Number of Observations Read           6
+Number of Observations Used           6
+Sum of Frequencies Read             400
+Sum of Frequencies Used             400
+Number of Events                    273
+Number of Trials                   2000
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    3                
+Mean Function Parameters      2                
+Scale Parameters              0                
+Mixing Prob Parameters        1                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood              891.2
+AIC  (Smaller is Better)       897.2
+AICC (Smaller is Better)       897.3
+BIC  (Smaller is Better)       909.2
+Pearson Statistic              396.7
+Effective Parameters               3
+Effective Components               2
+
+
+                        Parameter Estimates for Binomial Model
+ 
+                                                                              Inverse
+                                          Standard                             Linked
+   Component    Parameter     Estimate       Error    z Value    Pr > |z|    Estimate
+
+           1    Intercept      -2.2316      0.1522     -14.66      <.0001     0.09695
+           2    Intercept      -0.2974      0.3655      -0.81      0.4158      0.4262
+
+
+               Parameter Estimates for Mixing Probabilities
+ 
+                            -----------------Linked Scale-----------------
+                  Mixing                   Standard
+Component    Probability    Logit(Prob)       Error    z Value    Pr > |z|
+
+        1         0.8799         1.9913      0.5725       3.48      0.0005
+        2         0.1201        -1.9913                                   
+
+grp=2
+
+The FMM Procedure
+
+                Model Information
+
+Data Set                      WORK.TWICE         
+Response Variable (Events)    count              
+Response Variable (Trials)    n                  
+Frequency Variable            f                  
+Type of Model                 Homogeneous Mixture
+Distribution                  Binomial           
+Components                    2                  
+Link Function                 Logit              
+Estimation Method             Maximum Likelihood 
+
+
+Number of Observations Read           6
+Number of Observations Used           6
+Sum of Frequencies Read             400
+Sum of Frequencies Used             400
+Number of Events                    273
+Number of Trials                   2000
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    3                
+Mean Function Parameters      2                
+Scale Parameters              0                
+Mixing Prob Parameters        1                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood              891.2
+AIC  (Smaller is Better)       897.2
+AICC (Smaller is Better)       897.3
+BIC  (Smaller is Better)       909.2
+Pearson Statistic              396.7
+Effective Parameters               3
+Effective Components               2
+
+
+                        Parameter Estimates for Binomial Model
+ 
+                                                                              Inverse
+                                          Standard                             Linked
+   Component    Parameter     Estimate       Error    z Value    Pr > |z|    Estimate
+
+           1    Intercept      -2.2316      0.1522     -14.66      <.0001     0.09695
+           2    Intercept      -0.2974      0.3655      -0.81      0.4158      0.4262
+
+
+               Parameter Estimates for Mixing Probabilities
+ 
+                            -----------------Linked Scale-----------------
+                  Mixing                   Standard
+Component    Probability    Logit(Prob)       Error    z Value    Pr > |z|
+
+        1         0.8799         1.9913      0.5725       3.48      0.0005
+        2         0.1201        -1.9913                                   
+
+The FMM Procedure
+
+                Model Information
+
+Data Set                      WORK.H             
+Response Variable (Events)    y                  
+Response Variable (Trials)    n                  
+Frequency Variable            f                  
+Type of Model                 Homogeneous Mixture
+Distribution                  Binomial           
+Components                    2                  
+Link Function                 Logit              
+Estimation Method             Maximum Likelihood 
+
+
+Number of Observations Read           7
+Number of Observations Used           7
+Sum of Frequencies Read             141
+Sum of Frequencies Used             141
+Number of Events                    297
+Number of Trials                    846
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    3                
+Mean Function Parameters      2                
+Scale Parameters              0                
+Mixing Prob Parameters        1                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood              509.1
+AIC  (Smaller is Better)       515.1
+AICC (Smaller is Better)       515.3
+BIC  (Smaller is Better)       523.9
+Pearson Statistic              140.7
+Effective Parameters               3
+Effective Components               2
+
+
+                        Parameter Estimates for Binomial Model
+ 
+                                                                              Inverse
+                                          Standard                             Linked
+   Component    Parameter     Estimate       Error    z Value    Pr > |z|    Estimate
+
+           1    Intercept      -1.4819      0.1279     -11.58      <.0001      0.1851
+           2    Intercept       1.2871      0.2203       5.84      <.0001      0.7837
+
+
+               Parameter Estimates for Mixing Probabilities
+ 
+                            -----------------Linked Scale-----------------
+                  Mixing                   Standard
+Component    Probability    Logit(Prob)       Error    z Value    Pr > |z|
+
+        1         0.7228         0.9583      0.2247       4.26      <.0001
+        2         0.2772        -0.9583                                   
+
+The FMM Procedure
+
+                Model Information
+
+Data Set                      WORK.G             
+Response Variable (Events)    y                  
+Response Variable (Trials)    n                  
+Type of Model                 Homogeneous Mixture
+Distribution                  Binomial           
+Components                    2                  
+Link Function                 Logit              
+Estimation Method             Maximum Likelihood 
+
+
+Number of Observations Read           7
+Number of Observations Used           5
+Number of Events                     11
+Number of Trials                     28
+
+
+           Optimization Information
+
+Optimization Technique        Dual Quasi-Newton
+Parameters in Optimization    3                
+Mean Function Parameters      2                
+Scale Parameters              0                
+Mixing Prob Parameters        1                
+Number of Threads             1                
+
+         Convergence criterion (GCONV=1E-8) satisfied.          
+
+
+           Fit Statistics
+
+-2 Log Likelihood            16.5642
+AIC  (Smaller is Better)     22.5642
+AICC (Smaller is Better)     46.5642
+BIC  (Smaller is Better)     21.3925
+Pearson Statistic             6.0193
+Effective Parameters               3
+Effective Components               2
+
+
+                        Parameter Estimates for Binomial Model
+ 
+                                                                              Inverse
+                                          Standard                             Linked
+   Component    Parameter     Estimate       Error    z Value    Pr > |z|    Estimate
+
+           1    Intercept      -2.1233      1.8901      -1.12      0.2613      0.1068
+           2    Intercept     -0.04731      0.6443      -0.07      0.9415      0.4882
+
+
+               Parameter Estimates for Mixing Probabilities
+ 
+                            -----------------Linked Scale-----------------
+                  Mixing                   Standard
+Component    Probability    Logit(Prob)       Error    z Value    Pr > |z|
+
+        1         0.2870        -0.9102      1.7481      -0.52      0.6026
+        2         0.7130         0.9102                                   
+

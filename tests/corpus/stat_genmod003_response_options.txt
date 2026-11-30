@@ -1,0 +1,687 @@
+Q1 order=data
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      6
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    1            6
+       2    0            4
+
+PROC GENMOD is modeling the probability that y='1'. One way to change this to model the probability that y='0' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1     -0.1487      1.3849     -2.8629      2.5656          0.01        0.9145
+x             1      0.1023      0.2291     -0.3467      0.5513          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q2 event=first
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      4
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            4
+       2    1            6
+
+PROC GENMOD is modeling the probability that y='0'. One way to change this to model the probability that y='1' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1      0.1487      1.3849     -2.5656      2.8629          0.01        0.9145
+x             1     -0.1023      0.2291     -0.5513      0.3467          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q3 event=last
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      6
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    1            6
+       2    0            4
+
+PROC GENMOD is modeling the probability that y='1'. One way to change this to model the probability that y='0' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1     -0.1487      1.3849     -2.8629      2.5656          0.01        0.9145
+x             1      0.1023      0.2291     -0.3467      0.5513          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q4 ref=first
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      6
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    1            6
+       2    0            4
+
+PROC GENMOD is modeling the probability that y='1'. One way to change this to model the probability that y='0' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1     -0.1487      1.3849     -2.8629      2.5656          0.01        0.9145
+x             1      0.1023      0.2291     -0.3467      0.5513          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q5 order=data desc
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      4
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            4
+       2    1            6
+
+PROC GENMOD is modeling the probability that y='0'. One way to change this to model the probability that y='1' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1      0.1487      1.3849     -2.5656      2.8629          0.01        0.9145
+x             1     -0.1023      0.2291     -0.5513      0.3467          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q6 desc event=0
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      4
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            4
+       2    1            6
+
+PROC GENMOD is modeling the probability that y='0'. One way to change this to model the probability that y='1' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1      0.1487      1.3849     -2.5656      2.8629          0.01        0.9145
+x             1     -0.1023      0.2291     -0.5513      0.3467          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q7 rorder=internal order=data
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      6
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    1            6
+       2    0            4
+
+PROC GENMOD is modeling the probability that y='1'.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1     -0.1487      1.3849     -2.8629      2.5656          0.01        0.9145
+x             1      0.1023      0.2291     -0.3467      0.5513          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q8 noint binary class
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      4
+Number of Trials                     10
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+g               2    p q 
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            4
+       2    1            6
+
+PROC GENMOD is modeling the probability that y='0'. One way to change this to model the probability that y='1' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6273                
+Full Log Likelihood                      -6.6273                
+AIC (smaller is better)                  19.2546                
+AICC (smaller is better)                 23.2546                
+BIC (smaller is better)                  20.1623                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          0      0.0000      0.0000      0.0000      0.0000           .           .    
+g            p     1      0.1233      1.4800     -2.7775      3.0242          0.01        0.9336
+g            q     1      0.1868      1.5939     -2.9371      3.3108          0.01        0.9067
+x                  1     -0.1035      0.2305     -0.5553      0.3483          0.20        0.6534
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept          .             .    
+Q9 class missing
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                        WORK.M
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read           8
+Number of Observations Used           8
+Number of Events                     29
+Number of Trials                     87
+
+
+   Class Level Information
+ 
+Class      Levels    Values
+
+g               4      a b c 
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              29
+       2    Nonevent           58
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                       3          1.0781          0.3594
+Scaled Deviance                3          1.0781          0.3594
+Pearson Chi-Square             3          0.8153          0.2718
+Scaled Pearson X2              3          0.8153          0.2718
+Log Likelihood                          -46.9757                
+Full Log Likelihood                      -9.9299                
+AIC (smaller is better)                  29.8597                
+AICC (smaller is better)                 59.8597                
+BIC (smaller is better)                  30.2569                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -1.7580      0.9177     -3.5566      0.0406          3.67        0.0554
+x                  1      0.8215      0.5047     -0.1678      1.8107          2.65        0.1036
+g                  1      0.2974      0.6332     -0.9436      1.5384          0.22        0.6386
+g            a     1     -2.6291      1.1266     -4.8372     -0.4210          5.45        0.0196
+g            b     1      0.2974      0.6332     -0.9436      1.5384          0.22        0.6386
+g            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q10 class missing global
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                        WORK.M
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read           8
+Number of Observations Used           8
+Number of Events                     29
+Number of Trials                     87
+
+
+   Class Level Information
+ 
+Class      Levels    Values
+
+g               4      a b c 
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              29
+       2    Nonevent           58
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                       4          3.8057          0.9514
+Scaled Deviance                4          3.8057          0.9514
+Pearson Chi-Square             4          3.3896          0.8474
+Scaled Pearson X2              4          3.3896          0.8474
+Log Likelihood                          -48.3395                
+Full Log Likelihood                     -11.2936                
+AIC (smaller is better)                  30.5873                
+AICC (smaller is better)                 43.9206                
+BIC (smaller is better)                  30.9050                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -0.4855      0.4494     -1.3662      0.3952          1.17        0.2799
+g                  1      0.3032      0.6207     -0.9133      1.5197          0.24        0.6252
+g            a     1     -2.5590      1.1178     -4.7499     -0.3681          5.24        0.0221
+g            b     1      0.3032      0.6207     -0.9133      1.5197          0.24        0.6252
+g            c     0      0.0000      0.0000      0.0000      0.0000           .           .    
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q11 event=last desc
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      4
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    0            4
+       2    1            6
+
+PROC GENMOD is modeling the probability that y='0'.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1      0.1487      1.3849     -2.5656      2.8629          0.01        0.9145
+x             1     -0.1023      0.2291     -0.5513      0.3467          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q12 order=freq ref=last
+
+The GENMOD Procedure
+
+      Model Information
+
+Data Set                WORK.B
+Distribution          Binomial
+Link Function            Logit
+Dependent Variable           y
+
+
+Number of Observations Read          10
+Number of Observations Used          10
+Number of Events                      6
+Number of Trials                     10
+
+
+     Response Profile
+ 
+ Ordered             Total
+   Value    y    Frequency
+
+       1    1            6
+       2    0            4
+
+PROC GENMOD is modeling the probability that y='1'. One way to change this to model the probability that y='0' is to specify the DESCENDING option in the PROC 
+statement.
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Log Likelihood                           -6.6285                
+Full Log Likelihood                      -6.6285                
+AIC (smaller is better)                  17.2569                
+AICC (smaller is better)                 18.9712                
+BIC (smaller is better)                  17.8621                
+
+
+Algorithm converged.                                                       
+
+
+                    Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                               Standard     Wald 95% Confidence          Wald
+Parameter    DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept     1     -0.1487      1.3849     -2.8629      2.5656          0.01        0.9145
+x             1      0.1023      0.2291     -0.3467      0.5513          0.20        0.6552
+Scale         0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.

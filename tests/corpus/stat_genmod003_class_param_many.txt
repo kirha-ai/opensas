@@ -1,0 +1,222 @@
+S1 6 levels ref
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                       WORK.M6
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read          12
+Number of Observations Used          12
+Number of Events                     51
+Number of Trials                    130
+
+
+             Class Level Information
+ 
+Class     Value            Design Variables
+
+g         a          1      0      0      0      0
+          b          0      1      0      0      0
+          c          0      0      1      0      0
+          d          0      0      0      1      0
+          e          0      0      0      0      1
+          f          0      0      0      0      0
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              51
+       2    Nonevent           79
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                       6          4.7627          0.7938
+Scaled Deviance                6          4.7627          0.7938
+Pearson Chi-Square             6          4.7014          0.7836
+Scaled Pearson X2              6          4.7014          0.7836
+Log Likelihood                          -84.7828                
+Full Log Likelihood                     -18.8753                
+AIC (smaller is better)                  49.7506                
+AICC (smaller is better)                 66.5506                
+BIC (smaller is better)                  52.6601                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.1671      0.4097     -0.6359      0.9700          0.17        0.6834
+g            a     1     -0.9402      0.6414     -2.1974      0.3169          2.15        0.1427
+g            b     1     -0.6089      0.5919     -1.7690      0.5513          1.06        0.3036
+g            c     1     -1.0144      0.6371     -2.2631      0.2344          2.53        0.1114
+g            d     1     -0.3341      0.5794     -1.4696      0.8014          0.33        0.5642
+g            e     1     -1.0144      0.6371     -2.2631      0.2344          2.53        0.1114
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+S2 8 levels effect
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                        WORK.M
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read          16
+Number of Observations Used          16
+Number of Events                     74
+Number of Trials                    172
+
+
+                    Class Level Information
+ 
+Class     Value                   Design Variables
+
+g         a          1      0      0      0      0      0      0
+          b          0      1      0      0      0      0      0
+          c          0      0      1      0      0      0      0
+          d          0      0      0      1      0      0      0
+          e          0      0      0      0      1      0      0
+          f          0      0      0      0      0      1      0
+          g          0      0      0      0      0      0      1
+          h         -1     -1     -1     -1     -1     -1     -1
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              74
+       2    Nonevent           98
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                       8          5.7571          0.7196
+Scaled Deviance                8          5.7571          0.7196
+Pearson Chi-Square             8          5.6891          0.7111
+Scaled Pearson X2              8          5.6891          0.7111
+Log Likelihood                         -112.9661                
+Full Log Likelihood                     -24.9407                
+AIC (smaller is better)                  65.8813                
+AICC (smaller is better)                 86.4527                
+BIC (smaller is better)                  72.0620                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -0.3188      0.1599     -0.6322     -0.0054          3.98        0.0462
+g            a     1     -0.4544      0.4564     -1.3488      0.4401          0.99        0.3194
+g            b     1     -0.1230      0.4031     -0.9130      0.6670          0.09        0.7603
+g            c     1     -0.5285      0.4518     -1.4140      0.3571          1.37        0.2421
+g            d     1      0.1518      0.3892     -0.6110      0.9145          0.15        0.6965
+g            e     1     -0.5285      0.4518     -1.4140      0.3571          1.37        0.2421
+g            f     1      0.4859      0.3892     -0.2768      1.2486          1.56        0.2118
+g            g     1      0.8784      0.4158      0.0635      1.6934          4.46        0.0346
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+S3 7 levels ref long
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                       WORK.M7
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read          14
+Number of Observations Used          14
+Number of Events                     65
+Number of Trials                    152
+
+
+                  Class Level Information
+ 
+Class     Value                  Design Variables
+
+g2        a            1      0      0      0      0      0
+          b            0      1      0      0      0      0
+          c            0      0      1      0      0      0
+          d            0      0      0      1      0      0
+          e            0      0      0      0      1      0
+          f            0      0      0      0      0      1
+          seventh      0      0      0      0      0      0
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              65
+       2    Nonevent           87
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                       7          5.5548          0.7935
+Scaled Deviance                7          5.5548          0.7935
+Pearson Chi-Square             7          5.4871          0.7839
+Scaled Pearson X2              7          5.4871          0.7839
+Log Likelihood                          -99.2034                
+Full Log Likelihood                     -22.0544                
+AIC (smaller is better)                  58.1088                
+AICC (smaller is better)                 76.7755                
+BIC (smaller is better)                  62.5822                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.5596      0.4432     -0.3090      1.4283          1.59        0.2067
+g2           a     1     -1.3328      0.6633     -2.6329     -0.0327          4.04        0.0445
+g2           b     1     -1.0014      0.6156     -2.2080      0.2051          2.65        0.1038
+g2           c     1     -1.4069      0.6592     -2.6989     -0.1149          4.56        0.0328
+g2           d     1     -0.7267      0.6035     -1.9096      0.4562          1.45        0.2286
+g2           e     1     -1.4069      0.6592     -2.6989     -0.1149          4.56        0.0328
+g2           f     1     -0.3926      0.6035     -1.5755      0.7904          0.42        0.5154
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.

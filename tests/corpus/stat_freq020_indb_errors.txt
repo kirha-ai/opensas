@@ -1,0 +1,9 @@
+# corpus assertions
+# {any}: one-way rule width (pre-existing base FREQ layout difference).
+# Each rejected statement is reported; FREQ on the SAS data set still runs.
+stderr-count 1 The teradata engine cannot be found.
+stderr-count 1 Invalid option value BOGUS for SAS option SQLGENERATION.
+stderr-count 1 Invalid option value (DBMS FOO='X') for SAS option SQLGENERATION.
+stderr-count 1 Invalid value for the SQLGENERATION option.
+stderr-count 1 Error in the LIBNAME statement.
+words The FREQ Procedure Cumulative Cumulative x Frequency Percent Frequency Percent {any} p 2 66.67 2 66.67 q 1 33.33 3 100.00

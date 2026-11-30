@@ -1,0 +1,4 @@
+# corpus assertions
+words The POWER Procedure Custom Test Fixed Scenario Elements Distribution Normal Method Default Number of Sides U Primary Noncentrality -0.2 Total Sample Size 100 Alpha 0.05 Primary Noncentrality Multiplier 1 Critical Value Multiplier 1 Computed Power Power <.001 The POWER Procedure Cox Score Test in Proportional Hazards Regression Fixed Scenario Elements Method Hsieh-Lavori normal approximation Number of Sides U Probability of Event 0.8 Test Hazard Ratio 1.4 Test Standard Deviation 1.2 Total Sample Size 80 Alpha 0.05 Computed Power Power <.001
+stderr-count 2 The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.
+stderr-count 0 ERROR

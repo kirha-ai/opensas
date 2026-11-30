@@ -1,0 +1,265 @@
+MISSING character CLASS
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    5.00000
+Sum of y                    40.00000
+
+
+      Fit Statistics
+
+R-Square            0.5063
+Root MSE            1.8591
+Denominator DF           7
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  3     a b  
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             3       1.45    0.3083
+Intercept         1       5.87    0.0459
+x                 1       0.00    0.9567
+k                 2       1.56    0.2748
+
+NOTE: The denominator degrees of freedom for the F tests is 7.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.2280702    1.91063041       3.26      0.0139
+x             0.0526316    0.93605859       0.06      0.9567
+k            -0.9122807    2.32769507      -0.39      0.7068
+k a          -2.9649123    1.68863354      -1.76      0.1226
+k b           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 7.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.
+MISSING numeric CLASS
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    5.00000
+Sum of y                    40.00000
+
+
+      Fit Statistics
+
+R-Square            0.5063
+Root MSE            1.8591
+Denominator DF           7
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  3    . 1 2 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             3       1.45    0.3083
+Intercept         1       5.87    0.0459
+x                 1       0.00    0.9567
+k                 2       1.56    0.2748
+
+NOTE: The denominator degrees of freedom for the F tests is 7.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     6.2280702    1.91063041       3.26      0.0139
+x             0.0526316    0.93605859       0.06      0.9567
+k .          -0.9122807    2.32769507      -0.39      0.7068
+k 1          -2.9649123    1.68863354      -1.76      0.1226
+k 2           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 7.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.
+ORDER=DATA with excluded observations
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    4.87500
+Sum of y                    39.00000
+
+
+      Fit Statistics
+
+R-Square            0.8449
+Root MSE            1.3483
+Denominator DF           7
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  3    b a c 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             3       5.62    0.0279
+Intercept         1      21.68    0.0023
+x                 1       0.04    0.8569
+k                 2       7.83    0.0164
+
+NOTE: The denominator degrees of freedom for the F tests is 7.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     8.1395349    1.28500254       6.33      0.0004
+x            -0.0930233    0.49712281      -0.19      0.8569
+k b          -5.6201550    1.47005975      -3.82      0.0065
+k a          -2.5581395    1.24198945      -2.06      0.0784
+k c           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 7.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.
+ORDER=FREQ with excluded observations and a tie
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             8
+Mean of y                    4.87500
+Sum of y                    39.00000
+
+
+      Fit Statistics
+
+R-Square            0.8449
+Root MSE            1.3483
+Denominator DF           7
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  3    a b c 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             3       5.62    0.0279
+Intercept         1      21.68    0.0023
+x                 1       0.04    0.8569
+k                 2       7.83    0.0164
+
+NOTE: The denominator degrees of freedom for the F tests is 7.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     8.1395349    1.28500254       6.33      0.0004
+x            -0.0930233    0.49712281      -0.19      0.8569
+k a          -2.5581395    1.24198945      -2.06      0.0784
+k b          -5.6201550    1.47005975      -3.82      0.0065
+k c           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 7.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.
+ORDER=FREQ, all tied
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations             6
+Mean of y                    4.50000
+Sum of y                    27.00000
+
+
+      Fit Statistics
+
+R-Square            0.4143
+Root MSE            2.2638
+Denominator DF           5
+
+
+   Class Level Information
+ 
+CLASS
+Variable      Levels    Values
+
+k                  3    a b c 
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             3       1.31    0.3676
+Intercept         1       3.98    0.1027
+x                 1       0.15    0.7161
+k                 2       1.03    0.4212
+
+NOTE: The denominator degrees of freedom for the F tests is 5.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept     5.5000000    2.77263413       1.98      0.1041
+x            -0.5000000    1.29903811      -0.38      0.7161
+k a           1.7500000    4.17020683       0.42      0.6922
+k b          -1.7500000    2.69548233      -0.65      0.5448
+k c           0.0000000    0.00000000        .         .    
+
+NOTE: The degrees of freedom for the t tests is 5.
+      Matrix X'X is singular and a generalized inverse was used to solve the normal equations.  Estimates are not unique.

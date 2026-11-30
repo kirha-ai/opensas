@@ -1,0 +1,5 @@
+# corpus assertions
+# words: SAS 9.4 listing of this exact program (whitespace-tokenized); warnings: SAS 9.4 log wording.
+words T01 s=4 T02 s=pqr T03 s=3 t=q T04 s=3 T05 s=1 T06 s=5 T07 x=. a=. y=. T08 s=4 u=5 T09 s=3 m=1.5 T10 a=5 c=k y=2 T11 x=1 z=9 T12 x=1 a=1 y=2 T13 a=5 y=2 z=9 T14 x=1 a=5 y=2 z=9 T15 a=5 c=k y=2 z=9 T16 a=5 c=k y=2 z=9 T17
+stderr-count 1 WARNING: Starting variable a of double-dash list exists, but ending variable q does not.
+stderr-count 1 WARNING: Starting variable y of double-dash list comes after ending variable a.

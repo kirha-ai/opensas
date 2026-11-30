@@ -1,0 +1,5 @@
+# corpus assertions
+stdout-count 1 The PLAN Procedure
+stdout-count 1 --a--
+stdout-count 0 --b--
+stderr-count 1 statements without a following RUN or QUIT at the end of the program

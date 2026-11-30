@@ -1,0 +1,4 @@
+# corpus assertions
+words The POWER Procedure Fisher's z Test for Pearson Correlation Fixed Scenario Elements Distribution Fisher's z transformation of r Method Normal approximation Number of Sides U Null Correlation 0.4 Correlation 0.2 Total Sample Size 50 Nominal Alpha 0.05 Number of Variables Partialled Out 0 Computed Power Actual Alpha Power 0.0499 <.001
+stderr-count 1 The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.
+stderr-count 0 ERROR

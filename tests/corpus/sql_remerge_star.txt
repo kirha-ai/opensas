@@ -4,4 +4,5 @@ recid   epoch
     2   TREATMENT
     3   SCREENING
 nrows
+-----
     3

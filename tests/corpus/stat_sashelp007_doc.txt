@@ -1,0 +1,11 @@
+                                                      Coal Seam Thickness Data
+
+                                                       The CONTENTS Procedure
+
+                                                    Variables in Creation Order
+ 
+                                        #    Variable    Type    Len    Label
+
+                                        1    East        Num       8                       
+                                        2    North       Num       8                       
+                                        3    Thick       Num       8    Coal Seam Thickness

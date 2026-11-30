@@ -1,0 +1,174 @@
+
+The NLIN Procedure
+Dependent Variable Velocity
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter      theta1      theta2     Squares
+
+    0       155.0      0.0600     58.1130
+    1       158.0      0.0736     19.7017
+    2       158.1      0.0741     19.6606
+    3       158.1      0.0741     19.6606
+
+
+NOTE: Convergence criterion met.                                
+
+
+         Estimation Summary
+
+Method                  Gauss-Newton
+Iterations                         3
+R                           5.861E-6
+PPC(theta2)                 8.569E-7
+RPC(theta2)                 0.000078
+Object                      2.902E-7
+Objective                   19.66059
+Observations Read                 14
+Observations Used                 14
+Observations Missing               0
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      290116      145058    88537.2    <.0001
+Error                     12     19.6606      1.6384                     
+Uncorrected Total         14      290135                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+theta1            158.1       0.6737       156.6       159.6
+theta2           0.0741      0.00313      0.0673      0.0809
+
+
+    Approximate Correlation Matrix
+                theta1          theta2
+
+theta1       1.0000000       0.8300538
+theta2       0.8300538       1.0000000
+
+The NLIN Procedure
+Dependent Variable Velocity
+
+           Grid Search
+                          Sum of
+  theta1      theta2     Squares
+
+   100.0           0     27935.4
+   100.0      0.2500     63961.7
+   100.0      0.5000     91407.4
+
+The NLIN Procedure
+Dependent Variable Velocity
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter      theta1      theta2     Squares
+
+    0       100.0           0     27935.4
+    1       156.4      0.0891       269.8
+    2       158.1      0.0734     19.8467
+    3       158.1      0.0741     19.6606
+    4       158.1      0.0741     19.6606
+
+
+NOTE: Convergence criterion met.                                
+
+
+         Estimation Summary
+
+Method                  Gauss-Newton
+Iterations                         4
+R                           8.777E-6
+PPC(theta2)                 1.283E-6
+RPC(theta2)                 0.000117
+Object                      6.572E-7
+Objective                   19.66059
+Observations Read                 14
+Observations Used                 14
+Observations Missing               0
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      290116      145058    88537.2    <.0001
+Error                     12     19.6606      1.6384                     
+Uncorrected Total         14      290135                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 95% Confidence Limits
+
+theta1            158.1       0.6737       156.6       159.6
+theta2           0.0741      0.00313      0.0673      0.0809
+
+
+    Approximate Correlation Matrix
+                theta1          theta2
+
+theta1       1.0000000       0.8300538
+theta2       0.8300538       1.0000000
+
+The NLIN Procedure
+Dependent Variable Velocity
+Method: Gauss-Newton
+
+             Iterative Phase
+                                   Sum of
+ Iter      theta1      theta2     Squares
+
+    0       155.0      0.0600     58.1130
+    1       158.0      0.0736     19.7017
+    2       158.1      0.0741     19.6606
+    3       158.1      0.0741     19.6606
+
+
+NOTE: Convergence criterion met.                                
+
+
+         Estimation Summary
+
+Method                  Gauss-Newton
+Iterations                         3
+R                           5.861E-6
+PPC(theta2)                 8.569E-7
+RPC(theta2)                 0.000078
+Object                      2.902E-7
+Objective                   19.66059
+Observations Read                 14
+Observations Used                 14
+Observations Missing               0
+
+
+NOTE: An intercept was not specified for this model.
+
+                                  Sum of        Mean               Approx
+Source                    DF     Squares      Square    F Value    Pr > F
+
+Model                      2      290116      145058    88537.2    <.0001
+Error                     12     19.6606      1.6384                     
+Uncorrected Total         14      290135                                 
+
+
+                              Approx
+Parameter      Estimate    Std Error    Approximate 90% Confidence Limits
+
+theta1            158.1       0.6737       156.9       159.3
+theta2           0.0741      0.00313      0.0686      0.0797
+
+
+    Approximate Correlation Matrix
+                theta1          theta2
+
+theta1       1.0000000       0.8300538
+theta2       0.8300538       1.0000000

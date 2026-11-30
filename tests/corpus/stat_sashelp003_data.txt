@@ -1,0 +1,71 @@
+NAME=Weight TYPE=1 LENGTH=8 VARNUM=1 LABEL=Infant Birth Weight
+NAME=Black TYPE=1 LENGTH=8 VARNUM=2 LABEL=Black Mother
+NAME=Married TYPE=1 LENGTH=8 VARNUM=3 LABEL=Married Mother
+NAME=Boy TYPE=1 LENGTH=8 VARNUM=4 LABEL=Baby Boy
+NAME=MomAge TYPE=1 LENGTH=8 VARNUM=5 LABEL=Mother's Age
+NAME=MomSmoke TYPE=1 LENGTH=8 VARNUM=6 LABEL=Smoking Mother
+NAME=CigsPerDay TYPE=1 LENGTH=8 VARNUM=7 LABEL=Cigarettes Per Day
+NAME=MomWtGain TYPE=1 LENGTH=8 VARNUM=8 LABEL=Mother's Pregnancy Weight Gain
+NAME=Visit TYPE=1 LENGTH=8 VARNUM=9 LABEL=Prenatal Visit
+NAME=MomEdLevel TYPE=1 LENGTH=8 VARNUM=10 LABEL=Mother's Education Level
+NAME=Name TYPE=2 LENGTH=8 VARNUM=1 LABEL=
+NAME=Sex TYPE=2 LENGTH=1 VARNUM=2 LABEL=
+NAME=Age TYPE=1 LENGTH=8 VARNUM=3 LABEL=
+NAME=Height TYPE=1 LENGTH=8 VARNUM=4 LABEL=
+NAME=Weight TYPE=1 LENGTH=8 VARNUM=5 LABEL=
+NAME=Dose TYPE=1 LENGTH=8 VARNUM=1 LABEL=1,2 Dimethylhydrazine dihydrochloride Dose Level
+NAME=Rat TYPE=1 LENGTH=8 VARNUM=2 LABEL=Rat Index
+NAME=Sample TYPE=1 LENGTH=8 VARNUM=3 LABEL=Slide Index of Grouped Cells from a Rat
+NAME=Length TYPE=1 LENGTH=8 VARNUM=4 LABEL=Tail Length of the Comet
+N=50000 W=168537832 MinW=240 MaxW=6350 Age=20807 MinAge=-9 MaxAge=18
+Cigs=73831 MaxCigs=60 Gain=35461 MinGain=-30 MaxGain=68 NMiss=0
+Black=0 Married=0 Boy=0 MomSmoke=0 N=3195 W=10550347
+Black=0 Married=0 Boy=0 MomSmoke=1 N=1248 W=3865066
+Black=0 Married=0 Boy=1 MomSmoke=0 N=3289 W=11179916
+Black=0 Married=0 Boy=1 MomSmoke=1 N=1321 W=4284114
+Black=0 Married=1 Boy=0 MomSmoke=0 N=14281 W=48650392
+Black=0 Married=1 Boy=0 MomSmoke=1 N=1505 W=4734141
+Black=0 Married=1 Boy=1 MomSmoke=0 N=15352 W=54084576
+Black=0 Married=1 Boy=1 MomSmoke=1 N=1667 W=5438773
+Black=1 Married=0 Boy=0 MomSmoke=0 N=2255 W=6986611
+Black=1 Married=0 Boy=0 MomSmoke=1 N=329 W=933464
+Black=1 Married=0 Boy=1 MomSmoke=0 N=2410 W=7704149
+Black=1 Married=0 Boy=1 MomSmoke=1 N=322 W=971839
+Black=1 Married=1 Boy=0 MomSmoke=0 N=1329 W=4232328
+Black=1 Married=1 Boy=0 MomSmoke=1 N=66 W=189795
+Black=1 Married=1 Boy=1 MomSmoke=0 N=1356 W=4499676
+Black=1 Married=1 Boy=1 MomSmoke=1 N=75 W=232645
+Visit=0 MomEdLevel=0 N=168
+Visit=0 MomEdLevel=1 N=54
+Visit=0 MomEdLevel=2 N=37
+Visit=0 MomEdLevel=3 N=144
+Visit=1 MomEdLevel=0 N=2598
+Visit=1 MomEdLevel=1 N=1207
+Visit=1 MomEdLevel=2 N=564
+Visit=1 MomEdLevel=3 N=1970
+Visit=2 MomEdLevel=0 N=407
+Visit=2 MomEdLevel=1 N=167
+Visit=2 MomEdLevel=2 N=68
+Visit=2 MomEdLevel=3 N=472
+Visit=3 MomEdLevel=0 N=14276
+Visit=3 MomEdLevel=1 N=10701
+Visit=3 MomEdLevel=2 N=11780
+Visit=3 MomEdLevel=3 N=5387
+Dose=0 N=900 Rats=6 Samples=18 L=17390.871369 MinL=10.788381743 MaxL=73.029045643
+Dose=1.25 N=900 Rats=6 Samples=18 L=50051.452282 MinL=19.502074689 MaxL=97.510373444
+Dose=2.5 N=900 Rats=6 Samples=18 L=51156.431535 MinL=13.278008299 MaxL=101.65975104
+Dose=5 N=900 Rats=6 Samples=18 L=53317.427386 MinL=23.651452282 MaxL=122.82157676
+Dose=200 N=450 Rats=3 Samples=9 L=20302.904564 MinL=26.141078838 MaxL=74.273858921
+Sex=F N=9 H=545.3 W=811
+Sex=M N=10 H=639.1 W=1089.5
+_N_=1 Weight=4111 Black=0 Married=1 Boy=1 MomAge=-3 MomSmoke=0 CigsPerDay=0 MomWtGain=-16 Visit=1 MomEdLevel=0
+_N_=2 Weight=3997 Black=0 Married=1 Boy=0 MomAge=1 MomSmoke=0 CigsPerDay=0 MomWtGain=2 Visit=3 MomEdLevel=2
+_N_=5 Weight=3515 Black=0 Married=1 Boy=1 MomAge=-6 MomSmoke=0 CigsPerDay=0 MomWtGain=-20 Visit=3 MomEdLevel=0
+_N_=25000 Weight=2845 Black=0 Married=1 Boy=1 MomAge=0 MomSmoke=0 CigsPerDay=0 MomWtGain=-7 Visit=3 MomEdLevel=1
+_N_=50000 Weight=3147 Black=0 Married=1 Boy=0 MomAge=4 MomSmoke=0 CigsPerDay=0 MomWtGain=5 Visit=3 MomEdLevel=2
+_N_=1 Dose=0 Rat=1 Sample=1 Length=15.352697095
+_N_=5 Dose=0 Rat=1 Sample=1 Length=12.863070539
+_N_=2000 Dose=2.5 Rat=14 Sample=40 Length=42.323651452
+_N_=4050 Dose=200 Rat=27 Sample=81 Length=41.908713693
+_N_=1 Name=Alfred Sex=M Age=14 Height=69 Weight=112.5
+_N_=19 Name=William Sex=M Age=15 Height=66.5 Weight=112

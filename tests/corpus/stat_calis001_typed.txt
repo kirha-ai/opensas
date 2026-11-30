@@ -1,0 +1,4105 @@
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.R1    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       1.00000
+x              6.50000       1.00000
+
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          0.89510             0
+    2    _Add1           1.00000             0
+    3    _Add2           0.19880             0
+
+        Value of Objective Function = 0
+
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6155
+                     Baseline Model Chi-Square             17.7702
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.13443      6.6583      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000       0.42640      2.3452      0.0190
+Error        y           _Add2           0.19880       0.08477      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              0.19880       1.00000      0.8012
+
+B1 corr no std
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.05994     14.9335      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19880       0.10730      1.8527      0.0639
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Model and Initial Values
+
+      Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.R1     
+N Obs               12          
+Model Type          PATH        
+Analysis            Correlations
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       1.00000
+x              6.50000       1.00000
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          0.89510             0
+    2    _Add1           1.00000             0
+    3    _Add2           0.19880             0
+
+        Value of Objective Function = 0
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6155
+                     Baseline Model Chi-Square             17.7702
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+Raw Residual Matrix
+ 
+         y        x
+
+y   0.0000   0.0000
+x   0.0000   0.0000
+
+Average Absolute Residual                                0
+Average Off-diagonal Absolute Residual                   0
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.13443      6.6583      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000       0.42640      2.3452      0.0190
+Error        y           _Add2           0.19880       0.08477      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              0.19880       1.00000      0.8012
+
+B2 corr no std corr option
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.05994     14.9335      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19880       0.10730      1.8527      0.0639
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C1    
+N Obs               10000      
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                  10000
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square          16157.0722
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.0006
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         30.6310
+                     Schwarz Bayesian Criterion            27.6310
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.00958       200.8      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       0.18386     70.7071      <.0001
+Error        y           _Add2          11.92308       0.16863     70.7071      <.0001
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B3 cov no N
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.00199       450.4      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.00356     55.8542      <.0001
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C1    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             17.7746
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.28875      6.6599      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2          11.92308       5.08402      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B4 cov no N nobs=12
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05992     14.9400      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10727      1.8526      0.0639
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C2    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y                    0       7.74597
+x                    0       3.60555
+
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             17.7746
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.28875      6.6599      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2          11.92308       5.08402      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B5 cov no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05992     14.9400      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10727      1.8526      0.0639
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C3    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x  z       
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 2
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+y       <===    z       _Parm2                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+             z           _Add2                 .
+Error        y           _Add3                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+
+Initial Estimates for Covariances Among Exogenous Variables
+ 
+Var1    Var2    Parameter      Estimate
+
+z       x       _Add4                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+z              2.80000       1.41421
+
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.00000             0
+    2    _Parm2          3.00000             0
+    3    _Add1          13.00000             0
+    4    _Add2           2.00000             0
+    5    _Add3           5.00000             0
+    6    _Add4           4.00000             0
+
+        Value of Objective Function = 0
+
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    6
+Functions (Observations)               6
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         3
+                     Number of Moments                           6
+                     Number of Parameters                        6
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          3.4404
+                     Baseline Model Chi-Square             37.8446
+                     Baseline Model Chi-Square DF                3
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          1.7143
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion          12.0000
+                     Bozdogan CAIC                         20.9094
+                     Schwarz Bayesian Criterion            14.9094
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.00000       0.30151      3.3166      0.0009
+y       <===    z       _Parm2          3.00000       0.76871      3.9027      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+             z           _Add2           2.00000       0.85280      2.3452      0.0190
+Error        y           _Add3           5.00000       2.13201      2.3452      0.0190
+
+
+                    Covariances Among Exogenous Variables
+ 
+                                             Standard
+Var1    Var2    Parameter      Estimate         Error     t Value    Pr > |t|
+
+z       x       _Add4           4.00000       1.95402      2.0471      0.0407
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              5.00000      60.00000      0.9167
+
+B6 cov lower triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.46547       0.14258      3.2647      0.0011
+y       <===    z       _Parm2          0.54772       0.14035      3.9027      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+             z           _Add2           1.00000                                      
+Error        y           _Add3           0.08333       0.04811      1.7321      0.0833
+
+
+       Standardized Results for Covariances Among Exogenous Variables
+ 
+                                             Standard
+Var1    Var2    Parameter      Estimate         Error     t Value    Pr > |t|
+
+z       x       _Add4           0.78446       0.11597      6.7646      <.0001
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C4    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x  z       
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 2
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+y       <===    z       _Parm2                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+             z           _Add2                 .
+Error        y           _Add3                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+
+Initial Estimates for Covariances Among Exogenous Variables
+ 
+Var1    Var2    Parameter      Estimate
+
+z       x       _Add4                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+z              2.80000       1.41421
+
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.00000             0
+    2    _Parm2          3.00000             0
+    3    _Add1          13.00000             0
+    4    _Add2           2.00000             0
+    5    _Add3           5.00000             0
+    6    _Add4           4.00000             0
+
+        Value of Objective Function = 0
+
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    6
+Functions (Observations)               6
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         3
+                     Number of Moments                           6
+                     Number of Parameters                        6
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          3.4404
+                     Baseline Model Chi-Square             37.8446
+                     Baseline Model Chi-Square DF                3
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          1.7143
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion          12.0000
+                     Bozdogan CAIC                         20.9094
+                     Schwarz Bayesian Criterion            14.9094
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.00000       0.30151      3.3166      0.0009
+y       <===    z       _Parm2          3.00000       0.76871      3.9027      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+             z           _Add2           2.00000       0.85280      2.3452      0.0190
+Error        y           _Add3           5.00000       2.13201      2.3452      0.0190
+
+
+                    Covariances Among Exogenous Variables
+ 
+                                             Standard
+Var1    Var2    Parameter      Estimate         Error     t Value    Pr > |t|
+
+z       x       _Add4           4.00000       1.95402      2.0471      0.0407
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              5.00000      60.00000      0.9167
+
+B7 cov upper triangle missing
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.46547       0.14258      3.2647      0.0011
+y       <===    z       _Parm2          0.54772       0.14035      3.9027      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+             z           _Add2           1.00000                                      
+Error        y           _Add3           0.08333       0.04811      1.7321      0.0833
+
+
+       Standardized Results for Covariances Among Exogenous Variables
+ 
+                                             Standard
+Var1    Var2    Parameter      Estimate         Error     t Value    Pr > |t|
+
+z       x       _Add4           0.78446       0.11597      6.7646      <.0001
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C5    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             17.7746
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.28875      6.6599      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2          11.92308       5.08402      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B8 cov with freq
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05992     14.9400      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10727      1.8526      0.0639
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C5    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             17.7746
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.28875      6.6599      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2          11.92308       5.08402      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B9 cov with weight
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05992     14.9400      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10727      1.8526      0.0639
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C6    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             17.7746
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.28875      6.6599      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2          11.92308       5.08402      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B10 cov with by
+
+g=1
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05992     14.9400      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10727      1.8526      0.0639
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C6    
+N Obs               10         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y              5.00000       6.32456
+x              3.00000       3.00000
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.11111             0
+    2    _Add1           9.00000             0
+    3    _Add2          28.88889             0
+
+        Value of Objective Function = 0
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     10
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          0.3254
+                     Baseline Model Chi-Square              2.9288
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         0.0870
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          1.0000
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                          9.9078
+                     Schwarz Bayesian Criterion             6.9078
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.11111       0.59720      1.8605      0.0628
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           9.00000       4.24264      2.1213      0.0339
+Error        y           _Add2          28.88889      13.61835      2.1213      0.0339
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             28.88889      40.00000      0.2778
+
+B10 cov with by
+
+g=2
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.52705       0.24074      2.1893      0.0286
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.72222       0.25376      2.8460      0.0044
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.U     
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       8.09040
+x              6.50000       3.76588
+
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          14.18182             0
+    3    _Add2          13.00699             0
+
+        Value of Objective Function = 0
+
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             17.7746
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.28875      6.6599      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          14.18182       6.04715      2.3452      0.0190
+Error        y           _Add2          13.00699       5.54620      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             13.00699      65.45455      0.8013
+
+B11 ucov
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05992     14.9400      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10727      1.8526      0.0639
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.UC    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       8.09040
+x              6.50000       3.76588
+
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92269             0
+    2    _Add1          14.18182             0
+    3    _Add2          13.02783             0
+
+        Value of Objective Function = 0
+
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6143
+                     Baseline Model Chi-Square             17.7569
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92269       0.28898      6.6533      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          14.18182       6.04715      2.3452      0.0190
+Error        y           _Add2          13.02783       5.55509      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             13.02783      65.45454      0.8010
+
+B12 ucorr
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89497       0.06001     14.9132      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19904       0.10742      1.8529      0.0639
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.SS    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             14.91667       7.41569
+x              6.50000       3.60555
+
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          2.03147             0
+    2    _Add1          13.00000             0
+    3    _Add2           1.34319             0
+
+        Value of Objective Function = 0
+
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          3.7122
+                     Baseline Model Chi-Square             40.8337
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          2.03147       0.09692     20.9609      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2           1.34319       0.57274      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              1.34319      54.99242      0.9756
+
+B13 sscp
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.98771       0.00736       134.1      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.02442       0.01455      1.6789      0.0932
+B14 type=weight data
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.WT    
+N Records Read      3          
+N Records Used      2          
+N Obs               2          
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B14 type=weight data
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y              6.25000       8.13173
+x              6.50000       7.77817
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.FS    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             14.91667       7.41569
+x              6.50000       3.60555
+
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          2.03147             0
+    2    _Add1          13.00000             0
+    3    _Add2           1.34319             0
+
+        Value of Objective Function = 0
+
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          3.7122
+                     Baseline Model Chi-Square             40.8337
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          2.03147       0.09692     20.9609      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2           1.34319       0.57274      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              1.34319      54.99242      0.9756
+
+B15 type=factor
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.98771       0.00736       134.1      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.02442       0.01455      1.6789      0.0932
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Model and Initial Values
+
+      Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.R2     
+N Obs               12          
+Model Type          PATH        
+Analysis            Correlations
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          0.89510             0
+    2    _Add1           1.00000             0
+    3    _Add2           0.19880             0
+
+        Value of Objective Function = 0
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6155
+                     Baseline Model Chi-Square             17.7702
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+Raw Residual Matrix
+ 
+         y        x
+
+y   0.0000   0.0000
+x   0.0000   0.0000
+
+Average Absolute Residual                                0
+Average Off-diagonal Absolute Residual                   0
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.13443      6.6583      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000       0.42640      2.3452      0.0190
+Error        y           _Add2           0.19880       0.08477      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y              0.19880       1.00000      0.8012
+
+B16 corr with std ucov option cov from corr explicit
+
+The CALIS Procedure
+Correlation Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.05994     14.9335      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19880       0.10730      1.8527      0.0639
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C7    
+N Obs in Dataset    12         
+N Obs Used          40         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     40
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             63.0189
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.1667
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         14.0666
+                     Schwarz Bayesian Criterion            11.0666
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.15335     12.5403      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       2.94392      4.4159      <.0001
+Error        y           _Add2          11.92308       2.70005      4.4159      <.0001
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B17 cov with nobs override
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.03182     28.1312      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.05697      3.4883      0.0005
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C7    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             19.3904
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.6667
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.27646      6.9561      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.30723      2.4495      0.0143
+Error        y           _Add2          11.92308       4.86758      2.4495      0.0143
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B18 cov vardef=n
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.05736     15.6044      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.10270      1.9349      0.0530
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.C8    
+N Obs               10         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y             15.00000       7.74597
+x              6.50000       3.60555
+
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92308             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92308             0
+
+        Value of Objective Function = 0
+
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     10
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6159
+                     Baseline Model Chi-Square             14.5428
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         0.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          1.0000
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                          9.9078
+                     Schwarz Bayesian Criterion             6.9078
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92308       0.31923      6.0241      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       6.12826      2.1213      0.0339
+Error        y           _Add2          11.92308       5.62059      2.1213      0.0339
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92308      60.00000      0.8013
+
+B19 cov N per var differs
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89514       0.06624     13.5138      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19872       0.11859      1.6757      0.0938
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Model and Initial Values
+
+     Modeling Information
+ Maximum Likelihood Estimation
+
+Data Set            WORK.R3    
+N Obs               12         
+Model Type          PATH       
+Analysis            Covariances
+
+
+        Variables in the Model
+
+Endogenous    Manifest     y          
+              Latent                  
+Exogenous     Manifest     x          
+              Latent                  
+
+  Number of Endogenous Variables = 1
+  Number of Exogenous Variables  = 1
+
+
+        Initial Estimates for PATH List
+ 
+--------Path--------    Parameter      Estimate
+
+y       <===    x       _Parm1                .
+
+
+   Initial Estimates for Variance Parameters
+ 
+Variance
+Type         Variable    Parameter      Estimate
+
+Exogenous    x           _Add1                 .
+Error        y           _Add2                 .
+
+NOTE: Parameters with prefix '_Add' are added by PROC CALIS.
+
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Descriptive Statistics
+
+         Simple Statistics
+ 
+Variable          Mean       Std Dev
+
+y                    0       7.74597
+x                    0       3.60555
+
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+        Initial Estimation Methods
+
+       1    Observed Moments of Variables
+       2    McDonald Method              
+       3    Two-Stage Least Squares      
+
+
+              Optimization Start
+              Parameter Estimates
+ 
+    N    Parameter      Estimate      Gradient
+
+    1    _Parm1          1.92298             0
+    2    _Add1          13.00000             0
+    3    _Add2          11.92776             0
+
+        Value of Objective Function = 0
+
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Optimization
+
+Levenberg-Marquardt Optimization
+
+Scaling Update of More (1978)
+
+Parameter Estimates                    3
+Functions (Observations)               3
+
+                                             Optimization Start
+
+Active Constraints                                  0  Objective Function                                  0
+Max Abs Gradient Element                            0  Radius                                              1
+
+                                            Optimization Results
+
+Iterations                                          0  Function Calls                                      4
+Jacobian Calls                                      1  Active Constraints                                  0
+Objective Function                                  0  Max Abs Gradient Element                            0
+Lambda                                              0  Actual Over Pred Change                             0
+Radius                                              1                                                       
+
+Convergence criterion (ABSGCONV=0.00001) satisfied.                                               
+
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                           Fit Summary
+
+Modeling Info        Number of Observations                     12
+                     Number of Variables                         2
+                     Number of Moments                           3
+                     Number of Parameters                        3
+                     Number of Active Constraints                0
+                     Baseline Model Function Value          1.6155
+                     Baseline Model Chi-Square             17.7702
+                     Baseline Model Chi-Square DF                1
+                     Pr > Baseline Model Chi-Square         <.0001
+Absolute Index       Fit Function                           0.0000
+                     Chi-Square                             0.0000
+                     Chi-Square DF                               0
+                     Pr > Chi-Square                             .
+                     Z-Test of Wilson & Hilferty                 .
+                     Hoelter Critical N                          .
+                     Root Mean Square Residual (RMR)        0.0000
+                     Standardized RMR (SRMR)                0.0000
+                     Goodness of Fit Index (GFI)            1.0000
+Parsimony Index      Adjusted GFI (AGFI)                         .
+                     Parsimonious GFI                       0.0000
+                     RMSEA Estimate                              .
+                     Probability of Close Fit                    .
+                     ECVI Estimate                          0.7500
+                     ECVI Lower 90% Confidence Limit             .
+                     ECVI Upper 90% Confidence Limit             .
+                     Akaike Information Criterion           6.0000
+                     Bozdogan CAIC                         10.4547
+                     Schwarz Bayesian Criterion             7.4547
+                     McDonald Centrality                    1.0000
+Incremental Index    Bentler Comparative Fit Index          1.0000
+                     Bentler-Bonett NFI                     1.0000
+                     Bentler-Bonett Non-normed Index             .
+                     Bollen Normed Index Rho1                    .
+                     Bollen Non-normed Index Delta2         1.0000
+                     James et al. Parsimonious NFI          0.0000
+
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                                      PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          1.92298       0.28881      6.6583      <.0001
+
+
+                                 Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1          13.00000       5.54322      2.3452      0.0190
+Error        y           _Add2          11.92776       5.08601      2.3452      0.0190
+
+
+         Squared Multiple Correlations
+ 
+                 Error         Total
+Variable      Variance      Variance    R-Square
+
+y             11.92776      60.00000      0.8012
+
+B20 corr no mean
+
+The CALIS Procedure
+Covariance Structure Analysis: Maximum Likelihood Estimation
+
+                         Standardized Results for PATH List
+ 
+                                                     Standard
+--------Path--------    Parameter      Estimate         Error     t Value    Pr > |t|
+
+y       <===    x       _Parm1          0.89510       0.05994     14.9335      <.0001
+
+
+                     Standardized Results for Variance Parameters
+ 
+Variance                                              Standard
+Type         Variable    Parameter      Estimate         Error     t Value    Pr > |t|
+
+Exogenous    x           _Add1           1.00000                                      
+Error        y           _Add2           0.19880       0.10730      1.8527      0.0639

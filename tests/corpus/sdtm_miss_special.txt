@@ -1,5 +1,5 @@
-Obs   disp   USUBJID   AVAL
+Obs   USUBJID   AVAL   disp
 
-  1   OK     01-001      45
-  2   ND     01-002       A
-  3   OK     01-003      30
+  1   01-001      45   OK
+  2   01-002       A   ND
+  3   01-003      30   OK

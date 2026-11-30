@@ -1,5 +1,5 @@
-NAME   TYPE   LENGTH   VARNUM   FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD   LABEL
+LIBNAME   MEMNAME   MEMLABEL   TYPEMEM   NAME   TYPE   LENGTH   VARNUM   LABEL   FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD
 
-amt       1        8        1                  0         0                    0         0
-pct       1        8        2                  0         0                    0         0
-rate      1        8        3                  0         0                    0         0
+WORK      FIN                            amt       1        8        1                          0         0                    0         0
+WORK      FIN                            pct       1        8        2                          0         0                    0         0
+WORK      FIN                            rate      1        8        3                          0         0                    0         0

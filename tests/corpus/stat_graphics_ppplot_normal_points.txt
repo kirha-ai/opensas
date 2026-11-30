@@ -3,7 +3,7 @@ svg-count 1
 svg-has 1 xmlns="http://www.w3.org/2000/svg"
 svg-has 1 data-kind="pp"
 svg-has 1 class="point"
-row VarName PPPlot Theoretical Empirical
+row Name PPPlot Theoretical Empirical
 next x 1 0.02275 0.125
 next x 1 0.15866 0.375
 next x 1 0.50000 0.500~0

@@ -1,0 +1,20 @@
+s1|SSCP|Sum of Squares and Crossproducts|4
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|4|10|26
+SSCP|x|10|30|73
+SSCP|y|26|73|182
+N|4|4|4
+s2|SSCP|Sum of Squares and Crossproducts|4
+-|_TYPE_|C|8
+-|_NAME_|C|9|Variable
+-|Intercept|N|8|Intercept
+-|x|N|8
+-|y|N|8
+SSCP|Intercept|3|6|17
+SSCP|x|6|14|37
+SSCP|y|17|37|101
+N|3|3|3

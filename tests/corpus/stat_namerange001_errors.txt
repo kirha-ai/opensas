@@ -1,0 +1,4 @@
+# corpus assertions
+# SAS 9.4 run of this step: the ERROR below, no output.
+empty-listing
+stderr-count 1 ERROR: z does not follow x on the list of previously defined variables.

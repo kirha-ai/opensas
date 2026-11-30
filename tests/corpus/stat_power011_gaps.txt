@@ -1,0 +1,11 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: statement logistic is not implemented
+stderr-count 1 PROC POWER: CUSTOM DIST=CORR is not implemented
+stderr-count 1 PROC POWER: CUSTOM/COXREG NFRACTIONAL is not implemented
+stderr-count 1 PROC POWER: a fractional NTOTAL (sample-size adjustment) is not implemented
+stderr-count 1 PROC POWER: CUSTOM/COXREG scenario lists outside PRIMNC=, HAZARDRATIO=, NTOTAL= and POWER= is not implemented
+stderr-count 1 PROC POWER: OUTPUTORDER= is not implemented
+stderr-count 1 Values for the PRIMNC option must be greater than 0 when TEST=TEST and DIST=CHISQUARE.
+stderr-count 1 The TESTDF option is required for DIST=CHISQUARE.
+stderr-count 8 ERROR

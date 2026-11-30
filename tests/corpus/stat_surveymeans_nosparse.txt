@@ -1,0 +1,58 @@
+N1 nosparse, all-missing variable
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             3
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      3        2.000000        0.577350    -0.4841377 4.48413771
+---------------------------------------------------------------------------------
+N2 without nosparse
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             3
+
+
+                                   Statistics
+
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                      3        2.000000        0.577350    -0.4841377 4.48413771
+x                      0               .               .             .          .
+---------------------------------------------------------------------------------
+N3 nosparse with a categorical variable
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations             3
+
+
+   Class Level Information
+
+Variable      Levels    Values
+
+g                  2    a b
+
+
+                                         Statistics
+
+                                                           Std Error
+Variable    Level                  N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------------------
+y                                  3        2.000000        0.577350    -0.4841377 4.48413771
+g           a                      2        0.666667        0.333333     0.0000000 1.00000000
+            b                      1        0.333333        0.333333     0.0000000 1.00000000
+---------------------------------------------------------------------------------------------

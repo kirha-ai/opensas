@@ -1,0 +1,253 @@
+diff --git a/src/proc.zig b/src/proc.zig
+index a570edb3..6f26a70e 100644
+--- a/src/proc.zig
++++ b/src/proc.zig
+@@ -1448,7 +1448,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
+                 }
+             }
+         } else if (tkKw(toks[i], "format")) {
+-            try parseProcFormat(arena, toks, &i, &fmt_specs); // leaves i at the `;`
++            try parseProcFormatLoud(arena, toks, &i, &fmt_specs, diags, "MEANS");
+         } else if (tkKw(toks[i], "where")) {
+             while (i < toks.len and toks[i].tag != .semicolon) i += 1; // procInput applies it
+         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
+@@ -1490,6 +1490,13 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
+     try expandVarListPrefixes(arena, ds, &vars, diags, toks[0].line, "PROC MEANS");
+     try expandVarListPrefixes(arena, ds, &classes, diags, toks[0].line, "PROC MEANS");
+     try expandVarListPrefixes(arena, ds, &id_names, diags, toks[0].line, "PROC MEANS");
++    // STAT-PROCFMT-001: SAS MEANS shows CLASS levels under a named `namew.d`
++    // format in a reduced width of its own (comma8.2 → `1234.6`, z10.2 → `5`/`*`,
++    // SAS-verified); that layout is not implemented. VAR-only formats unaffected.
++    for (fmt_specs.items) |fs| if (namedWithDecimals(fs.spec)) for (classes.items) |cn| if (eqi(cn, fs.name)) {
++        diag.markGap();
++        return diags.fail(error.ParseError, toks[0].line, "PROC MEANS: CLASS variable {s} with FORMAT {s} (a named format with decimals) is not implemented (STAT-PROCFMT-001)", .{ cn, fs.spec });
++    };
+ 
+     const fcol = try selection.Roles.numeric(ds, freq_var, "FREQ", diags, toks[0].line);
+     const wcol = try selection.Roles.numeric(ds, weight_var, "WEIGHT", diags, toks[0].line);
+@@ -2666,12 +2673,20 @@ pub fn parseProcFormat(arena: std.mem.Allocator, toks: []const Token, i: *usize,
+         // spec shape: optional `$`, a name/number, `.`, optional decimals —
+         // `agf.` `8.` `comma10.2` `$sex.` `$3.` (a var name is never followed
+         // by `.` in this statement, so name+dot unambiguously starts a spec).
+-        if (tk.tag == .dollar or tk.tag == .number or
++        // STAT-PROCFMT-001: `comma8.2` / `z10.2` / `dollar10.2` lex as the name
++        // `comma8` then the number `.2` (no `.dot` token) — that pair is a spec
++        // too; reading it as var `comma8` + bare `.2` silently dropped the format.
++        const name_dec = tk.tag == .name and atTag(toks, i.* + 1, .number) and
++            std.mem.startsWith(u8, toks[i.* + 1].text, ".");
++        if (tk.tag == .dollar or tk.tag == .number or name_dec or
+             (tk.tag == .name and atTag(toks, i.* + 1, .dot)))
+         {
+             var n: usize = if (tk.tag == .dollar) 2 else 1;
+             if (atTag(toks, i.* + n, .dot)) n += 1;
+             if (atTag(toks, i.* + n, .number)) n += 1;
++            // a spec with no variable before it, or a bare `.d` decimals token,
++            // is not a FORMAT statement shape opensas reads: fail, never drop it.
++            if (pending.items.len == 0 or std.mem.startsWith(u8, tk.text, ".")) return error.ParseError;
+             const spec = try joinFmt(arena, toks[i.* .. i.* + n]);
+             for (pending.items) |vn| try specs.append(arena, .{ .name = vn, .spec = spec });
+             pending.clearRetainingCapacity();
+@@ -2679,11 +2694,32 @@ pub fn parseProcFormat(arena: std.mem.Allocator, toks: []const Token, i: *usize,
+         } else if (tk.tag == .name) {
+             try pending.append(arena, tk.text);
+             i.* += 1;
+-        } else i.* += 1;
++        } else return error.ParseError; // `-` ranges, `:` prefixes, DEFAULT=: unparsed → loud
+     }
+     for (pending.items) |vn| try specs.append(arena, .{ .name = vn, .spec = "" });
+ }
+ 
++/// parseProcFormat with a visible ERROR for a statement shape it cannot read
++/// (STAT-PROCFMT-001: never drop a format silently).
++pub fn parseProcFormatLoud(arena: std.mem.Allocator, toks: []const Token, i: *usize, specs: *std.ArrayList(VarSpec), diags: *diag.Diagnostics, proc_name: []const u8) diag.Error!void {
++    const ln = toks[i.*].line;
++    parseProcFormat(arena, toks, i, specs) catch |e| switch (e) {
++        error.ParseError => {
++            diag.markGap(); // D-009: valid SAS opensas does not read → rc 2
++            return diags.fail(error.ParseError, ln, "PROC {s}: this FORMAT statement form (variable ranges, name prefixes, or a format without a variable) is not implemented", .{proc_name});
++        },
++        else => return e,
++    };
++}
++
++/// `comma8.2`, `z10.2`, `$x5.1`-style: a format NAME with a nonzero decimals part.
++pub fn namedWithDecimals(spec: []const u8) bool {
++    const s = if (spec.len > 0 and spec[0] == '$') spec[1..] else spec;
++    if (s.len == 0 or !std.ascii.isAlphabetic(s[0]) and s[0] != '_') return false;
++    const dot = std.mem.lastIndexOfScalar(u8, s, '.') orelse return false;
++    return dot + 1 < s.len;
++}
++
+ /// FREQ and UNIVARIATE include formatted missing values once their own
+ /// observation selection has run. UNIVARIATE also groups default numerics by
+ /// BEST12. and ignores leading field padding for numeric classification keys.
+@@ -17447,3 +17483,37 @@ pub const UnivariateHelpers = struct {
+     pub const numV = @import("proc.zig").numV;
+     pub const applyOutOptions = @import("proc.zig").applyOutOptions;
+ };
++
++test "STAT-PROCFMT-001 proc FORMAT statement reads every name/width/decimals shape" {
++    var arena = std.heap.ArenaAllocator.init(t.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var diags = diag.Diagnostics.init(a);
++    const toks = try lex.tokenize(a, "format k comma8.2 a b z10.2 c $dollar10.2 d fmt1. e 8.2 f $5. g;", &diags);
++    var specs: std.ArrayList(VarSpec) = .empty;
++    var i: usize = 0;
++    try parseProcFormat(a, toks, &i, &specs);
++    try t.expectEqual(semicolonTag(), toks[i].tag);
++    const want = [_][2][]const u8{
++        .{ "k", "comma8.2" }, .{ "a", "z10.2" }, .{ "b", "z10.2" }, .{ "c", "$dollar10.2" },
++        .{ "d", "fmt1." },    .{ "e", "8.2" },   .{ "f", "$5." },   .{ "g", "" },
++    };
++    try t.expectEqual(want.len, specs.items.len);
++    for (want, specs.items) |w, s| {
++        try t.expectEqualStrings(w[0], s.name);
++        try t.expectEqualStrings(w[1], s.spec);
++    }
++    // unparsed shapes are errors, never a silently dropped format
++    for ([_][]const u8{ "format k-m 8.;", "format comma8.2;", "format k .2;" }) |src| {
++        const tk = try lex.tokenize(a, src, &diags);
++        var sp: std.ArrayList(VarSpec) = .empty;
++        var j: usize = 0;
++        try t.expectError(error.ParseError, parseProcFormat(a, tk, &j, &sp));
++    }
++    try t.expect(namedWithDecimals("comma8.2") and namedWithDecimals("$dollar10.2"));
++    try t.expect(!namedWithDecimals("8.2") and !namedWithDecimals("fmt1.") and !namedWithDecimals("$5."));
++}
++
++fn semicolonTag() @TypeOf(@as(Token, undefined).tag) {
++    return .semicolon;
++}
+diff --git a/src/stat/freq.zig b/src/stat/freq.zig
+index 8c632063..8fdd32f1 100644
+--- a/src/stat/freq.zig
++++ b/src/stat/freq.zig
+@@ -455,7 +455,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
+                 parser.i += 1;
+             }
+         } else if (parser.kw("format")) {
+-            try parseProcFormat(a, toks, &parser.i, &opts.formats);
++            try p.parseProcFormatLoud(a, toks, &parser.i, &opts.formats, cx.diags, "FREQ");
+         } else if (parser.kw("where") or (parser.tag(.name) and @import("../parser.zig").isMidStepSkippable(toks[parser.i].text))) {
+             while (!parser.tag(.semicolon) and !parser.tag(.eof)) parser.i += 1;
+         } else if (parser.kw("test")) {
+diff --git a/tests/corpus/stat_procfmt001_freq.sas b/tests/corpus/stat_procfmt001_freq.sas
+new file mode 100644
+index 00000000..4a557fea
+--- /dev/null
++++ b/tests/corpus/stat_procfmt001_freq.sas
+@@ -0,0 +1,16 @@
++/* STAT-PROCFMT-001: PROC FREQ FORMAT statement with named w.d formats
++ * (comma9.1, z10.2 on two variables), a $ user format and a numeric user
++ * format. `comma9.1` lexes as the name `comma9` + number `.1`; it used to be
++ * read as variable `comma9` with the bare spec `.1` (silent wrong output).
++ * Expected words: SAS 9.4 run of this program (layout not compared). Invented data.
++ */
++proc format; value $g 'a'='Alpha' 'b'='Beta'; value fz 1-10='low' other='high'; run;
++data d; input g $ k y; datalines;
++a 1234.567 1
++b 1234.567 2
++a 5 3
++b 12.5 4
++;
++proc freq data=d; tables k g; format k comma9.1 g $g.; run;
++proc freq data=d; tables k*g / list; format k fz. g $g.; run;
++proc freq data=d; tables k y; format k y z10.2; run;
+diff --git a/tests/corpus/stat_procfmt001_freq.txt b/tests/corpus/stat_procfmt001_freq.txt
+new file mode 100644
+index 00000000..b0e6a318
+--- /dev/null
++++ b/tests/corpus/stat_procfmt001_freq.txt
+@@ -0,0 +1,26 @@
++# corpus assertions
++row Cumulative Cumulative
++row k Frequency Percent Frequency Percent
++row 5.0 1 25.00 1 25.00
++row 12.5 1 25.00 2 50.00
++row 1,234.6 2 50.00 4 100.00
++row Cumulative Cumulative
++row g Frequency Percent Frequency Percent
++row Alpha 2 50.00 2 50.00
++row Beta 2 50.00 4 100.00
++row Cumulative Cumulative
++row k g Frequency Percent Frequency Percent
++row low Alpha 1 25.00 1 25.00
++row high Alpha 1 25.00 2 50.00
++row high Beta 2 50.00 4 100.00
++row Cumulative Cumulative
++row k Frequency Percent Frequency Percent
++row 0000005.00 1 25.00 1 25.00
++row 0000012.50 1 25.00 2 50.00
++row 0001234.57 2 50.00 4 100.00
++row Cumulative Cumulative
++row y Frequency Percent Frequency Percent
++row 0000001.00 1 25.00 1 25.00
++row 0000002.00 1 25.00 2 50.00
++row 0000003.00 1 25.00 3 75.00
++row 0000004.00 1 25.00 4 100.00
+diff --git a/tests/corpus/stat_procfmt001_means_gap.sas b/tests/corpus/stat_procfmt001_means_gap.sas
+new file mode 100644
+index 00000000..bc6ed8d6
+--- /dev/null
++++ b/tests/corpus/stat_procfmt001_means_gap.sas
+@@ -0,0 +1,11 @@
++/* expect-rc: 2
++ * STAT-PROCFMT-001: PROC MEANS shows CLASS levels under a named w.d format in
++ * a reduced width of its own (SAS 9.4: comma8.2 -> `1234.6`, z10.2 -> `5` and
++ * `*`), which opensas does not reproduce: a loud gap, never the plain value.
++ * Invented data.
++ */
++data d; input k y; datalines;
++1234.567 1
++5 3
++;
++proc means data=d n mean; class k; var y; format k comma8.2; run;
+diff --git a/tests/corpus/stat_procfmt001_means_gap.txt b/tests/corpus/stat_procfmt001_means_gap.txt
+new file mode 100644
+index 00000000..e69de29b
+diff --git a/tests/corpus/stat_procfmt001_means_var.sas b/tests/corpus/stat_procfmt001_means_var.sas
+new file mode 100644
+index 00000000..b8f61c1b
+--- /dev/null
++++ b/tests/corpus/stat_procfmt001_means_var.sas
+@@ -0,0 +1,10 @@
++/* STAT-PROCFMT-001: a named w.d format on a VAR-only variable of PROC MEANS
++ * (not CLASS) still runs; MEANS statistics ignore the variable's format.
++ * Expected listing: SAS 9.4 run of this program (2026-11-29)
++ * Invented data.
++ */
++data d; input aval; datalines;
++1234.567
++5
++;
++proc means data=d n mean; var aval; format aval comma12.2; run;
+diff --git a/tests/corpus/stat_procfmt001_means_var.txt b/tests/corpus/stat_procfmt001_means_var.txt
+new file mode 100644
+index 00000000..fbf0cc10
+--- /dev/null
++++ b/tests/corpus/stat_procfmt001_means_var.txt
+@@ -0,0 +1,5 @@
++# corpus assertions
++row The MEANS Procedure
++row Analysis Variable : aval
++row N Mean
++row 2 619.7835000
+diff --git a/tests/corpus/stat_procfmt001_range_gap.sas b/tests/corpus/stat_procfmt001_range_gap.sas
+new file mode 100644
+index 00000000..17013851
+--- /dev/null
++++ b/tests/corpus/stat_procfmt001_range_gap.sas
+@@ -0,0 +1,9 @@
++/* expect-rc: 2
++ * STAT-PROCFMT-001: a FORMAT statement form the proc-level scan does not read
++ * (a variable range) fails loudly instead of dropping the format.
++ * Invented data.
++ */
++data d; input k y; datalines;
++1 2
++;
++proc freq data=d; tables k; format k-y 8.; run;
+diff --git a/tests/corpus/stat_procfmt001_range_gap.txt b/tests/corpus/stat_procfmt001_range_gap.txt
+new file mode 100644
+index 00000000..e69de29b

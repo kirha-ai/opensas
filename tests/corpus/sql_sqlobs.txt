@@ -1,4 +1,5 @@
 USUBJID  AVAL
+-------------
 01-003     30
 01-004     40
 Obs   n   rc   lst

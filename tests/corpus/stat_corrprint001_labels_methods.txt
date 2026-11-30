@@ -1,0 +1,366 @@
+
+The CORR Procedure
+
+   3  Variables:    x        y        z        
+
+
+                                            Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+x                 12       6.50000       3.60555      78.00000       1.00000      12.00000    Height in cm
+y                 12      12.75000       7.33764     153.00000       2.00000      26.00000    Weight      
+z                 12       8.50000       3.60555     102.00000       3.00000      14.00000                
+
+
+      Pearson Correlation Coefficients, N = 12 
+              Prob > |r| under H0: Rho=0
+ 
+                         x             y             z
+
+x                  1.00000       0.97416       0.96503
+Height in cm                      <.0001        <.0001
+
+y                  0.97416       1.00000       0.91231
+Weight              <.0001                      <.0001
+
+z                  0.96503       0.91231       1.00000
+                    <.0001        <.0001              
+
+The CORR Procedure
+
+   3  Variables:    longername1    verylongname22 z              
+
+
+                                               Simple Statistics
+ 
+Variable                 N          Mean       Std Dev           Sum       Minimum       Maximum    Label
+
+longername1             12       6.50000       3.60555      78.00000       1.00000      12.00000    Height in cm
+verylongname22          12      12.75000       7.33764     153.00000       2.00000      26.00000    Weight      
+z                       12       8.50000       3.60555     102.00000       3.00000      14.00000                
+
+
+            Pearson Correlation Coefficients, N = 12 
+                   Prob > |r| under H0: Rho=0
+ 
+                    longername1      verylongname22             z
+
+longername1             1.00000             0.97416       0.96503
+Height in cm                                 <.0001        <.0001
+
+verylongname22          0.97416             1.00000       0.91231
+Weight                   <.0001                            <.0001
+
+z                       0.96503             0.91231       1.00000
+                         <.0001              <.0001              
+
+The CORR Procedure
+
+   2  Variables:    x        y        
+
+
+Pearson Correlation Coefficients, N = 12
+ 
+                         x             y
+
+x                  1.00000       0.97416
+Height in cm                            
+
+y                  0.97416       1.00000
+Weight                                  
+
+The CORR Procedure
+
+   2  Variables:    a        b        
+
+
+     Covariance Matrix, DF = 11
+ 
+                  a                 b
+
+a       13.00000000       25.77272727
+b       25.77272727       53.84090909
+
+
+Pearson Correlation Coefficients, N = 12 
+       Prob > |r| under H0: Rho=0
+ 
+              a             b
+
+a       1.00000       0.97416
+                       <.0001
+
+b       0.97416       1.00000
+         <.0001              
+
+The CORR Procedure
+
+   1 With Variables:    c                 
+   2      Variables:    a        b        
+
+
+Pearson Correlation Coefficients, N = 12 
+       Prob > |r| under H0: Rho=0
+ 
+              a             b
+
+c       0.96503       0.91231
+         <.0001        <.0001
+
+The CORR Procedure
+
+   1 With Variables:    c                 
+   2      Variables:    a        b        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+c                 12       8.50000       3.60555     102.00000       3.00000      14.00000
+a                 12       6.50000       3.60555      78.00000       1.00000      12.00000
+b                 12      12.75000       7.33764     153.00000       2.00000      26.00000
+
+
+Pearson Correlation Coefficients, N = 12
+ 
+              a             b
+
+c       0.96503       0.91231
+
+g=A h=1
+
+The CORR Procedure
+
+   2  Variables:    a        b        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+a                  3       4.00000       4.35890      12.00000       1.00000       9.00000
+b                  3       7.33333       6.80686      22.00000       2.00000      15.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              a             b
+
+a       1.00000       0.99426
+                       0.0683
+
+b       0.99426       1.00000
+         0.0683              
+
+g=A h=2
+
+The CORR Procedure
+
+   2  Variables:    a        b        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+a                  3       7.33333       4.04145      22.00000       3.00000      11.00000
+b                  3      14.00000       7.93725      42.00000       5.00000      20.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              a             b
+
+a       1.00000       0.98198
+                       0.1210
+
+b       0.98198       1.00000
+         0.1210              
+
+g=B h=1
+
+The CORR Procedure
+
+   2  Variables:    a        b        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+a                  3       7.66667       4.04145      23.00000       4.00000      12.00000
+b                  3      15.66667       9.07377      47.00000       9.00000      26.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              a             b
+
+a       1.00000       0.97715
+                       0.1363
+
+b       0.97715       1.00000
+         0.1363              
+
+g=B h=2
+
+The CORR Procedure
+
+   2  Variables:    a        b        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+a                  3       7.00000       2.64575      21.00000       5.00000      10.00000
+b                  3      14.00000       6.55744      42.00000       8.00000      21.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              a             b
+
+a       1.00000       0.97986
+                       0.1280
+
+b       0.97986       1.00000
+         0.1280              
+
+The CORR Procedure
+
+   3  Variables:    x        y        z        
+
+
+                                            Simple Statistics
+ 
+Variable           N          Mean       Std Dev        Median       Minimum       Maximum    Label
+
+x                 12       6.50000       3.60555       6.50000       1.00000      12.00000    Height in cm
+y                 12      12.75000       7.33764      12.50000       2.00000      26.00000    Weight      
+z                 12       8.50000       3.60555       8.50000       3.00000      14.00000                
+
+
+      Spearman Correlation Coefficients, N = 12 
+              Prob > |r| under H0: Rho=0
+ 
+                         x             y             z
+
+x                  1.00000       0.97023       0.96503
+Height in cm                      <.0001        <.0001
+
+y                  0.97023       1.00000       0.91419
+Weight              <.0001                      <.0001
+
+z                  0.96503       0.91419       1.00000
+                    <.0001        <.0001              
+
+The CORR Procedure
+
+   3  Variables:    x        y        z        
+
+
+                                            Simple Statistics
+ 
+Variable           N          Mean       Std Dev        Median       Minimum       Maximum    Label
+
+x                 12       6.50000       3.60555       6.50000       1.00000      12.00000    Height in cm
+y                 12      12.75000       7.33764      12.50000       2.00000      26.00000    Weight      
+z                 12       8.50000       3.60555       8.50000       3.00000      14.00000                
+
+
+   Kendall Tau b Correlation Coefficients, N = 12 
+             Prob > |tau| under H0: Tau=0
+ 
+                         x             y             z
+
+x                  1.00000       0.87025       0.84848
+Height in cm                      <.0001        0.0001
+
+y                  0.87025       1.00000       0.77865
+Weight              <.0001                      0.0005
+
+z                  0.84848       0.77865       1.00000
+                    0.0001        0.0005              
+
+The CORR Procedure
+
+   3  Variables:    x        y        z        
+
+
+                                            Simple Statistics
+ 
+Variable           N          Mean       Std Dev        Median       Minimum       Maximum    Label
+
+x                 12       6.50000       3.60555       6.50000       1.00000      12.00000    Height in cm
+y                 12      12.75000       7.33764      12.50000       2.00000      26.00000    Weight      
+z                 12       8.50000       3.60555       8.50000       3.00000      14.00000                
+
+
+      Hoeffding Dependence Coefficients, N = 12 
+                Prob > D under H0: D=0
+ 
+                         x             y             z
+
+x                  1.00000       0.58775       0.71212
+Height in cm                      <.0001        <.0001
+
+y                  0.58775       0.96871       0.60417
+Weight              <.0001        <.0001        <.0001
+
+z                  0.71212       0.60417       1.00000
+                    <.0001        <.0001              
+
+The CORR Procedure
+
+   2  Variables:    x        y        
+
+
+                                            Simple Statistics
+ 
+Variable           N          Mean       Std Dev        Median       Minimum       Maximum    Label
+
+x                 12       6.50000       3.60555       6.50000       1.00000      12.00000    Height in cm
+y                 12      12.75000       7.33764      12.50000       2.00000      26.00000    Weight      
+
+
+Pearson Correlation Coefficients, N = 12 
+       Prob > |r| under H0: Rho=0
+ 
+                         x             y
+
+x                  1.00000       0.97416
+Height in cm                      <.0001
+
+y                  0.97416       1.00000
+Weight              <.0001              
+
+
+Spearman Correlation Coefficients, N = 12 
+        Prob > |r| under H0: Rho=0
+ 
+                         x             y
+
+x                  1.00000       0.97023
+Height in cm                      <.0001
+
+y                  0.97023       1.00000
+Weight              <.0001              
+
+
+Kendall Tau b Correlation Coefficients, N = 12 
+         Prob > |tau| under H0: Tau=0
+ 
+                         x             y
+
+x                  1.00000       0.87025
+Height in cm                      <.0001
+
+y                  0.87025       1.00000
+Weight              <.0001              

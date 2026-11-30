@@ -1,0 +1,336 @@
+
+Q1 freq ties
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Outcome Variable                yy
+Treatment Variable              tr
+Mediator Variable               me
+Outcome Distribution      Binomial
+Outcome Link Function        Logit
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read         400
+Number of Observations Used         400
+
+
+   Class Level Information
+ 
+Class      Levels    Values
+
+yy              2    1 0     
+me              2    1 0     
+tr              2    1 0     
+k               4    1 2 3 4 
+k2              4    1 2 3 4 
+
+
+      Response Profile
+ 
+ Ordered              Total
+   Value    yy    Frequency
+
+       1    1           117
+       2    0           283
+
+Outcome probability modeled is yy='1'.
+
+
+      Mediator Profile
+ 
+ Ordered              Total
+   Value    me    Frequency
+
+       1    1           186
+       2    0           214
+
+Mediator probability modeled is me='1'.
+
+
+     Treatment Profile
+ 
+ Ordered              Total
+   Value    tr    Frequency
+
+       1    1           140
+       2    0           260
+
+Q1 freq ties
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Odds Ratio Total Effect                        4.9560      1.3583      2.2939      7.6182       2.91      0.0036
+Odds Ratio Controlled Direct Effect (CDE)      3.0562      1.2157      0.6734      5.4389       1.69      0.0908
+Odds Ratio Natural Direct Effect (NDE)         3.5644      0.9082      1.7843      5.3444       2.82      0.0047
+Odds Ratio Natural Indirect Effect (NIE)       1.3904      0.1287      1.1382      1.6427       3.03      0.0024
+Total Excess Relative Risk                     3.9560      1.3583      1.2939      6.6182       2.91      0.0036
+Excess Relative Risk Due to CDE                1.1476      0.6168    -0.06129      2.3566       1.86      0.0628
+Excess Relative Risk Due to NDE                2.5644      0.9082      0.7843      4.3444       2.82      0.0047
+Excess Relative Risk Due to NIE                1.3917      0.5894      0.2366      2.5468       2.36      0.0182
+Percentage Mediated                           35.1783      7.7753     19.9390     50.4176       4.52      <.0001
+Percentage Due to Interaction                 62.6270     16.1437     30.9860     94.2680       3.88      0.0001
+Percentage Eliminated                         70.9901     14.7076     42.1638     99.8165       4.83      <.0001
+
+Q2 freq ties asc
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Outcome Variable                yy
+Treatment Variable              tr
+Mediator Variable               me
+Outcome Distribution      Binomial
+Outcome Link Function        Logit
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read         400
+Number of Observations Used         400
+
+
+   Class Level Information
+ 
+Class      Levels    Values
+
+yy              2    0 1     
+me              2    0 1     
+tr              2    0 1     
+k               4    1 2 3 4 
+k2              4    1 2 3 4 
+
+
+      Response Profile
+ 
+ Ordered              Total
+   Value    yy    Frequency
+
+       1    0           283
+       2    1           117
+
+Outcome probability modeled is yy='0'.
+
+
+      Mediator Profile
+ 
+ Ordered              Total
+   Value    me    Frequency
+
+       1    0           214
+       2    1           186
+
+Mediator probability modeled is me='0'.
+
+
+     Treatment Profile
+ 
+ Ordered              Total
+   Value    tr    Frequency
+
+       1    0           260
+       2    1           140
+
+Q2 freq ties asc
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Odds Ratio Total Effect                        4.4103      1.3911      1.6837      7.1368       2.45      0.0142
+Odds Ratio Controlled Direct Effect (CDE)      3.8413      1.2528      1.3858      6.2967       2.27      0.0233
+Odds Ratio Natural Direct Effect (NDE)         3.3021      0.9544      1.4315      5.1728       2.41      0.0159
+Odds Ratio Natural Indirect Effect (NIE)       1.3356      0.1206      1.0992      1.5720       2.78      0.0054
+Total Excess Relative Risk                     3.4103      1.3911      0.6837      6.1368       2.45      0.0142
+Excess Relative Risk Due to CDE                1.3828      0.5781      0.2498      2.5158       2.39      0.0168
+Excess Relative Risk Due to NDE                2.3021      0.9544      0.4315      4.1728       2.41      0.0159
+Excess Relative Risk Due to NIE                1.1082      0.5471     0.03591      2.1804       2.03      0.0428
+Percentage Mediated                           32.4948      7.9518     16.9095     48.0800       4.09      <.0001
+Percentage Due to Interaction                 47.8087     19.2835     10.0137     85.6036       2.48      0.0132
+Percentage Eliminated                         59.4517     15.7280     28.6254     90.2780       3.78      0.0002
+
+Q3 by with title
+second
+
+blk=0
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Outcome Variable                yy
+Treatment Variable              tr
+Mediator Variable               me
+Outcome Distribution      Binomial
+Outcome Link Function        Logit
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read         200
+Number of Observations Used         200
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+yy              2    1 0   
+me              2    1 0   
+tr              2    1 0   
+
+
+      Response Profile
+ 
+ Ordered              Total
+   Value    yy    Frequency
+
+       1    1            58
+       2    0           142
+
+Outcome probability modeled is yy='1'.
+
+
+      Mediator Profile
+ 
+ Ordered              Total
+   Value    me    Frequency
+
+       1    1            93
+       2    0           107
+
+Mediator probability modeled is me='1'.
+
+
+     Treatment Profile
+ 
+ Ordered              Total
+   Value    tr    Frequency
+
+       1    1            68
+       2    0           132
+
+Q3 by with title
+second
+
+blk=0
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Odds Ratio Total Effect                        4.8217      1.8221      1.2505      8.3930       2.10      0.0360
+Odds Ratio Controlled Direct Effect (CDE)      3.5387      1.9146     -0.2138      7.2912       1.33      0.1848
+Odds Ratio Natural Direct Effect (NDE)         3.8547      1.3753      1.1592      6.5503       2.08      0.0379
+Odds Ratio Natural Indirect Effect (NIE)       1.2509      0.1497      0.9575      1.5442       1.68      0.0937
+Total Excess Relative Risk                     3.8217      1.8221      0.2505      7.3930       2.10      0.0360
+Excess Relative Risk Due to CDE                1.6098      1.1030     -0.5521      3.7716       1.46      0.1445
+Excess Relative Risk Due to NDE                2.8547      1.3753      0.1592      5.5503       2.08      0.0379
+Excess Relative Risk Due to NIE                0.9670      0.6764     -0.3586      2.2926       1.43      0.1528
+Percentage Mediated                           25.3026     11.4896      2.7833     47.8218       2.20      0.0277
+Percentage Due to Interaction                 52.1314     27.4665     -1.7019      105.96       1.90      0.0577
+Percentage Eliminated                         57.8788     26.1983      6.5310      109.23       2.21      0.0272
+
+Q3 by with title
+second
+
+blk=1
+
+The CAUSALMED Procedure
+
+        Model Information
+
+Data Set                    WORK.D
+Outcome Variable                yy
+Treatment Variable              tr
+Mediator Variable               me
+Outcome Distribution      Binomial
+Outcome Link Function        Logit
+Mediator Distribution     Binomial
+Mediator Link Function       Logit
+
+
+Number of Observations Read         200
+Number of Observations Used         200
+
+
+  Class Level Information
+ 
+Class      Levels    Values
+
+yy              2    1 0   
+me              2    1 0   
+tr              2    1 0   
+
+
+      Response Profile
+ 
+ Ordered              Total
+   Value    yy    Frequency
+
+       1    1            59
+       2    0           141
+
+Outcome probability modeled is yy='1'.
+
+
+      Mediator Profile
+ 
+ Ordered              Total
+   Value    me    Frequency
+
+       1    1            93
+       2    0           107
+
+Mediator probability modeled is me='1'.
+
+
+     Treatment Profile
+ 
+ Ordered              Total
+   Value    tr    Frequency
+
+       1    1            72
+       2    0           128
+
+Q3 by with title
+second
+
+blk=1
+
+The CAUSALMED Procedure
+
+                                               Summary of Effects
+ 
+                                                         Standard          Wald 95% 
+                                             Estimate       Error      Confidence Limits           Z    Pr > |Z|
+
+Odds Ratio Total Effect                        4.7816      1.8401      1.1751      8.3882       2.06      0.0399
+Odds Ratio Controlled Direct Effect (CDE)      2.5392      1.4968     -0.3945      5.4730       1.03      0.3038
+Odds Ratio Natural Direct Effect (NDE)         3.1199      1.1157      0.9332      5.3066       1.90      0.0574
+Odds Ratio Natural Indirect Effect (NIE)       1.5326      0.2118      1.1175      1.9478       2.51      0.0119
+Total Excess Relative Risk                     3.7816      1.8401      0.1751      7.3882       2.06      0.0399
+Excess Relative Risk Due to CDE                0.7763      0.6904     -0.5769      2.1295       1.12      0.2608
+Excess Relative Risk Due to NDE                2.1199      1.1157    -0.06683      4.3066       1.90      0.0574
+Excess Relative Risk Due to NIE                1.6618      0.8937    -0.08980      3.4134       1.86      0.0630
+Percentage Mediated                           43.9434     10.5981     23.1716     64.7153       4.15      <.0001
+Percentage Due to Interaction                 67.6290     20.4272     27.5924      107.67       3.31      0.0009
+Percentage Eliminated                         79.4713     17.3697     45.4273      113.52       4.58      <.0001

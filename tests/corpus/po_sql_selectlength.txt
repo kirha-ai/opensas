@@ -13,9 +13,11 @@ Variables      2
 1  k         Num     8
 2  s         Char    1
 t             n
+---------------
 abc     $100.00
 abc     $200.00
 abc     $300.00
 abc     $400.00
  tot
+----
 1000

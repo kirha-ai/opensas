@@ -1,0 +1,356 @@
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.FW 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Frequency Variable      fq      
+Stratum Variable        stratum 
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               46
+Sum of Weights Read                    139.5
+Sum of Weights Used                    139.5
+Sum of Frequencies Read                  102
+Sum of Frequencies Used                   98
+Sum of Weighted Frequencies Read         297
+Sum of Weighted Frequencies Used         297
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             6
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      98          87          11       11.22
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     297      263.25       33.75       11.36
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values         Excluded
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L        2519.501       2515.747
+AIC             2519.501       2517.747
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         3.7537         1     Infty      0.0527
+Likelihood Ratio (Adj.)           0.3697         1     Infty      0.5432
+Wald                              0.3701         1         4      0.5758
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              4       -0.012805        0.021050      -0.61      0.5758       0.987
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.FC 
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Frequency Variable      fq      
+Stratum Variable        stratum 
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               46
+Sum of Weights Read                      144
+Sum of Weights Used                    139.5
+Sum of Frequencies Read                  102
+Sum of Frequencies Used                   99
+Sum of Weighted Frequencies Read         306
+Sum of Weighted Frequencies Used      299.25
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             6
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+      99          88          11       11.11
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+  299.25       265.5       33.75       11.28
+
+
+      Variance Estimation
+
+Method            Taylor Series
+Missing Values         Excluded
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L        2547.899       2543.888
+AIC             2547.899       2545.888
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         4.0108         1     Infty      0.0452
+Likelihood Ratio (Adj.)           0.3816         1     Infty      0.5367
+Wald                              0.3808         1         4      0.5706
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              4       -0.013114        0.021253      -0.62      0.5706       0.987
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Frequency Variable      fq      
+Stratum Variable        stratum 
+Cluster Variable        cluster 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               48
+Sum of Frequencies Read                  102
+Sum of Frequencies Used                  102
+
+
+         Design Summary
+
+Number of Strata               2
+Number of Clusters             6
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     102          90          12       11.76
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         668.348        667.503
+AIC              668.348        669.503
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.8443         1     Infty      0.3582
+Likelihood Ratio (Adj.)           0.1752         1     Infty      0.6756
+Wald                              0.1752         1         4      0.6970
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age              4       -0.010361        0.024754      -0.42      0.6970       0.990
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Weight Variable         weight  
+Frequency Variable      fq      
+Stratum Variable        stratum 
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               48
+Sum of Weights Read                      144
+Sum of Weights Used                      144
+Sum of Frequencies Read                  102
+Sum of Frequencies Used                  102
+Sum of Weighted Frequencies Read         306
+Sum of Weighted Frequencies Used         306
+
+
+        Design Summary
+
+Number of Strata             2
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     102          90          12       11.76
+
+
+Summary of the Weighted Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     306         270          36       11.76
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L        2602.381       2596.950
+AIC             2602.381       2598.950
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         5.4312         1     Infty      0.0198
+Likelihood Ratio (Adj.)           1.8364         1     Infty      0.1754
+Wald                              1.8370         1       100      0.1784
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age            100       -0.015237        0.011242      -1.36      0.1784       0.985
+
+The SURVEYPHREG Procedure
+
+       Model Information
+
+Data Set                WORK.S  
+Dependent Variable      time    
+Censoring Variable      status  
+Censoring Value(s)      0       
+Frequency Variable      fq      
+Ties Handling           BRESLOW 
+
+
+Number of Observations Read               48
+Number of Observations Used               48
+Sum of Frequencies Read                  102
+Sum of Frequencies Used                  102
+
+
+Summary of the Number of Event and Censored Values
+ 
+                                     Percent
+   Total       Event    Censored    Censored
+
+     102          90          12       11.76
+
+
+  Variance Estimation
+
+Method    Taylor Series
+
+
+         Model Fit Statistics
+ 
+                 Without           With
+Criterion     Covariates     Covariates
+
+-2 LOG L         668.348        667.503
+AIC              668.348        669.503
+
+
+                 Testing Global Null Hypothesis: BETA=0
+ 
+                                    Test       Num       Den
+Test                           Statistic        DF        DF     p-Value
+
+Likelihood Ratio (Unadj.)         0.8443         1     Infty      0.3582
+Likelihood Ratio (Adj.)           0.7717         1     Infty      0.3797
+Wald                              0.7719         1       101      0.3817
+
+
+                      Analysis of Maximum Likelihood Estimates
+ 
+                                          Standard                             Hazard
+Parameter       DF        Estimate           Error    t Value    Pr > |t|       Ratio
+
+age            101       -0.010361        0.011793      -0.88      0.3817       0.990

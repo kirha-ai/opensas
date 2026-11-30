@@ -1,0 +1,4 @@
+# corpus assertions
+empty-listing
+stderr-count 1 Variable _TYPE_ is not on file WORK.Q.
+stderr-count 0 UNSUPPORTED

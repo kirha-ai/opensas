@@ -1,0 +1,9 @@
+# corpus assertions
+# Listing tokens of the SAS 9.4 run of this program (STAT-KEEPEND-001); opensas omits the final period of the WARNING.
+words K01 set end keep stmt Obs x 1 10 2 20 3 30 K02 set in keep stmt Obs x 1 10 2 20 3 30 K03 set nobs keep stmt Obs x 1 10 2 20 3 30 K04 set point keep stmt Obs x 1 10 2 30 K05 point+nobs keep both Obs x 1 10 2 30 K06 output keep= end Obs x 1 10 2 20 3 30 K07 output keep= in Obs x 1 10 2 20 3 30 K08 output keep= nobs Obs x 1 10 2 20 3 30 K09 output keep= point Obs x 1 10 2 30 K10 merge in keep Obs g x y 1 1 10 5 2 1 20 5 3 2 30 6 K11 by first last keep Obs x 1 10 2 20 3 30 K12 rename stmt end with keep Obs x 1 10 2 20 3 30 K13 rename stmt nobs Obs g x 1 1 10 2 1 20 3 2 30 K14 output rename= nobs Obs g x 1 1 10 2 1 20 3 2 30 K15 keep _n_ _error_ Obs x 1 10 2 20 3 30 K17 end= copied to var Obs x last 1 10 0 2 20 0 3 30 1 K18 update in keep Obs g y 1 1 5 2 2 6 K20 output keep= nobs plus stmt keep Obs x 1 10 2 20 3 30 K21 end= assigned then kept Obs x 1 10 2 20 3 30 K23 keep nobs only from set with no keep other Obs m 1 3 2 3 3 3 K24 second set stmt end Obs x y 1 10 5 2 20 6 K25 keep in var with output drop= Obs g 1 1 2 1 3 2
+stderr-count 2 The variable e in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 1 The variable f in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 1 The variable i in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 4 The variable n in the DROP, KEEP, or RENAME list has never been referenced
+stderr-count 8 has never been referenced
+stderr-count 0 ERROR

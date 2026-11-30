@@ -1,0 +1,269 @@
+
+ORDER=INTERNAL
+
+The LIFETEST Procedure
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                       Percent
+Stratum    grp           Total  Failed    Censored    Censored
+
+      1    Placebo           5       3           2       40.00
+      2    Drug X            5       3           2       40.00
+--------------------------------------------------------------
+  Total                     10       6           4       40.00
+
+ORDER=INTERNAL
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+grp         Log-Rank    Wilcoxon
+
+Placebo     -0.86667     -8.0000
+Drug X       0.86667      8.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+grp           Placebo        Drug X
+
+Placebo       1.08222      -1.08222
+Drug X       -1.08222       1.08222
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+grp           Placebo        Drug X
+
+Placebo       58.0000      -58.0000
+Drug X       -58.0000       58.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.6940       1      0.4048  
+Wilcoxon      1.1034       1      0.2935  
+-2Log(LR)     0.2449       1      0.6207  
+
+ORDER=FORMATTED
+
+The LIFETEST Procedure
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                       Percent
+Stratum    grp           Total  Failed    Censored    Censored
+
+      1    Drug X            5       3           2       40.00
+      2    Placebo           5       3           2       40.00
+--------------------------------------------------------------
+  Total                     10       6           4       40.00
+
+ORDER=FORMATTED
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+grp         Log-Rank    Wilcoxon
+
+Drug X       0.86667      8.0000
+Placebo     -0.86667     -8.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+grp            Drug X       Placebo
+
+Drug X        1.08222      -1.08222
+Placebo      -1.08222       1.08222
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+grp            Drug X       Placebo
+
+Drug X        58.0000      -58.0000
+Placebo      -58.0000       58.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.6940       1      0.4048  
+Wilcoxon      1.1034       1      0.2935  
+-2Log(LR)     0.2449       1      0.6207  
+
+ORDER=INTERNAL, character
+
+The LIFETEST Procedure
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    sex            Total  Failed    Censored    Censored
+
+      1    F                  5       3           2       40.00
+      2    M                  5       3           2       40.00
+---------------------------------------------------------------
+  Total                      10       6           4       40.00
+
+ORDER=INTERNAL, character
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+sex         Log-Rank    Wilcoxon
+
+F            0.70000      8.0000
+M           -0.70000     -8.0000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+sex             F             M
+
+F         1.11000      -1.11000
+M        -1.11000       1.11000
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+sex             F             M
+
+F         59.0000      -59.0000
+M        -59.0000       59.0000
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.4414       1      0.5064  
+Wilcoxon      1.0847       1      0.2976  
+-2Log(LR)     0.0049       1      0.9442  
+
+FREQ twice
+
+The LIFETEST Procedure
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    sex            Total  Failed    Censored    Censored
+
+      1    F                  7       4           3       42.86
+      2    M                  8       5           3       37.50
+---------------------------------------------------------------
+  Total                      15       9           6       40.00
+
+FREQ twice
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+sex         Log-Rank    Wilcoxon
+
+F            0.66768      15.000
+M           -0.66768     -15.000
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+sex             F             M
+
+F         1.49278      -1.49278
+M        -1.49278       1.49278
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+sex             F             M
+
+F         188.286      -188.286
+M        -188.286       188.286
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.2986       1      0.5847  
+Wilcoxon      1.1950       1      0.2743  
+-2Log(LR)     0.0248       1      0.8750  
+
+WEIGHT twice
+
+The LIFETEST Procedure
+
+    Summary of the Number of Censored and Uncensored Values
+ 
+                                                        Percent
+Stratum    sex            Total  Failed    Censored    Censored
+
+      1    F                  5       3           2       40.00
+      2    M                  5       3           2       40.00
+---------------------------------------------------------------
+  Total                      10       6           4       40.00
+
+WEIGHT twice
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for time over Strata
+
+
+        Rank Statistics
+ 
+sex         Log-Rank    Wilcoxon
+
+F             1.2637      14.750
+M            -1.2637     -14.750
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+sex             F             M
+
+F         1.42823      -1.42823
+M        -1.42823       1.42823
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+sex             F             M
+
+F         114.563      -114.563
+M        -114.563       114.563
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      1.1182       1      0.2903  
+Wilcoxon      1.8991       1      0.1682  

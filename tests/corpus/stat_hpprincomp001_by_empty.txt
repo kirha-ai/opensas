@@ -1,0 +1,178 @@
+C1 by empty middle
+
+The HPPRINCOMP Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.T    V9        Input    On Client
+C1 by empty middle
+
+g=1
+
+The HPPRINCOMP Procedure
+
+                   Model Information
+
+Data Source                    WORK.T                  
+Component Extraction Method    Eigenvalue Decomposition
+
+
+Number of Observations Read              4
+Number of Observations Used              4
+
+
+Number of Variables                    2
+Number of Principal Components         2
+
+
+          Simple Statistics
+ 
+                              Standard
+Variable           Mean      Deviation
+
+x               2.50000        1.29099
+y               2.50000        1.29099
+
+
+      Correlation Matrix
+ 
+Variable          x          y
+
+x            1.0000     0.6000
+y            0.6000     1.0000
+
+
+              Eigenvalues of the Correlation Matrix
+ 
+          Eigenvalue      Difference    Proportion    Cumulative
+
+   1        1.600000        1.200000        0.8000        0.8000
+   2        0.400000                        0.2000        1.0000
+
+
+             Eigenvectors
+ 
+Variable          Prin1          Prin2
+
+x               0.70711        0.70711
+y               0.70711       -0.70711
+C1 by empty middle
+
+g=3
+
+The HPPRINCOMP Procedure
+
+                   Model Information
+
+Data Source                    WORK.T                  
+Component Extraction Method    Eigenvalue Decomposition
+
+
+Number of Observations Read              4
+Number of Observations Used              4
+
+
+Number of Variables                    2
+Number of Principal Components         2
+
+
+          Simple Statistics
+ 
+                              Standard
+Variable           Mean      Deviation
+
+x               2.75000        1.70783
+y               3.00000        2.16025
+
+
+      Correlation Matrix
+ 
+Variable          x          y
+
+x            1.0000     0.9035
+y            0.9035     1.0000
+
+
+              Eigenvalues of the Correlation Matrix
+ 
+          Eigenvalue      Difference    Proportion    Cumulative
+
+   1        1.903508        1.807016        0.9518        0.9518
+   2        0.096492                        0.0482        1.0000
+
+
+             Eigenvectors
+ 
+Variable          Prin1          Prin2
+
+x               0.70711        0.70711
+y               0.70711       -0.70711
+C2 after
+
+The HPPRINCOMP Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.T    V9        Input    On Client
+
+
+                   Model Information
+
+Data Source                    WORK.T                  
+Component Extraction Method    Eigenvalue Decomposition
+
+
+Number of Observations Read              4
+Number of Observations Used              4
+
+
+Number of Variables                    2
+Number of Principal Components         1
+
+
+          Simple Statistics
+ 
+                              Standard
+Variable           Mean      Deviation
+
+x               2.75000        1.70783
+y               3.00000        2.16025
+
+
+      Correlation Matrix
+ 
+Variable          x          y
+
+x            1.0000     0.9035
+y            0.9035     1.0000
+
+
+              Eigenvalues of the Correlation Matrix
+ 
+          Eigenvalue      Difference    Proportion    Cumulative
+
+   1        1.903508                        0.9518        0.9518
+
+
+     Eigenvectors
+ 
+Variable          Prin1
+
+x               0.70711
+y               0.70711

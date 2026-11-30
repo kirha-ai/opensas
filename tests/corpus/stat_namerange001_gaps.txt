@@ -1,0 +1,4 @@
+# corpus assertions
+# G00: SAS 9.4 arithmetic, x - (-y) = 3 and x - numeric - y = -2.
+words G00 d=3 e=-2
+stderr-count 1 the name range list a--y is only supported by opensas in a function OF list

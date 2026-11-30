@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 1 PROC POWER: TWOSAMPLEWILCOXON identical or degenerate distributions is not implemented
+stderr-count 1 PROC POWER: TWOSAMPLEWILCOXON scenario lists for this option is not implemented
+stderr-count 1 PROC POWER: TWOSAMPLEWILCOXON option groupns is not implemented
+stderr-count 1 PROC POWER: TWOSAMPLEWILCOXON distribution parameters out of range
+stderr-count 4 ERROR

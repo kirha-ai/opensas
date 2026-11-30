@@ -1,0 +1,579 @@
+Q1 param=ref
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          1      0      0      0
+          B          0      1      0      0
+          C          0      0      1      0
+          D          0      0      0      1
+          E          0      0      0      0
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1      0.2792      0.4196     -0.5431      1.1016          0.44        0.5057
+x                  1      1.9794      0.7660      0.4780      3.4808          6.68        0.0098
+drug         A     1     -2.8955      0.6092     -4.0896     -1.7015         22.59        <.0001
+drug         B     1     -2.0162      0.4052     -2.8103     -1.2221         24.76        <.0001
+drug         C     1     -3.7952      0.6655     -5.0995     -2.4909         32.53        <.0001
+drug         D     1     -0.8548      0.4838     -1.8031      0.0934          3.12        0.0773
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q2 param=effect
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          1      0      0      0
+          B          0      1      0      0
+          C          0      0      1      0
+          D          0      0      0      1
+          E         -1     -1     -1     -1
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -1.6331      0.4048     -2.4265     -0.8397         16.28        <.0001
+x                  1      1.9794      0.7660      0.4780      3.4808          6.68        0.0098
+drug         A     1     -0.9832      0.4673     -1.8990     -0.0674          4.43        0.0354
+drug         B     1     -0.1038      0.3019     -0.6956      0.4879          0.12        0.7309
+drug         C     1     -1.8829      0.5073     -2.8771     -0.8886         13.78        0.0002
+drug         D     1      1.0575      0.3631      0.3459      1.7692          8.48        0.0036
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q3 var param=ref ref=first
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          0      0      0      0
+          B          1      0      0      0
+          C          0      1      0      0
+          D          0      0      1      0
+          E          0      0      0      1
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -2.6163      0.6236     -3.8385     -1.3941         17.60        <.0001
+x                  1      1.9794      0.7660      0.4780      3.4808          6.68        0.0098
+drug         B     1      0.8794      0.6203     -0.3363      2.0951          2.01        0.1563
+drug         C     1     -0.8997      0.8149     -2.4969      0.6975          1.22        0.2696
+drug         D     1      2.0407      0.6752      0.7173      3.3641          9.13        0.0025
+drug         E     1      2.8955      0.6092      1.7015      4.0896         22.59        <.0001
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q4 param=ref ref=C lrci
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          1      0      0      0
+          B          0      1      0      0
+          C          0      0      0      0
+          D          0      0      1      0
+          E          0      0      0      1
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard    Likelihood Ratio 95%          Wald
+Parameter         DF    Estimate       Error      Confidence Limits     Chi-Square    Pr > ChiSq
+
+Intercept          1     -3.5160      0.7139     -5.1168     -2.2595         24.26        <.0001
+drug         A     1      0.8997      0.8149     -0.7047      2.6100          1.22        0.2696
+drug         B     1      1.7790      0.6715      0.5816      3.2982          7.02        0.0081
+drug         D     1      2.9404      0.7164      1.6505      4.5317         16.85        <.0001
+drug         E     1      3.7952      0.6655      2.6261      5.3111         32.53        <.0001
+x                  1      1.9794      0.7660      0.5038      3.5206          6.68        0.0098
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q5 two class mixed param
+
+The GENMOD Procedure
+
+          Model Information
+
+Data Set                       WORK.D2
+Distribution                  Binomial
+Link Function                    Logit
+Response Variable (Events)           r
+Response Variable (Trials)           n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          1      0      0      0
+          B          0      1      0      0
+          C          0      0      1      0
+          D          0      0      0      1
+          E         -1     -1     -1     -1
+
+h         u          1                     
+          v          0                     
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      11          4.8040          0.4367
+Scaled Deviance               11          4.8040          0.4367
+Pearson Chi-Square            11          4.0746          0.3704
+Scaled Pearson X2             11          4.0746          0.3704
+Log Likelihood                         -114.5376                
+Full Log Likelihood                     -23.4988                
+AIC (smaller is better)                  60.9975                
+AICC (smaller is better)                 72.1975                
+BIC (smaller is better)                  67.2301                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -1.7731      0.4571     -2.6690     -0.8772         15.05        0.0001
+x                  1      2.0388      0.7804      0.5092      3.5685          6.82        0.0090
+drug         A     1     -0.9464      0.4693     -1.8662     -0.0265          4.07        0.0438
+drug         B     1     -0.1038      0.3013     -0.6944      0.4868          0.12        0.7306
+drug         C     1     -1.8788      0.5072     -2.8730     -0.8847         13.72        0.0002
+drug         D     1      1.0080      0.3699      0.2831      1.7329          7.43        0.0064
+h            u     1      0.2298      0.3350     -0.4268      0.8865          0.47        0.4928
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q7 param=reference noint
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          1      0      0      0
+          B          0      1      0      0
+          C          0      0      1      0
+          D          0      0      0      1
+          E          0      0      0      0
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      13          5.7226          0.4402
+Scaled Deviance               13          5.7226          0.4402
+Pearson Chi-Square            13          5.0288          0.3868
+Scaled Pearson X2             13          5.0288          0.3868
+Log Likelihood                         -114.9969                
+Full Log Likelihood                     -23.9580                
+AIC (smaller is better)                  57.9161                
+AICC (smaller is better)                 62.9161                
+BIC (smaller is better)                  62.3679                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          0      0.0000      0.0000      0.0000      0.0000           .           .    
+drug         A     1     -2.7751      0.5855     -3.9226     -1.6276         22.47        <.0001
+drug         B     1     -1.9172      0.3785     -2.6591     -1.1754         25.66        <.0001
+drug         C     1     -3.7149      0.6579     -5.0044     -2.4253         31.88        <.0001
+drug         D     1     -0.7837      0.4721     -1.7089      0.1415          2.76        0.0969
+x                  1      2.3691      0.5020      1.3853      3.3530         22.28        <.0001
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+
+
+    Lagrange Multiplier Statistics
+ 
+Parameter     Chi-Square    Pr > ChiSq
+
+Intercept         0.4439        0.5052
+Q8 param=effect desc
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      E          1      0      0      0
+          D          0      1      0      0
+          C          0      0      1      0
+          B          0      0      0      1
+          A         -1     -1     -1     -1
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -1.6331      0.4048     -2.4265     -0.8397         16.28        <.0001
+x                  1      1.9794      0.7660      0.4780      3.4808          6.68        0.0098
+drug         E     1      1.9124      0.2926      1.3389      2.4858         42.73        <.0001
+drug         D     1      1.0575      0.3631      0.3459      1.7692          8.48        0.0036
+drug         C     1     -1.8829      0.5073     -2.8771     -0.8886         13.78        0.0002
+drug         B     1     -0.1038      0.3019     -0.6956      0.4879          0.12        0.7309
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.
+Q9 ref without param var
+
+The GENMOD Procedure
+
+           Model Information
+
+Data Set                      WORK.DRUG
+Distribution                   Binomial
+Link Function                     Logit
+Response Variable (Events)            r
+Response Variable (Trials)            n
+
+
+Number of Observations Read          18
+Number of Observations Used          18
+Number of Events                     99
+Number of Trials                    237
+
+
+          Class Level Information
+ 
+Class     Value         Design Variables
+
+drug      A          0      0      0      0
+          B          1      0      0      0
+          C          0      1      0      0
+          D          0      0      1      0
+          E          0      0      0      1
+
+
+         Response Profile
+ 
+ Ordered    Binary          Total
+   Value    Outcome     Frequency
+
+       1    Event              99
+       2    Nonevent          138
+
+
+             Criteria For Assessing Goodness Of Fit
+ 
+Criterion                     DF           Value        Value/DF
+
+Deviance                      12          5.2751          0.4396
+Scaled Deviance               12          5.2751          0.4396
+Pearson Chi-Square            12          4.5133          0.3761
+Scaled Pearson X2             12          4.5133          0.3761
+Log Likelihood                         -114.7732                
+Full Log Likelihood                     -23.7343                
+AIC (smaller is better)                  59.4686                
+AICC (smaller is better)                 67.1050                
+BIC (smaller is better)                  64.8109                
+
+
+Algorithm converged.                                                       
+
+
+                       Analysis Of Maximum Likelihood Parameter Estimates
+ 
+                                    Standard     Wald 95% Confidence          Wald
+Parameter         DF    Estimate       Error           Limits           Chi-Square    Pr > ChiSq
+
+Intercept          1     -2.6163      0.6236     -3.8385     -1.3941         17.60        <.0001
+x                  1      1.9794      0.7660      0.4780      3.4808          6.68        0.0098
+drug         B     1      0.8794      0.6203     -0.3363      2.0951          2.01        0.1563
+drug         C     1     -0.8997      0.8149     -2.4969      0.6975          1.22        0.2696
+drug         D     1      2.0407      0.6752      0.7173      3.3641          9.13        0.0025
+drug         E     1      2.8955      0.6092      1.7015      4.0896         22.59        <.0001
+Scale              0      1.0000      0.0000      1.0000      1.0000                            
+
+NOTE: The scale parameter was held fixed.

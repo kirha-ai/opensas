@@ -1,0 +1,7 @@
+# corpus assertions
+empty-listing
+stderr-count 1 The propensity scores are indistinguishable for observations in the support region.
+stderr-count 1 TREATED=5 is not a valid response level for the response variable.
+stderr-count 1 Variable grp should be either numeric or specified in the CLASS statement.
+stderr-count 1 The response variable is not in the CLASS statement.
+stderr-count 1 Variable grp in list does not match type prescribed for this list.

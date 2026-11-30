@@ -1,0 +1,48 @@
+Introductory Main-Effects ANOVA Example
+
+The TRANSREG Procedure
+
+Dependent Variable Identity(y)
+
+
+ Class Level Information
+ 
+Class    Levels    Values
+
+x1            3    a b c 
+
+x2            2    a b   
+
+
+Number of Observations Read             12
+Number of Observations Used             12
+
+
+The TRANSREG Procedure Hypothesis Tests for Identity(y)
+
+
+    Univariate ANOVA Table Based on the Usual Degrees of Freedom
+ 
+                             Sum of        Mean
+Source               DF     Squares      Square    F Value    Pr > F
+
+Model                 3    57.00000    19.00000      19.83    0.0005
+Error                 8     7.66667     0.95833                     
+Corrected Total      11    64.66667                                 
+
+
+Root MSE           0.97895    R-Square    0.8814
+Dependent Mean     4.66667    Adj R-Sq    0.8370
+Coeff Var         20.97739                      
+
+
+            Univariate Regression Table Based on the Usual Degrees of Freedom
+ 
+                                     Type II
+                                      Sum of       Mean
+Variable        DF    Coefficient    Squares     Square    F Value    Pr > F    Label
+
+Intercept        1      4.6666667    261.333    261.333     272.70    <.0001    Intercept
+Class.x1a        1      0.8333333      4.167      4.167       4.35    0.0705    x1 a     
+Class.x1b        1     -1.6666667     16.667     16.667      17.39    0.0031    x1 b     
+Class.x2a        1      1.8333333     40.333     40.333      42.09    0.0002    x2 a     

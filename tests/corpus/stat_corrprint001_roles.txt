@@ -1,0 +1,161 @@
+
+The CORR Procedure
+
+   2      Variables:    x        y        
+     Freq Variable:     f                 
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                 10       3.60000       1.77639      36.00000       1.00000       6.00000
+y                 10       5.80000       2.74064      58.00000       2.00000       9.00000
+
+
+Pearson Correlation Coefficients, N = 10 
+       Prob > |r| under H0: Rho=0
+ 
+              x             y
+
+x       1.00000       0.98594
+                       <.0001
+
+y       0.98594       1.00000
+         <.0001              
+
+The CORR Procedure
+
+   3  Variables:    x        y        z        
+
+
+ Pearson Correlation Coefficients, N = 6 
+        Prob > |r| under H0: Rho=0
+ 
+              x             y             z
+
+x       1.00000       0.98334       0.37143
+                       0.0004        0.4685
+
+y       0.98334       1.00000       0.35252
+         0.0004                      0.4931
+
+z       0.37143       0.35252       1.00000
+         0.4685        0.4931              
+
+The CORR Procedure
+
+   2  Variables:    x        y        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                  6       3.50000       1.87083      21.00000       1.00000       6.00000
+y                  6       5.50000       2.88097      33.00000       2.00000       9.00000
+
+
+Pearson Correlation Coefficients, N = 6
+ 
+              x             y
+
+x       1.00000       0.98334
+
+y       0.98334       1.00000
+
+The CORR Procedure
+
+   2  Variables:    x        y        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                  6       3.50000       1.87083      21.00000       1.00000       6.00000
+y                  6       5.50000       2.88097      33.00000       2.00000       9.00000
+
+g=A
+
+The CORR Procedure
+
+   2  Variables:    x        y        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                  3       3.00000       2.00000       9.00000       1.00000       5.00000
+y                  3       4.66667       3.05505      14.00000       2.00000       8.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              x             y
+
+x       1.00000       0.98198
+                       0.1210
+
+y       0.98198       1.00000
+         0.1210              
+
+g=B
+
+The CORR Procedure
+
+   2  Variables:    x        y        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                  3       4.00000       2.00000      12.00000       2.00000       6.00000
+y                  3       6.33333       3.05505      19.00000       3.00000       9.00000
+
+
+Pearson Correlation Coefficients, N = 3 
+       Prob > |r| under H0: Rho=0
+ 
+              x             y
+
+x       1.00000       0.98198
+                       0.1210
+
+y       0.98198       1.00000
+         0.1210              
+
+The CORR Procedure
+
+   3  Variables:    x        y        z        
+
+
+                                    Simple Statistics
+ 
+Variable           N          Mean       Std Dev           Sum       Minimum       Maximum
+
+x                  6       3.50000       1.87083      21.00000       1.00000       6.00000
+y                  5       6.00000       2.73861      30.00000       2.00000       9.00000
+z                  5       5.40000       2.07364      27.00000       3.00000       8.00000
+
+
+     Pearson Correlation Coefficients 
+        Prob > |r| under H0: Rho=0 
+          Number of Observations
+ 
+              x             y             z
+
+x       1.00000       0.94916       0.88372
+                       0.0137        0.0468
+              6             5             5
+
+y       0.94916       1.00000       0.97418
+         0.0137                      0.0258
+              5             5             4
+
+z       0.88372       0.97418       1.00000
+         0.0468        0.0258              
+              5             4             5

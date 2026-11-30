@@ -1,0 +1,30 @@
+s1 lc=5 c=abcde
+s4 lx=3
+s5 q=abc
+s6 q=abc lq=3
+s10 lc=10
+s12 lq=3
+L01: x q y
+L03: i l x
+L05: r q x
+L06: x q y
+L07: x q y
+L08: x q y
+L02: x q p
+L04: x q p
+L09: p q r
+s1: c i x lc
+s3: c i z
+s4: x y lx
+s5: q
+s6: x q lq
+s7: x q y
+s8: x q y
+s10: c i lc
+s12: x q lq
+s13: c i m n
+s14: x q r s
+s15: x q c i
+s16: x a b y
+s17: x q y
+s18: c i n

@@ -1,0 +1,143 @@
+P02 no event no trend
+
+The SPP Procedure
+
+Observations Read                     18
+Observations Used                     15
+Duplicate Event Observations           2
+
+
+          Summary of Point Pattern
+
+Data Type                 Point Pattern      
+Pattern Name              p                  
+Region Type               User Defined Window
+Region X Range            [0,10] Units       
+Region Y Range            [0,10] Units       
+Region X Size             10 Units           
+Region Y Size             10 Units           
+Region Area               100 Square Units   
+Observations in Window    12                 
+Average Intensity         0.12               
+Grid Nodes in X           50                 
+Grid Nodes in Y           50                 
+Grid Nodes in Window      2500               
+Quadrat Dimension in X    10                 
+Quadrat Dimension in Y    10                 
+
+
+             Pearson Chi-Square Test for CSR
+ 
+Expected              Dispersion                    Pr >
+Frequency       DF         Index    Chi-Square     ChiSq
+
+     0.12       99        1.0572        104.67    0.3291
+
+P12 options
+
+The SPP Procedure
+
+Observations Read                     18
+Observations Used                     10
+Duplicate Event Observations           1
+
+
+          Summary of Point Pattern
+
+Data Type                 Point Pattern      
+Pattern Name              p                  
+Region Type               User Defined Window
+Region X Range            [0,10] Units       
+Region Y Range            [0,10] Units       
+Region X Size             10 Units           
+Region Y Size             10 Units           
+Region Area               100 Square Units   
+Observations in Window    8                  
+Average Intensity         0.08               
+Grid Nodes in X           50                 
+Grid Nodes in Y           50                 
+Grid Nodes in Window      2500               
+Quadrat Dimension in X    10                 
+Quadrat Dimension in Y    10                 
+
+
+             Pearson Chi-Square Test for CSR
+ 
+Expected              Dispersion                    Pr >
+Frequency       DF         Index    Chi-Square     ChiSq
+
+     0.08       99        1.1818        117.00    0.1046
+
+Q01 names
+
+The SPP Procedure
+
+Observations Read                 6
+Observations Used                 6
+Event Observations Read           2
+Event Observations Used           2
+zzz Observations Read             3
+zzz Observations Used             2
+elev2 Observations Read           2
+elev2 Observations Used           1
+
+
+          Summary of Point Pattern
+
+Data Type                 Point Pattern      
+Pattern Name              p                  
+Region Type               User Defined Window
+Region X Range            [0,10] Units       
+Region Y Range            [0,10] Units       
+Region X Size             10 Units           
+Region Y Size             10 Units           
+Region Area               100 Square Units   
+Observations in Window    2                  
+Average Intensity         0.02               
+Grid Nodes in X           50                 
+Grid Nodes in Y           50                 
+Grid Nodes in Window      2500               
+Quadrat Dimension in X    2                  
+Quadrat Dimension in Y    2                  
+
+
+             Pearson Chi-Square Test for CSR
+ 
+Expected              Dispersion                    Pr >
+Frequency       DF         Index    Chi-Square     ChiSq
+
+      0.5        3        2.0000          6.00    0.1116
+
+Q06 seed neg
+
+The SPP Procedure
+
+Observations Read           6
+Observations Used           3
+
+
+          Summary of Point Pattern
+
+Data Type                 Point Pattern      
+Pattern Name              p                  
+Region Type               User Defined Window
+Region X Range            [0,10] Units       
+Region Y Range            [0,10] Units       
+Region X Size             10 Units           
+Region Y Size             10 Units           
+Region Area               100 Square Units   
+Observations in Window    2                  
+Average Intensity         0.02               
+Grid Nodes in X           50                 
+Grid Nodes in Y           50                 
+Grid Nodes in Window      2500               
+Quadrat Dimension in X    10                 
+Quadrat Dimension in Y    10                 
+
+
+             Pearson Chi-Square Test for CSR
+ 
+Expected              Dispersion                    Pr >
+Frequency       DF         Index    Chi-Square     ChiSq
+
+     0.02       99        0.9899         98.00    0.5095

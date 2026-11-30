@@ -1,0 +1,105 @@
+
+The GAMPL Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+                   Model Information
+
+Data Source                              WORK.D        
+Response Variable                        y             
+Frequency Variable                       f             
+Weight Variable                          w             
+Distribution                             Normal        
+Link Function                            Identity      
+Optimization Technique for Likelihood    Newton-Raphson
+Random Number Seed                       1             
+
+
+Number of Observations Read              12
+Number of Observations Used               6
+Sum of Frequencies Read                  13
+Sum of Frequencies Used                   9
+
+        Convergence criterion (ABSGCONV=1E-7) satisfied.        
+
+
+                   Fit Statistics
+
+Penalized Log Likelihood                    -19.61823
+Roughness Penalty                                   0
+Effective Degrees of Freedom                  3.00000
+Effective Degrees of Freedom for Error        6.00000
+AIC (smaller is better)                      45.23645
+AICC (smaller is better)                     50.03645
+BIC (smaller is better)                      45.82813
+
+
+                            Parameter Estimates
+ 
+                                        Standard
+Parameter     DF        Estimate           Error    Chi-Square    Pr > ChiSq
+
+Intercept      1        2.372083        1.300641        3.3262        0.0682
+x              1        0.186258        0.169838        1.2027        0.2728
+Dispersion     1        3.926294        1.850873                            
+
+The GAMPL Procedure
+
+      Performance Information
+
+Execution Mode       Single-Machine
+Number of Threads    1             
+
+
+       Data Access Information
+ 
+Data      Engine    Role     Path
+
+WORK.D    V9        Input    On Client
+
+
+                   Model Information
+
+Data Source                              WORK.D        
+Response Variable                        y             
+Distribution                             Normal        
+Link Function                            Identity      
+Optimization Technique for Likelihood    Newton-Raphson
+Random Number Seed                       1             
+
+
+Number of Observations Read              12
+Number of Observations Used              11
+
+        Convergence criterion (ABSGCONV=1E-7) satisfied.        
+
+
+                   Fit Statistics
+
+Penalized Log Likelihood                    -25.84347
+Roughness Penalty                                   0
+Effective Degrees of Freedom                  2.00000
+Effective Degrees of Freedom for Error        9.00000
+AIC (smaller is better)                      55.68694
+AICC (smaller is better)                     57.18694
+BIC (smaller is better)                      56.48273
+
+
+                            Parameter Estimates
+ 
+                                        Standard
+Parameter     DF        Estimate           Error    Chi-Square    Pr > ChiSq
+
+Intercept      1        4.545455        0.764541       35.3470        <.0001
+Dispersion     1        6.429752        2.741655                            

@@ -1,18 +1,18 @@
 Obs   c   x   t   s
 
-  1   p   1   1   p
-  2   q   2   3   q
+  1   p   1   .   p
+  2   q   2   .   q
 Obs   x   y
 
-  1   1   2
+  1   .   .
 Obs   x   t
 
-  1   1   1
-  2   2   3
+  1   1   .
+  2   2   .
 Obs   x   t
 
-  1   1   1
-  2   2   3
+  1   1   .
+  2   2   .
 Obs   c   s
 
   1   p   p

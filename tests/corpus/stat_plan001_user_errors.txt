@@ -1,0 +1,13 @@
+# corpus assertions
+empty-listing
+stderr-count 1 The parameter value 0 is less than the minimum allowed value of 1.
+stderr-count 1 Duplicate factor names.
+stderr-count 1 The value SEED = 27371.7 is not an integer.
+stderr-count 1 The m values for all treatments must be greater than or equal to 3, the m value for the lowest plot factor.
+stderr-count 1 Variable q does not occur on input file.
+stderr-count 1 Variable c has the wrong type.
+stderr-count 1 invalid statement or token foo
+stderr-count 1 the OUTPUT statement requires OUT=
+stderr-count 1 the CYCLIC initial block for a must have 3 values
+stderr-count 1 invalid statement or token bogus
+stderr-count 1 input data set nosuch not found

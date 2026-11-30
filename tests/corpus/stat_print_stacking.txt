@@ -1,0 +1,99 @@
+Abcdefghij01  Abcdefghij02  Abcdefghij03  Abcdefghij04  Abcdefghij05  Abcdefghij06  Abcdefghij07  Abcdefghij08  Abcdefghij09  Abcdefghij10  Abcdefghij11
+
+           1             2             3             4             5             6             7             8             9             0             1
+           2             3             4             5             6             7             8             9            10             1             2
+Obs Abcdefghij01 Abcdefghij02 Abcdefghij03 Abcdefghij04 Abcdefghij05 Abcdefghij06 Abcdefghij07 Abcdefghij08 Abcdefghij09 Abcdefghij10 Abcdefghij11 Abcdefghij12
+
+  1            1            2            3            4            5            6            7            8            9            0            1            2
+  2            2            3            4            5            6            7            8            9           10            1            2            3
+A A A A A A A A  A A A A A
+b b b b b b b b  b b b b b
+c c c c c c c c  c c c c c
+d d d d d d d d  d d d d d
+e e e e e e e e  e e e e e
+f f f f f f f f  f f f f f
+g g g g g g g g  g g g g g
+h h h h h h h h  h h h h h
+i i i i i i i i  i i i i i
+j j j j j j j j  j j j j j
+0 0 0 0 0 0 0 0  0 1 1 1 1
+1 2 3 4 5 6 7 8  9 0 1 2 3
+
+1 2 3 4 5 6 7 8  9 0 1 2 3
+2 3 4 5 6 7 8 9 10 1 2 3 4
+  A A A A A A A A  A A A A A
+  b b b b b b b b  b b b b b
+  c c c c c c c c  c c c c c
+  d d d d d d d d  d d d d d
+  e e e e e e e e  e e e e e
+  f f f f f f f f  f f f f f
+  g g g g g g g g  g g g g g
+  h h h h h h h h  h h h h h
+  i i i i i i i i  i i i i i
+O j j j j j j j j  j j j j j
+b 0 0 0 0 0 0 0 0  0 1 1 1 1
+s 1 2 3 4 5 6 7 8  9 0 1 2 3
+
+1 1 2 3 4 5 6 7 8  9 0 1 2 3
+2 2 3 4 5 6 7 8 9 10 1 2 3 4
+A A A A A A A A  A A A A A A A A A A  A A A A A A A A A A  A A A A A A A A A A  A A A A A A A
+b b b b b b b b  b b b b b b b b b b  b b b b b b b b b b  b b b b b b b b b b  b b b b b b b
+c c c c c c c c  c c c c c c c c c c  c c c c c c c c c c  c c c c c c c c c c  c c c c c c c
+d d d d d d d d  d d d d d d d d d d  d d d d d d d d d d  d d d d d d d d d d  d d d d d d d
+e e e e e e e e  e e e e e e e e e e  e e e e e e e e e e  e e e e e e e e e e  e e e e e e e
+f f f f f f f f  f f f f f f f f f f  f f f f f f f f f f  f f f f f f f f f f  f f f f f f f
+g g g g g g g g  g g g g g g g g g g  g g g g g g g g g g  g g g g g g g g g g  g g g g g g g
+h h h h h h h h  h h h h h h h h h h  h h h h h h h h h h  h h h h h h h h h h  h h h h h h h
+i i i i i i i i  i i i i i i i i i i  i i i i i i i i i i  i i i i i i i i i i  i i i i i i i
+j j j j j j j j  j j j j j j j j j j  j j j j j j j j j j  j j j j j j j j j j  j j j j j j j
+0 0 0 0 0 0 0 0  0 1 1 1 1 1 1 1 1 1  1 2 2 2 2 2 2 2 2 2  2 3 3 3 3 3 3 3 3 3  3 4 4 4 4 4 4
+1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5
+
+1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5
+2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6
+
+A A A  A A A A A A A A A A  A A A A A A A A A A  A A A A A A A A A A  A A A A A A A A A A  A A
+b b b  b b b b b b b b b b  b b b b b b b b b b  b b b b b b b b b b  b b b b b b b b b b  b b
+c c c  c c c c c c c c c c  c c c c c c c c c c  c c c c c c c c c c  c c c c c c c c c c  c c
+d d d  d d d d d d d d d d  d d d d d d d d d d  d d d d d d d d d d  d d d d d d d d d d  d d
+e e e  e e e e e e e e e e  e e e e e e e e e e  e e e e e e e e e e  e e e e e e e e e e  e e
+f f f  f f f f f f f f f f  f f f f f f f f f f  f f f f f f f f f f  f f f f f f f f f f  f f
+g g g  g g g g g g g g g g  g g g g g g g g g g  g g g g g g g g g g  g g g g g g g g g g  g g
+h h h  h h h h h h h h h h  h h h h h h h h h h  h h h h h h h h h h  h h h h h h h h h h  h h
+i i i  i i i i i i i i i i  i i i i i i i i i i  i i i i i i i i i i  i i i i i i i i i i  i i
+j j j  j j j j j j j j j j  j j j j j j j j j j  j j j j j j j j j j  j j j j j j j j j j  j j
+4 4 4  4 5 5 5 5 5 5 5 5 5  5 6 6 6 6 6 6 6 6 6  6 7 7 7 7 7 7 7 7 7  7 8 8 8 8 8 8 8 8 8  8 9
+6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0
+
+6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0 1 2 3 4 5 6 7 8  9 0
+7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1
+Long       Long
+Character  Character
+NameA      NameB      Abcdefghij01  Abcdefghij02  Abcdefghij03  Abcdefghij04  Abcdefghij05  Abcdefghij06  Abcdefghij07  Abcdefghij08  Abcdefghij09  Abcdefghij10
+
+ab         abcde                 1             2             3             4             5             6             7             8             9            10
+L  L
+o  o
+n  n
+g  g
+C  C
+h  h
+a  a     A A A A A A A A A  A  A  A  A
+r  r     b b b b b b b b b  b  b  b  b
+a  a     c c c c c c c c c  c  c  c  c
+c  c     d d d d d d d d d  d  d  d  d
+t  t     e e e e e e e e e  e  e  e  e
+e  e     f f f f f f f f f  f  f  f  f
+r  r     g g g g g g g g g  g  g  g  g
+N  N     h h h h h h h h h  h  h  h  h
+a  a     i i i i i i i i i  i  i  i  i
+m  m     j j j j j j j j j  j  j  j  j
+e  e     0 0 0 0 0 0 0 0 0  1  1  1  1
+A  B     1 2 3 4 5 6 7 8 9  0  1  2  3
+
+ab abcde 1 2 3 4 5 6 7 8 9 10 11 12 13
+   Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc      Abc
+   Def      Def      Def      Def      Def      Def      Def      Def      Def      Def      Def      Def      Def      Def      Def      Def
+Ghij01   Ghij02   Ghij03   Ghij04   Ghij05   Ghij06   Ghij07   Ghij08   Ghij09   Ghij10   Ghij11   Ghij12   Ghij13   Ghij14   Ghij15   Ghij16
+
+   100      200      300      400      500      600      700      800      900     1000     1100     1200     1300     1400     1500     1600
