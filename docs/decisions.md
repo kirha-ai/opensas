@@ -473,3 +473,27 @@ these caused real regressions (see D-001).
   extract shared numerical/modeling helpers as needed. Create files as features
   land, not as empty placeholders.
   Why: keep procedures maintainable while sharing algorithms.
+- D-030 **DISPLAYED NUMBERS ROUND A VALUE JUST BELOW A DECIMAL TIE UP — LIVE SAS
+  9.4 M9 REVERSES BUG-wdroundtie** (2026-11-30, FEAT-base-stat-results). The
+  old ruling rounded the exact stored double, so `put(2.675,8.2)` gave 2.67.
+  Real SAS 9.4 M9 prints 2.68, and rounds all ten "below tie" literals of that
+  ticket up, in w.d, COMMA, DOLLAR, Z and BEST alike; a PROC UNIVARIATE
+  corrected sum of squares stored one ulp below 46.69674375 prints 46.6967438.
+  Rule (format.zig `scaledRoundExact`): with y = |x|·10^d and R the integer
+  above the tie, round up when R − (y + 0.5) < (4/3)·2⁻⁵²·R. Measured with
+  HEX16. input 0–8 ulps below 94 ties; exact at d = 0 from 0.5 to 1e14.
+  Except: for d > 0 SAS scales in floating point with an error this
+  exact-arithmetic rule does not reproduce — a double that is not the nearest
+  one to the tie and lies 1.3e-16..3.2e-16 (relative) below it can go the
+  other way (14 of 8,640 probed; 17 of 3,600 at 14–15 significant digits).
+  Check: format.zig test "w.d and BEST round a double just below a decimal tie
+  up"; tests/corpus/fmt_round_below_tie.sas.
+  [files: src/format.zig]
+- D-031 **PROC PRINT OF A DATA SET WITH NO OBSERVATIONS PRINTS NOTHING** (2026-11-30,
+  FEAT-base-stat-results; reverses the undocumented "tick155 0-obs" habit of
+  printing the bare column header). Real SAS 9.4 M9: empty listing — no title,
+  no header, with and without NOOBS — and `NOTE: No observations in data set
+  WORK.E.` in the log. A misspelled VAR/ID/SUM name is still an ERROR.
+  Check: tests/corpus/print_0obs_sum.sas, tests/corpus/po_sort_empty.sas,
+  tests/corpus/supplemental/stat_results_univ_empty_output.sas.
+  [files: src/main.zig]

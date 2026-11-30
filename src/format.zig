@@ -828,8 +828,21 @@ fn readNumericImpl(spec_text: []const u8, field: []const u8, slice_w: bool) Valu
     // the digits ARE the integer representation — `hex4.` on "000F" → 15,
     // `octal3.` on "017" → 15. `$HEXw.` (char hex → bytes) is the charInformat
     // path, not here.
-    if (!spec.is_char and (eqi(spec.name, "hex") or eqi(spec.name, "octal")))
+    if (!spec.is_char and (eqi(spec.name, "hex") or eqi(spec.name, "octal"))) {
+        // HEX16. reads the sixteen digits as the real binary (floating-point)
+        // representation, the inverse of the HEX16. format (SAS Formats and
+        // Informats: Reference, HEXw. informat: "If w is 16, HEXw. converts the
+        // input value to real binary (floating-point) values"). Real SAS 9.4
+        // M9: input('3FC3333333333333', hex16.) is 0.15.
+        if (spec.w == 16 and eqi(spec.name, "hex")) {
+            const digits = std.mem.trim(u8, fld, " \t");
+            if (digits.len == 16) if (std.fmt.parseInt(u64, digits, 16)) |bits| {
+                const real: f64 = @bitCast(bits);
+                return .{ .num = if (std.math.isFinite(real)) real else std.math.nan(f64) };
+            } else |_| {};
+        }
         return parseBaseInt(fld, if (eqi(spec.name, "octal")) 8 else 16);
+    }
     var buf: [128]u8 = undefined;
     var n: usize = 0;
     var had_dot = false;
@@ -2072,7 +2085,13 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
             return stars(arena, w);
         }
         const x = valToNum(v);
-        if (std.math.isNan(x)) return justRight(arena, &.{@import("io.zig").global_missing}, w);
+        // MISSING= replaces only the ordinary missing value; a special missing
+        // (.A-.Z, ._) keeps its own character. PROC CORR's ODS tables store ._
+        // in the diagonal p-values and SAS 9.4 M9 prints them as `_`.
+        if (std.math.isNan(x)) {
+            const c = Value.missingChar(x);
+            return justRight(arena, &.{if (c == '.') @import("io.zig").global_missing else c}, w);
+        }
         if (x >= 0 and x < pow10f(-@as(i32, @intCast(d)))) {
             if (d + 2 > w) {
                 // The full probability bound does not fit. Keep this case
@@ -2304,13 +2323,25 @@ fn buildFixed(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, dollar: 
     return body.items;
 }
 
-/// |x| · 10^d rounded to an integer, decided from the EXACT binary value of x
-/// (BUG-wdroundtie). SAS's w.d renders the true stored double: an exact decimal
-/// tie (…5) rounds half away from zero, anything strictly below the tie rounds
-/// down. The old `@round(@abs(x) * 10^d)` let the f64 multiply snap a below-tie
-/// value onto a FALSE tie — put(2.675,8.2) gave "2.68" where SAS renders the
-/// stored 2.67499999999999982… as "2.67". Null when too big for the integer
-/// path (caller falls back to BEST/E).
+/// |x| · 10^d rounded to an integer the way SAS 9.4 M9 rounds a displayed
+/// number: half away from zero, with a value just BELOW a decimal tie still
+/// rounding up. Reverses BUG-wdroundtie, which rounded the exact stored double
+/// and so rendered put(2.675,8.2) as 2.67. Real SAS 9.4 M9 prints 2.68, and
+/// 0.2 for put(0.15,8.1), 1.01 for put(1.005,8.2): all ten "below tie" literals
+/// of that ticket round UP there, in w.d, COMMA, DOLLAR, Z and BEST alike.
+///
+/// The rule, measured on SAS 9.4 M9 with doubles placed 0-8 ulps below 94
+/// decimal ties (hex16. input, w.d and BESTw. output): with y = |x|·10^d and R
+/// the integer above the tie, SAS rounds up when R − (y + 0.5) < (4/3)·2⁻⁵²·R.
+/// For d = 0 this is exact at every probed magnitude from 0.5 to 1e14 (the
+/// boundary sits between R = 1536 and R = 1537 two ulps below n + 0.5, as
+/// floor((y + 0.5)·(1 + 2⁻⁵²)) in double arithmetic gives). The double nearest
+/// to a decimal tie always rounds up.
+/// ponytail: for d > 0 SAS scales by 10^d in floating point with an error this
+/// exact-arithmetic rule does not reproduce. A double that is NOT the nearest
+/// one to the tie, and lies 1.3e-16 to 3.2e-16 (relative) below it, can round
+/// the other way in SAS (14 of 8,640 probed values, e.g. 2.675 minus one ulp
+/// prints 2.67 in SAS and 2.68 here).
 fn scaledRoundExact(x: f64, d: usize) ?u64 {
     const bits: u64 = @bitCast(@abs(x));
     const be = (bits >> 52) & 0x7ff;
@@ -2329,7 +2360,19 @@ fn scaledRoundExact(x: f64, d: usize) ?u64 {
         const sh: u7 = @intCast(-e2);
         const quo = num >> sh;
         const rem = num - (quo << sh);
-        break :blk if (rem >= @as(u128, 1) << (sh - 1)) quo + 1 else quo; // tie/above → away from 0
+        const half = @as(u128, 1) << (sh - 1);
+        if (rem >= half) break :blk quo + 1; // tie/above → away from 0
+        // Below the tie by gap·2^-sh: up when 3·gap < (quo+1)·2^(sh-50).
+        const gap = half - rem;
+        const r = quo + 1;
+        if (sh <= 50) break :blk if ((3 * gap) << @intCast(50 - sh) < r) r else quo;
+        const up = sh - 50; // 1..77
+        // r < 2^64 or the value is too big for this path anyway (checked below).
+        if (r >> 64 != 0) break :blk quo;
+        if (up <= 64) break :blk if (3 * gap < r << @intCast(up)) r else quo;
+        const drop: u7 = @intCast(up - 64);
+        const g = (gap >> drop) + @intFromBool(gap & ((@as(u128, 1) << drop) - 1) != 0); // ceil
+        break :blk if (3 * g < r << 64) r else quo;
     };
     if (q >= 9_000_000_000_000_000_000) return null; // 9e18 is exact in both f64 and u128
     return @intCast(q);
@@ -2656,37 +2699,99 @@ fn renderFract(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
     return bestNumW(arena, x, 0); // `fract.` with w never set — unreachable (default 10)
 }
 
-/// Dw.p — fixed-point with decimal points aligned in magnitude groups (SAS 9.4
-/// Formats Reference, Dw.p Format p.170: default w 12, range 1–32; p default 3,
-/// range 0–16, "if p is omitted or is specified as 0, then p is set to 3").
-/// The doc's six d10.4 rows pin the rule: decimals d = w−1−p·(⌊m/p⌋+1) where
-/// m = integer digits of |x| (0 for |x| < 1) — 12345./1234.5 (m ≥ p) → 1 decimal,
-/// everything smaller → 5, right-justified in w. d gone negative (huge m) clamps
-/// to 0 — undocumented; renderNum then shrinks to fit the field as usual.
+/// Dw.p — fixed-point with decimal points aligned across values of similar
+/// magnitude (SAS Formats and Informats: Reference, Dw.p Format: default w 12,
+/// range 1-32; p default 3, "if p is omitted or is specified as 0, then p is
+/// set to 3"). ODS output data sets carry D12.3 on nValue columns.
+///
+/// The manual does not state the grouping. This rule reproduces every fixed
+/// form among 4,108 real SAS 9.4 M9 results probed for w = 6..16 and p = 0..9
+/// (p <= w-3), both signs, magnitudes 1e-9 to 1e16; it also yields the
+/// manual's six D10.4 rows.
+/// With u = w-2 (a sign column and the decimal point) and m integer digits:
+///  - the main group shows d1 = (u+p-1)/2 decimals and holds up to u-d1
+///    integer digits, down to the magnitude that still shows p significant
+///    digits (D12.3: 6 decimals from 0.000123 to 9999.999999);
+///  - larger values lose u-p decimals per u-p further integer digits, then
+///    print as integers (D12.5: 7, 2, 0 decimals; D12.3: 6, 0);
+///  - smaller values take u-1 decimals while that shows p significant digits,
+///    else down to 1e-5 the widest fixed form (a positive value also uses the
+///    sign column), else BESTw. notation, as do integers too wide for w.
+/// When p > w-3 there is no room for groups and the value takes as many
+/// decimals as the field holds (D4.0 on a year prints 1949).
+/// Not verified, so they fail loud: p > 9, w > 16 (needs SAS's
+/// 15-significant-digit cut), w < 4, and with w < 6 the fractions SAS prints
+/// without a leading zero or as 0.00 in place of E notation.
 fn renderD(arena: std.mem.Allocator, x: f64, w_in: usize, p_in: usize) Error![]const u8 {
     const w = if (w_in == 0) 12 else w_in; // doc default 12
     const p = if (p_in == 0) 3 else p_in; // doc: omitted or 0 → 3
     if (std.math.isNan(x) or !std.math.isFinite(x)) return renderNum(arena, x, w, 0, false, false, false);
-    // m = digits of the integer part (0 for |x| < 1), via log10 with a pow10
-    // fixup so exact powers of ten land on the right side.
-    const ax = @abs(x);
-    var m: usize = 0;
-    if (ax >= 1) {
-        m = @intFromFloat(@max(0, @floor(std.math.log10(ax))) + 1);
-        var lo: f64 = 1;
-        for (0..m - 1) |_| lo *= 10;
-        while (ax < lo) {
-            m -= 1;
-            lo /= 10;
-        }
-        while (ax >= lo * 10) {
-            m += 1;
-            lo *= 10;
-        }
+    if (w < 4 or w > 16 or p > 9) {
+        reportUnknownFormat("d", false);
+        return stars(arena, w);
     }
-    const d_i: i64 = @as(i64, @intCast(w)) - 1 - @as(i64, @intCast(p)) * @as(i64, @intCast(m / p + 1));
-    const d: usize = @intCast(@max(0, d_i));
-    return renderNum(arena, x, w, d, false, false, false);
+    if (x == 0) return justRight(arena, "0", w);
+    const u = w - 2;
+    const neg: usize = @intFromBool(x < 0);
+    const ax = @abs(x);
+    // k = decimal exponent of |x|, via log10 with a pow10 fixup so exact
+    // powers of ten land on the right side.
+    var k: i32 = @intFromFloat(@floor(std.math.log10(ax)));
+    if (ax < pow10f(k)) k -= 1;
+    if (ax >= pow10f(k + 1)) k += 1;
+    var pass: usize = 0;
+    while (pass < 2) : (pass += 1) {
+        const body = try dBody(arena, x, w, p, u, neg, k) orelse {
+            reportUnknownFormat("d", false);
+            return stars(arena, w);
+        };
+        // A value that rounds up into the next magnitude takes that group.
+        if (body.len <= w) return justRight(arena, body, w);
+        k += 1;
+    }
+    const best = try bestNumW(arena, x, w);
+    return if (best.len > w) stars(arena, w) else justRight(arena, best, w);
+}
+
+/// Null: a shape whose SAS convention is not verified (see renderD).
+fn dBody(arena: std.mem.Allocator, x: f64, w: usize, p: usize, u: usize, neg: usize, k: i32) Error!?[]const u8 {
+    const pi: i32 = @intCast(p);
+    const ui: i32 = @intCast(u);
+    const wi: i32 = @intCast(w);
+    const ni: i32 = @intCast(neg);
+    const m: i32 = if (k >= 0) k + 1 else 1;
+    const narrow = w < 6; // SAS drops leading zeros and avoids E here
+    var d: i32 = undefined;
+    if (pi + 3 > wi) {
+        // p leaves no room for groups: as many decimals as the field holds.
+        if (k >= 0) {
+            if (m + ni > wi) return try bestNumW(arena, x, w);
+            d = @max(0, wi - ni - m - 1);
+        } else {
+            d = wi - ni - 2;
+            if (narrow and neg == 1) return null;
+            if (k < -5 or d + k + 1 < 1) return if (narrow) null else try bestNumW(arena, x, w);
+        }
+    } else {
+        const d1: i32 = @divFloor(ui + pi - 1, 2);
+        if (k >= pi - d1 - 1) {
+            const main_digits = ui - d1;
+            if (m <= main_digits) {
+                d = d1;
+            } else {
+                const step = ui - pi;
+                d = @max(0, d1 - @divFloor(m - main_digits + step - 1, step) * step);
+                if (d == 0 and m + ni > wi) return try bestNumW(arena, x, w);
+            }
+        } else if (ui - 1 + k + 1 >= pi) {
+            d = ui - 1;
+        } else {
+            d = ui - ni;
+            if (k < -5 or d + k + 1 < 1) return if (narrow) null else try bestNumW(arena, x, w);
+        }
+        if (narrow and neg == 1 and k < 0) return null;
+    }
+    return (try buildFixed(arena, x, @intCast(d), false, false)) orelse try bestNumW(arena, x, w);
 }
 
 /// NEGPARENw.d — comma-grouped magnitude; a negative value is wrapped in
@@ -3990,10 +4095,22 @@ fn fixedStr(arena: std.mem.Allocator, x: f64, w: usize, sign: usize, e: i32) Err
     if (int_digits + sign + 1 > w) { // no room for '.' → rounded integer
         // Rounding can carry into an extra digit (999999999999.9 → 1e12), which
         // then overflows `w`; fall back to E-notation in that case (BESTFMT-edge).
-        const s = try std.fmt.allocPrint(arena, "{d}", .{@round(x)});
+        const s = if (scaledRoundExact(x, 0)) |q|
+            try std.fmt.allocPrint(arena, "{s}{d}", .{ if (x < 0) "-" else "", q })
+        else
+            try std.fmt.allocPrint(arena, "{d}", .{@round(x)});
         return if (s.len <= w) s else null;
     }
     const decimals = w - sign - int_digits - 1;
+    // BESTw. rounds like w.d (scaledRoundExact): SAS 9.4 M9 prints a corrected
+    // sum of squares stored one ulp below 46.69674375 as 46.6967438 at BEST10.
+    if (decimals <= 15) if (scaledRoundExact(x, decimals)) |q| {
+        if (q == 0) return null; // too small to show any digit in fixed form
+        const body = (try buildFixed(arena, x, decimals, false, false)).?;
+        if (decimals == 0) return body;
+        const trimmed = std.mem.trimEnd(u8, body, "0");
+        return if (trimmed[trimmed.len - 1] == '.') trimmed[0 .. trimmed.len - 1] else trimmed;
+    };
     const scale = pow10f(@intCast(decimals));
     const rounded = @round(x * scale) / scale;
     if (rounded == 0) return null; // too small to show any digit in fixed form
@@ -4545,23 +4662,56 @@ test "BESTFMT-enotation: high-precision doubles keep the full decimal, not E (GH
     try t.expectEqualStrings("1E12", try bestNum(a, 999999999999.9));
 }
 
-test "BUG-wdroundtie: w.d rounds the EXACT stored binary value (no multiply-snap false ties)" {
-    // Below-tie literals: the stored f64 is strictly BELOW the decimal tie → down.
-    try expectFmt("    2.67", .{ .num = 2.675 }, "8.2"); // stored 2.6749999999999998224
-    try expectFmt("    0.01", .{ .num = 0.015 }, "8.2"); // stored 0.0149999999999999994
-    try expectFmt("    0.04", .{ .num = 0.045 }, "8.2"); // stored 0.0449999999999999983
-    try expectFmt("    0.07", .{ .num = 0.075 }, "8.2"); // stored 0.0749999999999999972
-    try expectFmt("    1.04", .{ .num = 1.045 }, "8.2"); // stored 1.0449999999999999289
-    try expectFmt("     0.1", .{ .num = 0.15 }, "8.1"); //  stored 0.1499999999999999944
-    try expectFmt("     0.3", .{ .num = 0.35 }, "8.1"); //  stored 0.3499999999999999778
-    try expectFmt("     0.8", .{ .num = 0.85 }, "8.1"); //  stored 0.8499999999999999778
-    try expectFmt("     0.9", .{ .num = 0.95 }, "8.1"); //  stored 0.9499999999999999556
-    try expectFmt("     1.000", .{ .num = 1.0005 }, "10.3"); // stored 1.0004999999999999449
-    // Must-not-move: EXACT ties still round half-AWAY-from-zero (not half-to-even).
+test "w.d and BEST round a double just below a decimal tie up, as SAS 9.4 M9 does" {
+    // Reverses BUG-wdroundtie. Every expected value below is real SAS 9.4 M9
+    // output (PUT statement and PUT function agree).
+    try expectFmt("    2.68", .{ .num = 2.675 }, "8.2"); // stored 2.6749999999999998224
+    try expectFmt("    0.02", .{ .num = 0.015 }, "8.2");
+    try expectFmt("    0.05", .{ .num = 0.045 }, "8.2");
+    try expectFmt("    0.08", .{ .num = 0.075 }, "8.2");
+    try expectFmt("    1.05", .{ .num = 1.045 }, "8.2");
+    try expectFmt("     0.2", .{ .num = 0.15 }, "8.1");
+    try expectFmt("     0.4", .{ .num = 0.35 }, "8.1");
+    try expectFmt("     0.9", .{ .num = 0.85 }, "8.1");
+    try expectFmt("     1.0", .{ .num = 0.95 }, "8.1");
+    try expectFmt("     1.001", .{ .num = 1.0005 }, "10.3");
+    try expectFmt("    1.01", .{ .num = 1.005 }, "8.2");
+    try expectFmt("   -2.68", .{ .num = -2.675 }, "8.2");
+    try expectFmt("    -0.2", .{ .num = -0.15 }, "8.1");
+    try expectFmt("        2.68", .{ .num = 2.675 }, "comma12.2");
+    try expectFmt("00002.68", .{ .num = 2.675 }, "z8.2");
+    try expectFmt("2.68", .{ .num = 2.675 }, "best4.");
+    // Exact ties round half away from zero.
     try expectFmt("       3", .{ .num = 2.5 }, "8.");
     try expectFmt("      -3", .{ .num = -2.5 }, "8.");
-    try expectFmt("    0.13", .{ .num = 0.125 }, "8.2"); // 0.125 exact in binary → true tie
-    try expectFmt("    1.00", .{ .num = 1.005 }, "8.2"); // 1.005·100 stays below 100.5
+    try expectFmt("    0.13", .{ .num = 0.125 }, "8.2");
+    // A corrected sum of squares computed one ulp below 46.69674375.
+    const css: f64 = @bitCast(@as(u64, 0x4047592EE631F8A0));
+    try expectFmt("46.6967438", .{ .num = css }, "best10.");
+    try expectFmt("  46.6967438", .{ .num = css }, "12.7");
+    // The tolerance is (4/3)·2^-52 of the rounded magnitude. With no decimals
+    // SAS switches between 1535.5 and 1536.5, two ulps below each.
+    const below = struct {
+        fn f(x: f64, ulps: u64) f64 {
+            return @bitCast(@as(u64, @bitCast(x)) - ulps);
+        }
+    }.f;
+    try expectFmt("    1537", .{ .num = below(1536.5, 2) }, "8.");
+    try expectFmt("    1535", .{ .num = below(1535.5, 2) }, "8.");
+    try expectFmt("    1536", .{ .num = below(1535.5, 1) }, "8.");
+    try expectFmt("    1536", .{ .num = below(1536.5, 3) }, "8.");
+    try expectFmt("       1", .{ .num = below(0.5, 5) }, "8.");
+    try expectFmt("       0", .{ .num = below(0.5, 6) }, "8.");
+    try expectFmt("12345679", .{ .num = below(12345678.5, 1) }, "8.");
+    try expectFmt("12345678", .{ .num = below(12345678.5, 2) }, "8.");
+}
+
+test "HEX16. informat reads the floating-point representation" {
+    // SAS 9.4 M9: input('3FC3333333333333', hex16.) = 0.15; shorter widths
+    // stay integers (hex4. on 000F = 15).
+    try t.expectEqual(@as(f64, 0.15), readNumeric("hex16.", "3FC3333333333333").num);
+    try t.expectEqual(@as(f64, 46.69674375), readNumeric("hex16.", "4047592EE631F8A1").num);
+    try t.expectEqual(@as(f64, 15), readNumeric("hex4.", "000F").num);
 }
 
 test "numeric w.d: rounding, right-justify, sign, missing" {
@@ -5496,6 +5646,8 @@ test "PVALUE displays finite probabilities and strict lower bounds at SAS precis
     try std.testing.expectEqualStrings("0.1000", try apply(a, .{ .num = 0.1 }, "PVALUE."));
     try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3."));
     try std.testing.expectEqualStrings("     .", try apply(a, Value.missing, "PVALUE6.4"));
+    try std.testing.expectEqualStrings("       _", try apply(a, Value.specialMissing('_'), "PVALUE8.4"));
+    try std.testing.expectEqualStrings("     A", try apply(a, Value.specialMissing('A'), "PVALUE6.4"));
 }
 
 test "GAP-fmtwrite-unimpl: P/ORDINAL/YEN + locale-driven NL* fail loud (no silent BEST/raw fallback)" {
@@ -5633,15 +5785,47 @@ test "GAP-fmtwrite-unimpl: Dw.p aligns decimals by magnitude group (p.170)" {
     try expectFmt("   1.23450", .{ .num = 1.2345 }, "d10.4");
     try expectFmt("   0.12345", .{ .num = 0.12345 }, "d10.4");
     // Defaults: w 12, p 3; p=0 → 3 (p.170: "omitted or specified as 0 → 3").
-    try expectFmt("  1.23450000", .{ .num = 1.2345 }, "d.");
-    try expectFmt(" 12345.000", .{ .num = 12345 }, "d10.0");
-    try expectFmt(" 12345.000", .{ .num = 12345 }, "d10.");
-    // Negative, zero, missing, huge (d clamps to 0 and shrinks to fit).
+    // From here on every expected value is real SAS 9.4 M9 output.
+    try expectFmt("    1.766875", .{ .num = 1.766875 }, "d.");
+    try expectFmt("     12346", .{ .num = 12345.678 }, "d10.0");
+    try expectFmt("     12346", .{ .num = 12345.678 }, "d10.");
+    // D12.3, the nValue format of ODS output data sets.
+    try expectFmt("   16.000000", .{ .num = 16 }, "d12.3");
+    try expectFmt("    0.441101", .{ .num = 0.44110063 }, "d12.3");
+    try expectFmt("    0.000123", .{ .num = 0.000123456789 }, "d12.3");
+    try expectFmt(" 0.000012346", .{ .num = 1.2345678901234e-5 }, "d12.3");
+    try expectFmt(" 1234.500000", .{ .num = 1234.5 }, "d12.3");
+    try expectFmt("-1234.500000", .{ .num = -1234.5 }, "d12.3");
+    try expectFmt("       12346", .{ .num = 12345.678 }, "d12.3");
+    try expectFmt("123456789012", .{ .num = 123456789012.34 }, "d12.3");
+    try expectFmt("1.2345679E12", .{ .num = 1.2345678901234e12 }, "d12.3");
+    try expectFmt("1.2345679E-8", .{ .num = 1.2345678901234e-8 }, "d12.3");
+    // Three groups: D12.5 shows 7, 2 and 0 decimals; D8.3 shows 4, 1 and 0.
+    try expectFmt("   1.7668750", .{ .num = 1.766875 }, "d12.5");
+    try expectFmt("    12345.68", .{ .num = 12345.678 }, "d12.5");
+    try expectFmt("   123456789", .{ .num = 123456789.1 }, "d12.5");
+    try expectFmt(" 99.8601", .{ .num = 99.8600648 }, "d8.3");
+    try expectFmt("   204.0", .{ .num = 204 }, "d8.3");
+    try expectFmt("  123457", .{ .num = 123456.789 }, "d8.3");
+    // Negative, zero, missing, huge.
     try expectFmt("  -1.50000", .{ .num = -1.5 }, "d10.4");
-    try expectFmt("   0.00000", .{ .num = 0 }, "d10.4");
+    try expectFmt("         0", .{ .num = 0 }, "d10.4");
     try expectFmt("         .", .{ .num = std.math.nan(f64) }, "d10.4");
     try expectFmt(" 100000000", .{ .num = 1e8 }, "d10.4");
     try t.expect(!formatErrored());
+    // Shapes whose SAS convention is not verified stop with an ERROR.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try expectFmt("1949", .{ .num = 1949 }, "d4.0");
+    try expectFmt("1.2346", .{ .num = 1.2345678901234 }, "d6.4");
+    try expectFmt("-12.35", .{ .num = -12.345678901234 }, "d6.4");
+    try expectFmt("12.35", .{ .num = 12.345678901234 }, "d5.3");
+    for ([_][]const u8{ "d3.1", "d12.10", "d20.3" }) |spec| {
+        g_fmt_error = false;
+        _ = try apply(arena.allocator(), .{ .num = 1.5 }, spec);
+        try t.expect(formatErrored());
+    }
+    g_fmt_error = false;
 }
 
 test "BUG-charfmtsink: $QUOTE wraps; unknown $format fails loud (not a silent pad)" {
