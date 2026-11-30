@@ -1044,10 +1044,17 @@ pub const Executor = struct {
         // option error is reported once, not again when the driver re-resolves.
         // Only this step's seeding errors reach here: main.zig skips a step once
         // any prior step errored, so hasStepErrors() is this step's alone.
-        if (self.diags.hasStepErrors()) {
-            if (out.columns.items.len == 0) try self.seedSchema(out);
-            return;
-        }
+        // GATEFIX-1: this gate no longer RETURNS here. SAS compiles the whole
+        // step even when an early statement is in error, so a stopped step's new
+        // member carries EVERY compile-time variable (SAS 9.4 run: `data c; set
+        // src(keep=nope); y=1; length q $2;` -> 0 obs, columns y q; `data c;
+        // length fa $3 fb 8; y=1; goto nowhere; z=2;` -> fa fb y z). Returning
+        // here seeded the schema from a half-built PDV: since STAT-PDVORDER-001
+        // a LENGTH variable is defined in the declare walk BELOW, so `length fa
+        // $3 fb 8; goto nowhere;` left a 0-variable member that cannot be
+        // stored at all. The rest of the compile-time declaration now runs
+        // (define-only, nothing executes) and the gate after it stops the step.
+        const early_stop = self.diags.hasStepErrors();
 
         if (self.by_vars) |bys| try self.buildByNames(bys);
 
@@ -1126,10 +1133,10 @@ pub const Executor = struct {
         // compile-time ERROR — a mixed num/char ARRAY member list
         // (BUG-mixedtypearray). Gate like the seeding gate above: halt
         // before a single observation runs.
-        if (self.diags.hasStepErrors()) {
-            if (out.columns.items.len == 0) try self.seedSchema(out);
-            return;
-        }
+        // GATEFIX-1: `early_stop` is the seeding gate above (same error class,
+        // spelled out so a later spend of the step-error flag cannot let an
+        // early-stopped step run).
+        if (early_stop or self.diags.hasStepErrors()) return self.stopAtCompile(out);
 
         // `_ALL_`/`_NUMERIC_`/`_CHARACTER_` in RETAIN/KEEP/DROP lists — expand
         // against the now-complete compile-time PDV (BUG-retainspecial /
@@ -1243,8 +1250,7 @@ pub const Executor = struct {
             .sets, .merge, .update, .modify => {},
             .lines, .once => {
                 self.diags.report(.err, 0, "No input data sets available for WHERE statement.", .{}) catch {};
-                if (out.columns.items.len == 0) try self.seedSchema(out);
-                return;
+                return self.stopAtCompile(out);
             },
         };
         // BUG-setpointtemp: the SET point=/nobs= vars are temporary control vars —
@@ -8538,6 +8544,22 @@ pub const Executor = struct {
         if (self.cur_out) |co| if (std.ascii.eqlIgnoreCase(stripWork(co.name), want)) return co;
         for (self.extra_outs) |x| if (std.ascii.eqlIgnoreCase(stripWork(x.name), want)) return x;
         return null;
+    }
+
+    /// GATEFIX-1: the ONE exit for a step stopped at compile time. Every output
+    /// the DATA statement names gets the compile-time columns, not only the
+    /// primary: SAS 9.4 creates each NEW member with 0 observations and the
+    /// full PDV (`data c3a c3b; x=1; length q 8; goto nowhere;` -> both have
+    /// x q), and main.zig's commitOut then withholds the ones that would
+    /// replace an existing member. KEEP/DROP statements are honoured through
+    /// seedSchema's `included` (`retain r 5; format f date9.; keep r f k2;
+    /// k2=1; goto nowhere;` -> r f k2).
+    /// ponytail: a `_ALL_`/`_NUMERIC_`/`_CHARACTER_` or name-range KEEP/DROP
+    /// list is not expanded on this path (expandSpecialVarLists also runs
+    /// RETAIN initialisers, which a stopped step must not evaluate).
+    fn stopAtCompile(self: *Executor, out: *Dataset) Error!void {
+        if (out.columns.items.len == 0) try self.seedSchema(out);
+        for (self.extra_outs) |x| if (x.columns.items.len == 0) try self.seedSchema(x);
     }
 
     fn output(self: *Executor, out: *Dataset) Error!void {

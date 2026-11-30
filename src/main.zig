@@ -2571,7 +2571,13 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
         // than commitOut's rule (it skips the MODIFY-exempt and new-name cases
         // too): the cost is an unapplied option on a step that already failed,
         // against silently editing rescued data.
-        if (!diags.hasStepErrors()) {
+        // GATEFIX-1: the exception is a member the stopped step CREATED. SAS 9.4
+        // applies the DATA-statement options to it (`data c4(keep=fa); length
+        // fa $3 fb 8; goto nowhere;` -> 1 variable; `data c8(rename=(fa=ga)
+        // drop=fb); length fa $3 fb 8; k=1; goto nowhere;` -> ga k), and
+        // `res.created` names exactly those — never a survivor.
+        const step_ok = !diags.hasStepErrors();
+        if (step_ok or res.created.len > 0) {
             // BUG-modifydsoptdescriptor / BUG-modifydsoptwhere: a MODIFY master
             // is FROZEN against DATA-statement data set options — its descriptor
             // (KEEP=/DROP=/RENAME=) and its ROWS (WHERE=, which was permanently
@@ -2586,7 +2592,7 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             // lookup modifyFrozenMaster compares with, so there is no second
             // name-normalising predicate here to drift out of step with it.
             const master: ?*sas.dataset.Dataset = if (res.modify_master) |mm| lib.find(mm) else null;
-            if (opt_toks.len > 0) if (lib.find(name)) |ds| {
+            if (opt_toks.len > 0 and (step_ok or res.wasCreated(name))) if (lib.find(name)) |ds| {
                 const toks_out = if (master != null and master.? == ds) try stripMasterOptions(a, opt_toks) else opt_toks;
                 try sas.io.applyDatasetOptionsRefs(a, ds, toks_out, diags, false, res.refs); // OUTPUT dataset options: DKROCOND=WARN
             };
@@ -2595,7 +2601,7 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             // the same per-OUTPUT (not per-step) rule exec.zig applies for
             // p.260's Example 8. Only a name that resolves to the master itself
             // is frozen, which the pointer test below still catches.
-            for (extras.items) |x| if (x.opt_toks.len > 0) if (lib.find(x.name)) |ds| {
+            for (extras.items) |x| if (x.opt_toks.len > 0 and (step_ok or res.wasCreated(x.name))) if (lib.find(x.name)) |ds| {
                 const toks_out = if (master != null and master.? == ds) try stripMasterOptions(a, x.opt_toks) else x.opt_toks;
                 try sas.io.applyDatasetOptionsRefs(a, ds, toks_out, diags, false, res.refs);
             };
@@ -2630,16 +2636,18 @@ const DataOut = struct { name: []const u8, opt_toks: []const Token };
 /// gates deliberately keep RETURNING rather than erroring: an error out of
 /// `ex.run` propagates past `interpret`'s `writeLibOutputs` call, which would
 /// throw away every EARLIER step's disk output too.
-fn commitOut(a: std.mem.Allocator, lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, name: []const u8, ds: *sas.dataset.Dataset, stopped: bool) sas.diag.Error!void {
+/// Returns true when the member was registered (false: withheld, the survivor stays).
+fn commitOut(a: std.mem.Allocator, lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, name: []const u8, ds: *sas.dataset.Dataset, stopped: bool) sas.diag.Error!bool {
     if (stopped and memberExists(lib, name)) {
         const qual = if (std.mem.indexOfScalar(u8, name, '.') != null)
             name
         else
             try std.fmt.allocPrint(a, "work.{s}", .{name});
         try diags.warn(0, "Data set {s} was not replaced because this step was stopped", .{try std.ascii.allocUpperString(a, qual)});
-        return;
+        return false;
     }
     try lib.put(name, ds);
+    return true;
 }
 
 /// Is there already a data set of this name — in the Library, or on disk under a
@@ -2663,7 +2671,19 @@ fn memberExists(lib: *sas.exec.Library, name: []const u8) bool {
 /// executor's OWN `modify_names` AFTER `expandPrefixes`, never re-derived from
 /// the tokens, so the caller's descriptor freeze cannot disagree with
 /// exec.zig's (BUG-modifydsoptdescriptor).
-const DataResult = struct { refs: []const []const u8, modify_master: ?[]const u8 = null };
+/// `created` (GATEFIX-1) lists the outputs a STOPPED step registered as NEW
+/// members — empty for a clean step and for a MODIFY step — so the caller can
+/// apply their DATA-statement options without ever touching a withheld survivor.
+const DataResult = struct {
+    refs: []const []const u8,
+    modify_master: ?[]const u8 = null,
+    created: []const []const u8 = &.{},
+
+    fn wasCreated(self: DataResult, name: []const u8) bool {
+        for (self.created) |c| if (c.ptr == name.ptr and c.len == name.len) return true;
+        return false;
+    }
+};
 
 fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, body_in: []const Token, name: []const u8, io: ?Io, extras: []const DataOut) sas.diag.Error!DataResult {
     // GAP-liststmt: a statement-initial `list;` (echo the current input record
@@ -2718,8 +2738,9 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     // silent row loss BUG-modifybynomatch (§4 of audit-errhaltclass) exists to
     // prevent — that site reports `.err` and continues on purpose.
     const stopped = diags.hasStepErrors() and ex.modify_names == null;
-    for (extras, 0..) |x, i| try commitOut(a, lib, diags, x.name, xds[i], stopped);
-    if (!eqi(name, "_null_")) try commitOut(a, lib, diags, name, ds, stopped);
+    var created: std.ArrayList([]const u8) = .empty;
+    for (extras, 0..) |x, i| if (try commitOut(a, lib, diags, x.name, xds[i], stopped) and stopped) try created.append(a, x.name);
+    if (!eqi(name, "_null_")) if (try commitOut(a, lib, diags, name, ds, stopped) and stopped) try created.append(a, name);
     // BUG-dropoptfalsewarn: hand the step's FULL PDV name set to the
     // output-option "never been referenced" check — the same set the
     // STATEMENT path validates against (exec.assertReferenced). Without it
@@ -2729,6 +2750,7 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     for (pdv.vars.items) |v| try refs.append(a, v.name);
     return .{
         .refs = refs.items,
+        .created = created.items,
         // exec.zig's own post-expandPrefixes value — the single source of truth
         // for "which dataset is the MODIFY master" (BUG-modifydsoptdescriptor).
         .modify_master = if (ex.modify_names) |m| (if (m.len > 0) m[0] else null) else null,
