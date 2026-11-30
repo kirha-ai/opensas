@@ -12,4 +12,5 @@ data airpoll; do i=1 to 3; input Site @@; do j=1 to 15; input Ozone @@; output; 
 134 5 3 6 2 1 2 4 3 2 4 6 4 6 3 1
 137 8 9 7 8 6 7 6 7 9 8 9 8 7 8 5
 ;
+ods select SSPlots;
 proc univariate data=airpoll plots; by site; var ozone; run;
