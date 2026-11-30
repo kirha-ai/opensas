@@ -1,26 +1,34 @@
 //! Stale-output guard shared by `programs_runner.zig` and `corpus_runner.zig`
 //! (GATEFIX-2).
 //!
-//! WHY. A fixture's generated files survive between runs: `tests/programs/
-//! <name>/output/` (gitignored) and the gitignored scratch files corpus
-//! fixtures write under the corpus tree. A runner that only READS those paths
-//! after the program ran cannot tell "the program wrote this now" from "an
-//! earlier run wrote this": when a regression makes the program stop writing
-//! a member, the old file is still there and the diff passes. That hid a real
-//! regression through many local gate runs while CI — a fresh checkout — was
-//! red. So every run starts by removing what a previous run generated.
+//! WHY. A fixture's generated files survive between runs. A runner that only
+//! READS them after the program ran cannot tell "the program wrote this now"
+//! from "an earlier run wrote this": when a regression makes the program stop
+//! writing a member, the old file is still there and the diff passes. That
+//! hid a real regression through many local gate runs while CI — a fresh
+//! checkout — was red. So a run starts by removing what an earlier run
+//! generated.
 //!
-//! WHAT MAY BE REMOVED. Only generated, untracked files inside the directory
-//! the runner was pointed at. git is the authority on "tracked", so this
-//! module asks git and REFUSES — the caller reports the refusal as a failure,
-//! it never falls back to deleting less carefully — when
-//!   - the path to clean is, or contains, a symbolic link,
+//! WHAT MAY BE REMOVED — the complete list, nothing is ever discovered:
+//!   - programs runner: the directory `<fixture>/output` of a fixture it is
+//!     about to run (a directory holding a `program.sas`), whole (`cleanDir`);
+//!   - corpus runner: the files named in `corpus_generated`, and only those a
+//!     fixture of THIS run names in its source (`cleanFile`).
+//! The first version of the corpus guard deleted "every file git reports as
+//! ignored under the corpus directory". Pointed at fixture copies inside an
+//! ignored directory that is every fixture, every expected file and every
+//! unrelated note in it — it deleted them all. Never enumerate; name.
+//!
+//! REFUSALS. The caller reports a refusal as a failure; it never falls back
+//! to deleting less carefully. Nothing is deleted when
+//!   - the path is, or contains, a symbolic link,
 //!   - the path is absolute or has a `..` component (escapes its base),
-//!   - git knows a file under the path (tracked), or
-//!   - git cannot be asked (not installed / not a work tree) while there IS
-//!     something to clean.
-//! A fresh checkout has nothing to clean, so the programs runner never spawns
-//! git there and behaves exactly as before.
+//!   - git knows the path, or a file under it (tracked), or
+//!   - git could not be RUN, so tracked cannot be told from generated.
+//! Outside a git work tree nothing is tracked, which is an answer, not a
+//! failure: the guard works there too. Where nothing matches (a fresh
+//! checkout, a directory of fixtures that name no generated file) git is not
+//! even spawned and the run is exactly what it was before the guard existed.
 
 const std = @import("std");
 const Io = std.Io;
@@ -48,28 +56,43 @@ pub fn trackedUnder(listing: []const u8, prefix: []const u8) ?[]const u8 {
     return null;
 }
 
-/// `git -C <dir> ls-files -z <extra…>`: paths relative to `dir`, NUL-separated.
-/// null when git cannot answer (not installed, not a work tree, non-zero exit).
-pub fn gitList(gpa: std.mem.Allocator, io: Io, dir: []const u8, extra: []const []const u8) ?[]const u8 {
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer argv.deinit(gpa);
-    argv.appendSlice(gpa, &.{ "git", "-C", dir, "ls-files", "-z" }) catch return null;
-    argv.appendSlice(gpa, extra) catch return null;
-    const res = std.process.run(gpa, io, .{ .argv = argv.items, .stdout_limit = .limited(64 << 20) }) catch return null;
-    gpa.free(res.stderr);
-    if (res.term != .exited or res.term.exited != 0) {
-        gpa.free(res.stdout);
-        return null;
+/// What git says is tracked. `none` = not a git work tree (nothing can be
+/// tracked there); `unknown` = git could not be run or failed otherwise.
+pub const Tracked = union(enum) {
+    listing: []const u8,
+    none,
+    unknown,
+};
+
+/// `git -C <dir> ls-files -z [-- <pathspec>]`: tracked paths relative to `dir`.
+pub fn gitTracked(gpa: std.mem.Allocator, io: Io, dir: []const u8, pathspec: ?[]const u8) Tracked {
+    var buf: [8][]const u8 = undefined;
+    var n: usize = 0;
+    for ([_][]const u8{ "git", "-C", dir, "ls-files", "-z" }) |x| {
+        buf[n] = x;
+        n += 1;
     }
-    return res.stdout;
+    if (pathspec) |ps| {
+        buf[n] = "--";
+        buf[n + 1] = ps;
+        n += 2;
+    }
+    const res = std.process.run(gpa, io, .{ .argv = buf[0..n], .stdout_limit = .limited(64 << 20) }) catch return .unknown;
+    defer gpa.free(res.stderr);
+    if (res.term == .exited and res.term.exited == 0) return .{ .listing = res.stdout };
+    gpa.free(res.stdout);
+    // git's own wording for "this directory is in no repository". Any other
+    // failure (or a localized message) stays `unknown`, the refusing side.
+    if (std.mem.indexOf(u8, res.stderr, "not a git repository") != null) return .none;
+    return .unknown;
 }
 
-/// Remove the generated directory `base/rel` and everything in it. `tracked`
-/// is the `git ls-files -z` listing whose paths are relative to the same
-/// directory `tracked_prefix` is relative to (null: git could not be asked).
-/// Returns null when the directory is gone afterwards (or never existed), else
-/// the reason NOTHING was deleted. Allocations are for the message only.
-pub fn cleanDir(gpa: std.mem.Allocator, io: Io, base: Io.Dir, rel: []const u8, tracked: ?[]const u8, tracked_prefix: []const u8) !?[]const u8 {
+/// Remove the generated directory `base/rel` and everything in it.
+/// `tracked` lists paths relative to the directory `tracked_prefix` is
+/// relative to. Returns null when the directory is gone afterwards (or never
+/// existed), else the reason NOTHING was deleted. Allocations are for the
+/// message only.
+pub fn cleanDir(gpa: std.mem.Allocator, io: Io, base: Io.Dir, rel: []const u8, tracked: Tracked, tracked_prefix: []const u8) !?[]const u8 {
     if (!safeRel(rel))
         return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": not a path inside the fixture directory", .{rel});
     const st = base.statFile(io, rel, .{ .follow_symlinks = false }) catch |e| switch (e) {
@@ -80,10 +103,12 @@ pub fn cleanDir(gpa: std.mem.Allocator, io: Io, base: Io.Dir, rel: []const u8, t
         return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": it is a symbolic link; remove it by hand", .{rel});
     if (st.kind != .directory)
         return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": expected a directory", .{rel});
-    const listing = tracked orelse
-        return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": git could not list tracked files, so generated output cannot be told from source; remove it by hand", .{rel});
-    if (trackedUnder(listing, tracked_prefix)) |p|
-        return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": it contains the tracked file {s}", .{ rel, p });
+    switch (tracked) {
+        .unknown => return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": git could not be run, so generated output cannot be told from source; remove it by hand", .{rel}),
+        .none => {},
+        .listing => |listing| if (trackedUnder(listing, tracked_prefix)) |p|
+            return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": it contains the tracked file {s}", .{ rel, p }),
+    }
 
     // Look before deleting: one symbolic link anywhere inside refuses the
     // whole directory, so a refusal never leaves it half-cleaned.
@@ -105,33 +130,48 @@ pub fn cleanDir(gpa: std.mem.Allocator, io: Io, base: Io.Dir, rel: []const u8, t
     return null;
 }
 
-/// Remove the untracked, gitignored FILES git reports under `dir_path` (the
-/// corpus scratch files a fixture regenerates on every run). `ignored` is the
-/// `git -C dir_path ls-files -z --others --ignored --exclude-standard`
-/// listing — git never lists a tracked file there, so a tracked file cannot be
-/// reached from this function. Returns null on success, else the reason; a
-/// refusal stops before deleting anything.
-pub fn cleanIgnoredFiles(gpa: std.mem.Allocator, io: Io, base: Io.Dir, ignored: []const u8) !?[]const u8 {
-    var it = std.mem.splitScalar(u8, ignored, 0);
-    while (it.next()) |p| {
-        if (p.len == 0) continue;
-        if (!safeRel(p))
-            return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": not a path inside the corpus directory", .{p});
-        const st = base.statFile(io, p, .{ .follow_symlinks = false }) catch |e| switch (e) {
-            error.FileNotFound => continue,
-            else => return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": cannot inspect it ({t})", .{ p, e }),
-        };
-        if (st.kind != .file)
-            return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": it is not a regular file (a symbolic link?); remove it by hand", .{p});
+/// Every file the corpus runner may delete, spelled exactly as the fixtures
+/// spell it (relative to the directory the runner is started in). These are
+/// the untracked scratch files `bug_filenamemidstep` writes with FILE and
+/// reads back with INFILE (.gitignore lists the same three as "regenerated
+/// every corpus run"). Add a path here only for a file that is gitignored,
+/// written by a fixture and read back by it.
+pub const corpus_generated = [_][]const u8{
+    "tests/corpus/includes/fmid_old.txt",
+    "tests/corpus/includes/fmid_new.txt",
+    "tests/corpus/includes/fmid2.txt",
+};
+
+/// Which `corpus_generated` entries does this fixture source name? Sets the
+/// matching flags (never clears one), so the caller can fold a whole run.
+pub fn noteGenerated(src: []const u8, wanted: *[corpus_generated.len]bool) void {
+    for (corpus_generated, 0..) |p, i| {
+        if (!wanted[i] and std.mem.indexOf(u8, src, p) != null) wanted[i] = true;
     }
-    it = std.mem.splitScalar(u8, ignored, 0);
-    while (it.next()) |p| {
-        if (p.len == 0) continue;
-        base.deleteFile(io, p) catch |e| switch (e) {
-            error.FileNotFound => {},
-            else => return try std.fmt.allocPrint(gpa, "stale-output guard could not remove \"{s}\" ({t})", .{ p, e }),
-        };
+}
+
+/// Remove ONE generated regular file `base/rel`. `tracked` is git's answer for
+/// exactly this path (a non-empty listing means it is tracked). Returns null
+/// when the file is gone afterwards (or never existed), else why it was kept.
+pub fn cleanFile(gpa: std.mem.Allocator, io: Io, base: Io.Dir, rel: []const u8, tracked: Tracked) !?[]const u8 {
+    if (!safeRel(rel))
+        return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": not a relative path below the working directory", .{rel});
+    const st = base.statFile(io, rel, .{ .follow_symlinks = false }) catch |e| switch (e) {
+        error.FileNotFound => return null,
+        else => return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": cannot inspect it ({t})", .{ rel, e }),
+    };
+    if (st.kind != .file)
+        return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": it is not a regular file (a symbolic link or a directory); remove it by hand", .{rel});
+    switch (tracked) {
+        .unknown => return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": git could not be run, so it cannot be told from a tracked file; remove it by hand", .{rel}),
+        .none => {},
+        .listing => |l| if (l.len != 0)
+            return try std.fmt.allocPrint(gpa, "stale-output guard REFUSED \"{s}\": it is a tracked file", .{rel}),
     }
+    base.deleteFile(io, rel) catch |e| switch (e) {
+        error.FileNotFound => {},
+        else => return try std.fmt.allocPrint(gpa, "stale-output guard could not remove \"{s}\" ({t})", .{ rel, e }),
+    };
     return null;
 }
 
@@ -170,12 +210,12 @@ test "trackedUnder matches whole path components only" {
 test "cleanDir removes a generated directory tree and is a no-op when absent" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try t.expect((try cleanDir(t.allocator, t.io, tmp.dir, "output", "", "fx/output")) == null); // absent
+    try t.expect((try cleanDir(t.allocator, t.io, tmp.dir, "output", .unknown, "fx/output")) == null); // absent: git is not even needed
     try tmp.dir.createDirPath(t.io, "output/sub");
     try put(tmp.dir, "output/stale.csv");
     try put(tmp.dir, "output/sub/deep.sas7bdat");
     try put(tmp.dir, "program.sas");
-    try t.expect((try cleanDir(t.allocator, t.io, tmp.dir, "output", "fx/program.sas\x00", "fx/output")) == null);
+    try t.expect((try cleanDir(t.allocator, t.io, tmp.dir, "output", .{ .listing = "fx/program.sas\x00" }, "fx/output")) == null);
     try t.expect(!exists(tmp.dir, "output"));
     try t.expect(exists(tmp.dir, "program.sas")); // a sibling is never touched
 }
@@ -190,28 +230,28 @@ test "cleanDir refuses a tracked file, an unknown tracked set, a symlink and an 
     try put(tmp.dir, "elsewhere/precious.csv");
 
     // git knows a file inside -> nothing is deleted
-    const r1 = (try cleanDir(a, t.io, tmp.dir, "output", "fx/output/stale.csv\x00", "fx/output")).?;
+    const r1 = (try cleanDir(a, t.io, tmp.dir, "output", .{ .listing = "fx/output/stale.csv\x00" }, "fx/output")).?;
     defer a.free(r1);
     try t.expect(std.mem.indexOf(u8, r1, "tracked file fx/output/stale.csv") != null);
     try t.expect(exists(tmp.dir, "output/stale.csv"));
 
     // git could not be asked -> nothing is deleted
-    const r2 = (try cleanDir(a, t.io, tmp.dir, "output", null, "fx/output")).?;
+    const r2 = (try cleanDir(a, t.io, tmp.dir, "output", .unknown, "fx/output")).?;
     defer a.free(r2);
-    try t.expect(std.mem.indexOf(u8, r2, "git could not list") != null);
+    try t.expect(std.mem.indexOf(u8, r2, "git could not be run") != null);
     try t.expect(exists(tmp.dir, "output/stale.csv"));
 
     // a path that leaves the fixture directory
-    const r3 = (try cleanDir(a, t.io, tmp.dir, "../output", "", "fx/output")).?;
+    const r3 = (try cleanDir(a, t.io, tmp.dir, "../output", .{ .listing = "" }, "fx/output")).?;
     defer a.free(r3);
     try t.expect(std.mem.indexOf(u8, r3, "REFUSED") != null);
-    const r4 = (try cleanDir(a, t.io, tmp.dir, "/tmp/output", "", "fx/output")).?;
+    const r4 = (try cleanDir(a, t.io, tmp.dir, "/tmp/output", .{ .listing = "" }, "fx/output")).?;
     defer a.free(r4);
     try t.expect(std.mem.indexOf(u8, r4, "REFUSED") != null);
 
     // a symbolic link INSIDE the directory: refused whole, nothing half-cleaned
     try tmp.dir.symLink(t.io, "../elsewhere", "output/link", .{ .is_directory = true });
-    const r5 = (try cleanDir(a, t.io, tmp.dir, "output", "", "fx/output")).?;
+    const r5 = (try cleanDir(a, t.io, tmp.dir, "output", .{ .listing = "" }, "fx/output")).?;
     defer a.free(r5);
     try t.expect(std.mem.indexOf(u8, r5, "symbolic link") != null);
     try t.expect(exists(tmp.dir, "output/stale.csv"));
@@ -219,44 +259,112 @@ test "cleanDir refuses a tracked file, an unknown tracked set, a symlink and an 
 
     // the directory ITSELF is a symbolic link: refused, its target untouched
     try tmp.dir.symLink(t.io, "elsewhere", "linked", .{ .is_directory = true });
-    const r6 = (try cleanDir(a, t.io, tmp.dir, "linked", "", "fx/linked")).?;
+    const r6 = (try cleanDir(a, t.io, tmp.dir, "linked", .{ .listing = "" }, "fx/linked")).?;
     defer a.free(r6);
     try t.expect(std.mem.indexOf(u8, r6, "symbolic link") != null);
     try t.expect(exists(tmp.dir, "elsewhere/precious.csv"));
     try t.expect(exists(tmp.dir, "linked"));
 
     // a regular file where the directory should be
-    const r7 = (try cleanDir(a, t.io, tmp.dir, "output/stale.csv", "", "fx/output/stale.csv")).?;
+    const r7 = (try cleanDir(a, t.io, tmp.dir, "output/stale.csv", .{ .listing = "" }, "fx/output/stale.csv")).?;
     defer a.free(r7);
     try t.expect(std.mem.indexOf(u8, r7, "expected a directory") != null);
     try t.expect(exists(tmp.dir, "output/stale.csv"));
 }
 
-test "cleanIgnoredFiles deletes listed files and refuses links and escapes before deleting any" {
+test "cleanDir outside a git work tree: nothing is tracked, the generated directory goes, siblings stay" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(t.io, "output");
+    try put(tmp.dir, "output/stale.csv");
+    try put(tmp.dir, "program.sas");
+    try put(tmp.dir, "my-notes.txt");
+    try tmp.dir.createDirPath(t.io, "expected");
+    try put(tmp.dir, "expected/a.csv");
+    try t.expect((try cleanDir(t.allocator, t.io, tmp.dir, "output", .none, "fx/output")) == null);
+    try t.expect(!exists(tmp.dir, "output"));
+    try t.expect(exists(tmp.dir, "program.sas"));
+    try t.expect(exists(tmp.dir, "my-notes.txt"));
+    try t.expect(exists(tmp.dir, "expected/a.csv"));
+}
+
+test "corpus_generated names only scratch files under tests/corpus/includes" {
+    for (corpus_generated) |p| {
+        try t.expect(safeRel(p));
+        try t.expect(std.mem.startsWith(u8, p, "tests/corpus/includes/"));
+        try t.expect(std.mem.endsWith(u8, p, ".txt"));
+        // never a fixture, never an expected file: those sit directly in a
+        // corpus directory, this is one level below, in includes/
+        try t.expect(std.mem.indexOfScalar(u8, p["tests/corpus/includes/".len..], '/') == null);
+    }
+}
+
+test "noteGenerated selects only the generated files a fixture source names" {
+    var wanted = [_]bool{false} ** corpus_generated.len;
+    noteGenerated("data a; x=1; run;\nproc print; run;\n", &wanted);
+    noteGenerated("libname o \"tests/corpus/includes\";\ninfile \"tests/corpus/includes/ei_roundtrip.csv\";\n", &wanted);
+    for (wanted) |w| try t.expect(!w); // nothing named -> nothing may be deleted
+    noteGenerated("infile \"tests/corpus/includes/fmid2.txt\" truncover;\n", &wanted);
+    for (corpus_generated, wanted) |p, w| try t.expectEqual(std.mem.endsWith(u8, p, "fmid2.txt"), w);
+}
+
+test "the corpus guard cannot reach a fixture, an expected file or a note in the directory it is pointed at" {
+    // The reported data loss: fixture copies inside an ignored directory.
+    // The guard takes NO directory listing any more — the only deletions are
+    // cleanFile calls for corpus_generated entries a source names — so the
+    // whole run is replayed here against a copy and everything must survive.
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(t.io, "fx");
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "fx/one.sas", .data = "data a; x=1; run;\n" });
+    try put(tmp.dir, "fx/one.txt");
+    try put(tmp.dir, "fx/my-notes.txt");
+    var wanted = [_]bool{false} ** corpus_generated.len;
+    noteGenerated("data a; x=1; run;\n", &wanted);
+    for (corpus_generated, wanted) |p, w| if (w) {
+        try t.expect((try cleanFile(t.allocator, t.io, tmp.dir, p, .none)) == null);
+    };
+    try t.expect(exists(tmp.dir, "fx/one.sas"));
+    try t.expect(exists(tmp.dir, "fx/one.txt"));
+    try t.expect(exists(tmp.dir, "fx/my-notes.txt"));
+}
+
+test "cleanFile deletes one untracked regular file and refuses everything else" {
     const a = t.allocator;
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(t.io, "includes");
-    try put(tmp.dir, "includes/gen1.txt");
-    try put(tmp.dir, "includes/gen2.txt");
-    try put(tmp.dir, "includes/tracked.csv");
+    try tmp.dir.createDirPath(t.io, "inc/sub");
+    try put(tmp.dir, "inc/gen.txt");
+    try put(tmp.dir, "inc/keep.csv");
 
-    // a link in the listing refuses the whole batch
-    try tmp.dir.symLink(t.io, "tracked.csv", "includes/alias.txt", .{});
-    const r1 = (try cleanIgnoredFiles(a, t.io, tmp.dir, "includes/gen1.txt\x00includes/alias.txt\x00")).?;
+    try t.expect((try cleanFile(a, t.io, tmp.dir, "inc/absent.txt", .unknown)) == null); // absent: no git needed
+
+    const r1 = (try cleanFile(a, t.io, tmp.dir, "inc/gen.txt", .{ .listing = "inc/gen.txt\x00" })).?; // tracked
     defer a.free(r1);
-    try t.expect(std.mem.indexOf(u8, r1, "REFUSED") != null);
-    try t.expect(exists(tmp.dir, "includes/gen1.txt"));
-
-    const r2 = (try cleanIgnoredFiles(a, t.io, tmp.dir, "includes/gen1.txt\x00../x.txt\x00")).?;
+    try t.expect(std.mem.indexOf(u8, r1, "tracked file") != null);
+    const r2 = (try cleanFile(a, t.io, tmp.dir, "inc/gen.txt", .unknown)).?; // git not runnable
     defer a.free(r2);
-    try t.expect(std.mem.indexOf(u8, r2, "REFUSED") != null);
-    try t.expect(exists(tmp.dir, "includes/gen1.txt"));
+    try t.expect(std.mem.indexOf(u8, r2, "git could not be run") != null);
+    const r3 = (try cleanFile(a, t.io, tmp.dir, "../gen.txt", .none)).?; // escapes
+    defer a.free(r3);
+    const r4 = (try cleanFile(a, t.io, tmp.dir, "/tmp/gen.txt", .none)).?; // absolute
+    defer a.free(r4);
+    const r5 = (try cleanFile(a, t.io, tmp.dir, "inc/sub", .none)).?; // a directory
+    defer a.free(r5);
+    try tmp.dir.symLink(t.io, "keep.csv", "inc/alias.txt", .{});
+    const r6 = (try cleanFile(a, t.io, tmp.dir, "inc/alias.txt", .none)).?; // a symbolic link
+    defer a.free(r6);
+    for ([_][]const u8{ r3, r4, r5, r6 }) |r| try t.expect(std.mem.indexOf(u8, r, "REFUSED") != null);
+    try t.expect(exists(tmp.dir, "inc/gen.txt"));
+    try t.expect(exists(tmp.dir, "inc/keep.csv"));
+    try t.expect(exists(tmp.dir, "inc/alias.txt"));
+    try t.expect(exists(tmp.dir, "inc/sub"));
 
-    // the ordinary case; an already-missing entry is fine
-    try t.expect((try cleanIgnoredFiles(a, t.io, tmp.dir, "includes/gen1.txt\x00includes/gen2.txt\x00includes/gone.txt\x00")) == null);
-    try t.expect(!exists(tmp.dir, "includes/gen1.txt"));
-    try t.expect(!exists(tmp.dir, "includes/gen2.txt"));
-    try t.expect(exists(tmp.dir, "includes/tracked.csv")); // never listed, never touched
-    try t.expect((try cleanIgnoredFiles(a, t.io, tmp.dir, "")) == null);
+    // untracked inside a work tree, and outside any work tree
+    try t.expect((try cleanFile(a, t.io, tmp.dir, "inc/gen.txt", .{ .listing = "" })) == null);
+    try t.expect(!exists(tmp.dir, "inc/gen.txt"));
+    try put(tmp.dir, "inc/gen.txt");
+    try t.expect((try cleanFile(a, t.io, tmp.dir, "inc/gen.txt", .none)) == null);
+    try t.expect(!exists(tmp.dir, "inc/gen.txt"));
+    try t.expect(exists(tmp.dir, "inc/keep.csv")); // the neighbour is never touched
 }

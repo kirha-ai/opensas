@@ -18,9 +18,16 @@
 //! runs, so before a program runs its whole `output/` directory is removed and
 //! recreated empty — otherwise a member the program has STOPPED writing is
 //! still found there from an earlier run and the diff passes (this hid a real
-//! regression locally while a fresh CI checkout was red). The removal is
-//! guarded (`fixture_clean.zig`): a symbolic link or a git-tracked file under
+//! regression locally while a fresh CI checkout was red). `<fixture>/output`
+//! of a directory holding a `program.sas` is the ONLY path this runner ever
+//! deletes, wherever it is pointed (the tracked tree, a copy in an ignored
+//! directory, a copy outside git). The removal is guarded
+//! (`fixture_clean.zig`): a symbolic link or a git-tracked file under
 //! `output/` fails the fixture loudly instead of being deleted.
+//!
+//! A run that finds NO fixture fails: "0/0 passing" at exit 0 is how a
+//! mistyped directory, or a directory whose fixtures were lost, reads as
+//! green.
 //!
 //! It IS a gate (like the corpus runner): it exits 1 when any fixture fails.
 //! On a failure it surfaces the program's first `UNSUPPORTED:` stderr marker
@@ -79,6 +86,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     std.debug.print("programs: {d}/{d} passing\n", .{ pass, total });
+    if (total == 0) std.process.fatal("programs: no fixture (a directory with a program.sas) found in {s}", .{programs_dir});
     if (pass != total) std.process.exit(1);
 }
 
@@ -130,19 +138,15 @@ fn runProgram(gpa: std.mem.Allocator, io: Io, bin: []const u8, pdir: Io.Dir, pro
 }
 
 /// The git-tracked files under the programs directory (paths relative to it),
-/// listed at most once per run and only when some fixture has an `output/`
-/// to remove. `listing` stays null when git cannot answer — cleanDir then
-/// refuses, it never deletes on a guess.
+/// asked at most once per run and only when some fixture has an `output/` to
+/// remove. Outside a work tree the answer is "none are tracked"; when git
+/// cannot be run it is `.unknown` and cleanDir refuses — never a guess.
 const Tracked = struct {
-    asked: bool = false,
-    listing: ?[]const u8 = null,
+    answer: ?fixture_clean.Tracked = null,
 
-    fn get(self: *Tracked, gpa: std.mem.Allocator, io: Io, programs_dir: []const u8) ?[]const u8 {
-        if (!self.asked) {
-            self.asked = true;
-            self.listing = fixture_clean.gitList(gpa, io, programs_dir, &.{});
-        }
-        return self.listing;
+    fn get(self: *Tracked, gpa: std.mem.Allocator, io: Io, programs_dir: []const u8) fixture_clean.Tracked {
+        if (self.answer == null) self.answer = fixture_clean.gitTracked(gpa, io, programs_dir, null);
+        return self.answer.?;
     }
 };
 
