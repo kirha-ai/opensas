@@ -26,20 +26,32 @@ const List = union(enum) {
         }
     }
 
-    fn endProc(self: *List) void {
-        if (self.* == .select or self.* == .exclude) self.* = .all;
+    /// A name list lasts for one step, except the names given with
+    /// (PERSIST), which stay until the next ALL or NONE.
+    fn endProc(self: *List, kept: ?Persistent) void {
+        if (self.* != .select and self.* != .exclude) return;
+        const keep = kept orelse {
+            self.* = .all;
+            return;
+        };
+        self.* = if (keep.select) .{ .select = keep.names } else .{ .exclude = keep.names };
     }
 };
+
+/// The (PERSIST) names of the active SELECT or EXCLUDE list.
+const Persistent = struct { select: bool, names: []const []const u8 };
 
 pub const Listing = struct {
     open: bool = true,
     trace: ?*diag.Diagnostics = null,
     overall: List = .all,
     destination: List = .all,
+    overall_kept: ?Persistent = null,
+    destination_kept: ?Persistent = null,
 
     pub fn endProc(self: *Listing) void {
-        self.overall.endProc();
-        self.destination.endProc();
+        self.overall.endProc(self.overall_kept);
+        self.destination.endProc(self.destination_kept);
     }
 
     pub fn accepts(self: Listing, path: []const u8) bool {
@@ -99,6 +111,7 @@ pub const Listing = struct {
                 if (t[i + 1].tag != .semicolon and t[i + 1].tag != .eof) return d.fail(error.ParseError, t[i].line, "ODS LISTING: unexpected option after {s}", .{t[i].text});
                 self.open = false;
                 self.destination = .all;
+                self.destination_kept = null;
                 return true;
             }
         }
@@ -108,12 +121,15 @@ pub const Listing = struct {
         i += 1;
         if (i >= t.len or t[i].tag != .name) return d.fail(error.ParseError, 0, "ODS: expected selection name, ALL or NONE", .{});
         const target = if (local) &self.destination else &self.overall;
+        const kept = if (local) &self.destination_kept else &self.overall_kept;
         if (eq(t[i].text, "all") or eq(t[i].text, "none")) {
             if (t[i + 1].tag != .semicolon and t[i + 1].tag != .eof) return d.fail(error.ParseError, t[i].line, "ODS: ALL and NONE must appear alone", .{});
             target.* = if (select == eq(t[i].text, "all")) .all else .none;
+            kept.* = null;
             return true;
         }
         var names: std.ArrayList([]const u8) = .empty;
+        var persistent: std.ArrayList([]const u8) = .empty;
         while (i < t.len and t[i].tag != .semicolon and t[i].tag != .eof) {
             if (t[i].tag != .name) return d.fail(error.ParseError, t[i].line, "ODS: expected output object name or path", .{});
             var name = t[i].text;
@@ -131,7 +147,20 @@ pub const Listing = struct {
                 return d.fail(error.ParseError, 0, "ODS: unsupported selection object {s}", .{name});
             }
             try names.append(a, path);
+            // `name(PERSIST)`: the name outlives the step. Real SAS 9.4 keeps
+            // it through later steps and adds it to a later list of the same
+            // kind (`ods select Moments(persist); ...; ods select Quantiles;`
+            // selects both in the next step and Moments alone after it).
+            if (i + 2 < t.len and t[i].tag == .lparen and t[i + 1].tag == .name and eq(t[i + 1].text, "persist") and t[i + 2].tag == .rparen) {
+                try persistent.append(a, path);
+                i += 3;
+            }
         }
+        if (kept.*) |earlier| if (earlier.select == select) {
+            try names.appendSlice(a, earlier.names);
+            try persistent.appendSlice(a, earlier.names);
+        };
+        kept.* = if (persistent.items.len > 0) .{ .select = select, .names = persistent.items } else null;
         target.* = if (select) .{ .select = names.items } else .{ .exclude = names.items };
         return true;
     }
