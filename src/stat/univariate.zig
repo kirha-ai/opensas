@@ -1007,14 +1007,21 @@ pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: us
     }
     if (opt.nextrval > 0) {
         const start = out.items.len;
-        try out.appendSlice(a, "\nExtreme Values\nLowest                 Highest\nOrder Value Freq    Order Value Freq\n");
+        // SAS 9.4 prints the Freq columns when a FREQ statement is in
+        // effect, or when some value of the variable occurs more than once
+        // in this group, even if no displayed extreme does.
+        const show_freq = opt.freqcol != null or best > 1;
+        try out.appendSlice(a, if (show_freq) "\nExtreme Values\nLowest                 Highest\nOrder Value Freq    Order Value Freq\n" else "\nExtreme Values\nLowest          Highest\nOrder Value    Order Value\n");
         var table = try ext.values(opt.ods);
         const n = @min(opt.nextrval, runs.items.len);
         for (0..n) |j| {
             const hi = runs.items.len - n + j;
             const low = runs.items[j];
             const high = runs.items[hi];
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "{d} {s} {d}    {d} {s} {d}\n", .{ j + 1, try h.uNum(a, low.x), low.count, hi + 1, try h.uNum(a, high.x), high.count }));
+            try out.appendSlice(a, if (show_freq)
+                try std.fmt.allocPrint(a, "{d} {s} {d}    {d} {s} {d}\n", .{ j + 1, try h.uNum(a, low.x), low.count, hi + 1, try h.uNum(a, high.x), high.count })
+            else
+                try std.fmt.allocPrint(a, "{d} {s}    {d} {s}\n", .{ j + 1, try h.uNum(a, low.x), hi + 1, try h.uNum(a, high.x) }));
             if (table) |*t| try t.row(&.{ ods_cells.n(@floatFromInt(j + 1)), ods_cells.n(low.x), ods_cells.n(@floatFromInt(low.count)), ods_cells.n(@floatFromInt(hi + 1)), ods_cells.n(high.x), ods_cells.n(@floatFromInt(high.count)) });
         }
         if (table) |*t| try t.finish();
