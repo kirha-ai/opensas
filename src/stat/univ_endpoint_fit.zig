@@ -86,23 +86,22 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
         // explicit for the adapter even when all parameters match the oracle.
         return if (fixed.sigma == null) .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } } else .{ .converged = curve };
     }
-    if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.alpha == null and fixed.beta != null) {
+    if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.beta != null) {
         const theta = fixed.theta.?;
         const beta = fixed.beta.?;
-        const moments = scaleMoments(x);
-        const floor = if (moments) |m| m.admissibleWidth(x, theta, true) else null;
-        if (beta < 1) return betaAtScaleFloor(x, theta, floor orelse return fail(.initialization_failed), beta, controls);
-        const fitted = optimize(family, x, fixed, controls);
-        if (fitted != .converged) return fitted;
-        const p = fitted.converged.parameters;
-        if (floor) |sigma| {
-            if (p.sigma < sigma) return betaAtScaleFloor(x, theta, sigma, beta, controls);
+        if (betaScaleStart(x, theta, fixed.alpha)) |start| {
+            const outcome = beta_solver.fitScale(x, theta, beta, start);
+            if (outcome.status == .failed) return fail(.iteration_limit);
+            const p: Parameters = .{ .theta = theta, .sigma = outcome.point.sigma, .alpha = outcome.point.alpha, .beta = beta };
+            const curve: Curve = .{ .parameters = p, .log_likelihood = outcome.log_likelihood, .iterations = outcome.iterations };
+            // On its lower bound the scale score is negative: SAS reports
+            // the curve, but it is not a stationary likelihood maximum.
+            return if (outcome.status == .bound) .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } } else .{ .converged = curve };
         }
-        const m = moments orelse return fitted;
-        const pilot = m.pilot orelse return fitted;
-        if (p.sigma > m.floor and !beta_solver.verifyInterior(x, theta, beta, pilot, m.floor, .{ .sigma = p.sigma, .alpha = p.alpha }, controls.maxiter))
-            return fail(.iteration_limit);
-        return fitted;
+        // ponytail: with no four-moment beta solution the M9 start for an
+        // estimated first shape is not identified. Keep the likelihood
+        // maximum for beta >= 1; upgrade when that start is known.
+        if (fixed.alpha == null and beta < 1) return fail(.initialization_failed);
     }
     if (family == .pareto and fixed.alpha != null and fixed.sigma == null) {
         if (paretoScale(x, fixed.theta.?, fixed.alpha.?, controls)) |curve| return .{ .converged = curve };
@@ -307,34 +306,6 @@ fn paretoNewton(x: []const f64, initial: Parameters, axis: ParetoAxis, controls:
     return null;
 }
 
-/// M9 retains the moment-based width when it bounds the fitted scale.
-/// For beta < 1 the scale score is always negative. For beta > 1 the
-/// width can also exceed an interior likelihood maximizer. Fit alpha
-/// conditional on the retained width.
-fn betaAtScaleFloor(x: []const f64, theta: f64, sigma: f64, beta: f64, controls: Controls) Result {
-    const n: f64 = @floatFromInt(x.len);
-    var mean_log: f64 = 0;
-    for (x) |v| mean_log += @log((v - theta) / sigma) / n;
-    // The conditional alpha score decreases strictly from +infinity to the
-    // sample mean of log(y/sigma), so its root is unique.
-    var lower: f64 = 0;
-    var upper: f64 = 1;
-    while (f.digammaOf(upper + beta) - f.digammaOf(upper) + mean_log > 0) {
-        upper *= 2;
-        if (!std.math.isFinite(upper)) return fail(.no_local_maximum);
-    }
-    for (0..@min(controls.maxiter, 100)) |iter| {
-        const alpha = lower + (upper - lower) / 2;
-        if (alpha == lower or alpha == upper) {
-            const p: Parameters = .{ .theta = theta, .sigma = sigma, .alpha = alpha, .beta = beta };
-            const curve: Curve = .{ .parameters = p, .log_likelihood = logLikelihood(.beta, x, p), .iterations = iter };
-            return .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } };
-        }
-        if (f.digammaOf(alpha + beta) - f.digammaOf(alpha) + mean_log > 0) lower = alpha else upper = alpha;
-    }
-    return fail(.iteration_limit);
-}
-
 /// Verified M9 slice: estimated theta, supplied sigma and 0<alpha<1.
 /// SAS's retained point is not a stationary MLE. Its public adapter must carry
 /// the nonstationary_candidate status even when parameters match.
@@ -428,6 +399,29 @@ fn scaleMoments(x: []const f64) ?ScaleMoments {
         moments.pilot = .{ .sigma = width, .alpha = 0.5 * (1 - std.math.copysign(@sqrt(imbalance2), skew)) * total };
     }
     return moments;
+}
+
+/// M9 start and lower scale bound for a beta fit with supplied threshold
+/// and second shape. The four-moment width starts the scale when it covers
+/// the observations from the supplied threshold. Otherwise the start is 0.1
+/// above the sample range, or above the largest offset when that is larger.
+fn betaScaleStart(x: []const f64, theta: f64, fixed_alpha: ?f64) ?beta_solver.Start {
+    const moments = scaleMoments(x) orelse return null;
+    const span = x[x.len - 1] - x[0];
+    const maximum = x[x.len - 1] - theta;
+    if (moments.pilot) |pilot| if (pilot.sigma > span) return .{
+        .sigma = if (pilot.sigma > maximum) pilot.sigma else maximum + 0.1,
+        .alpha = fixed_alpha orelse pilot.alpha,
+        .floor = span + @min(@as(f64, 0.002), 0.1 * (pilot.sigma - span)),
+        .estimate_alpha = fixed_alpha == null,
+    };
+    const alpha = fixed_alpha orelse (if (moments.pilot) |pilot| pilot.alpha else return null);
+    return .{
+        .sigma = if (span + 0.1 > maximum) span + 0.1 else maximum + 0.1,
+        .alpha = alpha,
+        .floor = span + 0.002,
+        .estimate_alpha = fixed_alpha == null,
+    };
 }
 
 fn powerScaleStart(x: []const f64, theta: f64, estimate_alpha: bool) ?f64 {
@@ -1228,4 +1222,80 @@ test "a higher-curvature beta fit can return after one ridge step" {
     for (&x) |*v| v.* *= @sqrt(@as(f64, 1.25 / 8.0));
     const retained = fit(.beta, &x, .{ .theta = -0.010154416715049353, .beta = 4.4406851454131342 }, .{});
     try std.testing.expect(retained == .converged);
+}
+
+test "beta scale iteration reproduces SAS M9 estimates and dispositions" {
+    // SAS 9.4 M9 ODS ParameterEstimates (binary64) for
+    // HISTOGRAM / BETA(THETA=value SIGMA=EST [ALPHA=value] BETA=value) on
+    // invented samples. A null expectation is the M9 warning "One or more
+    // parameters for the beta distribution cannot be estimated."
+    const Case = struct { x: []const f64, theta: f64, alpha: ?f64, beta: f64, expected: ?beta_solver.Point };
+    const cases = [_]Case{
+        // scale only: pilot narrower than the range, start above the range interior
+        .{ .x = &.{ 0.01247912, 0.0172226, 0.01862046, 0.02446742, 0.0348534, 0.06471949, 0.07077071 }, .theta = 0, .alpha = 2.0, .beta = 1.35, .expected = .{ .sigma = 0.07312708229226855, .alpha = 2.0 } },
+        // scale only: pilot narrower than the range, start above the range scale on its lower bound
+        .{ .x = &.{ 9.053748e-05, 0.0001747879, 0.0001837079, 0.0002779717, 0.0004946163, 0.0005250495, 0.0006270267, 0.0006518256, 0.0008108276 }, .theta = 0.0, .alpha = 0.9, .beta = 1.30013, .expected = .{ .sigma = 0.002720290119999997, .alpha = 0.9 } },
+        // scale only: pilot below the largest offset interior
+        .{ .x = &.{ 3274.45, 3292.691, 3313.053, 3317.223, 3337.399, 3365.539, 3371.555 }, .theta = 3125.0, .alpha = 1.5, .beta = 1.30013, .expected = .{ .sigma = 265.27110273054467, .alpha = 1.5 } },
+        // scale only: no four-moment solution, start above the range interior
+        .{ .x = &.{ 0.05690693, 0.08139092, 0.1530047, 0.2285101, 0.258627, 0.286586, 0.2905941 }, .theta = 0.03353821, .alpha = 1.5, .beta = 3.0, .expected = .{ .sigma = 0.43612198708171956, .alpha = 1.5 } },
+        // scale only: pilot narrower than the range, start above the largest offset interior
+        .{ .x = &.{ 12.6379, 12.67408, 12.68661, 12.73825, 12.77424, 12.92022, 12.92375, 12.99961, 13.00782 }, .theta = 12.45294, .alpha = 3.0, .beta = 4.4, .expected = .{ .sigma = 0.865159304568312, .alpha = 3.0 } },
+        // scale only: four-moment pilot interior
+        .{ .x = &.{ 0.00205645, 0.007273835, 0.009361815, 0.01274768, 0.01289107, 0.01379422, 0.01385397, 0.01394533, 0.01499898 }, .theta = 0.0, .alpha = 1.5, .beta = 1.03, .expected = .{ .sigma = 0.01503643627507464, .alpha = 1.5 } },
+        // scale only: four-moment pilot scale on its lower bound
+        .{ .x = &.{ 0.002051374, 0.002180412, 0.002693259, 0.002864648, 0.002898961, 0.003279723, 0.003848008 }, .theta = 0.002033408, .alpha = 0.9, .beta = 1.1, .expected = .{ .sigma = 0.0021839405396158204, .alpha = 0.9 } },
+        // scale only: four-moment pilot interior at scale 1e6
+        .{ .x = &.{ 12526820.0, 12573350.0, 12656150.0, 12769290.0, 12780370.0, 12932910.0, 12955600.0 }, .theta = 12522530.0, .alpha = 1.5, .beta = 1.03, .expected = .{ .sigma = 468076.7281505504, .alpha = 1.5 } },
+        // scale only: no four-moment solution, start above the range scale on its lower bound
+        .{ .x = &.{ 0.00734914, 0.007683786, 0.008566659, 0.01059717, 0.01199361 }, .theta = 0.007302695, .alpha = 1.1, .beta = 1.35, .expected = .{ .sigma = 0.006644469999999996, .alpha = 1.1 } },
+        // scale only: SAS warns, no curve four-moment pilot
+        .{ .x = &.{ 0.268048, 0.350793, 0.4167566, 0.4297138, 0.5492548, 0.5578206, 0.5745819 }, .theta = 0.25, .alpha = 0.5, .beta = 0.5, .expected = null },
+        // scale only: no four-moment solution, start above the largest offset interior
+        .{ .x = &.{ 0.2765698, 0.3328195, 0.4781651, 0.7799039, 0.8913314, 0.9298044, 0.9965231 }, .theta = 0, .alpha = 1.5, .beta = 2.0, .expected = .{ .sigma = 1.3064499884487106, .alpha = 1.5 } },
+        // scale only: SAS warns, no curve (a likelihood maximum exists) pilot below the largest offset
+        .{ .x = &.{ 416979.5, 423486.1, 558434.1, 594942.8, 684740.3, 732724.0, 764580.6, 786390.7, 812331.4 }, .theta = 0, .alpha = 3.0, .beta = 1.5, .expected = null },
+        // scale only: SAS warns, no curve (a likelihood maximum exists) four-moment pilot
+        .{ .x = &.{ 3.470658, 100.0784, 122.6648, 182.5739, 198.7672, 225.7008, 244.6881 }, .theta = 0, .alpha = 1.2, .beta = 1.30013, .expected = null },
+        // scale and first shape: four-moment pilot interior at scale 1e6
+        .{ .x = &.{ 406267.8, 453851.4, 556142.1, 567970.0, 589927.7, 599904.0, 646007.1, 683531.1, 695115.5 }, .theta = 261843.9, .alpha = null, .beta = 1.1, .expected = .{ .sigma = 486299.98447674117, .alpha = 2.2283687995239516 } },
+        // scale and first shape: SAS warns, no curve (a likelihood maximum exists) four-moment pilot
+        .{ .x = &.{ 62.49758, 124.4642, 134.798, 165.0839, 184.301, 228.7802, 246.0198 }, .theta = 0, .alpha = null, .beta = 3.0, .expected = null },
+        // scale and first shape: four-moment pilot interior with a limited ridge step
+        .{ .x = &.{ 0.0007982662, 0.0008544469, 0.002282883, 0.002810067, 0.008975295, 0.01139657, 0.02136203, 0.03222981, 0.06250489 }, .theta = -0.005372396, .alpha = null, .beta = 1.1, .expected = .{ .sigma = 0.06902051477445982, .alpha = 0.6913847398941787 } },
+        // scale and first shape: four-moment pilot interior
+        .{ .x = &.{ 0.001736525, 0.003300436, 0.004752433, 0.006289449, 0.007041033 }, .theta = 0.00168348, .alpha = null, .beta = 3.2, .expected = .{ .sigma = 0.011890001482789942, .alpha = 0.8633998823164991 } },
+        // scale and first shape: SAS warns, no curve (a likelihood maximum exists) pilot narrower than the range, start above the range
+        .{ .x = &.{ 0.004599843, 0.00603335, 0.006407119, 0.008474808, 0.00900122 }, .theta = 0, .alpha = null, .beta = 2.0, .expected = null },
+        // scale and first shape: SAS warns, no curve (a likelihood maximum exists) pilot narrower than the range, start above the largest offset
+        .{ .x = &.{ 22.58094, 1479.08, 33561.49, 125765.7, 126386.6, 257601.1, 333523.3, 403621.5, 426306.5 }, .theta = 0.0, .alpha = null, .beta = 4.40044, .expected = null },
+        // scale and first shape: SAS warns, no curve (a likelihood maximum exists) pilot below the largest offset
+        .{ .x = &.{ 0.02274834, 0.04124173, 0.06375227, 0.07316352, 0.07787234, 0.07928969, 0.08166376 }, .theta = 0.0, .alpha = null, .beta = 1.03, .expected = null },
+        // scale and first shape: pilot below the largest offset interior
+        .{ .x = &.{ 0.3080143, 0.3444861, 0.380332, 0.3865895, 0.4052321, 0.4290761, 0.5250671, 0.5300472, 0.5630473 }, .theta = 0.282511, .alpha = null, .beta = 2.0, .expected = .{ .sigma = 0.32848250512617755, .alpha = 1.5931812665986884 } },
+        // scale and first shape: pilot narrower than the range, start above the range interior
+        .{ .x = &.{ 0.3747641, 0.6025115, 0.8422764, 1.035945, 2.660777, 2.874201, 5.217645, 6.179506, 6.595538 }, .theta = 0.3125564, .alpha = null, .beta = 1.5, .expected = .{ .sigma = 7.420301108935029, .alpha = 0.6930928576987536 } },
+        // scale and first shape: four-moment pilot scale on its lower bound
+        .{ .x = &.{ -2.999674, -2.995485, -2.995004, -2.993369, -2.992916 }, .theta = -3, .alpha = null, .beta = 0.5, .expected = .{ .sigma = 0.008604110033106419, .alpha = 0.6682877537601005 } },
+        // scale and first shape: pilot narrower than the range, start above the largest offset interior
+        .{ .x = &.{ 2.141096, 2.322906, 2.653877, 4.303951, 6.154034, 6.842325, 7.192112, 8.426846, 8.656386 }, .theta = 1.75, .alpha = null, .beta = 3.0, .expected = .{ .sigma = 11.591234129317424, .alpha = 1.2373829390908235 } },
+        // scale and first shape: pilot below the largest offset interior with a limited ridge step
+        .{ .x = &.{ 0.2773067, 0.3398236, 0.3620811, 0.3841223, 0.42767, 0.4603146, 0.4964675 }, .theta = 0, .alpha = null, .beta = 1.5, .expected = .{ .sigma = 0.5064121225002276, .alpha = 5.302771896847978 } },
+        // scale and first shape: pilot narrower than the range, start above the range scale on its lower bound
+        .{ .x = &.{ 0.001152125, 0.002386367, 0.002499507, 0.002774317, 0.004392821, 0.00593694, 0.008202685, 0.009503099, 0.010586 }, .theta = 0.0002087375, .alpha = null, .beta = 1.03, .expected = .{ .sigma = 0.011433875, .alpha = 0.9537352169618777 } },
+    };
+    for (cases) |case| {
+        const result = fit(.beta, case.x, .{ .theta = case.theta, .alpha = case.alpha, .beta = case.beta }, .{});
+        const expected = case.expected orelse {
+            try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
+            continue;
+        };
+        const p = switch (result) {
+            .converged => |curve| curve.parameters,
+            .nonconverged => |failure| (failure.best orelse return error.TestUnexpectedResult).parameters,
+        };
+        // The start comes from sample moments, so allow their rounding.
+        try std.testing.expectApproxEqRel(expected.sigma, p.sigma, 1e-9);
+        try std.testing.expectApproxEqRel(expected.alpha, p.alpha, 1e-9);
+    }
 }
