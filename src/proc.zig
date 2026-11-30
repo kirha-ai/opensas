@@ -7128,23 +7128,31 @@ fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
     };
 }
 
-/// The join of a row's ID-column values into one comparison key (an in-band
-/// separator keeps distinct values from colliding, e.g. "a"+"bc" vs "ab"+"c").
-fn idKey(arena: std.mem.Allocator, ds: *const Dataset, idcols: []const usize, row: usize) ![]const u8 {
-    var buf: std.ArrayList(u8) = .empty;
-    for (idcols, 0..) |ci, k| {
-        if (k > 0) try buf.append(arena, 0x01);
-        try buf.appendSlice(arena, try cellText(arena, ds.row(row)[ci]));
+/// Order of base row `br` against compare row `cr` on the ID variables, in
+/// PROC SORT's default collation (missing lowest, chars blank-padded).
+fn compIdOrder(b: *const Dataset, bcols: []const usize, br: usize, c: *const Dataset, ccols: []const usize, cr: usize) std.math.Order {
+    for (bcols, ccols) |bi, ci| {
+        const o = cmpValue(b.row(br)[bi], c.row(cr)[ci]);
+        if (o != .eq) return o;
     }
-    return buf.items;
+    return .eq;
+}
+
+/// True when `ds` is in non-descending order of the ID variables.
+fn compIdSorted(ds: *const Dataset, idcols: []const usize) bool {
+    var r: usize = 1;
+    while (r < ds.rowCount()) : (r += 1)
+        if (compIdOrder(ds, idcols, r - 1, ds, idcols, r) == .gt) return false;
+    return true;
 }
 
 /// `proc compare base=B compare=C [var …];` — the clinical double-programming QC
 /// report: compare two datasets and summarise variable / observation overlap and
 /// a value-level verdict (the all-equal note, or the count of unequal values).
-/// ponytail: observations are matched by POSITION (ID-key matching not modeled)
-/// and the report is a compact summary, not SAS's full multi-panel listing — the
-/// QC signal (exactly-equal vs how many values differ) is complete.
+/// Observations are matched by position, or by the ID statement's key on data
+/// sets sorted by it.
+/// ponytail: the report is a compact summary, not SAS's full multi-panel
+/// listing — the QC signal (exactly-equal vs how many values differ) is complete.
 pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
@@ -7258,6 +7266,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var withlist: std.ArrayList([]const u8) = .empty; // BUG-comparewith
     var with_line: usize = 0;
     var idlist: std.ArrayList([]const u8) = .empty;
+    var id_line: usize = 0;
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
         if (tkKw(toks[i], "var")) {
@@ -7270,9 +7279,19 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
                 if (toks[i].tag == .name) try withlist.append(arena, toks[i].text);
         } else if (tkKw(toks[i], "id")) {
+            id_line = toks[i].line;
             i += 1;
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
-                if (toks[i].tag == .name) try idlist.append(arena, toks[i].text);
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                if (toks[i].tag != .name) continue;
+                if (tkKw(toks[i], "descending") or tkKw(toks[i], "notsorted")) {
+                    // GH#68: both change how observations are matched; taking
+                    // the keyword for a variable name used to drop the whole ID
+                    // statement and match by position.
+                    unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: ID statement option {s} is not supported", .{toks[i].text}));
+                    return;
+                }
+                try idlist.append(arena, toks[i].text);
+            }
         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
             // Mid-step global statement the top level actually handles here:
             // hoisted (TITLE/FOOTNOTE/OPTIONS, applied via the global segment)
@@ -7369,22 +7388,40 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     const nb = b.rowCount();
     const nc = c.rowCount();
 
-    // BUG-compareid: an `id v…;` whose vars exist in BOTH datasets aligns the
-    // observations by that key (SAS sort-merges on it); otherwise fall back to the
-    // positional obs-number match. ponytail: keys are assumed unique per dataset
-    // (clinical QC data always has a unique subject/visit key).
+    // BUG-compareid, reworked for GH#68 against SAS 9.4: an `id v…;` matches
+    // observations by key. SAS merges the two data sets in ID order, pairing
+    // duplicate keys one-to-one in sequence (a duplicate only in the base is a
+    // base-only observation; the same duplicate on both sides pairs up).
+    // The old hash match treated a duplicate as its last occurrence and
+    // accepted unsorted input, which SAS does NOT compare as equal: it warns
+    // and switches to its NOTSORTED matching (a base 1,2,3 against 3,1,2
+    // reports observations on both sides unmatched). That fallback is not
+    // modeled, so unsorted input fails loud.
     var id_bi: std.ArrayList(usize) = .empty;
     var id_ci: std.ArrayList(usize) = .empty;
-    var use_id = idlist.items.len > 0;
+    const use_id = idlist.items.len > 0;
     for (idlist.items) |idn| {
-        const bi = b.indexOf(idn);
-        const ci = c.indexOf(idn);
-        if (bi != null and ci != null) {
-            try id_bi.append(arena, bi.?);
-            try id_ci.append(arena, ci.?);
-        } else use_id = false; // an ID var missing on one side → cannot key
+        // SAS: "ERROR: Variable NOSUCH not found."
+        const bi = b.indexOf(idn) orelse return diags.fail(error.ParseError, id_line, "Variable {s} not found", .{idn});
+        const ci = c.indexOf(idn) orelse {
+            // SAS warns "ID variables are not in <compare>" and carries on with
+            // a matching rule that is not modeled.
+            unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: ID variable {s} is not in the comparison data set {s}", .{ idn, c.name }));
+            return;
+        };
+        if (b.columns.items[bi].type != c.columns.items[ci].type)
+            return diags.fail(error.ParseError, id_line, "The ID variable {s} has inconsistent types in the base and comparison data sets", .{idn});
+        try id_bi.append(arena, bi);
+        try id_ci.append(arena, ci);
     }
-    if (id_bi.items.len == 0) use_id = false;
+    if (use_id) {
+        inline for (.{ .{ b, &id_bi }, .{ c, &id_ci } }) |side| {
+            if (!compIdSorted(side[0], side[1].items)) {
+                unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: data set {s} is not sorted by the ID variables (NOTSORTED matching is not supported; sort it first)", .{side[0].name}));
+                return;
+            }
+        }
+    }
 
     // matched (base,comp) observation pairs + the per-side unmatched counts
     var pairs: std.ArrayList(CompPair) = .empty;
@@ -7392,20 +7429,26 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var obs_base_only: usize = 0;
     var obs_comp_only: usize = 0;
     if (use_id) {
-        var cmap = std.StringHashMap(usize).init(arena);
-        for (0..nc) |cr| try cmap.put(try idKey(arena, c, id_ci.items, cr), cr);
-        const matched_comp = try arena.alloc(bool, nc);
-        @memset(matched_comp, false);
-        for (0..nb) |br| {
-            if (cmap.get(try idKey(arena, b, id_bi.items, br))) |cr| {
+        var br: usize = 0;
+        var cr: usize = 0;
+        while (br < nb and cr < nc) switch (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr)) {
+            .eq => {
                 try pairs.append(arena, .{ .br = br, .cr = cr });
-                matched_comp[cr] = true;
                 obs_common += 1;
-            } else obs_base_only += 1;
-        }
-        for (0..nc) |cr| if (!matched_comp[cr]) {
-            obs_comp_only += 1;
+                br += 1;
+                cr += 1;
+            },
+            .lt => {
+                obs_base_only += 1;
+                br += 1;
+            },
+            .gt => {
+                obs_comp_only += 1;
+                cr += 1;
+            },
         };
+        obs_base_only += nb - br;
+        obs_comp_only += nc - cr;
     } else {
         obs_common = @min(nb, nc);
         obs_base_only = nb - obs_common;
@@ -17588,4 +17631,64 @@ test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= form
     try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01));
     try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5));
     try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0));
+}
+
+test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unsorted input is a gap" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    // SAS 9.4: base ids 1,2,3,4 against 1,2,2,3,4 leaves one observation only
+    // in the compare data set (&SYSINFO 128); swapped, one only in the base
+    // (64); the duplicated data set against itself matches fully (0).
+    const Spec = struct { name: []const u8, ids: []const f64 };
+    inline for (.{
+        Spec{ .name = "uniq", .ids = &.{ 1, 2, 3, 4 } },
+        Spec{ .name = "dup", .ids = &.{ 1, 2, 2, 3, 4 } },
+        Spec{ .name = "rev", .ids = &.{ 4, 3, 2, 1 } },
+    }) |sp| {
+        const d = try a.create(Dataset);
+        d.* = Dataset.init(a, sp.name);
+        _ = try d.addColumn("id", .num);
+        _ = try d.addColumn("x", .num);
+        for (sp.ids) |v| try d.appendRow(try a.dupe(Value, &.{ numV(v), numV(v * 10) }));
+        try lib.put(sp.name, d);
+    }
+    const Case = struct { prog: []const u8, common: []const u8, bonly: []const u8, conly: []const u8 };
+    for ([_]Case{
+        .{ .prog = "proc compare base=uniq compare=dup; id id; run;", .common = "Observations in common: 4", .bonly = "In uniq only: 0", .conly = "In dup only: 1" },
+        .{ .prog = "proc compare base=dup compare=uniq; id id; run;", .common = "Observations in common: 4", .bonly = "In dup only: 1", .conly = "In uniq only: 0" },
+        .{ .prog = "proc compare base=dup compare=dup; id id; run;", .common = "Observations in common: 5", .bonly = "In dup only: 0", .conly = "In dup only: 0" },
+    }) |cs| {
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, cs.prog, &d));
+        const obs = out.items[std.mem.indexOf(u8, out.items, "Observation Summary").?..];
+        try t.expect(std.mem.indexOf(u8, obs, cs.common) != null);
+        try t.expect(std.mem.indexOf(u8, obs, cs.bonly) != null);
+        try t.expect(std.mem.indexOf(u8, obs, cs.conly) != null);
+        try t.expect(std.mem.indexOf(u8, out.items, "No unequal values") != null);
+    }
+    // Unsorted ID input, the DESCENDING/NOTSORTED keywords and an ID variable
+    // absent from the compare data set are gaps (rc 2), never a positional or
+    // order-blind match.
+    for ([_][2][]const u8{
+        .{ "proc compare base=uniq compare=rev; id id; run;", "PROC COMPARE: data set rev is not sorted by the ID variables (NOTSORTED matching is not supported; sort it first)" },
+        .{ "proc compare base=rev compare=rev; id descending id; run;", "PROC COMPARE: ID statement option descending is not supported" },
+        .{ "proc compare base=uniq compare=uniq; id id notsorted; run;", "PROC COMPARE: ID statement option notsorted is not supported" },
+    }) |cs| {
+        diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, cs[0], &d));
+        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try t.expectEqualStrings(cs[1], g_test_last_unsup);
+        try t.expectEqual(@as(usize, 0), out.items.len);
+    }
+    diag.resetGap();
+    // An ID variable in neither data set is the user's error, as in SAS.
+    var d = diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try t.expectError(error.ParseError, runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc compare base=uniq compare=uniq; id nosuch; run;", &d)));
+    try t.expect(std.mem.indexOf(u8, try d.render(), "Variable nosuch not found") != null);
 }
