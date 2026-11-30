@@ -17,6 +17,15 @@
 //! non-zero corpus fixtures were pinned — see `fixture_rc.zig` for why the
 //! default flipped and `docs/findings/rc-pin-coverage.md` for the measurement.)
 //!
+//! STALE OUTPUT (GATEFIX-2): before any fixture runs, every untracked,
+//! gitignored file under the corpus directory is removed (today: the
+//! `includes/fmid*.txt` scratch files a fixture regenerates) — a file left by
+//! an earlier run must not satisfy a fixture that no longer writes it. git
+//! decides what is ignored, so a tracked file is never a candidate; see
+//! `fixture_clean.zig` for the refusals. NOT covered, because the files are
+//! tracked and are never deleted here: fixtures that rewrite a tracked file
+//! under `includes/` and read it back.
+//!
 //! This report drives the backlog (see manager.md §5), but it IS a gate: it
 //! exits 1 when any fixture fails. It used to always exit 0, which is how
 //! `CORPUS=0` came to be printed beside `1671/1673`.
@@ -27,6 +36,7 @@ const std = @import("std");
 const Io = std.Io;
 const assertions = @import("corpus_assertions.zig");
 const fixture_rc = @import("fixture_rc.zig");
+const fixture_clean = @import("fixture_clean.zig");
 
 const max_file: Io.Limit = .limited(1 << 20);
 /// Cap workers so we don't fork-bomb a laptop / CI runner; corpus is
@@ -64,6 +74,14 @@ pub fn main(init: std.process.Init) !void {
 
     var dir = try Io.Dir.cwd().openDir(io, corpus_dir, .{ .iterate = true });
     defer dir.close(io);
+
+    // GATEFIX-2: drop what an earlier run generated, before anything reads it.
+    {
+        const ignored = fixture_clean.gitList(gpa, io, corpus_dir, &.{ "--others", "--ignored", "--exclude-standard" }) orelse
+            std.process.fatal("corpus: stale-output guard could not ask git for the ignored files under {s} (git missing, or not a work tree); refusing to run on possibly stale generated files", .{corpus_dir});
+        defer gpa.free(ignored);
+        if (try fixture_clean.cleanIgnoredFiles(gpa, io, dir, ignored)) |why| std.process.fatal("corpus: {s}", .{why});
+    }
 
     // Collect runnable fixtures on the main thread (SKIP stays ordered). Split
     // shared-FS ("dirty") fixtures from the rest so only the clean set fans out.
