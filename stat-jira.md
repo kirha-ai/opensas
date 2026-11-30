@@ -16,9 +16,9 @@ This section is the only current status summary; every section below it is a his
 
 ## Stop handoff (2026-11-29)
 
-**Verification.** Last verified and pushed code SHA `e7b21927722fac6bcbdef2109bb74a05d9025675` (batch 146): `zig build gate` 0 with the oracle directory moved away (3275/3275 unit tests, 3506/3506 corpus, 12/12 programs), supplemental 1113/1113. Commits after it touch only this file.
+**Verification.** Last verified and pushed code SHA `881b785c1c6618fae1634489b832ee54484ed1e8` (2026-11-30, after batch 146): `zig build gate` 0 (3265/3265 unit tests, 3506/3506 corpus, 12/12 programs), supplemental 1113/1113, run with the oracle directory present. Commits after it touch only this file.
 
-**Correction (2026-11-30).** The earlier "11/11 programs" results reported up to batch 145, in batches run after that commit, did not hold on a clean checkout: ignored files left in `tests/programs/*/output/` let `errgate_notreplaced` pass after `fb5beb63` (STAT-PDVORDER-001) had broken it; Linux CI on the pull request caught it. The regression is fixed, and the program and corpus runners now remove generated output before reading it (`tests/fixture_clean.zig`). Not covered by the guard: corpus fixtures that rewrite tracked files under `tests/corpus/includes/`, and scratch files in the repository `.zig-cache/`.
+**Correction (2026-11-30).** The earlier "11/11 programs" results reported up to batch 145, in batches run after that commit, did not hold on a clean checkout: ignored files left in `tests/programs/*/output/` let `errgate_notreplaced` pass after `fb5beb63` (STAT-PDVORDER-001) had broken it; Linux CI on the pull request caught it. The regression is fixed, and the program runner now deletes each fixture's `output/` before running it (simplified at the user's request; the first, larger guard was removed). The corpus runner is unchanged: files that corpus fixtures leave under `tests/corpus/includes/` or `.zig-cache/` can still mask a failure locally.
 
 **Shutdown.** All dev and audit agents have reported; no build or test process is left; the coordinator keep-awake `caffeinate` (PID 36875) is stopped.
 
