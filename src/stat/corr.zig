@@ -2467,6 +2467,35 @@ test "CORR refines repeated polychoric projections with occupied crossing cells"
     try std.testing.expectApproxEqAbs(@as(f64, 26726.787288762935), fit.lr, 1e-7);
 }
 
+test "CORR keeps the twelfth line-search trial on sparse tables at tight tolerances" {
+    // Invented tables with one rare occupied corner. Its probability is near
+    // the rounding of the surrounding normal probabilities, so no trial step
+    // improves the likelihood. SAS 9.4 M9 (CONVERGE=1e-10) still converges:
+    // its iterate trace shows a step of 2^-11 times the scoring increment
+    // that lowers the likelihood. Thirty halvings ending in nonconvergence
+    // reported missing estimates for all four tables.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tables = [_][]const []const f64{
+        &.{ &.{ 26, -108, 3048 }, &.{ 96, 50, 127 }, &.{ 24, -108, 8255 }, &.{ -16, -99, 3048 }, &.{ 96, -108, 8890 }, &.{ -16, -23, 8509 }, &.{ -16, -108, 3175 }, &.{ -16, 50, 2159 } },
+        &.{ &.{ 49, 92, 23 }, &.{ -54, 39, 1219 }, &.{ -91, 39, 483 }, &.{ -91, 53, 207 }, &.{ -91, 92, 506 }, &.{ -91, 77, 1426 }, &.{ 49, 39, 966 }, &.{ -45, 39, 1012 } },
+        &.{ &.{ -54, -70, 5256 }, &.{ -54, -31, 3796 }, &.{ 119, -31, 73 }, &.{ 109, -139, 4015 }, &.{ -54, -136, 1898 }, &.{ -40, -139, 5183 }, &.{ -54, -139, 1168 }, &.{ 119, -139, 2336 } },
+        &.{ &.{ 117, -157, 352 }, &.{ 117, 87, 11 }, &.{ -37, -157, 550 }, &.{ -83, -107, 594 }, &.{ -83, -5, 770 }, &.{ -83, 87, 660 }, &.{ 41, -157, 671 }, &.{ -83, -157, 121 } },
+    };
+    const native_r = [_]f64{ -0.90456274282782, -0.89443887085496, -0.92334950457041, -0.93186702872411 };
+    const native_se = [_]f64{ 0.00217700980892, 0.00588601937574, 0.00222577317574, 0.00500585736586 };
+    for (tables, native_r, native_se) |rows, r, se| {
+        const ds = try Testing.dataset(a, &.{ "x", "y", "f" }, rows);
+        const fit = (try Testing.analyze(a, ds, "proc corr polychoric(converge=1e-10);var x;with y;freq f;run;")).groups[0].polychoric[0].estimate;
+        try std.testing.expect(fit.converged);
+        // Both programs stop on a rounding floor; M9's own CONVERGE=1e-8 and
+        // 1e-10 answers differ by up to 3e-6 on these tables.
+        try std.testing.expectApproxEqAbs(r, fit.r, 5e-7);
+        try std.testing.expectApproxEqRel(se, fit.se, 1e-5);
+    }
+}
+
 test "CORR resolves separated four-level projections with distinguishable likelihood gaps" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

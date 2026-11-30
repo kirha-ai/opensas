@@ -310,6 +310,12 @@ fn cellGradient(m: CountMatrix, params: []const f64, i: usize, j: usize, out: []
     out[params.len - 1] = bivariateDensity(xu, yu, rho) - bivariateDensity(xl, yu, rho) - bivariateDensity(xu, yl, rho) + bivariateDensity(xl, yl, rho);
 }
 const minimum_cell_probability = 1e-12;
+/// CORR tries the full scoring step and at most eleven halvings, then keeps
+/// the last one. SAS 9.4 M9 iterate traces (CONVERGE= sweeps on sparse tables)
+/// show a step of 2^-11 times the scoring increment that lowers the likelihood,
+/// after accepted steps of 1/8 and 1/32. M9 then converges at CONVERGE=1e-10
+/// where thirty halvings followed by nonconvergence reported a missing estimate.
+const line_search_trials = 12;
 
 fn negativeLogLikelihood(m: CountMatrix, params: []const f64) f64 {
     if (@abs(params[params.len - 1]) >= 1) return std.math.inf(f64);
@@ -642,7 +648,7 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
         var accepted = false;
         var projected = false;
         var base_gap: ?LikelihoodGap = null;
-        for (0..30) |_| {
+        for (0..line_search_trials) |trial_index| {
             for (params, 0..) |p, i| candidate[i] = p - scale * gradient[i];
             // SAS first-step oracle: an overshoot is restarted at +/-0.999,
             // rather than halving all coordinates solely to force |rho|<1.
@@ -671,7 +677,9 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
                     if (near_saturation) unresolved_projection = !(if (improves) better else worse);
                 } else if (near_saturation) unresolved_projection = true;
             }
-            if (improves) {
+            // M9 takes the twelfth trial even when it does not improve the
+            // likelihood. A point without a finite likelihood is not a step.
+            if (improves or (trial_index + 1 == line_search_trials and std.math.isFinite(trial_likelihood))) {
                 accepted = true;
                 break;
             }
