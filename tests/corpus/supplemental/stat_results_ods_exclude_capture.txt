@@ -1,5 +1,5 @@
 # corpus assertions
-row VarName Label1 cValue1 nValue1 Label2 cValue2 nValue2
+row Name Label1 cValue1 nValue1 Label2 cValue2 nValue2
 next x N 16 16.000000~5e-07 Sum Weights 16 16.000000~5e-07
 next x Mean 1.766875~5e-07 1.766875~5e-07 Sum Observations 28.27~0.005 28.270000~5e-07
 next x Std Deviation 1.76440252~5e-09 1.764403~5e-07 Variance 3.11311625~5e-09 3.113116~5e-07
