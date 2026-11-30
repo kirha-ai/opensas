@@ -1286,6 +1286,23 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             try process(st, src[i + 1 .. se], out);
             if (out.items.len > mark) try applyFilenameStmt(st, out.items[mark..]);
             i = se;
+        } else if (!in_dq and (c == 'l' or c == 'L') and st.plain_put and stmtBoundary(out.items) and stmtKw(src, i, "libname")) {
+            // `LIBNAME ref "path";` / `LIBNAME ref CLEAR;` — same window as
+            // FILENAME above: main.zig binds librefs in a whole-program
+            // pre-pass, so nothing else knows WHEN the statement ran. Publish
+            // the assignment as READ so a following `%sysfunc(libref(ref))`
+            // (or a later step's LIBREF()) sees statement order (GH#67).
+            var e = i;
+            while (e < src.len) : (e += 1) {
+                if (src[e] == ';') break;
+                if (src[e] == '\'' or src[e] == '"') e = skipQuoted(src, e) -| 1;
+            }
+            const mark = out.items.len;
+            try out.append(st.a, c);
+            const se = if (e < src.len) e + 1 else e;
+            try process(st, src[i + 1 .. se], out);
+            if (out.items.len > mark) applyLibnameStmt(out.items[mark..]);
+            i = se;
         } else if (!in_dq and (c == 'o' or c == 'O') and stmtBoundary(out.items) and stmtKw(src, i, "options")) {
             // `OPTIONS MINOPERATOR [MINDELIMITER='c'];` — the SYSTEM-option form
             // of the `in`/`#` gate (BUG-minoperatoropt). It takes effect when
@@ -1768,6 +1785,29 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     const spec = try parseSasautosSpec(st.a, stmt, &p);
     if (spec.bare or spec.text.len == 0) return;
     bind(try st.a.dupe(u8, name), try st.a.dupe(u8, spec.text));
+}
+
+/// Read-time LIBNAME apply for LIBREF() (GH#67 ISS-libref): `libname REF
+/// [engine] "path" …;` assigns, `libname REF|_ALL_ clear;` deassigns. Only the
+/// quoted-path form assigns — it is the one form main.zig binds; `list`, a
+/// bare `libname ref;` and the path-less engine form (rejected by main.zig)
+/// leave the state alone. ponytail: the concatenation form `libname x (a b);`
+/// assigns in SAS but opensas does not bind it, so LIBREF stays 70006 there.
+/// Silent by design: main.zig validates the statement.
+fn applyLibnameStmt(stmt: []const u8) void {
+    var p: usize = "libname".len;
+    p = skipOptsSpace(stmt, p);
+    const name = parseBareWord(stmt, &p);
+    if (name.len == 0) return;
+    p = skipOptsSpace(stmt, p);
+    if (p < stmt.len and isNameStart(stmt[p])) {
+        const word = parseBareWord(stmt, &p);
+        p = skipOptsSpace(stmt, p);
+        if (eqi(word, "clear") and (p >= stmt.len or stmt[p] == ';')) return functions.noteLibname(name, false);
+        if (eqi(word, "list")) return;
+    }
+    if (eqi(name, "_all_")) return;
+    if (p < stmt.len and (stmt[p] == '\'' or stmt[p] == '"')) functions.noteLibname(name, true);
 }
 
 /// Read-time SASAUTOS= apply (ch.20 p.482): `spec` or `(spec, spec, …)` — comma

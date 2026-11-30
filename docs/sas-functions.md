@@ -399,7 +399,7 @@ they don't block 100% of the *feasible* set.
 - [x] LFACT
 - [x] LGAMMA
 - [~] LIBNAME   (N/A: OS/engine external)
-- [~] LIBREF   (N/A: OS/engine external)
+- [x] LIBREF   (0 assigned / 70006 not; WORK, SASHELP, SASUSER and LIBNAME-statement librefs in statement order, CLEAR deassigns; >8 chars truncated with a NOTE — GH#67; fixture libref_fn)
 - [x] LOG
 - [x] LOG10
 - [x] LOG1PX
