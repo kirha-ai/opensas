@@ -1,0 +1,7 @@
+# corpus assertions
+stderr-count 1 WARNING: Fisher's exact test cannot be computed when there are noninteger frequencies.
+stderr-count 1 WARNING: To compute exact confidence limits for the odds ratio, the row/column sums cannot exceed 2147483647.
+stderr-count 0 ERROR:
+stdout-count 0 Fisher's Exact Test
+stdout-count 2 Sample Size = 5000000009.5
+stdout-count 3 Sample Size = 5000000009

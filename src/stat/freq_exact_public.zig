@@ -226,14 +226,22 @@ fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").R
 // An exact reference set uses integer cell frequencies. A fractional table is
 // still valid for the frequency listing and its asymptotic statistics.
 fn fractionalCounts(counts: []const f64) bool {
+    // M9 gives the same warning whatever the table total: a 2x2 table with a
+    // cell of 5000000000.5 is reported as noninteger, not as too large.
     var fractional = false;
-    var total: f64 = 0;
     for (counts) |count| {
         if (!std.math.isFinite(count) or count < 0) return false;
-        total += count;
         if (count != @floor(count)) fractional = true;
     }
-    return fractional and total <= std.math.maxInt(u32);
+    return fractional;
+}
+// M9: "To compute exact confidence limits for the odds ratio, the row/column
+// sums cannot exceed 2147483647." The table and its other statistics print.
+fn oddsRatioMarginTooLarge(m: anytype) bool {
+    if (m.rows != 2 or m.cols != 2 or m.counts.len != 4) return false;
+    const c = m.counts;
+    const limit: f64 = 2147483647;
+    return c[0] + c[1] > limit or c[2] + c[3] > limit or c[0] + c[2] > limit or c[1] + c[3] > limit;
 }
 fn warnFractional(d: *diag.Diagnostics, f: parse.Family) diag.Error!void {
     if (f == .fisher) return d.report(.warning, 0, "Fisher's exact test cannot be computed when there are noninteger frequencies.", .{});
@@ -299,6 +307,10 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
         }
         if (req.risk.difference) |rd| {
             c.norisks = rd.norisks;
+        }
+        if (f == .oddsratio and !fractionalCounts(m.counts) and oddsRatioMarginTooLarge(m)) {
+            try d.report(.warning, 0, "To compute exact confidence limits for the odds ratio, the row/column sums cannot exceed 2147483647.", .{});
+            continue;
         }
         const result = runFamily(a, m, f, c) catch |err| {
             if (err == error.OutOfMemory) return err;
