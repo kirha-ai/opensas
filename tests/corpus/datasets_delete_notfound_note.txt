@@ -1,0 +1,7 @@
+# corpus assertions
+row t1=0 t2=0 r1=0
+stderr-count 1 The file WORK.MISSING_PREFIX_: (memtype=DATA) was not found, but appears on a DELETE statement.
+stderr-count 1 The file WORK.NOSUCH (memtype=DATA) was not found, but appears on a DELETE statement.
+stderr-count 2 NOTE
+stderr-count 0 WARNING
+stderr-count 0 ERROR

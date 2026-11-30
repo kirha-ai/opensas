@@ -6604,6 +6604,18 @@ fn isDatasetsGapOption(kw: []const u8) bool {
     return false;
 }
 
+/// DELETE named a member (or a `pfx:` family) that does not exist. SAS 9.4
+/// writes a NOTE, not a WARNING, and carries on — text read off a SAS run
+/// (GH#66): "NOTE: The file WORK.NOSUCH (memtype=DATA) was not found, but
+/// appears on a DELETE statement."; a zero-match prefix prints the name with
+/// its colon (WORK.MISSING_PREFIX_:).
+fn dsDeleteNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, line_no: usize, libname: ?[]const u8, member: []const u8, suffix: []const u8) !void {
+    const dot = std.mem.indexOfScalar(u8, member, '.');
+    const lref = try std.ascii.allocUpperString(arena, if (dot) |d| member[0..d] else libname orelse "WORK");
+    const mem = try std.ascii.allocUpperString(arena, if (dot) |d| member[d + 1 ..] else member);
+    try diags.note(line_no, "The file {s}.{s}{s} (memtype=DATA) was not found, but appears on a DELETE statement.", .{ lref, mem, suffix });
+}
+
 pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
@@ -6721,7 +6733,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // (GAP-datasetsdeletecolon). Zero matches warns, not fails:
                     // the idiom clears scratch families that may never exist.
                     if (dsDeletePrefix(arena, lib, try dsQualify(arena, libname, stmt[k].text)) == 0)
-                        diags.warn(stmt[k].line, "PROC DATASETS: DELETE {s}: matched no members", .{stmt[k].text}) catch {};
+                        try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, ":");
                     k += 1; // past ':'
                 } else if (!dsDelete(arena, lib, try dsQualify(arena, libname, stmt[k].text))) {
                     // Real SAS notes a never-existed member on DELETE and moves on
@@ -6729,7 +6741,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // member is provably absent everywhere (memory + disk, dsDelete
                     // checks both), so nothing silent is lost. UNSUPPORTED here
                     // exit-2-polluted count-equal domains (GAP-vtabledisk #2).
-                    diags.warn(stmt[k].line, "PROC DATASETS: DELETE {s}: member not found", .{stmt[k].text}) catch {};
+                    try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, "");
                 }
             }
         } else if (tkKw(kw, "change")) {
