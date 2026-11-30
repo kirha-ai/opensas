@@ -4534,10 +4534,15 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
     // printTable re-resolves the lines per BY group; otherwise PRINT stamps
     // them exactly where runProc would (atop the listing / below the table).
     const per_group = g != null and opts.by != null;
-    if (g != null and !per_group) try g.?.emitTitles(a, out);
     const pin = try sas.proc.procInputObs(a, ds.?, toks, diags);
+    // A data set with no observations prints nothing, not even titles or the
+    // column header (real SAS 9.4 M9: `NOTE: No observations in data set
+    // WORK.E.`, empty listing, with and without NOOBS). printTable still
+    // resolves the VAR/ID/SUM lists first so a misspelled name stays an ERROR.
+    const empty = pin.ds.rowCount() == 0;
+    if (g != null and !per_group and !empty) try g.?.emitTitles(a, out);
     try printTable(a, out, pin.ds, pin.srcobs, opts, diags, if (per_group) g.? else null);
-    if (g != null and !per_group) try g.?.emitFootnotes(a, out);
+    if (g != null and !per_group and !empty) try g.?.emitFootnotes(a, out);
 }
 
 /// Collect the `.name` tokens of a `var`/`sum`/`id` list, leaving `i` on its
@@ -4706,6 +4711,12 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
         if (!containsIdx(sel.items, j)) try sel.append(a, j);
     };
     const sidx = sel.items;
+    if (nrows == 0) {
+        const member = try std.ascii.allocUpperString(a, ds.name);
+        const lib: []const u8 = if (std.mem.indexOfScalar(u8, member, '.') == null) "WORK." else "";
+        try diags.report(.note, 0, "No observations in data set {s}{s}.", .{ lib, member });
+        return;
+    }
     opts.auto_dec = try printAutoDecimals(a, ds, sidx, opts);
     opts.auto_w = try printAutoWidths(a, ds, opts.auto_dec.?);
 
