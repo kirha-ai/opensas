@@ -1,0 +1,5 @@
+# corpus assertions
+row x=abcde z=WXYZQ len=104
+row x=fghij z= len=5
+stderr-count 0 ERROR:
+stderr-count 0 WARNING:
