@@ -3245,9 +3245,12 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // TRANSPOSE (which produce a dataset, no page). Titles atop, footnotes below.
     // SUMMARY inverts MEANS: it lists (and so prints titles) only when PRINT is
     // given (BUG-summarydefaultprint).
-    const listing = eqi(proc, "print") or eqi(proc, "means") or
+    // NOPRINT leaves no page: real SAS 9.4 writes nothing to the listing for
+    // `title 'T'; proc univariate noprint; ...` or `proc means noprint; ...`,
+    // with or without an OUTPUT data set or ODS graphs.
+    const listing = eqi(proc, "print") or (eqi(proc, "means") and !procHasKw(toks, "noprint")) or
         eqi(proc, "report") or eqi(proc, "tabulate") or (eqi(proc, "compare") and !procHasKw(toks, "noprint")) or
-        eqi(proc, "univariate") or eqi(proc, "contents") or (eqi(proc, "reg") and !procHasKw(toks, "noprint")) or (eqi(proc, "corr") and !procHasKw(toks, "noprint")) or
+        (eqi(proc, "univariate") and !procHasKw(toks, "noprint")) or eqi(proc, "contents") or (eqi(proc, "reg") and !procHasKw(toks, "noprint")) or (eqi(proc, "corr") and !procHasKw(toks, "noprint")) or
         (eqi(proc, "summary") and procHasKw(toks, "print"));
     // BUG-byvaltitle: a TITLE/FOOTNOTE carrying #BYVAL/#BYVAR is re-resolved
     // per BY group, so PROC PRINT then owns its title/footnote emission
