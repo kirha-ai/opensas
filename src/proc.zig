@@ -390,6 +390,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         o.* = Dataset.init(arena, out_name.?);
         o.sortseq_linguistic = src.sortseq_linguistic;
         o.ds_type = src.ds_type; // STAT-DATASET-001: SORT OUT= keeps TYPE= (SAS 9.4 run: CORR stays CORR)
+        o.label = src.label; // GH#68: and the data set label (SAS 9.4: a FREQ OUT= sorted with OUT= compares with no label difference)
         for (src.columns.items) |c| try o.columns.append(arena, c); // full struct: keep format/informat/label (GH#49)
         try o.rows.appendSlice(arena, src.rows.items);
         if (!out_null) try lib.put(out_name.?, o);
@@ -2995,10 +2996,21 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     };
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
-    for (bycols) |ci| _ = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
+    for (bycols) |ci| {
+        const oi = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
+        // GH#68: a BY/CLASS variable keeps its length in the OUTPUT data set
+        // (SAS 9.4: class var $7 → $7), and _STAT_ is $8.
+        o.columns.items[oi].len = ds.columns.items[ci].len;
+    }
     _ = try o.addColumn("_TYPE_", .num);
     _ = try o.addColumn("_FREQ_", .num);
-    _ = try o.addColumn("_STAT_", .char);
+    o.columns.items[try o.addColumn("_STAT_", .char)].len = 8;
+    // GH#68: SAS 9.4 writes the default-statistics OUTPUT data set (the _STAT_
+    // form, with or without BY, MEANS or SUMMARY) as TYPE=SUMMARY labelled
+    // "SUMMARY STATISTICS"; the keyword form (`mean=`) has neither. PROC
+    // COMPARE reads both (SYSINFO 1 + 2 against a DATA-step or SQL copy).
+    o.ds_type = "SUMMARY";
+    o.label = "SUMMARY STATISTICS";
     for (acols) |ci| _ = try o.addColumn(ds.columns.items[ci].name, .num);
     const ncol = bycols.len + 3 + acols.len;
 
@@ -3372,8 +3384,17 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
 
     const out = try arena.create(Dataset);
     out.* = Dataset.init(arena, oname);
-    for (byIdx.items) |bx| _ = try out.addColumn(ds.columns.items[bx].name, ds.columns.items[bx].type);
-    _ = try out.addColumn(name_col, .char);
+    for (byIdx.items) |bx| {
+        const oi = try out.addColumn(ds.columns.items[bx].name, ds.columns.items[bx].type);
+        out.columns.items[oi].len = ds.columns.items[bx].len; // GH#68: BY variables keep their length
+    }
+    {
+        // GH#68: the name column is $8, or as long as the longest transposed
+        // variable name (SAS 9.4: `var n id` → 8; a 25-character name → 25).
+        var name_len: usize = 8;
+        for (varIdx.items) |vx| name_len = @max(name_len, ds.columns.items[vx].name.len);
+        out.columns.items[try out.addColumn(name_col, .char)].len = name_len;
+    }
     if (any_label) _ = try out.addColumn(label_col, .char);
     for (val_names.items, 0..) |vn, k| {
         const ci = try out.addColumn(vn, val_type);
@@ -7211,8 +7232,9 @@ fn compIdSorted(ds: *const Dataset, idcols: []const usize) bool {
 /// means a VAR variable is missing from the compare data set. When nothing is
 /// left to compare SAS skips the observation pass, so 64/128 stay clear.
 /// BY groups (256, 512, 16384) are not implemented: BY fails loud.
-/// A situation whose bits cannot be evaluated fails loud instead of
-/// publishing a smaller mask, and &SYSINFO then reads 32768.
+/// A situation whose bits cannot be evaluated never publishes a smaller
+/// mask: either the step fails loud and &SYSINFO reads 32768, or (an
+/// unrecorded character length) the step runs and bit 16 is set with a WARNING.
 /// ponytail: the report is a compact summary, not SAS's full multi-panel
 /// listing — the QC signal (exactly-equal vs how many values differ) is complete.
 pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
@@ -7576,6 +7598,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         return;
     }
     var info: u32 = 0;
+    var len_unknown: std.ArrayList([]const u8) = .empty;
     if (dslabel_diff) info |= 1;
     if (dstype_diff) info |= 2;
     if (!has_var) {
@@ -7584,9 +7607,13 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             if (bc.type != cc.type) continue; // a conflicting-type pair reports 8192 only
             if (!compFmtEql(bc.informat, cc.informat)) info |= 4;
             if (!compFmtEql(bc.format, cc.format)) info |= 8;
-            const len_differs = compLenDiffers(bc, cc) orelse {
-                unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: the length of character variable {s} is not recorded on both data sets, so a length difference (SYSINFO 16) cannot be ruled out; declare it with LENGTH, or name the compared variables in a VAR statement", .{bc.name}));
-                return;
+            // A character length opensas did not record cannot be compared.
+            // The step still runs and lists; bit 16 is then SET (with a
+            // WARNING naming the variable), so the mask can read higher than
+            // SAS's but never as a false "equal".
+            const len_differs = compLenDiffers(bc, cc) orelse blk: {
+                try len_unknown.append(arena, bc.name);
+                break :blk true;
             };
             if (len_differs) info |= 16;
             if (!compLabelEql(bc.label, cc.label)) info |= 32;
@@ -7601,6 +7628,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     if (total_unequal > 0) info |= 4096;
     if (type_mism.items.len > 0) info |= 8192;
     try lib.setMacroVar("sysinfo", try std.fmt.allocPrint(arena, "{d}", .{info}));
+    const len_unknown_names = try std.mem.join(arena, " ", len_unknown.items);
+    if (len_unknown.items.len > 0)
+        try diags.warn(if (toks.len > 1) toks[1].line else 0, "PROC COMPARE: the length of character variable(s) {s} is not recorded on both data sets; a length difference cannot be ruled out, so &SYSINFO includes 16 (declare the length with LENGTH, or name the compared variables in a VAR statement)", .{len_unknown_names});
     if (has_var and cols.items.len == 0) {
         // SAS 9.4: "ERROR: No matching variables were found in the comparison
         // dataset WORK.V2." — the step ends in error with the mask already
@@ -7691,12 +7721,22 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         }
     }
 
-    if (info & 63 != 0) {
+    // Bit 16 set only because a length is unrecorded is not a known
+    // difference: the listing says so instead of claiming one.
+    var known_len_diff = false;
+    if (!has_var) for (b.columns.items) |bc| {
+        const cc = c.columns.items[c.indexOf(bc.name) orelse continue];
+        if (bc.type == cc.type and (compLenDiffers(bc, cc) orelse false)) known_len_diff = true;
+    };
+    const shown: u32 = if (known_len_diff) info else info & ~@as(u32, 16);
+    if (len_unknown.items.len > 0)
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n  NOTE: Length not recorded for character variable(s) {s}: a length difference cannot be ruled out.\n", .{len_unknown_names}));
+    if (shown & 63 != 0) {
         // GH#68: attribute differences used to be invisible in the report —
         // it went straight to "No unequal values". Name the differing kinds.
         var kinds: std.ArrayList(u8) = .empty;
         inline for (.{ .{ 1, "data set label" }, .{ 2, "data set type" }, .{ 4, "informat" }, .{ 8, "format" }, .{ 16, "length" }, .{ 32, "label" } }) |k| {
-            if (info & k[0] != 0) {
+            if (shown & k[0] != 0) {
                 if (kinds.items.len > 0) try kinds.appendSlice(arena, ", ");
                 try kinds.appendSlice(arena, k[1]);
             }
@@ -17886,7 +17926,8 @@ test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the e
         .{ .prog = "proc compare base=v1 compare=v4 noprint; var x; run;", .sysinfo = "8192", .outcome = .user_error },
         .{ .prog = "proc compare base=v1 compare=v4 noprint; var y; with x; run;", .sysinfo = "8192", .outcome = .user_error },
         // opensas gaps: rc 2 and the error bit, never a partial mask.
-        .{ .prog = "proc compare base=c1 compare=c2 noprint; run;", .sysinfo = "32768", .outcome = .gap },
+        // an unrecorded character length: the step runs, bit 16 is set.
+        .{ .prog = "proc compare base=c1 compare=c2 noprint; run;", .sysinfo = "16", .outcome = .ok },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by x; run;", .sysinfo = "32768", .outcome = .gap },
         .{ .prog = "proc compare base=v1 compare=v2 noprint outstats=s; run;", .sysinfo = "32768", .outcome = .gap },
         .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(1) criterion=0.1; run;", .sysinfo = "32768", .outcome = .gap },
