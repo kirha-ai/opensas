@@ -55,5 +55,5 @@
   NOTE: 2 unequal values found across 1 variable(s).
 Obs   id              x   _TYPE_   _OBS_
 
-  1    1      0.0000001   DIF          1
+  1    1           1E-7   DIF          1
   2    2   1.000089E-12   DIF          2
