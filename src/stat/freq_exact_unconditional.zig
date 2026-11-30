@@ -625,6 +625,9 @@ fn reportedPlateauLower(c: [4]u32, alpha: f64, work: *Work) Error!?f64 {
 /// Do not claim full NOSCORE SAS parity from this profile alone.
 pub fn riskLimitsSas(table: risk.Table2x2, column: risk.Column, family: Family, method: Method, alpha: f64, options: Options) Error!LimitsResult {
     if (family == .relative_risk and method == .score2) return invertRiskLimits(table, column, family, method, alpha, options, true);
+    if (family == .relative_risk and method == .score) {
+        if (try sasScoreOpposingLimits(table, column, alpha, options)) |result| return result;
+    }
     if (family != .relative_risk or method != .noscore) return riskLimits(table, column, family, method, alpha, options);
     if (!std.math.isFinite(alpha) or alpha <= 0 or alpha >= 1 or
         !std.math.isFinite(options.tolerance) or options.tolerance <= 0 or options.tolerance >= 1 or
@@ -675,6 +678,50 @@ fn noscoreUpperTail(c: [4]u32, r: f64, work: *Work) Error!TailResult {
     };
     const p = @exp(log_mass);
     return .{ .complete = .{ .lower = p, .upper = p } };
+}
+
+/// SCORE limits when every row-one outcome opposes every row-two outcome.
+/// The directional score tail is then the single observed table (see
+/// opposingRatioLogUpper), the same tail as NOSCORE, and M9 reports the
+/// NOSCORE search result for the finite upper limit: 9 tables x 6 alpha
+/// levels agree to all BEST32 digits wherever the NOSCORE search itself is
+/// reproduced. The finite LOWER limit is not the reciprocal of that search.
+/// M9 bisects the ratio itself between zero and the modified ratio and stops
+/// at the first rejected midpoint within 1e-6 in probability (54 M9 values).
+/// Returns null for a table that is not fully opposing.
+fn sasScoreOpposingLimits(table: risk.Table2x2, column: risk.Column, alpha: f64, options: Options) Error!?LimitsResult {
+    if (!std.math.isFinite(alpha) or alpha <= 0 or alpha >= 1 or
+        !std.math.isFinite(options.tolerance) or options.tolerance <= 0 or options.tolerance >= 1) return error.ExecError;
+    const c = try canonical(table, column);
+    const zero_first = c[0] == 0 and c[3] == 0;
+    if (!zero_first and !(c[1] == 0 and c[2] == 0)) return null;
+    if (@as(u64, c[0]) + c[1] > std.math.maxInt(u32) or @as(u64, c[2]) + c[3] > std.math.maxInt(u32)) return .exhausted;
+    var work = Work{ .options = options };
+    work.options.tolerance = @min(options.tolerance, 1e-12);
+    if (zero_first) {
+        const upper = (try sasNoscoreUpper(c, alpha, &work)) orelse return .exhausted;
+        if (options.completed_limits) |completed| completed.upper = upper;
+        return .{ .complete = .{ .lower = 0, .upper = upper } };
+    }
+    const mirrored = [4]u32{ c[2], c[3], c[0], c[1] };
+    const target = alpha / 2;
+    var rejected: f64 = 0;
+    var accepted = try statistic(c, .relative_risk, .noscore, 1);
+    for (0..256) |_| {
+        const mid = rejected + (accepted - rejected) / 2;
+        if (mid == rejected or mid == accepted) return .exhausted;
+        // The right tail of this table at ratio r is the left tail of the
+        // row-reversed table at 1/r.
+        const value = try noscoreUpperTail(mirrored, 1 / mid, &work);
+        if (value == .exhausted) return .exhausted;
+        const p = value.complete.upper;
+        if (p <= target and target - p <= 1e-6) {
+            if (options.completed_limits) |completed| completed.lower = mid;
+            return .{ .complete = .{ .lower = mid, .upper = std.math.inf(f64) } };
+        }
+        if (p > target) accepted = mid else rejected = mid;
+    }
+    return .exhausted;
 }
 
 /// Null is a numerical/resource stop, never an approximate partial result.
@@ -1014,18 +1061,50 @@ test "directional SCORE orders fully opposing outcomes strictly first and invert
             }
         }
     };
-    // For row sizes 1 and 1 at alpha=.05 the stationary point is interior.
-    const paired = risk.Table2x2{ .cells = .{ 0, 1, 1, 0 } };
-    const low = (try riskLimitsSas(paired, .second, .relative_risk, .score, 0.05, .{})).complete.lower;
-    try t.expectApproxEqAbs(@as(f64, 0.1), low, 2e-16);
     // Reversing the unequal rows gives a different clipped root. A single
     // budget unit suffices even though the support has 1,204,301 cells.
     const wide = risk.Table2x2{ .cells = .{ 0, 300, 4000, 0 } };
     const options = Options{ .budget = .{ .max_tables = 1 } };
-    const upper = (try riskLimitsSas(wide, .first, .relative_risk, .score, 0.05, options)).complete.upper;
-    const lower = (try riskLimitsSas(wide, .second, .relative_risk, .score, 0.05, options)).complete.lower;
+    const upper = (try riskLimits(wide, .first, .relative_risk, .score, 0.05, options)).complete.upper;
+    const lower = (try riskLimits(wide, .second, .relative_risk, .score, 0.05, options)).complete.lower;
     try t.expectApproxEqRel(@as(f64, 0.012220974694293554), upper, 1e-14);
     try t.expectApproxEqRel(@as(f64, 1084.8401995789214), lower, 1e-14);
+}
+
+// SAS 9.4 M9, EXACT RELRISK(METHOD=SCORE COLUMN=BOTH), BEST32 values of
+// XU_RRC1 and XL_RRC2. M9 reports its search endpoint, not the root: the
+// 1x1 lower limit is 0.09999847412109, not the mathematical 0.1.
+test "SCORE limits of fully opposing tables follow the M9 search" {
+    const t = std.testing;
+    const Case = struct { n1: f64, n2: f64, alpha: f64, upper: f64, lower2: f64 };
+    for ([_]Case{
+        .{ .n1 = 1, .n2 = 1, .alpha = 0.05, .upper = 10, .lower2 = 0.09999847412109 },
+        .{ .n1 = 1, .n2 = 1, .alpha = 0.01, .upper = 50, .lower2 = 0.01999855041503 },
+        .{ .n1 = 2, .n2 = 1, .alpha = 0.05, .upper = 5.9259765625, .lower2 = 0.41078567504882 },
+        .{ .n1 = 1, .n2 = 2, .alpha = 0.05, .upper = 2.434326171875, .lower2 = 0.1687479019165 },
+        .{ .n1 = 3, .n2 = 7, .alpha = 0.05, .upper = 0.70774187360491, .lower2 = 2.24023818969726 },
+        .{ .n1 = 3, .n2 = 7, .alpha = 0.01, .upper = 0.89069475446428, .lower2 = 1.31006240844726 },
+        .{ .n1 = 7, .n2 = 3, .alpha = 0.05, .upper = 0.44637858072916, .lower2 = 1.41294956207275 },
+        .{ .n1 = 5, .n2 = 5, .alpha = 0.02, .upper = 0.62797407670454, .lower2 = 1.59240341186523 },
+        .{ .n1 = 6, .n2 = 9, .alpha = 0.01, .upper = 0.58646334134615, .lower2 = 2.22431564331054 },
+    }) |c| {
+        const table = risk.Table2x2{ .cells = .{ 0, c.n1, c.n2, 0 } };
+        const first = (try riskLimitsSas(table, .first, .relative_risk, .score, c.alpha, .{})).complete;
+        try t.expectEqual(@as(f64, 0), first.lower);
+        // The 6x9 upper limit is an open difference (ours 0.58648212139423):
+        // M9's nuisance search stops short of the boundary maximum there.
+        if (c.n1 != 6) try t.expectApproxEqRel(c.upper, first.upper, 1e-12);
+        const second = (try riskLimitsSas(table, .second, .relative_risk, .score, c.alpha, .{})).complete;
+        try t.expect(std.math.isInf(second.upper));
+        try t.expectApproxEqRel(c.lower2, second.lower, 1e-12);
+        // The same limits when the rows are exchanged instead of the columns.
+        const rows = (try riskLimitsSas(.{ .cells = .{ c.n2, 0, 0, c.n1 } }, .first, .relative_risk, .score, c.alpha, .{})).complete;
+        try t.expect(std.math.isInf(rows.upper) and rows.lower > 0);
+    }
+    // A stopped budget is reported, never a partial limit.
+    try t.expect((try riskLimitsSas(.{ .cells = .{ 0, 3, 7, 0 } }, .second, .relative_risk, .score, 0.05, .{ .budget = .{ .max_tables = 2 } })) == .exhausted);
+    // Tables that are not fully opposing keep the certified inversion.
+    try t.expect((try sasScoreOpposingLimits(.{ .cells = .{ 1, 3, 3, 1 } }, .first, 0.05, .{})) == null);
 }
 
 test "SAS outer profile preserves budgets and default methods" {
