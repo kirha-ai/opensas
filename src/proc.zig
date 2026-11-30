@@ -6599,7 +6599,7 @@ fn joinFmt(arena: std.mem.Allocator, toks: []const Token) ![]const u8 {
 /// the user's typo (rc 1). Closed set from the "Summary of Optional
 /// Arguments" (printed pp. 578-579, === pdf 627/628 ===).
 fn isDatasetsGapOption(kw: []const u8) bool {
-    inline for (.{ "alter", "encryptkey", "force", "gennum", "noprint", "nowarn", "pw", "read" }) |opt|
+    inline for (.{ "alter", "encryptkey", "force", "gennum", "noprint", "pw", "read" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -6624,9 +6624,18 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     var kill = false;
     var data_only = false;
     var libname: ?[]const u8 = null;
+    // NOWARN (GH#66 ISS-datasetsnowarn), effects read off SAS 9.4 runs: a
+    // missing member on DELETE is skipped without its NOTE, and a missing
+    // member on CHANGE is skipped without an ERROR while the rest of the
+    // statement and RUN group still run (status 0). It does NOT cover MODIFY —
+    // SAS still errors there — nor anything else below, which stays loud.
+    var nowarn = false;
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (tkKw(toks[i], "kill")) {
             kill = true;
+            i += 1;
+        } else if (tkKw(toks[i], "nowarn")) {
+            nowarn = true;
             i += 1;
         } else if ((tkKw(toks[i], "library") or tkKw(toks[i], "lib")) and
             i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .name)
@@ -6663,8 +6672,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // SPLIT: the PROC DATASETS statement's "Summary of Optional
             // Arguments" closes the set (printed pp. 578-579,
             // === pdf 627/628 ===): KILL/LIBRARY=/NOLIST/DETAILS/NODETAILS/
-            // MEMTYPE= are handled, so ALTER=/ENCRYPTKEY=/FORCE/GENNUM=/
-            // NOPRINT/NOWARN/PW=/READ= are the recognized gaps (rc 2); any
+            // MEMTYPE=/NOWARN are handled, so ALTER=/ENCRYPTKEY=/FORCE/GENNUM=/
+            // NOPRINT/PW=/READ= are the recognized gaps (rc 2); any
             // other name is the user's typo (rc 1).
             if (isDatasetsGapOption(toks[i].text))
                 return failGap(diags, toks[i].line, "PROC DATASETS: option {s} is not supported", .{toks[i].text});
@@ -6732,7 +6741,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // `delete pfx:;` — every member with the name prefix
                     // (GAP-datasetsdeletecolon). Zero matches warns, not fails:
                     // the idiom clears scratch families that may never exist.
-                    if (dsDeletePrefix(arena, lib, try dsQualify(arena, libname, stmt[k].text)) == 0)
+                    if (dsDeletePrefix(arena, lib, try dsQualify(arena, libname, stmt[k].text)) == 0 and !nowarn)
                         try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, ":");
                     k += 1; // past ':'
                 } else if (!dsDelete(arena, lib, try dsQualify(arena, libname, stmt[k].text))) {
@@ -6741,7 +6750,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // member is provably absent everywhere (memory + disk, dsDelete
                     // checks both), so nothing silent is lost. UNSUPPORTED here
                     // exit-2-polluted count-equal domains (GAP-vtabledisk #2).
-                    try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, "");
+                    // NOWARN drops the NOTE too (GH#66).
+                    if (!nowarn) try dsDeleteNotFound(arena, diags, stmt[k].line, libname, stmt[k].text, "");
                 }
             }
         } else if (tkKw(kw, "change")) {
@@ -6755,7 +6765,13 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // members (one shadowed/destroyed). A free target renames as before.
                     if (lib.find(newq) != null)
                         return diags.fail(error.ExecError, stmt[k].line, "PROC DATASETS: cannot CHANGE {s} to {s}: a member named {s} already exists", .{ stmt[k].text, stmt[k + 2].text, stmt[k + 2].text });
-                    if (!dsRename(lib, try dsQualify(arena, libname, stmt[k].text), newq))
+                    // Under NOWARN a missing old-name is skipped silently and the
+                    // remaining pairs still rename (GH#66, SAS run); without it
+                    // SAS errors and abandons the RUN group, which stays loud here.
+                    // The skip needs the member PROVABLY absent: a disk-only
+                    // member we cannot rename is still a loud gap.
+                    const oldq = try dsQualify(arena, libname, stmt[k].text);
+                    if (!dsRename(lib, oldq, newq) and !(nowarn and !dsfns.onDisk(oldq)))
                         unsupported("PROC DATASETS: CHANGE member not found");
                 } else break;
             }

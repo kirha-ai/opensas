@@ -1,0 +1,7 @@
+# corpus assertions
+row t1=0 t2=0 k=1
+row k1=1 o=0 r2=0
+stderr-count 0 was not found
+stderr-count 0 WARNING
+stderr-count 0 ERROR
+stderr-count 0 UNSUPPORTED
