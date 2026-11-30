@@ -3957,6 +3957,23 @@ pub fn bestNumW(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 
     }
     const fixed = try fixedStr(arena, x, w, sign, e);
     const estr = try eStr(arena, x, w, sign, e);
+    // BUG-best8small: below 1, SAS 9.4 M9 does not compare significant digits.
+    // It prints fixed notation down to 1e-5 as long as the first significant
+    // digit lies within the w-sign-2 decimals of the field, and E notation
+    // otherwise: BEST8. shows 0.0000627333 as 0.000063 and 6.27333E-6 as
+    // 6.273E-6. Matches every probed value below 1 for w = 8..16 (1,566 of
+    // them, decision and fixed text). ponytail: with six columns besides the
+    // sign SAS also prints 0.0001 for values in [5e-5, 1e-4) that are not a
+    // short E form (6.27333E-5, not 5E-5); those stay E here. Fields narrower
+    // than 6 follow another convention and keep the comparison below.
+    if (ax < 1 and w >= 6) {
+        var k = e;
+        if (ax < pow10f(k)) k -= 1;
+        if (ax >= pow10f(k + 1)) k += 1;
+        const decimals: i32 = @intCast(w - sign - 2);
+        if (k >= -5 and k >= -decimals) if (fixed) |fs| return fs;
+        return estr;
+    }
     // pick the notation showing more significant digits; a tie prefers fixed
     if (fixed) |fs| return if (sigDigits(estr) > sigDigits(fs)) estr else fs;
     return estr;
@@ -4595,7 +4612,7 @@ test "bestNum: BEST12. is a 12-CHARACTER field, fixed-or-E by max digits (BUG-be
     try t.expectEqualStrings("-0.333333333", try bestNum(a, -1.0 / 3.0)); // sign eats a column (12 total)
     try t.expectEqualStrings("0.2857142857", try bestNum(a, 2.0 / 7.0));
     try t.expectEqualStrings("123456789.12", try bestNum(a, 123456789.12345));
-    try t.expectEqualStrings("0.0000001", try bestNum(a, 0.0000001)); // exact → fixed, not E
+    try t.expectEqualStrings("1E-7", try bestNum(a, 0.0000001)); // below 1e-5 → E (real SAS 9.4 M9)
     try t.expectEqualStrings("123.456", try bestNum(a, 123.456));
     try t.expectEqualStrings("1100000", try bestNum(a, 1000000.0 * 1.1)); // whole after de-noise
     try t.expectEqualStrings("42", try bestNum(a, 42));
@@ -4704,6 +4721,22 @@ test "w.d and BEST round a double just below a decimal tie up, as SAS 9.4 M9 doe
     try expectFmt("       0", .{ .num = below(0.5, 6) }, "8.");
     try expectFmt("12345679", .{ .num = below(12345678.5, 1) }, "8.");
     try expectFmt("12345678", .{ .num = below(12345678.5, 2) }, "8.");
+}
+
+test "BUG-best8small: BEST prints fixed notation down to 1e-5 (SAS 9.4 M9)" {
+    try expectFmt("0.000627", .{ .num = 0.000627333 }, "best8.");
+    try expectFmt("0.000063", .{ .num = 0.0000627333 }, "best8.");
+    try expectFmt("6.273E-6", .{ .num = 0.00000627333 }, "best8.");
+    try expectFmt("0.000012", .{ .num = 0.000012345 }, "best8.");
+    try expectFmt("0.0000987654", .{ .num = 0.00009876543 }, "best12.");
+    try expectFmt("   1.2345E-7", .{ .num = 1.2345e-7 }, "best12.");
+    try expectFmt("   0.001", .{ .num = 0.000999996 }, "best8.");
+    try expectFmt("     -0.0001", .{ .num = -0.0000999996 }, "best12.");
+    try expectFmt(" -9.99996E-6", .{ .num = -0.00000999996 }, "best12.");
+    try expectFmt("0.00001", .{ .num = 0.000012345678901234 }, "best7.");
+    try expectFmt("0.0001", .{ .num = 0.00012345678901234 }, "best6.");
+    try expectFmt(" 0.0000123456789", .{ .num = 0.000012345678901234 }, "best16.");
+    try expectFmt("       5E-11", .{ .num = 5e-11 }, "best12.");
 }
 
 test "HEX16. informat reads the floating-point representation" {
