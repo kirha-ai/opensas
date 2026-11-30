@@ -272,7 +272,9 @@ pub fn fit(a: std.mem.Allocator, x: []const f64, y: []const f64, n: usize, p: us
         const row = active[i];
         for (0..rank) |j| {
             const col = active[j];
-            const value = dot(inv[i * p ..][0..rank], inv[j * p ..][0..rank]) / scales[row] / scales[col];
+            // STAT-DATASET-005: TYPE=EST COV rows are a symmetric matrix; mirror
+            // the already computed upper triangle so (j,k) and (k,j) are bit-equal.
+            const value = if (j < i) cov0[col * p + row] else dot(inv[i * p ..][0..rank], inv[j * p ..][0..rank]) / scales[row] / scales[col];
             if (!std.math.isFinite(value)) return error.ExecError;
             cov0[row * p + col] = value;
             cov[row * p + col] = value * mse;

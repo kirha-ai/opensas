@@ -97,7 +97,9 @@ pub fn write(cx: proc.ProcCtx, result: corr.Result) diag.Error!void {
                     for (row.values(), estimates[i * s.vars.len ..][0..s.vars.len]) |*v, x| v.* = .{ .num = x };
                     try row.save("CORR", s.ds.columns.items[r].name, nan);
                 }
-            } else {
+            } else if (!(output.kind == .outp and s.options.nocorr)) {
+                // STAT-DATASET-004 (SAS 9.4 run): OUTP= with NOCORR writes no
+                // CORR rows (COV/CSSCP NOCORR: S154 p.10888 "instead of" CORR).
                 const pairs = switch (output.kind) {
                     .outp => group.pairs,
                     .outs => group.spearman,
@@ -111,6 +113,22 @@ pub fn write(cx: proc.ProcCtx, result: corr.Result) diag.Error!void {
                 }
             }
         }
+        // STAT-REG-001: every CORR output (OUTP=/OUTS=/OUTK=/OUTH=/OUTPLC=/
+        // OUTPLS=, also with COV, SSCP, CSSCP, ALPHA, PARTIAL, WITH) is TYPE=CORR
+        // (SAS 9.4 ATTRC run). Without it PROC REG fitted the summary rows as
+        // observations. A TYPE= data set option on the output still overrides.
+        ds.ds_type = "CORR";
+        // STAT-DATASET-003: the member label (S154 Figure A.2; SAS 9.4 ATTRC LABEL
+        // run, also with COV/SSCP/CSSCP/WITH/WEIGHT/NOMISS/ALPHA/PARTIAL).
+        const partial = s.partial.len > 0;
+        ds.label = switch (output.kind) {
+            .outp => if (partial) "Pearson Partial Correlation Matrix" else "Pearson Correlation Matrix",
+            .outs => if (partial) "Spearman Partial Correlation Matrix" else "Spearman Correlation Matrix",
+            .outk => if (partial) "Kendall Partial Correlation Matrix" else "Kendall Correlation Matrix",
+            .outh => "Hoeffding Dependence Matrix",
+            .outplc => "Polychoric Correlation Matrix",
+            .outpls => "Polyserial Correlation Matrix",
+        };
         if (output.options.len > 0) try io.applyDatasetOptions(a, ds, output.options, cx.diags, false);
         try outputs.append(a, ds);
     }

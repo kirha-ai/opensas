@@ -21,23 +21,35 @@ pub const Builder = struct {
     intercept_col: ?usize,
     /// Indexed by the input descriptor; absent variables are not output columns.
     source_to_output: []?usize,
+    selection_columns: [8]?usize = .{null} ** 8,
 
     pub fn init(a: A, spec: parse.Spec, d: *diag.Diagnostics) diag.Error!Builder {
         const name = spec.outest orelse return error.ExecError;
         const ds = try a.create(data.Dataset);
         ds.* = data.Dataset.init(a, name);
         for (spec.by) |ci| _ = try ds.addColumnLike(spec.ds.columns.items[ci].name, spec.ds.columns.items[ci]);
+        // STAT-DATASET-005 (SAS 9.4M9 runs): _NAME_ and _DEPVAR_ have the
+        // length of the longest output variable name, at least 9 ("Intercept"),
+        // even under NOINT; _MODEL_ stays 32.
+        var name_len: usize = 9;
+        for (spec.output_variables) |ci| name_len = @max(name_len, spec.ds.columns.items[ci].name.len);
         const model_col = try add(ds, "_MODEL_", .char, 32, d);
         const type_col = try add(ds, "_TYPE_", .char, 8, d);
-        const name_col = if (spec.covout) try add(ds, "_NAME_", .char, 32, d) else null;
-        const dependent_col = try add(ds, "_DEPVAR_", .char, 32, d);
-        const ridge_col = if (spec.ridge.len > 0) try add(ds, "_RIDGE_", .num, 8, d) else null;
-        const pcomit_col = if (spec.ridge.len > 0) try add(ds, "_PCOMIT_", .num, 8, d) else null;
+        const name_col = if (spec.covout) try add(ds, "_NAME_", .char, name_len, d) else null;
+        const dependent_col = try add(ds, "_DEPVAR_", .char, name_len, d);
+        ds.columns.items[model_col].label = "Label of model";
+        ds.columns.items[type_col].label = "Type of statistics";
+        if (name_col) |ci| ds.columns.items[ci].label = "Variable names for rows of estimated COV";
+        ds.columns.items[dependent_col].label = "Dependent variable";
+        const ridge_col = if (spec.ridge.len > 0 or spec.pcomit.len > 0) try add(ds, "_RIDGE_", .num, 8, d) else null;
+        const pcomit_col = if (spec.ridge.len > 0 or spec.pcomit.len > 0) try add(ds, "_PCOMIT_", .num, 8, d) else null;
         if (ridge_col) |ci| ds.columns.items[ci].format = "6.3";
         const rmse_col = try add(ds, "_RMSE_", .num, 8, d);
+        ds.columns.items[rmse_col].label = "Root mean squared error";
         var intercept_col: ?usize = null;
         for (spec.models) |model| if (model.intercept) {
             intercept_col = try add(ds, "Intercept", .num, 8, d);
+            ds.columns.items[intercept_col.?].label = "Intercept";
             break;
         };
         const mapping = try a.alloc(?usize, spec.ds.columns.items.len);
@@ -45,8 +57,20 @@ pub const Builder = struct {
         for (spec.output_variables) |ci| {
             const column = spec.ds.columns.items[ci];
             mapping[ci] = try add(ds, column.name, .num, 8, d);
+            ds.columns.items[mapping[ci].?].label = column.label; // STAT-DATASET-005: input label kept (SAS run)
         }
-        return .{ .ds = ds, .spec = spec, .model_col = model_col, .type_col = type_col, .name_col = name_col, .dependent_col = dependent_col, .rmse_col = rmse_col, .ridge_col = ridge_col, .pcomit_col = pcomit_col, .intercept_col = intercept_col, .source_to_output = mapping };
+        var requested: @import("reg_selection.zig").Output = .{};
+        for (spec.models) |model| {
+            inline for (.{ "edf", "rsquare", "adjrsq", "cp", "sse", "mse" }) |field| @field(requested, field) = @field(requested, field) or @field(model.selection_output, field);
+        }
+        var selection_columns: [8]?usize = .{null} ** 8;
+        if (requested.any()) {
+            const enabled = [_]bool{ true, true, true, requested.sse, requested.mse, true, requested.adjrsq, requested.cp };
+            for ([_][]const u8{ "_IN_", "_P_", "_EDF_", "_SSE_", "_MSE_", "_RSQ_", "_ADJRSQ_", "_CP_" }, enabled, 0..) |column, yes, j| if (yes) {
+                selection_columns[j] = try add(ds, column, .num, 8, d);
+            };
+        }
+        return .{ .selection_columns = selection_columns, .ds = ds, .spec = spec, .model_col = model_col, .type_col = type_col, .name_col = name_col, .dependent_col = dependent_col, .rmse_col = rmse_col, .ridge_col = ridge_col, .pcomit_col = pcomit_col, .intercept_col = intercept_col, .source_to_output = mapping };
     }
 
     fn baseRow(self: Builder, a: A, model: parse.Model, by_row: ?[]const Value, fit: Fit) ![]Value {
@@ -103,6 +127,39 @@ pub const Builder = struct {
         row[self.rmse_col] = .{ .num = point.rmse };
         for (point.coefficients, 0..) |v, j| row[self.parameterColumn(model, j)] = .{ .num = v };
         row[self.source_to_output[model.dependent].?] = .{ .num = -1 };
+        try self.ds.appendRow(row);
+    }
+
+    pub fn appendIpc(self: Builder, a: A, model: parse.Model, by_row: ?[]const Value, fit: Fit, point: @import("reg_ipc.zig").Point) diag.Error!void {
+        if (self.spec.outvif) {
+            const row = try self.baseRow(a, model, by_row, fit);
+            row[self.type_col] = .{ .str = "IPCVIF" };
+            row[self.pcomit_col.?] = .{ .num = @floatFromInt(point.omitted) };
+            row[self.rmse_col] = Value.missing;
+            for (point.vif, 0..) |v, j| row[self.parameterColumn(model, j + 1)] = .{ .num = v };
+            row[self.source_to_output[model.dependent].?] = .{ .num = -1 };
+            try self.ds.appendRow(row);
+        }
+        const row = try self.baseRow(a, model, by_row, fit);
+        row[self.type_col] = .{ .str = "IPC" };
+        row[self.pcomit_col.?] = .{ .num = @floatFromInt(point.omitted) };
+        row[self.rmse_col] = .{ .num = point.rmse };
+        for (point.coefficients, 0..) |v, j| row[self.parameterColumn(model, j)] = .{ .num = v };
+        row[self.source_to_output[model.dependent].?] = .{ .num = -1 };
+        try self.ds.appendRow(row);
+    }
+
+    pub fn appendSelection(self: Builder, a: A, model: parse.Model, by_row: ?[]const Value, fit: Fit, candidate: @import("reg_selection.zig").Candidate) diag.Error!void {
+        const row = try self.baseRow(a, model, by_row, fit);
+        for (fit.coefficients, 0..) |coefficient, j| row[self.parameterColumn(model, j)] = .{ .num = coefficient };
+        row[self.source_to_output[model.dependent].?] = .{ .num = -1 };
+        if (model.selection_output.any()) {
+            const enabled = [_]bool{ true, true, true, model.selection_output.sse, model.selection_output.mse, true, model.selection_output.adjrsq, model.selection_output.cp };
+            const values = [_]f64{ @floatFromInt(candidate.size), @floatFromInt(candidate.parameters), @floatFromInt(candidate.error_df), candidate.sse, candidate.mse, candidate.rsquare, candidate.adjrsq, candidate.cp };
+            for (self.selection_columns, values, enabled) |column, value, yes| if (yes) {
+                row[column.?] = .{ .num = value };
+            };
+        }
         try self.ds.appendRow(row);
     }
 
@@ -382,4 +439,177 @@ test "STAT-COMMON-004 later BY fit failure does not publish partial OUTEST" {
     try std.testing.expect(lib.find("prior").? == prior);
     try std.testing.expectEqual(@as(usize, 3), prior.rows.items.len);
     try std.testing.expect(d.hasErrors());
+}
+
+fn ipcSample(a: A, lib: *@import("../exec.zig").Library) !void {
+    const ds = try a.create(data.Dataset);
+    ds.* = data.Dataset.init(a, "ipc_sample");
+    for ([_][]const u8{ "x", "z", "y" }) |name| _ = try ds.addColumn(name, .num);
+    const rows = [_][3]f64{ .{ -2, -1, 6 }, .{ -1, -2, 8 }, .{ 1, 2, 10 }, .{ 2, 1, 16 } };
+    for (rows) |row| try ds.appendRow(&.{ .{ .num = row[0] }, .{ .num = row[1] }, .{ .num = row[2] } });
+    try lib.put("ipc_sample", ds);
+}
+
+test "REG005 PCOMIT parser and typed OUTEST match independent eigensystem" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var d = diag.Diagnostics.init(a);
+    try ipcSample(a, &lib);
+    try execute(a, &lib, &d, "proc reg data=ipc_sample pcomit=0 to 2 by 1 outvif outest=est noprint; model y=x z; run;");
+    const ds = lib.find("est").?;
+    const names = [_][]const u8{ "_MODEL_", "_TYPE_", "_DEPVAR_", "_RIDGE_", "_PCOMIT_", "_RMSE_", "Intercept", "x", "z", "y" };
+    try std.testing.expectEqual(@as(usize, 7), ds.rows.items.len);
+    try std.testing.expectEqual(names.len, ds.columns.items.len);
+    for (names, ds.columns.items, 0..) |name, column, j| {
+        try std.testing.expectEqualStrings(name, column.name);
+        try std.testing.expectEqual(if (j < 3) @import("../pdv.zig").VarType.char else .num, column.type);
+    }
+    // X'X=[[10,8],[8,10]], normalized eigenvalues (1.8,.2). Removing
+    // the difference direction leaves beta=(10,1,1), SSE=20, residual DF=2.
+    const betas = [_][3]f64{ .{ 10, 3, -1 }, .{ 10, 1, 1 }, .{ 10, 0, 0 } };
+    const rmses = [_]f64{ 2, @sqrt(10.0), @sqrt(56.0 / 3.0) };
+    const vifs = [_]f64{ 25.0 / 9.0, 5.0 / 18.0, 0 };
+    for (0..7) |i| {
+        try std.testing.expectEqualStrings("MODEL1", text(ds, i, "_MODEL_"));
+        try std.testing.expectEqualStrings("y", text(ds, i, "_DEPVAR_"));
+        try close(-1, number(ds, i, "y"));
+        try std.testing.expect(std.math.isNan(number(ds, i, "_RIDGE_")));
+    }
+    try std.testing.expectEqualStrings("PARMS", text(ds, 0, "_TYPE_"));
+    try std.testing.expect(std.math.isNan(number(ds, 0, "_PCOMIT_")));
+    for (betas[0], [_][]const u8{ "Intercept", "x", "z" }) |want, name| try close(want, number(ds, 0, name));
+    for (0..3) |i| {
+        const vrow = 1 + 2 * i;
+        const brow = vrow + 1;
+        try std.testing.expectEqualStrings("IPCVIF", text(ds, vrow, "_TYPE_"));
+        try std.testing.expectEqualStrings("IPC", text(ds, brow, "_TYPE_"));
+        try close(@floatFromInt(i), number(ds, vrow, "_PCOMIT_"));
+        try close(@floatFromInt(i), number(ds, brow, "_PCOMIT_"));
+        try std.testing.expect(std.math.isNan(number(ds, vrow, "Intercept")));
+        try std.testing.expect(std.math.isNan(number(ds, vrow, "_RMSE_")));
+        for ([_][]const u8{ "x", "z" }) |name| try close(vifs[i], number(ds, vrow, name));
+        for (betas[i], [_][]const u8{ "Intercept", "x", "z" }) |want, name| try close(want, number(ds, brow, name));
+        try close(rmses[i], number(ds, brow, "_RMSE_"));
+    }
+    try std.testing.expect(!d.hasErrors());
+    try execute(a, &lib, &d, "proc reg data=ipc_sample pcomit=1 outest=single noprint; model y=x z; run;");
+    const single = lib.find("single").?;
+    try std.testing.expectEqual(@as(usize, 2), single.rows.items.len);
+    try std.testing.expectEqualStrings("IPC", text(single, 1, "_TYPE_"));
+}
+
+test "REG005 PCOMIT invalid counts and unsupported combinations report captured diagnostics" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    try ipcSample(a, &lib);
+    for ([_][]const u8{
+        "proc reg data=ipc_sample pcomit=.5 outest=bad noprint; model y=x z; run;",
+        "proc reg data=ipc_sample pcomit=-1 outest=bad noprint; model y=x z; run;",
+        "proc reg data=ipc_sample pcomit=0 to 2 by 0 outest=bad noprint; model y=x z; run;",
+    }) |source| {
+        var d = diag.Diagnostics.init(a);
+        diag.resetGap();
+        defer diag.resetGap();
+        try std.testing.expectError(error.ParseError, execute(a, &lib, &d, source));
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try std.testing.expect(lib.find("bad") == null);
+    }
+    for ([_][]const u8{
+        "proc reg data=ipc_sample pcomit=3 outest=bad noprint; model y=x z; run;",
+        "proc reg data=ipc_sample pcomit=1 ridge=.1 outest=bad noprint; model y=x z; run;",
+        "proc reg data=ipc_sample pcomit=1 covout outest=bad noprint; model y=x z; run;",
+        "proc reg data=ipc_sample pcomit=1 outest=bad noprint; model y=x z / noint; run;",
+    }) |source| {
+        var d = diag.Diagnostics.init(a);
+        diag.resetGap();
+        defer diag.resetGap();
+        try std.testing.expectError(error.ParseError, execute(a, &lib, &d, source));
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try std.testing.expect(lib.find("bad") == null);
+    }
+}
+
+test "REG005 repeated-eigenvalue IPC gap preserves existing OUTEST and severity" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var d = diag.Diagnostics.init(a);
+    try ipcSample(a, &lib);
+    const input = lib.find("ipc_sample").?;
+    const x = [_]f64{ -1, -1, 1, 1 };
+    const z = [_]f64{ -1, 1, -1, 1 };
+    for (input.rows.items, 0..) |old, i| {
+        const row = try a.dupe(Value, old);
+        input.rows.items[i] = row;
+        row[0] = .{ .num = x[i] };
+        row[1] = .{ .num = z[i] };
+    }
+    const prior = try sample(a, &lib, "prior", 1, 1);
+    diag.resetGap();
+    defer diag.resetGap();
+    try std.testing.expectError(error.ParseError, execute(a, &lib, &d, "proc reg data=ipc_sample pcomit=1 outest=prior noprint; model y=x z; run;"));
+    try std.testing.expect(d.hasErrors());
+    try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+    try std.testing.expect(lib.find("prior").? == prior);
+    try std.testing.expect(std.mem.indexOf(u8, d.list.items[d.list.items.len - 1].message, "repeated eigenvalue") != null);
+}
+
+test "STAT-DATASET-005 TYPE=EST reserved variables labels lengths and symmetric COV block" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var d = diag.Diagnostics.init(a);
+    const ds_in = try a.create(data.Dataset);
+    ds_in.* = data.Dataset.init(a, "s");
+    for ([_][]const u8{ "x", "z", "y" }) |n| _ = try ds_in.addColumn(n, .num);
+    ds_in.columns.items[1].label = "Zed label";
+    const xs = [_]f64{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+    const zs = [_]f64{ 1, 1, 2, 1, 3, 2, 4, 3, 5, 3, 5, 4 };
+    const ys = [_]f64{ 4, 6, 7, 9, 13, 12, 17, 19, 20, 23, 25, 24 };
+    for (xs, zs, ys) |x, z, y| try ds_in.appendRow(&.{ .{ .num = x }, .{ .num = z }, .{ .num = y } });
+    try lib.put("s", ds_in);
+    try execute(a, &lib, &d, "proc reg data=s outest=est covout noprint; model y=x z; run; quit;");
+    const ds = lib.find("est").?;
+    try std.testing.expectEqualStrings("EST", ds.ds_type.?);
+    // SAS 9.4M9 PROC CONTENTS of this OUTEST= set (tests/corpus/stat_dataset005_reg_est).
+    const names = [_][]const u8{ "_MODEL_", "_TYPE_", "_NAME_", "_DEPVAR_", "_RMSE_", "Intercept", "x", "z", "y" };
+    const lens = [_]usize{ 32, 8, 9, 9, 8, 8, 8, 8, 8 };
+    const labels = [_]?[]const u8{ "Label of model", "Type of statistics", "Variable names for rows of estimated COV", "Dependent variable", "Root mean squared error", "Intercept", null, "Zed label", null };
+    try std.testing.expectEqual(names.len, ds.columns.items.len);
+    for (names, lens, labels, ds.columns.items) |name, len, label, column| {
+        try std.testing.expectEqualStrings(name, column.name);
+        try std.testing.expectEqual(len, column.len.?);
+        if (label) |l| try std.testing.expectEqualStrings(l, column.label.?) else try std.testing.expect(column.label == null);
+    }
+    try std.testing.expectEqual(@as(usize, 4), ds.rows.items.len);
+    // Exact rationals (independent normal equations): b = (787/590, 2681/1475, 1841/2950),
+    // MSE = 17843/13275, COV = (X'X)^-1 * MSE.
+    try close(787.0 / 590.0, number(ds, 0, "Intercept"));
+    try close(2681.0 / 1475.0, number(ds, 0, "x"));
+    try close(1841.0 / 2950.0, number(ds, 0, "z"));
+    try close(@sqrt(17843.0 / 13275.0), number(ds, 0, "_RMSE_"));
+    const cov = [3][3]f64{
+        .{ 303331.0 / 522150.0, -17843.0 / 870250.0, -463918.0 / 3916125.0 },
+        .{ -17843.0 / 870250.0, 1266853.0 / 39161250.0, -874307.0 / 13053750.0 },
+        .{ -463918.0 / 3916125.0, -874307.0 / 13053750.0, 2551549.0 / 13053750.0 },
+    };
+    const cols = [_][]const u8{ "Intercept", "x", "z" };
+    for (0..3) |j| {
+        try std.testing.expectEqualStrings(cols[j], text(ds, j + 1, "_NAME_"));
+        try std.testing.expect(std.math.isNan(number(ds, j + 1, "y")));
+        for (0..3) |k| {
+            try close(cov[j][k], number(ds, j + 1, cols[k]));
+            // Symmetric matrix: bit-equal mirror entries.
+            try std.testing.expectEqual(number(ds, j + 1, cols[k]), number(ds, k + 1, cols[j]));
+        }
+    }
+    try std.testing.expect(!d.hasErrors());
 }
