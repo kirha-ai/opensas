@@ -18,6 +18,16 @@ what it changes.
 
 ---
 
+## GitHub issues
+
+- [DOING @dev1] ISS-libref (GH#67, oracle, P2) — `%sysfunc(libref(x))` fails rc 1 "function libref() is not supported yet". EXPECTED (SAS 9.4 run 2026-11-30): 0 for WORK, SASHELP (any case) and an assigned libref; 70006 for an unassigned name and for a name over 8 characters (the report's -70004 is wrong). Update docs/sas-functions.md. (likely: src/functions.zig)
+- [DOING @dev1] ISS-nocardimage (GH#65, oracle, P2) — `options nocardimage;` is "not recognized" rc 1 and every later step is skipped. EXPECTED: accepted silently (SAS 9.4 `getoption(cardimage)` = NOCARDIMAGE, long DATALINES kept, status 0). CARDIMAGE and ERRORABEND change behaviour: fail as unimplemented (rc 2), not "not recognized". (likely: src/main.zig isInertOption)
+- [DOING @dev1] ISS-datasetsnowarn (GH#66, oracle, P2) — `proc datasets lib=work nolist nowarn; delete tmp_: nosuch:;` fails rc 2 "option nowarn is not supported"; NOPRINT likewise. EXPECTED (SAS 9.4 run 2026-11-30): both accepted, status 0, members deleted; without NOWARN SAS logs a NOTE ("The file WORK.X (memtype=DATA) was not found, but appears on a DELETE statement.") where opensas writes a WARNING. (likely: src/proc.zig isDatasetsGapOption/runDatasets)
+- [DOING @dev2] ISS-sqlintomod (GH#64, oracle, P1 silent-wrong) — PROC SQL `SELECT INTO`: TRIMMED, NOTRIM, per-target SEPARATED BY and open range `:v1-` fail rc 2; and WITHOUT a modifier a single-value target is silently trimmed. EXPECTED (SAS 9.4 runs 2026-11-30): `count(*) into :n` -> "       2", a $6 value 'x' -> "x     ", TRIMMED trims; ranges and SEPARATED BY trim by default, NOTRIM keeps blanks; `:v1-:v2 trimmed`, `separated by ',' trimmed` and `into :p notrim` (single value) are syntax errors (the report is wrong on the first). (likely: src/sql.zig parseQuery/writeInto)
+- [DOING @dev3] ISS-comparesysinfo (GH#68, oracle, P1) — PROC COMPARE rejects NOPRINT (rc 2) and never sets &SYSINFO. EXPECTED bits (SAS 9.4 run 2026-11-30): 0 equal, 8 format, 32 label, 64 base-only obs, 128 compare-only obs, 1024 base-only var, 2048 compare-only var, 4096 unequal value, 8192 type conflict (the report's 256/512/1024 mapping is wrong); a following DATA step reset it to 0. opensas today does not detect label/format/length differences: any bit not reliably detected must fail loud, SYSINFO must never read 0 where SAS reports a difference. (likely: src/proc.zig runCompare)
+
+---
+
 ## Base SAS statistics completion — CORR / FREQ / UNIVARIATE
 
 Reference: Base SAS 9.4 Procedures Guide, Statistical Procedures, Sixth Edition;
