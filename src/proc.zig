@@ -6599,7 +6599,7 @@ fn joinFmt(arena: std.mem.Allocator, toks: []const Token) ![]const u8 {
 /// the user's typo (rc 1). Closed set from the "Summary of Optional
 /// Arguments" (printed pp. 578-579, === pdf 627/628 ===).
 fn isDatasetsGapOption(kw: []const u8) bool {
-    inline for (.{ "alter", "encryptkey", "force", "gennum", "noprint", "pw", "read" }) |opt|
+    inline for (.{ "alter", "encryptkey", "force", "gennum", "pw", "read" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -6630,12 +6630,19 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     // statement and RUN group still run (status 0). It does NOT cover MODIFY —
     // SAS still errors there — nor anything else below, which stays loud.
     var nowarn = false;
+    // NOPRINT (GH#66, SAS 9.4 runs): accepted, status 0; it suppresses the
+    // CONTENTS statement's listing for the whole step. DELETE's not-found NOTE
+    // is NOT affected (that is NOWARN's job).
+    var noprint = false;
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (tkKw(toks[i], "kill")) {
             kill = true;
             i += 1;
         } else if (tkKw(toks[i], "nowarn")) {
             nowarn = true;
+            i += 1;
+        } else if (tkKw(toks[i], "noprint")) {
+            noprint = true;
             i += 1;
         } else if ((tkKw(toks[i], "library") or tkKw(toks[i], "lib")) and
             i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .name)
@@ -6672,8 +6679,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // SPLIT: the PROC DATASETS statement's "Summary of Optional
             // Arguments" closes the set (printed pp. 578-579,
             // === pdf 627/628 ===): KILL/LIBRARY=/NOLIST/DETAILS/NODETAILS/
-            // MEMTYPE=/NOWARN are handled, so ALTER=/ENCRYPTKEY=/FORCE/GENNUM=/
-            // NOPRINT/PW=/READ= are the recognized gaps (rc 2); any
+            // MEMTYPE=/NOWARN/NOPRINT are handled, so ALTER=/ENCRYPTKEY=/FORCE/
+            // GENNUM=/PW=/READ= are the recognized gaps (rc 2); any
             // other name is the user's typo (rc 1).
             if (isDatasetsGapOption(toks[i].text))
                 return failGap(diags, toks[i].line, "PROC DATASETS: option {s} is not supported", .{toks[i].text});
@@ -6940,7 +6947,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // printOneContents standalone CONTENTS uses. But OUT= CREATES a dataset
             // a later step reads and we don't build it → fail LOUD, never a silent
             // drop (a downstream "not found" with no cause) (GAP-datasetscontents-loud).
-            var has_noprint = false;
+            var has_noprint = noprint; // the PROC statement's NOPRINT covers every CONTENTS (GH#66)
             var has_out = false;
             var data_name: ?[]const u8 = null;
             for (stmt[1..], 1..) |tk, k| {
@@ -11453,6 +11460,8 @@ test "PROC DATASETS CONTENTS: NOPRINT no-op; non-NOPRINT prints the listing; OUT
         .{ .src = "proc datasets lib=work nolist; contents data=d; quit;", .wants_err = false, .wants_listing = true },
         // OUT=: would create a dataset a later step reads → fail loud (captured).
         .{ .src = "proc datasets lib=work nolist; contents data=d out=c noprint; quit;", .wants_err = true, .wants_listing = false },
+        // GH#66: NOPRINT on the PROC statement suppresses the listing too (SAS run).
+        .{ .src = "proc datasets lib=work nolist noprint; contents data=d; quit;", .wants_err = false, .wants_listing = false },
     };
     for (cases) |c| {
         var diags = diag.Diagnostics.init(a);
@@ -16878,11 +16887,12 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         runAppend(.{ .arena = a, .lib = &lib, .diags = &d }, toks) catch {};
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    { // DATASETS header: NOPRINT is documented (rc 2); `kll` is a typo (rc 1)
+    { // DATASETS header: FORCE is documented (rc 2); `kll` is a typo (rc 1).
+        // (NOPRINT was the pinned gap until GH#66 implemented it.)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc datasets library=work noprint nolist; run; quit;", &d);
+        const toks = try lex.tokenize(a, "proc datasets library=work force nolist; run; quit;", &d);
         try t.expectError(error.ParseError, runDatasets(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
