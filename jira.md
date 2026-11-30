@@ -18,13 +18,15 @@ what it changes.
 
 ---
 
-## GitHub issues
+## Found while fixing GitHub issues
 
-- [DOING @dev3] ISS-comparesysinfo (GH#68, oracle, P1) — PROC COMPARE rejects NOPRINT (rc 2) and never sets &SYSINFO. EXPECTED bits (SAS 9.4 run 2026-11-30): 0 equal, 8 format, 32 label, 64 base-only obs, 128 compare-only obs, 1024 base-only var, 2048 compare-only var, 4096 unequal value, 8192 type conflict (the report's 256/512/1024 mapping is wrong); a following DATA step reset it to 0. opensas today does not detect label/format/length differences: any bit not reliably detected must fail loud, SYSINFO must never read 0 where SAS reports a difference. (likely: src/proc.zig runCompare)
 - [TODO] BUG-sysfuncifc (qa, oracle, P1 silent-wrong) — `%sysfunc(ifc(2=2,yes,no))` returns `no` with only a NOTE and status 0; SAS returns `yes` (found at GH#64, reproduced 2026-11-30). (likely: src/macro.zig %sysfunc argument evaluation)
 - [TODO] BUG-best8small (qa, oracle, P2 silent-wrong) — BEST8. of 0.000012345 prints `1.235E-5`; SAS prints `0.000012` (found at GH#64). (likely: src/format.zig)
 - [TODO] BUG-leadingblanks (qa, oracle, P2 silent-wrong) — the PROC PRINT listing keeps a character value's leading blanks where SAS left-aligns it, and named PUT `y= $char10.` keeps them where SAS prints `y=2` (found at GH#64). (likely: src/proc.zig, PUT in src/exec.zig)
 - [TODO] BUG-sqlintoprint (qa, P2) — `SELECT ... INTO` without NOPRINT prints the listing in SAS; opensas suppresses it. (likely: src/sql.zig)
+- [TODO] GAP-sysinfometa (qa, silent-wrong) — procedure outputs other than the MEANS and FREQ ones may lack the label, TYPE=, format or informat SAS attaches, so `PROC COMPARE` against a copy can read &SYSINFO lower than SAS on bits 1/2/4/8/32 (GH#68 follow-up). (likely: output data set producers in src/proc.zig, src/stat/)
+- [TODO] GAP-charlenunknown (qa) — character length is unrecorded for keyword-form MEANS output with CLASS, PROC RANK and CONTENTS OUT=, SQL computed columns, ARRAY `$w` elements and similar; `PROC COMPARE` then warns and sets bit 16 although the data sets may be identical (GH#68 follow-up). (likely: those producers)
+- [TODO] GAP-comparemore (qa, oracle) — unsorted ID input and `ID ... NOTSORTED/DESCENDING`, BY-variable SYSINFO bits and `METHOD=RELATIVE(delta)` are fail-loud; SAS resets &SYSINFO when the next step is read, opensas later; OUT= layout differs (SAS: DIF rows by default, `_TYPE_ _OBS_` first). (likely: src/proc.zig runCompare, src/macro.zig)
 
 ---
 
