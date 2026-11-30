@@ -93,6 +93,8 @@ pub const Options = struct {
     key_levels: []const []const u8 = &.{},
     key_move: bool = true,
     inference: inference_parse.Options = .{},
+    plots: @import("univ_summary_plots.zig").Request = .{},
+    plot_boxes: ?*std.ArrayList(@import("univ_summary_plots.zig").BoxRecord) = null,
     source: ?*Dataset = null,
     nobs_source: ?*Dataset = null,
     source_rows: std.AutoHashMapUnmanaged(usize, []const Value) = .empty,
@@ -245,6 +247,7 @@ pub const Options = struct {
     /// and the WEIGHT statement are known, regardless of their source order.
     pub fn applyAll(self: *Options, a: Allocator, weighted: bool) !void {
         if (!self.all) return;
+        self.plots.requested = true; // ALL includes PLOT (p.300)
         self.freq = true;
         self.modes = true;
         if (!self.explicit_nextrval) self.nextrval = 5;
@@ -261,6 +264,7 @@ pub const Options = struct {
     }
     pub fn parse(self: *Options, a: Allocator, d: *diag.Diagnostics, t: []const Token, i: *usize) diag.Error!bool {
         if (try self.inference.parse(a, d, t, i)) return true;
+        if (try self.plots.parse(d, t, i)) return true;
         const key = t[i.*].text;
         inline for (.{ "freq", "modes", "idout", "exclnpwgt", "all" }) |f| {
             if (eq(key, f)) {

@@ -1,0 +1,749 @@
+//! PROC UNIVARIATE PLOTS option (Statistical Procedures pp.303-305, 421-422).
+//! With ODS Graphics the panel is one native SVG (horizontal histogram, box
+//! plot, normal probability plot). Otherwise it is the legacy line printer
+//! panel: stem-and-leaf plot or horizontal bar chart, box plot and normal
+//! probability plot.
+//!
+//! The manual describes the line printer panel only in outline. Its layout
+//! rules below were established on SAS 9.4M9 listings (FEAT-base-stat-graphics):
+//! 2,079 integer samples (n = 2..1000, ranges 2..64), 72 scaled and shifted
+//! samples, 64 skewed samples, 1,617 PLOTSIZE= runs (8..200) and PAGESIZE=
+//! 15..45 all reproduce byte for byte. Each rule cites the evidence it rests on.
+const std = @import("std");
+const diag = @import("../diag.zig");
+const proc = @import("../proc.zig");
+const format = @import("../format.zig");
+const f = @import("../functions.zig");
+const Token = @import("../lexer.zig").Token;
+const Column = @import("../dataset.zig").Column;
+const svg = @import("graphics_svg.zig");
+const ann = @import("univ_graph_annotations.zig");
+const values = @import("univ_distribution_values.zig");
+const A = std.mem.Allocator;
+const W = std.Io.Writer;
+const eq = std.ascii.eqlIgnoreCase;
+
+pub const Request = struct {
+    requested: bool = false,
+    plotsize: ?usize = null,
+    nobyplot: bool = false,
+    title: ann.Title = .default,
+    title2: ?[]const u8 = null,
+    footnote: ?[]const u8 = null,
+    footnote2: ?[]const u8 = null,
+    /// One-based BY group of the block being listed; null without BY.
+    by_number: ?usize = null,
+
+    /// PLOTS | PLOT <(plot-options)>, PLOTSIZE=n and NOBYPLOT.
+    pub fn parse(self: *Request, d: *diag.Diagnostics, t: []const Token, i: *usize) diag.Error!bool {
+        const key = t[i.*].text;
+        if (eq(key, "nobyplot")) {
+            self.nobyplot = true;
+            i.* += 1;
+            return true;
+        }
+        if (eq(key, "plotsize")) {
+            if (t[i.* + 1].tag != .eq or t[i.* + 2].tag != .number) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: PLOTSIZE= requires a number of rows", .{});
+            self.plotsize = std.fmt.parseInt(usize, t[i.* + 2].text, 10) catch return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: PLOTSIZE= requires a nonnegative integer", .{});
+            i.* += 3;
+            return true;
+        }
+        if (!eq(key, "plots") and !eq(key, "plot")) return false;
+        self.requested = true;
+        i.* += 1;
+        if (t[i.*].tag != .lparen) return true;
+        i.* += 1;
+        while (t[i.*].tag != .rparen) {
+            if (t[i.*].tag != .name) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: expected a PLOTS option", .{});
+            const option = t[i.*].text;
+            // SSPLOT(...) styles the side-by-side box plots, which this build
+            // does not draw with their own titles yet.
+            if (eq(option, "ssplot")) return proc.failGap(d, t[i.*].line, "PROC UNIVARIATE: PLOTS(SSPLOT(...)) options are not supported", .{});
+            if (t[i.* + 1].tag != .eq) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: PLOTS option {s} requires a value", .{option});
+            const value = t[i.* + 2];
+            if (eq(option, "odstitle")) {
+                self.title = try ann.Title.parse(d, value);
+            } else if (eq(option, "odstitle2") or eq(option, "odsfootnote") or eq(option, "odsfootnote2")) {
+                // TITLE2/FOOTNOTE/FOOTNOTE1/FOOTNOTE2 name global statements
+                // this procedure context does not carry.
+                if (value.tag != .string) return proc.failGap(d, value.line, "PROC UNIVARIATE: {s}={s} is not supported; specify a quoted string", .{ option, value.text });
+                if (eq(option, "odstitle2")) self.title2 = value.text else if (eq(option, "odsfootnote")) self.footnote = value.text else self.footnote2 = value.text;
+            } else return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: unknown PLOTS option {s}", .{option});
+            i.* += 3;
+        }
+        i.* += 1;
+        return true;
+    }
+};
+
+/// One analysis cell: nonmissing values in ascending order (FREQ expanded)
+/// with the statistics the listing already reports for it.
+pub const Sample = struct {
+    sorted: []const f64,
+    mean: f64,
+    std_dev: f64,
+    q1: f64,
+    median: f64,
+    q3: f64,
+
+    fn drawable(self: Sample) bool {
+        return self.sorted.len >= 2 and self.sorted[0] < self.sorted[self.sorted.len - 1];
+    }
+};
+
+/// Round to the nearest integer, exact halves to the even one ("a variable
+/// value of 3.15 has a stem value of 3 and a leaf value of 2", p.422).
+fn roundHalfEven(x: f64) f64 {
+    const lo = @floor(x);
+    const frac = x - lo;
+    if (@abs(frac - 0.5) < 1e-9) return if (@mod(lo, 2) == 0) lo else lo + 1;
+    return if (frac > 0.5) lo + 1 else lo;
+}
+
+fn normalQuantile(p: f64) f64 {
+    return f.distQuantile(.normal, p, &.{}).?;
+}
+
+fn best(a: A, x: f64, comptime spec: []const u8) ![]const u8 {
+    return std.mem.trim(u8, try format.apply(a, .{ .num = x }, spec), " ");
+}
+
+/// Row scale of the line printer panel. Rows are `step` wide; a stem-and-leaf
+/// row holds the leaf integers L (value / leaf_unit, rounded half-even) whose
+/// magnitude falls in one `step_leaves` block, negative values mirrored below
+/// a separate "-0" row.
+const Scale = struct {
+    step: f64,
+    leaf_unit: f64,
+    step_leaves: f64,
+    /// Power of ten of the stem unit ("Multiply Stem.Leaf by 10**e").
+    exponent: i32,
+
+    /// The smallest step in 1, 2, 5 x 10**j whose range/step does not exceed
+    /// rows - 1. A step of 5 x 10**j splits each stem of 10**(j+1) into two
+    /// rows; a step of 2 x 10**j joins two stems of 10**j into one row.
+    fn choose(range: f64, max_rows: usize) Scale {
+        const limit = @as(f64, @floatFromInt(max_rows - 1)) + 1e-9;
+        var j: i32 = @as(i32, @intFromFloat(@floor(@log10(range)))) - 3;
+        while (true) : (j += 1) {
+            const decade = std.math.pow(f64, 10, @floatFromInt(j));
+            for ([_]f64{ 1, 2, 5 }) |m| {
+                if (range / (m * decade) > limit) continue;
+                if (m == 5) return .{ .step = m * decade, .leaf_unit = decade, .step_leaves = 5, .exponent = j + 1 };
+                return .{ .step = m * decade, .leaf_unit = decade / 10, .step_leaves = if (m == 2) 20 else 10, .exponent = j };
+            }
+        }
+    }
+
+    fn leaf(self: Scale, v: f64) f64 {
+        return roundHalfEven(@abs(v) / self.leaf_unit);
+    }
+
+    /// Row of the rounded leaf value: stems, box plot and bar chart-free panels.
+    fn leafRow(self: Scale, v: f64) i64 {
+        const block: i64 = @intFromFloat(@floor(self.leaf(v) / self.step_leaves));
+        return if (v < 0) -1 - block else block;
+    }
+
+    /// Row of the unrounded value: [k step, (k + 1) step).
+    fn rawRow(self: Scale, v: f64) i64 {
+        var t = v / self.leaf_unit;
+        if (@abs(t - @round(t)) < 1e-9 * @max(1, @abs(t))) t = @round(t);
+        return @intFromFloat(@floor(t / self.step_leaves));
+    }
+};
+
+const Glyph = [7]u8;
+
+/// Rows between labelled axis ticks for `intervals` row intervals, or null
+/// for an unlabelled axis. SAS labels every (intervals / m)-th row for the
+/// first m in 10, 2, 5, 9, 3, 7, 1 that divides the intervals and leaves at
+/// least two rows per tick (every interval count 1..28 and 60 larger ones up
+/// to 195 observed; a two-row plot carries no label).
+fn tickSpacing(intervals: usize) ?usize {
+    for ([_]usize{ 10, 2, 5, 9, 3, 7, 1 }) |m| {
+        if (intervals % m == 0 and intervals / m >= 2) return intervals / m;
+    }
+    return null;
+}
+
+fn pad(a: A, out: *std.ArrayList(u8), text: []const u8, width: usize, right: bool) !void {
+    if (right) try out.appendNTimes(a, ' ', width -| text.len);
+    try out.appendSlice(a, text);
+    if (!right) try out.appendNTimes(a, ' ', width -| text.len);
+}
+
+fn ruler(a: A, out: *std.ArrayList(u8), width: usize) !void {
+    for (0..width) |i| try out.append(a, if (i % 5 == 4) '+' else '-');
+}
+
+/// Largest row count the plots may use. PLOTSIZE=n (at least 8) leaves three
+/// lines for the heading and axis; the default is half the sample size, kept
+/// between 10 and 27. A page shorter than the plots lowers it to PAGESIZE - 7.
+fn rowLimit(n: usize, plotsize: ?usize, pagesize: usize) usize {
+    var rows: usize = if (plotsize) |size| @max(size, 8) - 3 else std.math.clamp(n / 2, 10, 27);
+    if (pagesize != 0) rows = @min(rows, @max(pagesize, 15) - 7);
+    return rows;
+}
+
+pub const Unsupported = enum { tiny_scale, magnitude };
+
+pub const Panel = union(enum) {
+    /// A single value or a constant sample: SAS creates no Plots table.
+    none,
+    text: []const u8,
+    unsupported: Unsupported,
+};
+
+/// The legacy line printer panel, each line ending in a newline.
+pub fn linePrinter(a: A, sample: Sample, linesize: usize, pagesize: usize, plotsize: ?usize) !Panel {
+    if (!sample.drawable()) return .none;
+    const x = sample.sorted;
+    const n = x.len;
+    const scale = Scale.choose(x[n - 1] - x[0], rowLimit(n, plotsize, pagesize));
+    // SAS 9.4M9 collapses the probability plot of a 1E-15-scale sample into
+    // one row; the scale at which that starts is not established.
+    if (scale.step < 1e-8) return .{ .unsupported = .tiny_scale };
+    // Row boundaries then depend on the ninth significant digit, where SAS
+    // 9.4M9 placed points of a negative 1.2E7-scale sample by rounding error.
+    if (@max(@abs(x[0]), @abs(x[n - 1])) / scale.leaf_unit > 1e8) return .{ .unsupported = .magnitude };
+
+    // A row with more than 48 leaves turns the stem-and-leaf plot into a
+    // horizontal bar chart, which counts unrounded values.
+    var top = scale.leafRow(x[n - 1]);
+    var bottom = @min(scale.leafRow(x[0]), scale.rawRow(x[0]));
+    var bars = false;
+    {
+        var run: usize = 0;
+        var previous: ?i64 = null;
+        for (x) |v| {
+            const row = scale.leafRow(v);
+            run = if (previous != null and previous.? == row) run + 1 else 1;
+            previous = row;
+            if (run > 48) bars = true;
+        }
+    }
+    if (bars) {
+        top = scale.rawRow(x[n - 1]);
+        bottom = scale.rawRow(x[0]);
+    }
+    const count: usize = @intCast(top - bottom + 1);
+    const Row = struct { leaves: std.ArrayList(u8) = .empty, n: usize = 0, box: Glyph = "       ".*, grid: [51]u8 = @splat(' ') };
+    const rows = try a.alloc(Row, count);
+    for (rows) |*row| row.* = .{};
+    const at = struct {
+        fn index(first: i64, row: i64) usize {
+            return @intCast(first - row);
+        }
+    }.index;
+    const boxRow = struct {
+        fn of(s: Scale, as_bars: bool, v: f64) i64 {
+            return if (as_bars) s.rawRow(v) else s.leafRow(v);
+        }
+    }.of;
+    for (x) |v| {
+        const row = &rows[at(top, boxRow(scale, bars, v))];
+        row.n += 1;
+        if (!bars) try row.leaves.append(a, '0' + @as(u8, @intFromFloat(@mod(scale.leaf(v), 10))));
+    }
+
+    // Box plot. Fences lie 1.5 interquartile ranges beyond the box and are
+    // inclusive; beyond them '0' marks a value within 3 ranges and '*' one
+    // farther out, the lowest value in a row deciding its mark.
+    const iqr = sample.q3 - sample.q1;
+    const slack = 1e-12 * @max(1, @max(@abs(sample.q1), @abs(sample.q3)));
+    const low_fence = sample.q1 - 1.5 * iqr - slack;
+    const high_fence = sample.q3 + 1.5 * iqr + slack;
+    var low = x[0];
+    var high = x[n - 1];
+    for (x) |v| if (v >= low_fence) {
+        low = v;
+        break;
+    };
+    for (0..n) |k| if (x[n - 1 - k] <= high_fence) {
+        high = x[n - 1 - k];
+        break;
+    };
+    const q1_row = boxRow(scale, bars, sample.q1);
+    const q3_row = boxRow(scale, bars, sample.q3);
+    const median_row = boxRow(scale, bars, sample.median);
+    const whisker_top = @max(boxRow(scale, bars, high), q3_row);
+    var row = @max(boxRow(scale, bars, low), bottom);
+    while (row <= @min(whisker_top, top)) : (row += 1) rows[at(top, row)].box[3] = '|';
+    row = @max(q1_row, bottom);
+    while (row <= @min(q3_row, top)) : (row += 1) rows[at(top, row)].box = "|     |".*;
+    // The upper edge overprints a median in its row; the median overprints
+    // the lower edge.
+    for ([_]struct { i64, []const u8 }{ .{ q1_row, "+-----+" }, .{ median_row, "*-----*" }, .{ q3_row, "+-----+" } }) |edge| {
+        if (edge[0] >= bottom and edge[0] <= top) rows[at(top, edge[0])].box = edge[1][0..7].*;
+    }
+    // A mean above the upper whisker is printed in the bottom row (SAS 9.4M9;
+    // a mean below the lower whisker keeps its own row).
+    var mean_row = boxRow(scale, bars, sample.mean);
+    if (mean_row > whisker_top) mean_row = bottom;
+    if (mean_row >= bottom and mean_row <= top) rows[at(top, mean_row)].box[3] = '+';
+    {
+        var marked: ?i64 = null;
+        for (x) |v| {
+            if (v >= low_fence and v <= high_fence) continue;
+            const r = boxRow(scale, bars, v);
+            if (marked != null and marked.? == r) continue;
+            marked = r;
+            const far = v < sample.q1 - 3 * iqr - slack or v > sample.q3 + 3 * iqr + slack;
+            rows[at(top, r)].box = if (far) "   *   ".* else "   0   ".*;
+        }
+    }
+
+    // Normal probability plot: 51 columns span -2.5..2.5 normal quantiles.
+    // '+' traces mean + std z; '*' marks each ordered value at the quantile
+    // of (i - 3/8) / (n + 1/4), in the row of its unrounded value.
+    for (0..51) |c| {
+        const y = sample.mean + sample.std_dev * (@as(f64, @floatFromInt(c)) / 10 - 2.5);
+        const r = scale.rawRow(y);
+        if (r >= bottom and r <= top) rows[at(top, r)].grid[c] = '+';
+    }
+    for (x, 1..) |v, rank| {
+        const z = normalQuantile((@as(f64, @floatFromInt(rank)) - 0.375) / (@as(f64, @floatFromInt(n)) + 0.25));
+        const c: usize = @intFromFloat(std.math.clamp(roundHalfEven(10 * (z + 2.5)), 0, 50));
+        rows[at(top, std.math.clamp(scale.rawRow(v), bottom, top))].grid[c] = '*';
+    }
+
+    // Left block: one heading line, the rows, the ruler and a footnote line.
+    var left: std.ArrayList([]const u8) = .empty;
+    const spacing = tickSpacing(count - 1);
+    var width: usize = 20;
+    var per_star: usize = 1;
+    if (bars) {
+        var most: usize = 0;
+        for (rows) |r| most = @max(most, r.n);
+        per_star = (most + 47) / 48;
+        width = @max(width, (most + per_star - 1) / per_star);
+    } else for (rows) |r| {
+        width = @max(width, r.leaves.items.len);
+    }
+    {
+        var line: std.ArrayList(u8) = .empty;
+        if (bars) {
+            try line.appendNTimes(a, ' ', 7 + (width - 9) / 2);
+            try line.appendSlice(a, "Histogram");
+        } else try line.appendSlice(a, "   Stem Leaf");
+        try line.appendNTimes(a, ' ', 13 + width - line.items.len);
+        try line.appendSlice(a, "#  Boxplot");
+        try left.append(a, line.items);
+    }
+    for (rows, 0..) |r, k| {
+        var line: std.ArrayList(u8) = .empty;
+        const this: i64 = top - @as(i64, @intCast(k));
+        if (bars) {
+            if (spacing != null and k % spacing.? == 0) {
+                try pad(a, &line, try best(a, (@as(f64, @floatFromInt(this)) + 0.5) * scale.step, "BEST8."), 7, true);
+                try line.append(a, '+');
+            } else try line.appendSlice(a, "       .");
+            const before = line.items.len;
+            try line.appendNTimes(a, '*', (r.n + per_star - 1) / per_star);
+            try line.appendNTimes(a, ' ', width - (line.items.len - before));
+        } else {
+            const magnitude: f64 = @floatFromInt(if (this < 0) -this - 1 else this);
+            const stem = @floor(magnitude * scale.step_leaves / 10);
+            // Stems wider than the seven-column field print in BEST7.
+            var text = try std.fmt.allocPrint(a, "{s}{d}", .{ if (this < 0) "-" else "", @as(i64, @intFromFloat(stem)) });
+            if (text.len > 7) text = @constCast(try best(a, if (this < 0) -stem else stem, "BEST7."));
+            try pad(a, &line, text, 7, true);
+            try line.append(a, ' ');
+            try pad(a, &line, r.leaves.items, width, false);
+        }
+        try pad(a, &line, if (r.n == 0) "" else try std.fmt.allocPrint(a, "{d}", .{r.n}), 6, true);
+        try line.appendSlice(a, "  ");
+        try line.appendSlice(a, &r.box);
+        try left.append(a, line.items);
+    }
+    {
+        var line: std.ArrayList(u8) = .empty;
+        try line.appendNTimes(a, ' ', 8);
+        try ruler(a, &line, width);
+        try left.append(a, line.items);
+    }
+    try left.append(a, if (bars)
+        try std.fmt.allocPrint(a, "        * may represent up to {d} counts", .{per_star})
+    else if (scale.exponent != 0)
+        try std.fmt.allocPrint(a, "    Multiply Stem.Leaf by 10**{s}{d}", .{ if (scale.exponent > 0) "+" else "", scale.exponent })
+    else
+        "");
+
+    var right: std.ArrayList([]const u8) = .empty;
+    try right.append(a, (" " ** 23) ++ "Normal Probability Plot");
+    for (rows, 0..) |*r, k| {
+        var line: std.ArrayList(u8) = .empty;
+        const this: i64 = top - @as(i64, @intCast(k));
+        if (spacing != null and k % spacing.? == 0) {
+            try pad(a, &line, try best(a, (@as(f64, @floatFromInt(this)) + 0.5) * scale.step, "BEST8."), 8, true);
+            try line.append(a, '+');
+        } else try line.appendSlice(a, "        |");
+        try line.appendSlice(a, &r.grid);
+        try right.append(a, line.items);
+    }
+    try right.append(a, (" " ** 9) ++ ("+----" ** 10) ++ "+");
+    try right.append(a, (" " ** 13) ++ "-2        -1         0        +1        +2");
+
+    // The plots sit side by side when LINESIZE holds both (84 columns plus
+    // the leaf field), else the probability plot follows the footnote line
+    // and one blank line.
+    var out: std.ArrayList(u8) = .empty;
+    const beside = linesize >= 84 + width;
+    for (left.items, 0..) |line, k| {
+        var joined: std.ArrayList(u8) = .empty;
+        try joined.appendSlice(a, line);
+        if (beside) {
+            try joined.appendNTimes(a, ' ', (24 + width) -| line.len);
+            try joined.appendSlice(a, right.items[k]);
+        }
+        try out.appendSlice(a, std.mem.trimEnd(u8, joined.items, " "));
+        try out.append(a, '\n');
+    }
+    if (!beside) {
+        try out.append(a, '\n');
+        for (right.items) |line| {
+            try out.appendSlice(a, std.mem.trimEnd(u8, line, " "));
+            try out.append(a, '\n');
+        }
+    }
+    return .{ .text = out.items };
+}
+
+// ---- ODS Graphics panel ----
+
+const Frame = struct {
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    lo: f64,
+    hi: f64,
+    /// Position of a data value on the vertical axis.
+    fn py(self: Frame, v: f64) f64 {
+        return self.y1 - (self.y1 - self.y0) * (v - self.lo) / (self.hi - self.lo);
+    }
+};
+
+fn niceStep(span: f64, target: f64) f64 {
+    const raw = span / target;
+    const decade = std.math.pow(f64, 10, @floor(@log10(raw)));
+    for ([_]f64{ 1, 2, 5, 10 }) |m| if (m * decade >= raw) return m * decade;
+    return 10 * decade;
+}
+
+fn valueTicks(a: A, w: *W, frame: Frame) !void {
+    const step = niceStep(frame.hi - frame.lo, 6);
+    var v = @ceil(frame.lo / step) * step;
+    while (v <= frame.hi + 1e-9 * step) : (v += step) {
+        const y = frame.py(v);
+        try w.print("<path d=\"M{d:.2} {d:.2}h-5\"/><text x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"end\">{s}</text>", .{ frame.x0, y, frame.x0 - 9, y + 4, try svg.label(a, if (@abs(v) < 1e-9 * step) 0 else v) });
+    }
+}
+
+pub const Boxplot = struct {
+    q1: f64,
+    median: f64,
+    q3: f64,
+    mean: f64,
+    low: f64,
+    high: f64,
+    outliers: []const f64,
+
+    pub fn of(a: A, sample: Sample) !Boxplot {
+        const x = sample.sorted;
+        const iqr = sample.q3 - sample.q1;
+        const slack = 1e-12 * @max(1, @max(@abs(sample.q1), @abs(sample.q3)));
+        var result: Boxplot = .{ .q1 = sample.q1, .median = sample.median, .q3 = sample.q3, .mean = sample.mean, .low = x[0], .high = x[x.len - 1], .outliers = &.{} };
+        var outliers: std.ArrayList(f64) = .empty;
+        var seen_low = false;
+        for (x) |v| {
+            if (v < sample.q1 - 1.5 * iqr - slack or v > sample.q3 + 1.5 * iqr + slack) {
+                try outliers.append(a, v);
+                continue;
+            }
+            if (!seen_low) result.low = v;
+            seen_low = true;
+            result.high = v;
+        }
+        result.outliers = outliers.items;
+        return result;
+    }
+
+    fn draw(self: Boxplot, w: *W, frame: Frame, centre: f64, half: f64) !void {
+        try w.print("<g class=\"boxplot\" data-min=\"{d}\" data-q1=\"{d}\" data-median=\"{d}\" data-mean=\"{d}\" data-q3=\"{d}\" data-max=\"{d}\">", .{ self.low, self.q1, self.median, self.mean, self.q3, self.high });
+        try w.print("<path class=\"whisker\" d=\"M{d:.2} {d:.2}V{d:.2}M{d:.2} {d:.2}V{d:.2}M{d:.2} {d:.2}h{d:.2}M{d:.2} {d:.2}h{d:.2}\"/>", .{ centre, frame.py(self.high), frame.py(self.q3), centre, frame.py(self.q1), frame.py(self.low), centre - half / 2, frame.py(self.high), half, centre - half / 2, frame.py(self.low), half });
+        try w.print("<rect class=\"box\" x=\"{d:.2}\" y=\"{d:.2}\" width=\"{d:.2}\" height=\"{d:.2}\"/>", .{ centre - half, frame.py(self.q3), 2 * half, frame.py(self.q1) - frame.py(self.q3) });
+        try w.print("<path class=\"median\" d=\"M{d:.2} {d:.2}h{d:.2}\"/>", .{ centre - half, frame.py(self.median), 2 * half });
+        const my = frame.py(self.mean);
+        try w.print("<path class=\"mean\" d=\"M{d:.2} {d:.2}l5 5l-5 5l-5 -5z\"/>", .{ centre, my - 5 });
+        for (self.outliers) |v| try w.print("<circle class=\"outlier\" data-value=\"{d}\" cx=\"{d:.2}\" cy=\"{d:.2}\" r=\"2.5\"/>", .{ v, centre, frame.py(v) });
+        try w.writeAll("</g>");
+    }
+};
+
+const style = "<style>text{font:12px system-ui,sans-serif;fill:#1d2935}.heading{font-size:18px;font-weight:600}.axes path,.frame{stroke:#75808a;fill:none}.bar{fill:#dce9f5;stroke:#6d8298}.box{fill:#dce9f5;stroke:#355d88}.whisker,.median{stroke:#355d88;fill:none}.mean{fill:none;stroke:#355d88}.outlier,.point{fill:none;stroke:#355d88}.reference{stroke:#6d8298;stroke-width:1.8;fill:none}</style>";
+
+fn heading(w: *W, kind: []const u8, title: []const u8, width: f64, height: f64, request: Request) !void {
+    try w.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" viewBox=\"0 0 {d} {d}\" role=\"img\" data-kind=\"{s}\"><title>", .{ width, height, width, height, kind });
+    try svg.escaped(w, title);
+    try w.writeAll("</title>" ++ style);
+    try w.print("<rect width=\"100%\" height=\"{d}\" fill=\"white\"/><text class=\"heading\" x=\"{d}\" y=\"25\" text-anchor=\"middle\">", .{ height, width / 2 });
+    try svg.escaped(w, title);
+    try w.writeAll("</text>");
+    const notes = [_]struct { ?[]const u8, []const u8, f64 }{ .{ request.title2, "title2", 43 }, .{ request.footnote, "footnote", height - 20 }, .{ request.footnote2, "footnote2", height - 6 } };
+    for (notes) |note| if (note[0]) |text| {
+        try w.print("<text class=\"{s}\" x=\"{d}\" y=\"{d}\" text-anchor=\"{s}\">", .{ note[1], if (note[2] < 50) width / 2 else 12, note[2], if (note[2] < 50) "middle" else "start" });
+        try svg.escaped(w, text);
+        try w.writeAll("</text>");
+    };
+}
+
+/// "Distribution and Probability Plot" (Output 4.5.1, p.478): the HISTOGRAM
+/// statement's default bins drawn horizontally, a box plot on the same value
+/// axis, and the ordered values against normal quantiles with the
+/// mean + std z reference line.
+pub fn panel(a: A, d: *diag.Diagnostics, column: Column, sample: Sample, request: Request, global_title: ?[]const u8) diag.Error![]const u8 {
+    const binning = @import("univ_histogram_bins.zig");
+    const histogram = @import("univ_histogram_output.zig");
+    const x = sample.sorted;
+    const plan = try binning.determine(a, d, &.{.{ .sorted = x }}, .{});
+    const bins = try histogram.bins(a, d, x, plan.endpoints, .{ .bin_width = plan.width, .clipped = plan.clipped }, null);
+    const box = try Boxplot.of(a, sample);
+    var out: W.Allocating = .init(a);
+    draw(a, &out.writer, column, sample, request, global_title, bins, box) catch return error.OutOfMemory;
+    return out.written();
+}
+
+fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_title: ?[]const u8, bins: []const values.Bin, box: Boxplot) !void {
+    const x = sample.sorted;
+    const n = x.len;
+    const title = try request.title.value(a, global_title, "Distribution and Probability Plot", column);
+    const axis_label = column.label orelse column.name;
+    try heading(w, "summary", title, 700, 640, request);
+
+    var range: svg.Range = .{};
+    for (bins) |bin| {
+        range.add(bin.lower);
+        range.add(bin.upper);
+    }
+    range.add(x[0]);
+    range.add(x[n - 1]);
+    const padded = range.padded();
+    var most: usize = 1;
+    for (bins) |bin| most = @max(most, bin.count);
+    const count_step = @max(1, niceStep(@floatFromInt(most), 5));
+    const count_hi = @ceil(@as(f64, @floatFromInt(most)) / count_step) * count_step;
+
+    // Horizontal histogram.
+    const hist: Frame = .{ .x0 = 88, .x1 = 520, .y0 = 60, .y1 = 300, .lo = padded.lo, .hi = padded.hi };
+    try w.writeAll("<g class=\"panel\" data-panel=\"histogram\">");
+    try w.print("<rect class=\"frame\" x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/><g class=\"axes\">", .{ hist.x0, hist.y0, hist.x1 - hist.x0, hist.y1 - hist.y0 });
+    try valueTicks(a, w, hist);
+    var c: f64 = 0;
+    while (c <= count_hi) : (c += count_step) {
+        const px = hist.x0 + (hist.x1 - hist.x0) * c / (count_hi * 1.02);
+        try w.print("<path d=\"M{d:.2} {d:.2}v5\"/><text x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"middle\">{s}</text>", .{ px, hist.y1, px, hist.y1 + 19, try svg.label(a, c) });
+    }
+    try w.writeAll("</g>");
+    for (bins) |bin| {
+        const length = (hist.x1 - hist.x0) * @as(f64, @floatFromInt(bin.count)) / (count_hi * 1.02);
+        try w.print("<rect class=\"bar\" data-midpoint=\"{d}\" data-count=\"{d}\" x=\"{d:.2}\" y=\"{d:.2}\" width=\"{d:.2}\" height=\"{d:.2}\"/>", .{ bin.midpoint, bin.count, hist.x0, hist.py(bin.upper), length, hist.py(bin.lower) - hist.py(bin.upper) });
+    }
+    try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">Count</text><text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(22 {d}) rotate(-90)\">", .{ (hist.x0 + hist.x1) / 2, hist.y1 + 38, (hist.y0 + hist.y1) / 2 });
+    try svg.escaped(w, axis_label);
+    try w.writeAll("</text></g>");
+
+    // Box plot on the histogram's value axis.
+    try w.print("<g class=\"panel\" data-panel=\"boxplot\"><rect class=\"frame\" x=\"530\" y=\"{d}\" width=\"130\" height=\"{d}\"/>", .{ hist.y0, hist.y1 - hist.y0 });
+    try box.draw(w, hist, 595, 16);
+    try w.writeAll("</g>");
+
+    // Normal probability plot.
+    var prob_range: svg.Range = .{};
+    prob_range.add(x[0]);
+    prob_range.add(x[n - 1]);
+    const prob_padded = prob_range.padded();
+    const prob: Frame = .{ .x0 = 88, .x1 = 660, .y0 = 360, .y1 = 570, .lo = prob_padded.lo, .hi = prob_padded.hi };
+    const quantiles = try a.alloc(f64, n);
+    for (quantiles, 1..) |*q, rank| q.* = normalQuantile((@as(f64, @floatFromInt(rank)) - 0.375) / (@as(f64, @floatFromInt(n)) + 0.25));
+    const reach = @max(2.2, @ceil(quantiles[n - 1] * 1.1 * 5) / 5);
+    const qx = struct {
+        fn at(frame: Frame, limit: f64, z: f64) f64 {
+            return frame.x0 + (frame.x1 - frame.x0) * (z + limit) / (2 * limit);
+        }
+    }.at;
+    try w.writeAll("<g class=\"panel\" data-panel=\"probplot\">");
+    try w.print("<rect class=\"frame\" x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/><g class=\"axes\">", .{ prob.x0, prob.y0, prob.x1 - prob.x0, prob.y1 - prob.y0 });
+    try valueTicks(a, w, prob);
+    var z: f64 = -@floor(reach);
+    while (z <= @floor(reach)) : (z += 1) {
+        try w.print("<path d=\"M{d:.2} {d:.2}v5\"/><text x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"middle\">{s}</text>", .{ qx(prob, reach, z), prob.y1, qx(prob, reach, z), prob.y1 + 19, try svg.label(a, z) });
+    }
+    try w.print("</g><clipPath id=\"probability\"><rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/></clipPath>", .{ prob.x0, prob.y0, prob.x1 - prob.x0, prob.y1 - prob.y0 });
+    try w.print("<path class=\"reference\" clip-path=\"url(#probability)\" data-intercept=\"{d}\" data-slope=\"{d}\" d=\"M{d:.2} {d:.2}L{d:.2} {d:.2}\"/>", .{ sample.mean, sample.std_dev, prob.x0, prob.py(sample.mean - reach * sample.std_dev), prob.x1, prob.py(sample.mean + reach * sample.std_dev) });
+    for (x, quantiles) |v, q| try w.print("<circle class=\"point\" data-quantile=\"{d:.5}\" data-value=\"{d}\" cx=\"{d:.2}\" cy=\"{d:.2}\" r=\"2.5\"/>", .{ q, v, qx(prob, reach, q), prob.py(v) });
+    try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">Normal Quantiles</text><text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(22 {d}) rotate(-90)\">", .{ (prob.x0 + prob.x1) / 2, prob.y1 + 38, (prob.y0 + prob.y1) / 2 });
+    try svg.escaped(w, axis_label);
+    try w.writeAll("</text></g></svg>");
+}
+
+pub const Group = struct { label: []const u8, box: Boxplot };
+
+/// Side-by-side box plots of one analysis variable across BY groups on a
+/// common scale (p.422).
+pub fn sideBySide(a: A, column: Column, by_label: []const u8, groups: []const Group, request: Request) diag.Error![]const u8 {
+    var out: W.Allocating = .init(a);
+    drawSideBySide(a, &out.writer, column, by_label, groups, request) catch return error.OutOfMemory;
+    return out.written();
+}
+
+fn drawSideBySide(a: A, w: *W, column: Column, by_label: []const u8, groups: []const Group, request: Request) !void {
+    const title = try std.fmt.allocPrint(a, "Distribution of {s}", .{column.name});
+    const width: f64 = @max(700, 140 + 70 * @as(f64, @floatFromInt(groups.len)));
+    try heading(w, "ssplots", title, width, 420, .{ .title2 = request.title2, .footnote = request.footnote, .footnote2 = request.footnote2 });
+    var range: svg.Range = .{};
+    for (groups) |group| {
+        range.add(group.box.low);
+        range.add(group.box.high);
+        range.add(group.box.mean);
+        for (group.box.outliers) |v| range.add(v);
+    }
+    const padded = range.padded();
+    const frame: Frame = .{ .x0 = 88, .x1 = width - 40, .y0 = 60, .y1 = 350, .lo = padded.lo, .hi = padded.hi };
+    try w.print("<g class=\"panel\" data-panel=\"ssplots\"><rect class=\"frame\" x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/><g class=\"axes\">", .{ frame.x0, frame.y0, frame.x1 - frame.x0, frame.y1 - frame.y0 });
+    try valueTicks(a, w, frame);
+    try w.writeAll("</g>");
+    const slot = (frame.x1 - frame.x0) / @as(f64, @floatFromInt(groups.len));
+    for (groups, 0..) |group, k| {
+        const centre = frame.x0 + slot * (@as(f64, @floatFromInt(k)) + 0.5);
+        try w.print("<g class=\"group\" data-group=\"{d}\"><text class=\"group-label\" x=\"{d:.2}\" y=\"{d}\" text-anchor=\"middle\">", .{ k + 1, centre, frame.y1 + 19 });
+        try svg.escaped(w, group.label);
+        try w.writeAll("</text>");
+        try group.box.draw(w, frame, centre, @min(22, slot / 4));
+        try w.writeAll("</g>");
+    }
+    try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">", .{ (frame.x0 + frame.x1) / 2, frame.y1 + 40 });
+    try svg.escaped(w, by_label);
+    try w.print("</text><text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(22 {d}) rotate(-90)\">", .{(frame.y0 + frame.y1) / 2});
+    try svg.escaped(w, column.label orelse column.name);
+    try w.writeAll("</text></g></svg>");
+}
+
+pub const BoxRecord = struct { column: usize, by_number: usize, box: Boxplot };
+
+/// Emit the PLOTS panel of one analysis cell after its tables: an SVG when
+/// ODS Graphics delivers to a plot consumer, else the line printer panel.
+pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_listing.zig").Tables, request: Request, column: Column, column_index: usize, sample: Sample, weighted: bool, class_path: []const u8, boxes: ?*std.ArrayList(BoxRecord)) diag.Error!void {
+    const a = cx.arena;
+    if (!request.requested or sample.sorted.len == 0) return;
+    const graphics = if (cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled) cx.graphics else null;
+    const by_prefix = if (request.by_number) |number| try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{number}) else "Univariate";
+    const path = try std.fmt.allocPrint(a, "{s}.{s}{s}.Plots", .{ by_prefix, try @import("../ods_listing.zig").pathPart(a, column.name), class_path });
+    if (listing.selection) |selection| if (!selection.accepts(path)) return;
+    // SAS draws a weighted histogram and a weighted probability plot (p.421);
+    // neither is implemented.
+    if (weighted) return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: PLOTS with a WEIGHT statement is not supported", .{});
+    if (graphics) |session| {
+        // SAS 9.4M9 line printer output creates no panel for a single or
+        // constant value; the ODS Graphics panel for one is not established.
+        if (!sample.drawable()) return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the PLOTS panel for a constant or single-value sample of {s} is not supported with ODS Graphics", .{column.name});
+        const bytes = try panel(a, cx.diags, column, sample, request, cx.graph_title);
+        // SAS 9.4M9 ODS TRACE: Name Plots, Label "Plots for <variable>".
+        try session.queue(0, "summary", bytes, .{ .name = .Plots, .label = try std.fmt.allocPrint(a, "Plots for {s}", .{column.name}), .template = "base.univariate.Graphics.Plots", .path = path });
+        if (boxes) |list| if (request.by_number) |number| try list.append(a, .{ .column = column_index, .by_number = number, .box = try Boxplot.of(a, sample) });
+        return;
+    }
+    const linesize = if (@import("../io.zig").global_linesize == 0) 132 else @import("../io.zig").global_linesize;
+    const pagesize = @import("../io.zig").global_pagesize;
+    // A page under 40 lines shortens the plots: by PAGESIZE - 7 for a plain
+    // step (PAGESIZE 15..45 verified, whatever the number of titles). BY
+    // lines and footnotes shorten them further by amounts seen once each.
+    if (pagesize != 0 and pagesize < 40) {
+        const footnotes = if (cx.page_titles) |page| for (page.footnotes) |note| {
+            if (note != null) break true;
+        } else false else false;
+        if (request.by_number != null or class_path.len > 0 or footnotes)
+            return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: line printer plots with PAGESIZE below 40 are not supported with BY, CLASS or FOOTNOTE", .{});
+    }
+    switch (try linePrinter(a, sample, linesize, pagesize, request.plotsize)) {
+        .none => {},
+        .unsupported => |why| return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: line printer plots for {s} are not supported for {s}", .{ column.name, switch (why) {
+            .tiny_scale => "a range below 1E-7",
+            .magnitude => "values this large relative to their range",
+        } }),
+        .text => |text| {
+            try out.append(a, '\n');
+            try out.appendSlice(a, text);
+            if (listing.selection) |selection| if (selection.trace) |trace|
+                try trace.plainLine(try std.fmt.allocPrint(a, "Output Added:\n-------------\nName:       Plots\nLabel:      Plots\nData Name:  BatchOutput\nPath:       {s}\n-------------", .{path}));
+        },
+    }
+}
+
+/// Queue the side-by-side box plots collected over the BY groups.
+pub fn emitSideBySide(cx: proc.ProcCtx, request: Request, columns: []const Column, order: []const usize, by_label: []const u8, group_labels: []const []const u8, boxes: []const BoxRecord) diag.Error!void {
+    const a = cx.arena;
+    const session = cx.graphics orelse return;
+    for (order) |column_index| {
+        var groups: std.ArrayList(Group) = .empty;
+        for (boxes) |record| if (record.column == column_index) try groups.append(a, .{ .label = group_labels[record.by_number - 1], .box = record.box });
+        if (groups.items.len == 0) continue;
+        const bytes = try sideBySide(a, columns[column_index], by_label, groups.items, request);
+        // SAS 9.4M9 ODS TRACE: Name SSPlots, Label "Panel 1", Path Univariate.SSPlots.
+        try session.queue(1, "ssplots", bytes, .{ .name = .SSPlots, .label = "Panel 1", .template = "base.univariate.Graphics.SSPlots", .path = "Univariate.SSPlots" });
+    }
+}
+
+test "line printer panel reproduces SAS 9.4M9 stem, box and probability plots" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4M9: proc univariate plots; var x; with x = 1..8, LINESIZE=96.
+    const x = [_]f64{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    const got = try linePrinter(a, .{ .sorted = &x, .mean = 4.5, .std_dev = 2.4494897427831779, .q1 = 2.5, .median = 4.5, .q3 = 6.5 }, 96, 60, null);
+    try std.testing.expectEqualStrings(
+        \\   Stem Leaf                     #  Boxplot
+        \\      8 0                        1     |
+        \\      7 0                        1     |
+        \\      6 0                        1  +-----+
+        \\      5 0                        1  |     |
+        \\      4 0                        1  *--+--*
+        \\      3 0                        1  |     |
+        \\      2 0                        1  +-----+
+        \\      1 0                        1     |
+        \\        ----+----+----+----+
+        \\
+        \\
+        \\                       Normal Probability Plot
+        \\     8.5+                                       *++++
+        \\        |                                  * ++++
+        \\        |                              * ++++
+        \\        |                           *++++
+        \\        |                       *++++
+        \\        |                   +*++
+        \\        |               +*++
+        \\     1.5+           *+++
+        \\         +----+----+----+----+----+----+----+----+----+----+
+        \\             -2        -1         0        +1        +2
+        \\
+    , got.text);
+    // A single value and a constant sample create no Plots table.
+    try std.testing.expect(try linePrinter(a, .{ .sorted = &.{ 5, 5, 5 }, .mean = 5, .std_dev = 0, .q1 = 5, .median = 5, .q3 = 5 }, 96, 60, null) == .none);
+}
+
+test "tick spacing follows the observed SAS label rule" {
+    // intervals -> rows per label, SAS 9.4M9 (FEAT-base-stat-graphics probes).
+    const observed = [_]struct { usize, ?usize }{ .{ 1, null }, .{ 2, 2 }, .{ 3, 3 }, .{ 4, 2 }, .{ 9, 3 }, .{ 10, 5 }, .{ 15, 3 }, .{ 19, 19 }, .{ 20, 2 }, .{ 21, 7 }, .{ 25, 5 }, .{ 26, 13 }, .{ 27, 3 }, .{ 45, 9 }, .{ 49, 7 }, .{ 63, 7 }, .{ 105, 21 }, .{ 195, 39 } };
+    for (observed) |case| try std.testing.expectEqual(case[1], tickSpacing(case[0]));
+}
+
+test "row limit follows PLOTSIZE, sample size and page size" {
+    try std.testing.expectEqual(@as(usize, 10), rowLimit(8, null, 0));
+    try std.testing.expectEqual(@as(usize, 22), rowLimit(45, null, 0));
+    try std.testing.expectEqual(@as(usize, 27), rowLimit(1000, null, 0));
+    try std.testing.expectEqual(@as(usize, 5), rowLimit(1000, 3, 0));
+    try std.testing.expectEqual(@as(usize, 17), rowLimit(10, 20, 0));
+    try std.testing.expectEqual(@as(usize, 23), rowLimit(100, 50, 30));
+    try std.testing.expectEqual(@as(usize, 13), rowLimit(100, null, 20));
+}

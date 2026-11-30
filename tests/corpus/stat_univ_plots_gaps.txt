@@ -1,0 +1,4 @@
+# corpus assertions
+svg-count 0
+stdout-count 0 UNIVARIATE
+stderr-count 1 line printer side-by-side box plots (PLOTS with BY) are not supported

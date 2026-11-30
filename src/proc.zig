@@ -51,7 +51,7 @@ pub const OdsListing = @import("ods_listing.zig").Listing;
 pub const native_graphics = @import("stat/graphics_svg.zig");
 pub const univariate_plot = @import("stat/univ_plot_data.zig");
 pub const univariate_edf = @import("stat/univ_edf_inference.zig");
-pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
+pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, page_titles: ?*const @import("sql.zig").Titles = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
 
 const SortKey = struct { idx: usize, desc: bool };
 
@@ -4624,7 +4624,7 @@ fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []co
 /// pp. 300-306, === pdf 303…309 ===); DATA=/VARDEF=/PCTLDEF=/MU0=/NOPRINT are
 /// handled upstream (their aliases LOCATION=/DEF= are not → gap).
 fn isUnivGapOption(kw: []const u8) bool {
-    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "gout", "loccount", "location", "nobyplot", "normal", "normaltest", "plots", "plot", "plotsize", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
+    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "gout", "loccount", "location", "normal", "normaltest", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -4922,6 +4922,17 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         return; // PROC NOPRINT suppresses summaries, not fitted-curve tables.
     }
     const filtered = if (cx.listing) |listing| listing.filtered() else false;
+    // Side-by-side box plots follow the last BY group unless NOBYPLOT (p.422).
+    const summary_plots = @import("stat/univ_summary_plots.zig");
+    const side_by_side = extra.plots.requested and obcols.items.len > 0 and !extra.plots.nobyplot and
+        (if (cx.listing) |listing| listing.accepts("Univariate.SSPlots") else true);
+    if (side_by_side) {
+        const graphics_on = cx.graphics != null and cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled;
+        // The line printer schematic plot scales its axis to PAGESIZE with
+        // rules that are not established; fail before listing anything.
+        if (!graphics_on) return failGap(diags, 0, "PROC UNIVARIATE: line printer side-by-side box plots (PLOTS with BY) are not supported; specify NOBYPLOT or enable ODS Graphics", .{});
+        if (ccols.items.len > 0) return failGap(diags, 0, "PROC UNIVARIATE: side-by-side box plots with a CLASS statement are not supported; specify NOBYPLOT", .{});
+    }
     const header_start = out.items.len;
     try out.appendSlice(arena, (" " ** 33) ++ "The UNIVARIATE Procedure\n");
     const header_end = out.items.len;
@@ -4930,10 +4941,23 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     // number formatted exactly like the per-group answer asked for). bySlices
     // yields one null-rep slice without BY, so the pooled path is byte-identical.
     var input_offset: usize = 0;
+    var by_labels: std.ArrayList([]const u8) = .empty;
+    var plot_boxes: std.ArrayList(summary_plots.BoxRecord) = .empty;
+    if (side_by_side) extra.plot_boxes = &plot_boxes;
     for (try univ.bySlices(arena, cds.rows.items, obcols.items, extra), 1..) |bs, by_number| {
         const partial = if (overflow) |failure| failure.partialAt(input_offset) else null;
         if (partial != null and partial.? == 0) break;
         input_offset += bs.rows.len;
+        extra.plots.by_number = if (bs.rep != null) by_number else null;
+        if (bs.rep) |r| {
+            var label: std.ArrayList(u8) = .empty;
+            for (obcols.items, 0..) |ci, k| {
+                const column = formatted_input.columns.items[ci];
+                if (k > 0) try label.append(arena, ' ');
+                try label.appendSlice(arena, std.mem.trim(u8, if (column.format) |spec| try format.apply(arena, r[ci], spec) else try classCell(arena, r[ci]), " "));
+            }
+            try by_labels.append(arena, label.items);
+        }
         extra.listing = .{ .selection = cx.listing, .prefix = if (bs.rep != null and cx.listing != null and (filtered or cx.listing.?.trace != null)) try std.fmt.allocPrint(arena, "Univariate.ByGroup{d}", .{by_number}) else "Univariate" };
         if (cx.listing) |traced| if (traced.trace_label) {
             const ods_names = @import("ods_listing.zig");
@@ -4994,6 +5018,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         }
     }
     if (filtered and out.items.len == header_end) out.shrinkRetainingCapacity(header_start);
+    if (side_by_side) try summary_plots.emitSideBySide(cx, extra.plots, cds.columns.items, acols.items, try std.mem.join(arena, " ", checked_by.names), by_labels.items, plot_boxes.items);
     try univ_distributions.execute(cx, out, cds, acols.items, ccols.items, obcols.items, wcol, pctldef, extra, fmt_levels.items, histograms.items, vars.items.len > 0);
     if (overflow) |stop| try stop.report(diags);
 }
@@ -5252,6 +5277,17 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
 
     try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids);
     try missing.emit(arena, out, opts.ods, opts.listing);
+    if (extra.plots.requested) {
+        // The Plots table follows every other table of the variable (SAS 9.4M9).
+        var class_path: std.ArrayList(u8) = .empty;
+        if (ds.rows.items.len > 0) for (classcols) |ci| {
+            const column = ds.columns.items[ci];
+            const level = if (column.format) |spec| try format.apply(arena, ds.rows.items[0][ci], spec) else try classCell(arena, ds.rows.items[0][ci]);
+            try class_path.append(arena, '.');
+            try class_path.appendSlice(arena, try @import("ods_listing.zig").pathPart(arena, std.mem.trim(u8, level, " ")));
+        };
+        try @import("stat/univ_summary_plots.zig").emit(cx, out, opts.listing, extra.plots, ds.columns.items[col], col, .{ .sorted = vals, .mean = s.mean, .std_dev = s.std, .q1 = q1, .median = med, .q3 = q3 }, wcol != null, class_path.items, extra.plot_boxes);
+    }
     if (out.items.len == first) out.shrinkRetainingCapacity(head);
 }
 

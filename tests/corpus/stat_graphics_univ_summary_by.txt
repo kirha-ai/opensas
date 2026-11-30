@@ -1,0 +1,28 @@
+# corpus assertions
+# 3 panels + 1 side-by-side plot, then 3 panels under NOBYPLOT; NOPRINT adds none.
+svg-count 7
+svg-has 1 data-kind="summary"
+svg-has 1 <title>Distribution and Probability Plot for Ozone</title>
+svg-count-text 1 3 class="panel"
+svg-count-text 1 5 class="bar"
+svg-has 1 data-midpoint="5" data-count="4"
+svg-has 1 data-min="1" data-q1="3" data-median="4" data-mean="4.866666666666666" data-q3="7" data-max="9"
+svg-count-text 1 15 class="point"
+svg-has 1 data-quantile="-1.73938" data-value="1"
+svg-has 1 >Normal Quantiles</text>
+svg-has 1 >Ozone level (in ppb)</text>
+svg-has 3 data-min="6" data-q1="7" data-median="8"
+svg-has 3 class="outlier" data-value="5"
+svg-has 4 data-kind="ssplots"
+svg-count-text 4 3 class="group"
+svg-has 4 >Site</text>
+svg-has 5 <title>Ozone at Ozone</title>
+svg-has 7 data-kind="summary"
+stderr-count 3 Name:       Plots
+stderr-count 3 Label:      Plots for Ozone
+stderr-count 3 Template:   base.univariate.Graphics.Plots
+stderr-count 1 Path:       Univariate.ByGroup2.Ozone.Plots
+stderr-count 1 Name:       SSPlots
+stderr-count 1 Label:      Panel 1
+stderr-count 1 Template:   base.univariate.Graphics.SSPlots
+stderr-count 1 Path:       Univariate.SSPlots
