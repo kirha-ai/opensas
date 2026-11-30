@@ -17,6 +17,21 @@
 //! non-zero corpus fixtures were pinned — see `fixture_rc.zig` for why the
 //! default flipped and `docs/findings/rc-pin-coverage.md` for the measurement.)
 //!
+//! STALE OUTPUT (GATEFIX-2): the scratch files named in
+//! `fixture_clean.corpus_generated` are removed before any fixture runs, and
+//! only the ones a fixture of THIS run names in its source — a file left by
+//! an earlier run must not satisfy a fixture that no longer writes it. That
+//! fixed list is everything this runner can delete: it never enumerates the
+//! directory it is pointed at, so fixtures, expected files and anything else
+//! there are out of reach whether the directory is the tracked corpus, a copy
+//! in an ignored directory or outside git. NOT covered, because the files are
+//! tracked and are never deleted: fixtures that rewrite a tracked file under
+//! `includes/` and read it back.
+//!
+//! A run that finds NO runnable fixture fails: "0/0 passing" at exit 0 is how
+//! a mistyped directory, or a directory whose fixtures were lost, reads as
+//! green.
+//!
 //! This report drives the backlog (see manager.md §5), but it IS a gate: it
 //! exits 1 when any fixture fails. It used to always exit 0, which is how
 //! `CORPUS=0` came to be printed beside `1671/1673`.
@@ -27,6 +42,7 @@ const std = @import("std");
 const Io = std.Io;
 const assertions = @import("corpus_assertions.zig");
 const fixture_rc = @import("fixture_rc.zig");
+const fixture_clean = @import("fixture_clean.zig");
 
 const max_file: Io.Limit = .limited(1 << 20);
 /// Cap workers so we don't fork-bomb a laptop / CI runner; corpus is
@@ -65,6 +81,9 @@ pub fn main(init: std.process.Init) !void {
     var dir = try Io.Dir.cwd().openDir(io, corpus_dir, .{ .iterate = true });
     defer dir.close(io);
 
+    // GATEFIX-2: which known generated files does this run's source name?
+    var stale_wanted = [_]bool{false} ** fixture_clean.corpus_generated.len;
+
     // Collect runnable fixtures on the main thread (SKIP stays ordered). Split
     // shared-FS ("dirty") fixtures from the rest so only the clean set fans out.
     // Each name is owned until exit.
@@ -100,6 +119,7 @@ pub fn main(init: std.process.Init) !void {
         };
         defer gpa.free(src);
 
+        fixture_clean.noteGenerated(src, &stale_wanted);
         const name = try gpa.dupe(u8, entry.name);
         if (touchesSharedCorpusFs(src)) {
             try dirty.append(gpa, name);
@@ -110,6 +130,20 @@ pub fn main(init: std.process.Init) !void {
 
     const total = clean.items.len + dirty.items.len;
     if (only != null and total == 0) std.process.fatal("no runnable fixture named {s} in {s}", .{ only.?, corpus_dir });
+    if (total == 0) std.process.fatal("corpus: no runnable fixture (a .sas with its .txt) found in {s}", .{corpus_dir});
+
+    // GATEFIX-2: drop those files before anything reads them. git is asked
+    // per file and only when the file exists.
+    for (fixture_clean.corpus_generated, stale_wanted) |path, wanted| {
+        if (!wanted) continue;
+        _ = Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |e| switch (e) {
+            error.FileNotFound => continue,
+            else => {},
+        };
+        const tracked = fixture_clean.gitTracked(gpa, io, ".", path);
+        defer if (tracked == .listing) gpa.free(tracked.listing);
+        if (try fixture_clean.cleanFile(gpa, io, Io.Dir.cwd(), path, tracked)) |why| std.process.fatal("corpus: {s}", .{why});
+    }
     var ctx: Ctx = .{
         .io = io,
         .gpa = gpa,

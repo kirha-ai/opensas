@@ -69,6 +69,9 @@ pub const Token = struct {
     empty_quoted_literal: bool = false,
     /// 1-based source line, for diagnostics.
     line: usize = 0,
+    /// 1-based column of the token's first byte in the lexed text (0 when a
+    /// token is synthesized). PROC NLIN prints it in its missing-values NOTE.
+    col: usize = 0,
 };
 
 /// Tokenize `src` into an arena-allocated slice that always ends with `.eof`
@@ -78,8 +81,20 @@ pub fn tokenize(arena: std.mem.Allocator, src: []const u8, diags: *diag.Diagnost
     var out: std.ArrayList(Token) = .empty;
     var line: usize = 1;
     var i: usize = 0;
+    var line_start: usize = 0;
+    var scanned: usize = 0;
     while (i < src.len) {
         const c = src[i];
+        const first = out.items.len;
+        const tok_start = i;
+        defer if (out.items.len > first) {
+            // Each byte is scanned once: the line start only moves forward.
+            if (std.mem.lastIndexOfScalar(u8, src[scanned..tok_start], '\n')) |nl| line_start = scanned + nl + 1;
+            scanned = tok_start;
+            for (out.items[first..]) |*tok| if (tok.col == 0) {
+                tok.col = tok_start - line_start + 1;
+            };
+        };
         switch (c) {
             '\n' => {
                 line += 1;
@@ -692,4 +707,18 @@ test "datalines block captures raw lines up to the terminator" {
     for (want, toks) |w, t| try std.testing.expect(w == t.tag);
     try std.testing.expectEqualStrings("Ann 30", toks[2].text);
     try std.testing.expectEqualStrings("  Bo 25 ", toks[3].text); // leading/trailing kept
+}
+
+test "STAT-NLIN-001 tokens carry 1-based source columns across lines and comments" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    const toks = try tokenize(a, "model y = b*x**c;\n/* a\n comment */ z=1;\n  w", &diags);
+    const want = [_][2]usize{ .{ 1, 1 }, .{ 1, 7 }, .{ 1, 9 }, .{ 1, 11 }, .{ 1, 12 }, .{ 1, 13 }, .{ 1, 14 }, .{ 1, 16 }, .{ 1, 17 }, .{ 3, 13 }, .{ 3, 14 }, .{ 3, 15 }, .{ 3, 16 }, .{ 4, 3 } };
+    try std.testing.expectEqual(want.len + 1, toks.len);
+    for (want, toks[0..want.len]) |w, t| {
+        try std.testing.expectEqual(w[0], t.line);
+        try std.testing.expectEqual(w[1], t.col);
+    }
 }

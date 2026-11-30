@@ -152,7 +152,7 @@ pub const Evaluator = struct {
     /// live PDV here (GH#48). The parser folds `{lo:hi}` subscripts to 1-based
     /// offsets at parse time (ARRAY-lobound), so the span checked is always 1..N.
     fn evalArrayRef(self: *Evaluator, ar: ast.ArrayRef) Error!Value {
-        const elements = if (ar.special) |k| try specialArrayNames(self.arena, self.pdv, k) else ar.elements;
+        const elements = if (ar.special) |k| try specialArrayMembers(self.arena, self.pdv, ar.name, k) else ar.elements;
         const x = try self.toNum(try self.eval(ar.index));
         // Compare against bounds as a float first: a huge/negative subscript may
         // not fit i64, so guard before @intFromFloat (which panics on overflow).
@@ -336,9 +336,10 @@ pub const Evaluator = struct {
         if (c.args.len >= 1 and c.args[0] == .array_ref) if (c.args[0].array_ref.special) |k| {
             const eqi = std.ascii.eqlIgnoreCase;
             if (eqi(c.name, "dim") or eqi(c.name, "hbound") or eqi(c.name, "lbound")) {
-                const names = try specialArrayNames(self.arena, self.pdv, k);
-                if (names.len == 0)
-                    self.diags.report(.err, 0, "ARRAY {s}: special list matched no variables", .{c.args[0].array_ref.name}) catch {};
+                // STAT-ARRAYLIST-001: SAS 9.4 accepts a zero-member special-list
+                // array (WARNING "Defining an array with zero elements." at the
+                // ARRAY statement, dim 0) — the declare walk warns; no ERROR here.
+                const names = try specialArrayMembers(self.arena, self.pdv, c.args[0].array_ref.name, k);
                 return if (eqi(c.name, "lbound")) .{ .num = 1 } else .{ .num = @floatFromInt(names.len) };
             }
         };
@@ -350,14 +351,18 @@ pub const Evaluator = struct {
         if (c.args.len == 1 and c.args[0] == .array_ref) {
             if (vMetaTwin(c.name)) |twin| {
                 const ar = c.args[0].array_ref;
+                // STAT-ARRAYLIST-001: a special-list array's members live in the
+                // PDV's frozen list, not `ar.elements` (empty) — vname(nn{i})
+                // raised a false out-of-range ERROR.
+                const elems = if (ar.special) |k| try specialArrayMembers(self.arena, self.pdv, ar.name, k) else ar.elements;
                 const x = try self.toNum(try self.eval(ar.index));
                 const xf = @floor(x);
                 if (std.math.isNan(x)) return Value.missing;
-                if (xf < 1 or xf > @as(f64, @floatFromInt(ar.elements.len)))
+                if (xf < 1 or xf > @as(f64, @floatFromInt(elems.len)))
                     return self.subscriptOor(xf, ar.name, ar.line);
                 const idx: usize = @intFromFloat(xf);
                 if (self.call_fn) |f| {
-                    var a1: [1]Value = .{.{ .str = ar.elements[idx - 1] }};
+                    var a1: [1]Value = .{.{ .str = elems[idx - 1] }};
                     return f(self, twin, &a1);
                 }
             }
@@ -389,6 +394,13 @@ pub const Evaluator = struct {
         // one by one, never through the loop below): valid SAS there too
         // (funcref printed p.6) but only the function-arg path expands it —
         // loud GAP (rc 2), never a fabricated missing.
+        // STAT-NAMERANGE-001: `of a--b` evaluated as the call itself (a CALL
+        // routine's argument, or a statement the declare walk did not freeze)
+        // has no resolved member list — loud gap, never the whole PDV.
+        if (std.ascii.eqlIgnoreCase(c.name, "__ofrange")) {
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "an OF name range list is not supported by opensas in this position", .{});
+        }
         if (std.ascii.eqlIgnoreCase(c.name, "__ofprefix")) {
             diag.markGap();
             return self.diags.fail(error.ExecError, 0, "the name: prefix form of var_list is only supported in function arguments", .{});
@@ -446,7 +458,23 @@ pub const Evaluator = struct {
                 }
                 continue;
             }
+            if (arg.* == .call and std.ascii.eqlIgnoreCase(arg.call.name, "__ofrange")) {
+                // STAT-NAMERANGE-001: the members the declare walk froze at
+                // this statement; unfrozen -> loud gap (never a guessed set).
+                const names = self.pdv.frozen_of.get(@intFromPtr(arg)) orelse {
+                    diag.markGap();
+                    return self.diags.fail(error.ExecError, 0, "an OF name range list is not supported by opensas in this statement", .{});
+                };
+                for (names) |n| try argv.append(self.arena, self.pdv.get(n) orelse Value.missing);
+                continue;
+            }
             if (arg.* == .variable) if (specialList(arg.variable)) |kind| {
+                // STAT-ARRAYLIST-001: the declare walk froze the variables
+                // defined before this statement (its own target included).
+                if (self.pdv.frozen_of.get(@intFromPtr(arg))) |names| {
+                    for (names) |n| try argv.append(self.arena, self.pdv.get(n) orelse Value.missing);
+                    continue;
+                }
                 for (self.pdv.vars.items) |v| {
                     if (isAutoVar(v.name)) continue;
                     const num = v.type == .num;
@@ -648,7 +676,7 @@ fn specialList(name: []const u8) ?ListKind {
 }
 
 /// Automatic / helper variables a special list must skip (they aren't data vars).
-fn isAutoVar(name: []const u8) bool {
+pub fn isAutoVar(name: []const u8) bool {
     const eqi = std.ascii.eqlIgnoreCase;
     return eqi(name, "_n_") or eqi(name, "_error_") or eqi(name, "_setobs_") or
         std.ascii.startsWithIgnoreCase(name, "first.") or std.ascii.startsWithIgnoreCase(name, "last.");
@@ -665,6 +693,15 @@ fn isAutoVar(name: []const u8) bool {
 /// swept in — harmless for the common `do i=1 to dim(v); v[i]=…` pattern (i is
 /// last, its stray write is invisible). Upgrade to source-position filtering if a
 /// program's dim()/binding depends on excluding later-declared vars.
+/// STAT-ARRAYLIST-001: the members of special-list ARRAY `name` — the list the
+/// executor's declare walk froze at the ARRAY statement (variables defined
+/// before it), else (no walk ran: standalone evaluator use) the whole PDV.
+pub fn specialArrayMembers(arena: std.mem.Allocator, pdv: *const pdv_mod.Pdv, name: []const u8, kind: ast.SpecialArr) Error![]const []const u8 {
+    var buf: [64]u8 = undefined;
+    if (name.len <= buf.len) if (pdv.frozen_arrays.get(std.ascii.lowerString(&buf, name))) |m| return m;
+    return specialArrayNames(arena, pdv, kind);
+}
+
 pub fn specialArrayNames(arena: std.mem.Allocator, pdv: *const pdv_mod.Pdv, kind: ast.SpecialArr) Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (pdv.vars.items) |v| {

@@ -63,6 +63,9 @@ pub var global_missing: u8 = '.';
 /// PROC PRINT panel-split lands.
 pub var global_linesize: usize = 0;
 pub var global_pagesize: usize = 0;
+/// OPTIONS CENTER/NOCENTER (SAS default CENTER). Read only by listings that
+/// honour it (STAT-CONTENTS-001 Position table); other listings ignore it.
+pub var global_center: bool = true;
 
 // ── global DKRICOND=/DKROCOND= system options (BUG-optionsstmtswallow) ──────
 /// Severity when a DROP=/KEEP=/RENAME= names a variable missing from an INPUT
@@ -221,17 +224,82 @@ pub fn stampedMemberName(path: []const u8, bytes: []const u8) []const u8 {
 /// - no informat width, undeclared: SAS's default char length of 8, so `setAt`
 ///   truncates this and every later value to 8 (BUG-inputlistlen).
 /// - declared width (LENGTH/ATTRIB → `vr.len>0`, no informat): left untouched.
+/// STAT-INPUT-001: DATALINES/CARDS records are 80-column card images — real
+/// SAS 9.4 reads blanks out to column 80 (`input x $ y bz4.` on `1 2` → y=2000;
+/// MISSOVER `y $ 3-7` on `12345` → `345`, not a partial field). The executor
+/// sets this around each INPUT; external files use their true record length.
+pub var card_image: bool = false;
+
+fn effLen(li: usize, line: []const u8) usize {
+    if (!card_image) return line.len;
+    // The card width only GROWS: real SAS 9.4 reads `next` (4 bytes) FOLLOWING
+    // an 85-byte record with `@82 y $5.` as blank (no flow), but `next` BEFORE
+    // it flows to the long record (`AAAAA`). So the width is the longest record
+    // read so far, rounded up to a multiple of 80 (`card_widths`, set per
+    // DATALINES block by the executor; absent → this record alone).
+    const own = @max(80, (line.len + 79) / 80 * 80);
+    return if (li < card_widths.len) @max(own, card_widths[li]) else own;
+}
+
+/// Prefix maximum of the DATALINES record widths (see effLen).
+pub var card_widths: []const usize = &.{};
+var card_widths_src: ?[*]const []const u8 = null;
+
+/// Executor hook: (re)build `card_widths` for the DATALINES block `lines`.
+pub fn setCardBlock(a: std.mem.Allocator, lines: []const []const u8) !void {
+    if (card_widths_src == lines.ptr and card_widths.len == lines.len) return;
+    const w = try a.alloc(usize, lines.len);
+    var m: usize = 80;
+    for (lines, 0..) |l, i| {
+        m = @max(m, (l.len + 79) / 80 * 80);
+        w[i] = m;
+    }
+    card_widths = w;
+    card_widths_src = lines.ptr;
+}
+
+/// BZ sees field blanks as zeros, so on a card image the blanks past the
+/// record's text count (`1 2` with `x $ y bz4.` → y=2000, real SAS 9.4).
+fn cardPad(a: std.mem.Allocator, seg: []const u8, lim: usize, s: usize, w: usize) ![]const u8 {
+    if (!card_image or seg.len >= w or s >= lim) return seg;
+    const n = @min(s + w, lim) - s;
+    if (n <= seg.len) return seg;
+    const buf = try a.alloc(u8, n);
+    @memcpy(buf[0..seg.len], seg);
+    @memset(buf[seg.len..], ' ');
+    return buf;
+}
+
+/// STAT-INPUT-001: the INPUT buffer holds N records, N = the largest `#n` of
+/// the statement (INFILE N= is a loud unsupported option). A backward `#n` to
+/// a record that already left the buffer is a SAS ERROR that stops the step —
+/// real SAS 9.4: `input x / y #1 z;` → "ERROR: Old line 39 wanted but SAS is
+/// at line 40.", 0 observations; `input x / y #2 z;` and `#1 x #2 y / z` read
+/// normally. It used to re-read the old record silently.
+pub fn checkOldLine(pdv: *Pdv, items: []const ast.InputItem, cur: usize, target: usize) diag.Error!void {
+    if (target >= cur) return;
+    var nbuf: usize = 1;
+    for (items) |it| {
+        const inf = if (it.name.len == 0) (it.informat orelse "") else "";
+        if (inf.len >= 2 and inf[0] == '#') nbuf = @max(nbuf, std.fmt.parseInt(usize, inf[1..], 10) catch 1);
+    }
+    if (cur - target < nbuf) return;
+    if (pdv.diags) |dg| dg.report(.err, 0, "Old line wanted but SAS is at a later line: #n asks for data record {d}, the INPUT statement is at data record {d} (the buffer holds the largest #n records).", .{ target + 1, cur + 1 }) catch {};
+    return error.ExecError;
+}
+
 fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8) []const u8 {
     const vr = &pdv.vars.items[slot];
     // BUG-charinformatloud: a list/delim char read with an unknown $-informat
     // fails loud instead of copying the token verbatim (D-002).
     format.checkCharInformat(informatName(informat orelse ""));
     const w = format.parseSpec(informat orelse "").w;
-    if (w > 0) {
-        if (vr.len == 0) vr.len = w;
-        return if (tok.len > w) tok[0..w] else tok;
-    }
-    if (vr.len == 0) vr.len = 8; // BUG-inputlistlen default
+    if (vr.len == 0) vr.len = if (w > 0) w else 8; // BUG-inputlistlen default
+    // BUG-inputcharperiod: the $w. informat (and bare `$` list input) reads a
+    // field that is a single period as a blank (missing) value; only
+    // $CHARw. keeps the period verbatim.
+    if (std.mem.eql(u8, tok, ".") and !eqi(informatName(informat orelse ""), "char")) return "";
+    if (w > 0) return if (tok.len > w) tok[0..w] else tok;
     return tok;
 }
 
@@ -365,7 +433,7 @@ pub const ListRead = struct { hi: usize, eof: bool = false };
 
 pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, dlm: ?[]const u8, dsd: bool, missover: bool, pos: ?*usize) diag.Error!ListRead {
     try checkInputInformats(pdv, items);
-    if (dlm) |d| return readDelim(pdv, items, lines, start, d, dsd, pos);
+    if (dlm) |d| return readDelim(pdv, items, lines, start, d, dsd, missover, pos);
     var eof = false;
     var li = start;
     // High-water record index: a BACKWARD `#n` leaves li < hi, and the caller
@@ -460,6 +528,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     eof = true;
                     break;
                 }
+                try checkOldLine(pdv, items, li, target);
                 li = target;
                 hi = @max(hi, li);
                 col = 1;
@@ -474,30 +543,37 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             const dash = std.mem.indexOfScalar(u8, inf[1..], '-');
             const rend = if (dash) |d| std.fmt.parseInt(usize, inf[1..][d + 1 ..], 10) catch 0 else 0;
             const rstart = std.fmt.parseInt(usize, if (dash) |d| inf[1..][0..d] else inf[1..], 10) catch 0;
-            // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn): the range STARTS past
-            // this record's end — there is nothing to read, so flow to the next
-            // record and read the SAME absolute columns there. (A range that
-            // starts inside the record but ends past it reads SHORT, no flow —
-            // datalines_char_informat pins SAS's short-field rule.) The caller's
-            // record window spans >1 record ONLY under FLOWOVER (the short-record
-            // modes clip it), so those modes never reach this and their
-            // partial-field rules below are untouched.
-            // ponytail: resume column = the absolute range — needs-oracle
-            //   (doc-finder-tick287 F5), UNVERIFIED against a real SAS.
-            while (rstart > line.len and li + 1 < lines.len) {
-                li += 1;
-                hi = @max(hi, li);
-                flowNote(pdv, lines, li);
-                line = lines[li];
-                fields = std.mem.tokenizeAny(u8, line, " \t");
-                col = 1;
-            }
-            const raw = colSlice(line, inf[1..]);
+            // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn),
+            // STAT-INPUT-001 real SAS 9.4 2026-11-29: a range that does not FIT
+            // in the record (its end is past the record end) goes to the next
+            // record and reads the range's WIDTH from column 1 (external file
+            // `12345`/`67890abcd` with `x 1-2 y $ 3-7` → y=67890, pointer 6;
+            // `y $ 5-6` → y=67). DATALINES are 80-column card images
+            // (`card_image`), so there a range inside column 80 never flows
+            // (`12`/`ab` with `y $ 5-6` → y blank, no new line). The caller's
+            // window spans >1 record ONLY under FLOWOVER; at the last record the
+            // read is end-of-file (LOST CARD) — `eof`, which only FLOWOVER acts on.
+            const rlast = if (rend >= rstart) rend else rstart;
+            var raw: []const u8 = undefined;
+            if (rlast > effLen(li, line) and rstart >= 1) {
+                if (li + 1 < lines.len) {
+                    li += 1;
+                    hi = @max(hi, li);
+                    flowNote(pdv, lines, li);
+                    line = lines[li];
+                    fields = std.mem.tokenizeAny(u8, line, " \t");
+                    col = 1;
+                    raw = line[0..@min(rlast - rstart + 1, line.len)];
+                } else {
+                    eof = true;
+                    raw = colSlice(line, inf[1..]);
+                }
+            } else raw = colSlice(line, inf[1..]);
             const val = std.mem.trim(u8, raw, " \t");
             // BUG-missovertruncover-partial: MISSOVER rejects a range the record
             // ends inside of (raw non-empty but the range end is past the line);
             // TRUNCOVER keeps the truncated partial.
-            const partial = missover and raw.len > 0 and rend > line.len;
+            const partial = missover and raw.len > 0 and rlast > effLen(li, line);
             // BUG-inputcolrangecursor: advance the cursor past the range so a
             // following list / +n / w. read resumes after it (mirror of the
             // colmode branch). `raw` is a subslice of `line`; its end is the
@@ -562,7 +638,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // reads short, no flow). Window-gated to FLOWOVER like the
                 // column-range branch above.
                 // ponytail: resume column 1 — needs-oracle (F5), UNVERIFIED.
-                while (s >= line.len and li + 1 < lines.len) {
+                while (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -571,13 +647,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     col = 1;
                     s = 0;
                 }
+                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = if (s < line.len) line[s..@min(s + w, line.len)] else "";
                 col += w;
                 fields.index = @min(col - 1, line.len); // BUG-inputrelcol: keep cursor == col
                 // BUG-missovertruncover-partial: the record ends MID-FIELD (seg
                 // starts inside the line but is shorter than w) — MISSOVER reads
                 // missing; TRUNCOVER keeps the truncated partial.
-                const partial = missover and seg.len > 0 and seg.len < w;
+                const partial = missover and seg.len > 0 and s + w > effLen(li, line);
                 if (item.type == .char) {
                     _ = try pdv.define(item.name, .char);
                     // BUG-charinformatloud: an unknown $-informat fails loud on
@@ -591,7 +668,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     // BUG-bzstmtcolumn: BZ reads field blanks as zeros, so it must
                     // see the untrimmed field (`12  ` bz4. → 1200, all-blank → 0).
                     // readNumeric trims plain w.d itself, so only BZ needs the raw seg.
-                    const numf = if (eqi(informatName(item.informat orelse ""), "bz")) seg else std.mem.trim(u8, seg, " ");
+                    const numf = if (eqi(informatName(item.informat orelse ""), "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
                     const cval = if (partial) Value.missing else readNum(item.informat, numf);
                     if (!partial and cval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, cval);
@@ -611,7 +688,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s >= line.len and li + 1 < lines.len) {
+                while (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -619,13 +696,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
+                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = line[s..@min(s + w, line.len)];
                 fields.index = @min(s + w, line.len);
                 col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
                 _ = try pdv.define(item.name, .char);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
-                if (missover and seg.len > 0 and seg.len < w) {
+                if (missover and seg.len > 0 and s + w > effLen(li, line)) {
                     try pdv.set(item.name, .{ .str = "" });
                     continue;
                 }
@@ -674,7 +752,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s >= line.len and li + 1 < lines.len) {
+                while (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -682,6 +760,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
+                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 // After a list token the cursor rests ON the delimiter — skip
                 // blanks so `input id $ d date9.` lands on the date columns
                 // (cf_import_raw). ponytail: skips ALL blanks; a blanks-only
@@ -696,10 +775,10 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 _ = try pdv.define(item.name, .num);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
-                const partial = missover and seg.len > 0 and seg.len < w;
+                const partial = missover and seg.len > 0 and s + w > effLen(li, line);
                 // BZ gets the raw field (blanks→zeros, see branch comment);
                 // everything else trims leading/trailing blanks.
-                const numf = if (eqi(numnm, "bz")) seg else std.mem.trim(u8, seg, " ");
+                const numf = if (eqi(numnm, "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
                 const nval = if (partial) Value.missing else readNum(item.informat, numf);
                 // NOTE-inputinvalidnote: the informat-nonconformance case too
                 // (`notadate!!` under mmddyy10.) — p.518's second definition.
@@ -734,6 +813,17 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             if (tok) |t| if (v.isMissing())
                 try noteInvalidNum(pdv, t, item.suppress, li + 1, fields.index - t.len + 1);
             try pdv.set(item.name, v);
+        }
+        // STAT-INPUT-001: after a list read SAS leaves the pointer one column
+        // PAST the delimiter that ended the value (real SAS 9.4 COLUMN=:
+        // `input x y role $5.` on `1 2   TRAIN` reads cols 5-9 = `  TRA`;
+        // `input x +1 y 1.` on `1 2345` gives y=3). The tokenizer stops ON the
+        // delimiter, so a following formatted / +n read started one column
+        // early (`TRAI`). Later list reads skip blanks either way.
+        if (tok != null) {
+            const cur = if (li < lines.len) lines[li] else "";
+            if (fields.index < cur.len) fields.index += 1;
+            col = fields.index + 1;
         }
     }
     if (pos) |p| p.* = fields.index; // report where this record ended (for `@@` hold)
@@ -791,7 +881,7 @@ fn listReadsChar(pdv: *const Pdv, item: ast.InputItem) bool {
 /// ponytail: `@n`/`+n` land the cursor mid-record and the field scanner resumes
 ///   there — landing exactly ON a delimiter reads an empty field under DSD; SAS's
 ///   exact landing semantics for that edge are unpinned (no oracle).
-fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, d: []const u8, dsd: bool, pos: ?*usize) !ListRead {
+fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, d: []const u8, dsd: bool, missover: bool, pos: ?*usize) !ListRead {
     var eof = false;
     var li = start;
     var hi = start; // high-water mark — a backward #n leaves li < hi (BUG-inputlinehighwater)
@@ -830,6 +920,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                     eof = true;
                     break;
                 }
+                try checkOldLine(pdv, items, li, target);
                 li = target;
                 hi = @max(hi, li);
                 line = lines[li];
@@ -860,6 +951,97 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         // while an EMPTY field mid-record (`a,,b` under DSD) is a legitimate
         // missing value and leaves pos <= line.len. Spilling on emptiness would
         // have silently eaten DSD's missing-value semantics.
+        // STAT-INPUT-001: a FORMATTED item (`role $5.`, `x 3.`, no `:`) under
+        // DLM=/DSD reads w columns from the pointer, delimiters included — real
+        // SAS 9.4: `input x y role $5.` with DLM=',' on `1,2,AB,CD` gives
+        // role=`AB,CD`, and DSD `1,,TRAIN` gives role=`TRAIN`. It used to be
+        // read as one more delimited field (`AB`). After it the pointer rests
+        // just past the w columns: DSD `1,01JAN2020,5,q` with `x d date9. y z $`
+        // gives y=. z=5 (the pointer sits ON the comma → an empty DSD field).
+        // A field starting past the record end flows to the next record under
+        // FLOWOVER (external file `1,2` / `TRAIN,9` → role=TRAIN) and reads
+        // missing under TRUNCOVER/MISSOVER (their window is this record only).
+        // Column input `v s-e` under DLM= reads its absolute columns and leaves
+        // the pointer after them (`1,23,5` with `x y 3-4 z` → 1 23 5; under DSD
+        // the pointer sits ON the comma, so z is an empty field → z=.).
+        if (item.informat) |inf| if (!item.list_mod and inf.len > 1 and inf[0] == '@') {
+            const raw = colSlice(line, inf[1..]);
+            if (raw.len > 0) fpos = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len;
+            const val = std.mem.trim(u8, raw, " \t");
+            if (item.type == .char) {
+                _ = try pdv.define(item.name, .char);
+                try pdv.set(item.name, .{ .str = val });
+            } else {
+                _ = try pdv.define(item.name, .num);
+                const cv = parseNum(val);
+                if (cv.isMissing() and val.len > 0) try noteInvalidNum(pdv, val, item.suppress, li + 1, fpos + 1);
+                try pdv.set(item.name, cv);
+            }
+            continue;
+        };
+        if (item.informat) |inf| if (!item.list_mod and inf.len > 0 and inf[0] != '@') {
+            const w = format.parseSpec(inf).w;
+            if (w > 0) {
+                // FLOWOVER (real SAS 9.4, 2026-11-29): a field STARTING past the
+                // record end flows, DATALINES included (`1,2` / `3,4,ABCDE` →
+                // role=`3,4,A`). A field starting inside the record but running
+                // past its end flows for an EXTERNAL file (`1,2,AB` / `3,4,ABCDE`
+                // → `3,4,A`, one observation) but reads short on DATALINES (→
+                // `AB`, two observations).
+                if (fpos < line.len and fpos + w > line.len and li + 1 < lines.len and !card_image) {
+                    li += 1;
+                    hi = @max(hi, li);
+                    flowNote(pdv, lines, li);
+                    line = lines[li];
+                    fpos = 0;
+                } else if (fpos < line.len and fpos + w > line.len and !card_image) {
+                    // ... and at the last record that is LOST CARD (`1,2,AB` alone →
+                    // 0 observations); only FLOWOVER acts on eof.
+                    eof = true;
+                }
+                while (fpos >= line.len and li + 1 < lines.len) {
+                    li += 1;
+                    hi = @max(hi, li);
+                    flowNote(pdv, lines, li);
+                    line = lines[li];
+                    fpos = 0;
+                }
+                if (fpos >= line.len) {
+                    eof = true; // FLOWOVER: no record left (p.178 stop); short-record modes ignore it
+                    if (item.type == .char) {
+                        _ = try pdv.define(item.name, .char);
+                        try pdv.set(item.name, .{ .str = "" });
+                    } else {
+                        _ = try pdv.define(item.name, .num);
+                        try pdv.set(item.name, Value.missing);
+                    }
+                    continue;
+                }
+                const s = fpos;
+                const seg = line[s..@min(s + w, line.len)];
+                fpos = @min(s + w, line.len);
+                // record ends mid-field: MISSOVER reads missing, TRUNCOVER keeps
+                // the partial (the readList rule, BUG-missovertruncover-partial).
+                if (missover and seg.len < w) {
+                    _ = try pdv.define(item.name, if (item.type == .char) .char else .num);
+                    try pdv.set(item.name, if (item.type == .char) Value{ .str = "" } else Value.missing);
+                    continue;
+                }
+                if (item.type == .char) {
+                    _ = try pdv.define(item.name, .char);
+                    format.checkCharInformat(informatName(inf));
+                    const out = try format.charInformat(pdv.arena, informatName(inf), charField(item.informat, seg, " \t"));
+                    try pdv.set(item.name, .{ .str = out });
+                } else {
+                    _ = try pdv.define(item.name, .num);
+                    const numf = if (eqi(informatName(inf), "bz")) seg else std.mem.trim(u8, seg, " ");
+                    const nv = readNum(item.informat, numf);
+                    if (nv.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
+                    try pdv.set(item.name, nv);
+                }
+                continue;
+            }
+        };
         while (fpos > line.len and flowToNextRecord(pdv, lines, &li, &hi)) {
             line = lines[li];
             fpos = 0;
@@ -1446,6 +1628,13 @@ pub fn labelSidecar(a: std.mem.Allocator, ds: *const Dataset) diag.Error!?[]cons
         try appendCsvField(a, &buf, l);
         try buf.append(a, '\n');
     }
+    // STAT-DATASET-001: the data set TYPE= attribute rides as a `*type` record
+    // (never a legal column name; an older reader's setLabel finds no column).
+    if (ds.ds_type) |ty| {
+        try buf.appendSlice(a, "*type,");
+        try appendCsvField(a, &buf, ty);
+        try buf.append(a, '\n');
+    }
     for (ds.columns.items) |c| {
         if (c.label == null and c.format == null and c.informat == null) continue;
         try appendCsvField(a, &buf, c.name);
@@ -1473,6 +1662,10 @@ pub fn applyLabelSidecar(a: std.mem.Allocator, ds: *Dataset, bytes: []const u8) 
         if (f.items.len < 2) continue;
         if (std.mem.eql(u8, f.items[0], "*")) { // F8: dataset-level label record
             if (f.items[1].len > 0) ds.label = f.items[1];
+            continue;
+        }
+        if (std.mem.eql(u8, f.items[0], "*type")) { // STAT-DATASET-001: data set TYPE=
+            if (f.items[1].len > 0) ds.ds_type = f.items[1];
             continue;
         }
         if (f.items[1].len > 0) ds.setLabel(f.items[0], f.items[1]);
@@ -2121,6 +2314,23 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         } else if (eqiTok(key, "in")) {
             // Single-token value, consumed by exec.inVarOf.
             if (i < opt_toks.len) i += 1;
+        } else if (eqiTok(key, "type")) {
+            // STAT-DATASET-001 (S154 pp.10880-10881): TYPE= on an OUTPUT data set
+            // records the data set type, stored uppercase, any SAS name (SAS keeps
+            // an unknown name such as MYTYP as given — never guessed or rewritten).
+            // On an INPUT data set it is the per-step override (p.10880: "in
+            // parentheses following the DATA= option"): it replaces the member's
+            // type on the procedure's input copy (procInputObs). Every Table A.1
+            // consumer reads Dataset.ds_type and implements or gaps it; other
+            // procedures read the rows as ordinary data, as SAS 9.4 does (MEANS
+            // DATA=x(TYPE=CORR) and GLM/LOGISTIC/GENMOD on a TYPE=CORR member
+            // analyse the raw observations).
+            if (i >= opt_toks.len or opt_toks[i].tag != .name) {
+                try diags.report(.err, 0, "Invalid value for the TYPE= data set option; a data set type name is required.", .{});
+                return;
+            }
+            ds.ds_type = try std.ascii.allocUpperString(a, opt_toks[i].text);
+            i += 1;
         } else {
             // BUG-wheredsoptswallow: a misspelled or unimplemented option used
             // to fall through this chain and vanish — `set d(wehre=(x>2))`
@@ -2153,14 +2363,68 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
     // GH#22 ISS-dkrocondwarn / GH#71: a keep/drop name — or a rename OLD name —
     // that matches NO column is a typo. Severity follows the DKRICOND=/DKROCOND=
     // system options (SAS 9.4 defaults: ERROR on INPUT, WARN on OUTPUT — a warn
-    // still runs the step, RC=4). Nonexistent names are simply ignored, never a
-    // halt of their own. GH#19 wrongly ERRORed+aborted unconditionally here.
+    // still runs the step, RC=4). GH#19 wrongly ERRORed+aborted unconditionally.
     // `ds` is the right set at each call site: input opts run against the
     // source dataset, output opts against the finalized one. (Statement RENAME
     // is validated in exec; the tokens it hands here only name present columns.)
-    try reportUnreferenced(a, ds, keep.items, diags, input, pdv_refs);
-    try reportUnreferenced(a, ds, drop.items, diags, input, pdv_refs);
-    try reportUnreferenced(a, ds, rn_old.items, diags, input, pdv_refs);
+    //
+    // STAT-KEEPDROP-001 (SAS 9.4 runs, 2026-11-29): keep= and drop= combine as
+    // keep AND NOT drop in either order, on input and output alike, and keep=/
+    // drop= see the OLD names whatever the rename= position. What differs is the
+    // log: on a DATA-step OUTPUT set every keep= name that drop= also names
+    // draws "never been referenced" (one per occurrence: `keep=x a a drop=a`
+    // warns twice), and so does every rename= old name keep=/drop= removed; a
+    // name the step held in its PDV but did not write (statement-dropped, end=/
+    // in= temp) warns too (`data b(drop=e); set a end=e;` warns in SAS). An
+    // INPUT set stays silent on keep=/drop= overlap, but a rename= of a removed
+    // variable is "Variable a is not on file" + "Invalid DROP, KEEP, or RENAME
+    // option" at DKRICOND=ERROR (step stops), both as WARNINGs at WARN, nothing
+    // at NOWARN. A PROC output set (`proc sort out=o(keep=x a drop=a)`) stays
+    // silent on the overlap but warns for a rename= of a removed variable
+    // (`out=o(drop=a rename=(a=b))`). ponytail: `pdv_refs` non-empty is the
+    // "DATA-step output" signal (only main.zig's DATA-step commit passes it).
+    const step_out = !input and pdv_refs.len > 0;
+    const lvl = if (input) global_dkricond else global_dkrocond;
+    var dkr_err = false;
+    for (keep.items) |name| {
+        if (try reportUnreferenced(ds, name, diags, input)) {
+            dkr_err = dkr_err or lvl == .err;
+        } else if (step_out and !isPrefixPattern(name) and nameIn(drop.items, name) and lvl != .nowarn) {
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            dkr_err = dkr_err or lvl == .err;
+        }
+    }
+    for (drop.items) |name| {
+        if (try reportUnreferenced(ds, name, diags, input)) dkr_err = dkr_err or lvl == .err;
+    }
+    for (rn_old.items) |name| {
+        if (try reportUnreferenced(ds, name, diags, input)) {
+            dkr_err = dkr_err or lvl == .err;
+            continue;
+        }
+        const removed = (keep.items.len > 0 and !nameIn(keep.items, name)) or nameIn(drop.items, name);
+        if (!removed or lvl == .nowarn) continue;
+        if (input) {
+            const sev: diag.Severity = if (lvl == .err) .err else .warning;
+            try diags.report(sev, 0, "Variable {s} is not on file {s}", .{ name, ds.name });
+            if (lvl == .err) {
+                try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}", .{ds.name});
+            } else {
+                try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            }
+            if (lvl == .err) {
+                ds.rows = .empty;
+                if (obs_out) |t| t.* = &.{};
+                return;
+            }
+        } else {
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            dkr_err = dkr_err or lvl == .err;
+        }
+    }
+    // DKROCOND=ERROR on a DATA-step output set: SAS stops the step and writes
+    // 0 observations (`options dkrocond=error; data d(keep=x a drop=a); …`).
+    if (step_out and dkr_err) ds.rows = .empty;
 
     // keep/drop: build a column mask, then rebuild the schema + every row.
     if (keep.items.len > 0 or drop.items.len > 0) {
@@ -2191,33 +2455,38 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             diags.report(.warning, 0, "Variable {s} already exists on dataset {s}", .{ n, ds.name }) catch {};
             continue;
         };
+        // STAT-VARATTR-001: a rename that changes only letter case keeps the
+        // stored spelling on OUTPUT — the RENAME statement and an output
+        // `rename=` (DATA step and PROC SORT OUT=) leave `Oxygen` as `Oxygen`
+        // for `Oxygen=OXYGEN` (SAS 9.4 runs) — while an INPUT `rename=` (and
+        // PROC DATASETS RENAME, proc.zig) stores the new spelling.
+        if (!input and std.ascii.eqlIgnoreCase(o, n)) continue;
         ds.columns.items[ci].name = try a.dupe(u8, n);
     }
 }
 
 /// Report every `names` entry that resolves to no column of `ds` — the "never
-/// been referenced" case shared by keep=/drop= and the rename OLD names. SAS
-/// uppercases the name here. Severity follows the DKRICOND=/DKROCOND= system
+/// been referenced" case shared by keep=/drop= and the rename OLD names; true
+/// when `name` matches no column. The name is printed as written, as SAS 9.4
+/// does (STAT-KEEPDROP-001 runs: `zz`, not `ZZ`). Severity follows the DKRICOND=/DKROCOND= system
 /// options (Language Reference: Concepts pp.184-185; io.global_dkricond/global_dkrocond, SAS 9.4
 /// defaults ERROR on INPUT / WARN on OUTPUT, GH#71). This is NOT the
 /// rename-onto-an-existing-target case (always WARNs, BUG-renamedup).
-fn reportUnreferenced(a: std.mem.Allocator, ds: *const Dataset, names: []const []const u8, diags: *diag.Diagnostics, input: bool, pdv_refs: []const []const u8) std.mem.Allocator.Error!void {
+fn reportUnreferenced(ds: *const Dataset, name: []const u8, diags: *diag.Diagnostics, input: bool) std.mem.Allocator.Error!bool {
+    // `pfx:` name-prefix wildcard is a pattern, not a literal name — skip it.
+    if (isPrefixPattern(name)) return false;
+    if (ds.indexOf(name) != null) return false;
     const lvl = if (input) global_dkricond else global_dkrocond;
-    if (lvl == .nowarn) return;
-    for (names) |name| {
-        // `pfx:` name-prefix wildcard is a pattern, not a literal name — skip it.
-        if (name.len > 0 and name[name.len - 1] == ':') continue;
-        if (ds.indexOf(name) != null) continue;
-        // A var the producing step held in its PDV but excluded from the
-        // output schema (end=/in= temp, statement-dropped) WAS referenced —
-        // the statement path's PDV check (exec.assertReferenced) says so.
-        const in_pdv = for (pdv_refs) |r| {
-            if (eqi(r, name)) break true;
-        } else false;
-        if (in_pdv) continue;
-        const up = try std.ascii.allocUpperString(a, name);
-        try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{up});
-    }
+    if (lvl == .nowarn) return true;
+    // STAT-KEEPDROP-001: no PDV exemption. SAS 9.4 warns for an output-option
+    // name the step held but did not write (end=/in= temp, statement-dropped).
+    // SAS 9.4 prints the name as written (`zz`, `e`, `i` in the runs).
+    try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+    return true;
+}
+
+fn isPrefixPattern(name: []const u8) bool {
+    return name.len > 0 and name[name.len - 1] == ':';
 }
 
 /// Apply a `where=(expr)` input dataset option: keep only rows for which the
@@ -2859,7 +3128,7 @@ test "GH#22 ISS-dkrocondwarn: keep=/drop=/rename= of a never-referenced var WARN
     var hit = false;
     for (diags.list.items) |d| {
         if (d.severity == .warning and
-            std.mem.indexOf(u8, d.message, "ECTRT") != null and
+            std.mem.indexOf(u8, d.message, "ectrt") != null and // as written (SAS 9.4)
             std.mem.indexOf(u8, d.message, "never been referenced") != null) hit = true;
     }
     try std.testing.expect(hit); // WARNING emitted (visible), not silent
@@ -3032,6 +3301,36 @@ test "BUG-dsobsvaluenovalidate: garbage obs=/firstobs= VALUES fail LOUD naming o
     try applyDatasetOptions(a, &d4, &.{ .{ .tag = .name, .text = "obs" }, .{ .tag = .eq }, .{ .tag = .name, .text = "abc" } }, &g4, false);
     try std.testing.expect(!g4.hasErrors());
     try std.testing.expectEqual(@as(usize, 5), d4.rowCount());
+}
+
+test "STAT-INPUT-001: list input leaves the pointer past its delimiter; DLM= formatted reads w columns" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var pdv = Pdv.init(arena.allocator());
+    // real SAS 9.4: `input x y role $5.;` on `1 2 TRAIN` → TRAIN (was TRAI);
+    // on `1 2   TRAIN` → cols 5-9 `  TRA` → TRA.
+    const items = [_]ast.InputItem{
+        .{ .name = "x", .type = .num },
+        .{ .name = "y", .type = .num },
+        .{ .name = "role", .type = .char, .informat = "$5." },
+    };
+    var pos: usize = 0;
+    _ = try readList(&pdv, &items, &[_][]const u8{"1 2 TRAIN 3"}, 0, null, false, false, &pos);
+    try std.testing.expectEqualStrings("TRAIN", pdv.get("role").?.str);
+    try std.testing.expectEqual(@as(usize, 9), pos); // pointer col 10 (`@@` resumes there)
+    _ = try readList(&pdv, &items, &[_][]const u8{"1 2   TRAIN"}, 0, null, false, false, null);
+    try std.testing.expectEqualStrings("TRA", pdv.get("role").?.str);
+    // DLM=',': `1,2,AB,CD` → role=`AB,CD` (formatted input ignores delimiters).
+    _ = try readList(&pdv, &items, &[_][]const u8{"1,2,AB,CD"}, 0, ",", false, false, null);
+    try std.testing.expectEqualStrings("AB,CD", pdv.get("role").?.str);
+    // `input x +1 y 1.;` on `1 2345` → y=3.
+    const rel = [_]ast.InputItem{
+        .{ .name = "x", .type = .num },
+        .{ .name = "", .type = .num, .informat = "+1" },
+        .{ .name = "y", .type = .num, .informat = "1." },
+    };
+    _ = try readList(&pdv, &rel, &[_][]const u8{"1 2345"}, 0, null, false, false, null);
+    try std.testing.expectEqual(@as(f64, 3), pdv.get("y").?.num);
 }
 
 test "list input with :informat modifiers (comma, date)" {
@@ -3214,6 +3513,14 @@ test "list input from datalines into the PDV" {
     try std.testing.expectEqualStrings("Bo", pdv.get("name").?.str);
     try std.testing.expect(pdv.get("age").?.isMissing());
     try std.testing.expect(pdv.get("height").?.isMissing());
+
+    // BUG-inputcharperiod (STAT-INBREED-001): a lone `.` for a `$` variable
+    // is a blank; $CHAR keeps it.
+    _ = try readList(&pdv, &items, &[_][]const u8{". 1 2"}, 0, null, false, false, null);
+    try std.testing.expectEqualStrings("", pdv.get("name").?.str);
+    const keep = [_]ast.InputItem{.{ .name = "raw", .type = .char, .informat = "$char8." }};
+    _ = try readList(&pdv, &keep, &[_][]const u8{"."}, 0, null, false, false, null);
+    try std.testing.expectEqualStrings(".", pdv.get("raw").?.str);
 }
 
 test "delimited (DLM/DSD) infile input (G-infile)" {
@@ -3673,4 +3980,47 @@ test "GH#25: EXPORT preserves attached formats; BEST12. stays the unformatted de
     // their bytes.
     const internal = try writeCsv(a, &ds);
     try std.testing.expectEqualStrings("who,d,cost,raw,hole\nAnn,23421,8765.4,0.6666666667,.\n", internal);
+}
+
+test "STAT-DATASET-001: TYPE= output option, input override, sidecar round trip" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ds = Dataset.init(a, "c");
+    _ = try ds.addColumn("x", .num);
+    try ds.appendRow(&.{.{ .num = 1 }});
+    try std.testing.expect(ds.ds_type == null); // ordinary data set: blank TYPE
+
+    // OUTPUT: any name, stored uppercase, never rewritten (SAS: mytyp -> MYTYP)
+    const out_toks = [_]lex.Token{ .{ .tag = .name, .text = "type" }, .{ .tag = .eq }, .{ .tag = .name, .text = "mytyp" } };
+    var g = diag.Diagnostics.init(a);
+    try applyDatasetOptions(a, &ds, &out_toks, &g, false);
+    try std.testing.expect(!g.hasErrors());
+    try std.testing.expectEqualStrings("MYTYP", ds.ds_type.?);
+
+    // OUTPUT without a name: user error, type unchanged
+    var g_bad = diag.Diagnostics.init(a);
+    try applyDatasetOptions(a, &ds, &.{ .{ .tag = .name, .text = "type" }, .{ .tag = .eq }, .{ .tag = .number, .text = "3" } }, &g_bad, false);
+    try std.testing.expect(g_bad.hasErrors());
+    try std.testing.expectEqualStrings("MYTYP", ds.ds_type.?);
+
+    // INPUT override stays a loud error (consumers do not read it yet)
+    var inp = Dataset.init(a, "i");
+    _ = try inp.addColumn("x", .num);
+    try inp.appendRow(&.{.{ .num = 1 }});
+    var g_in = diag.Diagnostics.init(a);
+    try applyDatasetOptions(a, &inp, &.{ .{ .tag = .name, .text = "type" }, .{ .tag = .eq }, .{ .tag = .name, .text = "corr" } }, &g_in, true);
+    try std.testing.expect(!g_in.hasErrors()); // input override: the copy becomes TYPE=CORR
+    try std.testing.expectEqualStrings("CORR", inp.ds_type.?);
+    try std.testing.expectEqual(@as(usize, 1), inp.rowCount());
+
+    // persistence: the `*type` sidecar record survives a reload
+    ds.ds_type = "CORR";
+    const side = (try labelSidecar(a, &ds)).?;
+    try std.testing.expect(std.mem.indexOf(u8, side, "*type,CORR\n") != null);
+    var back = Dataset.init(a, "c");
+    _ = try back.addColumn("x", .num);
+    try applyLabelSidecar(a, &back, side);
+    try std.testing.expectEqualStrings("CORR", back.ds_type.?);
+    try std.testing.expect(back.columns.items[0].label == null); // marker never lands on a column
 }

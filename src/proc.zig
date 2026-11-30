@@ -51,7 +51,7 @@ pub const OdsListing = @import("ods_listing.zig").Listing;
 pub const native_graphics = @import("stat/graphics_svg.zig");
 pub const univariate_plot = @import("stat/univ_plot_data.zig");
 pub const univariate_edf = @import("stat/univ_edf_inference.zig");
-pub const ProcCtx = struct { arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
+pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
 
 const SortKey = struct { idx: usize, desc: bool };
 
@@ -106,6 +106,7 @@ pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token,
     const wstmt = try whereStmtToks(arena, toks);
     if (opts.len == 0 and wstmt == null and !io.globalObsActive()) return .{ .ds = ds };
     const copy = try dupDataset(arena, ds);
+    copy.ds_type = ds.ds_type; // STAT-DATASET-001: the filtered copy keeps the member's TYPE=
     var optdiags = diag.Diagnostics.init(arena); // local: PROC dataset-option WARNINGS drop here (.err promoted below)
     // ponytail: PROC data= is INPUT, but dataset-option WARNINGS are dropped
     // here (local `optdiags`), so DKRICOND-vs-DKROCOND severity is moot for
@@ -388,6 +389,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, out_name.?);
         o.sortseq_linguistic = src.sortseq_linguistic;
+        o.ds_type = src.ds_type; // STAT-DATASET-001: SORT OUT= keeps TYPE= (SAS 9.4 run: CORR stays CORR)
         for (src.columns.items) |c| try o.columns.append(arena, c); // full struct: keep format/informat/label (GH#49)
         try o.rows.appendSlice(arena, src.rows.items);
         if (!out_null) try lib.put(out_name.?, o);
@@ -1310,8 +1312,16 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             // A repeated VAR statement REPLACES the prior list — SAS last-wins
             // (BUG-meansstmtreplace); the old append kept both → extra analysis vars.
             vars.clearRetainingCapacity();
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                // STAT-NAMERANGE-001: `var a--b;` — a `\x03first\x00last\x00kind`
+                // marker expandVarPrefixes resolves in data set order.
+                if (@import("parser.zig").nameRangeAt(toks, i)) |r| {
+                    try vars.append(arena, try std.fmt.allocPrint(arena, "\x03{s}\x00{s}\x00{s}", .{ toks[i].text, toks[i + r.len - 1].text, r.kind }));
+                    i += r.len - 1;
+                    continue;
+                }
                 if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &vars); // GAP-varcolonprefix-procs: keep `pfx:`
+            }
         } else if (tkKw(toks[i], "by")) {
             bys.clearRetainingCapacity(); // repeated BY replaces (BUG-meansstmtreplace)
             try parseProcBy(arena, diags, toks, &i, &bys);
@@ -2380,7 +2390,35 @@ pub fn appendByLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
         try label.appendSlice(arena, try cellText(arena, row[ci]));
     }
     try out.append(arena, '\n');
-    try appendCentered(arena, out, label.items);
+    // STAT-CENTER-001: SAS 9.4 prints the NOCENTER BY line flush left
+    // (PRINT, CANCORR runs, 2026-11-29). ponytail: the CENTER form (a dashed
+    // rule across LINESIZE) is not modelled; it keeps the old centring.
+    if (!io.global_center) {
+        try out.appendSlice(arena, label.items);
+        try out.append(arena, '\n');
+    } else try appendCentered(arena, out, label.items);
+}
+
+test "STAT-CENTER-001 the NOCENTER BY line is flush left" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("g", .num);
+    const saved = io.global_center;
+    defer io.global_center = saved;
+    // SAS 9.4 NOCENTER listings (oracle references, 2026-11-29 runs): `g=1`
+    // at column 1 after one blank line.
+    io.global_center = false;
+    var out: std.ArrayList(u8) = .empty;
+    try appendByLine(a, &out, ds, &.{numV(1)}, &.{0});
+    try std.testing.expectEqualStrings("\ng=1\n", out.items);
+    // CENTER keeps the earlier centring (the dashed rule is not modelled).
+    io.global_center = true;
+    out.clearRetainingCapacity();
+    try appendByLine(a, &out, ds, &.{numV(1)}, &.{0});
+    try std.testing.expect(std.mem.startsWith(u8, out.items, "\n      "));
 }
 
 pub fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
@@ -3224,6 +3262,13 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
             return diags.fail(error.ParseError, 0, "PROC TRANSPOSE: ID variable {s} not found in the input data set.", .{idv});
         try idIdx.append(arena, iix);
     }
+    // Verified (SAS 9.4, STAT-PLAN-005; the PROC PLAN Examples 93.3/93.4
+    // technique `data=x(rename=(Plot=_NAME_))`): with no ID statement, an
+    // input variable named _NAME_ (not a BY variable) names the columns as an
+    // ID variable would (char 'p1','p2' -> p1 p2; numeric 3, 4 -> 3 4 under
+    // VALIDVARNAME=ANY, _1.._8 under V7 in Output 93.3.2).
+    if (ids.items.len == 0) if (ds.indexOf("_NAME_")) |nix| if (!idxIn(byIdx.items, nix))
+        try idIdx.append(arena, nix);
     const has_id = idIdx.items.len > 0;
     // IDLABEL without ID is a SAS no-op (no ID-named columns to label); with ID,
     // an unknown var fails loud like ID/BY/COPY above.
@@ -5385,7 +5430,8 @@ fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
 // NPLUS1/NORMAL=/SAVAGE) and an unrecognized TIES= ParseError instead of silently
 // emitting ordinal ranks (GAP-rankguards); add scores when a study needs them.
 
-const TiesKind = enum { mean, low, high, dense };
+const rank_stats = @import("stat/ranks.zig");
+const TiesKind = rank_stats.Ties;
 
 /// null = an unrecognized TIES= value — the caller must fail LOUD rather than
 /// silently defaulting to MEAN and shipping the wrong tie handling (GAP-rankguards).
@@ -5562,39 +5608,14 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
 /// Rank the rows `[start,end)` of `ds` on column `vidx`, writing each row's rank
 /// (or GROUPS bucket) into `cells[row][tidx]`; missing values stay missing.
 fn rankRange(arena: std.mem.Allocator, ds: *Dataset, start: usize, end: usize, vidx: usize, descending: bool, ties: TiesKind, groups: ?usize, cells: [][]Value, tidx: usize) !void {
-    const RV = struct { idx: usize, v: f64 };
-    var ent: std.ArrayList(RV) = .empty;
-    for (start..end) |r| {
-        const x = toNum(ds.row(r)[vidx]);
-        if (std.math.isNan(x)) continue; // missing → no rank (cell already missing)
-        try ent.append(arena, .{ .idx = r, .v = x });
-    }
-    const n = ent.items.len;
-    if (n == 0) return;
-    std.mem.sort(RV, ent.items, descending, struct {
-        fn lt(desc: bool, x: RV, y: RV) bool {
-            return if (desc) x.v > y.v else x.v < y.v;
-        }
-    }.lt);
-
-    const nf: f64 = @floatFromInt(n);
-    var i: usize = 0;
-    var dense: f64 = 0;
-    while (i < n) {
-        var j = i + 1;
-        while (j < n and ent.items[j].v == ent.items[i].v) j += 1; // a run of equal values
-        dense += 1;
-        const lo: f64 = @floatFromInt(i + 1); // 1-based ordinal span of the tie run
-        const hi: f64 = @floatFromInt(j);
-        const rank: f64 = switch (ties) {
-            .mean => (lo + hi) / 2,
-            .low => lo,
-            .high => hi,
-            .dense => dense,
-        };
-        const val: f64 = if (groups) |g| @floor(rank * @as(f64, @floatFromInt(g)) / (nf + 1)) else rank;
-        for (i..j) |m| cells[ent.items[m].idx][tidx] = .{ .num = val };
-        i = j;
+    const values = try arena.alloc(f64, end - start);
+    for (start..end, 0..) |r, i| values[i] = toNum(ds.row(r)[vidx]);
+    const ranked = try rank_stats.rank(arena, values, descending, ties);
+    const nf: f64 = @floatFromInt(ranked.n);
+    for (ranked.values, start..) |r, row| {
+        if (std.math.isNan(r)) continue;
+        const val = if (groups) |g| @floor(r * @as(f64, @floatFromInt(g)) / (nf + 1)) else r;
+        cells[row][tidx] = .{ .num = val };
     }
 }
 
@@ -5842,6 +5863,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     var noprint = false;
     var varnum = false; // VARNUM: variables listed in creation order, not alphabetic
     var short = false; // SHORT: compact variable-name list, no attribute table
+    var position_opt = false; // POSITION option (STAT-CONTENTS-001 routing gap)
     var i: usize = 2; // past `proc contents`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -5862,6 +5884,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             i += 3;
         } else if (tkKw(toks[i], "position")) {
             varnum = true; // POSITION: the position-ordered listing
+            position_opt = true;
             i += 1;
         } else if (tkKw(toks[i], "varnum")) {
             varnum = true;
@@ -5909,6 +5932,17 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     // (a combined member×variable table) is not built.
     if (in_name) |n| if (contentsAllLib(n)) |prefix| {
         if (noprint) return;
+        var members: std.ArrayList(*Dataset) = .empty;
+        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) try members.append(arena, lib.sets.items[k]);
+        // SAS 9.4M9 (STAT-CONTENTS-001 dev3 probes): DATA=_ALL_ lists the
+        // Position tables in member-name order, not creation order.
+        const sorted = try arena.dupe(*Dataset, members.items);
+        std.mem.sort(*Dataset, sorted, {}, struct {
+            fn lt(_: void, x: *Dataset, y: *Dataset) bool {
+                return std.ascii.orderIgnoreCase(x.name, y.name) == .lt;
+            }
+        }.lt);
+        if (try contentsRouted(cx, out, sorted, varnum, short, false, position_opt)) return;
         var any = false;
         for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) {
             try printOneContents(arena, out, lib.sets.items[k], varnum, short);
@@ -5932,10 +5966,23 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (out_name) |on| {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, on);
+        // STAT-DATASET-001 (SAS 9.4 run, CONTENTS OUT= in creation order):
+        // LIBNAME MEMNAME MEMLABEL TYPEMEM lead, LABEL follows VARNUM.
+        // TYPEMEM is the member's TYPE= ("Special Data Set Type (From TYPE=)").
+        // ponytail: the remaining SAS columns (JUST..TRANSCOD) are not emitted.
+        const full = in_name orelse ds.name;
+        const dot = std.mem.indexOfScalar(u8, full, '.');
+        const libref = try std.ascii.allocUpperString(arena, if (dot) |d| full[0..d] else "work");
+        const member = try std.ascii.allocUpperString(arena, if (dot) |d| full[d + 1 ..] else full);
+        _ = try o.addColumn("LIBNAME", .char);
+        _ = try o.addColumn("MEMNAME", .char);
+        _ = try o.addColumn("MEMLABEL", .char);
+        _ = try o.addColumn("TYPEMEM", .char);
         _ = try o.addColumn("NAME", .char);
         _ = try o.addColumn("TYPE", .num); // 1 = numeric, 2 = character (SAS codes)
         _ = try o.addColumn("LENGTH", .num);
         _ = try o.addColumn("VARNUM", .num);
+        _ = try o.addColumn("LABEL", .char);
         // FORMAT holds the uppercase format NAME only ($ kept for char formats),
         // with the width/decimals split out into FORMATL/FORMATD, as SAS emits
         // (BUG-contentsfmtcol). INFORMAT/INFORML/INFORMD are the read-side twins,
@@ -5946,7 +5993,6 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         _ = try o.addColumn("INFORMAT", .char);
         _ = try o.addColumn("INFORML", .num);
         _ = try o.addColumn("INFORMD", .num);
-        _ = try o.addColumn("LABEL", .char);
         for (ds.columns.items, 0..) |c, ci| {
             const is_num = c.type == .num;
             const spec = if (c.format) |f| format.parseSpec(f) else format.Spec{};
@@ -5960,25 +6006,61 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 try std.ascii.allocUpperString(arena, inspec.name),
             });
             try o.appendRow(&.{
+                .{ .str = libref },
+                .{ .str = member },
+                .{ .str = ds.label orelse "" },
+                .{ .str = ds.ds_type orelse "" },
                 .{ .str = c.name },
                 .{ .num = if (is_num) 1 else 2 },
                 .{ .num = @floatFromInt(contentsLen(ds, ci, is_num)) },
                 .{ .num = @floatFromInt(ci + 1) },
+                .{ .str = c.label orelse "" }, // BUG-contentsmeta: labels now persist
                 .{ .str = fmt_name },
                 .{ .num = @floatFromInt(spec.w) },
                 .{ .num = @floatFromInt(spec.d) },
                 .{ .str = inf_name },
                 .{ .num = @floatFromInt(inspec.w) },
                 .{ .num = @floatFromInt(inspec.d) },
-                .{ .str = c.label orelse "" }, // BUG-contentsmeta: labels now persist
             });
         }
         try applyOutOptions(arena, o, toks, diags, "out"); // out=X(keep=/drop=) — BUG-procoutkeep
         try lib.put(on, o);
     }
 
+    if (try contentsRouted(cx, out, &.{ds}, varnum, short, noprint, position_opt)) return;
     if (noprint) return;
     try printOneContents(arena, out, ds, varnum, short);
+}
+
+/// STAT-CONTENTS-001: an ODS SELECT/EXCLUDE list (or TRACE) routes the CONTENTS
+/// listing. Only the Position table has a SAS-verified layout and TRACE
+/// identity; any other accepted object (TRACE without a selection) fails loud. Returns false when the listing is not routed.
+fn contentsRouted(cx: ProcCtx, out: *std.ArrayList(u8), members: []const *Dataset, varnum: bool, short: bool, noprint: bool, position_opt: bool) diag.Error!bool {
+    const pos = @import("contents_position.zig");
+    const sel = cx.listing orelse return false;
+    if (members.len == 0) return false; // the empty-library gap below stays
+    if (!sel.open or (!sel.filtered() and sel.trace == null)) return false;
+    for (pos.other_paths) |p| if (sel.accepts(p))
+        return failGap(cx.diags, 0, "ODS: listing the PROC CONTENTS object {s} is not implemented (only Position is)", .{p});
+    if (!sel.accepts(pos.path)) return true; // e.g. SELECT NONE: nothing listed
+    // SAS 9.4M9 (dev3 probe, 2026-11-29): the POSITION option, with or
+    // without VARNUM, creates the same Position table as VARNUM.
+    _ = position_opt;
+    if (noprint or short or !varnum) {
+        // SAS 9.4M9: no VARNUM (alphabetic list), SHORT and NOPRINT create no Position object.
+        try cx.diags.report(.warning, 0, "Output 'Position' was not created.  Make sure that the output object name, label, or path is spelled correctly.  Also, verify that the appropriate procedure options are used to produce the requested output object.  For example, verify that the NOPRINT option is not used.", .{});
+        return true;
+    }
+    for (members, 0..) |ds, k| {
+        const lens = try cx.arena.alloc(usize, ds.columns.items.len);
+        for (ds.columns.items, 0..) |c, ci| lens[ci] = contentsLen(ds, ci, c.type == .num);
+        if (try pos.blocker(cx.arena, ds, lens, cx.listing_titles)) |why|
+            return failGap(cx.diags, 0, "PROC CONTENTS: the Position listing {s} is not implemented", .{why});
+        try pos.render(cx.arena, out, ds, lens, cx.listing_titles, k == 0);
+        // SAS 9.4M9 TRACE identity of the table (oracle logs of the STAT originals).
+        try sel.traceObject(cx.arena, "Position", "Varnum", "Base.Contents.Position", pos.path);
+    }
+    return true;
 }
 
 /// True if `name` is `_ALL_`, optionally `libref.`-qualified; the optional's
@@ -6006,6 +6088,9 @@ fn printOneContents(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     try out.appendSlice(arena, (" " ** 26) ++ "The CONTENTS Procedure\n\n");
     try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Data Set Name  {s}\n", .{ds.name}));
     if (ds.label) |lbl| try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Label          {s}\n", .{lbl}));
+    // STAT-DATASET-001: a special data set's TYPE= (SAS prints "Data Set Type  CORR";
+    // blank for an ordinary set — omitted here like the blank Label line).
+    if (ds.ds_type) |ty| try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Data Set Type  {s}\n", .{ty}));
     try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Observations   {d}\n", .{ds.rows.items.len}));
     try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Variables      {d}\n\n", .{nvar}));
 
@@ -6525,6 +6610,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     const diags = cx.diags;
     var i: usize = 2; // past `proc datasets`
     var kill = false;
+    var data_only = false;
     var libname: ?[]const u8 = null;
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (tkKw(toks[i], "kill")) {
@@ -6544,11 +6630,12 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // ends in a real else.
             i += 1;
         } else if (tkKw(toks[i], "memtype") and i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .name) {
-            // MEMTYPE=DATA is inert — data is the only member type opensas
-            // stores, so the filter matches everything it would anyway. Any
+            // MEMTYPE=DATA excludes native item stores. Any
             // OTHER type scopes the step's DELETE/CHANGE to member kinds we
             // can't distinguish (a MEMTYPE=CATALOG DELETE must touch nothing)
             // → LOUD, never silently mis-scope a delete (GAP-procopts).
+            data_only = eqi(toks[i + 2].text, "data");
+            if (eqi(toks[i + 2].text, "itemstor")) return failGap(diags, toks[i].line, "PROC DATASETS: native item-store management is not implemented", .{});
             if (!eqi(toks[i + 2].text, "data")) {
                 // ALL/CATALOG/VIEW are documented SAS 9.4 member types we can't
                 // scope to — a gap (rc 2); anything else is the user's typo (rc 1).
@@ -6575,7 +6662,10 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (i < toks.len) i += 1; // past ';'
     // KILL: delete every member of the target library (BUG-datasetskill — the
     // end-of-program WORK-clear idiom, 80 of 164 real programs).
-    if (kill) dsKill(arena, lib, libname);
+    if (kill) {
+        try @import("stat/store_management.zig").checkKill(cx, libname, data_only);
+        dsKill(arena, lib, libname);
+    }
 
     var cur: ?*Dataset = null; // the MODIFY target, if any
     while (i < toks.len and toks[i].tag != .eof) {
@@ -6614,6 +6704,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             };
             try applyAttrib(arena, ds, stmt[1..], diags);
         } else if (tkKw(kw, "delete")) {
+            try @import("stat/store_management.zig").checkStatement(cx, libname, data_only, stmt);
             var k: usize = 1;
             while (k < stmt.len) : (k += 1) {
                 if (stmt[k].tag != .name) continue;
@@ -6642,6 +6733,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 }
             }
         } else if (tkKw(kw, "change")) {
+            try @import("stat/store_management.zig").checkStatement(cx, libname, data_only, stmt);
             var k: usize = 1;
             while (k + 2 < stmt.len + 1 and k + 2 <= stmt.len) : (k += 3) {
                 if (stmt[k].tag == .name and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .name) {
@@ -8748,6 +8840,24 @@ fn appendVarListName(arena: std.mem.Allocator, toks: []const Token, i: *usize, l
 fn expandVarPrefixes(arena: std.mem.Allocator, ds: *Dataset, names: []const []const u8, diags: *diag.Diagnostics, line_no: usize, proc_name: []const u8) diag.Error![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (names) |n| {
+        if (n.len > 0 and n[0] == 3) {
+            // STAT-NAMERANGE-001 (SAS 9.4 PROC MEANS VAR): data set order;
+            // reversed -> `Starting variable after ending variable in data
+            // set.`; an unknown end is not SAS-verified here (loud gap).
+            var parts = std.mem.splitScalar(u8, n[1..], 0);
+            const first = parts.next() orelse "";
+            const last = parts.next() orelse "";
+            const kind = parts.next() orelse "all";
+            const lo = ds.indexOf(first) orelse return failGap(diags, line_no, "{s}: name range list {s}--{s} with an unknown variable is not supported by opensas", .{ proc_name, first, last });
+            const hi = ds.indexOf(last) orelse return failGap(diags, line_no, "{s}: name range list {s}--{s} with an unknown variable is not supported by opensas", .{ proc_name, first, last });
+            if (hi < lo) return diags.fail(error.ParseError, 0, "Starting variable after ending variable in data set.", .{});
+            for (ds.columns.items[lo .. hi + 1]) |c| {
+                const num = c.type == .num;
+                if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                    try out.append(arena, c.name);
+            }
+            continue;
+        }
         if (n.len > 0 and n[n.len - 1] == ':') {
             var matched = false;
             for (ds.columns.items) |c| {

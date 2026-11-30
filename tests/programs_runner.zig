@@ -14,6 +14,21 @@
 //! MEANS 0. This suite needed no migration when the default flipped — it had
 //! two non-zero programs and both were already pinned (see `fixture_rc.zig`).
 //!
+//! STALE OUTPUT (GATEFIX-2): `output/` is gitignored and survives between
+//! runs, so before a program runs its whole `output/` directory is removed and
+//! recreated empty — otherwise a member the program has STOPPED writing is
+//! still found there from an earlier run and the diff passes (this hid a real
+//! regression locally while a fresh CI checkout was red). `<fixture>/output`
+//! of a directory holding a `program.sas` is the ONLY path this runner ever
+//! deletes, wherever it is pointed (the tracked tree, a copy in an ignored
+//! directory, a copy outside git). The removal is guarded
+//! (`fixture_clean.zig`): a symbolic link or a git-tracked file under
+//! `output/` fails the fixture loudly instead of being deleted.
+//!
+//! A run that finds NO fixture fails: "0/0 passing" at exit 0 is how a
+//! mistyped directory, or a directory whose fixtures were lost, reads as
+//! green.
+//!
 //! It IS a gate (like the corpus runner): it exits 1 when any fixture fails.
 //! On a failure it surfaces the program's first `UNSUPPORTED:` stderr marker
 //! when no output was produced.
@@ -23,6 +38,7 @@
 const std = @import("std");
 const Io = std.Io;
 const fixture_rc = @import("fixture_rc.zig");
+const fixture_clean = @import("fixture_clean.zig");
 
 const max_file: Io.Limit = .limited(1 << 20);
 const unsupported_prefix = "UNSUPPORTED:";
@@ -48,6 +64,7 @@ pub fn main(init: std.process.Init) !void {
     var root = try Io.Dir.cwd().openDir(io, programs_dir, .{ .iterate = true });
     defer root.close(io);
 
+    var tracked: Tracked = .{};
     var pass: usize = 0;
     var total: usize = 0;
     var it = root.iterate();
@@ -61,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
         const src = pdir.readFileAlloc(io, "program.sas", gpa, max_file) catch continue;
         total += 1;
 
-        if (try runProgram(gpa, io, bin, pdir, programs_dir, entry.name, src)) |reason| {
+        if (try runProgram(gpa, io, bin, pdir, programs_dir, entry.name, src, &tracked)) |reason| {
             std.debug.print("  {s}: FAIL — {s}\n", .{ entry.name, reason });
         } else {
             pass += 1;
@@ -69,12 +86,23 @@ pub fn main(init: std.process.Init) !void {
     }
 
     std.debug.print("programs: {d}/{d} passing\n", .{ pass, total });
+    if (total == 0) std.process.fatal("programs: no fixture (a directory with a program.sas) found in {s}", .{programs_dir});
     if (pass != total) std.process.exit(1);
 }
 
 /// Run one fixture and compare its outputs. Returns null on a full match, else a
 /// human-readable failure reason.
-fn runProgram(gpa: std.mem.Allocator, io: Io, bin: []const u8, pdir: Io.Dir, programs_dir: []const u8, name: []const u8, src: []const u8) !?[]const u8 {
+fn runProgram(gpa: std.mem.Allocator, io: Io, bin: []const u8, pdir: Io.Dir, programs_dir: []const u8, name: []const u8, src: []const u8, tracked: *Tracked) !?[]const u8 {
+    // GATEFIX-2: start from an EMPTY output/ — whatever an earlier run left
+    // there must not be able to satisfy this run's diff. git is asked only
+    // when there is something to remove (never on a fresh checkout).
+    if (pdir.statFile(io, "output", .{ .follow_symlinks = false })) |_| {
+        const prefix = try std.fmt.allocPrint(gpa, "{s}/output", .{name});
+        if (try fixture_clean.cleanDir(gpa, io, pdir, "output", tracked.get(gpa, io, programs_dir), prefix)) |why| return why;
+    } else |e| switch (e) {
+        error.FileNotFound => {},
+        else => return try std.fmt.allocPrint(gpa, "stale-output guard cannot inspect output/ ({t})", .{e}),
+    }
     pdir.createDirPath(io, "output") catch {}; // the program writes here (DSFILE)
 
     const dir_path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ programs_dir, name });
@@ -108,6 +136,19 @@ fn runProgram(gpa: std.mem.Allocator, io: Io, bin: []const u8, pdir: Io.Dir, pro
     if (!found) return try std.fmt.allocPrint(gpa, "expected/ has no .csv", .{});
     return null;
 }
+
+/// The git-tracked files under the programs directory (paths relative to it),
+/// asked at most once per run and only when some fixture has an `output/` to
+/// remove. Outside a work tree the answer is "none are tracked"; when git
+/// cannot be run it is `.unknown` and cleanDir refuses — never a guess.
+const Tracked = struct {
+    answer: ?fixture_clean.Tracked = null,
+
+    fn get(self: *Tracked, gpa: std.mem.Allocator, io: Io, programs_dir: []const u8) fixture_clean.Tracked {
+        if (self.answer == null) self.answer = fixture_clean.gitTracked(gpa, io, programs_dir, null);
+        return self.answer.?;
+    }
+};
 
 /// Spawn the child, retrying transient failures: on a cold cache the runner
 /// races the still-parallel build, and the freshly-linked `sas` exe can be
@@ -242,4 +283,10 @@ test "splitCsv: quoted fields keep commas and padding" {
     try std.testing.expectEqualStrings(" A ", f[1]);
     try std.testing.expectEqualStrings("x,y", f[2]);
     try std.testing.expectEqualStrings("", f[3]);
+}
+
+test {
+    // Modern zig runs only the root file's tests: pull the guard's in (once —
+    // corpus_runner.zig uses the module too but does not re-run its tests).
+    _ = fixture_clean;
 }
