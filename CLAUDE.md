@@ -5,12 +5,6 @@ manager). Each dev works in its own git worktree (`../opensas-devN`); the
 main tree belongs to the manager. Your task comes from `jira.md` (only lines
 tagged with your role).
 
-For SAS/STAT 15.4 work, use `.claude/skills/stat-impl/SKILL.md` instead of the
-general manager workflow. That skill uses only `stat-jira.md`, supports up to
-7 dev slots within runtime limits, and defines the temporary oracle and
-permanent-test requirements. The general `manager` skill continues to use
-`jira.md` and its own workflow unchanged.
-
 ## Git — the rules that prevent lost work
 
 - Commit ONLY with an explicit pathspec: `git commit src/foo.zig tests/... -m "..."`.
