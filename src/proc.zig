@@ -4624,7 +4624,7 @@ fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []co
 /// pp. 300-306, === pdf 303…309 ===); DATA=/VARDEF=/PCTLDEF=/MU0=/NOPRINT are
 /// handled upstream (their aliases LOCATION=/DEF= are not → gap).
 fn isUnivGapOption(kw: []const u8) bool {
-    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "gout", "loccount", "location", "nobyplot", "normal", "normaltest", "notabcontents", "novarcontents", "plots", "plot", "plotsize", "robustscale", "summarycontents", "trimmed", "trim", "winsorized", "winsor" }) |opt|
+    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "gout", "loccount", "location", "nobyplot", "normal", "normaltest", "plots", "plot", "plotsize", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -4694,6 +4694,16 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         } else if (tkKw(toks[i], "noprint")) {
             noprint = true;
             i += 1;
+        } else if (tkKw(toks[i], "notabcontents") or tkKw(toks[i], "novarcontents")) {
+            // These options and SUMMARYCONTENTS= shape only the table of
+            // contents of destinations that have one (HTML, PDF, RTF). The
+            // listing has none: real SAS 9.4 prints the identical listing with
+            // or without them (Statistical Procedures pp. 304-306), so
+            // accepting them here is the complete listing behaviour.
+            i += 1;
+        } else if (i + 2 < toks.len and tkKw(toks[i], "summarycontents") and toks[i + 1].tag == .eq) {
+            if (toks[i + 2].tag != .string) return diags.fail(error.ParseError, toks[i].line, "PROC UNIVARIATE: SUMMARYCONTENTS= requires a quoted string", .{});
+            i += 3;
         } else if (toks[i].tag == .lparen) {
             // data=d(keep=/where=…) dataset options — applied via procInput.
             // Skip as a group (MEANS' arm verbatim): the fall-through errored

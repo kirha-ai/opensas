@@ -79,7 +79,7 @@ fn isUnsupportedFreqStat(kw: []const u8) bool {
 
 /// Valid SAS options outside this table ticket (statistics/ODS) fail as gaps.
 fn isFreqTablesGapOption(kw: []const u8) bool {
-    inline for (.{ "alpha", "bin", "cl", "commonriskdiff", "or", "senspec", "contents", "nowarn", "plots" }) |opt|
+    inline for (.{ "alpha", "bin", "cl", "commonriskdiff", "or", "senspec", "nowarn", "plots" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -366,6 +366,13 @@ const Parser = struct {
                 const parsed = format.parseSpec(fmt.items);
                 if (parsed.w > 24 or parsed.is_char) return self.fail("FORMAT requires a numeric format with width at most 24");
                 req.count_format = fmt.items;
+            } else if (eqi(name, "contents")) {
+                // CONTENTS= labels the crosstabulation's entry in the table of
+                // contents of HTML, PDF and RTF output. The listing has no such
+                // table: real SAS 9.4 prints the identical listing with or
+                // without it (Statistical Procedures p. 131).
+                const label = try self.eqValue();
+                if (label.tag != .string) return self.fail("CONTENTS= requires a quoted string");
             } else if (isUnsupportedFreqStat(name) or isFreqTablesGapOption(name)) {
                 return failGap(self.diags, lineno, "PROC FREQ: TABLES option {s} is not yet supported", .{name});
             } else return self.diags.fail(error.ParseError, lineno, "PROC FREQ: TABLES option {s} is not supported", .{name});
@@ -426,7 +433,11 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     }
     try parser.expect(.semicolon);
     if (page and compress) return parser.fail("PAGE and COMPRESS cannot be specified together");
-    if (page or compress) return failGap(cx.diags, 0, "PROC FREQ: paginated PAGE/COMPRESS output is not supported by this listing destination", .{});
+    // PAGE puts every table on its own page, each under the procedure
+    // heading. This listing has no page length and already heads every
+    // table, so PAGE is its ordinary layout. COMPRESS would have to drop the
+    // repeated headings, which it does not do.
+    if (compress) return failGap(cx.diags, 0, "PROC FREQ: COMPRESS output is not supported by this listing destination", .{});
     const raw = (if (input_name) |n| cx.lib.find(n) else lastDataset(cx.lib)) orelse {
         try cx.diags.report(.err, 0, "File {s} does not exist", .{input_name orelse "_last_"});
         return;
