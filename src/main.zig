@@ -2903,11 +2903,16 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
         if (boundary and body[i].tag == .name and (eqi(body[i].text, "set") or
             eqi(body[i].text, "merge") or eqi(body[i].text, "update") or eqi(body[i].text, "modify")))
             saw_input = true;
-        if (boundary and body[i].tag == .name and eqi(body[i].text, "length")) {
+        // `Length = expr;` is an assignment to a variable NAMED Length (the
+        // parser's statement-position `IDENT =` rule), not a LENGTH statement:
+        // scanning it as one never consumed the `=` and spun forever.
+        const kw_is_target = i + 1 < body.len and body[i + 1].tag == .eq;
+        if (boundary and !kw_is_target and body[i].tag == .name and eqi(body[i].text, "length")) {
             i += 1; // past `length`
             const stmt_start = list.items.len; // BUG-varorder: this statement's vars
             const late = saw_declaring;
             while (i < body.len and body[i].tag != .semicolon) {
+                const group_at = i;
                 const group_start = list.items.len;
                 while (i < body.len and body[i].tag == .name) {
                     const first = body[i].text;
@@ -2956,6 +2961,9 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
                 } else {
                     for (list.items[group_start..]) |*dv| dv.len = declared_len; // numeric byte-length → truncate-on-store (GH#46)
                 }
+                // A token no LENGTH group can start with: leave it to the
+                // parser, which reports it; never spin on it here.
+                if (i == group_at) break;
             }
             for (list.items[stmt_start..]) |*dv| {
                 dv.late = late; // BUG-varorder
@@ -2967,7 +2975,7 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
         // seed the PDV var's type/length exactly like a LENGTH statement, so a char
         // var declared only via ATTRIB (ISS-attriblength: e.g. an `if 0;` shell
         // dataset) is Char n, not Char 1, and its assignments don't truncate to 1.
-        if (boundary and body[i].tag == .name and eqi(body[i].text, "attrib")) {
+        if (boundary and !kw_is_target and body[i].tag == .name and eqi(body[i].text, "attrib")) {
             i += 1; // past `attrib`
             const stmt_start = list.items.len; // BUG-varorder
             const late = saw_declaring;
