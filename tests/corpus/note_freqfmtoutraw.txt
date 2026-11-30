@@ -42,6 +42,7 @@ Obs      g   _TYPE_   _FREQ_    m    y
                           The CONTENTS Procedure
 
 Data Set Name  of
+Label          Frequency Counts and Percentages
 Observations   2
 Variables      3
 
