@@ -12178,7 +12178,7 @@ test "GAP-freqlow-tick276: unknown FREQ option fails loud; zero-weight stratum p
         try t.expect(std.mem.indexOf(u8, try diags.render(), "odrer") != null);
     }
     // Positive control: NLEVELS/ORDER= and FORMCHAR are supported.
-    // PAGE/COMPRESS destination gaps and their invalid combination are tested in stat/freq.zig.
+    // PAGE, the COMPRESS destination gap and their invalid combination are tested in stat/freq.zig.
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
@@ -17014,14 +17014,16 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    { // FREQ TABLES: ODS CONTENTS remains an explicit destination gap (rc 2); `chisqq` is a typo (rc 1)
+    { // FREQ TABLES: CONTENTS= labels a table-of-contents entry the listing does not have, so the
+        // listing is unchanged (as in real SAS 9.4); PLOTS is a documented gap (rc 2); `chisqq` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc freq data=have; tables age / contents='label'; run;", &d);
-        try t.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-        try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FREQ: TABLES option contents is not yet supported") != null);
+        var plain: std.ArrayList(u8) = .empty;
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc freq data=have; tables age / contents='label'; run;", &d));
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &plain, try lex.tokenize(a, "proc freq data=have; tables age; run;", &d));
+        try t.expect(!d.hasErrors() and !diag.gapHit());
+        try t.expectEqualStrings(plain.items, out.items);
     }
     {
         diag.resetGap();

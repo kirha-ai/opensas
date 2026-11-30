@@ -1718,12 +1718,25 @@ test "table syntax rejects invalid SAS and keeps destination gaps explicit" {
         try std.testing.expect(!diag.gapHit());
         try std.testing.expectEqual(@as(usize, 0), out.items.len);
     }
-    for ([_][]const u8{ "proc freq data=d page;tables x;run;", "proc freq data=d compress;tables x;run;", "proc freq data=d;tables x*y / contents='label';run;" }) |src| {
+    {
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         diag.resetGap();
-        try std.testing.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, src, &d)));
+        try std.testing.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, "proc freq data=d compress;tables x;run;", &d)));
         try std.testing.expect(diag.gapHit());
+    }
+    // PAGE heads every table, which this listing does anyway; CONTENTS= has
+    // no listing effect. Both print what the plain step prints.
+    var plain: std.ArrayList(u8) = .empty;
+    var plain_d = diag.Diagnostics.init(a);
+    diag.resetGap();
+    try runFreq(.{ .arena = a, .lib = &lib, .diags = &plain_d }, &plain, try @import("../lexer.zig").tokenize(a, "proc freq data=d;tables x x*y;run;", &plain_d));
+    for ([_][]const u8{ "proc freq data=d page;tables x x*y;run;", "proc freq data=d;tables x x*y / contents='label';run;" }) |src| {
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, src, &d));
+        try std.testing.expect(!d.hasErrors() and !diag.gapHit());
+        try std.testing.expectEqualStrings(plain.items, out.items);
     }
 }
 
