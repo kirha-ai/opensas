@@ -512,6 +512,15 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
             if (!ctx.diags.syntax_check) ctx.diags.spendStepErrors();
             ctx.reg_session = null; // a new DATA/PROC step terminates REG
             ctx.glm_session = null; // and retained GLM state
+            // GH#68: every DATA/PROC step starts by resetting &SYSINFO to 0
+            // (SAS 9.4: it reads 0 after any step following a PROC COMPARE,
+            // and survives global statements); PROC COMPARE then sets it.
+            // ponytail: SAS resets when the step's first statement is read, so
+            // an `&sysinfo` written INSIDE the next step's own text resolves to
+            // 0 there; here that text was already expanded with the COMPARE
+            // value. The divergence can only read a difference SAS would hide,
+            // never hide one.
+            try ctx.lib.setMacroVar("sysinfo", "0");
             const step_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
@@ -3229,7 +3238,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // SUMMARY inverts MEANS: it lists (and so prints titles) only when PRINT is
     // given (BUG-summarydefaultprint).
     const listing = eqi(proc, "print") or eqi(proc, "means") or
-        eqi(proc, "report") or eqi(proc, "tabulate") or eqi(proc, "compare") or
+        eqi(proc, "report") or eqi(proc, "tabulate") or (eqi(proc, "compare") and !procHasKw(toks, "noprint")) or
         eqi(proc, "univariate") or eqi(proc, "contents") or (eqi(proc, "reg") and !procHasKw(toks, "noprint")) or (eqi(proc, "corr") and !procHasKw(toks, "noprint")) or
         (eqi(proc, "summary") and procHasKw(toks, "print"));
     // BUG-byvaltitle: a TITLE/FOOTNOTE carrying #BYVAL/#BYVAR is re-resolved

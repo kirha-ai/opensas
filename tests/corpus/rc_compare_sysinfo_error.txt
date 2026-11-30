@@ -1,0 +1,5 @@
+missing_base 32768
+missing_comp 32768
+var_nosuch 32768
+with_no_var 32768
+no_matching 1024

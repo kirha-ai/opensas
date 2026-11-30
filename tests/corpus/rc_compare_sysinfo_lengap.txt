@@ -1,0 +1,2 @@
+with VAR 0
+without VAR 32768

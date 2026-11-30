@@ -605,6 +605,10 @@ pub fn expand(a: std.mem.Allocator, src: []const u8, diags: *diag.Diagnostics) E
 /// the macro layer doesn't carry) — add one if reproducible stamps are needed.
 fn seedAutomatics(st: *State) Error!void {
     try st.setVar("syserr", "0");
+    // GH#68: &SYSINFO is the return code some procedures publish (PROC COMPARE's
+    // difference mask). SAS 9.4 reads 0 before any step ran; main.zig resets it
+    // at every DATA/PROC step and runCompare sets it.
+    try st.setVar("sysinfo", "0");
     try st.setVar("sysindex", "0");
     try st.setVar("sysmacroname", "");
     try st.setVar("sysparm", functions.sysparm_text); // GAP-sysparm-opt: the shared session value (reads are live — getVar)
