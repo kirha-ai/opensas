@@ -447,6 +447,25 @@ fn thresholdLikelihood(d: *diag.Diagnostics, x: []const f64, r: Request, distanc
     return likelihood;
 }
 
+/// Derivative, with respect to the distance below the minimum, of the M9
+/// lognormal threshold objective: the profile likelihood with n-1 log(sigma).
+fn lognormalProfileSlope(x: []const f64, theta: f64) f64 {
+    const n: f64 = @floatFromInt(x.len);
+    var mean: f64 = 0;
+    for (x) |v| mean += @log(v - theta) / n;
+    var ss: f64 = 0;
+    var reciprocal: f64 = 0;
+    var cross: f64 = 0;
+    for (x) |v| {
+        const y = v - theta;
+        const centered = @log(y) - mean;
+        ss += centered * centered;
+        reciprocal += 1 / y;
+        cross += centered / y;
+    }
+    return -(reciprocal + (n - 1) * cross / ss);
+}
+
 fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
     if (x[0] == x[x.len - 1]) return support(d);
     var best: ?dist.Distribution = null;
@@ -499,11 +518,58 @@ fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dis
         if (r.report) |report| {
             report.converged = false;
             report.reason = "no_interior_maximum";
+            // M9 keeps running and omits only this curve.
+            if (r.family == .lognormal) {
+                report.no_fit = true;
+                try d.note(0, "One or more parameters for the lognormal curve cannot be estimated.", .{});
+                try d.note(0, "The lognormal curve was not drawn because estimates could not be computed for all parameters.", .{});
+                return error.ParseError;
+            }
         }
         return convergence(d);
     };
     if (r.family == .weibull) if (r.trace) |trace| try traceWeibull(r, result.p, best_ll, .selected, trace.weibull.items.len);
+    if (r.family == .lognormal and r.zeta == null and r.sigma == null) {
+        // M9 bisects the distance from the minimum on an absolute binary
+        // grid and reports the midpoint of the 2^-16 cell holding the root
+        // (Example 4.27, p. 400: minimum - 35/2^17). Zeta and sigma are the
+        // conditional estimates at that threshold.
+        const cell = 65536.0;
+        var index = @floor((x[0] - result.p.theta) * cell);
+        // The likelihood search locates the root to about 1e-8 relative;
+        // settle its cell with the sign of the profile score.
+        for (0..4096) |_| {
+            if (index > 0 and lognormalProfileSlope(x, x[0] - index / cell) < 0) {
+                index -= 1;
+            } else if (lognormalProfileSlope(x, x[0] - (index + 1) / cell) > 0) {
+                index += 1;
+            } else break;
+        }
+        var fixed = r;
+        fixed.theta = ((x[0] - index / cell) + (x[0] - (index + 1) / cell)) / 2;
+        fixed.trace = null;
+        fixed.report = null;
+        fixed.itprint = false;
+        if (fixed.theta.? < x[0]) {
+            var local = diag.Diagnostics.init(d.arena);
+            if (fit(&local, x, fixed)) |snapped| return snapped else |err| if (err == error.OutOfMemory) return err;
+        }
+    }
     return result;
+}
+
+test "UNIVARIATE lognormal threshold is the midpoint of the SAS bisection cell" {
+    // Base SAS 9.4 Procedures Guide: Statistical Procedures, Example 4.27
+    // (p. 400). M9 ParameterEstimates in binary64.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d = diag.Diagnostics.init(arena.allocator());
+    var x = [_]f64{ -0.00653, 0.00141, -0.00702, -0.00734, -0.00649, -0.00601, -0.00631, -0.00148, -0.00731, -0.00764, -0.00275, -0.00497, -0.00741, -0.00673, -0.00573, -0.00629, -0.00671, -0.00246, -0.00222, -0.00807, -0.00621, -0.00785, -0.00544, -0.00511, -0.00138, -0.00609, 0.00038, -0.00758, -0.00731, -0.00455 };
+    std.mem.sort(f64, &x, {}, std.sort.asc(f64));
+    const ln = try fit(&d, &x, .{ .family = .lognormal, .theta = null });
+    try std.testing.expectEqual(@as(f64, @bitCast(@as(u64, 0xBF81130110A137F4))), ln.p.theta);
+    try std.testing.expectApproxEqRel(@as(f64, -6.14381976418364), ln.p.zeta, 1e-12);
+    try std.testing.expectApproxEqRel(@as(f64, 0.8822245367303), ln.p.sigma, 1e-12);
 }
 
 test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
