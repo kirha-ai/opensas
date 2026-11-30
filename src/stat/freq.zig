@@ -2405,9 +2405,11 @@ test "FREQ native comparative EQUAL methods, request margins and ordered diagnos
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
     try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, source, &d));
-    try std.testing.expectEqual(@as(usize, 2), d.count());
+    // Real SAS 9.4 writes these three notes, in this order, for this step.
+    try std.testing.expectEqual(@as(usize, 3), d.count());
     try std.testing.expect(std.mem.startsWith(u8, d.list.items[0].message, "METHOD=NEWCOMBE is not available for RISKDIFF EQUAL."));
-    try std.testing.expectEqualStrings("The above message was for the following BY group:\n      g=1", d.list.items[1].message);
+    try std.testing.expectEqualStrings("The RELRISK EQUAL test does not use the MARGIN= value.", d.list.items[1].message);
+    try std.testing.expectEqualStrings("The above message was for the following BY group:\n      g=1", d.list.items[2].message);
     // The equality test stays Wald, while the three Newcombe analyses keep
     // their native interval and supply no test statistic. MN selects F-M.
     var values: std.ArrayList(f64) = .empty;
