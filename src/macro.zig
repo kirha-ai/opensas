@@ -2375,7 +2375,12 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     }
     if (st.mlogic and st.macro_call_depth > 0)
         try traceLine(st, "MLOGIC({s}):  %LET (variable name is {s})", .{ st.scopes.items[st.scopes.items.len - 1].owner, try upperDup(st.a, name) });
-    const val = try resolveText(st, std.mem.trim(u8, src[vs..k], " \t\r\n"));
+    // GH#64: the value is stripped of leading/trailing blanks AFTER resolution
+    // too — `%let n=&n;` is THE idiom for trimming a blank-padded value (PROC SQL
+    // `INTO :n`, CALL SYMPUT of a PUT result); SAS 9.4 stores `2`, not `       2`.
+    // Only REAL blanks go: one quoted by %str & co. is a mask_blank sentinel here
+    // and survives (`%let g=%str( )&n;` keeps its lead blank, as SAS does).
+    const val = std.mem.trim(u8, try resolveText(st, std.mem.trim(u8, src[vs..k], " \t\r\n")), " ");
     // BUG-macrobareletscope: a bare %let of a BRAND-NEW name inside a macro is
     // LOCAL to that invocation in SAS 9.4 (was leaking to global). A name any
     // active scope already owns (findLocal — %local/param/earlier auto-local,
@@ -2804,7 +2809,7 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
                 };
                 if (valid) {
                     for (m.params) |pp| if (pp.is_keyword and eqi(pp.name, kname)) {
-                        try kw.put(st.a, try lowerDup(st.a, kname), try resolveText(st, std.mem.trim(u8, raw[eq + 1 ..], " \t")));
+                        try kw.put(st.a, try lowerDup(st.a, kname), std.mem.trim(u8, try resolveText(st, std.mem.trim(u8, raw[eq + 1 ..], " \t")), " "));
                         handled = true;
                     };
                     // A clean `name=value` arg whose name is not a declared keyword
@@ -2821,7 +2826,10 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
                     }
                 }
             }
-            if (!handled) try pos.append(st.a, try resolveText(st, raw));
+            // GH#64: an argument's unquoted leading/trailing blanks are dropped
+            // AFTER resolution as well (SAS 9.4: `%m(&n)` with n=`       2` binds
+            // `2`); a %str-quoted blank is a sentinel here and is kept.
+            if (!handled) try pos.append(st.a, std.mem.trim(u8, try resolveText(st, raw), " "));
             if (k < src.len and src[k] == ',') k += 1;
         }
         if (k < src.len and src[k] == ')') k += 1;
@@ -2973,7 +2981,10 @@ fn macroFn(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), ki
     // handleSysfunc already does one function over — the mask_comma doc calls that
     // "the %sysfunc argument boundary", and its Q-result comment already claims to
     // "mirror the Q-form macro fns (%qscan/…)"; macroFn is the half that drifted.
-    for (args.items) |*arg| arg.* = try unmaskTriggers(st.a, arg.*);
+    // GH#64: unquoted leading/trailing blanks of an argument are not part of it
+    // (SAS 9.4: with n=`       2`, %length(&n) is 1 and %upcase(&n) is `2`).
+    // Strip BEFORE unmasking, while a %str-quoted blank is still its sentinel.
+    for (args.items) |*arg| arg.* = try unmaskTriggers(st.a, std.mem.trim(u8, arg.*, " "));
     // Numeric position/length (substr) and count (scan) args carry implicit
     // %eval semantics: `%substr(x,1+1,%length(x)-3)` uses 2 and len-3, not the
     // raw text (BUG-domainrows-empty). Evaluate those slots before computing.

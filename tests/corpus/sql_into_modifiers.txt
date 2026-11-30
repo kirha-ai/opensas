@@ -1,0 +1,23 @@
+R plain=[       2] sqlobs=1
+R c2=[       2] m2=[       2] p1=[A     ] s=[2] st=[A]
+R g2=[A] i2=[       1] g3=[A     ] i3=[1]
+R c1=[ lead] c1t=[lead] star1=[       1]
+R big1=[1.2346E8] big1t=[1.2346E8] bf=[123456789.25] d1=[01JAN2020] d2=[2020-01-01] z=[00001]
+R m1=[       .] m1t=[.] sm1=[       A] mil=[ 1000000] e8=[12345678] e9=[1.2346E8] neg=[    -1.5] third=[0.333333]
+R v1=[1] v2=[2] d1=[1] d2=[2] r1=[1] r2=[2] r3=[untouched]
+R b1=[       1] b2=[       2] e1=[       1] e2=[       2] th2=[2] tr2=[2]
+R cr1=[lead] cr2=[] cq1=[ lead] cq2=[     ] bg1=[1.2346E8] bg2=[0.5] zr2=[00002] w02=[2]
+R k1=[1] sqlobs=1
+R sqlobs=2
+R ids=[1,2] idn=[       1,       2] gn=[A     ,B     ] cs=[lead,] cn=[ lead,     ]
+R bgs=[1.2346E8|0.5] bfs=[123456789.25|0.50] ms=[.,3.5] sms=[A,_] sep2=[1, 2] mab=[       1ab       2] dg=[A B] sqlobs=2
+R j=[1,2] k=[A/B] l=[1,2] m=[A     ] n1=[1] o1=[A+B]
+R t1=[1] t2=[2] u1=[A] u2=[B] xa1=[       1] ya1=[A]
+R me1=[1] me2=[2] mf=[A     ] mg=[       1] mh1=[A] mh2=[B] mi=[       1,       2] mj=[A/B] sqlobs=2
+R pre=[before] sqlobs=0
+R z1=0 zs=0 zc=[       0]
+R one=[       1] sqlobs=1
+R a=[2] b=[7]
+R a=[ x ] b=[ y ]
+R x=3 q=[       2] n=[2] l3=[2   7] l4=[    7] l5=[7   ] l6=[   7  ]
+R len=1 up=[7] sub=[2] idx=1 lq=6
