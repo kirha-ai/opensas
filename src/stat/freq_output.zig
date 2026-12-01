@@ -11,32 +11,37 @@ const reports = @import("freq_tests_execute.zig");
 const kernels = @import("freq_tests.zig");
 const strata = @import("freq_stratified_execute.zig");
 const strat = @import("freq_stratified.zig");
+const risk = @import("freq_risk.zig");
+const functions = @import("../functions.zig");
 const Test = kernels.Test;
 
-pub const Option = enum { n, nmiss, all, chisq, pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, measures, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, relrisk, rror, rrc1, rrc2, trend, jt, agree, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmh, cmh1, cmh2, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi };
+pub const Option = enum { n, nmiss, all, chisq, pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, measures, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, riskdiff, riskdiff1, riskdiff2, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, relrisk, rror, rrc1, rrc2, trend, jt, agree, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmh, cmh1, cmh2, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, binomial };
 /// OUTPUT statement option names and their documented aliases (Table 3.7).
 pub fn parseOption(text: []const u8) ?Option {
     var buf: [16]u8 = undefined;
     if (text.len > buf.len) return null;
     const lower = std.ascii.lowerString(&buf, text);
-    inline for (.{ .{ "taub", Option.kentb }, .{ "tauc", Option.stutc }, .{ "or", Option.rror }, .{ "oddsratio", Option.rror }, .{ "relrisk1", Option.rrc1 }, .{ "relrisk2", Option.rrc2 }, .{ "bowker", Option.tsymm }, .{ "wtkappa", Option.wtkap }, .{ "comor", Option.mhor } }) |alias|
+    inline for (.{ .{ "taub", Option.kentb }, .{ "tauc", Option.stutc }, .{ "or", Option.rror }, .{ "oddsratio", Option.rror }, .{ "relrisk1", Option.rrc1 }, .{ "relrisk2", Option.rrc2 }, .{ "bowker", Option.tsymm }, .{ "wtkappa", Option.wtkap }, .{ "comor", Option.mhor }, .{ "bin", Option.binomial }, .{ "risk1", Option.rsk1 }, .{ "risk11", Option.rsk11 }, .{ "risk12", Option.rsk12 }, .{ "risk2", Option.rsk2 }, .{ "risk21", Option.rsk21 }, .{ "risk22", Option.rsk22 } }) |alias|
         if (std.mem.eql(u8, lower, alias[0])) return alias[1];
     return std.meta.stringToEnum(Option, lower);
 }
 /// One statistic with its companion variables. The enum order is the column
 /// order of the OUTPUT data set: SAS 9.4 M9 ignores the order of the options
 /// in the statement.
-const Atom = enum { pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, rror, rrc1, rrc2, trend, jt, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi };
+const Atom = enum { pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, rror, rrc1, rrc2, trend, jt, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, bin };
 const Atoms = std.EnumSet(Atom);
 const chisq_atoms = Atoms.initMany(&.{ .pchi, .lrchi, .ajchi, .mhchi, .fisher, .phi, .contgy, .cramv });
 const measure_atoms = Atoms.initMany(&.{ .gamma, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .lamcr, .lamrc, .lamdas, .ucr, .urc, .u });
 const risk_atoms = Atoms.initMany(&.{ .rror, .rrc1, .rrc2 });
+const column1_atoms = Atoms.initMany(&.{ .rsk11, .rsk21, .rsk1, .rdif1 });
+const column2_atoms = Atoms.initMany(&.{ .rsk12, .rsk22, .rsk2, .rdif2 });
+const difference_atoms = column1_atoms.unionWith(column2_atoms);
 const agree_atoms = Atoms.initMany(&.{ .mcnem, .tsymm, .kappa, .wtkap, .eqkap, .eqwkp, .cochq });
 const common_atoms = Atoms.initMany(&.{ .mhor, .lgor, .mhrrc1, .lgrrc1, .mhrrc2, .lgrrc2, .bdchi });
 const cmh_atoms = Atoms.initMany(&.{ .cmhcor, .cmhrms, .cmhga }).unionWith(common_atoms);
 /// Statistics that exist for 2x2 tables only. Their columns appear when at
 /// least one table of the request is 2x2.
-const binary_atoms = Atoms.initMany(&.{ .ajchi, .fisher, .rror, .rrc1, .rrc2, .mcnem, .cochq }).unionWith(common_atoms);
+const binary_atoms = Atoms.initMany(&.{ .ajchi, .fisher, .rror, .rrc1, .rrc2, .mcnem, .cochq }).unionWith(common_atoms).unionWith(difference_atoms);
 /// Agreement statistics SAS provides only for square tables larger than 2x2.
 const larger_atoms = Atoms.initMany(&.{ .tsymm, .wtkap, .eqwkp });
 /// Across-strata statistics of a multiway request. A two-way table has none.
@@ -49,6 +54,10 @@ fn atomsOf(option: Option) Atoms {
         .chisq => chisq_atoms,
         .measures => measure_atoms.unionWith(risk_atoms),
         .relrisk => risk_atoms,
+        .riskdiff => difference_atoms,
+        .riskdiff1 => column1_atoms,
+        .riskdiff2 => column2_atoms,
+        .binomial => Atoms.initOne(.bin),
         .agree => agree_atoms,
         .cmh => cmh_atoms,
         .cmh1 => Atoms.initOne(.cmhcor).unionWith(common_atoms),
@@ -75,6 +84,8 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (measures_ok) available.setUnion(measure_atoms);
     if (measures_ok or req.risk.relative_risk != null) available.setUnion(risk_atoms);
     if (stats.plcorr) available.insert(.plcorr);
+    if (req.risk.difference != null) available.setUnion(difference_atoms);
+    if (req.risk.binomial != null) available.insert(.bin);
     const across = req.stratified;
     if (across.trend) available.insert(.trend);
     if (across.jt) available.insert(.jt);
@@ -92,7 +103,7 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     }
     var atoms = wanted.intersectWith(available);
     if (atoms.count() == 0 and !count) {
-        if (req.risk.any() or req.exact.families.count() != 0 or req.stratified.common.enabled or req.stratified.gail_simon)
+        if (req.risk.odds_ratio != null or req.risk.senspec or req.exact.families.count() != 0 or req.stratified.common.enabled or req.stratified.gail_simon)
             return proc.failGap(cx.diags, 0, "PROC FREQ: this combination of statistical OUTPUT requests is not implemented", .{});
         try cx.diags.report(.warning, 0, "No OUTPUT data set is produced because no statistic options are specified in the corresponding TABLES statement.", .{});
         return null;
@@ -102,11 +113,30 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (one) {
         // A one-way table has the goodness-of-fit tests only. The likelihood
         // ratio test needs CHISQ(LRCHI).
-        var one_way = Atoms.initOne(.pchi);
+        var one_way = Atoms.initMany(&.{ .pchi, .bin });
         if (stats.lrchi) one_way.insert(.lrchi);
-        if (wanted.differenceWith(chisq_atoms).count() != 0)
+        if (wanted.differenceWith(chisq_atoms.unionWith(Atoms.initOne(.bin))).count() != 0)
             return proc.failGap(cx.diags, 0, "PROC FREQ: this OUTPUT statistic for a one-way table is not implemented", .{});
         atoms = atoms.intersectWith(one_way);
+    }
+    // The risk and binomial variables below are the default Wald and exact
+    // results. Suboptions that change the analysis (CL=, CORRECT, tests,
+    // LEVEL=, VAR=) alter the variables SAS writes and are not verified.
+    if (atoms.intersectWith(difference_atoms).count() != 0) {
+        const rd = req.risk.difference.?;
+        if (rd.cls.len != 0 or rd.correct or rd.tests() or rd.common or rd.method != .wald)
+            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of RISKDIFF with suboptions is not implemented", .{});
+    }
+    var null_proportion: f64 = 0.5;
+    if (atoms.contains(.bin)) {
+        const bin = req.risk.binomial.?;
+        const first_level = switch (bin.level) {
+            .number => |number| number == 1,
+            .value => false,
+        };
+        if (bin.cls.len != 0 or bin.correct or bin.noninf or bin.sup or bin.equiv or bin.variance != null or !first_level)
+            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of BINOMIAL with suboptions is not implemented", .{});
+        null_proportion = bin.p;
     }
     if (tests_requested and atoms.intersectWith(measure_atoms.unionWith(Atoms.initOne(.plcorr))).count() != 0)
         return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of TEST statement results is not implemented", .{});
@@ -133,12 +163,12 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     // The group options carry the table total with them; single statistics
     // and RELRISK do not.
     var report_n = spec.requested.contains(.n);
-    inline for (.{ Option.all, Option.chisq, Option.measures, Option.agree, Option.cmh, Option.cmh1, Option.cmh2 }) |group|
+    inline for (.{ Option.all, Option.chisq, Option.measures, Option.agree, Option.cmh, Option.cmh1, Option.cmh2, Option.riskdiff, Option.riskdiff1, Option.riskdiff2, Option.binomial }) |group|
         report_n = report_n or (spec.requested.contains(group) and atomsOf(group).intersectWith(available).count() != 0);
     if (report_n) try column(ds, "N", if (one) "Number of Subjects" else "Number of Subjects in the Stratum");
     if (spec.requested.contains(.nmiss)) try column(ds, "NMISS", "Number of Missing Subjects");
     const writer = try a.create(Writer);
-    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2 };
+    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .null_proportion = null_proportion };
     return writer;
 }
 fn column(ds: *data.Dataset, name: []const u8, label: []const u8) !void {
@@ -182,6 +212,8 @@ const Record = struct {
     nmiss: f64,
     report: reports.Report = .{},
     risks: ?kernels.Risks = null,
+    /// Row-major 2x2 counts, or the counts of a one-way table.
+    counts: ?[]const f64 = null,
     stratum: ?strata.Stratum = null,
     summary: ?strata.Report = null,
 };
@@ -197,13 +229,16 @@ pub const Writer = struct {
     alpha: f64,
     warning: bool,
     multiway: bool,
+    one: bool,
+    null_proportion: f64,
     binary: bool = false,
     /// A square table larger than 2x2 (Bowker's test and weighted kappa).
     larger_square: bool = false,
     square: bool = false,
     records: std.ArrayList(Record) = .empty,
 
-    /// `counts` is the row-major count matrix of a 2x2 table, null otherwise.
+    /// `counts` is the row-major count matrix of a 2x2 table or the counts of
+    /// a one-way table, null otherwise.
     pub fn append(self: *Writer, by_row: ?[]const Value, table: *const model.Table, key: usize, n: f64, nmiss: f64, report: reports.Report, counts: ?[]const f64, stratum: ?strata.Stratum) !void {
         const a = self.ds.arena;
         const dims = table.dimensions;
@@ -215,21 +250,21 @@ pub const Writer = struct {
         }
         // An observation per table exists only for statistics of the table.
         if (self.tableAtoms().count() == 0 and self.atoms.count() != 0) {
-            self.binary = self.binary or counts != null;
+            self.binary = self.binary or (counts != null and !self.one);
             return;
         }
         const prefix = try a.alloc(Value, self.by.len + self.controls.len);
         for (self.by, prefix[0..self.by.len]) |i, *v| v.* = by_row.?[i];
         for (self.controls, prefix[self.by.len..]) |dim, *v| v.* = table.level(key, dim).raw;
-        self.binary = self.binary or counts != null;
+        self.binary = self.binary or (counts != null and !self.one);
         var risks: ?kernels.Risks = null;
-        if (counts) |c| if (self.atoms.intersectWith(risk_atoms).count() != 0) {
+        if (counts) |c| if (!self.one and self.atoms.intersectWith(risk_atoms).count() != 0) {
             risks = kernels.risks(c, self.alpha) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => null,
             };
         };
-        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .stratum = stratum });
+        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .counts = if (counts) |c| try a.dupe(f64, c) else null, .stratum = stratum });
     }
     fn tableAtoms(self: *const Writer) Atoms {
         return self.atoms.differenceWith(summary_atoms);
@@ -295,6 +330,14 @@ pub const Writer = struct {
             .ucr => try measureColumns(ds, "UCR", "Uncertainty Coefficient C|R", self.cl),
             .urc => try measureColumns(ds, "URC", "Uncertainty Coefficient R|C", self.cl),
             .u => try measureColumns(ds, "U", "Uncertainty Coefficient Symmetric", self.cl),
+            .rsk11 => try proportionColumns(ds, "RSK11", "Column 1 Risk, for Row 1"),
+            .rsk21 => try proportionColumns(ds, "RSK21", "Column 1 Risk, for Row 2"),
+            .rsk1 => try proportionColumns(ds, "RSK1", "Column 1 Risk"),
+            .rdif1 => try differenceColumns(ds, "RDIF1", "Column 1 Risk Difference"),
+            .rsk12 => try proportionColumns(ds, "RSK12", "Column 2 Risk, for Row 1"),
+            .rsk22 => try proportionColumns(ds, "RSK22", "Column 2 Risk, for Row 2"),
+            .rsk2 => try proportionColumns(ds, "RSK2", "Column 2 Risk"),
+            .rdif2 => try differenceColumns(ds, "RDIF2", "Column 2 Risk Difference"),
             .rror => try riskColumns(ds, "RROR", "Odds Ratio Estimate of Relative Risk", "Odds Ratio"),
             .rrc1 => try riskColumns(ds, "RRC1", "Column 1 Relative Risk", "Column 1 Relative Risk"),
             .rrc2 => try riskColumns(ds, "RRC2", "Column 2 Relative Risk", "Column 2 Relative Risk"),
@@ -332,6 +375,19 @@ pub const Writer = struct {
             .mhrrc2 => try riskColumns(ds, "MHRRC2", "Mantel-Haenszel Adjusted Col2 Rel Risk", "MH Adjusted Col2 Rel Risk"),
             .lgrrc2 => try riskColumns(ds, "LGRRC2", "Logit Adjusted Col2 Relative Risk", "Logit Adj Col2 Rel Risk"),
             .bdchi => try chiColumns(ds, "BDCHI", "DF_BDCHI", "Breslow-Day Chi-Square", "DF for Breslow-Day Chi-Square", "P-value for Breslow-Day Chi-Square"),
+            .bin => {
+                try column(ds, "_BIN_", "Binomial Proportion P");
+                try column(ds, "E_BIN", "ASE of Binomial Proportion");
+                try column(ds, "L_BIN", "Lower CL, Binomial Proportion");
+                try column(ds, "U_BIN", "Upper CL, Binomial Proportion");
+                try column(ds, "XL_BIN", "Exact Lower CL, Binomial Proportion");
+                try column(ds, "XU_BIN", "Exact Upper CL, Binomial Proportion");
+                try column(ds, "E0_BIN", "H0 ASE of Binomial Proportion");
+                try column(ds, "Z_BIN", "Standardized (Z) Binomial Proportion");
+                try column(ds, "PL_BIN", "P-value, Binomial P (Left-sided)");
+                try column(ds, "PR_BIN", "P-value, Binomial P (Right-sided)");
+                try column(ds, "P2_BIN", "P-value, Binomial P (Two-sided)");
+            },
         };
         for (self.records.items) |record| {
             const result = record.report;
@@ -398,6 +454,46 @@ pub const Writer = struct {
                     } else .{};
                     for ([_]?f64{ r.estimate, r.lower, r.upper }) |x| try row.append(a, optional(x));
                 },
+                .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => {
+                    const sample: ?risk.Binomial = if (record.counts) |c| switch (atom) {
+                        .rsk11 => .{ .success = c[0], .total = c[0] + c[1] },
+                        .rsk21 => .{ .success = c[2], .total = c[2] + c[3] },
+                        .rsk1 => .{ .success = c[0] + c[2], .total = c[0] + c[1] + c[2] + c[3] },
+                        .rsk12 => .{ .success = c[1], .total = c[0] + c[1] },
+                        .rsk22 => .{ .success = c[3], .total = c[2] + c[3] },
+                        else => .{ .success = c[1] + c[3], .total = c[0] + c[1] + c[2] + c[3] },
+                    } else null;
+                    try proportionValues(a, &row, sample, self.alpha);
+                },
+                .rdif1, .rdif2 => {
+                    const estimate: ?risk.Estimate = if (record.counts) |c| risk.difference(.{ .cells = c[0..4].* }, if (atom == .rdif1) .first else .second, self.alpha, false) catch |err| switch (err) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        else => null,
+                    } else null;
+                    const e = estimate orelse risk.Estimate{};
+                    for ([_]?f64{ e.estimate, e.se, e.limits.lower, e.limits.upper }) |x| try row.append(a, optional(x));
+                },
+                .bin => {
+                    // Proportion of the first level, its Wald and exact
+                    // (Clopper-Pearson) limits and the test of H0: p = P=.
+                    var total: f64 = 0;
+                    if (record.counts) |c| for (c) |x| {
+                        total += x;
+                    };
+                    const sample: ?risk.Binomial = if (record.counts) |c| (if (c.len > 0 and total > 0) risk.Binomial{ .success = c[0], .total = total } else null) else null;
+                    try proportionValues(a, &row, sample, self.alpha);
+                    if (sample) |v| {
+                        const p0 = self.null_proportion;
+                        const e0 = @sqrt(p0 * (1 - p0) / v.total);
+                        const z = (v.proportion() - p0) / e0;
+                        const one_sided = functions.distCdf(.normal, -@abs(z), &.{});
+                        try row.append(a, .{ .num = e0 });
+                        try row.append(a, .{ .num = z });
+                        try row.append(a, if (z < 0) optional(one_sided) else Value.missing);
+                        try row.append(a, if (z < 0) Value.missing else optional(one_sided));
+                        try row.append(a, if (one_sided) |v1| Value{ .num = 2 * v1 } else Value.missing);
+                    } else try row.appendNTimes(a, Value.missing, 5);
+                },
                 .trend, .jt => {
                     // The one-sided p-value is stored on the side of the
                     // statistic; the other side is missing.
@@ -429,6 +525,33 @@ pub const Writer = struct {
         }
     }
 };
+fn proportionColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []const u8) !void {
+    try column(ds, "_" ++ name ++ "_", label);
+    try column(ds, "E_" ++ name, "ASE of " ++ label);
+    try column(ds, "L_" ++ name, "Lower CL, " ++ label);
+    try column(ds, "U_" ++ name, "Upper CL, " ++ label);
+    try column(ds, "XL_" ++ name, "Exact Lower CL, " ++ label);
+    try column(ds, "XU_" ++ name, "Exact Upper CL, " ++ label);
+}
+fn differenceColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []const u8) !void {
+    try column(ds, "_" ++ name ++ "_", label ++ ", Row 1 - Row 2");
+    try column(ds, "E_" ++ name, "ASE of " ++ label);
+    try column(ds, "L_" ++ name, "Lower CL, " ++ label);
+    try column(ds, "U_" ++ name, "Upper CL, " ++ label);
+}
+/// Proportion, ASE, Wald limits and exact (Clopper-Pearson) limits.
+fn proportionValues(a: std.mem.Allocator, row: *std.ArrayList(Value), sample: ?risk.Binomial, alpha: f64) !void {
+    const s = sample orelse return row.appendNTimes(a, Value.missing, 6);
+    const wald = risk.proportion(s, alpha, false) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return row.appendNTimes(a, Value.missing, 6),
+    };
+    const exact = risk.binomialLimits(s, alpha, .clopper_pearson, false) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => risk.Interval{},
+    };
+    for ([_]?f64{ wald.estimate, wald.se, wald.limits.lower, wald.limits.upper, exact.lower, exact.upper }) |x| try row.append(a, optional(x));
+}
 fn estimateValues(a: std.mem.Allocator, row: *std.ArrayList(Value), estimate: ?strat.Estimate) !void {
     if (estimate) |v| {
         for ([_]f64{ v.value, @sqrt(v.variance), v.lower, v.upper }) |x| try row.append(a, .{ .num = x });
@@ -459,6 +582,9 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
     switch (atom) {
         .pchi => try row.appendNTimes(a, Value.missing, if (w.warning) 4 else 3),
         .lrchi, .ajchi, .mhchi, .fisher, .rror, .rrc1, .rrc2 => try row.appendNTimes(a, Value.missing, 3),
+        .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => try row.appendNTimes(a, Value.missing, 6),
+        .rdif1, .rdif2 => try row.appendNTimes(a, Value.missing, 4),
+        .bin => try row.appendNTimes(a, Value.missing, 11),
         .phi, .contgy, .cramv => try row.append(a, Value.missing),
         .gamma, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .lamcr, .lamrc, .lamdas, .ucr, .urc, .u => try row.appendNTimes(a, Value.missing, if (w.cl) 4 else 2),
         .plcorr => try row.appendNTimes(a, Value.missing, 2),

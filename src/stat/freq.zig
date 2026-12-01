@@ -2056,7 +2056,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         }
         var body: std.ArrayList(u8) = .empty;
         const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi) }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
-        if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, null, null);
+        if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
         // SAS skips risk analysis when PROC NOPRINT has no output request.
         // Existing test-family NOPRINT execution remains independent above.
         var active = req;

@@ -1,8 +1,8 @@
 /* PROC FREQ OUTPUT statement beyond CHISQ (Base SAS Procedures Guide:
    Statistical Procedures, FREQ, OUTPUT Statement pp. 90-101 and "Contents of
    the OUTPUT Statement Output Data Set" pp. 236-237): MEASURES and its
-   members, RELRISK, the single chi-square statistics, AGREE, CMH, TREND, JT
-   and ALL. Variable order is fixed by SAS and independent of the order of the
+   members, RELRISK, the single chi-square statistics, AGREE, CMH, TREND, JT,
+   ALL, RISKDIFF with its members and BINOMIAL. Variable order is fixed by SAS and independent of the order of the
    options; a multiway request adds one summary observation whose stratum
    variable is missing. Every line of the expected output is real SAS 9.4 M9
    output. Invented counts. */
@@ -90,3 +90,29 @@ data _null_; file print; set o9;
 run;
 proc freq data=t23 noprint; weight n; tables r*d / measures cmh1; output out=o10 relrisk cmh1 smdcr; run;
 %names(o10, J)
+
+/* Risks and risk differences: Wald and exact (Clopper-Pearson) limits. */
+proc freq data=t22 noprint; weight n; tables r*c / riskdiff; output out=o11 riskdiff; run;
+%names(o11, K)
+data _null_; file print; set o11;
+  put 'K ' n 4. (_rsk11_ e_rsk11 l_rsk11 u_rsk11 xl_rsk11 xu_rsk11 _rsk21_ _rsk1_ xl_rsk1) (+1 best12.);
+  put 'K ' (_rdif1_ e_rdif1 l_rdif1 u_rdif1 _rsk12_ _rsk22_ _rsk2_ xu_rsk2 _rdif2_ l_rdif2) (+1 best12.);
+run;
+proc freq data=st noprint; weight n; tables s*r*c / riskdiff relrisk;
+  output out=o12 rdif1 risk11 rsk2 riskdiff2 relrisk; run;
+%names(o12, L)
+data _null_; file print; set o12;
+  put 'L ' s 2. n 4. (_rsk11_ xl_rsk11 _rdif1_ u_rdif1 _rsk22_ _rsk2_ _rdif2_ _rror_ _rrc2_) (+1 best12.);
+run;
+
+/* One-way table: goodness of fit and the binomial proportion of level 1. */
+data one; input x n @@; datalines;
+1 14 2 9 3 7
+;
+proc freq data=one noprint; weight n; tables x / chisq binomial(p=0.4) alpha=0.1;
+  output out=o13 bin chisq nmiss n; run;
+%names(o13, M)
+data _null_; file print; set o13;
+  put 'M ' n 4. nmiss 3. (_pchi_ df_pchi p_pchi _bin_ e_bin l_bin u_bin xl_bin xu_bin) (+1 best12.);
+  put 'M ' (e0_bin z_bin pl_bin pr_bin p2_bin) (+1 best12.);
+run;
