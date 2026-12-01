@@ -133,7 +133,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         return report;
     }
     if (!table.numeric_table_scores_valid) try d.report(.warning, 0, "Some statistics are not computed because there is no valid numeric table score for the missing values.", .{});
-    if (!proc_noprint) if (table.score_display) |display| try render.scores(a, out, m, display, options.score_type);
+    if (!proc_noprint) if (table.score_display) |display| try render.scores(a, out, m, display, options.score_type, try std.fmt.allocPrint(a, "Table of {s} by {s}", .{ display.row_name, display.col_name }));
     if (options.chisq) {
         var chisq = k.contingencyWithFisher(a, m, options.df, !table.suppress_fisher) catch |err| {
             if (err == error.OutOfMemory) return err;

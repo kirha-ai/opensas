@@ -1128,8 +1128,7 @@ fn routable(req: Request) bool {
     inline for (.{ req.risk.difference, req.risk.relative_risk }) |maybe| if (maybe) |risk| {
         if (risk.printall) return false;
     };
-    // SAS lists the SCOROUT tables before the statistics header.
-    return !req.scorout;
+    return true;
 }
 /// `request` is the 1-based number of the table request (ODS path `TableN`).
 fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, request: usize) !void {
@@ -2214,6 +2213,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
     if (nr == 0 or nc == 0) return;
     var number: usize = 0;
     var kappa_weights_listed = false;
+    var request_titled = false;
     // Displayed statistics include combinations without input observations.
     // The output-only path retains its existing sparse stratum enumeration.
     const observed_ids = if (opts.noprint) try analysisStrata(a, tab) else null;
@@ -2230,6 +2230,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         const excluded_control = missing_control and !req.missing;
         const eligible = sl.observed and !excluded_control and (sl.total != 0 or sl.missing == 0 or req.missing);
         var body: std.ArrayList(u8) = .empty;
+        var score_tables: std.ArrayList(u8) = .empty;
         if (eligible) {
             const scored = (try tab.matrix(a, stratum)).?;
             if (scored.matrix.rows > 0 and scored.matrix.cols > 0) {
@@ -2241,10 +2242,23 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .warning_location = if (opts.noprint and req.statistics.chisq and req.statistics.warn.log) try warningLocation(a, sl, number) else "",
                     .matrix = inferenceMatrix(scored.matrix),
                     .numeric_table_scores_valid = scored.numeric_table_scores_valid,
-                    .score_display = if (req.scorout) try scoreDisplay(a, tab, scored) else null,
+                    .score_display = null,
                     .defer_relative_risks = req.risk.difference != null or req.risk.senspec,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
                 var exact_tables: ?exact_public.Tables = null;
+                // SCOROUT: SAS 9.4 M9 lists the scores between the table and
+                // its statistics, when chi-square, measures or CMH
+                // statistics use them.
+                if (req.scorout and !opts.noprint and (hasStatistics(req.statistics) or req.stratified.cmh > 0)) {
+                    const row_name = tab.dimensions[n - 2].name;
+                    const col_name = tab.dimensions[n - 1].name;
+                    var heading: std.ArrayList(u8) = .empty;
+                    if (n > 2) {
+                        try heading.appendSlice(a, try std.fmt.allocPrint(a, "Table {d} of {s} by {s}\nControlling for", .{ number, row_name, col_name }));
+                        try appendControlValues(a, &heading, sl);
+                    } else try heading.appendSlice(a, try std.fmt.allocPrint(a, "Table of {s} by {s}", .{ row_name, col_name }));
+                    try stat_render.scores(a, &score_tables, inferenceMatrix(scored.matrix), try scoreDisplay(a, tab, scored), req.statistics.score_type, heading.items);
+                }
                 const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), try graph.impliedRisk(a, cx, req), req.statistics.alpha);
                 if (risk_report.sections.len > 0) {
                     inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
@@ -2322,20 +2336,31 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             if (req.crosslist) try renderCross(a, out, sl, req, number, opts.zeros) else try renderGrid(a, out, sl, req, opts.formchar, if (n > 2) number else 0, opts.zeros);
             try ods_marks.object(a, out, if (req.crosslist) "CrossList" else "CrossTabFreqs");
         }
+        // Under TABLES NOPRINT the score tables open the output of the request.
+        var titled_by_scores = false;
+        if (score_tables.items.len > 0 and !excluded_control and sl.total != 0) {
+            if (req.noprint and (n == 2 or !request_titled)) {
+                try out.appendSlice(a, TWOWAY_TITLE);
+                try ods_marks.mark(a, out, .title, "");
+                request_titled = true;
+            }
+            titled_by_scores = req.noprint;
+            try out.appendSlice(a, score_tables.items);
+        }
         if (body.items.len > 0) {
             const row_name = tab.dimensions[n - 2].name;
             const col_name = tab.dimensions[n - 1].name;
             if (n > 2) {
-                if (req.noprint and number == 1) try out.appendSlice(a, TWOWAY_TITLE);
+                if (req.noprint and number == 1 and !titled_by_scores) try out.appendSlice(a, TWOWAY_TITLE);
                 try out.appendSlice(a, try std.fmt.allocPrint(a, "\nStatistics for Table {d} of {s} by {s}\nControlling for", .{ number, row_name, col_name }));
                 try appendControlValues(a, out, sl);
                 try out.append(a, '\n');
             } else {
-                if (req.noprint) try out.appendSlice(a, TWOWAY_TITLE);
+                if (req.noprint and !titled_by_scores) try out.appendSlice(a, TWOWAY_TITLE);
                 try out.appendSlice(a, try std.fmt.allocPrint(a, "\nStatistics for Table of {s} by {s}\n", .{ row_name, col_name }));
             }
             // TABLES NOPRINT already decided about the procedure title.
-            try ods_marks.mark(a, out, .header, if (req.noprint) "1" else "");
+            try ods_marks.mark(a, out, .header, if (req.noprint and !titled_by_scores) "1" else "");
             try out.appendSlice(a, body.items);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSample Size = {s}\n", .{try freqText(a, if (excluded_control) 0 else sl.total)}));
             if (!req.missing) try appendFreqMissing(a, out, if (excluded_control) sl.missing + sl.total else sl.missing);

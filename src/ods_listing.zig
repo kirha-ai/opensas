@@ -371,6 +371,9 @@ pub const MarkKind = enum(u8) {
     title = 'T',
     /// Sample-size footer of the statistics.
     footer = 'F',
+    /// Text between objects that a SELECT list drops and an EXCLUDE list
+    /// keeps (the heading of the SCOROUT tables).
+    note = 'N',
 };
 pub fn mark(a: std.mem.Allocator, out: *std.ArrayList(u8), kind: MarkKind, payload: []const u8) !void {
     if (!marking) return;
@@ -448,6 +451,9 @@ pub const Router = struct {
                 .title => {
                     titled = true;
                     carry = chunk;
+                },
+                .note => {
+                    if (!self.listing.selecting()) carry = chunk;
                 },
                 .footer => {
                     if (statistics_kept > 0 and !self.listing.selecting()) try out.appendSlice(a, chunk);

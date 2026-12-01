@@ -228,12 +228,14 @@ pub const ScoreDisplay = struct {
 };
 /// Display the supplied score arrays verbatim through SAS BEST8 formatting.
 /// Labels are prepared by the table layer; do not derive scores from labels.
-pub fn scores(a: A, out: *Out, m: k.CountMatrix, display: ScoreDisplay, kind: parse.ScoreType) Error!void {
+/// `heading` is the table reference, "Table of a by b" or, for a stratum,
+/// "Table 1 of a by b\nControlling for s=1".
+pub fn scores(a: A, out: *Out, m: k.CountMatrix, display: ScoreDisplay, kind: parse.ScoreType, heading: []const u8) Error!void {
     const rs = m.row_scores orelse return error.ExecError;
     const cs = m.col_scores orelse return error.ExecError;
     if (rs.len != display.row_labels.len or cs.len != display.col_labels.len) return error.ExecError;
-    try text(a, out, try std.fmt.allocPrint(a, "\nScores for Table of {s} by {s}\nScore Type = {s}\n", .{
-        display.row_name, display.col_name,
+    try text(a, out, try std.fmt.allocPrint(a, "\nScores for {s}\nScore Type = {s}\n", .{
+        heading,
         switch (kind) {
             .table => "TABLE",
             .rank => "RANK",
@@ -241,6 +243,7 @@ pub fn scores(a: A, out: *Out, m: k.CountMatrix, display: ScoreDisplay, kind: pa
             .modridit => "MODRIDIT",
         },
     }));
+    try ods_marks.mark(a, out, .note, "");
     try scoreRows(a, out, "Row Scores", display.row_name, display.row_labels, rs);
     try ods_marks.object(a, out, "RowScores");
     try scoreRows(a, out, "Column Scores", display.col_name, display.col_labels, cs);
