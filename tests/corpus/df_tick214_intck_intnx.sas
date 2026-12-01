@@ -38,9 +38,9 @@ data _null_;
   n8 = intnx('semimonth', '05mar2020'd, 1, 'e'); /* 31MAR2020 */
   n9 = intnx('tenday', '05mar2020'd, 3, 'b');    /* 01APR2020 */
   n10 = intnx('weekday', '13mar2020'd, 1, 'b');  /* Mon 16MAR2020 */
-  /* negative n / n=0 / fractional n (trunc toward zero) */
+  /* negative n / n=0 / fractional n (counts as FLOOR(n), SAS 9.4 M9) */
   x1 = intnx('month', '15jan2020'd, -1, 'b');  /* 01DEC2019 */
-  x2 = intnx('month', '15jan2020'd, -0.5);     /* 01JAN2020 */
+  x2 = intnx('month', '15jan2020'd, -0.5);     /* 01DEC2019 */
   put n1= n2= n3= n4= n5= n6= n7= n8= n9= n10=;
   put x1= date9. x2= date9.;
 run;
