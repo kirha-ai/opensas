@@ -13,6 +13,7 @@ pub fn create(a: std.mem.Allocator, source: *Dataset, keys: []const usize, varia
     const output = try a.create(Dataset);
     output.* = Dataset.init(a, "");
     output.label = "Kernel Density Estimates";
+    output.ds_type = "OUTKERN"; // data set type SAS 9.4 M9 records
     for (keys) |ci| _ = try output.addColumnLike(source.columns.items[ci].name, source.columns.items[ci]);
     for ([_][]const u8{ "_VAR_", "_TYPE_" }, [_][]const u8{ "Variable Name", "Kernel Function Type" }, [_]usize{ @max(@as(usize, 8), variable_length), 16 }) |name, label, length| {
         _ = try output.addColumn(name, .char);

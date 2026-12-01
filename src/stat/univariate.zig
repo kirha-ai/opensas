@@ -351,7 +351,9 @@ pub fn parseOutput(a: Allocator, d: *diag.Diagnostics, t: []const Token, i: *usi
     i.* += 1;
     while (!end(t, i.*)) {
         if (!option(t, i.*)) return d.fail(error.ParseError, t[i.*].line, "UNIVARIATE: expected OUTPUT option", .{});
-        const key = t[i.*].text;
+        // NORMAL= is the documented alias of NORMALTEST= (real SAS 9.4 M9
+        // accepts it and labels the variable the same way).
+        const key = if (eq(t[i.*].text, "normal")) "normaltest" else t[i.*].text;
         i.* += 2;
         if (eq(key, "out")) {
             o.name = try datasetName(a, t, i);
@@ -755,6 +757,7 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
                 od.setLabel(n, l);
             }
             od.label = "Summary Statistics";
+            od.ds_type = "OUTTABLE"; // data set type SAS 9.4 M9 records (PROC CONTENTS)
         } else {
             std.mem.sort(Request, spec.req.items, {}, struct {
                 fn less(_: void, l: Request, r: Request) bool {
@@ -807,10 +810,14 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
                 if (od.indexOf(r.name) != null) return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: duplicate output variable {s}", .{r.name});
                 _ = try od.addColumn(r.name, .num);
                 const vn = ds.columns.items[acols[r.var_index]].name;
-                const l = if (r.pct) |p| try std.fmt.allocPrint(a, "the  {d:.4} percentile, {s}", .{ p, vn }) else try std.fmt.allocPrint(a, "{s}, {s}", .{ label(r.key), vn });
+                // SAS writes the PCTLPTS= value with D8. (`the   2.5000 percentile`,
+                // `the    100.0 percentile`, `the        0 percentile`).
+                const l = if (r.pct) |p| try std.fmt.allocPrint(a, "the {s} percentile, {s}", .{ try @import("../format.zig").apply(a, .{ .num = p }, "D8."), vn }) else try std.fmt.allocPrint(a, "{s}, {s}", .{ label(r.key), vn });
                 od.setLabel(r.name, l);
-                has_pct = has_pct or r.pct != null or percentile(r.key) != null or eq(r.key, "qrange");
+                // QRANGE alone does not make SAS name the percentile definition.
+                has_pct = has_pct or r.pct != null or percentile(r.key) != null;
             }
+            od.ds_type = "OUT";
             od.label = if (has_pct and wc != null) "Selected Summary Statistics (Percentile Definition=Weighted)" else if (has_pct) try std.fmt.allocPrint(a, "Selected Summary Statistics (Percentile Definition={d})", .{def}) else "Selected Summary Statistics";
         }
         var input_offset: usize = 0;

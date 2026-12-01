@@ -1,0 +1,34 @@
+M|qrange_only|Selected Summary Statistics|OUT|
+C|qrange_only|1 |qr|1 |8 |the interquartile range, x|
+M|median_only|Selected Summary Statistics (Percentile Definition=5)|OUT|
+C|median_only|1 |md|1 |8 |the median, x|
+M|q1_p99|Selected Summary Statistics (Percentile Definition=5)|OUT|
+C|q1_p99|1 |p|1 |8 |the 99th percentile, x|
+C|q1_p99|2 |q|1 |8 |the lower quartile, x|
+M|pctlpts|Selected Summary Statistics (Percentile Definition=5)|OUT|
+C|pctlpts|1 |p2_5|1 |8 |the   2.5000 percentile, x|
+C|pctlpts|2 |p50|1 |8 |the  50.0000 percentile, x|
+C|pctlpts|3 |p99_5|1 |8 |the  99.5000 percentile, x|
+C|pctlpts|4 |p100|1 |8 |the    100.0 percentile, x|
+C|pctlpts|5 |p0|1 |8 |the        0 percentile, x|
+M|mode_range|Selected Summary Statistics|OUT|
+C|mode_range|1 |r|1 |8 |the range, x|
+C|mode_range|2 |mo|1 |8 |the most frequent value, x|
+M|outkernel|Kernel Density Estimates|OUTKERN|
+C|outkernel|1 |_VAR_|2 |8 |Variable Name|
+C|outkernel|2 |_TYPE_|2 |16 |Kernel Function Type|
+C|outkernel|3 |_C_|1 |8 |Standardized Bandwidth Parameter|
+C|outkernel|4 |_VALUE_|1 |8 |Data Value|
+C|outkernel|5 |_PERCENT_|1 |8 |Percent of Observations Per Data Unit|
+C|outkernel|6 |_DENSITY_|1 |8 |Density|
+M|normal_alias|Selected Summary Statistics (Percentile Definition=3)|OUT|
+C|normal_alias|1 |md|1 |8 |the median, x|
+C|normal_alias|2 |nt|1 |8 |the normality test statistic, x|
+C|normal_alias|3 |pn|1 |8 |p-value of normality test stat, x|
+M|weighted|Selected Summary Statistics (Percentile Definition=Weighted)|OUT|
+C|weighted|1 |md|1 |8 |the median, x|
+M|pctlname|Selected Summary Statistics (Percentile Definition=5)|OUT|
+C|pctlname|1 |aten|1 |8 |the  10.0000 percentile, x|
+C|pctlname|2 |bten|1 |8 |the  10.0000 percentile, y|
+M|outtable|Summary Statistics|OUTTABLE|
+M|outhist|Histogram Statistics|OUTHIST|

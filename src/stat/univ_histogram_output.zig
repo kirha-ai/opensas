@@ -21,6 +21,7 @@ pub fn create(a: std.mem.Allocator, source: *Dataset, keys: []const usize, optio
     const output = try a.create(Dataset);
     output.* = Dataset.init(a, "");
     output.label = "Histogram Statistics";
+    output.ds_type = "OUTHIST"; // data set type SAS 9.4 M9 records
     for (keys) |ci| _ = try output.addColumnLike(source.columns.items[ci].name, source.columns.items[ci]);
     _ = try output.addColumn("_VAR_", .char);
     output.setLen("_VAR_", @max(@as(usize, 8), options.variable_length));
