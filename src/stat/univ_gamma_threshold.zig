@@ -43,14 +43,33 @@ fn evaluate(x: []const f64, theta: f64, alpha: f64) ?Evaluation {
     }
     const result: Evaluation = .{
         .gt = -(alpha - 1) * reciprocal + n * alpha / mean,
-        .ga = logs - n * @log(mean / alpha) - n * f.digammaOf(alpha),
+        .ga = logs - n * @log(mean / alpha) - n * digamma(alpha),
         .htt = (alpha - 1) * squares - n * alpha / (mean * mean),
-        .haa = n * f.trigammaOf(alpha) - n / alpha,
+        .haa = n * trigamma(alpha) - n / alpha,
         .hta = reciprocal - n / mean,
         .likelihood = (alpha - 1) * logs - n * alpha - n * alpha * @log(mean / alpha) - n * f.lgammaOf(alpha),
         .mean = mean,
     };
     return if (std.math.isFinite(result.likelihood) and std.math.isFinite(result.gt) and std.math.isFinite(result.ga)) result else null;
+}
+
+/// Digamma and trigamma to binary64 accuracy. The shared helpers in
+/// functions.zig stop near 1e-10, which the loosely converged iteration
+/// amplifies to the ninth digit of the SAS iterates.
+fn digamma(value: f64) f64 {
+    var x = value;
+    var result: f64 = 0;
+    while (x < 15) : (x += 1) result -= 1 / x;
+    const q = 1 / (x * x);
+    return result + @log(x) - 0.5 / x - q * (1.0 / 12.0 - q * (1.0 / 120.0 - q * (1.0 / 252.0 - q * (1.0 / 240.0 - q * (1.0 / 132.0)))));
+}
+
+fn trigamma(value: f64) f64 {
+    var x = value;
+    var result: f64 = 0;
+    while (x < 15) : (x += 1) result += 1 / (x * x);
+    const q = 1 / (x * x);
+    return result + 1 / x + q / 2 + q / x * (1.0 / 6.0 - q * (1.0 / 30.0 - q * (1.0 / 42.0 - q * (1.0 / 30.0 - q * (5.0 / 66.0)))));
 }
 
 const Step = struct { theta: f64, alpha: f64 };
@@ -174,9 +193,7 @@ test "gamma threshold iteration reproduces SAS M9 iterates from a supplied start
     for (points) |point| {
         const result = fit(&x, start, .{ .tolerance = point.alphadelta, .maxiter = 100 });
         try std.testing.expectEqual(Status.converged, result.status);
-        // The distance is a difference of values near 100; digamma and
-        // trigamma rounding reaches it at about 2e-9.
-        try std.testing.expectApproxEqRel(point.distance, x[0] - result.theta, 1e-8);
+        try std.testing.expectApproxEqRel(point.distance, x[0] - result.theta, 1e-9);
         try std.testing.expectApproxEqRel(point.alpha, result.alpha, 1e-9);
         try std.testing.expectApproxEqRel(point.sigma, result.sigma, 1e-9);
     }
