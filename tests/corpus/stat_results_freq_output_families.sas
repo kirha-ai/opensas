@@ -137,3 +137,10 @@ proc freq data=st noprint; weight n; tables s*r*c / agree measures;
 data _null_; file print; set o15;
   put 'O ' s 2. n 4. (_gamma_ l_gamma e0_gamma z_gamma pr_gamma _kappa_ e0_kappa z_kappa pr_kappa p2_kappa _eqkap_) (+1 best12.);
 run;
+
+/* Polychoric (tetrachoric for 2x2) correlation and its standard error. */
+proc freq data=t33 noprint; weight n; tables a*b / plcorr; output out=o16 plcorr; run;
+%names(o16, P)
+data _null_; file print; set o16; put 'P ' (_plcorr_ e_plcorr) (+1 best12.); run;
+proc freq data=t22 noprint; weight n; tables r*c / measures plcorr; output out=o17 plcorr gamma; run;
+data _null_; file print; set o17; put 'Q ' (_gamma_ _plcorr_ e_plcorr) (+1 best12.); run;
