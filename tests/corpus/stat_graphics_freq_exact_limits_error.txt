@@ -1,0 +1,4 @@
+# corpus assertions
+words
+svg-count 0
+log-words ERROR: To display exact confidence limits for column 2 relative risks in a Relative Risk Plot, you must also specify the RELRISK(COLUMN=2) option in the EXACT statement.

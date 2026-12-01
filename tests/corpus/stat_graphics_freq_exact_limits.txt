@@ -1,0 +1,35 @@
+# corpus assertions
+svg-count 5
+svg-has 1 <title>Odds Ratios with 95% Exact Confidence Limits</title>
+svg-has 1 data-range-min="0.06740386
+svg-has 1 data-range-max="823.9798
+svg-has 1 data-label="1" data-value="9" data-lower="0.2117355
+svg-has 1 data-upper="626.2435
+svg-has 1 data-label="2" data-value="4" data-lower="0.0674038
+svg-has 1 data-label="3" data-value="15" data-lower="0.7203390
+svg-has 2 <title>Odds Ratios with 95% Mid-p Confidence Limits</title>
+svg-has 2 data-range-min="0.10551521
+svg-has 2 data-range-max="409.051806
+svg-has 2 data-label="1" data-value="9" data-lower="0.31005488
+svg-has 2 data-upper="308.556771
+svg-has 2 data-label="3" data-value="15" data-lower="0.96733718
+svg-count-text 2 0 class="estimate common"
+svg-has 3 <title>Relative Risks with 95% Exact Confidence Limits</title>
+svg-has 3 data-label="1" data-value="3" data-lower="0.55946
+svg-has 3 data-upper="84.84
+svg-has 3 data-label="2" data-value="2" data-lower="0.25735
+svg-has 3 data-upper="56.27
+svg-has 3 data-label="3" data-value="5" data-lower="0.9681
+svg-has 3 data-upper="139.95
+svg-has 3 >Relative Risk (Column 1)</text>
+svg-has 4 data-label="1" data-value="0.3333333333333333" data-lower="0.011786
+svg-has 4 data-upper="1.7874
+svg-has 4 data-label="2" data-value="0.5" data-lower="0.017770
+svg-has 4 data-upper="3.8856
+svg-has 4 data-label="3" data-value="0.3333333333333333" data-lower="0.033635
+svg-has 4 >Relative Risk (Column 2)</text>
+svg-count-text 4 0 class="estimate common"
+svg-has 5 <title>Odds Ratios with 90% Exact Confidence Limits</title>
+svg-has 5 data-label="1" data-value="9" data-lower="0.3135737
+svg-has 5 data-upper="306.2368
+svg-has 5 data-label="3" data-value="15" data-lower="0.9877310

@@ -203,7 +203,7 @@ test "FREQ019 ODDSRATIOPLOT plots hand-derived stratum and Mantel-Haenszel odds 
     try t.expectApproxEqRel(9 * @exp(1.6448536269514722 * @sqrt(8.0 / 3.0)), try attr(node, "data-upper"), 1e-9);
 }
 
-test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
+test "FREQ019 ratio plot triggering, suppression, exact limits and user errors" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -226,15 +226,30 @@ test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
     r = try run(a, true, "relrisk cmh plots(only)=freqplot(twoway=cluster)");
     try t.expectEqual(@as(usize, 2), r.files);
     try t.expect(!logged(r.d, "RelRiskPlot") and !logged(r.d, "ORPlot"));
-    // Documented but unrendered requests are loud gaps (rc 2) ...
-    for ([_][]const u8{ "relriskplot(cl=exact)", "oddsratioplot(cl=exact)", "relriskplot(exact)", "oddsratioplot(cl=midp)", "riskdiffplot(cl=newcombe)", "kappaplot", "wtkappaplot", "all" }) |request| {
+    // Exact limits need the EXACT statement that computes them (p.135).
+    for ([_][]const u8{ "relriskplot(cl=exact)", "oddsratioplot(cl=exact)", "relriskplot(exact)" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
-        try t.expectEqual(@as(u8, 2), r.rc);
-        try t.expect(logged(r.d, "PROC FREQ: unsupported"));
+        try t.expectEqual(@as(u8, 1), r.rc);
+        try t.expect(logged(r.d, "To display exact confidence limits"));
         try t.expectEqual(@as(usize, 0), r.files);
     }
+    // Mid-p limits need none; no common ratio is drawn beside them.
+    r = try run(a, true, "relrisk cmh noprint plots(only)=oddsratioplot(cl=midp)");
+    try t.expectEqual(@as(u8, 0), r.rc);
+    try t.expectEqual(@as(usize, 1), r.files);
+    try t.expect(std.mem.indexOf(u8, r.first, "Odds Ratios with 95% Mid-p Confidence Limits") != null);
+    try t.expect(std.mem.indexOf(u8, r.first, "estimate common") == null);
+    // Plots whose analysis was not requested are not drawn: kappa plots
+    // need AGREE, the risk difference plot RISKDIFF. PLOTS=ALL draws the two
+    // ratio plots; NOPRINT withholds the frequency and mosaic plots.
+    r = try run(a, true, "relrisk cmh noprint plots(only)=(kappaplot wtkappaplot riskdiffplot(cl=newcombe))");
+    try t.expectEqual(@as(u8, 0), r.rc);
+    try t.expectEqual(@as(usize, 0), r.files);
+    r = try run(a, true, "relrisk cmh noprint plots(only)=all");
+    try t.expectEqual(@as(u8, 0), r.rc);
+    try t.expectEqual(@as(usize, 2), r.files);
     // ... undocumented names and values are the user's errors (rc 1).
-    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)", "relriskplot(range=(4,0.5))", "relriskplot(cldisplay=dots)", "relriskplot(cldisplay=bar 2)", "relriskplot(npanelpos=1.5)", "relriskplot(cl=agresti)", "riskdiffplot(logbase=2)", "riskdiffplot(cl=score)" }) |request| {
+    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)", "relriskplot(range=(4,0.5))", "relriskplot(cldisplay=dots)", "relriskplot(cldisplay=bar 2)", "relriskplot(npanelpos=1.5)", "relriskplot(cl=agresti)", "riskdiffplot(logbase=2)", "riskdiffplot(cl=score)", "riskdiffplot(cl=midp)", "kappaplot(cl=wald)", "kappaplot(column=2)", "wtkappaplot(exact)", "oddsratioplot(cl=newcombe)" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
         try t.expectEqual(@as(u8, 1), r.rc);
         try t.expectEqual(@as(usize, 0), r.files);

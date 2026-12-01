@@ -10,14 +10,18 @@ const lex = @import("../lexer.zig");
 const svg = @import("graphics_svg.zig");
 const risk = @import("freq_risk.zig");
 const strat = @import("freq_stratified.zig");
+const common_risk = @import("freq_stratified_risk.zig");
+const exact = @import("freq_exact.zig");
+const unconditional = @import("freq_exact_unconditional.zig");
 const A = std.mem.Allocator;
 const W = std.Io.Writer;
 const eq = std.ascii.eqlIgnoreCase;
-const Kind = enum { freqplot, cumfreqplot, deviationplot, mosaicplot, agreeplot, relriskplot, oddsratioplot, riskdiffplot };
+const Kind = enum { freqplot, cumfreqplot, deviationplot, mosaicplot, agreeplot, relriskplot, oddsratioplot, riskdiffplot, kappaplot, wtkappaplot };
 pub const LogBase = enum { none, two, e, ten };
 const Order = enum { table, ascending, descending };
-/// CL= limit types with a listing kernel; EXACT and MIDP stay gaps.
-pub const Limits = enum { wald, waldmodified, score, lr };
+/// CL= limit types (pp.135-136). Which of them a plot accepts depends on its
+/// statistic: see `limitsAllowed`.
+pub const Limits = enum { wald, waldmodified, score, lr, exact, midp, ac, ha, mn, newcombe };
 const ErrorBars = enum { serif, line, serifarrow, linearrow, bar };
 const Layout = enum { cluster, groupvertical, grouphorizontal, stacked };
 const Scale = enum { freq, percent, grouppercent };
@@ -25,6 +29,8 @@ const Plot = struct { kind: Kind, scale: Scale = .freq, layout: Layout = .groupv
 pub const Options = struct {
     plots: []const Plot = &.{},
     only: bool = false,
+    /// PLOTS=ALL: also the frequency, cumulative frequency and mosaic plots (p.129).
+    all: bool = false,
 };
 fn token(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -52,21 +58,20 @@ pub fn parse(a: A, d: *diag.Diagnostics, t: []const lex.Token, i: *usize) diag.E
         i.* += 1;
         if (eq(name, "none")) {
             opt.only = true;
+            opt.all = false;
             list.clearRetainingCapacity();
+        } else if (eq(name, "all")) {
+            opt.all = true;
         } else {
             var orientation: ?bool = null;
-            var p = Plot{ .kind = tagOf(Kind, name) orelse {
-                // S154 Table 47.23 graphs without a renderer are gaps; any other name is the user's error.
-                for ([_][]const u8{ "all", "kappaplot", "wtkappaplot" }) |documented| if (eq(name, documented)) return proc.failGap(d, 0, "PROC FREQ: unsupported plot request {s}", .{name});
-                return d.fail(error.ParseError, 0, "PROC FREQ: unknown plot request {s}", .{name});
-            } };
+            var p = Plot{ .kind = tagOf(Kind, name) orelse return d.fail(error.ParseError, 0, "PROC FREQ: unknown plot request {s}", .{name}) };
             if (token(t, i.*, .lparen)) {
                 i.* += 1;
                 while (!token(t, i.*, .rparen)) {
                     if (!token(t, i.*, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: expected plot option", .{});
                     const key = t[i.*].text;
                     i.* += 1;
-                    if (isRatio(p.kind)) {
+                    if (isSummary(p.kind)) {
                         try ratioOption(d, t, i, &p, name, key);
                         continue;
                     }
@@ -105,6 +110,31 @@ pub fn parse(a: A, d: *diag.Diagnostics, t: []const lex.Token, i: *usize) diag.E
 fn isRatio(kind: Kind) bool {
     return kind == .relriskplot or kind == .oddsratioplot or kind == .riskdiffplot;
 }
+fn isKappa(kind: Kind) bool {
+    return kind == .kappaplot or kind == .wtkappaplot;
+}
+/// Plots of one statistic per stratum of a multiway table, with limits.
+fn isSummary(kind: Kind) bool {
+    return isRatio(kind) or isKappa(kind);
+}
+/// The CL= types of each plot (pp.135-136).
+fn limitsAllowed(kind: Kind, limits: Limits) bool {
+    return switch (kind) {
+        .oddsratioplot => switch (limits) {
+            .wald, .waldmodified, .score, .lr, .exact, .midp => true,
+            else => false,
+        },
+        .relriskplot => switch (limits) {
+            .wald, .waldmodified, .score, .lr, .exact => true,
+            else => false,
+        },
+        .riskdiffplot => switch (limits) {
+            .wald, .ac, .exact, .ha, .mn, .newcombe => true,
+            else => false,
+        },
+        else => false,
+    };
+}
 /// Plot options of S154 Table 47.17 (physical p.3136). Documented options
 /// without a renderer are loud gaps; anything else is a user error.
 fn ratioOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, name: []const u8, key: []const u8) diag.Error!void {
@@ -112,7 +142,11 @@ fn ratioOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, 
         p.stats = true;
         return;
     }
-    if (eq(key, "exact")) return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option EXACT", .{name});
+    if (eq(key, "exact") and isRatio(p.kind)) {
+        // EXACT is CL=EXACT (p.137).
+        p.limits = .exact;
+        return;
+    }
     if (!token(t, i.*, .eq)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}", .{ name, key });
     i.* += 1;
     if (eq(key, "range")) {
@@ -158,24 +192,17 @@ fn ratioOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, 
             p.bar_width = width;
             i.* += 1;
         }
-    } else if (eq(key, "column") and p.kind != .oddsratioplot and (eq(v, "1") or eq(v, "2"))) {
+    } else if (eq(key, "column") and (p.kind == .relriskplot or p.kind == .riskdiffplot) and (eq(v, "1") or eq(v, "2"))) {
         p.second_column = eq(v, "2");
         p.column_given = true;
-    } else if (p.kind == .riskdiffplot and eq(key, "cl") and (eq(v, "ac") or eq(v, "exact") or eq(v, "ha") or eq(v, "mn") or eq(v, "newcombe"))) {
-        // Table 3.17 limit types for risk differences without a plot path.
-        return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option CL={s}", .{ name, v });
-    } else if (p.kind == .riskdiffplot and (eq(key, "logbase") or (eq(key, "cl") and !eq(v, "wald")))) {
-        return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}={s}", .{ name, key, v });
-    } else if (eq(key, "logbase") and (eq(v, "2") or eq(v, "e") or eq(v, "10"))) {
+    } else if (eq(key, "logbase") and (p.kind == .relriskplot or p.kind == .oddsratioplot) and (eq(v, "2") or eq(v, "e") or eq(v, "10"))) {
         p.logbase = if (eq(v, "2")) .two else if (eq(v, "e")) .e else .ten;
     } else if (eq(key, "order") and (eq(v, "ascending") or eq(v, "descending"))) {
         p.order = if (eq(v, "ascending")) .ascending else .descending;
     } else if (eq(key, "common") and (eq(v, "yes") or eq(v, "no"))) {
         p.common = eq(v, "yes");
-    } else if (eq(key, "cl") and tagOf(Limits, v) != null) {
+    } else if (eq(key, "cl") and tagOf(Limits, v) != null and limitsAllowed(p.kind, tagOf(Limits, v).?)) {
         p.limits = tagOf(Limits, v).?;
-    } else if (eq(key, "cl") and (eq(v, "exact") or (eq(v, "midp") and p.kind == .oddsratioplot))) {
-        return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option CL={s}", .{ name, v });
     } else return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}={s}", .{ name, key, v });
 }
 fn signedNumber(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, name: []const u8, key: []const u8) diag.Error!f64 {
@@ -268,7 +295,7 @@ fn standardHeading(a: A, kind: Kind, rows: tm.Dimension, columns: ?tm.Dimension)
         .cumfreqplot => "Cumulative Distribution of",
         .deviationplot => "Deviations of",
         .agreeplot => "Agreement of",
-        .relriskplot, .oddsratioplot, .riskdiffplot => unreachable,
+        .relriskplot, .oddsratioplot, .riskdiffplot, .kappaplot, .wtkappaplot => unreachable,
     };
     if (columns) |col| return std.fmt.allocPrint(a, "{s} {s} {s} {s}", .{ lead, rows.name, if (kind == .agreeplot) "and" else "by", col.name });
     return std.fmt.allocPrint(a, "{s} {s}", .{ lead, rows.name });
@@ -523,46 +550,154 @@ fn applicable(kind: Kind, req: freq.Request, n: usize) bool {
         .mosaicplot => n >= 2,
         .agreeplot => n >= 2 and req.stratified.agreement.enabled,
         // Summary graphs: one per multiway table, never per stratum.
-        .relriskplot, .oddsratioplot, .riskdiffplot => false,
+        .relriskplot, .oddsratioplot, .riskdiffplot, .kappaplot, .wtkappaplot => false,
     };
 }
 pub const RatioRow = struct { label: []const u8, value: ?f64 = null, lower: ?f64 = null, upper: ?f64 = null, common: bool = false };
-/// Stratum Wald ratios plus, optionally, the Mantel-Haenszel common ratio.
-/// Both come unchanged from the listing kernels (S154 physical pp.3204-3207,
-/// 3234-3236); no estimate is recomputed here.
-pub fn ratioRows(a: A, p: Plot, labels: []const []const u8, matrices: []const strat.Matrix, alpha: f64, with_common: bool) diag.Error![]RatioRow {
+/// The strata of one multiway table, in table order.
+pub const Strata = struct {
+    labels: []const []const u8,
+    matrices: []const strat.Matrix,
+    /// Whether the column levels of each stratum give valid kappa weights.
+    scores_valid: []const bool,
+};
+fn exactCells(d: *diag.Diagnostics, m: strat.Matrix) diag.Error![4]u32 {
+    var cells: [4]u32 = undefined;
+    for (m.counts[0..4], &cells) |v, *cell| {
+        if (!(std.math.isFinite(v) and v >= 0 and v <= std.math.maxInt(u32) and v == @floor(v))) return proc.failGap(d, 0, "PROC FREQ: exact confidence limits in a plot need integer cell counts", .{});
+        cell.* = @intFromFloat(v);
+    }
+    return cells;
+}
+/// A plot of exact limits needs the EXACT statement that computes them
+/// (pp.135-137); the messages are those of SAS 9.4M9.
+fn requireExact(d: *diag.Diagnostics, p: Plot, req: freq.Request) diag.Error!void {
+    const families = req.exact.expanded(false);
+    const number: u8 = if (p.second_column) '2' else '1';
+    switch (p.kind) {
+        .oddsratioplot => if (!families.contains(.oddsratio)) return d.fail(error.ExecError, 0, "To display exact confidence limits in an Odds Ratio Plot, you must also specify the OR option in the EXACT statement.", .{}),
+        .relriskplot => {
+            const column = req.exact.relrisk.column orelse .first;
+            const covered = families.contains(.relrisk) and (column == .both or (column == .second) == p.second_column);
+            if (!covered) return d.fail(error.ExecError, 0, "To display exact confidence limits for column {c} relative risks in a Relative Risk Plot, you must also specify the RELRISK{s} option in the EXACT statement.", .{ number, if (p.second_column) "(COLUMN=2)" else "" });
+        },
+        .riskdiffplot => {
+            const column = req.exact.riskdiff.column orelse .both;
+            const covered = families.contains(.riskdiff) and (column == .both or (column == .second) == p.second_column);
+            if (!covered) return d.fail(error.ExecError, 0, "To display exact confidence limits for column {c} risk differences in a Risk Difference Plot, you must also specify the RISKDIFF or RISKDIFF{c} option in the EXACT statement.", .{ number, number });
+        },
+        else => unreachable,
+    }
+}
+fn exactRiskLimits(cx: proc.ProcCtx, table: risk.Table2x2, column: risk.Column, family: unconditional.Family, method: unconditional.Method, alpha: f64) diag.Error!risk.Interval {
+    const result = try unconditional.riskLimitsSas(table, column, family, method, alpha, .{ .allocator = cx.arena });
+    const interval = switch (result) {
+        .complete => |v| v,
+        .exhausted => return proc.failGap(cx.diags, 0, "PROC FREQ: exact confidence limit resource budget exhausted in a plot", .{}),
+    };
+    // SAS 9.4M9 plots an unbounded exact limit on an axis whose extent has no
+    // documented rule; such a plot is not drawn here.
+    for ([_]?f64{ interval.lower, interval.upper }) |limit| if (limit) |v| {
+        if (!std.math.isFinite(v)) return proc.failGap(cx.diags, 0, "PROC FREQ: an unbounded exact confidence limit is not supported in a plot", .{});
+    };
+    return .{ .lower = interval.lower, .upper = interval.upper };
+}
+/// One row per stratum plus, optionally, the common (overall) statistic.
+/// Every value comes unchanged from the kernel that the listing uses (S154
+/// physical pp.3204-3207, 3234-3236; exact limits pp.189, 201, 204; kappa
+/// pp.216-219); no estimate is recomputed here.
+pub fn ratioRows(cx: proc.ProcCtx, p: Plot, strata: Strata, req: freq.Request, with_common: bool) diag.Error![]RatioRow {
+    const a = cx.arena;
+    const alpha = req.statistics.alpha;
     var rows: std.ArrayList(RatioRow) = .empty;
     const column: risk.Column = if (p.second_column) .second else .first;
-    for (labels, matrices) |name, m| {
-        if (m.rows != 2 or m.cols != 2) return error.ExecError;
+    if (isRatio(p.kind) and p.limits == .exact) try requireExact(cx.diags, p, req);
+    var kappas: std.ArrayList(?strat.Estimate) = .empty;
+    for (strata.labels, strata.matrices, strata.scores_valid) |name, m, scores_valid| {
         var row = RatioRow{ .label = name };
+        if (isKappa(p.kind)) {
+            if (m.rows != m.cols or m.rows < 2) return error.ExecError;
+            const weight: strat.KappaWeight = if (p.kind == .kappaplot) .simple else req.stratified.agreement.weight;
+            var result: ?strat.Kappa = null;
+            if (p.kind == .kappaplot) {
+                result = try strat.kappa(a, m, .simple, alpha, 0);
+            } else if (scores_valid) {
+                // As the listing: no weighted kappa without valid weights.
+                const weights = strat.agreementWeights(a, m, weight) catch |err| blk: {
+                    if (err == error.OutOfMemory) return err;
+                    break :blk strat.AgreementWeights{ .values = &.{}, .valid = false };
+                };
+                if (weights.valid) result = try strat.kappa(a, m, weight, alpha, 0);
+            }
+            if (result) |v| {
+                row.value = v.coefficient.value;
+                // The limits are those of the listing, which keeps them in [-1, 1].
+                row.lower = @max(-1, v.coefficient.lower);
+                row.upper = @min(1, v.coefficient.upper);
+            }
+            try kappas.append(a, if (result) |v| v.coefficient else null);
+            try rows.append(a, row);
+            continue;
+        }
+        if (m.rows != 2 or m.cols != 2) return error.ExecError;
+        const table = risk.Table2x2{ .cells = m.counts[0..4].* };
         if (p.kind == .riskdiffplot) {
-            // Wald limits of the risk difference, as the RISKDIFF listing.
-            if (risk.difference(.{ .cells = m.counts[0..4].* }, column, alpha, false)) |v| {
+            // RISKDIFF(CORRECT) applies to the Wald and Newcombe limits, as in the listing.
+            const correct = if (req.risk.difference) |difference| difference.correct else false;
+            if (risk.difference(table, column, alpha, correct)) |v| {
                 if (v.estimate) |e| if (std.math.isFinite(e)) {
                     row.value = e;
-                    row.lower = v.limits.lower;
-                    row.upper = v.limits.upper;
+                    const limits: risk.Interval = switch (p.limits) {
+                        .wald => v.limits,
+                        .exact => blk: {
+                            _ = try exactCells(cx.diags, m);
+                            // The listing derives the column 2 limits from column 1 unless
+                            // EXACT RISKDIFF(COLUMN=2) asks for column 2 alone.
+                            const direct = req.exact.riskdiff.column == .second or !p.second_column;
+                            const found = try exactRiskLimits(cx, table, if (direct) column else .first, .difference, req.exact.riskdiff.method, alpha);
+                            break :blk if (direct) found else .{ .lower = if (found.upper) |u| -u else null, .upper = if (found.lower) |l| -l else null };
+                        },
+                        .ac => try risk.differenceLimits(table, column, alpha, .agresti_caffo, correct, true),
+                        .ha => try risk.differenceLimits(table, column, alpha, .hauck_anderson, correct, true),
+                        .mn => try risk.differenceLimits(table, column, alpha, .miettinen_nurminen, correct, true),
+                        .newcombe => try risk.differenceLimits(table, column, alpha, .newcombe, correct, true),
+                        .waldmodified, .score, .lr, .midp => unreachable,
+                    };
+                    row.lower = limits.lower;
+                    row.upper = limits.upper;
                 };
             } else |_| {}
             try rows.append(a, row);
             continue;
         }
-        // Limits as the listing computes them (score limits bias-corrected).
-        const method: risk.RatioMethod = switch (p.limits) {
-            .wald => .wald,
-            .waldmodified => .wald_modified,
-            .score => .score,
-            .lr => .likelihood_ratio,
-        };
-        if (risk.ratio(.{ .cells = m.counts[0..4].* }, column, if (p.kind == .oddsratioplot) .odds_ratio else .relative_risk, alpha, method, true)) |v| {
-            // The plotted statistic is the unmodified ratio whatever the
-            // limit type (SAS 9.4M9 plot data with CL=WALDMODIFIED).
-            const plain = if (method == .wald) v else risk.ratio(.{ .cells = m.counts[0..4].* }, column, if (p.kind == .oddsratioplot) .odds_ratio else .relative_risk, alpha, .wald, true) catch v;
+        const kind: risk.RatioKind = if (p.kind == .oddsratioplot) .odds_ratio else .relative_risk;
+        // The plotted statistic is the unmodified ratio whatever the limit
+        // type (SAS 9.4M9 plot data with CL=WALDMODIFIED).
+        if (risk.ratio(table, column, kind, alpha, .wald, true)) |plain| {
             if (plain.estimate) |e| if (std.math.isFinite(e)) {
-                row.value = e;
-                row.lower = v.limits.lower;
-                row.upper = v.limits.upper;
+                // Limits as the listing computes them (score limits bias-corrected).
+                const limits: ?risk.Interval = switch (p.limits) {
+                    .wald => plain.limits,
+                    .waldmodified => if (risk.ratio(table, column, kind, alpha, .wald_modified, true)) |v| v.limits else |_| null,
+                    .score => if (risk.ratio(table, column, kind, alpha, .score, true)) |v| v.limits else |_| null,
+                    .lr => if (risk.ratio(table, column, kind, alpha, .likelihood_ratio, true)) |v| v.limits else |_| null,
+                    .exact, .midp => if (kind == .odds_ratio) blk: {
+                        const interval = switch (try exact.oddsRatio(try exactCells(cx.diags, m), alpha, p.limits == .midp, 1000000)) {
+                            .complete => |v| v,
+                            .exhausted => return proc.failGap(cx.diags, 0, "PROC FREQ: exact confidence limit resource budget exhausted in a plot", .{}),
+                        };
+                        break :blk risk.Interval{ .lower = interval.lower, .upper = interval.upper };
+                    } else blk: {
+                        _ = try exactCells(cx.diags, m);
+                        break :blk try exactRiskLimits(cx, table, column, .relative_risk, req.exact.relrisk.method, alpha);
+                    },
+                    .ac, .ha, .mn, .newcombe => unreachable,
+                };
+                if (limits) |v| {
+                    row.value = e;
+                    row.lower = v.lower;
+                    row.upper = v.upper;
+                }
             };
         } else |_| {}
         try rows.append(a, row);
@@ -574,12 +709,32 @@ pub fn ratioRows(a: A, p: Plot, labels: []const []const u8, matrices: []const st
             return if (order == .ascending) u < v else u > v;
         }
     }.before);
-    if (with_common and p.limits == .wald and p.kind != .riskdiffplot) {
-        const mh = try strat.mantelHaenszelRatios(matrices, alpha);
+    if (!with_common) return rows.toOwnedSlice(a);
+    if (isKappa(p.kind)) {
+        if (try strat.poolKappa(kappas.items, alpha)) |pooled| try rows.append(a, .{ .label = "Overall", .value = pooled.coefficient.value, .lower = pooled.coefficient.lower, .upper = pooled.coefficient.upper, .common = true });
+    } else if (p.kind == .riskdiffplot) {
+        // SAS 9.4M9 (graph dynamic _COMMONTEXT): Mantel-Haenszel limits beside
+        // Wald, Agresti-Caffo and Hauck-Anderson stratum limits, summary score
+        // beside score, Newcombe beside Newcombe, none beside exact.
+        if (commonMethod(p.limits)) |method| {
+            const tables = try a.alloc(risk.Table2x2, strata.matrices.len);
+            for (tables, strata.matrices) |*table, m| table.* = .{ .cells = m.counts[0..4].* };
+            if (try common_risk.commonDifference(a, tables, method, .{ .column = column, .alpha = alpha })) |v| try rows.append(a, .{ .label = "Common", .value = v.value, .lower = v.limits.lower, .upper = v.limits.upper, .common = true });
+        }
+    } else if (p.limits == .wald) {
+        const mh = try strat.mantelHaenszelRatios(strata.matrices, alpha);
         const common = if (p.kind == .oddsratioplot) mh.odds else if (p.second_column) mh.column2 else mh.column1;
         if (common) |v| try rows.append(a, .{ .label = "Common", .value = v.value, .lower = v.lower, .upper = v.upper, .common = true });
     }
     return rows.toOwnedSlice(a);
+}
+fn commonMethod(limits: Limits) ?common_risk.Method {
+    return switch (limits) {
+        .wald, .ac, .ha => .mantel_haenszel,
+        .mn => .summary_score,
+        .newcombe => .newcombe,
+        else => null,
+    };
 }
 fn axisValue(v: f64, base: LogBase) f64 {
     return switch (base) {
@@ -606,15 +761,17 @@ pub fn ratioDisplay(p: Plot, rows: []const RatioRow) Display {
 /// outward; a RANGE= bound is the extent on its side.
 pub fn ratioRange(p: Plot, rows: []const RatioRow) svg.Range {
     const base = p.logbase;
-    const null_value: f64 = if (p.kind == .riskdiffplot) 0 else 1;
-    var range = svg.Range{ .lo = axisValue(null_value, base), .hi = axisValue(null_value, base) };
+    // A kappa plot has no null value to keep in view.
+    var range = svg.Range{};
+    if (nullValue(p.kind)) |v| range.add(axisValue(v, base));
     for (rows) |row| for ([_]?f64{ row.value, if (p.clip) null else row.lower, if (p.clip) null else row.upper }) |item| {
         const v = item orelse continue;
         if (!std.math.isFinite(v) or (base != .none and v <= 0)) continue;
         range.add(axisValue(v, base));
     };
+    if (!(range.hi >= range.lo)) range = .{ .lo = 0, .hi = 1 };
     if (base == .none) {
-        range.lo = @min(range.lo, 0);
+        if (!isKappa(p.kind)) range.lo = @min(range.lo, 0);
         if (range.hi == range.lo) range.hi = range.lo + 1;
         range = roundedRange(range);
     } else {
@@ -624,6 +781,9 @@ pub fn ratioRange(p: Plot, rows: []const RatioRow) svg.Range {
     if (p.range_lo) |v| range.lo = axisValue(v, base);
     if (p.range_hi) |v| range.hi = axisValue(v, base);
     return range;
+}
+fn nullValue(kind: Kind) ?f64 {
+    return if (isKappa(kind)) null else if (kind == .riskdiffplot) 0 else 1;
 }
 /// Fraction of the axis length at which a ratio is drawn.
 pub fn ratioPosition(v: f64, range: svg.Range, base: LogBase) f64 {
@@ -641,12 +801,35 @@ fn limitsName(limits: Limits) []const u8 {
         .waldmodified => "Wald Modified",
         .score => "Score",
         .lr => "Likelihood Ratio",
+        .exact => "Exact",
+        .midp => "Mid-p",
+        .ac, .ha, .mn, .newcombe => unreachable,
     };
 }
-pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, all: []const RatioRow, sub: []const u8, alpha: f64) ![]const u8 {
+/// Risk difference limit types as SAS 9.4M9 names them beside the plot
+/// (graph dynamic _STRATATEXT); the graph title names no type.
+fn differenceLimitsName(limits: Limits, method: unconditional.Method) []const u8 {
+    return switch (limits) {
+        .wald => "Wald",
+        .ac => "Agresti-Caffo",
+        .ha => "Hauck-Anderson",
+        .mn => "Score (MN)",
+        .newcombe => "Newcombe",
+        .exact => if (method == .noscore) "Exact" else "Exact (Score)",
+        else => unreachable,
+    };
+}
+pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, all: []const RatioRow, sub: []const u8, alpha: f64, exact_method: unconditional.Method) ![]const u8 {
     const odds = p.kind == .oddsratioplot;
     const difference = p.kind == .riskdiffplot;
-    const statistic: []const u8 = if (odds) "Odds Ratio" else if (difference) "Risk Difference" else "Relative Risk";
+    const statistic: []const u8 = switch (p.kind) {
+        .oddsratioplot => "Odds Ratio",
+        .riskdiffplot => "Risk Difference",
+        .relriskplot => "Relative Risk",
+        .kappaplot => "Kappa Coefficient",
+        .wtkappaplot => "Weighted Kappa Coefficient",
+        else => unreachable,
+    };
     const percent = try svg.label(a, 100 * (1 - alpha));
     const r = ratioRect(p, rows.len);
     // Every panel of one plot shares the axis of all its statistics.
@@ -654,8 +837,8 @@ pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, all: []const RatioRow, su
     const display = ratioDisplay(p, all);
     var out: W.Allocating = .init(a);
     const w = &out.writer;
-    // SAS 9.4M9 graph titles (dynamic _TITLE); the risk difference title names no limit type.
-    try title(w, p.kind, if (difference) try std.fmt.allocPrint(a, "Risk Differences with {s}% Confidence Limits", .{percent}) else try std.fmt.allocPrint(a, "{s}s with {s}% {s} Confidence Limits", .{ statistic, percent, limitsName(p.limits) }), sub, 690, r.y + r.h + 70);
+    // SAS 9.4M9 graph titles (dynamic _TITLE); the risk difference and kappa titles name no limit type.
+    try title(w, p.kind, if (difference or isKappa(p.kind)) try std.fmt.allocPrint(a, "{s}s with {s}% Confidence Limits", .{ statistic, percent }) else try std.fmt.allocPrint(a, "{s}s with {s}% {s} Confidence Limits", .{ statistic, percent, limitsName(p.limits) }), sub, 690, r.y + r.h + 70);
     try w.print("<g class=\"axes\" data-scale=\"{s}\" data-range-min=\"{d}\" data-range-max=\"{d}\" data-cldisplay=\"{s}\"><path d=\"M{d} {d}v{d}h{d}\"/>", .{ if (p.logbase == .none) "linear" else @tagName(p.logbase), display.lo, display.hi, @tagName(p.error_bars), r.x, r.y, r.h, r.w });
     const step: f64 = if (p.logbase == .none) tickStep(range) else @max(1, @ceil((range.hi - range.lo) / 8));
     var tick = @ceil(range.lo / step - 1e-10) * step;
@@ -679,11 +862,10 @@ pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, all: []const RatioRow, su
             return u >= extent.lo - slack and u <= extent.hi + slack;
         }
     }.of;
-    const null_value: f64 = if (difference) 0 else 1;
-    if (inside(null_value, range, p.logbase)) {
+    if (nullValue(p.kind)) |null_value| if (inside(null_value, range, p.logbase)) {
         const one_x = r.x + r.w * ratioPosition(null_value, range, p.logbase);
         try w.print("<line class=\"reference\" data-value=\"{d}\" x1=\"{d:.2}\" y1=\"{d:.2}\" x2=\"{d:.2}\" y2=\"{d:.2}\" stroke=\"#84909c\" stroke-dasharray=\"4 3\"/>", .{ null_value, one_x, r.y, one_x, r.y + r.h });
-    }
+    };
     if (p.stats) {
         try text(w, r.x + r.w + 62, r.y - 8, statistic, "end");
         try text(w, r.x + r.w + 200, r.y - 8, try std.fmt.allocPrint(a, "{s}% Confidence Limits", .{percent}), "end");
@@ -743,7 +925,18 @@ pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, all: []const RatioRow, su
             try w.print("<text class=\"stat\" x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"end\">{d:.4}</text>", .{ r.x + r.w + dx, y + 4, v });
         };
     }
-    try text(w, r.x + r.w / 2, r.y + r.h + 45, if (odds) statistic else if (difference) (if (p.second_column) "Risk Difference (Column 2)" else "Risk Difference (Column 1)") else if (p.second_column) "Relative Risk (Column 2)" else "Relative Risk (Column 1)", "middle");
+    try text(w, r.x + r.w / 2, r.y + r.h + 45, if (odds or isKappa(p.kind)) statistic else if (difference) (if (p.second_column) "Risk Difference (Column 2)" else "Risk Difference (Column 1)") else if (p.second_column) "Relative Risk (Column 2)" else "Relative Risk (Column 1)", "middle");
+    if (difference) {
+        // The limit types of the stratum and common rows (_STRATATEXT, _COMMONTEXT).
+        try w.writeAll("<g class=\"limit-types\">");
+        try text(w, r.x, r.y + r.h + 62, try std.fmt.allocPrint(a, "{s} Confidence Limits", .{differenceLimitsName(p.limits, exact_method)}), "start");
+        if (all.len > 0 and all[all.len - 1].common) try text(w, r.x + r.w, r.y + r.h + 62, try std.fmt.allocPrint(a, "Common: {s} Confidence Limits", .{switch (commonMethod(p.limits).?) {
+            .summary_score => "Summary Score",
+            .newcombe => "Newcombe",
+            else => "Mantel-Haenszel",
+        }}), "end");
+        try w.writeAll("</g>");
+    }
     try w.writeAll("</svg>");
     return out.written();
 }
@@ -772,15 +965,31 @@ pub fn impliedRisk(a: A, cx: proc.ProcCtx, req: freq.Request) !@import("freq_ris
     if (session.enabled == false) return options;
     const measures = req.statistics.measures and !req.statistics.measures_only_implied;
     for (req.plots.plots) |p| {
-        if (!isRatio(p.kind) or p.limits == .wald) continue;
+        // Exact limits are listed by the EXACT statement that computes them.
+        if (!isRatio(p.kind) or p.limits == .wald or p.limits == .exact) continue;
         const method: parse_risk.Method = switch (p.limits) {
-            .wald => unreachable,
+            .wald, .exact => unreachable,
             .waldmodified => .waldmodified,
-            .score => .mn,
+            .score, .mn => .mn,
             .lr => .lr,
+            .midp => .midp,
+            .ac => .ac,
+            .ha => .ha,
+            .newcombe => .newcombe,
         };
         const cls = try a.dupe(parse_risk.CL, &.{.{ .method = method }});
-        if (p.kind == .relriskplot) {
+        if (p.kind == .riskdiffplot) {
+            // SAS 9.4M9: the PdiffCLs table of the plotted column follows
+            // that column's risk table, as RISKDIFF(CL=type) would list it.
+            var request = options.difference orelse continue;
+            if (request.cls.len != 0) continue;
+            const plotted: usize = if (p.column_given) @intFromBool(p.second_column) else request.column;
+            // A test of the other column keeps RISKDIFF's own column.
+            if (plotted != request.column and (request.tests() or request.both_columns)) continue;
+            request.cls = cls;
+            request.column = plotted;
+            options.difference = request;
+        } else if (p.kind == .relriskplot) {
             // PRINTALL keeps the default table beside the limits.
             var request = options.relative_risk orelse if (measures) parse_risk.Request{ .family = .relative_risk, .null_value = 1 } else continue;
             if (request.cls.len != 0 or request.tests()) continue;
@@ -794,8 +1003,11 @@ pub fn impliedRisk(a: A, cx: proc.ProcCtx, req: freq.Request) !@import("freq_ris
     }
     return options;
 }
-/// S154 Table 47.23 (physical p.3257): h x 2 x 2 tables only, and only with the
-/// TABLES option that computes the ratios. COMMON needs CMH (physical p.3137).
+/// S154 Table 47.23 (physical p.3257): one summary graph per multiway table,
+/// only with the TABLES option that computes its statistic. Ratio and risk
+/// difference plots need h x 2 x 2 tables, kappa plots square tables and
+/// weighted kappa plots more than two levels. SAS 9.4M9 draws them after the
+/// stratum graphs in this order whatever the order of the requests.
 fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: freq.Request, plots: []const Plot, strata: []const usize, by: []const u8, by_number: ?usize, table_number: usize) diag.Error!void {
     const a = cx.arena;
     const n = tab.dimensions.len;
@@ -803,13 +1015,19 @@ fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: fre
     const measures = req.statistics.measures and !req.statistics.measures_only_implied;
     var labels: std.ArrayList([]const u8) = .empty;
     var matrices: std.ArrayList(strat.Matrix) = .empty;
+    var scores_valid: std.ArrayList(bool) = .empty;
+    var binary = true;
+    var square = true;
+    var levels: usize = 0;
     const size = tab.dimensions[n - 1].levels.len * tab.dimensions[n - 2].levels.len;
     for (strata) |id| {
         const sc = (try tab.matrix(a, id)) orelse continue;
         var total: f64 = 0;
         for (sc.matrix.counts) |c| total += c;
         if (!(total > 0)) continue;
-        if (sc.matrix.rows != 2 or sc.matrix.cols != 2) return;
+        if (sc.matrix.rows != 2 or sc.matrix.cols != 2) binary = false;
+        if (sc.matrix.rows != sc.matrix.cols or sc.matrix.rows < 2) square = false;
+        levels = @max(levels, sc.matrix.rows);
         var name: W.Allocating = .init(a);
         for (0..n - 2) |j| {
             if (j > 0) name.writer.writeByte(' ') catch return error.OutOfMemory;
@@ -817,21 +1035,32 @@ fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: fre
         }
         try labels.append(a, name.written());
         try matrices.append(a, sc.matrix);
+        try scores_valid.append(a, tab.score_kind != .table or tm.validNumericScores(sc.col_levels));
     }
     if (matrices.items.len == 0) return;
-    for (plots) |requested| {
+    const source = Strata{ .labels = labels.items, .matrices = matrices.items, .scores_valid = scores_valid.items };
+    for ([_]Kind{ .riskdiffplot, .oddsratioplot, .relriskplot, .kappaplot, .wtkappaplot }) |kind| for (plots) |requested| {
         var p = requested;
-        if (!isRatio(p.kind)) continue;
+        if (p.kind != kind) continue;
         const odds = p.kind == .oddsratioplot;
-        if (p.kind == .riskdiffplot) {
+        var with_common = p.common;
+        if (isKappa(p.kind)) {
+            if (!req.stratified.agreement.enabled or !square or (p.kind == .wtkappaplot and levels < 3)) continue;
+        } else if (!binary) {
+            continue;
+        } else if (p.kind == .riskdiffplot) {
             // Needs the RISKDIFF option, whose COLUMN= is the plot's default
-            // column (p.136).
+            // column (p.136). The common difference needs RISKDIFF(COMMON) or
+            // COMMONRISKDIFF.
             const difference = req.risk.difference orelse continue;
             if (!p.column_given) p.second_column = difference.column == 1 and !difference.both_columns;
-            // The common risk difference (RISKDIFF(COMMON)) has no kernel here.
-            if (difference.common and p.common) return proc.failGap(cx.diags, 0, "PROC FREQ: the common risk difference is not supported in RISKDIFFPLOT; specify COMMON=NO", .{});
-        } else if (!(measures or req.risk.relative_risk != null or (odds and req.risk.odds_ratio != null))) continue;
-        const rows = try ratioRows(a, p, labels.items, matrices.items, req.statistics.alpha, p.common and req.stratified.cmh > 0);
+            with_common = with_common and req.stratified.common.enabled;
+        } else {
+            if (!(measures or req.risk.relative_risk != null or (odds and req.risk.odds_ratio != null))) continue;
+            // COMMON needs CMH (physical p.3137).
+            with_common = with_common and req.stratified.cmh > 0;
+        }
+        const rows = try ratioRows(cx, p, source, req, with_common);
         if (p.logbase != .none) for ([_]?f64{ p.range_lo, p.range_hi }) |bound| if (bound) |v| {
             if (!(v > 0)) return proc.failGap(cx.diags, 0, "PROC FREQ: a RANGE= bound that is not positive is not supported on a LOGBASE= axis", .{});
         };
@@ -846,8 +1075,15 @@ fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: fre
             try shown.appendSlice(a, strata_rows[first .. first + shown_count]);
             try shown.appendSlice(a, common);
             first += shown_count;
-            const bytes = ratioSvg(a, p, shown.items, rows, by, req.statistics.alpha) catch return error.OutOfMemory;
-            var object = try svg.graph_ods.freq(a, if (odds) .ORPlot else if (p.kind == .riskdiffplot) .RiskDiffPlot else .RelRiskPlot, by_number, table_number, false, false, false);
+            const bytes = ratioSvg(a, p, shown.items, rows, by, req.statistics.alpha, req.exact.riskdiff.method) catch return error.OutOfMemory;
+            var object = try svg.graph_ods.freq(a, switch (p.kind) {
+                .oddsratioplot => .ORPlot,
+                .riskdiffplot => .RiskDiffPlot,
+                .relriskplot => .RelRiskPlot,
+                .kappaplot => .KappaPlot,
+                .wtkappaplot => .WtKappaPlot,
+                else => unreachable,
+            }, by_number, table_number, false, false, false);
             if (sizes.len > 1) {
                 // SAS 9.4M9 ODS TRACE of a paneled plot.
                 object.label = try std.fmt.allocPrint(a, "Panel {d}", .{panel});
@@ -855,7 +1091,7 @@ fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: fre
             }
             try session.queue(0, @tagName(p.kind), bytes, object);
         }
-    }
+    };
 }
 pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const u8, by_number: ?usize, table_number: usize) diag.Error!void {
     const opt = req.plots;
@@ -867,12 +1103,29 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
     if (session.enabled == false or tab.negative or !(tab.total > 0)) return;
     var requested: std.ArrayList(Plot) = .empty;
     try requested.appendSlice(cx.arena, opt.plots);
-    if (!opt.only) for ([_]Kind{ .deviationplot, .agreeplot }) |kind| {
-        if (!applicable(kind, req, n)) continue;
+    // Without ONLY every plot of a requested analysis is drawn (p.127; the
+    // summary plots confirmed on SAS 9.4M9), and PLOTS=ALL adds the frequency,
+    // cumulative frequency and mosaic plots. A summary plot whose analysis
+    // was not requested is skipped where it is drawn.
+    const defaults = [_]Kind{ .freqplot, .cumfreqplot, .mosaicplot, .deviationplot, .agreeplot, .riskdiffplot, .oddsratioplot, .relriskplot, .kappaplot, .wtkappaplot };
+    for (defaults, 0..) |kind, index| {
+        if (if (index < 3) !opt.all else opt.only and !opt.all) continue;
+        if (!isSummary(kind) and !applicable(kind, req, n)) continue;
         for (requested.items) |p| {
             if (p.kind == kind) break;
         } else try requested.append(cx.arena, .{ .kind = kind });
-    };
+    }
+    // TABLES NOPRINT, which suppresses the frequency table, suppresses its
+    // frequency, cumulative frequency and mosaic plots too (SAS 9.4M9).
+    if (req.noprint) {
+        var kept: usize = 0;
+        for (requested.items) |p| {
+            if (p.kind == .freqplot or p.kind == .cumfreqplot or p.kind == .mosaicplot) continue;
+            requested.items[kept] = p;
+            kept += 1;
+        }
+        requested.items.len = kept;
+    }
     if (requested.items.len == 0) return;
     if (n >= 2 and (tab.dimensions[n - 1].levels.len == 0 or tab.dimensions[n - 2].levels.len == 0)) return;
     const a = cx.arena;
@@ -900,7 +1153,7 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
                 .mosaicplot => .MosaicPlot,
                 .agreeplot => .AgreePlot,
                 .deviationplot => .DeviationPlot,
-                .relriskplot, .oddsratioplot, .riskdiffplot => unreachable,
+                .relriskplot, .oddsratioplot, .riskdiffplot, .kappaplot, .wtkappaplot => unreachable,
             };
             const object = try svg.graph_ods.freq(a, name, by_number, table_number, n == 1, p.dot, p.layout == .cluster or p.layout == .stacked);
             if (n == 1) {
