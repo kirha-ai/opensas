@@ -35,15 +35,9 @@ what it changes.
 Reference: Base SAS 9.4 Procedures Guide, Statistical Procedures, Sixth Edition;
 page references below use printed page numbers.
 
-Run the default corpus with `zig build corpus`. The 1,113 supplemental programs in `tests/corpus/supplemental/` and the nine outstanding M9 differences in `tests/corpus/pending/` can be replayed as a suite or individually. [Replay commands](README.md#running-statistical-tests)
+Run the default corpus with `zig build corpus`. The 1,126 supplemental programs in `tests/corpus/supplemental/` and the nine outstanding M9 differences in `tests/corpus/pending/` can be replayed as a suite or individually. [Replay commands](README.md#running-statistical-tests)
 
 - [DOING @dev1] EPIC-base-stat-complete (P1) — Inventory every statement, option, statistic, output and example in CORR pp. 3–64, FREQ pp. 65–286 and UNIVARIATE pp. 287–551. 1,499 inventory rows, including 293 EPIC-owned rows. Delivered comparative-risk EQUAL validation and method aliases. Original programs 33/33. Supplementary comparisons pass 985/985 default options and 22/22 published-value examples, with 41/55 full manual examples completing. Seven extended option probes differ, including destination controls and three fit-precision cases. ODS descriptors match 84/149 and deterministic values 66/131. Repeated MARGIN diagnostics remain open. First replay: `zig build install && zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus stat_base_by_groups.sas`.
-
-
-- [DOING @dev2] FEAT-corr-advanced (P1) — Advanced correlations, partials, Fisher inference, polychoric/polyserial estimates and Cronbach alpha (pp. 21–33). Delivered rank/tie and Fisher options, partial inference, polyserial fitting, ordinal projections and improved mixed and double-upper cells. Original programs 39/39 (989 fields). Supplementary options 20/20 (207 fields), manual examples 4/4 and polyserial 558/558. Polychoric boundaries pass 207/211, high-frequency 150/204, sparse 90/102 and double-upper 32/48. Six reordered fits and one additional staircase still error. First replay: `zig build install && zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus stat_corr_spearman_ties.sas`.
-
-
-
 
 
 - [DOING @dev3] FEAT-freq-exact (P1) — FISHER, EXACT tests and intervals, stratified comparisons, and Monte Carlo controls (pp. 81–89, 230–234). Delivered fixed-seed tails and limits, fractional-weight eligibility, Barnard grids, SCORE2 lower limits, COMOR overflow handling and ODS checks. Original programs 51/54 (223 checks). The three upper RR bounds still differ. All seven aliases pass. Supplementary handoff covers 49 programs and 393 fields, with 354 M9 matches and 39 known differences. Remaining work includes COMOR mean rounding and inversion, upper RR search and fractional tables above the 32-bit count limit. The pending rr_antidiagonal_noscore, rr_antidiagonal_score and rr_antidiagonal_score2 programs pin the M9 upper limits at 0.21874482291085, 0.22283957291085 and 0.16666684831891, respectively. First replay: `zig build install && zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus stat_freq_exact_fisher.sas`.
