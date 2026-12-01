@@ -8,7 +8,15 @@ const k = @import("freq_tests.zig");
 const p = @import("freq_tests_parse.zig");
 const render = @import("freq_tests_render.zig");
 pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = false, exact_chisq: bool = false, numeric_table_scores_valid: bool = true, name: ?[]const u8 = null, warning_location: []const u8 = "", matrix: k.CountMatrix, one_way: bool = false, negative_weights: bool = false, score_display: ?render.ScoreDisplay = null };
-pub const Report = struct { goodness_of_fit: ?k.GoodnessOfFit = null, chi_square: ?k.ChiSquare = null, warning: ?bool = null };
+pub const Report = struct {
+    goodness_of_fit: ?k.GoodnessOfFit = null,
+    chi_square: ?k.ChiSquare = null,
+    warning: ?bool = null,
+    // Measures of association, kept for the OUTPUT statement data set.
+    association: ?k.Association = null,
+    nominal: ?k.Nominal = null,
+    polychoric: ?k.Polychoric = null,
+};
 fn canonicalName(name: []const u8) []const u8 {
     return if (name.len > 5 and std.ascii.eqlIgnoreCase(name[0..5], "work.")) name[5..] else name;
 }
@@ -138,6 +146,11 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         }
         const nominal = try k.nominal(a, m, options.alpha);
         const poly = if (options.plcorr) try k.polychoric(a, m, options.polychoric) else null;
+        if (options.measures) {
+            report.association = ordinal;
+            report.nominal = nominal;
+        }
+        report.polychoric = poly;
         if (poly) |result| if (!result.converged) {
             try d.report(.note, 0, "{s}", .{render.correlationNonconvergence(m.rows == 2 and m.cols == 2)});
         };

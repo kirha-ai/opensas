@@ -207,7 +207,7 @@ const Parser = struct {
                 spec.name = try self.dataset();
                 spec.dataset_options = try self.datasetOptions();
             } else {
-                const option = std.meta.stringToEnum(stat_output.Option, try std.ascii.allocLowerString(self.a, tok.text)) orelse return failGap(self.diags, tok.line, "PROC FREQ: OUTPUT statistic {s} is not supported", .{tok.text});
+                const option = stat_output.parseOption(tok.text) orelse return failGap(self.diags, tok.line, "PROC FREQ: OUTPUT statistic {s} is not supported", .{tok.text});
                 spec.requested.insert(option);
             }
         }
@@ -569,7 +569,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     const groups = if (slices.len == 0) try bySlices(a, input.rows.items, &.{}) else slices;
     const outputs = try a.alloc(?*Dataset, opts.requests.items.len);
     @memset(outputs, null);
-    const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc) else null;
+    const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc, @as(u8, @bitCast(opts.tests.requests)) != 0) else null;
     if (input.rows.items.len == 0) try cx.diags.report(.note, 0, "No observations in data set {s}.", .{input.name});
     for (groups, 1..) |group, by_number| {
         const listing_start = out.items.len;
@@ -2056,7 +2056,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         }
         var body: std.ArrayList(u8) = .empty;
         const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi) }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
-        if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, false);
+        if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, null, null);
         // SAS skips risk analysis when PROC NOPRINT has no output request.
         // Existing test-family NOPRINT execution remains independent above.
         var active = req;
@@ -2111,7 +2111,13 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .numeric_table_scores_valid = scored.numeric_table_scores_valid,
                     .score_display = if (req.scorout) try scoreDisplay(a, tab, scored) else null,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
-                if (writer) |w| try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, scored.matrix.rows == 2 and scored.matrix.cols == 2);
+                if (writer) |w| {
+                    var analyzed: ?strat_exec.Stratum = null;
+                    for (stratified.strata) |s| if (s.id == stratum) {
+                        analyzed = s;
+                    };
+                    try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, if (scored.matrix.rows == 2 and scored.matrix.cols == 2) scored.matrix.counts else null, analyzed);
+                }
                 const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), req.risk, req.statistics.alpha);
                 if (risk_report.sections.len > 0) {
                     inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
@@ -2189,6 +2195,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             try @import("ods_freq_exact_strata.zig").publish(a, cx.diags, capture, source, by, by_row, title, stratified, exact_strata, req.statistics.alpha, req.exact);
         };
     }
+    if (writer) |w| try w.summary(by_row, tab.total, tab.missing, stratified);
     if (!opts.noprint and hasStratified(req.stratified)) {
         var summary: std.ArrayList(u8) = .empty;
         try strat_exec.renderSummary(a, &summary, stratified, req.stratified, stratScope(req, opts), req.scores);

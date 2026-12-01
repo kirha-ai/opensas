@@ -1,0 +1,164 @@
+A N=Number of Subjects in the Stratum
+A _GAMMA_=Gamma
+A E_GAMMA=ASE of Gamma
+A L_GAMMA=Lower CL, Gamma
+A U_GAMMA=Upper CL, Gamma
+A _KENTB_=Kendall's Tau-b
+A E_KENTB=ASE of Kendall's Tau-b
+A L_KENTB=Lower CL, Kendall's Tau-b
+A U_KENTB=Upper CL, Kendall's Tau-b
+A _STUTC_=Stuart's Tau-c
+A E_STUTC=ASE of Stuart's Tau-c
+A L_STUTC=Lower CL, Stuart's Tau-c
+A U_STUTC=Upper CL, Stuart's Tau-c
+A _SMDCR_=Somers' D C|R
+A E_SMDCR=ASE of Somers' D C|R
+A L_SMDCR=Lower CL, Somers' D C|R
+A U_SMDCR=Upper CL, Somers' D C|R
+A _SMDRC_=Somers' D R|C
+A E_SMDRC=ASE of Somers' D R|C
+A L_SMDRC=Lower CL, Somers' D R|C
+A U_SMDRC=Upper CL, Somers' D R|C
+A _PCORR_=Pearson Correlation
+A E_PCORR=ASE of Pearson Correlation
+A L_PCORR=Lower CL, Pearson Correlation
+A U_PCORR=Upper CL, Pearson Correlation
+A _SCORR_=Spearman Correlation
+A E_SCORR=ASE of Spearman Correlation
+A L_SCORR=Lower CL, Spearman Correlation
+A U_SCORR=Upper CL, Spearman Correlation
+A _LAMCR_=Lambda Asymmetric C|R
+A E_LAMCR=ASE of Lambda Asymmetric C|R
+A L_LAMCR=Lower CL, Lambda Asymmetric C|R
+A U_LAMCR=Upper CL, Lambda Asymmetric C|R
+A _LAMRC_=Lambda Asymmetric R|C
+A E_LAMRC=ASE of Lambda Asymmetric R|C
+A L_LAMRC=Lower CL, Lambda Asymmetric R|C
+A U_LAMRC=Upper CL, Lambda Asymmetric R|C
+A _LAMDAS_=Lambda Symmetric
+A E_LAMDAS=ASE of Lambda Symmetric
+A L_LAMDAS=Lower CL, Lambda Symmetric
+A U_LAMDAS=Upper CL, Lambda Symmetric
+A _UCR_=Uncertainty Coefficient C|R
+A E_UCR=ASE of Uncertainty Coefficient C|R
+A L_UCR=Lower CL, Uncertainty Coefficient C|R
+A U_UCR=Upper CL, Uncertainty Coefficient C|R
+A _URC_=Uncertainty Coefficient R|C
+A E_URC=ASE of Uncertainty Coefficient R|C
+A L_URC=Lower CL, Uncertainty Coefficient R|C
+A U_URC=Upper CL, Uncertainty Coefficient R|C
+A _U_=Uncertainty Coefficient Symmetric
+A E_U=ASE of Uncertainty Coeff. Symmetric
+A L_U=Lower CL, Uncertainty Coeff Symmetric
+A U_U=Upper CL, Uncertainty Coeff Symmetric
+A _RROR_=Odds Ratio Estimate of Relative Risk
+A L_RROR=Lower CL, Odds Ratio
+A U_RROR=Upper CL, Odds Ratio
+A _RRC1_=Column 1 Relative Risk
+A L_RRC1=Lower CL, Column 1 Relative Risk
+A U_RRC1=Upper CL, Column 1 Relative Risk
+A _RRC2_=Column 2 Relative Risk
+A L_RRC2=Lower CL, Column 2 Relative Risk
+A U_RRC2=Upper CL, Column 2 Relative Risk
+A   40 0.6916299559 0.1823326702 0.3342644892            1 0.3974887357       0.3925 0.4015345269 0.3934837093 0.3974887357 0.3974887357
+A  0.3684210526 0.2941176471 0.3333333333 0.1172043711 0.1189305048 0.1180611289 0.0887007898 5.4857142857  1.393762671 21.591237769 2.3193277311 0.4227941176
+B _PCHI_=Chi-Square
+B DF_PCHI=DF for Chi-Square
+B P_PCHI=P-value for Chi-Square
+B _LRCHI_=Likelihood Ratio Chi-Square
+B DF_LRCHI=DF for Likelihood Ratio Chi-Square
+B P_LRCHI=P-value for Likelihood Ratio Chi-Square
+B _AJCHI_=Continuity Adjusted Chi-Square
+B DF_AJCHI=DF for Continuity Adjusted Chi-Square
+B P_AJCHI=P-value for Continuity Adj. Chi-Square
+B _MHCHI_=Mantel-Haenszel Chi-Square
+B DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+B P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+B XPL_FISH=Fisher's Exact Test P-value (Left)
+B XPR_FISH=Fisher's Exact Test P-value (Right)
+B XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+B _PHI_=Phi Coefficient
+B _CONTGY_=Contingency Coefficient
+B _CRAMV_=Cramer's V
+B  6.3198918011            1 0.0119390914 6.4874650235 0.0108637786 4.8122864707 0.0282575285 6.1618945061  0.013053133
+B   0.997986251 0.0135692311 0.0238368959 0.3974887357 0.3693780238 0.3974887357
+C  1  40 6.3198918011 4.8122864707 0.0238368959 0.6916299559 0.1823326702 5.4857142857  1.393762671 21.591237769
+C             .            .            .            .            .            .            .            .            .
+C             .            .            .            .            .            .            .            .
+C  2  34 3.1135531136 1.9926739927 0.1570569554 0.5704697987 0.2530816645      3.65625 0.8401013131   15.9125618
+C             .            .            .            .            .            .            .            .            .
+C             .            .            .            .            .            .            .            .
+C  .  74            .            .            .            .            .            .            .            .
+C  9.0362694251            1  0.002646752 9.0362694251 9.0362694251 4.5376518219 1.6679091727 12.344967216 4.5432015195
+C  2.2914572864 2.2957116413 0.5169172932 0.5406928153 0.8570009764 0.1566785361            1 0.6922331024
+D s=
+D N=Number of Subjects in the Stratum
+D _TSYMM_=Symmetry Test
+D DF_TSYMM=Degrees of Freedom for Symmetry Test
+D P_TSYMM=P-value for Symmetry Test
+D _KAPPA_=Simple Kappa Coefficient
+D E_KAPPA=ASE of Simple Kappa Coefficient
+D L_KAPPA=Lower CL, Simple Kappa Coefficient
+D U_KAPPA=Upper CL, Simple Kappa Coefficient
+D _WTKAP_=Weighted Kappa Coefficient
+D E_WTKAP=ASE of Weighted Kappa Coefficient
+D L_WTKAP=Lower CL, Weighted Kappa Coefficient
+D U_WTKAP=Upper CL, Weighted Kappa Coefficient
+D _EQKAP_=Test for Equal Simple Kappas
+D DF_EQKAP=DF for Test for Equal Simple Kappas
+D P_EQKAP=P-value, Test for Equal Simple Kappas
+D _EQWKP_=Test for Equal Weighted Kappas
+D DF_EQWKP=DF for Test for Equal Weighted Kappas
+D P_EQWKP=P-value, Test for Equal Weighted Kappas
+D  1  51 0.5670995671            3 0.9039211028 0.3809248555 0.1042967681 0.1765069464 0.5853427646 0.4607929515 0.1010771292
+D             .            .            .            .            .            .
+D  2  49  0.402020202            3 0.9398248529     0.234375 0.1074170081 0.0238415329 0.4449084671 0.3039772727 0.1101430366
+D             .            .            .            .            .            .
+D  . 100            .            .            . 0.3098093121 0.0748277386 0.1631496393 0.4564689849 0.3891035149 0.0744714635
+D  0.9580942324            1 0.3276675021 1.1003702829            1 0.2941848571
+E  1  40 0.3333333333 0.5637028617  0.395465995 0.1449862136            .            .            .            .            .
+E  2  34 1.3333333333  0.248213079 0.2941176471 0.1593110814            .            .            .            .            .
+E  .  74            .            . 0.3495522692 0.1072281756 0.2213633882 0.6380030428 2.1224489796            2 0.3460318384
+F _TREND_=Cochran-Armitage Trend Test
+F DF_TREND=DF for Trend Test
+F PL_TREND=P-value for Trend Test (Left-sided)
+F PR_TREND=P-value for Trend Test (Right-sided)
+F P2_TREND=P-value for Trend Test (Two-sided)
+F _JT_=Jonckheere-Terpstra Test
+F Z_JT=Standardized (Z) Jonckheere-Terpstra
+F PL_JT=P-value, Jonckheere-Terp. (Left-sided)
+F PR_JT=P-value, Jonckheere-Terp. (Right-sided)
+F P2_JT=P-value, Jonckheere-Terp. (Two-sided)
+F  -2.623933924            1 0.0043460323            . 0.0086920646          328 2.5953013259            . 0.0047254012 0.0094508023
+G N=Number of Subjects in the Stratum
+G NMISS=Number of Missing Subjects
+G _PCHI_=Chi-Square
+G DF_PCHI=DF for Chi-Square
+G P_PCHI=P-value for Chi-Square
+G _GAMMA_=Gamma
+G E_GAMMA=ASE of Gamma
+G _JT_=Jonckheere-Terpstra Test
+G Z_JT=Standardized (Z) Jonckheere-Terpstra
+G PL_JT=P-value, Jonckheere-Terp. (Left-sided)
+G PR_JT=P-value, Jonckheere-Terp. (Right-sided)
+G P2_JT=P-value, Jonckheere-Terp. (Two-sided)
+G _KAPPA_=Simple Kappa Coefficient
+G E_KAPPA=ASE of Simple Kappa Coefficient
+G L_KAPPA=Lower CL, Simple Kappa Coefficient
+G U_KAPPA=Upper CL, Simple Kappa Coefficient
+G _CMHCOR_=CMH Nonzero Correlation
+G DF_CMHCO=DF for CMH Nonzero Correlation
+G P_CMHCOR=P-value for CMH Nonzero Correlation
+G   51  0 18.662211083 0.6848874598          646 0.3809248555            .            .
+G   51  0            .            .            .            . 14.810350255 0.0001188812
+H _PCHI_=Chi-Square
+H DF_PCHI=DF for Chi-Square
+H P_PCHI=P-value for Chi-Square
+I  1  40 0.6916299559 0.1823326702 5.4857142857  1.393762671 21.591237769
+I  2  34 0.5704697987 0.2530816645      3.65625 0.8401013131   15.9125618
+J N=Number of Subjects in the Stratum
+J _SMDCR_=Somers' D C|R
+J E_SMDCR=ASE of Somers' D C|R
+J _CMHCOR_=CMH Nonzero Correlation
+J DF_CMHCO=DF for CMH Nonzero Correlation
+J P_CMHCOR=P-value for CMH Nonzero Correlation
