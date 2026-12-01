@@ -1,0 +1,39 @@
+# corpus assertions
+row 1 Table x _PCHI_ Chi-Square 3.6000 3.600000~5e-07
+next 2 Table x DF_PCHI DF 2 2.000000~5e-07
+next 3 Table x P_PCHI Asymptotic Pr > ChiSq 0.1653 0.165299~5e-07
+next 4 Table x XP_PCHI Exact Pr >= ChiSq 0.1813 0.181280~5e-07
+next 5 Table y _PCHI_ Chi-Square 0.0667 0.066667~5e-07
+next 6 Table y DF_PCHI DF 1 1.000000~5e-07
+next 7 Table y P_PCHI Asymptotic Pr > ChiSq 0.7963 0.796253~5e-07
+next 8 Table y XP_PCHI Exact Pr >= ChiSq 1.0000 1.000000~5e-07
+row 1 Table x _PCHI_ Chi-Square 3.6000 3.600000~5e-07
+next 2 Table x DF_PCHI DF 2 2.000000~5e-07
+next 3 Table x P_PCHI Asymptotic Pr > ChiSq 0.1653 0.165299~5e-07
+next 4 Table x XP_PCHI Exact Pr >= ChiSq 0.1813 0.181280~5e-07
+next 5 Table x XPT_PCHI Exact Pr = ChiSq 0.0565 0.056507~5e-07
+next 6 Table y _PCHI_ Chi-Square 0.0667 0.066667~5e-07
+next 7 Table y DF_PCHI DF 1 1.000000~5e-07
+next 8 Table y P_PCHI Asymptotic Pr > ChiSq 0.7963 0.796253~5e-07
+next 9 Table y XP_PCHI Exact Pr >= ChiSq 1.0000 1.000000~5e-07
+next 10 Table y XPT_PCHI Exact Pr = ChiSq 0.3928 0.392761~5e-07
+row 1 Table x _LRCHI_ Chi-Square 3.8549 3.854895~5e-07
+next 2 Table x DF_LRCHI DF 2 2.000000~5e-07
+next 3 Table x P_LRCHI Pr > ChiSq 0.1455 0.145519~5e-07
+row 1 Table x _PCHI_ Chi-Square 3.6000 3.600000~5e-07
+next 2 Table x DF_PCHI DF 2 2.000000~5e-07
+next 3 Table x P_PCHI Asymptotic Pr > ChiSq 0.1653 0.165299~5e-07
+next 4 Table x XP_PCHI Exact Pr >= ChiSq 0.1813 0.181280~5e-07
+next 5 Table x XMP_PCHI Exact Mid p-Value 0.1530 0.153027~5e-07
+row 1 Table x _PCHI_ Chi-Square 1.1667 1.166667~5e-07
+next 2 Table x DF_PCHI DF 2 2.000000~5e-07
+next 3 Table x P_PCHI Asymptotic Pr > ChiSq 0.5580 0.558035~5e-07
+next 4 Table y _PCHI_ Chi-Square 0.0667 0.066667~5e-07
+next 5 Table y DF_PCHI DF 1 1.000000~5e-07
+next 6 Table y P_PCHI Asymptotic Pr > ChiSq 0.7963 0.796253~5e-07
+row 1 Table x _PCHI_ Chi-Square 3.6000 3.600000~5e-07
+next 2 Table x DF_PCHI DF 2 2.000000~5e-07
+next 3 Table x P_PCHI Pr > ChiSq 0.1653 0.165299~5e-07
+next 4 Table y _PCHI_ Chi-Square 0.0667 0.066667~5e-07
+next 5 Table y DF_PCHI DF 1 1.000000~5e-07
+next 6 Table y P_PCHI Pr > ChiSq 0.7963 0.796253~5e-07

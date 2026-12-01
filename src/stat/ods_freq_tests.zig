@@ -43,36 +43,58 @@ pub fn levels(a: A, d: *diag.Diagnostics, capture: *ods.Capture, source: *const 
     try capture.publish(a, d, "NLevels", &table.ds);
 }
 
-pub fn publish(a: A, d: *diag.Diagnostics, capture: *ods.Capture, source: *const Dataset, by: []const usize, rep: ?[]const Value, tab: *model.Table, number: usize, req: freq.Request, report: execute.Report) !void {
+pub fn publish(a: A, d: *diag.Diagnostics, capture: *ods.Capture, source: *const Dataset, by: []const usize, rep: ?[]const Value, tab: *model.Table, number: usize, req: freq.Request, report: execute.Report, exact_pchi: ?@import("freq_exact_distribution.zig").Probabilities) !void {
     const nd = tab.dimensions.len;
     if (report.goodness_of_fit) |gof| {
         const title = try std.fmt.allocPrint(a, "Table {s}", .{tab.dimensions[0].name});
         for ([_]bool{ false, true }) |likelihood| {
             const name = if (likelihood) "OneWayLRChiSq" else "OneWayChiSq";
             if (!capture.wants(name) or (likelihood and !req.statistics.lrchi)) continue;
-            if (req.exact.families.contains(if (likelihood) .lrchi else .pchi))
+            // EXACT PCHI (or CHISQ) adds the exact p-value rows to the Pearson
+            // table and relabels the asymptotic one; with MC the estimates go
+            // to OneWayChiSqMC and only the label changes (SAS 9.4 M9).
+            const exact_requested = req.exact.expanded(true).contains(if (likelihood) .lrchi else .pchi);
+            if (exact_requested and (likelihood or req.exact.pformat != .default or (!req.exact.mc and exact_pchi == null)))
                 return @import("../proc.zig").failGap(d, 0, "PROC FREQ: exact rows of ODS OUTPUT {s} are not implemented", .{name});
+            const exact_rows = exact_requested and !req.exact.mc;
             const test_result = if (likelihood) gof.likelihood_ratio else gof.pearson;
             var table = try b.Builder.init(a, source, by, rep);
             table.ds.label = if (likelihood) "One-Way Likelihood Ratio Chi-Square Test" else "One-Way Chi-Square Test";
             try table.char("Table", 256);
-            try table.char("Name1", if (likelihood) 8 else 7);
-            try table.char("Label1", 10);
-            const codes = if (likelihood) [_][]const u8{ "_LRCHI_", "DF_LRCHI", "P_LRCHI" } else [_][]const u8{ "_PCHI_", "DF_PCHI", "P_PCHI" };
-            const labels = [_][]const u8{ "Chi-Square", "DF", "Pr > ChiSq" };
-            const values = [_]f64{ test_result.statistic, test_result.df, test_result.p };
-            const formatted = [_][]const u8{
-                std.mem.trim(u8, try @import("../format.zig").apply(a, b.n(values[0]), "10.4"), " "),
-                std.mem.trim(u8, try @import("../format.zig").apply(a, b.n(values[1]), "BEST8."), " "),
-                std.mem.trim(u8, try @import("../format.zig").apply(a, b.n(values[2]), "PVALUE6.4"), " "),
-            };
+            try table.char("Name1", if (likelihood or (exact_rows and (req.exact.point or req.exact.midp))) 8 else 7);
+            try table.char("Label1", if (exact_rows) 22 else if (exact_requested) 21 else 10);
+            var codes: std.ArrayList([]const u8) = .empty;
+            var labels: std.ArrayList([]const u8) = .empty;
+            var values: std.ArrayList(f64) = .empty;
+            try codes.appendSlice(a, if (likelihood) &.{ "_LRCHI_", "DF_LRCHI", "P_LRCHI" } else &.{ "_PCHI_", "DF_PCHI", "P_PCHI" });
+            try labels.appendSlice(a, &.{ "Chi-Square", "DF", if (exact_rows) "Asymptotic Pr >  ChiSq" else if (exact_requested) "Asymptotic Pr > ChiSq" else "Pr > ChiSq" });
+            try values.appendSlice(a, &.{ test_result.statistic, test_result.df, test_result.p });
+            if (exact_rows) {
+                const e = exact_pchi.?;
+                try codes.append(a, "XP_PCHI");
+                try labels.append(a, "Exact      Pr >= ChiSq");
+                try values.append(a, e.two_sided);
+                if (req.exact.point) {
+                    try codes.append(a, "XPT_PCHI");
+                    try labels.append(a, "Exact      Pr  = ChiSq");
+                    try values.append(a, e.point);
+                }
+                if (req.exact.midp) {
+                    try codes.append(a, "XMP_PCHI");
+                    try labels.append(a, "Exact Mid p-Value");
+                    try values.append(a, e.two_sided - e.point / 2);
+                }
+            }
+            const formatted = try a.alloc([]const u8, values.items.len);
+            for (formatted, values.items, 0..) |*text, value, i|
+                text.* = std.mem.trim(u8, try @import("../format.zig").apply(a, b.n(value), if (i == 0) "10.4" else if (i == 1) "BEST8." else "PVALUE6.4"), " ");
             var width: usize = 1;
             for (formatted) |s| width = @max(width, s.len);
             try table.char("cValue1", width);
             try table.num("nValue1", "D12.3");
             const show_warn = !likelihood and report.warning != null;
             if (show_warn) try table.num("Warning", "1.");
-            for (codes, labels, values, formatted) |code, label, value, rendered| {
+            for (codes.items, labels.items, values.items, formatted) |code, label, value, rendered| {
                 const row = [_]Value{ b.s(title), b.s(code), b.s(label), b.s(rendered), b.n(value), b.n(if (report.warning orelse false) 1 else 0) };
                 try table.row(row[0..if (show_warn) 6 else 5]);
             }
