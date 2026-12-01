@@ -78,6 +78,7 @@ Variables      4
 
 Data Set Name  ou
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   2
 Variables      2
 
