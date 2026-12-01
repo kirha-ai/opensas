@@ -4,8 +4,11 @@
  * AirPoll is the manual's published sample). Object names, labels, templates
  * and paths are the SAS 9.4M9 ODS TRACE records; the bin counts, box plot
  * statistics and normal quantiles are the SAS 9.4M9 ODS OUTPUT Plots= rows
- * for the same data. NOBYPLOT drops the side-by-side plot, NOPRINT every
- * plot, and ODSTITLE= replaces the default title. */
+ * for the same data; the default titles are those of the SAS graph templates
+ * and the reference line is the template's _REFINT/_REFSLOPE (mean, standard
+ * deviation). NOBYPLOT drops the side-by-side plot, NOPRINT every plot,
+ * ODSTITLE= replaces the default title, and only SSPLOT(...) options reach
+ * the side-by-side plot (SAS 9.4M9 graph dynamics). */
 options nodate nonumber;
 ods listing gpath="%sysfunc(pathname(work))";
 data AirPoll (keep = Site Ozone);
@@ -26,5 +29,7 @@ proc univariate data=AirPoll plot; by Site; var Ozone; run;
 ods trace off;
 ods select Plots SSPlots;
 proc univariate data=AirPoll plots(odstitle='Ozone at \n') nobyplot; by Site; var Ozone; run;
+ods select Plots SSPlots;
+proc univariate data=AirPoll plots(odstitle='Main' ssplot(odstitle='Sites side by side' odsfootnote='SS note')); by Site; var Ozone; run;
 proc univariate data=AirPoll plots noprint; var Ozone; run;
 ods graphics off;

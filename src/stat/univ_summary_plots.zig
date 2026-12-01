@@ -31,6 +31,10 @@ pub const Request = struct {
     title2: ?[]const u8 = null,
     footnote: ?[]const u8 = null,
     footnote2: ?[]const u8 = null,
+    side_title: ?[]const u8 = null,
+    side_title2: ?[]const u8 = null,
+    side_footnote: ?[]const u8 = null,
+    side_footnote2: ?[]const u8 = null,
     /// One-based BY group of the block being listed; null without BY.
     by_number: ?usize = null,
 
@@ -56,9 +60,25 @@ pub const Request = struct {
         while (t[i.*].tag != .rparen) {
             if (t[i.*].tag != .name) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: expected a PLOTS option", .{});
             const option = t[i.*].text;
-            // SSPLOT(...) styles the side-by-side box plots, which this build
-            // does not draw with their own titles yet.
-            if (eq(option, "ssplot")) return proc.failGap(d, t[i.*].line, "PROC UNIVARIATE: PLOTS(SSPLOT(...)) options are not supported", .{});
+            // SSPLOT(plot-options) titles the side-by-side box plots only;
+            // the options outside it never reach that plot (SAS 9.4M9).
+            if (eq(option, "ssplot")) {
+                if (t[i.* + 1].tag != .lparen) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: SSPLOT requires options in parentheses", .{});
+                i.* += 2;
+                while (t[i.*].tag != .rparen) {
+                    if (t[i.*].tag != .name or t[i.* + 1].tag != .eq) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: expected an SSPLOT option", .{});
+                    const side = t[i.*].text;
+                    const value = t[i.* + 2];
+                    const slot: *?[]const u8 = if (eq(side, "odstitle")) &self.side_title else if (eq(side, "odstitle2")) &self.side_title2 else if (eq(side, "odsfootnote")) &self.side_footnote else if (eq(side, "odsfootnote2")) &self.side_footnote2 else return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: unknown SSPLOT option {s}", .{side});
+                    // TITLE, NONE, DEFAULT and the FOOTNOTE keywords name
+                    // global statements or defaults not carried here.
+                    if (value.tag != .string) return proc.failGap(d, value.line, "PROC UNIVARIATE: SSPLOT {s}={s} is not supported; specify a quoted string", .{ side, value.text });
+                    slot.* = value.text;
+                    i.* += 3;
+                }
+                i.* += 1;
+                continue;
+            }
             if (t[i.* + 1].tag != .eq) return d.fail(error.ParseError, t[i.*].line, "PROC UNIVARIATE: PLOTS option {s} requires a value", .{option});
             const value = t[i.* + 2];
             if (eq(option, "odstitle")) {
@@ -600,9 +620,10 @@ pub fn sideBySide(a: A, column: Column, by_label: []const u8, groups: []const Gr
 }
 
 fn drawSideBySide(a: A, w: *W, column: Column, by_label: []const u8, groups: []const Group, request: Request) !void {
-    const title = try std.fmt.allocPrint(a, "Distribution of {s}", .{column.name});
+    // Default title of SAS template base.univariate.Graphics.SSPlots.
+    const title = request.side_title orelse try std.fmt.allocPrint(a, "Distribution of {s} by BY Group", .{column.name});
     const width: f64 = @max(700, 140 + 70 * @as(f64, @floatFromInt(groups.len)));
-    try heading(w, "ssplots", title, width, 420, .{ .title2 = request.title2, .footnote = request.footnote, .footnote2 = request.footnote2 });
+    try heading(w, "ssplots", title, width, 420, .{ .title2 = request.side_title2, .footnote = request.side_footnote, .footnote2 = request.side_footnote2 });
     var range: svg.Range = .{};
     for (groups) |group| {
         range.add(group.box.low);

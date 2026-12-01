@@ -125,7 +125,11 @@ these caused real regressions (see D-001).
   listing selection and emit their own TRACE identities, including BY and table
   paths. Numerical ODS OUTPUT capture stays independent of graph selection.
   Embedded interpreters supply their own plot consumer. Destination rendering
-  and SAS/GRAPH GRSEG catalogs are separate facilities.
+  is a separate facility. With ODS Graphics off, PROC UNIVARIATE GOUT= is the
+  explicit request for a traditional histogram: the native SVG stands in for
+  the device output and the graph is recorded as a GRSEG entry (name, type,
+  description) that DICTIONARY.CATALOGS reports. Entry contents, PROC GREPLAY
+  and GOPTIONS devices are not modelled; without GOUT= nothing is drawn.
   (b) **BUT INERT MUST NOT MEAN SILENT.** `isInertGlobalKw`'s doc-comment
   justifies the whole set as *"Real SAS global statements a batch interpreter
   cannot observe"*. That justification is TRUE for RUN/QUIT, GOPTIONS, SASFILE,
