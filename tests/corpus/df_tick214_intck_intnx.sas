@@ -19,7 +19,7 @@ data _null_;
   /* CONTINUOUS (date scale) */
   k1 = intck('month', '14feb2021'd, '14mar2021'd, 'c'); /* exactly 1 */
   k2 = intck('month', '14feb2021'd, '13mar2021'd, 'c'); /* 0 */
-  k3 = intck('month', '14feb2021'd, '15jan2021'd, 'c'); /* backward: 0 */
+  k3 = intck('month', '14feb2021'd, '15jan2021'd, 'c'); /* backward: -1 (SAS 9.4 M9) */
   k4 = intck('year', '01mar2020'd, '01mar2021'd, 'c');  /* 1 */
   k5 = intck('week', '15jan2020'd, '29jan2020'd, 'c');  /* 2 */
   put c1= c2= c3= c4= c5= m1= m2= m3= m4= m5= k1= k2= k3= k4= k5=;
