@@ -62,8 +62,9 @@ pub fn chiSquare(a: A, out: *Out, title: []const u8, asymptotic: @import("freq_t
     // PFORMAT controls exact probabilities, not the asymptotic comparison.
     try line(a, out, "Asymptotic Pr >  ChiSq", try probability(a, asymptotic.p, .default));
     try pLine(a, out, "Exact      Pr >= ChiSq", exact.two_sided, options);
-    if (options.point) try pLine(a, out, "Point Pr = ChiSq", exact.point, options);
-    if (options.midp) try pLine(a, out, "Mid p-Value", @max(0, exact.two_sided - exact.point / 2), options);
+    // Row labels of SAS 9.4 M9 (Fisher's table says "Mid p-Value").
+    if (options.point) try pLine(a, out, "Exact      Pr  = ChiSq", exact.point, options);
+    if (options.midp) try pLine(a, out, "Exact Mid p-Value", @max(0, exact.two_sided - exact.point / 2), options);
 }
 
 pub fn oddsRatio(a: A, out: *Out, estimate: @import("freq_risk.zig").Ratio, exact: @import("freq_exact.zig").Interval, alpha: f64) Error!void {

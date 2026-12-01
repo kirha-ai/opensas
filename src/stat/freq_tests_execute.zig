@@ -11,7 +11,10 @@ pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = f
     /// RISKDIFF tables precede the odds ratio and relative risks of MEASURES
     /// in SAS 9.4 M9 (ODS order Measures, RiskDiffCol1, RiskDiffCol2,
     /// RelativeRisks); the caller lists the latter after its risk tables.
-    defer_relative_risks: bool = false };
+    defer_relative_risks: bool = false,
+    /// The caller lists the one-way chi-square table itself, with the exact
+    /// p-values of an EXACT statement.
+    defer_goodness_of_fit: bool = false };
 pub const Report = struct {
     goodness_of_fit: ?k.GoodnessOfFit = null,
     chi_square: ?k.ChiSquare = null,
@@ -104,7 +107,9 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         report.goodness_of_fit = gof;
         if (options.warn.output) report.warning = gof.sparse;
         try warn(a, d, table, gof.sparse, gof.small_percent, options, proc_noprint);
-        if (!proc_noprint) try render.goodnessOfFit(a, out, gof, options, table.exact_chisq);
+        // With an exact one-way test the caller lists the table once the
+        // exact p-value is known.
+        if (!proc_noprint and !table.defer_goodness_of_fit) try render.goodnessOfFit(a, out, gof, options, table.exact_chisq, null, null);
         return report;
     }
     if (m.rows == 0 or m.cols == 0 or m.rows > std.math.maxInt(usize) / m.cols or m.counts.len != m.rows * m.cols) return d.fail(error.ExecError, 0, "PROC FREQ: invalid count matrix", .{});

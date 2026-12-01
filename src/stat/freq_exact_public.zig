@@ -293,6 +293,16 @@ pub const Tables = struct {
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
 };
+/// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
+/// null when the exact computation produced none.
+pub fn oneWayRows(a: A, tables: Tables, family: parse.Family, options: parse.Options) diag.Error!?@import("freq_tests_render.zig").ExactRows {
+    const p = tables.exact_tests.get(family) orelse return null;
+    return .{
+        .p = try renderers.probability(a, p.two_sided, options.pformat),
+        .point = if (options.point) try renderers.probability(a, p.point, options.pformat) else null,
+        .midp = if (options.midp) try renderers.probability(a, @max(0, p.two_sided - p.point / 2), options.pformat) else null,
+    };
+}
 pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, warnings: *StepWarnings, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
     var limits: Tables = .{};
     if (req.exact.families.count() == 0) return limits;
@@ -389,13 +399,25 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     else => null,
                 } else null;
                 if (comparison) |test_value| {
-                    try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                    // The caller lists a one-way exact p-value in the table
+                    // of the asymptotic test (`oneWayRows`).
+                    if (!one) try renderers.chiSquare(a, out, title(f), test_value, p, options);
                 } else try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
+                // ODS objects of the exact chi-square tests (SAS 9.4 M9). A
+                // one-way exact test continues the table of its asymptotic test.
+                const ods_marks = @import("../ods_listing.zig");
+                if (!one or comparison == null) switch (f) {
+                    .pchi => try ods_marks.object(a, out, if (one) "OneWayChiSq" else "PearsonChiSq"),
+                    .lrchi => try ods_marks.object(a, out, if (one) "OneWayLRChiSq" else "LRChiSq"),
+                    .mhchi => try ods_marks.object(a, out, "MHChiSq"),
+                    else => {},
+                };
             },
             .fisher => |r| {
                 const fisher = renderers.Fisher{ .first_cell = r.first_cell, .table_probability = r.table_probability, .left = if (r.cell_tails) |t| t.left else null, .right = if (r.cell_tails) |t| t.right else null, .p = r.probabilities.two_sided, .point = r.probabilities.point };
                 limits.fisher = fisher;
                 try renderers.fisher(a, out, fisher, options);
+                try @import("../ods_listing.zig").object(a, out, "FishersExact");
             },
             .monte_carlo => |simulation| {
                 if (simulation.table_probability) |p| limits.fisher_table_probability = p;
@@ -445,6 +467,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                 const estimate = try risk.ratio(.{ .cells = m.counts[0..4].* }, .first, .odds_ratio, c.alpha, .wald, true);
                 var listing: Out = .empty;
                 try renderers.oddsRatio(a, &listing, estimate, ci, c.alpha);
+                try @import("../ods_listing.zig").object(a, &listing, "OddsRatioExactCL");
                 limits.odds_listing = listing.items;
             },
             .risk_intervals => |r| {

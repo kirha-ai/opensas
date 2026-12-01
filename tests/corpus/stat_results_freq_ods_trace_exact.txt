@@ -1,0 +1,282 @@
+# corpus assertions
+stderr-count 70 Path:
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.PearsonChiSq
+log-row Name: LRChiSq
+log-row Label: Likelihood Ratio Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.LRChiSq
+log-row Name: MHChiSq
+log-row Label: Mantel-Haenszel Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.MHChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.FishersExact
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.PearsonChiSq
+log-row Name: LRChiSq
+log-row Label: Likelihood Ratio Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.LRChiSq
+log-row Name: MHChiSq
+log-row Label: Mantel-Haenszel Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.MHChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.FishersExact
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: OddsRatioExactCL
+log-row Label: Exact Confidence Limits for the Odds Ratio
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OddsRatioExactCL
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.PearsonChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.FishersExact
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.ByGroup1.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.ByGroup1.Table1.ChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.ByGroup1.Table1.FishersExact
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.ByGroup2.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.ByGroup2.Table1.ChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.ByGroup2.Table1.FishersExact
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1of1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1of1.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1of1.PearsonChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1of1.FishersExact
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2of1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table2of1.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table2of1.PearsonChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table2of1.FishersExact
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.Table1.OneWayFreqs
+log-row Name: OneWayChiSq
+log-row Label: One-Way Chi-Square Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OneWayChiSq
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table2.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table2.PearsonChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table2.FishersExact
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.FishersExact
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: OddsRatioExactCL
+log-row Label: Exact Confidence Limits for the Odds Ratio
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OddsRatioExactCL
+log-row Name: CMH
+log-row Label: Cochran-Mantel-Haenszel Statistics
+log-row Template: Base.Freq.CMH
+log-row Path: Freq.Table1.CMH
+log-row Name: CommonRelRisks
+log-row Label: Common Relative Risk Estimates
+log-row Template: Base.Freq.CommonRelRisks
+log-row Path: Freq.Table1.CommonRelRisks
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: OddsRatioExactCL
+log-row Label: Exact Confidence Limits for the Odds Ratio
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OddsRatioExactCL
+log-row Name: McNemarsTest
+log-row Label: McNemar's Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.McNemarsTest
+log-row Name: KappaStatistics
+log-row Label: Simple Kappa Coefficient
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.KappaStatistics
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1.Measures
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: OddsRatioExactCL
+log-row Label: Exact Confidence Limits for the Odds Ratio
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OddsRatioExactCL
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.Table1.OneWayFreqs
+log-row Name: OneWayChiSq
+log-row Label: One-Way Chi-Square Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OneWayChiSq
+log-row Name: OneWayLRChiSq
+log-row Label: One-Way Likelihood Ratio Chi-Square Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OneWayLRChiSq
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.Table2.OneWayFreqs
+log-row Name: OneWayChiSq
+log-row Label: One-Way Chi-Square Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table2.OneWayChiSq
+log-row Name: OneWayLRChiSq
+log-row Label: One-Way Likelihood Ratio Chi-Square Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table2.OneWayLRChiSq
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: LRChiSq
+log-row Label: Likelihood Ratio Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.LRChiSq
+log-row Name: JTTest
+log-row Label: Jonckheere-Terpstra Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.JTTest
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.KappaStatistics
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: PearsonChiSq
+log-row Label: Pearson Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.PearsonChiSq
+log-row Name: LRChiSq
+log-row Label: Likelihood Ratio Chi-Square Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.LRChiSq

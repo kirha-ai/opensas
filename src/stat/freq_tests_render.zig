@@ -45,22 +45,33 @@ fn warningFootnote(a: A, out: *Out, percent: ?u8, exact_comparison: bool) Error!
     try out.append(a, '\n');
 }
 
-pub fn goodnessOfFit(a: A, out: *Out, result: k.GoodnessOfFit, opts: parse.Options, exact_comparison: bool) Error!void {
+/// Exact p-value rows of a one-way chi-square test, already formatted with
+/// the PFORMAT= of the EXACT statement.
+pub const ExactRows = struct { p: []const u8, point: ?[]const u8 = null, midp: ?[]const u8 = null };
+fn oneWayTest(a: A, out: *Out, result: k.Test, exact: ?ExactRows) Error!void {
+    try pair(a, out, "Chi-Square", result.statistic, false);
+    try pair(a, out, "DF", result.df, false);
+    const rows = exact orelse return pair(a, out, "Pr > ChiSq", result.p, true);
+    // SAS 9.4 M9 lists the exact p-value in the table of the asymptotic test.
+    try pair(a, out, "Asymptotic Pr >  ChiSq", result.p, true);
+    inline for (.{ "Exact      Pr >= ChiSq", "Exact      Pr  = ChiSq", "Exact Mid p-Value" }, .{ @as(?[]const u8, rows.p), rows.point, rows.midp }) |label, value| if (value) |v| {
+        try pad(a, out, label, 25, false);
+        try pad(a, out, v, 9, true);
+        try text(a, out, "\n");
+    };
+}
+pub fn goodnessOfFit(a: A, out: *Out, result: k.GoodnessOfFit, opts: parse.Options, exact_comparison: bool, exact_pearson: ?ExactRows, exact_lr: ?ExactRows) Error!void {
     const hypothesis: []const u8 = switch (opts.expected) {
         .equal => "Equal Proportions",
         .proportions, .proportion_dataset => "Specified Proportions",
         .frequencies, .frequency_dataset => "Specified Frequencies",
     };
     try text(a, out, try std.fmt.allocPrint(a, "\nChi-Square Test\nfor {s}\n\n", .{hypothesis}));
-    try pair(a, out, "Chi-Square", result.pearson.statistic, false);
-    try pair(a, out, "DF", result.pearson.df, false);
-    try pair(a, out, "Pr > ChiSq", result.pearson.p, true);
+    try oneWayTest(a, out, result.pearson, exact_pearson);
     if (opts.lrchi) {
         try ods_marks.object(a, out, "OneWayChiSq");
         try text(a, out, try std.fmt.allocPrint(a, "\nLikelihood Ratio Chi-Square Test\nfor {s}\n\n", .{hypothesis}));
-        try pair(a, out, "Chi-Square", result.likelihood_ratio.statistic, false);
-        try pair(a, out, "DF", result.likelihood_ratio.df, false);
-        try pair(a, out, "Pr > ChiSq", result.likelihood_ratio.p, true);
+        try oneWayTest(a, out, result.likelihood_ratio, exact_lr);
     }
     if (result.sparse and opts.warn.display) try warningFootnote(a, out, result.small_percent, exact_comparison);
     try ods_marks.object(a, out, if (opts.lrchi) "OneWayLRChiSq" else "OneWayChiSq");

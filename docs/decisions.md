@@ -110,8 +110,9 @@ these caused real regressions (see D-001).
   PROC FREQ routes its frequency tables, chi-square, measures, TEST
   statement, binomial, risk, trend, JT, agreement and across-strata objects
   the same way (paths `Freq.TableN`, `Freq.TableMofN`, `Freq.ByGroupG.*`); a
-  request with tables that are not identified yet (EXACT statement tables,
-  SCOROUT, BINOMIAL equivalence with VAR=NULL) stops with a gap diagnostic
+  request with tables that are not identified yet (EXACT statement tables
+  other than the chi-square tests and the odds ratio limits, SCOROUT,
+  BINOMIAL equivalence with VAR=NULL) stops with a gap diagnostic
   under a named SELECT/EXCLUDE list or TRACE. The listing order of the FREQ
   statistics is the SAS 9.4 M9 object order (limits and tests of a risk
   difference follow their column's estimates; the common risk difference

@@ -1104,7 +1104,24 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
 fn routable(req: Request) bool {
     // The exact tables are not laid out as the SAS objects are (an exact
     // p-value is listed apart from the test table it belongs to).
-    if (req.exact.families.count() != 0) return false;
+    // The exact chi-square tests and the exact odds ratio limits are
+    // separate tables in the SAS position, unless MEASURES is listed (SAS
+    // lists the exact chi-square tables before the measures).
+    if (req.exact.families.count() != 0) {
+        const chi_family = exact_parse.Families.initMany(&.{ .chisq, .pchi, .lrchi, .mhchi, .fisher });
+        const rest = req.exact.families.differenceWith(chi_family);
+        const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
+        if (req.exact.mc or (rest.count() != 0 and !odds_only)) return false;
+        if (rest.count() != req.exact.families.count() and (req.statistics.measures or req.statistics.plcorr)) return false;
+        // EXACT OR implies the plain relative risk table; with other risk
+        // analyses the position of its limits is not verified.
+        if (odds_only) {
+            if (req.vars.len == 1 or req.risk.difference != null or req.risk.senspec) return false;
+            inline for (.{ req.risk.odds_ratio, req.risk.relative_risk }) |maybe| if (maybe) |ratio| {
+                if (ratio.cls.len != 0 or ratio.tests()) return false;
+            };
+        }
+    }
     // A binomial equivalence analysis with VAR=NULL is listed as one block
     // where SAS has three tables.
     if (req.risk.binomial) |b| if (b.equiv and b.variance != null and b.variance.? != .sample) return false;
@@ -2139,7 +2156,8 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             return;
         }
         var body: std.ArrayList(u8) = .empty;
-        const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi) }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
+        const exact_one_way = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi);
+        const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = exact_one_way, .defer_goodness_of_fit = exact_one_way }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
         if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
         // SAS skips risk analysis when PROC NOPRINT has no output request.
         // Existing test-family NOPRINT execution remains independent above.
@@ -2147,7 +2165,14 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.executeResolved(a, cx.diags, try riskTable(a, tab, scored, true, false), &active.risk, req.statistics.alpha);
         if (req.risk.binomial != null and active.risk.binomial == null) active.exact.families.remove(.binomial);
         if (opts.noprint) return;
+        const gof_at = body.items.len;
         const exact_tables = try exact_public.render(a, cx.diags, &body, scored, true, active, &analysis.simulation_seed, &analysis.exact_warnings, result);
+        if (result.goodness_of_fit) |gof| if (exact_one_way) {
+            // The chi-square table carries the exact p-values (SAS 9.4 M9).
+            var gof_text: std.ArrayList(u8) = .empty;
+            try stat_render.goodnessOfFit(a, &gof_text, gof, req.statistics, true, try exact_public.oneWayRows(a, exact_tables, .pchi, req.exact), if (req.statistics.lrchi) try exact_public.oneWayRows(a, exact_tables, .lrchi, req.exact) else null);
+            try body.insertSlice(a, gof_at, gof_text.items);
+        };
         if (cx.capture) |capture| try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 1, exact_tables.simulations.items, req.exact, req.stratified.agreement.restore);
         if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result, exact_tables.exact_tests.get(.pchi));
         try risk_render.render(a, &body, risk_report);
