@@ -20,10 +20,7 @@ const valued = [_][]const u8{
 /// HISTOGRAM options of Table 4.8 that this build parses nowhere: a program
 /// that names one is valid SAS, so the refusal is a gap (rc 2), not a typo.
 pub fn documentedHistogramGap(key: []const u8) bool {
-    for ([_][]const u8{ "barfill", "clipcurves", "contents", "cprop", "hanging", "hreflabpos", "overlay", "statref", "statreflabel", "statreflabels", "statrefsubchar", "vreflabpos" }) |name| {
-        if (eq(key, name)) return true;
-    }
-    return false;
+    return eq(key, "cprop");
 }
 
 /// Consume one traditional-only option whose keyword `key` was just read

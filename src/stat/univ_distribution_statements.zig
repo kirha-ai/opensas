@@ -19,6 +19,7 @@ const Value = @import("../value.zig").Value;
 const h = proc.UnivariateHelpers;
 const eq = std.ascii.eqlIgnoreCase;
 const drawing = @import("univ_histogram_svg.zig");
+const hist_options = @import("univ_histogram_options.zig");
 const ann = @import("univ_graph_annotations.zig");
 pub const Statement = struct {
     variables: [][]const u8,
@@ -151,6 +152,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             endpoint_labels = true;
             if (t[i.*].tag != .eq) continue;
         }
+        if (try hist_options.consume(a, d, t, i, key, &layout)) continue;
         if (@import("univ_traditional_options.zig").documentedHistogramGap(key)) return proc.failGap(d, 0, "UNIVARIATE: HISTOGRAM option {s} is not supported", .{key});
         if (t[i.*].tag != .eq) return d.fail(error.ParseError, 0, "UNIVARIATE: unsupported HISTOGRAM option {s}", .{key});
         i.* += 1;
@@ -307,6 +309,13 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
             return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: comparative histogram layout options require CLASS", .{});
         if (ccols.len == 0 and (statement.max_nbin != null or statement.max_sigmas != null)) return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: histogram window controls require CLASS", .{});
         const cols = try plot_variables.resolve(a, cx.diags, opt.source orelse ds, acols, statement.variables, has_var);
+        var curve_count: usize = 0;
+        var printed_curves = false;
+        for (statement.curves) |curves| {
+            curve_count += curves.requests.len;
+            printed_curves = printed_curves or !curves.noprint;
+        }
+        const layout = try hist_options.resolve(cx.diags, statement.layout, curve_count, statement.kernels.len, printed_curves);
         var keys: std.ArrayList(usize) = .empty;
         try keys.appendSlice(a, bcols);
         try keys.appendSlice(a, ccols);
@@ -346,7 +355,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
             }
             // Output order is BY, variable, then class cell; each variable's
             // cells share one bin plan, including empty-key resolution.
-            for (cols) |ci| {
+            for (cols, 0..) |ci, variable_index| {
                 const cells = try a.alloc(binning.Cell, groups.len);
                 const can_fit = try a.alloc(bool, groups.len);
                 var pooled: std.ArrayList(f64) = .empty;
@@ -471,15 +480,19 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                             const display = if (rep[idx] == .str) rep[idx].str else try @import("../format.zig").apply(a, rep[idx], descriptors.columns.items[idx].format orelse "BEST12.");
                             key.* = .{ .column = descriptors.columns.items[idx], .value = rep[idx], .display = std.mem.trim(u8, display, " "), .class = j >= bcols.len };
                         }
-                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len });
+                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len, .statref = try hist_options.references(a, cx.diags, layout, x, def) });
                     }
                 }
                 if (graphics) |session| if (panels.items.len > 0) {
                     const column = descriptors.columns.items[ci];
                     const title = try statement.title.value(a, cx.graph_title, "Distribution", column);
-                    const pages = try drawing.paginate(a, panels.items, ccols.len, statement.layout);
-                    const drawing_options: drawing.Options = .{ .variable = column, .title = title, .scale = statement.vscale, .barlabel = statement.barlabel, .endpoint_labels = statement.endpoint_labels, .endpoints = plan.endpoints, .bin_width = plan.width, .layout = statement.layout };
-                    const axes = drawing.measure(panels.items, drawing_options);
+                    // OVERLAY and BARFILL= are for ODS Graphics output only (pp.330, 405).
+                    if (traditional and ccols.len > 0 and (layout.overlay or layout.barfill.len > 0 or (layout.contents != null and layout.contents.?.len == 0)))
+                        return proc.failGap(cx.diags, 0, "UNIVARIATE: OVERLAY, BARFILL= and CONTENTS='' are not supported for a traditional histogram", .{});
+                    const drawn = try hist_options.arrange(a, cx.diags, layout, panels.items, ccols.len, variable_index);
+                    const pages = try drawing.paginate(a, drawn, ccols.len - @intFromBool(layout.overlay and ccols.len > 0), layout);
+                    const drawing_options: drawing.Options = .{ .variable = column, .title = title, .scale = statement.vscale, .barlabel = statement.barlabel, .endpoint_labels = statement.endpoint_labels, .endpoints = plan.endpoints, .bin_width = plan.width, .layout = layout };
+                    const axes = drawing.measure(drawn, drawing_options);
                     // SAS names entries variable by variable; with several
                     // of both, statement-major order would number them differently.
                     if (traditional and statement.traditional_only.len > 0)
@@ -487,8 +500,13 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                     if (traditional and (pages.len > 1 or (cols.len > 1 and statements.len > 1)))
                         return proc.failGap(cx.diags, 0, "UNIVARIATE: GOUT= with several pages, or with several variables and several HISTOGRAM statements, is not supported", .{});
                     for (pages, 1..) |page, number_| {
-                        const bytes = try drawing.render(a, panels.items, page, drawing_options, axes);
+                        const bytes = try drawing.render(a, drawn, page, drawing_options, axes);
                         var object = try @import("graph_ods.zig").univariate(a, .Histogram, if (bcols.len > 0) by_number else null, column.name, number_);
+                        // CONTENTS='' drops the grouping level (SAS 9.4M9 ODS
+                        // TRACE: Univariate.x.Histogram).
+                        if (layout.contents) |text| if (text.len == 0 and !traditional) {
+                            object.path = object.path[0 .. object.path.len - ".Histogram".len];
+                        };
                         if (traditional) {
                             const graph_catalog = @import("graph_catalog.zig");
                             const saved = try graph_catalog.save(a, cx.diags, cx.lib, opt.gout.?, statement.name, statement.description orelse try std.fmt.allocPrint(a, "Histogram for {s}", .{column.name}));

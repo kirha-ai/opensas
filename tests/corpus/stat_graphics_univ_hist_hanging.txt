@@ -1,0 +1,37 @@
+# corpus assertions
+svg-count 7
+svg-count-text 1 5 class="hang"
+svg-count-text 1 0 class="bar"
+svg-has 1 data-midpoint="4.2" data-count="1" data-origin="6.6824
+svg-has 1 data-end="2.13695
+svg-has 1 data-midpoint="5.4" data-count="6" data-origin="22.1903
+svg-has 1 data-end="-5.08241
+svg-has 1 data-midpoint="6.6" data-count="6" data-origin="34.5924
+svg-has 1 data-end="7.31972
+svg-has 1 data-midpoint="7.8" data-count="7" data-origin="25.3155
+svg-has 1 data-end="-6.5026
+svg-has 1 data-midpoint="9" data-count="2" data-origin="8.6972
+svg-has 1 data-end="-0.3937
+svg-has 1 class="zero"
+svg-has 2 data-midpoint="4.2" data-count="1" data-origin="1.47013
+svg-has 2 data-end="0.47013
+svg-has 2 data-end="-1.11813
+svg-has 2 data-origin="7.61034
+svg-has 2 data-end="-1.4305
+svg-has 2 data-end="-0.0866
+svg-count-text 3 8 class="hang"
+svg-has 3 data-midpoint="4" data-count="1" data-origin="7.9938
+svg-has 3 data-end="-1.09703
+svg-has 3 data-end="-0.20812
+svg-has 3 data-origin="41.9412
+svg-has 3 data-end="-5.7034
+svg-count-text 4 0 class="hang"
+svg-count-text 4 5 class="bar"
+svg-count-text 5 0 class="hang"
+svg-count-text 5 5 class="bar"
+svg-has 6 text-anchor="end">35</text>
+svg-count-text 6 0 text-anchor="end">40</text>
+svg-has 6 class="density"
+svg-has 7 text-anchor="end">250</text>
+log-row WARNING: A distribution must be specified when the HANGING option is specified in a HISTOGRAM statement.  The HANGING option will be ignored.
+log-row WARNING: Only one distribution may be specified when the HANGING option is specified in a HISTOGRAM statement.  The HANGING option will be ignored.
