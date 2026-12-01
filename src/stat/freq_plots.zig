@@ -16,9 +16,12 @@ const eq = std.ascii.eqlIgnoreCase;
 const Kind = enum { freqplot, cumfreqplot, deviationplot, mosaicplot, agreeplot, relriskplot, oddsratioplot };
 pub const LogBase = enum { none, two, e, ten };
 const Order = enum { table, ascending, descending };
+/// CL= limit types with a listing kernel; EXACT and MIDP stay gaps.
+pub const Limits = enum { wald, waldmodified, score, lr };
+const ErrorBars = enum { serif, line, serifarrow, linearrow, bar };
 const Layout = enum { cluster, groupvertical, grouphorizontal, stacked };
 const Scale = enum { freq, percent, grouppercent };
-const Plot = struct { kind: Kind, scale: Scale = .freq, layout: Layout = .groupvertical, dot: bool = false, horizontal: bool = false, byrow: bool = false, nostat: bool = false, legend: bool = true, partial: bool = true, showscale: bool = true, square: bool = false, stats: bool = false, second_column: bool = false, common: bool = true, logbase: LogBase = .none, order: Order = .table };
+const Plot = struct { kind: Kind, scale: Scale = .freq, layout: Layout = .groupvertical, dot: bool = false, horizontal: bool = false, byrow: bool = false, nostat: bool = false, legend: bool = true, partial: bool = true, showscale: bool = true, square: bool = false, stats: bool = false, second_column: bool = false, common: bool = true, logbase: LogBase = .none, order: Order = .table, limits: Limits = .wald, error_bars: ErrorBars = .serif, bar_width: ?f64 = null, range_lo: ?f64 = null, range_hi: ?f64 = null, clip: bool = false, npanelpos: i64 = 0 };
 pub const Options = struct {
     plots: []const Plot = &.{},
     only: bool = false,
@@ -112,11 +115,50 @@ fn ratioOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, 
     if (eq(key, "exact")) return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option EXACT", .{name});
     if (!token(t, i.*, .eq)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}", .{ name, key });
     i.* += 1;
-    if (eq(key, "range") or eq(key, "cldisplay") or eq(key, "npanelpos")) return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option {s}=", .{ name, key });
+    if (eq(key, "range")) {
+        // RANGE=(<min> <, max>) | CLIP
+        if (token(t, i.*, .name) and eq(t[i.*].text, "clip")) {
+            p.clip = true;
+            i.* += 1;
+            return;
+        }
+        if (!token(t, i.*, .lparen)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option RANGE=", .{name});
+        i.* += 1;
+        var upper = false;
+        while (!token(t, i.*, .rparen)) {
+            if (token(t, i.*, .comma)) {
+                if (upper) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option RANGE=", .{name});
+                upper = true;
+                i.* += 1;
+                continue;
+            }
+            const value = try signedNumber(d, t, i, name, key);
+            if (upper) p.range_hi = value else if (p.range_lo == null) {
+                p.range_lo = value;
+            } else return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option RANGE=", .{name});
+        }
+        i.* += 1;
+        if (p.range_lo != null and p.range_hi != null and !(p.range_lo.? < p.range_hi.?)) return d.fail(error.ParseError, 0, "PROC FREQ: {s} RANGE= minimum must be less than its maximum", .{name});
+        return;
+    }
+    if (eq(key, "npanelpos")) {
+        const value = try signedNumber(d, t, i, name, key);
+        if (value != @trunc(value) or @abs(value) > 1e6) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option NPANELPOS=", .{name});
+        p.npanelpos = @intFromFloat(value);
+        return;
+    }
     if (!token(t, i.*, .name) and !token(t, i.*, .number)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}", .{ name, key });
     const v = t[i.*].text;
     i.* += 1;
-    if (eq(key, "column") and p.kind == .relriskplot and (eq(v, "1") or eq(v, "2"))) {
+    if (eq(key, "cldisplay")) {
+        p.error_bars = tagOf(ErrorBars, v) orelse return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option CLDISPLAY={s}", .{ name, v });
+        if (p.error_bars == .bar and token(t, i.*, .number)) {
+            const width = std.fmt.parseFloat(f64, t[i.*].text) catch 0;
+            if (!(width > 0 and width <= 1)) return d.fail(error.ParseError, 0, "PROC FREQ: CLDISPLAY=BAR width must be greater than 0 and at most 1", .{});
+            p.bar_width = width;
+            i.* += 1;
+        }
+    } else if (eq(key, "column") and p.kind == .relriskplot and (eq(v, "1") or eq(v, "2"))) {
         p.second_column = eq(v, "2");
     } else if (eq(key, "logbase") and (eq(v, "2") or eq(v, "e") or eq(v, "10"))) {
         p.logbase = if (eq(v, "2")) .two else if (eq(v, "e")) .e else .ten;
@@ -124,11 +166,22 @@ fn ratioOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, 
         p.order = if (eq(v, "ascending")) .ascending else .descending;
     } else if (eq(key, "common") and (eq(v, "yes") or eq(v, "no"))) {
         p.common = eq(v, "yes");
-    } else if (eq(key, "cl") and eq(v, "wald")) {
-        // The default limit type.
-    } else if (eq(key, "cl") and (eq(v, "exact") or eq(v, "lr") or eq(v, "score") or eq(v, "waldmodified") or (eq(v, "midp") and p.kind == .oddsratioplot))) {
+    } else if (eq(key, "cl") and tagOf(Limits, v) != null) {
+        p.limits = tagOf(Limits, v).?;
+    } else if (eq(key, "cl") and (eq(v, "exact") or (eq(v, "midp") and p.kind == .oddsratioplot))) {
         return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option CL={s}", .{ name, v });
     } else return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}={s}", .{ name, key, v });
+}
+fn signedNumber(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, name: []const u8, key: []const u8) diag.Error!f64 {
+    var sign: f64 = 1;
+    if (token(t, i.*, .minus) or token(t, i.*, .plus)) {
+        if (t[i.*].tag == .minus) sign = -1;
+        i.* += 1;
+    }
+    if (!token(t, i.*, .number)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}=", .{ name, key });
+    const value = std.fmt.parseFloat(f64, t[i.*].text) catch return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}=", .{ name, key });
+    i.* += 1;
+    return sign * value;
 }
 
 const palette = [_][]const u8{ "#829dc5", "#d89883", "#81b0a3", "#c9ad66", "#ad97bd", "#a0a19c" };
@@ -477,8 +530,18 @@ pub fn ratioRows(a: A, p: Plot, labels: []const []const u8, matrices: []const st
     for (labels, matrices) |name, m| {
         if (m.rows != 2 or m.cols != 2) return error.ExecError;
         var row = RatioRow{ .label = name };
-        if (risk.ratio(.{ .cells = m.counts[0..4].* }, column, if (p.kind == .oddsratioplot) .odds_ratio else .relative_risk, alpha, .wald, false)) |v| {
-            if (v.estimate) |e| if (std.math.isFinite(e)) {
+        // Limits as the listing computes them (score limits bias-corrected).
+        const method: risk.RatioMethod = switch (p.limits) {
+            .wald => .wald,
+            .waldmodified => .wald_modified,
+            .score => .score,
+            .lr => .likelihood_ratio,
+        };
+        if (risk.ratio(.{ .cells = m.counts[0..4].* }, column, if (p.kind == .oddsratioplot) .odds_ratio else .relative_risk, alpha, method, true)) |v| {
+            // The plotted statistic is the unmodified ratio whatever the
+            // limit type (SAS 9.4M9 plot data with CL=WALDMODIFIED).
+            const plain = if (method == .wald) v else risk.ratio(.{ .cells = m.counts[0..4].* }, column, if (p.kind == .oddsratioplot) .odds_ratio else .relative_risk, alpha, .wald, true) catch v;
+            if (plain.estimate) |e| if (std.math.isFinite(e)) {
                 row.value = e;
                 row.lower = v.limits.lower;
                 row.upper = v.limits.upper;
@@ -493,7 +556,7 @@ pub fn ratioRows(a: A, p: Plot, labels: []const []const u8, matrices: []const st
             return if (order == .ascending) u < v else u > v;
         }
     }.before);
-    if (with_common) {
+    if (with_common and p.limits == .wald) {
         const mh = try strat.mantelHaenszelRatios(matrices, alpha);
         const common = if (p.kind == .oddsratioplot) mh.odds else if (p.second_column) mh.column2 else mh.column1;
         if (common) |v| try rows.append(a, .{ .label = "Common", .value = v.value, .lower = v.lower, .upper = v.upper, .common = true });
@@ -508,11 +571,25 @@ fn axisValue(v: f64, base: LogBase) f64 {
         .ten => @log10(v),
     };
 }
+/// The values the plot must show (SAS dynamics _ORMIN and _ORMAX): every
+/// statistic and confidence limit, the statistics alone under RANGE=CLIP,
+/// and a RANGE=(min, max) bound wherever one is given.
+pub const Display = struct { lo: f64, hi: f64 };
+pub fn ratioDisplay(p: Plot, rows: []const RatioRow) Display {
+    var range = svg.Range{};
+    for (rows) |row| for ([_]?f64{ row.value, if (p.clip) null else row.lower, if (p.clip) null else row.upper }) |item| {
+        const v = item orelse continue;
+        if (std.math.isFinite(v)) range.add(v);
+    };
+    return .{ .lo = p.range_lo orelse range.lo, .hi = p.range_hi orelse range.hi };
+}
 /// Axis extent in axis units: data units, or exponents on a LOGBASE= axis.
-/// The null value one is always inside the extent.
-pub fn ratioRange(rows: []const RatioRow, base: LogBase) svg.Range {
+/// Without RANGE= the null value one is inside the extent, which is rounded
+/// outward; a RANGE= bound is the extent on its side.
+pub fn ratioRange(p: Plot, rows: []const RatioRow) svg.Range {
+    const base = p.logbase;
     var range = svg.Range{ .lo = axisValue(1, base), .hi = axisValue(1, base) };
-    for (rows) |row| for ([_]?f64{ row.value, row.lower, row.upper }) |item| {
+    for (rows) |row| for ([_]?f64{ row.value, if (p.clip) null else row.lower, if (p.clip) null else row.upper }) |item| {
         const v = item orelse continue;
         if (!std.math.isFinite(v) or (base != .none and v <= 0)) continue;
         range.add(axisValue(v, base));
@@ -520,10 +597,13 @@ pub fn ratioRange(rows: []const RatioRow, base: LogBase) svg.Range {
     if (base == .none) {
         range.lo = @min(range.lo, 0);
         if (range.hi == range.lo) range.hi = range.lo + 1;
-        return roundedRange(range);
+        range = roundedRange(range);
+    } else {
+        range = .{ .lo = @floor(range.lo), .hi = @ceil(range.hi) };
+        if (range.hi == range.lo) range.hi += 1;
     }
-    range = .{ .lo = @floor(range.lo), .hi = @ceil(range.hi) };
-    if (range.hi == range.lo) range.hi += 1;
+    if (p.range_lo) |v| range.lo = axisValue(v, base);
+    if (p.range_hi) |v| range.hi = axisValue(v, base);
     return range;
 }
 /// Fraction of the axis length at which a ratio is drawn.
@@ -535,18 +615,29 @@ const ratio_row_height: f64 = 34;
 fn ratioRect(p: Plot, count: usize) Rect {
     return .{ .x = 150, .y = 62, .w = if (p.stats) 300 else 490, .h = ratio_row_height * @as(f64, @floatFromInt(@max(count, 1))) };
 }
-pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, sub: []const u8, alpha: f64) ![]const u8 {
+fn limitsName(limits: Limits) []const u8 {
+    // SAS 9.4M9 graph titles (dynamic _TITLE).
+    return switch (limits) {
+        .wald => "Wald",
+        .waldmodified => "Wald Modified",
+        .score => "Score",
+        .lr => "Likelihood Ratio",
+    };
+}
+pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, all: []const RatioRow, sub: []const u8, alpha: f64) ![]const u8 {
     const odds = p.kind == .oddsratioplot;
     const statistic: []const u8 = if (odds) "Odds Ratio" else "Relative Risk";
     const percent = try svg.label(a, 100 * (1 - alpha));
     const r = ratioRect(p, rows.len);
-    const range = ratioRange(rows, p.logbase);
+    // Every panel of one plot shares the axis of all its statistics.
+    const range = ratioRange(p, all);
+    const display = ratioDisplay(p, all);
     var out: W.Allocating = .init(a);
     const w = &out.writer;
-    try title(w, p.kind, try std.fmt.allocPrint(a, "{s}s with {s}% Wald Confidence Limits", .{ statistic, percent }), sub, 690, r.y + r.h + 70);
-    try w.print("<g class=\"axes\" data-scale=\"{s}\"><path d=\"M{d} {d}v{d}h{d}\"/>", .{ if (p.logbase == .none) "linear" else @tagName(p.logbase), r.x, r.y, r.h, r.w });
+    try title(w, p.kind, try std.fmt.allocPrint(a, "{s}s with {s}% {s} Confidence Limits", .{ statistic, percent, limitsName(p.limits) }), sub, 690, r.y + r.h + 70);
+    try w.print("<g class=\"axes\" data-scale=\"{s}\" data-range-min=\"{d}\" data-range-max=\"{d}\" data-cldisplay=\"{s}\"><path d=\"M{d} {d}v{d}h{d}\"/>", .{ if (p.logbase == .none) "linear" else @tagName(p.logbase), display.lo, display.hi, @tagName(p.error_bars), r.x, r.y, r.h, r.w });
     const step: f64 = if (p.logbase == .none) tickStep(range) else @max(1, @ceil((range.hi - range.lo) / 8));
-    var tick = @ceil(range.lo / step) * step;
+    var tick = @ceil(range.lo / step - 1e-10) * step;
     while (tick <= range.hi + step * 1e-10) : (tick += step) {
         const x = r.x + r.w * (tick - range.lo) / (range.hi - range.lo);
         const shown = switch (p.logbase) {
@@ -556,15 +647,27 @@ pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, sub: []const u8, alpha: f
             .ten => std.math.pow(f64, 10, tick),
         };
         try w.print("<line class=\"grid\" x1=\"{d:.2}\" y1=\"{d:.2}\" x2=\"{d:.2}\" y2=\"{d:.2}\"/>", .{ x, r.y, x, r.y + r.h });
-        try text(w, x, r.y + r.h + 16, try svg.label(a, shown), "middle");
+        try text(w, x, r.y + r.h + 16, try svg.label(a, if (@abs(shown) < step * 1e-10) 0 else shown), "middle");
     }
     try w.writeAll("</g>");
-    const one_x = r.x + r.w * ratioPosition(1, range, p.logbase);
-    try w.print("<line class=\"reference\" data-value=\"1\" x1=\"{d:.2}\" y1=\"{d:.2}\" x2=\"{d:.2}\" y2=\"{d:.2}\" stroke=\"#84909c\" stroke-dasharray=\"4 3\"/>", .{ one_x, r.y, one_x, r.y + r.h });
+    const inside = struct {
+        fn of(v: f64, extent: svg.Range, base: LogBase) bool {
+            if (base != .none and v <= 0) return false;
+            const u = axisValue(v, base);
+            const slack = 1e-9 * (extent.hi - extent.lo);
+            return u >= extent.lo - slack and u <= extent.hi + slack;
+        }
+    }.of;
+    if (inside(1, range, p.logbase)) {
+        const one_x = r.x + r.w * ratioPosition(1, range, p.logbase);
+        try w.print("<line class=\"reference\" data-value=\"1\" x1=\"{d:.2}\" y1=\"{d:.2}\" x2=\"{d:.2}\" y2=\"{d:.2}\" stroke=\"#84909c\" stroke-dasharray=\"4 3\"/>", .{ one_x, r.y, one_x, r.y + r.h });
+    }
     if (p.stats) {
         try text(w, r.x + r.w + 62, r.y - 8, statistic, "end");
         try text(w, r.x + r.w + 200, r.y - 8, try std.fmt.allocPrint(a, "{s}% Confidence Limits", .{percent}), "end");
     }
+    const serifs = p.error_bars == .serif or p.error_bars == .serifarrow;
+    const arrows = p.error_bars == .serifarrow or p.error_bars == .linearrow;
     for (rows, 0..) |row, i| {
         const y = r.y + ratio_row_height * (@as(f64, @floatFromInt(i)) + 0.5);
         try text(w, r.x - 8, y + 4, row.label, "end");
@@ -576,14 +679,43 @@ pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, sub: []const u8, alpha: f
         if (row.upper) |v| try w.print(" data-upper=\"{d}\"", .{v});
         try w.writeAll(">");
         if (row.lower != null and row.upper != null) {
+            // An error bar is cut where RANGE= ends the axis: the cut end
+            // loses its serif and, with an ARROW display, gains an arrowhead.
+            // A bar wholly outside the axis leaves only an arrowhead that
+            // points toward the statistic (p.136).
+            const edge = struct {
+                fn of(v: f64, base: LogBase) f64 {
+                    return if (base != .none and v <= 0) -std.math.inf(f64) else axisValue(v, base);
+                }
+            }.of;
+            const low = edge(row.lower.?, p.logbase);
+            const high = edge(row.upper.?, p.logbase);
+            const slack = 1e-9 * (range.hi - range.lo);
+            const low_in = low >= range.lo - slack;
+            const high_in = high <= range.hi + slack;
+            const visible = high >= range.lo - slack and low <= range.hi + slack;
             const lo = r.x + r.w * ratioPosition(row.lower.?, range, p.logbase);
             const hi = r.x + r.w * ratioPosition(row.upper.?, range, p.logbase);
-            try w.print("<path class=\"limits\" d=\"M{d:.2} {d:.2}H{d:.2}M{d:.2} {d:.2}v10M{d:.2} {d:.2}v10\" stroke=\"#445b73\" fill=\"none\"/>", .{ lo, y, hi, lo, y - 5, hi, y - 5 });
+            if (visible) {
+                if (p.error_bars == .bar) {
+                    const half = 4 * (p.bar_width orelse 1);
+                    try w.print("<rect class=\"limits\" data-clipped=\"{s}\" x=\"{d:.2}\" y=\"{d:.2}\" width=\"{d:.2}\" height=\"{d:.2}\" fill=\"#c5d2e3\" stroke=\"#445b73\"/>", .{ clipName(low_in, high_in), lo, y - half, hi - lo, 2 * half });
+                } else {
+                    try w.print("<path class=\"limits\" data-clipped=\"{s}\" d=\"M{d:.2} {d:.2}H{d:.2}", .{ clipName(low_in, high_in), lo, y, hi });
+                    if (serifs and low_in) try w.print("M{d:.2} {d:.2}v10", .{ lo, y - 5 });
+                    if (serifs and high_in) try w.print("M{d:.2} {d:.2}v10", .{ hi, y - 5 });
+                    try w.writeAll("\" stroke=\"#445b73\" fill=\"none\"/>");
+                }
+            }
+            if (arrows and !low_in and low <= range.hi + slack) try w.print("<path class=\"arrow\" data-points=\"lower\" d=\"M{d:.2} {d:.2}l7 -4v8z\" fill=\"#445b73\"/>", .{ r.x, y });
+            if (arrows and !high_in and high >= range.lo - slack) try w.print("<path class=\"arrow\" data-points=\"upper\" d=\"M{d:.2} {d:.2}l-7 -4v8z\" fill=\"#445b73\"/>", .{ r.x + r.w, y });
+            if (arrows and low > range.hi + slack) try w.print("<path class=\"arrow\" data-points=\"upper\" d=\"M{d:.2} {d:.2}l-7 -4v8z\" fill=\"#445b73\"/>", .{ r.x + r.w, y });
+            if (arrows and high < range.lo - slack) try w.print("<path class=\"arrow\" data-points=\"lower\" d=\"M{d:.2} {d:.2}l7 -4v8z\" fill=\"#445b73\"/>", .{ r.x, y });
         }
-        if (row.value) |v| {
+        if (row.value) |v| if (inside(v, range, p.logbase)) {
             const x = r.x + r.w * ratioPosition(v, range, p.logbase);
             if (row.common) try w.print("<path class=\"diamond\" d=\"M{d:.2} {d:.2}l6 6l-6 6l-6 -6z\" fill=\"{s}\"/>", .{ x, y - 6, palette[1] }) else try w.print("<circle class=\"dot\" cx=\"{d:.2}\" cy=\"{d:.2}\" r=\"4\" fill=\"{s}\"/>", .{ x, y, palette[0] });
-        }
+        };
         try w.writeAll("</g>");
         if (p.stats) for ([_]?f64{ row.value, row.lower, row.upper }, [_]f64{ 62, 130, 200 }) |item, dx| if (item) |v| {
             try w.print("<text class=\"stat\" x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"end\">{d:.4}</text>", .{ r.x + r.w + dx, y + 4, v });
@@ -592,6 +724,53 @@ pub fn ratioSvg(a: A, p: Plot, rows: []const RatioRow, sub: []const u8, alpha: f
     try text(w, r.x + r.w / 2, r.y + r.h + 45, if (odds) statistic else if (p.second_column) "Relative Risk (Column 2)" else "Relative Risk (Column 1)", "middle");
     try w.writeAll("</svg>");
     return out.written();
+}
+fn clipName(low_in: bool, high_in: bool) []const u8 {
+    return if (low_in and high_in) "none" else if (low_in) "upper" else if (high_in) "lower" else "both";
+}
+/// NPANELPOS=n: at most |n| stratum statistics per panel, the panels balanced
+/// when n is positive (p.137). Returns the number of strata in each panel.
+pub fn panelSizes(a: A, count: usize, npanelpos: i64) ![]usize {
+    const most: usize = @intCast(@abs(npanelpos));
+    if (most == 0 or most >= count) return a.dupe(usize, &.{count});
+    const panels = (count + most - 1) / most;
+    const sizes = try a.alloc(usize, panels);
+    for (sizes, 0..) |*size, k| {
+        size.* = if (npanelpos > 0) count / panels + @intFromBool(k < count % panels) else @min(most, count - k * most);
+    }
+    return sizes;
+}
+/// A ratio plot with CL=type also lists that limit type for each stratum, as
+/// RELRISK(CL=type) or OR(CL=type) would (SAS 9.4M9 adds the RelativeRiskCLs
+/// table to the plain RELRISK listing). An explicit request is left alone.
+pub fn impliedRisk(a: A, cx: proc.ProcCtx, req: freq.Request) !@import("freq_risk_parse.zig").Options {
+    const parse_risk = @import("freq_risk_parse.zig");
+    var options = req.risk;
+    const session = cx.graphics orelse return options;
+    if (session.enabled == false) return options;
+    const measures = req.statistics.measures and !req.statistics.measures_only_implied;
+    for (req.plots.plots) |p| {
+        if (!isRatio(p.kind) or p.limits == .wald) continue;
+        const method: parse_risk.Method = switch (p.limits) {
+            .wald => unreachable,
+            .waldmodified => .waldmodified,
+            .score => .mn,
+            .lr => .lr,
+        };
+        const cls = try a.dupe(parse_risk.CL, &.{.{ .method = method }});
+        if (p.kind == .relriskplot) {
+            // PRINTALL keeps the default table beside the limits.
+            var request = options.relative_risk orelse if (measures) parse_risk.Request{ .family = .relative_risk, .null_value = 1 } else continue;
+            if (request.cls.len != 0 or request.tests()) continue;
+            request.cls = cls;
+            request.printall = true;
+            request.column = if (p.second_column) 1 else 0;
+            options.relative_risk = request;
+        } else if (options.odds_ratio == null and (measures or options.relative_risk != null)) {
+            options.odds_ratio = .{ .family = .odds_ratio, .cls = cls };
+        }
+    }
+    return options;
 }
 /// S154 Table 47.23 (physical p.3257): h x 2 x 2 tables only, and only with the
 /// TABLES option that computes the ratios. COMMON needs CMH (physical p.3137).
@@ -623,8 +802,29 @@ fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: fre
         const odds = p.kind == .oddsratioplot;
         if (!(measures or req.risk.relative_risk != null or (odds and req.risk.odds_ratio != null))) continue;
         const rows = try ratioRows(a, p, labels.items, matrices.items, req.statistics.alpha, p.common and req.stratified.cmh > 0);
-        const bytes = ratioSvg(a, p, rows, by, req.statistics.alpha) catch return error.OutOfMemory;
-        try session.queue(0, @tagName(p.kind), bytes, try svg.graph_ods.freq(a, if (odds) .ORPlot else .RelRiskPlot, by_number, table_number, false, false, false));
+        if (p.logbase != .none) for ([_]?f64{ p.range_lo, p.range_hi }) |bound| if (bound) |v| {
+            if (!(v > 0)) return proc.failGap(cx.diags, 0, "PROC FREQ: a RANGE= bound that is not positive is not supported on a LOGBASE= axis", .{});
+        };
+        const extent = ratioRange(p, rows);
+        if (!(extent.hi > extent.lo)) return cx.diags.fail(error.ParseError, 0, "PROC FREQ: the RANGE= bounds leave nothing to display", .{});
+        const common: []const RatioRow = if (rows.len > 0 and rows[rows.len - 1].common) rows[rows.len - 1 ..] else &.{};
+        const strata_rows = rows[0 .. rows.len - common.len];
+        const sizes = try panelSizes(a, strata_rows.len, p.npanelpos);
+        var first: usize = 0;
+        for (sizes, 1..) |shown_count, panel| {
+            var shown: std.ArrayList(RatioRow) = .empty;
+            try shown.appendSlice(a, strata_rows[first .. first + shown_count]);
+            try shown.appendSlice(a, common);
+            first += shown_count;
+            const bytes = ratioSvg(a, p, shown.items, rows, by, req.statistics.alpha) catch return error.OutOfMemory;
+            var object = try svg.graph_ods.freq(a, if (odds) .ORPlot else .RelRiskPlot, by_number, table_number, false, false, false);
+            if (sizes.len > 1) {
+                // SAS 9.4M9 ODS TRACE of a paneled plot.
+                object.label = try std.fmt.allocPrint(a, "Panel {d}", .{panel});
+                object.path = try std.fmt.allocPrint(a, "{s}.{s}", .{ object.path, @tagName(object.name) });
+            }
+            try session.queue(0, @tagName(p.kind), bytes, object);
+        }
     }
 }
 pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const u8, by_number: ?usize, table_number: usize) diag.Error!void {

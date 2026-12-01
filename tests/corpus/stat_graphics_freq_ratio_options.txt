@@ -1,0 +1,47 @@
+# corpus assertions
+svg-count 13
+svg-has 1 <title>Relative Risks with 95% Score Confidence Limits</title>
+svg-has 1 data-range-min="0.34157570
+svg-has 1 data-range-max="30.4098921
+svg-has 1 data-label="1" data-value="3" data-lower="0.6262
+svg-has 1 data-label="5" data-value="4.5" data-lower="1.6151
+svg-count-text 1 0 class="estimate common"
+svg-has 2 <title>Relative Risks with 95% Likelihood Ratio Confidence Limits</title>
+svg-has 2 data-range-min="0.32293912
+svg-has 2 data-range-max="83.6616352
+svg-has 3 <title>Relative Risks with 95% Wald Modified Confidence Limits</title>
+svg-has 3 data-range-min="0.37908661
+svg-has 3 data-range-max="16.3509312
+svg-has 3 data-label="1" data-value="3" data-lower="0.57720
+svg-has 4 data-range-min="0.02119570
+svg-has 4 data-range-max="3.20601349
+svg-has 4 data-label="1" data-value="0.3333333333333333" data-lower="0.0524
+svg-has 4 >Relative Risk (Column 2)</text>
+svg-has 5 data-range-min="0.5" data-range-max="4" data-cldisplay="serifarrow"
+svg-count-text 5 7 class="arrow"
+svg-count-text 5 0 data-clipped="none"
+svg-has 5 class="estimate common" data-label="Common" data-value="2.66101
+svg-has 6 data-range-min="1" data-range-max="5"
+svg-has 7 data-range-min="0.33418953
+svg-has 7 data-range-max="3" data-cldisplay="line"
+svg-count-text 8 3 class="estimate
+svg-has 8 data-label="2" data-value="2"
+svg-has 8 data-range-max="32.5742446
+svg-has 9 data-label="3" data-value="5"
+svg-has 9 data-label="4" data-value="1"
+svg-count-text 10 2 class="estimate
+svg-has 10 data-label="5" data-value="4.5"
+svg-has 10 class="estimate common"
+svg-count-text 11 4 class="estimate
+svg-has 11 data-cldisplay="bar"
+svg-has 11 data-label="1" data-value="3"
+svg-count-text 12 3 class="estimate
+svg-has 12 data-label="4" data-value="1"
+svg-has 13 <title>Odds Ratios with 95% Score Confidence Limits</title>
+svg-has 13 data-scale="two" data-range-min="0.25" data-range-max="64"
+svg-has 13 data-label="3" data-value="15" data-lower="1.14781
+svg-has 13 data-label="5" data-value="36" data-lower="3.0675
+# CL=type also lists that limit type for each stratum, beside the default table.
+stdout-count 20 Confidence Limits for the Relative Risk
+stdout-count 5 Confidence Limits for the Odds Ratio
+stdout-count 10 Common Odds Ratio and Relative Risks

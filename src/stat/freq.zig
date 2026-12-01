@@ -2212,7 +2212,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     };
                     try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, if (scored.matrix.rows == 2 and scored.matrix.cols == 2) scored.matrix.counts else null, analyzed);
                 }
-                const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), req.risk, req.statistics.alpha);
+                const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), try graph.impliedRisk(a, cx, req), req.statistics.alpha);
                 if (risk_report.sections.len > 0) {
                     inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
                         if (family) |f| if (f.equalIgnoresMargin() and !analysis.noted_equal_margin[slot]) {

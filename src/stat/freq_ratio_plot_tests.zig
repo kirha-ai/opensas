@@ -227,14 +227,14 @@ test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
     try t.expectEqual(@as(usize, 2), r.files);
     try t.expect(!logged(r.d, "RelRiskPlot") and !logged(r.d, "ORPlot"));
     // Documented but unrendered requests are loud gaps (rc 2) ...
-    for ([_][]const u8{ "relriskplot(cl=score)", "oddsratioplot(cl=exact)", "relriskplot(exact)", "relriskplot(range=clip)", "oddsratioplot(npanelpos=2)", "relriskplot(cldisplay=line)", "riskdiffplot", "kappaplot", "wtkappaplot", "all" }) |request| {
+    for ([_][]const u8{ "relriskplot(cl=exact)", "oddsratioplot(cl=exact)", "relriskplot(exact)", "oddsratioplot(cl=midp)", "riskdiffplot", "kappaplot", "wtkappaplot", "all" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
         try t.expectEqual(@as(u8, 2), r.rc);
         try t.expect(logged(r.d, "PROC FREQ: unsupported"));
         try t.expectEqual(@as(usize, 0), r.files);
     }
     // ... undocumented names and values are the user's errors (rc 1).
-    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)" }) |request| {
+    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)", "relriskplot(range=(4,0.5))", "relriskplot(cldisplay=dots)", "relriskplot(cldisplay=bar 2)", "relriskplot(npanelpos=1.5)", "relriskplot(cl=agresti)" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
         try t.expectEqual(@as(u8, 1), r.rc);
         try t.expectEqual(@as(usize, 0), r.files);
@@ -243,17 +243,31 @@ test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
 
 test "FREQ019 ratio axis helpers: range always contains one and log positions are exponents" {
     const rows = [_]plots.RatioRow{.{ .label = "a", .value = 4, .lower = 2, .upper = 8 }};
-    const linear = plots.ratioRange(&rows, .none);
+    const linear = plots.ratioRange(.{ .kind = .relriskplot }, &rows);
     try t.expectEqual(@as(f64, 0), linear.lo);
     try t.expectEqual(@as(f64, 8), linear.hi);
-    const log2 = plots.ratioRange(&rows, .two);
+    const log2 = plots.ratioRange(.{ .kind = .relriskplot, .logbase = .two }, &rows);
     try t.expectEqual(@as(f64, 0), log2.lo); // log2(1): the null value stays visible
     try t.expectEqual(@as(f64, 3), log2.hi);
     try t.expectApproxEqAbs(@as(f64, 2.0 / 3.0), plots.ratioPosition(4, log2, .two), 1e-15);
     try t.expectApproxEqAbs(@as(f64, 0.5), plots.ratioPosition(4, linear, .none), 1e-15);
     // An undefined stratum estimate keeps its row but contributes no extent.
     const missing = [_]plots.RatioRow{.{ .label = "a" }};
-    const empty = plots.ratioRange(&missing, .ten);
+    const empty = plots.ratioRange(.{ .kind = .relriskplot, .logbase = .ten }, &missing);
     try t.expectEqual(@as(f64, 0), empty.lo);
     try t.expectEqual(@as(f64, 1), empty.hi);
+}
+
+test "FREQ ratio plot panels follow NPANELPOS= (SAS 9.4M9 plot data, 5 strata)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualSlices(usize, &.{5}, try plots.panelSizes(a, 5, 0));
+    try std.testing.expectEqualSlices(usize, &.{ 2, 2, 1 }, try plots.panelSizes(a, 5, 2));
+    try std.testing.expectEqualSlices(usize, &.{ 2, 2, 1 }, try plots.panelSizes(a, 5, -2));
+    try std.testing.expectEqualSlices(usize, &.{ 3, 2 }, try plots.panelSizes(a, 5, 3));
+    try std.testing.expectEqualSlices(usize, &.{ 3, 2 }, try plots.panelSizes(a, 5, 4));
+    // The manual's example (p.137): 21 statistics.
+    try std.testing.expectEqualSlices(usize, &.{ 11, 10 }, try plots.panelSizes(a, 21, 20));
+    try std.testing.expectEqualSlices(usize, &.{ 20, 1 }, try plots.panelSizes(a, 21, -20));
 }
