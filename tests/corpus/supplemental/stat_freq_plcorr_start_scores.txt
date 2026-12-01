@@ -1,0 +1,13 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC FREQ listing, run 2026-12-01.
+# CONVERGE=0.89 stops after the first scoring step, so each row pins the Pearson start:
+# numeric table scores, character levels (1..R), SCORES=RANK, and a character row with numeric columns.
+# The last step is the default fit with TEST PLCORR.
+row Polychoric Correlation 0.0432~5.1e-05 0.0430~5.1e-05 -0.0410~5.1e-05 0.1274~5.1e-05
+row Polychoric Correlation 0.0441~5.1e-05 0.0430~5.1e-05 -0.0402~5.1e-05 0.1284~5.1e-05
+row Polychoric Correlation 0.0446~5.1e-05 0.0430~5.1e-05 -0.0397~5.1e-05 0.1289~5.1e-05
+row Polychoric Correlation 0.0434~5.1e-05 0.0430~5.1e-05 -0.0408~5.1e-05 0.1276~5.1e-05
+row Polychoric Correlation 0.0438~5.1e-05 0.0430~5.1e-05 -0.0404~5.1e-05 0.1280~5.1e-05
+row-count 5 Polychoric Correlation {any} {any} {any} {any}
+row Z 1.0191~5.1e-05
+row LR Chi-Square 1.0601~5.1e-05

@@ -1,0 +1,8 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC FREQ listing, run 2026-12-01.
+# Invented tables with one rare occupied corner (the rare_cells family of the CORR fixtures).
+# A finite-difference Newton started at rho = 0 printed 0.8431, -0.9305 and -0.9978 here.
+row Polychoric Correlation 0.8199~5.1e-05 0.0160~5.1e-05
+row Polychoric Correlation -0.9046~5.1e-05 0.0022~5.1e-05
+row Polychoric Correlation -0.8533~5.1e-05 0.0124~5.1e-05
+row-count 3 Polychoric Correlation {any} {any}

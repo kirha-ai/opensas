@@ -566,7 +566,10 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
     var xx: f64 = 0;
     var yy: f64 = 0;
     var xy: f64 = 0;
-    for (m.counts, 0..) |n, index| {
+    // FREQ's ADJUST keeps the Pearson start of the observed counts: M9's first
+    // iterate on (0, 9, 11, 3) is -0.92584589910095, not the -0.94779889599703
+    // of the table entered as (0.5, 8.5, 10.5, 3.5). Both reach the same estimate.
+    for (input.counts, 0..) |n, index| {
         const x = (if (m.row_scores) |scores| scores[index / m.cols] else @as(f64, @floatFromInt(index / m.cols))) / x_scale - x_origin;
         const y = (if (m.col_scores) |scores| scores[index % m.cols] else @as(f64, @floatFromInt(index % m.cols))) / y_scale - y_origin;
         sx += n * x;
