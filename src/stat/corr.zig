@@ -666,6 +666,7 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
             }
         }
         try tables.finish(a, out, start, "SimpleStats");
+        try renderAlpha(a, out, s, g, tables);
         start = out.items.len;
         if (!s.options.nocorr and s.options.pearson) {
             try out.appendSlice(a, if (s.partial.len > 0) "\nPearson Partial Correlation Coefficients\n" else "\nPearson Correlation Coefficients\n");
@@ -1728,6 +1729,19 @@ fn warnPartialSingular(cx: proc.ProcCtx, s: Spec, col: usize, method: advanced.M
     };
     try cx.diags.warn(0, "The variable {s} is singular in calculating the partial {s} correlations.", .{ s.ds.columns.items[col].name, name });
 }
+/// Real SAS 9.4 lists the Cronbach tables right after Simple Statistics,
+/// ahead of every correlation table.
+fn renderAlpha(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
+    if (g.alpha) |alpha_result| {
+        var start = out.items.len;
+        try out.appendSlice(a, try std.fmt.allocPrint(a, "\nCronbach Coefficient Alpha\nRaw {s}\nStandardized {s}\n", .{ try alphaStatistic(a, alpha_result.raw), try alphaStatistic(a, alpha_result.standardized) }));
+        try tables.finish(a, out, start, "CronbachAlpha");
+        start = out.items.len;
+        try out.appendSlice(a, "Deleted Variable RawCorrelation RawAlpha StandardizedCorrelation StandardizedAlpha\n");
+        for (alpha_result.deleted, s.vars) |d, c| try out.appendSlice(a, try std.fmt.allocPrint(a, "{s} {s} {s} {s} {s}\n", .{ s.ds.columns.items[c].name, try alphaStatistic(a, d.raw_correlation), try alphaStatistic(a, d.raw), try alphaStatistic(a, d.standardized_correlation), try alphaStatistic(a, d.standardized) }));
+        try tables.finish(a, out, start, "CronbachAlphaDel");
+    }
+}
 fn renderAdvanced(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
     inline for (.{ "spearman", "kendall", "hoeffding" }) |name| {
         const pairs = @field(g, name);
@@ -1779,15 +1793,6 @@ fn renderAdvanced(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Gro
             }
             try tables.finish(a, out, start, if (polychoric) "PolychoricCorr" else "PolyserialCorr");
         }
-    }
-    if (g.alpha) |alpha_result| {
-        var start = out.items.len;
-        try out.appendSlice(a, try std.fmt.allocPrint(a, "\nCronbach Coefficient Alpha\nRaw {s}\nStandardized {s}\n", .{ try alphaStatistic(a, alpha_result.raw), try alphaStatistic(a, alpha_result.standardized) }));
-        try tables.finish(a, out, start, "CronbachAlpha");
-        start = out.items.len;
-        try out.appendSlice(a, "Deleted Variable RawCorrelation RawAlpha StandardizedCorrelation StandardizedAlpha\n");
-        for (alpha_result.deleted, s.vars) |d, c| try out.appendSlice(a, try std.fmt.allocPrint(a, "{s} {s} {s} {s} {s}\n", .{ s.ds.columns.items[c].name, try alphaStatistic(a, d.raw_correlation), try alphaStatistic(a, d.raw), try alphaStatistic(a, d.standardized_correlation), try alphaStatistic(a, d.standardized) }));
-        try tables.finish(a, out, start, "CronbachAlphaDel");
     }
     if (s.options.fisher) |opt| {
         for ([_][]const Pair{ if (s.options.pearson) g.pairs else &.{}, g.spearman }, [_][]const u8{ "Pearson", "Spearman" }) |pairs, title| {
