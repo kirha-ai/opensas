@@ -1,0 +1,9 @@
+# corpus assertions
+# Known divergence, docs/decisions.md D-035. Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT).
+# Separated tables: rounding in M9's likelihood comparisons decides the number of nines it prints.
+# opensas publishes the value its own iteration ends on (-0.999, 0.9999, -0.9999 here).
+row CORRFIT ut1 3792~0 -0.99999~5e-06 0~0 . 1529.01554311601~7.684e-06
+row CORRFIT positive-first-freq100-m25 17100~0 0.999999~5e-06 0~0 . 15356.3430903964~3.43e-05
+row CORRFIT reflect-x-first-freq50-m25 8550~0 -0.99977217215162~5e-06 0~0 . 7678.17154519823~1.72e-05
+stdout-count 3 CORRFIT
+stderr-count 0 did not converge

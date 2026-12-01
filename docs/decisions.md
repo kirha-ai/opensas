@@ -625,3 +625,78 @@ these caused real regressions (see D-001).
   steps; quiet OR over BY groups, COMOR, FISHER/PCHI/RISKDIFF/BARNARD, EQOR,
   BINOMIAL).
   [files: src/stat/freq_exact_public.zig, src/stat/freq.zig]
+
+- D-035 **POLYCHORIC FITS: A SEPARATED TABLE PUBLISHES THE VALUE THE ITERATION
+  ENDS ON, WITHOUT A WARNING; FIVE ROUNDING-DRIVEN DIFFERENCES FROM SAS ARE
+  ACCEPTED** (2026-12-01, FEAT-corr-advanced and EPIC-base-stat-complete; user
+  rulings). PROC CORR POLYCHORIC and PROC FREQ PLCORR share one scoring kernel
+  (corr_polychoric.zig): SAS 9.4 M9 CONVERGE= sweeps give the same FREQ and
+  CORR iterate, standard error and LR chi-square at every iteration on regular
+  tables (to 1e-15). They part only where rounding decides a step; the two SAS
+  procedures also part from each other there.
+  (1) PUBLISHED BOUNDARY VALUE. On a separated table (no concordant or no
+  discordant pair of occupied cells) the estimate runs to +/-1 and M9 prints
+  1 - 10^-k; k is decided by likelihood comparisons inside their own rounding
+  (rotating the input rows of one table changes M9 CORR from 0.99999 to
+  0.9999; on 120 invented staircases M9 FREQ and M9 CORR print different k on
+  2 and differ by 1e-14..5e-7 on 49 more). Both procedures used to stop with
+  "polychoric boundary information is unresolved"; they now publish the
+  converged iterate (`publish_rounded_boundary`), no warning, no note. Still
+  loud: a projection that reaches exactly +/-1 and a step with no finite
+  likelihood (same message), and ordinary nonconvergence (SAS warning text).
+  Measured on the 111 fits that used to stop (54 frequency-family points with
+  the six reordered tables, the shifted staircase, 56 of 360 invented
+  staircases), CONVERGE=1e-6: CORR vs M9 CORR — 90 identical on every field,
+  21 differ in Corr only, largest 1.3e-4 (-0.9999 vs -0.99977217215162);
+  FREQ vs M9 FREQ — 84 identical in Corr and ASE, 27 differ in Corr only,
+  largest 1.3e-4. N, StdErr = 0 and the LR chi-square agree in all 111. The
+  same kind of difference exists on tables that never stopped: 1 of the other
+  304 staircases prints -0.9999 here and -0.99952794185643 in M9 (3.7e-4,
+  both procedures). The largest difference known is 9.9e-4, PROC CORR on one
+  4x4 table (-0.999 here and in M9 FREQ, -0.99999 in M9 CORR; corr.zig test
+  "CORR publishes the boundary value ...").
+  Accepted without a warning, not reproducible short of a bit-for-bit copy of
+  the SAS arithmetic:
+  (2) SPARSE TABLES, one rare occupied corner (probability near 1e-11, formed
+  in M9 by subtracting normal probabilities near 1, so it moves in steps of
+  2^-53 and those steps decide M9's step halvings). Ten probe tables, |Corr
+  difference| by CONVERGE=: 1e-2 up to 1e-6 (3 of 10 outside 5e-8 on any
+  field); 1e-3 within 1e-7; 1e-4 (default) 2 of 10, 2e-6 and 6e-5; 1e-5 6 of
+  10, 2e-6..2e-5; 1e-6 8 of 10, 3e-7..2e-5 (median 2e-6); 1e-10 within 8e-8.
+  M9's own answers at 1e-6, 1e-8 and 1e-10 differ by up to 3e-6. PROC FREQ on
+  the same tables: Value and ASE agree at the 4 listing decimals on 8 of 10 at
+  the default, the other two differ in the last digit or in Z.
+  (3) NEAR-BOUNDARY FITS (the last step divides by an information pivot near
+  0.03): 44 of 360 invented staircases differ in Corr by 5e-8..1.1e-6 (median
+  1.3e-7) in CORR, 44 of 360 by up to 8e-7 in FREQ; StdErr and LR agree.
+  (4) LR CHI-SQUARE AFTER ONE OR TWO STEPS (CONVERGE=0.99 MAXITER=1,
+  CONVERGE=0.3 MAXITER=2) on rare-corner tables: 12 of 130 fits differ in
+  LRChiSq by 9e-6..5e-4 with Corr within 4e-8 and StdErr, Wald inside 1e-4
+  relative (the rare cell probability of the final state rounds differently).
+  (5) SAS PROBBNRM FAILURE NEAR A ZERO THRESHOLD. The DATA step function
+  returns missing for |h| below about 1e-13 with r near +/-1, e.g.
+  PROBBNRM(0, -2.6, 0.999); the same failure occurs inside M9 CORR and FREQ
+  when a margin splits exactly 50/50 and the fit approaches the boundary, and
+  M9 then prints 1 - 1e-14 (1 of 360 staircases; 0.99994982 here). The failure
+  region and M9's handling are not identified, so it is not emulated.
+  Do NOT fit the number of nines, a tolerance or a cell probability to any of
+  these tables: (1) to (4) need the SAS rounding of every intermediate value,
+  (5) needs the SAS routine.
+  DROPPED PROBE POINTS. The first campaign's failing probe programs are not in
+  the tree. Points whose data sets are absent were dropped and never measured:
+  boundaries reflected-1..3 and double-upper upper-05, -09, -19, -20. Every
+  other ticket figure was re-measured on rebuilt grid points and on invented
+  tables (60 double-upper, 360 staircases).
+  Repro programs with the M9 values (expected to fail; no SAS logs):
+  tests/corpus/pending/stat_polychoric_boundary_digits.sas,
+  stat_freq_plcorr_boundary_digits.sas, stat_polychoric_sparse_converge.sas,
+  stat_polychoric_near_boundary.sas, stat_polychoric_two_step_lr.sas,
+  stat_polychoric_probbnrm_zero_threshold.sas.
+  Check (passing): tests/corpus/supplemental/stat_polychoric_boundary_published.sas,
+  stat_freq_plcorr_boundary_published.sas; corr.zig tests "CORR publishes the
+  boundary value when rounding decides the last projection (D-035)" and "CORR
+  four-level staircase reports the iteration cap and then publishes its
+  boundary value"; freq_tests.zig test "PLCORR publishes the boundary value
+  when rounding decides the last projection (D-035)".
+  [files: src/stat/corr_polychoric.zig, src/stat/corr_advanced.zig,
+  src/stat/corr.zig, src/stat/freq_tests.zig, src/stat/freq_tests_execute.zig]
