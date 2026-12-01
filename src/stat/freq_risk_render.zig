@@ -124,11 +124,16 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             const right = (result.lower.z orelse 0) > 0;
             try pair(a, out, if (right) "One-sided Pr >  Z" else "One-sided Pr <  Z", if (right) result.lower.right else result.lower.left, true);
             try pair(a, out, "Two-sided Pr > |Z|", result.p, true);
-        } else if (analysis.hypothesis == .equivalence and analysis.variance == .sample) {
+        } else if (analysis.hypothesis == .equivalence) {
+            // VAR=NULL has the same three tables with the null standard
+            // error, the larger of the two margins' (SAS 9.4 M9).
+            const sample = analysis.variance == .sample;
+            const upper_se = if (result.upper) |upper| upper.se orelse result.lower.se else result.lower.se;
+            const shown_se: ?f64 = if (sample or result.lower.se == null) result.lower.se else @max(result.lower.se.?, upper_se.?);
             const bounds = analysis.hypothesis.equivalence;
             const format = @import("../format.zig");
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Analysis\n\nH0: P - p0 <= Lower Margin or >= Upper Margin\nHa: Lower Margin < P - p0 < Upper Margin\n\np0 = {s}   Lower Margin = {s}   Upper Margin = {s}\n\nProportion    ASE (Sample)\n\n", .{ p0, try format.bestNumW(a, bounds.lower - analysis.null_value, 12), try format.bestNumW(a, bounds.upper - analysis.null_value, 12) }));
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}  {s}\n", .{ try number(a, bin.estimate.estimate, false), try number(a, result.lower.se, false) }));
+            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Analysis\n\nH0: P - p0 <= Lower Margin or >= Upper Margin\nHa: Lower Margin < P - p0 < Upper Margin\n\np0 = {s}   Lower Margin = {s}   Upper Margin = {s}\n\nProportion    {s}\n\n", .{ p0, try format.bestNumW(a, bounds.lower - analysis.null_value, 12), try format.bestNumW(a, bounds.upper - analysis.null_value, 12), if (sample) "ASE (Sample)" else "ASE under H0" }));
+            try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}  {s}\n", .{ try number(a, bin.estimate.estimate, false), try number(a, shown_se, false) }));
             try ods.object(a, out, "BinomialEquiv");
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nTwo One-Sided Tests (TOST)\n\nTest                   Z        P-Value\n\n", .{}));
             try out.appendSlice(a, try std.fmt.allocPrint(a, "Lower Margin {s} Pr > Z {s}\nUpper Margin {s} Pr < Z {s}\nOverall {s}\n", .{ try number(a, result.lower.z, false), try number(a, result.lower.right, true), try number(a, result.upper.?.z, false), try number(a, result.upper.?.left, true), try number(a, result.p, true) }));
@@ -137,8 +142,6 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Limits    {s}% Confidence Limits\n\n{s} {s} {s} {s}\n", .{ try confidence(a, 2 * bin.alpha), try number(a, bounds.lower, false), try number(a, bounds.upper, false), try number(a, result.limits.lower, false), try number(a, result.limits.upper, false) }));
         } else {
             try renderSection(a, out, analysis.fallback);
-            // An equivalence analysis in this single-block form is three
-            // SAS tables; it stays unidentified (the caller refuses to route it).
             if (analysis.hypothesis == .greater) try ods.object(a, out, if (std.mem.startsWith(u8, analysis.name, "Noninferiority")) "BinomialNoninf" else "BinomialSup");
             continue;
         }

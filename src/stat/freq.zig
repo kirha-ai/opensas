@@ -1122,9 +1122,6 @@ fn routable(req: Request) bool {
             };
         }
     }
-    // A binomial equivalence analysis with VAR=NULL is listed as one block
-    // where SAS has three tables.
-    if (req.risk.binomial) |b| if (b.equiv and b.variance != null and b.variance.? != .sample) return false;
     inline for (.{ req.risk.difference, req.risk.relative_risk }) |maybe| if (maybe) |risk| {
         if (risk.printall) return false;
     };
