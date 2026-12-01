@@ -145,7 +145,7 @@ Two statistical suites are available on demand outside the default gate.
 # Run all 1,126 supplemental programs.
 zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus/supplemental
 
-# Replay the 9 known differences against their SAS 9.4 M9 expectations.
+# Replay the 3 differences still to be fixed against their SAS 9.4 M9 expectations.
 zig run tests/corpus_runner.zig -- zig-out/bin/opensas tests/corpus/pending
 ```
 

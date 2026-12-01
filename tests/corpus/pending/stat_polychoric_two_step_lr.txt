@@ -1,8 +1,0 @@
-# corpus assertions
-# Known divergence, docs/decisions.md D-035. Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT).
-# CONVERGE=0.3 MAXITER=2: Corr, StdErr and Wald agree with M9; LRChiSq differs by 5e-4 and 3e-4 because the
-# rare cell probability of the final state rounds differently.
-row CORRFIT upper-08-c0.3-m2 16571~0 -0.99833323794377~5e-08 0.00104072833973~1.04072834e-07 920187.436178655~184.1663135 7384.22590767991~3.3242e-05
-row CORRFIT upper-10-c0.3-m2 26730~0 -0.99388943159531~5e-08 0.00183662668263~1.836626683e-07 292842.675634229~58.6095331 26858.709048303~5.356e-05
-stdout-count 2 CORRFIT
-stderr-count 0 did not converge

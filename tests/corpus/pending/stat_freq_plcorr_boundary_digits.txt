@@ -1,5 +1,0 @@
-# corpus assertions
-# Known divergence, docs/decisions.md D-035. Expected value: SAS 9.4 M9 PROC FREQ listing.
-# Separated table: M9 PROC FREQ ends on 0.99999 (prints 1.0000), M9 PROC CORR on 0.999999,
-# opensas on 0.9999. Rounding in M9's likelihood comparisons decides the number of nines.
-row Polychoric Correlation 1.0000~5.1e-05 0.0000~5.1e-05

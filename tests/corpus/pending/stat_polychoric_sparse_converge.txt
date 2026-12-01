@@ -1,8 +1,0 @@
-# corpus assertions
-# Known divergence, docs/decisions.md D-035. Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT).
-# One rare occupied corner: its probability rounds in steps of 2^-53 and that rounding decides M9's
-# step halvings. Default CONVERGE= (1e-4) and 1e-6; opensas differs by 6e-5 and 2e-5 on this table.
-row CORRFIT occupied-05-c1e-4-m200 1946~0 -0.85327334018004~5e-08 0.0124276706467~1.242767065e-06 4714.07928862441~0.9434758288 1188.51553709616~3.992e-06
-row CORRFIT occupied-05-c1e-06-m200 1946~0 -0.85328032790745~5e-08 0.01243020485188~1.243020485e-06 4712.2344999157~0.9431066128 1188.51550566294~3.992e-06
-stdout-count 2 CORRFIT
-stderr-count 0 did not converge

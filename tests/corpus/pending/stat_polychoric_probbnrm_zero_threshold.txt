@@ -1,8 +1,0 @@
-# corpus assertions
-# Known divergence, docs/decisions.md D-035. Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT).
-# The middle row threshold converges to 0 (the margin splits 50/50). M9's bivariate normal probability
-# then fails: the DATA step shows it as PROBBNRM(0, -2.6, 0.999) = missing, and M9 prints 1 - 1e-14.
-# opensas continues the scoring iteration and prints 0.99994982.
-row CORRFIT s118-5x5 10480~0 0.99999999999999~5e-06 0~0 . 16244.8762394587~2.106e-05
-stdout-count 1 CORRFIT
-stderr-count 0 did not converge

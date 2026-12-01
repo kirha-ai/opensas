@@ -696,11 +696,9 @@ these caused real regressions (see D-001).
   boundaries reflected-1..3 and double-upper upper-05, -09, -19, -20. Every
   other ticket figure was re-measured on rebuilt grid points and on invented
   tables (60 double-upper, 360 staircases).
-  Repro programs with the M9 values (expected to fail; no SAS logs):
-  tests/corpus/pending/stat_polychoric_boundary_digits.sas,
-  stat_freq_plcorr_boundary_digits.sas, stat_polychoric_sparse_converge.sas,
-  stat_polychoric_near_boundary.sas, stat_polychoric_two_step_lr.sas,
-  stat_polychoric_probbnrm_zero_threshold.sas.
+  No program for these accepted differences is kept in tests/corpus/pending/:
+  that directory holds only cases that must still be fixed, and a fixed one
+  moves to tests/corpus/supplemental/ (user ruling 2026-12-01).
   Check (passing): tests/corpus/supplemental/stat_polychoric_boundary_published.sas,
   stat_freq_plcorr_boundary_published.sas; corr.zig tests "CORR publishes the
   boundary value when rounding decides the last projection (D-035)" and "CORR

@@ -1,8 +1,0 @@
-# corpus assertions
-# Known divergence, docs/decisions.md D-035. Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT).
-# Near-boundary fits: the last scoring step divides by an information pivot near 0.03, which amplifies
-# rounding. opensas differs from M9 by 1e-7 and 7e-7 in Corr here; N, StdErr and LRChiSq agree.
-row CORRFIT s010-3x3 2180~0 0.99990636089917~5e-08 0~0 . 1381.11060470055~4.46e-06
-row CORRFIT s020-3x4 26800~0 0.99988316409698~5e-08 0~0 . 14115.253704375~5.37e-05
-stdout-count 2 CORRFIT
-stderr-count 0 did not converge
