@@ -27,4 +27,6 @@ title 'select NLevels'; ods select NLevels; proc freq data=t nlevels; weight n; 
 title 'noprint table, select KappaStatistics'; ods select KappaStatistics; proc freq data=t; weight n; tables a*b / agree chisq noprint; run;
 title 'exclude every statistics object'; ods exclude ChiSq FishersExact; proc freq data=t; weight n; tables a*b / chisq; run;
 title 'select Freq.Table2.CrossTabFreqs'; ods select Freq.Table2.CrossTabFreqs; proc freq data=t; weight n; tables a*b a*s / chisq; run;
+title 'select RelativeRisks KappaStatistics'; ods select RelativeRisks KappaStatistics; proc freq data=t; weight n; tables a*b / relrisk agree riskdiff; run;
+title 'select RiskDiffCol2'; ods select RiskDiffCol2; proc freq data=t; weight n; tables a*b / riskdiff relrisk; run;
 title 'next step is unfiltered'; proc freq data=t; weight n; tables a; run;

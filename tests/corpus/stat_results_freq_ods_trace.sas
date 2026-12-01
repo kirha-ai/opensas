@@ -1,6 +1,7 @@
 /* ODS TRACE for PROC FREQ: object names, labels, templates and paths of the
-   routed tables, in the order SAS 9.4 M9 reports them for the same nine steps
-   (64 records). Paths are Freq.TableN for a request, Freq.TableMofN for
+   routed tables, in the order SAS 9.4 M9 reports them for the same twelve steps
+   (96 records; the risk tables follow MEASURES and precede the relative
+   risks). Paths are Freq.TableN for a request, Freq.TableMofN for
    stratum M of multiway request N with the across-strata objects back under
    Freq.TableN, and Freq.ByGroupG.* under BY. ODS GRAPHICS is off, so the
    statistical graphs (DeviationPlot, AgreePlot) add no records. Invented
@@ -27,4 +28,7 @@ title 'V6'; proc freq data=t; weight n; tables a*b / trend jt noprint; tables a 
 title 'V7'; proc freq data=st3; weight n; tables s*a*b / agree cmh noprint; run;
 title 'V8'; proc freq data=t nlevels; weight n; by s; tables a; run;
 title 'V9'; proc freq data=t; weight n; tables a*b / list; tables s*a*b / list; tables a*b / crosslist; run;
+title 'W1'; proc freq data=t; weight n; tables s*a*b / cmh agree measures relrisk riskdiff; run;
+title 'W2'; proc freq data=t; weight n; tables a*b / riskdiff; tables a*b / relrisk; tables a*b / riskdiff(column=2) chisq; run;
+title 'W3'; proc freq data=t; weight n; tables a*b / relrisk measures noprint; run;
 ods trace off;

@@ -270,6 +270,8 @@ const freq_identities = [_]Identity{
     .{ .name = "FishersExact", .template = "Base.Freq.ChisqExactFactoid", .label = "Fisher's Exact Test" },
     .{ .name = "Measures", .template = "Base.Freq.Measures", .label = "Measures of Association" },
     .{ .name = "RelativeRisks", .template = "Base.Freq.RelativeRisks", .label = "Relative Risk Estimates" },
+    .{ .name = "RiskDiffCol1", .template = "Base.Freq.RiskDiff", .label = "Column 1 Risk Estimates" },
+    .{ .name = "RiskDiffCol2", .template = "Base.Freq.RiskDiff", .label = "Column 2 Risk Estimates" },
     .{ .name = "TrendTest", .template = "Base.Freq.StatFactoid", .label = "Trend Test" },
     .{ .name = "JTTest", .template = "Base.Freq.StatFactoid", .label = "Jonckheere-Terpstra Test" },
     .{ .name = "McNemarsTest", .template = "Base.Freq.AgreeTests", .label = "McNemar's Test" },

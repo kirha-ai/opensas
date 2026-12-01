@@ -2,7 +2,17 @@
 const std = @import("std");
 const Error = @import("../diag.zig").Error;
 pub const Row = struct { label: []const u8, values: [5]?f64 = .{ null, null, null, null, null }, probability: [5]bool = .{ false, false, false, false, false } };
-pub const Section = struct { title: []const u8, subtitle: []const u8 = "", columns: []const []const u8, rows: []const Row, note: []const u8 = "", confidence_label: ?[]const u8 = null };
+pub const Section = struct {
+    title: []const u8,
+    subtitle: []const u8 = "",
+    columns: []const []const u8,
+    rows: []const Row,
+    note: []const u8 = "",
+    confidence_label: ?[]const u8 = null,
+    /// ODS object that ends with this section (RiskDiffCol1, RelativeRisks);
+    /// empty when the section is not identified as an object.
+    object: []const u8 = "",
+};
 pub const RiskColumn = struct {
     estimates: [4]@import("freq_risk.zig").Estimate,
     binomial_limits: [3]?@import("freq_risk.zig").Interval = @splat(null),
@@ -22,7 +32,10 @@ fn pad(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8, width: usiz
 }
 pub fn render(a: std.mem.Allocator, out: *std.ArrayList(u8), report: Report) Error!void {
     if (report.binomial) |bin| return renderBinomial(a, out, bin);
-    for (report.sections) |section| try renderSection(a, out, section);
+    for (report.sections) |section| {
+        try renderSection(a, out, section);
+        if (section.object.len > 0) try @import("../ods_listing.zig").object(a, out, section.object);
+    }
 }
 fn renderSection(a: std.mem.Allocator, out: *std.ArrayList(u8), section: Section) Error!void {
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n", .{section.title}));

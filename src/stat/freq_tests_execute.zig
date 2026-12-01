@@ -7,7 +7,11 @@ const Dataset = @import("../dataset.zig").Dataset;
 const k = @import("freq_tests.zig");
 const p = @import("freq_tests_parse.zig");
 const render = @import("freq_tests_render.zig");
-pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = false, exact_chisq: bool = false, numeric_table_scores_valid: bool = true, name: ?[]const u8 = null, warning_location: []const u8 = "", matrix: k.CountMatrix, one_way: bool = false, negative_weights: bool = false, score_display: ?render.ScoreDisplay = null };
+pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = false, exact_chisq: bool = false, numeric_table_scores_valid: bool = true, name: ?[]const u8 = null, warning_location: []const u8 = "", matrix: k.CountMatrix, one_way: bool = false, negative_weights: bool = false, score_display: ?render.ScoreDisplay = null,
+    /// RISKDIFF tables precede the odds ratio and relative risks of MEASURES
+    /// in SAS 9.4 M9 (ODS order Measures, RiskDiffCol1, RiskDiffCol2,
+    /// RelativeRisks); the caller lists the latter after its risk tables.
+    defer_relative_risks: bool = false };
 pub const Report = struct {
     goodness_of_fit: ?k.GoodnessOfFit = null,
     chi_square: ?k.ChiSquare = null,
@@ -161,7 +165,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         };
         if (!proc_noprint) {
             try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests);
-            if (m.rows == 2 and m.cols == 2 and !options.measures_only_implied) try render.risks(a, out, try k.risks(m.counts, options.alpha), options.alpha);
+            if (m.rows == 2 and m.cols == 2 and !options.measures_only_implied and !table.defer_relative_risks) try render.risks(a, out, try k.risks(m.counts, options.alpha), options.alpha);
         }
     }
     return report;

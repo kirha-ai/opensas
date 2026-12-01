@@ -1106,7 +1106,11 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
 fn routable(req: Request, opts: Options) bool {
     const s = req.stratified;
     const ag = s.agreement;
-    return req.exact.families.count() == 0 and !req.risk.any() and !req.scorout and
+    // Plain RISKDIFF and RELRISK list only the identified risk tables.
+    inline for (.{ req.risk.difference, req.risk.relative_risk }) |maybe| if (maybe) |risk| {
+        if (risk.cls.len != 0 or risk.tests() or risk.common or risk.printall or risk.norisks) return false;
+    };
+    return req.exact.families.count() == 0 and req.risk.binomial == null and req.risk.odds_ratio == null and !req.risk.senspec and !req.scorout and
         @as(u8, @bitCast(opts.tests.requests)) == 0 and !opts.agreement_tests.kappa and !opts.agreement_tests.weighted_kappa and
         !s.mantel_fleiss and !s.qor and !s.i2 and !s.gail_simon and !s.common.enabled and
         !ag.ac1 and !ag.pabak and !ag.details and !ag.weighted_details and !ag.print_weights and ag.null_kappa == null and ag.null_weighted == null;
@@ -2199,6 +2203,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .matrix = inferenceMatrix(scored.matrix),
                     .numeric_table_scores_valid = scored.numeric_table_scores_valid,
                     .score_display = if (req.scorout) try scoreDisplay(a, tab, scored) else null,
+                    .defer_relative_risks = req.risk.difference != null,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
                 if (writer) |w| {
                     var analyzed: ?strat_exec.Stratum = null;
@@ -2234,6 +2239,8 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, limits.simulations.items, req.exact, req.stratified.agreement.restore);
                     }
                     try risk_render.render(a, &body, risk_report);
+                    if (req.risk.difference != null and req.statistics.measures and !req.statistics.measures_only_implied and scored.matrix.rows == 2 and scored.matrix.cols == 2)
+                        try stat_render.risks(a, &body, try stat_kernel.risks(scored.matrix.counts, req.statistics.alpha), req.statistics.alpha);
                     try body.appendSlice(a, limits.odds_listing);
                     for (stratified.strata) |s| if (s.id == stratum) {
                         if (cx.capture) |capture| {

@@ -313,6 +313,8 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
                         limit.* = try k.binomialLimits(sample, alpha, .clopper_pearson, false);
                     try b.intervals(try std.fmt.allocPrint(a, "Column {d} Exact Risk Confidence Limits", .{col + 1}), "", &.{ ciRow("Row 1", column.binomial_limits[0].?), ciRow("Row 2", column.binomial_limits[1].?), ciRow("Total", column.binomial_limits[2].?) });
                 }
+                // The estimates and their exact limits are one ODS object.
+                b.sections.items[b.sections.items.len - 1].object = if (col == 0) "RiskDiffCol1" else "RiskDiffCol2";
                 risk_columns[col] = column;
             };
             for (0..@as(usize, if (req.both_columns) 2 else 1)) |col_index| {
@@ -352,6 +354,7 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
             cols[2] = try b.level("Upper CL");
             try b.add("Odds Ratio and Relative Risks", "", cols, &rows, "");
             b.sections.items[b.sections.items.len - 1].confidence_label = try b.level("Confidence Limits");
+            b.sections.items[b.sections.items.len - 1].object = "RelativeRisks";
         }
         for ([_]?p.Request{ options.odds_ratio, options.relative_risk }) |maybe| if (maybe) |req| {
             var rows: std.ArrayList(r.Row) = .empty;

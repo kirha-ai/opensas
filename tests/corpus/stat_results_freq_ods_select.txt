@@ -295,6 +295,44 @@ select Freq.Table2.CrossTabFreqs
               ---------+--------+--------+
               Total          16       16       32
                           50.00    50.00   100.00
+select RelativeRisks KappaStatistics
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Odds Ratio and Relative Risks
+
+Statistic                          Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                        2.8286        0.6656       12.0196
+Relative Risk (Column 1)          1.8000        0.7728        4.1926
+Relative Risk (Column 2)          0.6364        0.3334        1.2146
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+select RiskDiffCol2
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Column 2 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.4375      0.1240        0.1944        0.6806
+Row 2                             0.6875      0.1159        0.4604        0.9146
+Total                             0.5625      0.0877        0.3906        0.7344
+Difference                       -0.2500      0.1697       -0.5827        0.0827
+
+Difference is (Row 1 - Row 2)
+
+Column 2 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.1975        0.7012
+Row 2                               0.4134        0.8898
+Total                               0.3766        0.7364
 next step is unfiltered
                                       The FREQ Procedure
 
