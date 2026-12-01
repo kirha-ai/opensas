@@ -1,0 +1,22 @@
+# corpus assertions
+svg-count 9
+svg-has 1 data-kind="histogram"
+stdout-count 1 WORK     MYCAT    CATALOG  HH        GRSEG    Histogram for x
+stdout-count 1 WORK     MYCAT    CATALOG  HH1       GRSEG    my desc
+stdout-count 1 WORK     MYCAT    CATALOG  UNIVAR    GRSEG    Histogram for x
+stdout-count 1 WORK     MYCAT2   CATALOG  UNIVAR    GRSEG    d1
+stdout-count 1 WORK     MYCAT2   CATALOG  UNIVAR1   GRSEG    d1
+stdout-count 1 WORK     MYCAT4   CATALOG  ABCDEFG1  GRSEG    Histogram for x
+stdout-count 1 WORK     MYCAT4   CATALOG  ABCDEFGH  GRSEG    Histogram for x
+stdout-count 1 WORK     MYCAT4   CATALOG  A_B       GRSEG    Histogram for x
+stdout-count 1 WORK     MYCAT4   CATALOG  _1ABC     GRSEG    Histogram for x
+stdout-count 9 GRSEG
+stderr-count 9 Data Name:  GRSEG
+stderr-count 1 Path:       Univariate.x.Histogram.HH1
+stderr-count 2 Label:      Histogram 2
+stderr-count 2 Label:      d1
+stderr-count 1 Path:       Univariate.ByGroup2.x.Histogram.UNIVAR1
+stderr-count 1 NOTE: Graph's name, HH, changed to HH1. HH is already used or not a valid SAS name.
+stderr-count 1 NOTE: Graph's name, A B, changed to A_B. A B is already used or not a valid SAS name.
+stderr-count 1 NOTE: Graph's name, 1ABC, changed to _1ABC. 1ABC is already used or not a valid SAS name.
+stderr-count 1 NOTE: Graph's name, ABCDEFGH, changed to ABCDEFG1. ABCDEFGH is already used or not a valid SAS name.

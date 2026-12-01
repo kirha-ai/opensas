@@ -327,6 +327,8 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
         const source = opt.source orelse ds;
         const cols = try variables.resolve(a, cx.diags, source, acols, statement.variables, has_var);
         const sink = cx.univariate_plot_sink orelse return proc.failGap(cx.diags, 0, "UNIVARIATE: {s} graphics require a plot consumer; graphics rendering is not supported", .{@tagName(statement.kind)});
+        // Traditional CDF, P-P, Q-Q and probability plots are not drawn.
+        if (!sink.enabled and opt.gout != null) return proc.failGap(cx.diags, 0, "UNIVARIATE: GOUT= saves traditional histograms only; the traditional {s} plot is not supported", .{@tagName(statement.kind)});
         if (!sink.enabled) continue;
         for (try univ.bySlices(a, ds.rows.items, bcols, opt), 0..) |bs, by_index| {
             var bd = Dataset.init(a, ds.name);

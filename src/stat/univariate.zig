@@ -94,6 +94,8 @@ pub const Options = struct {
     key_move: bool = true,
     inference: inference_parse.Options = .{},
     plots: @import("univ_summary_plots.zig").Request = .{},
+    /// GOUT=: the catalog that receives traditional graphs (p.302).
+    gout: ?@import("graph_catalog.zig").Catalog = null,
     plot_boxes: ?*std.ArrayList(@import("univ_summary_plots.zig").BoxRecord) = null,
     source: ?*Dataset = null,
     nobs_source: ?*Dataset = null,
@@ -284,6 +286,11 @@ pub const Options = struct {
             return true;
         }
         if (!option(t, i.*)) return false;
+        if (eq(key, "gout")) {
+            i.* += 2;
+            self.gout = try @import("graph_catalog.zig").Catalog.parse(a, d, t, i);
+            return true;
+        }
         if (eq(key, "round")) {
             i.* += 2;
             self.round = try numbers(a, d, t, i);

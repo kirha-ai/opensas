@@ -5045,7 +5045,7 @@ fn valueToken(arena: std.mem.Allocator, v: Value) !Token {
 
 /// `select *` or a plain column list, one output row per surviving input row.
 /// A `dictionary.*` (SQL) / `sashelp.v*` (view alias) introspection table.
-const DictKind = enum { columns, tables, macros };
+const DictKind = enum { columns, tables, macros, catalogs };
 
 /// Classify a FROM name as a dictionary/sashelp introspection view, else null.
 /// `dictionary.X` and `sashelp.vX` name the same view (ISS-dictviews).
@@ -5053,6 +5053,7 @@ fn dictKind(name: []const u8) ?DictKind {
     if (eqi(name, "dictionary.columns") or eqi(name, "sashelp.vcolumn")) return .columns;
     if (eqi(name, "dictionary.tables") or eqi(name, "sashelp.vtable")) return .tables;
     if (eqi(name, "dictionary.macros") or eqi(name, "sashelp.vmacro")) return .macros;
+    if (eqi(name, "dictionary.catalogs") or eqi(name, "sashelp.vcatalg")) return .catalogs;
     return null;
 }
 
@@ -5079,6 +5080,15 @@ fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*D
     return switch (dictKind(name).?) {
         .columns => try io.buildVcolumn(arena, lib.names.items, lib.sets.items),
         .tables => try io.buildVtable(arena, lib.names.items, lib.sets.items),
+        .catalogs => blk: {
+            // ponytail: CREATED, MODIFIED, ALIAS and LEVEL are not kept; the
+            // identifying columns are (as VTABLE keeps a subset of TABLES).
+            const ds = try arena.create(Dataset);
+            ds.* = Dataset.init(arena, "vcatalg");
+            inline for (.{ "libname", "memname", "memtype", "objname", "objtype", "objdesc" }) |column| _ = try ds.addColumn(column, .char);
+            for (lib.catalogs.items) |entry| try ds.appendRow(&.{ .{ .str = entry.libname }, .{ .str = entry.memname }, .{ .str = "CATALOG" }, .{ .str = entry.objname }, .{ .str = entry.objtype }, .{ .str = entry.objdesc } });
+            break :blk ds;
+        },
         .macros => blk: {
             unsupported("PROC SQL: dictionary.macros / sashelp.vmacro is not implemented (the macro symbol table is not visible to PROC SQL — only CALL SYMPUT / INTO vars are)");
             break :blk null;

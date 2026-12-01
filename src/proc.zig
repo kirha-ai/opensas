@@ -4624,7 +4624,7 @@ fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []co
 /// pp. 300-306, === pdf 303…309 ===); DATA=/VARDEF=/PCTLDEF=/MU0=/NOPRINT are
 /// handled upstream (their aliases LOCATION=/DEF= are not → gap).
 fn isUnivGapOption(kw: []const u8) bool {
-    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "gout", "loccount", "location", "normal", "normaltest", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
+    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "loccount", "location", "normal", "normaltest", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }

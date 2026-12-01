@@ -26,6 +26,9 @@ pub const Statement = struct {
     noplot: bool = false,
     midpercents: bool = false,
     title: ann.Title = .default,
+    /// NAME= and DESCRIPTION= of the traditional graph's catalog entry.
+    name: ?[]const u8 = null,
+    description: ?[]const u8 = null,
     barlabel: ?kernel.VScale = null,
     layout: drawing.Layout = .{},
     inset: ann.Inset = .{},
@@ -86,6 +89,8 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
     if (t[i.*].tag == .slash) i.* += 1 else if (t[i.*].tag != .semicolon and t[i.*].tag != .eof)
         return d.fail(error.ParseError, 0, "UNIVARIATE: expected histogram variables or slash", .{});
     var title: ann.Title = .default;
+    var entry_name: ?[]const u8 = null;
+    var entry_description: ?[]const u8 = null;
     var barlabel: ?kernel.VScale = null;
     var layout = drawing.Layout{};
     var curve_families = std.EnumArray(@import("univ_distributions.zig").Family, ?parse.FamilyOptions).initFill(null);
@@ -147,6 +152,10 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             output = try outputName(a, d, t, i, &output_options);
         } else if (eq(key, "outkernel")) {
             outkernel = try outputName(a, d, t, i, &kernel_output_options);
+        } else if (eq(key, "name") or eq(key, "description") or eq(key, "des")) {
+            if (t[i.*].tag != .string) return d.fail(error.ParseError, 0, "UNIVARIATE: {s}= requires a quoted string", .{key});
+            if (eq(key, "name")) entry_name = t[i.*].text else entry_description = t[i.*].text;
+            i.* += 1;
         } else if (eq(key, "odstitle")) {
             title = try ann.Title.parse(d, t[i.*]);
             i.* += 1;
@@ -235,7 +244,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
     if (endpoints.items.len > 0) _ = try binning.cover(a, d, &.{}, endpoints.items, right);
     var curves: std.ArrayList(parse.Curves) = .empty;
     for (&curve_families.values) |*entry| if (entry.*) |*options| try curves.append(a, try options.expand(a, d));
-    return .{ .order = start, .noplot = noplot, .midpercents = midpercents, .title = title, .barlabel = barlabel, .layout = layout, .variables = vars, .curves = curves.items, .kernels = kernels, .kernel_output = outkernel, .vscale = vscale, .endpoints = endpoints.items, .endpoint_labels = endpoint_labels, .right = right, .output = output, .output_options = output_options, .kernel_output_options = kernel_output_options, .tokens = t[start..i.*], .mode = if (endpoint_labels) mode else midpoint_mode, .target_count = target_count, .max_nbin = max_nbin, .max_sigmas = max_sigmas };
+    return .{ .order = start, .noplot = noplot, .midpercents = midpercents, .title = title, .name = entry_name, .description = entry_description, .barlabel = barlabel, .layout = layout, .variables = vars, .curves = curves.items, .kernels = kernels, .kernel_output = outkernel, .vscale = vscale, .endpoints = endpoints.items, .endpoint_labels = endpoint_labels, .right = right, .output = output, .output_options = output_options, .kernel_output_options = kernel_output_options, .tokens = t[start..i.*], .mode = if (endpoint_labels) mode else midpoint_mode, .target_count = target_count, .max_nbin = max_nbin, .max_sigmas = max_sigmas };
 }
 
 // UNIVARIATE accumulates frequency-weighted moments in input order. It
@@ -368,7 +377,10 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                 var output_options = schema;
                 output_options.bin_width = plan.width;
                 output_options.clipped = plan.clipped;
-                const graphics = if (!statement.noplot and cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled) cx.graphics else null;
+                // With ODS Graphics off, GOUT= asks for the traditional graph:
+                // it is drawn the same way and saved as a GRSEG catalog entry.
+                const traditional = !statement.noplot and opt.gout != null and cx.univariate_plot_sink != null and !cx.univariate_plot_sink.?.enabled;
+                const graphics = if (!statement.noplot and cx.univariate_plot_sink != null and (cx.univariate_plot_sink.?.enabled or traditional)) cx.graphics else null;
                 var panels: std.ArrayList(drawing.Panel) = .empty;
                 const wants_kernel = statement.kernels.len > 0 or statement.kernel_output != null;
                 var kernel_cells: []kernel_output.Prepared = &.{};
@@ -461,9 +473,22 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                     const pages = try drawing.paginate(a, panels.items, ccols.len, statement.layout);
                     const drawing_options: drawing.Options = .{ .variable = column, .title = title, .scale = statement.vscale, .barlabel = statement.barlabel, .endpoint_labels = statement.endpoint_labels, .endpoints = plan.endpoints, .bin_width = plan.width, .layout = statement.layout };
                     const axes = drawing.measure(panels.items, drawing_options);
+                    // SAS names entries variable by variable; with several
+                    // of both, statement-major order would number them differently.
+                    if (traditional and (pages.len > 1 or (cols.len > 1 and statements.len > 1)))
+                        return proc.failGap(cx.diags, 0, "UNIVARIATE: GOUT= with several pages, or with several variables and several HISTOGRAM statements, is not supported", .{});
                     for (pages, 1..) |page, number_| {
                         const bytes = try drawing.render(a, panels.items, page, drawing_options, axes);
-                        const object = try @import("graph_ods.zig").univariate(a, .Histogram, if (bcols.len > 0) by_number else null, column.name, number_);
+                        var object = try @import("graph_ods.zig").univariate(a, .Histogram, if (bcols.len > 0) by_number else null, column.name, number_);
+                        if (traditional) {
+                            const graph_catalog = @import("graph_catalog.zig");
+                            const saved = try graph_catalog.save(a, cx.diags, cx.lib, opt.gout.?, statement.name, statement.description orelse try std.fmt.allocPrint(a, "Histogram for {s}", .{column.name}));
+                            // SAS 9.4M9 ODS TRACE of a traditional histogram.
+                            object.grseg = saved;
+                            object.template = null;
+                            object.label = statement.description orelse try std.fmt.allocPrint(a, "Histogram {d}", .{histogram});
+                            object.path = try std.fmt.allocPrint(a, "{s}.{s}.Histogram.{s}", .{ if (bcols.len > 0) try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{by_number}) else "Univariate", try @import("../ods_listing.zig").pathPart(a, column.name), saved });
+                        }
                         try session.queue(statement.order, "histogram", bytes, object);
                     }
                 };
