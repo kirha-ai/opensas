@@ -649,9 +649,12 @@ fn seedAutomatics(st: *State) Error!void {
     try st.setVar("sysdate9", try computeSysfunc(st.a, "putn", &.{ dtxt, "date9." }, st.diags));
     try st.setVar("sysdate", try computeSysfunc(st.a, "putn", &.{ dtxt, "date7." }, st.diags));
     const downtxt = try computeSysfunc(st.a, "putn", &.{ dtxt, "downame." }, st.diags);
-    try st.setVar("sysday", std.mem.trimEnd(u8, downtxt, " "));
-    const ttxt = try std.fmt.allocPrint(st.a, "{d}", .{functions.currentSecondOfDay()});
-    try st.setVar("systime", try computeSysfunc(st.a, "putn", &.{ ttxt, "time5." }, st.diags));
+    try st.setVar("sysday", std.mem.trim(u8, downtxt, " "));
+    // Real SAS 9.4 writes &SYSTIME as hh:mm with a leading zero (03:17), where
+    // TIME5. blank-pads the hour. The blank made %length(&systime) 4 before
+    // 10:00 and broke every `%length(&systime)=5` check for ten hours a day.
+    const second: u64 = @intCast(functions.currentSecondOfDay());
+    try st.setVar("systime", try std.fmt.allocPrint(st.a, "{d:0>2}:{d:0>2}", .{ second / 3600, second % 3600 / 60 }));
     // F12: the remaining documented automatics the macro layer can source
     // HONESTLY — CPU count and the OS env's user/host names. When the host
     // can't supply one it stays UNSEEDED so a reference warns loudly: a
@@ -7252,6 +7255,17 @@ test "GAP-macroautovars: automatic macro variables are seeded" {
     // date/time stamps: the shape is fixed whatever today's date is (date9.=9
     // chars, date7.=7, time5.=5, &SYSDAY is a non-blank weekday name)
     try expectExpand("%length(&sysdate9)|%length(&sysdate)|%length(&systime)", "9|7|5");
+    // Real SAS 9.4: &SYSTIME is hh:mm with a leading zero (03:17) and
+    // &SYSDAY carries no blank pad, at any hour and on any day.
+    {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var diags = diag.Diagnostics.init(arena.allocator());
+        const stamps = try expand(arena.allocator(), "&systime|&sysday", &diags);
+        try std.testing.expect(std.ascii.isDigit(stamps[0]) and std.ascii.isDigit(stamps[1]) and stamps[2] == ':');
+        try std.testing.expect(std.ascii.isDigit(stamps[3]) and std.ascii.isDigit(stamps[4]) and stamps[5] == '|');
+        try std.testing.expect(std.ascii.isUpper(stamps[6]) and stamps[stamps.len - 1] == 'y');
+    }
     try expectExpand("%if &sysday ne %then D;%else N;", "D");
     // %length form: &SYSSCP is multi-word ("LIN X64"), so a bare `%if &sysscp ne`
     // is not a valid macro condition (errors, like %eval — BUG-minoperatoropt).
