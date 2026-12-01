@@ -11,6 +11,7 @@ Obs      g   _TYPE_   _FREQ_   n    m
 
 Data Set Name  u
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   2
 Variables      3
 
@@ -139,6 +140,7 @@ Obs   b      g   n    m
 
 Data Set Name  cu
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   2
 Variables      3
 

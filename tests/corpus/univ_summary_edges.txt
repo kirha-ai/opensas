@@ -139,6 +139,7 @@ _VAR_=x _NOBS_=1 _NMISS_=0 _SUMWGT_=0 _MODE_=40 _MEDIAN_=40 _NORMAL_=.
 
 Data Set Name  e
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   0
 Variables      4
 
