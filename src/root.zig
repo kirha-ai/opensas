@@ -295,6 +295,7 @@ test {
     _ = @import("stat/univ_histogram_bins.zig");
     _ = @import("stat/univ_summary_plots.zig");
     _ = @import("stat/graph_catalog.zig");
+    _ = @import("stat/univ_traditional_options.zig");
     _ = @import("stat/univ_histogram_output.zig");
     _ = @import("stat/univ_kernel_output.zig");
     _ = @import("stat/univ_endpoint_fit.zig");

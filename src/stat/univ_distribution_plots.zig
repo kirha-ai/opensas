@@ -39,6 +39,7 @@ pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *u
     const names = try variables.parse(a, t, i);
     var statement: Statement = .{ .kind = kind, .order = order, .variables = names, .curves = .{ .requests = &.{}, .percents = &.{}, .noprint = true, .midpercents = false }, .probability_scale = if (kind == .cdf or kind == .probability) 100 else 1 };
     if (t[i.*].tag == .slash) i.* += 1 else if (t[i.*].tag != .semicolon and t[i.*].tag != .eof) return d.fail(error.ParseError, 0, "UNIVARIATE: expected plot variable list or slash", .{});
+    var ignored: std.ArrayList([]const u8) = .empty;
     while (t[i.*].tag != .semicolon and t[i.*].tag != .eof) {
         const option = t[i.*].text;
         if (parameters.family(option) != null or eq(option, "weibull2") or eq(option, "w2")) {
@@ -50,6 +51,9 @@ pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *u
             continue;
         }
         i.* += 1;
+        // Traditional-only appearance options have no effect on ODS graphs,
+        // the only kind these statements draw.
+        if (try @import("univ_traditional_options.zig").consume(a, d, t, i, option, &ignored)) continue;
         if (eq(option, "pctlaxis") and kind == .qq) {
             statement.axes.percentile = true;
             if (t[i.*].tag == .lparen) {

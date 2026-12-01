@@ -29,6 +29,8 @@ pub const Statement = struct {
     /// NAME= and DESCRIPTION= of the traditional graph's catalog entry.
     name: ?[]const u8 = null,
     description: ?[]const u8 = null,
+    /// Traditional-only appearance options named on the statement.
+    traditional_only: []const []const u8 = &.{},
     barlabel: ?kernel.VScale = null,
     layout: drawing.Layout = .{},
     inset: ann.Inset = .{},
@@ -91,6 +93,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
     var title: ann.Title = .default;
     var entry_name: ?[]const u8 = null;
     var entry_description: ?[]const u8 = null;
+    var traditional_only: std.ArrayList([]const u8) = .empty;
     var barlabel: ?kernel.VScale = null;
     var layout = drawing.Layout{};
     var curve_families = std.EnumArray(@import("univ_distributions.zig").Family, ?parse.FamilyOptions).initFill(null);
@@ -126,6 +129,8 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             continue;
         }
         i.* += 1;
+        if (try @import("univ_traditional_options.zig").consume(a, d, t, i, key, &traditional_only)) continue;
+        if (layout.flag(key)) continue;
         if (eq(key, "noplot") or eq(key, "nochart")) {
             noplot = true;
             continue;
@@ -148,6 +153,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
         }
         if (t[i.*].tag != .eq) return d.fail(error.ParseError, 0, "UNIVARIATE: unsupported HISTOGRAM option {s}", .{key});
         i.* += 1;
+        if (try layout.text(d, t, i, key)) continue;
         if (eq(key, "outhistogram") or eq(key, "outhist")) {
             output = try outputName(a, d, t, i, &output_options);
         } else if (eq(key, "outkernel")) {
@@ -244,7 +250,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
     if (endpoints.items.len > 0) _ = try binning.cover(a, d, &.{}, endpoints.items, right);
     var curves: std.ArrayList(parse.Curves) = .empty;
     for (&curve_families.values) |*entry| if (entry.*) |*options| try curves.append(a, try options.expand(a, d));
-    return .{ .order = start, .noplot = noplot, .midpercents = midpercents, .title = title, .name = entry_name, .description = entry_description, .barlabel = barlabel, .layout = layout, .variables = vars, .curves = curves.items, .kernels = kernels, .kernel_output = outkernel, .vscale = vscale, .endpoints = endpoints.items, .endpoint_labels = endpoint_labels, .right = right, .output = output, .output_options = output_options, .kernel_output_options = kernel_output_options, .tokens = t[start..i.*], .mode = if (endpoint_labels) mode else midpoint_mode, .target_count = target_count, .max_nbin = max_nbin, .max_sigmas = max_sigmas };
+    return .{ .order = start, .noplot = noplot, .midpercents = midpercents, .title = title, .name = entry_name, .description = entry_description, .traditional_only = traditional_only.items, .barlabel = barlabel, .layout = layout, .variables = vars, .curves = curves.items, .kernels = kernels, .kernel_output = outkernel, .vscale = vscale, .endpoints = endpoints.items, .endpoint_labels = endpoint_labels, .right = right, .output = output, .output_options = output_options, .kernel_output_options = kernel_output_options, .tokens = t[start..i.*], .mode = if (endpoint_labels) mode else midpoint_mode, .target_count = target_count, .max_nbin = max_nbin, .max_sigmas = max_sigmas };
 }
 
 // UNIVARIATE accumulates frequency-weighted moments in input order. It
@@ -475,6 +481,8 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                     const axes = drawing.measure(panels.items, drawing_options);
                     // SAS names entries variable by variable; with several
                     // of both, statement-major order would number them differently.
+                    if (traditional and statement.traditional_only.len > 0)
+                        return proc.failGap(cx.diags, 0, "UNIVARIATE: the traditional histogram option {s} is not supported", .{statement.traditional_only[0]});
                     if (traditional and (pages.len > 1 or (cols.len > 1 and statements.len > 1)))
                         return proc.failGap(cx.diags, 0, "UNIVARIATE: GOUT= with several pages, or with several variables and several HISTOGRAM statements, is not supported", .{});
                     for (pages, 1..) |page, number_| {

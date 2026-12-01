@@ -28,6 +28,39 @@ pub const Layout = struct {
     ticks: []const f64 = &.{},
     proportions: bool = false,
     traditional_spacing: ?f64 = null,
+    /// General options that shape the ODS graph (Table 4.8).
+    grid: bool = false,
+    nobars: bool = false,
+    nohlabel: bool = false,
+    novlabel: bool = false,
+    novtick: bool = false,
+    nocurvelegend: bool = false,
+    vaxis_label: ?[]const u8 = null,
+    title2: ?[]const u8 = null,
+    footnote: ?[]const u8 = null,
+    footnote2: ?[]const u8 = null,
+
+    pub fn flag(self: *Layout, key: []const u8) bool {
+        inline for (.{ "grid", "nobars", "nohlabel", "novlabel", "novtick", "nocurvelegend" }) |name| {
+            if (std.ascii.eqlIgnoreCase(key, name)) {
+                @field(self, name) = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// KEY='string' options; `i` is the value token.
+    pub fn text(self: *Layout, d: *@import("../diag.zig").Diagnostics, t: []const @import("../lexer.zig").Token, i: *usize, key: []const u8) @import("../diag.zig").Error!bool {
+        const eql = std.ascii.eqlIgnoreCase;
+        const slot: *?[]const u8 = if (eql(key, "vaxislabel")) &self.vaxis_label else if (eql(key, "odstitle2")) &self.title2 else if (eql(key, "odsfootnote")) &self.footnote else if (eql(key, "odsfootnote2")) &self.footnote2 else return false;
+        // TITLE2, FOOTNOTE, FOOTNOTE1 and FOOTNOTE2 name global statements
+        // that are not carried to the graph.
+        if (t[i.*].tag != .string) return @import("../proc.zig").failGap(d, t[i.*].line, "UNIVARIATE: {s}={s} is not supported; specify a quoted string", .{ key, t[i.*].text });
+        slot.* = t[i.*].text;
+        i.* += 1;
+        return true;
+    }
 };
 const Cell = struct { index: usize, row: usize, column: usize };
 pub const Page = struct { block: [2]usize, cells: std.ArrayList(Cell) = .empty, rows: usize = 0, columns: usize = 0 };
@@ -138,7 +171,8 @@ pub fn measure(panels: []const Panel, opt: Options) Axes {
 }
 fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes) !void {
     const x = axes.x;
-    const height = 102 + axes.row_height * @as(f64, @floatFromInt(page.rows));
+    const footer: f64 = if (opt.layout.footnote != null or opt.layout.footnote2 != null) 32 else 0;
+    const height = 102 + footer + axes.row_height * @as(f64, @floatFromInt(page.rows));
     const width: f64 = 690 * @as(f64, @floatFromInt(page.columns));
     try w.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" viewBox=\"0 0 {d} {d}\" role=\"img\" data-kind=\"histogram\"><title>", .{ width, height, width, height });
     try svg.escaped(w, opt.title);
@@ -161,11 +195,11 @@ fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes
             try w.print("<rect class=\"proportion-bar\" data-proportion=\"{d}\" x=\"{d}\" y=\"{d}\" width=\"{d:.2}\" height=\"6\" fill=\"#728ba5\"/>", .{ share, svg.Bounds.left, top - 9, (svg.Bounds.right - svg.Bounds.left) * share });
         }
         try w.print("<g class=\"axes\"><path d=\"M{d} {d}V{d}H{d}\"/>", .{ svg.Bounds.left, top, b.bottom, svg.Bounds.right });
-        if (opt.layout.ticks.len > 0) {
-            for (opt.layout.ticks) |v| try svg.tick(a, w, b, false, v, v);
-        } else for (0..axes.ticks + 1) |i| {
-            const v = @as(f64, @floatFromInt(i)) * axes.step;
-            try svg.tick(a, w, b, false, v, v);
+        var marks: std.ArrayList(f64) = .empty;
+        if (opt.layout.ticks.len > 0) try marks.appendSlice(a, opt.layout.ticks) else for (0..axes.ticks + 1) |i| try marks.append(a, @as(f64, @floatFromInt(i)) * axes.step);
+        for (marks.items) |v| {
+            if (!opt.layout.novtick) try svg.tick(a, w, b, false, v, v);
+            if (opt.layout.grid) try w.print("<path class=\"grid\" data-value=\"{d}\" stroke=\"#dde3e8\" d=\"M{d} {d:.2}H{d}\"/>", .{ v, svg.Bounds.left, b.py(v), svg.Bounds.right });
         }
         const anchor = opt.endpoints[0] + if (opt.endpoint_labels) @as(f64, 0) else opt.bin_width / 2;
         const first_tick = @ceil((x.lo - anchor) / opt.bin_width);
@@ -180,6 +214,7 @@ fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes
         try w.writeAll("</g>");
         try w.print("<clipPath id=\"hist{d}\"><rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/></clipPath><g clip-path=\"url(#hist{d})\">", .{ cell.index, svg.Bounds.left, top, svg.Bounds.right - svg.Bounds.left, b.bottom - top, cell.index });
         for (p.bins) |bin| {
+            if (opt.layout.nobars) break;
             const val = barHeight(bin, opt.scale);
             const y = b.py(val);
             try w.print("<rect class=\"bar\" data-lower=\"{d}\" data-upper=\"{d}\" data-count=\"{d}\" data-height=\"{d}\" x=\"{d:.2}\" width=\"{d:.2}\" y=\"{d:.2}\" height=\"{d:.2}\"/>", .{ bin.lower, bin.upper, bin.count, val, b.px(bin.lower), b.px(bin.upper) - b.px(bin.lower), y, b.bottom - y });
@@ -235,7 +270,7 @@ fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes
             }
         }
         try w.writeAll("</g>");
-        if (legends.items.len > 0) {
+        if (legends.items.len > 0 and !opt.layout.nocurvelegend) {
             try w.print("<text class=\"legend\" x=\"660\" y=\"{d}\" text-anchor=\"end\">", .{top - 5});
             for (legends.items, 0..) |name, i| {
                 if (i != 0) try w.writeAll(" · ");
@@ -248,14 +283,27 @@ fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes
         try svg.drawInset(w, p.inset, b);
         try w.writeAll("</g>");
     }
-    try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">", .{ width / 2, height - 13 });
-    try svg.escaped(w, opt.variable.label orelse opt.variable.name);
-    try w.writeAll("</text>");
-    try w.print("<text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(18 {d}) rotate(-90)\">{s}</text></svg>", .{ height / 2, switch (opt.scale) {
-        .percent => "Percent",
-        .proportion => "Proportion",
-        .count => "Count",
-    } });
+    if (!opt.layout.nohlabel) {
+        try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">", .{ width / 2, height - footer - 13 });
+        try svg.escaped(w, opt.variable.label orelse opt.variable.name);
+        try w.writeAll("</text>");
+    }
+    if (!opt.layout.novlabel) {
+        try w.print("<text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(18 {d}) rotate(-90)\">", .{(height - footer) / 2});
+        try svg.escaped(w, opt.layout.vaxis_label orelse switch (opt.scale) {
+            .percent => "Percent",
+            .proportion => "Proportion",
+            .count => "Count",
+        });
+        try w.writeAll("</text>");
+    }
+    const notes = [_]struct { ?[]const u8, []const u8, f64, f64 }{ .{ opt.layout.title2, "title2", width / 2, 43 }, .{ opt.layout.footnote, "footnote", 12, height - 20 }, .{ opt.layout.footnote2, "footnote2", 12, height - 6 } };
+    for (notes) |note| if (note[0]) |words| {
+        try w.print("<text class=\"{s}\" x=\"{d}\" y=\"{d}\" text-anchor=\"{s}\">", .{ note[1], note[2], note[3], if (note[3] < 50) "middle" else "start" });
+        try svg.escaped(w, words);
+        try w.writeAll("</text>");
+    };
+    try w.writeAll("</svg>");
 }
 pub fn render(a: A, panels: []const Panel, page: Page, opt: Options, axes: Axes) @import("../diag.zig").Error![]const u8 {
     var out: W.Allocating = .init(a);
