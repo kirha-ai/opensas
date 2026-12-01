@@ -1,0 +1,9 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 listing for this program.
+row-count 1 Fitted Normal Distribution for x (Gap width (mm))
+row-count 1 Fitted Lognormal Distribution for x (Gap width (mm))
+row-count 1 Fitted Normal Distribution for y
+row-count 1 Fitted Lognormal Distribution for y
+row Mean Mu 6.466667
+row Scale Zeta 1.658441
+row Mean Mu 5.916667

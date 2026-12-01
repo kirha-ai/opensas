@@ -151,7 +151,11 @@ pub fn render(cx: proc.ProcCtx, out: *std.ArrayList(u8), source: *Dataset, col: 
     const head = out.items.len;
     try out.appendSlice(a, "\nThe UNIVARIATE Procedure\n");
     try context.classHeading(out);
-    try out.print(a, "Fitted {s} Distribution for {s}\n", .{ name, variable });
+    // SAS 9.4 M9 appends the variable label in parentheses.
+    const label = source.columns.items[col].label orelse "";
+    if (label.len > 0) {
+        try out.print(a, "Fitted {s} Distribution for {s} ({s})\n", .{ name, variable, label });
+    } else try out.print(a, "Fitted {s} Distribution for {s}\n", .{ name, variable });
     const first = out.items.len;
     var start = first;
     const prefix = if (curve.family == .sb or curve.family == .su) "Johnson " else "";
