@@ -555,9 +555,12 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 },
             };
         }
-        // BUG-intnxfracincr: SAS truncates the increment toward zero (like INT),
-        // not floor — -0.5 must be 0, not -1. Start date stays floored.
-        const r = intnxAlign(iv, floorI64(sf), clampI64(nf), al) orelse return unknownInterval(ev, iv);
+        // BUG-intnxfracincr: a non-integer increment counts as FLOOR(increment),
+        // SAS's fuzzed FLOOR = floor(x + 1e-12): -0.5 is -1, 0.7 is 0, and a value
+        // within 1e-12 below an integer is that integer (SAS 9.4 M9, measured for
+        // every alignment on date, datetime and time intervals; the Functions
+        // Reference p.1090 only says "integer"). Start date stays floored.
+        const r = intnxAlign(iv, floorI64(sf), floorI64(nf + 1e-12), al) orelse return unknownInterval(ev, iv);
         return numVal(@floatFromInt(r));
     }
     if (eqi(name, "timevalue")) {
