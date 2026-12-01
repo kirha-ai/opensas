@@ -2188,7 +2188,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             try body.insertSlice(a, gof_at, gof_text.items);
         };
         if (cx.capture) |capture| try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 1, exact_tables.simulations.items, req.exact, req.stratified.agreement.restore);
-        if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result, exact_tables.exact_tests.get(.pchi));
+        if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result, exact_tables.exact_tests.get(.pchi), exact_tables.exact_tests.get(.lrchi));
         try risk_render.render(a, &body, risk_report);
         try body.appendSlice(a, exact_tables.odds_listing);
         try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "1:{d}:Table{d}", .{ analysis.request_number, analysis.request_number }));
@@ -2265,7 +2265,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
                     exact_tables = limits;
                     if (defer_fisher) if (result.chi_square) |chi| if (chi.fisher) |fisher| try stat_render.fisher(a, &body, fisher, scored.matrix.counts[0]);
-                    if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null);
+                    if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null, null);
                     if (cx.capture) |capture| {
                         const table_name = try @import("ods_freq_exact_rows.zig").tableName(a, tab, number);
                         try @import("ods_freq_exact_tests.zig").publish(a, cx.diags, capture, source, by, by_row, table_name, scored.matrix, result.chi_square, limits, req.exact);

@@ -19,6 +19,11 @@ fn rounded(p: f64, decimals: usize) f64 {
 }
 
 pub fn probability(a: A, value: ?f64, style: parse.ProbabilityFormat) Error![]const u8 {
+    return std.mem.trim(u8, try probabilityCell(a, value, style), " ");
+}
+/// As `probability`, in the full width of a named PFORMAT= (the cValue text
+/// of an ODS OUTPUT row keeps the leading blanks).
+pub fn probabilityCell(a: A, value: ?f64, style: parse.ProbabilityFormat) Error![]const u8 {
     const p = value orelse return ".";
     if (!std.math.isFinite(p)) return ".";
     return switch (style) {
@@ -27,7 +32,7 @@ pub fn probability(a: A, value: ?f64, style: parse.ProbabilityFormat) Error![]co
         .named => |name| blk: {
             const spec = fmt.parseSpec(name);
             const displayed = if (spec.name.len == 0 or std.ascii.eqlIgnoreCase(spec.name, "f")) rounded(p, spec.d) else p;
-            break :blk std.mem.trim(u8, try fmt.apply(a, .{ .num = displayed }, name), " ");
+            break :blk try fmt.apply(a, .{ .num = displayed }, name);
         },
     };
 }
