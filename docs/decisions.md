@@ -735,27 +735,35 @@ these caused real regressions (see D-001).
   and the run from the midpoint ends neither Newton-converged nor on a bound,
   the iteration is repeated from the upper threshold bound (M9 reports that
   bound in 25 of 27 such samples; its own path there is not identified).
-  When the four-moment shape total lies between -1 and 0 M9 still starts
-  from the four-moment values with the shapes taken positive (26 of 29 such
-  M9 fits within 1e-3); used except when nothing is supplied (both M9 fits
-  seen for that mask differ, so no curve there).
-  NOT identified: the M9 start in the other cases without a four-moment
-  solution (no curve here; M9 fits about a quarter of those), M9's exact
-  stopping point on a bound (differences of 1e-6..1e-4 in the shapes), and
-  why M9 fails on some samples where this iteration converges.
+  When the four-moment equations have no solution (the shape total or its
+  denominator is negative) M9 starts from the same formulas with the
+  absolute value of the total: of 102 such M9 fits 54 are reproduced to nine
+  digits and 42 within 1e-3 (one differs, five get no curve).
+  The same start now also feeds the supplied-threshold scale iteration
+  (univ_beta_fit.zig, masks with BETA= supplied), where it had no start or
+  the range + 0.1 fallback: on 900 earlier samples of those two masks the
+  count went from 500 identical, 30 small, 6 large/gross, 12 no curve and 6
+  curves M9 does not print to 533 identical, 11 small, 4 no curve, none else.
+  NOT identified: M9's exact stopping point on a bound (differences of
+  1e-6..1e-4 in the shapes), and why M9 fails on some samples where this
+  iteration converges, or converges on some where it hits the limit.
   Held-out measurement, 640 invented samples over the eight masks, generated
   after the last rule was fixed (relative difference: theta/range, sigma,
-  alpha, beta): of 265 M9 fits — identical < 1e-6 in 132, < 1e-3 in 85,
-  larger in 1 (0.2%, M9 marginally more likely), no curve in 47; of 375
-  samples M9 does not fit — no curve in 345, a curve in 30 (all within 11
-  sample ranges, shapes below 39). The previous code on the same samples:
-  identical 22, < 1e-3 49, larger 35 (15 above 100%, 10 between 10% and
-  100%), no curve 159; a curve in 94 of the 375, 3 of them with an endpoint
-  beyond 100 ranges or a shape above 1000 (up to 9e6 ranges, shape 6e7).
-  About 26 of the 265 M9 printouts are not stationary points; 25 of those
-  are reproduced. On an earlier held-out set of 640 one fit differed by 98%:
-  M9 on the threshold bound with the higher likelihood, opensas at an
-  interior local maximum.
+  alpha, beta): of 260 M9 fits — identical < 1e-6 in 143, < 1e-3 in 95,
+  larger in 6 (five between 0.1% and 0.3% on flat likelihoods; one of 35%
+  with nothing supplied, M9 more likely by 0.02 log-likelihood units), no
+  curve in 16; of 380 samples M9 does not fit — no curve in 348, a curve in
+  32 (all within 25 sample ranges, shapes below 72). The previous code on
+  the same samples: identical 18, < 1e-3 66, larger 29 (13 above 100%, 12
+  between 10% and 100%), no curve 147; a curve in 94 of the 380, 7 of them
+  with an endpoint beyond 100 ranges or a shape above 1000.
+  Roughly a tenth of M9's printouts are not stationary points (data far from
+  zero); nearly all of those are reproduced. On an earlier held-out set one
+  fit differed by 98%: M9 on the threshold bound with the higher likelihood,
+  opensas at an interior local maximum.
+  SIGMA= not above the sample range: two NOTEs ("The beta scale parameter
+  (SIGMA) must be greater than <range, BEST12.>." and the not-drawn NOTE), no
+  curve, step continues — as M9.
   Every BETA(THETA=EST) request writes one log line
   "WARNING: BETA(THETA=EST): the estimates may differ from SAS 9.4."
   No curve = M9's own WARNING "One or more parameters for the beta

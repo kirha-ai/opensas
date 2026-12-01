@@ -100,9 +100,10 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
             // the curve, but it is not a stationary likelihood maximum.
             return if (outcome.status == .bound) .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } } else .{ .converged = curve };
         }
-        // ponytail: with no four-moment beta solution the M9 start for an
-        // estimated first shape is not identified. Keep the likelihood
-        // maximum for beta >= 1; upgrade when that start is known.
+        // ponytail: with no four-moment values at all (fewer than four
+        // observations, a zero denominator) the M9 start for an estimated
+        // first shape is not identified. Keep the likelihood maximum for
+        // beta >= 1; upgrade when that start is known.
         if (fixed.alpha == null and beta < 1) return fail(.initialization_failed);
     }
     if (family == .pareto and fixed.alpha != null and fixed.sigma == null) {
@@ -410,12 +411,34 @@ fn scaleMoments(x: []const f64) ?ScaleMoments {
     return moments;
 }
 
+/// Four-moment starting values for the beta iterations. When the equations
+/// have no solution (the shape total or its denominator is negative) M9
+/// uses the same formulas with the absolute value of the total. Measured on
+/// M9 fits of such samples: threshold and both shapes supplied 55 of 55
+/// reproduced to nine digits; threshold and second shape supplied 30 of 36;
+/// estimated threshold 54 of 102, 42 more within 1e-3 (D-036).
+fn betaMoments(x: []const f64) ?ScaleMoments {
+    var moments = scaleMoments(x) orelse return null;
+    if (moments.pilot != null) return moments;
+    const total = @abs(moments.total);
+    if (moments.denominator == 0 or !(total > 0) or !std.math.isFinite(total)) return moments;
+    const s2 = moments.skew * moments.skew * (total + 2) * (total + 2);
+    const imbalance2 = s2 / (16 * (total + 1) + s2);
+    if (!(imbalance2 >= 0 and imbalance2 < 1)) return moments;
+    const share = 0.5 * (1 - std.math.copysign(@sqrt(imbalance2), moments.skew));
+    const width = 2 * (x[x.len - 1] - x[0]) * @sqrt(moments.variance * (total + 1) / (1 - imbalance2));
+    if (!std.math.isFinite(width)) return moments;
+    moments.pilot = .{ .sigma = width, .alpha = share * total };
+    moments.pilot_beta = (1 - share) * total;
+    return moments;
+}
+
 /// M9 start and lower scale bound for a beta fit with supplied threshold
 /// and second shape. The four-moment width starts the scale when it covers
 /// the observations from the supplied threshold. Otherwise the start is 0.1
 /// above the sample range, or above the largest offset when that is larger.
 fn betaScaleStart(x: []const f64, theta: f64, fixed_alpha: ?f64) ?beta_solver.Start {
-    const moments = scaleMoments(x) orelse return null;
+    const moments = betaMoments(x) orelse return null;
     const span = x[x.len - 1] - x[0];
     const maximum = x[x.len - 1] - theta;
     if (moments.pilot) |pilot| if (pilot.sigma > span) return .{
@@ -441,30 +464,11 @@ fn betaThreshold(x: []const f64, fixed: Fixed) Result {
     var beta = fixed.beta;
     var width: f64 = 0;
     if (alpha == null or beta == null or fixed.sigma == null) {
-        // ponytail: with no four-moment solution (other than the case
-        // below) the M9 start is not identified (M9 fits about a quarter of
-        // such samples).
-        const moments = scaleMoments(x) orelse return fail(.initialization_failed);
-        if (moments.pilot) |pilot| {
-            if (alpha == null) alpha = pilot.alpha;
-            if (beta == null) beta = moments.pilot_beta;
-            width = pilot.sigma;
-        } else {
-            // A shape total between -1 and 0: M9 still starts from the
-            // four-moment values, with the shapes taken positive (26 of 29
-            // such M9 fits reproduced within 1e-3). Not for the mask with
-            // nothing supplied, where both M9 fits seen differ.
-            const total = moments.total;
-            if (!(moments.denominator > 0) or !(total > -1 and total < 0)) return fail(.initialization_failed);
-            if (fixed.sigma == null and fixed.alpha == null and fixed.beta == null) return fail(.initialization_failed);
-            const s2 = moments.skew * moments.skew * (total + 2) * (total + 2);
-            const imbalance2 = s2 / (16 * (total + 1) + s2);
-            if (!(imbalance2 >= 0 and imbalance2 < 1)) return fail(.initialization_failed);
-            const share = 0.5 * (1 - std.math.copysign(@sqrt(imbalance2), moments.skew));
-            if (alpha == null) alpha = share * -total;
-            if (beta == null) beta = (1 - share) * -total;
-            width = 2 * (x[x.len - 1] - x[0]) * @sqrt(moments.variance * (total + 1) / (1 - imbalance2));
-        }
+        const moments = betaMoments(x) orelse return fail(.initialization_failed);
+        const pilot = moments.pilot orelse return fail(.initialization_failed);
+        if (alpha == null) alpha = pilot.alpha;
+        if (beta == null) beta = moments.pilot_beta;
+        width = pilot.sigma;
     }
     if (!(alpha.? > 0) or !(beta.? > 0)) return fail(.initialization_failed);
     const outcome = beta_threshold.fit(x, .{ .sigma = fixed.sigma, .width = width, .alpha = alpha.?, .beta = beta.?, .estimate_alpha = fixed.alpha == null, .estimate_beta = fixed.beta == null });
@@ -1416,4 +1420,22 @@ test "beta estimated threshold reproduces SAS M9 estimates and dispositions" {
         fit(.beta, &n, .{ .theta = null, .sigma = 2.994296 }, .{}),
     };
     for (none) |result| try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
+}
+
+test "beta start without a four-moment solution uses the absolute shape total" {
+    // Invented samples whose four-moment equations have no solution. SAS 9.4
+    // M9 ParameterEstimates (binary64) for HISTOGRAM / BETA(THETA=value
+    // SIGMA=EST ...), second shape supplied, first shape supplied or not.
+    const a = [_]f64{ 0.001160641, 0.002061515, 0.2509672, 0.2701944, 0.3799265 };
+    try check(.{ .theta = -0.03671594, .sigma = 0.42636534460069725, .alpha = 0.9538569814461727, .beta = 1.1 }, fit(.beta, &a, .{ .theta = -0.03671594, .beta = 1.1 }, .{}), 1e-8);
+    const b = [_]f64{ 159.2866, 180.7313, 238.686, 255.6521, 261.1557 };
+    try check(.{ .theta = 12.5, .sigma = 282.4840333813079, .alpha = 8.041686879766878, .beta = 3 }, fit(.beta, &b, .{ .theta = 12.5, .beta = 3 }, .{}), 1e-6);
+    const c = [_]f64{ 0.4862183, 0.493414, 0.6664946, 0.7428136, 0.8264238 };
+    try check(.{ .theta = 0, .sigma = 5.099485670783783, .alpha = 0.5, .beta = 4.44 }, fit(.beta, &c, .{ .theta = 0, .alpha = 0.5, .beta = 4.44 }, .{}), 1e-8);
+    const d = [_]f64{ 0.04853581, 0.112358, 0.1225573, 0.1259169, 0.2423436 };
+    try check(.{ .theta = -0.04836808, .sigma = 0.3075024686899907, .alpha = 1.5, .beta = 1.35 }, fit(.beta, &d, .{ .theta = -0.04836808, .alpha = 1.5, .beta = 1.35 }, .{}), 1e-8);
+    // Estimated threshold, second shape supplied: the threshold stops a tenth
+    // of the way from the first-moment threshold to the minimum.
+    const e = [_]f64{ 0.003926076, 0.003988187, 0.003990763, 0.0107472, 0.011852 };
+    try expectBetaThreshold(.{ .theta = 0.0039027496969185295, .sigma = 0.01188889, .alpha = 0.30311411278222655, .beta = 1.1 }, true, &e, .{ .theta = null, .sigma = 0.01188889, .beta = 1.1 });
 }
