@@ -578,6 +578,15 @@ these caused real regressions (see D-001).
   Do NOT pick between two maxima by tuning to samples and do NOT print an
   unconverged point: identify the M9 start and ridge schedule and replace the
   module (`ponytail:` line there).
+  ACCEPTED DIFFERENCES (user decision 2026-12-01): the current behaviour is
+  kept, with the existing warning, and replaying the M9 iteration path is not
+  pursued. Accepted as they stand: (a) the 63 of 239 no-supplied-parameter
+  samples where M9 prints an unconverged iterate — opensas prints a fit in 48
+  (relative difference from the M9 printout: median 720%, every one above 1%;
+  opensas has the higher likelihood in all 48) and omits the curve in 15;
+  (b) the choice between two local maxima, which differs from M9 in 19 of 100
+  samples with SIGMA= supplied. These are not open defects; do not reopen
+  them without a new user decision.
   Check: univ_weibull_threshold.zig test "Weibull threshold fits match SAS M9
   where its iteration converges"; univ_distribution_fit.zig test "UNIVARIATE
   estimated thresholds SAS M9 lognormal gamma Weibull" (the warning);
