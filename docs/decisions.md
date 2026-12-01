@@ -519,7 +519,15 @@ these caused real regressions (see D-001).
   ALPHADELTA= sweeps expose successive iterates) and replace the `ponytail:`
   line. The previous code (likelihood scan) printed shapes near 1e12 on
   samples where SAS reports a boundary fit.
+  Every GAMMA(THETA=EST) request, with or without ALPHAINITIAL= and
+  whichever other parameters are supplied, writes one log line
+  "WARNING: GAMMA(THETA=EST): the estimates may differ from SAS 9.4."
+  (user decision 2026-12-01). The listing, the values and the exit status are
+  unchanged; do not remove the warning until the M9 default start and the
+  unconfirmed step rules above are identified.
   Check: univ_gamma_threshold.zig test "gamma threshold iteration reproduces
   SAS M9 iterates from a supplied starting shape";
+  univ_distribution_fit.zig test "UNIVARIATE estimated thresholds SAS M9
+  lognormal gamma Weibull" (the warning);
   tests/corpus/stat_univ_fit_gamma_threshold_iteration.sas.
   [files: src/stat/univ_gamma_threshold.zig, src/stat/univ_distribution_fit.zig]

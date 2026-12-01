@@ -507,6 +507,9 @@ fn fitGammaThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Erro
 
 fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
     if (x[0] == x[x.len - 1]) return support(d);
+    // D-032 (user decision): the M9 default starting shape is not identified,
+    // so every gamma threshold request says its estimates are not confirmed.
+    if (r.family == .gamma) try d.warn(0, "GAMMA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
     if (r.family == .gamma and r.sigma == null and r.alpha == null) return fitGammaThreshold(d, x, r);
     var best: ?dist.Distribution = null;
     var best_ll = -std.math.inf(f64);
@@ -626,7 +629,16 @@ test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
     const gamma = try fit(&d, &x, .{ .family = .gamma, .theta = null });
     try std.testing.expectApproxEqAbs(@as(f64, 2.37173), gamma.p.theta, 5e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 2.659039), gamma.p.alpha, 5e-5);
+    // D-032: one warning per gamma threshold request, with or without
+    // ALPHAINITIAL=; none for the other families.
+    try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
+    try std.testing.expect(d.list.items[0].severity == .warning);
+    try std.testing.expectEqualStrings("GAMMA(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
+    _ = try fit(&d, &x, .{ .family = .gamma, .theta = null, .alphainitial = 2.5 });
+    try std.testing.expectEqual(@as(usize, 2), d.list.items.len);
+    try std.testing.expectEqualStrings(d.list.items[0].message, d.list.items[1].message);
     const weibull = try fit(&d, &x, .{ .family = .weibull, .theta = null });
+    try std.testing.expectEqual(@as(usize, 2), d.list.items.len);
     try std.testing.expectApproxEqAbs(@as(f64, 2.76106), weibull.p.theta, 2e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 1.592397), weibull.p.c, 2e-5);
     // Pareto on this sample is not covered by this threshold-fit assertion:
