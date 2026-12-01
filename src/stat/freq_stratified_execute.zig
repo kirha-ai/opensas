@@ -333,22 +333,47 @@ pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Optio
         try r.kappa(a, out, "Simple Kappa Coefficient", if (s.simple) |v| v.coefficient else null, scope.alpha, true);
         if (!two) try r.kappa(a, out, "Weighted Kappa Coefficient", if (s.weighted) |v| v.coefficient else null, scope.alpha, true);
     } else try r.kappaStatistics(a, out, s.simple, s.weighted, !two, scope.alpha);
-    try ods_marks.objectLabeled(a, out, "KappaStatistics", if (two) "Simple Kappa Coefficient" else "Kappa Statistics");
+    // ODS order in SAS 9.4 M9: KappaStatistics (with the AC1 and PABAK
+    // coefficients), KappaDetails, WtKappaDetails, KappaTest, WtKappaTest,
+    // KappaWeights.
     if (s.details) |details| {
         if (ag.pabak) try r.kappa(a, out, "P-B Adjusted Kappa", details.pabak, scope.alpha, ag.restore);
         if (ag.ac1) try r.kappa(a, out, "Chance-Corrected AC1", details.ac1, scope.alpha, ag.restore);
-        try r.agreementDetails(a, out, details, s.weighted, ag.details, ag.weighted_details and !two);
     }
-    if (scope.tests.kappa or ag.null_kappa != null) try r.kappaTest(a, out, "Kappa", s.simple, ag.null_kappa orelse 0);
-    if (!two and (scope.tests.weighted_kappa or ag.null_weighted != null)) try r.kappaTest(a, out, "Weighted Kappa", s.weighted, ag.null_weighted orelse 0);
+    try ods_marks.objectLabeled(a, out, "KappaStatistics", if (two) "Simple Kappa Coefficient" else "Kappa Statistics");
+    if (s.details) |details| {
+        var start = out.items.len;
+        try r.agreementDetails(a, out, details, s.weighted, ag.details, false);
+        if (out.items.len > start) try ods_marks.object(a, out, "KappaDetails");
+        start = out.items.len;
+        try r.agreementDetails(a, out, details, s.weighted, false, ag.weighted_details and !two);
+        if (out.items.len > start) try ods_marks.object(a, out, "WtKappaDetails");
+    }
+    if (scope.tests.kappa or ag.null_kappa != null) {
+        try r.kappaTest(a, out, "Kappa", s.simple, ag.null_kappa orelse 0);
+        try ods_marks.object(a, out, "KappaTest");
+    }
+    if (!two and (scope.tests.weighted_kappa or ag.null_weighted != null)) {
+        try r.kappaTest(a, out, "Weighted Kappa", s.weighted, ag.null_weighted orelse 0);
+        try ods_marks.object(a, out, "WtKappaTest");
+    }
     if (ag.print_weights and !two and s.weights != null) {
         const labels = try a.alloc([]const u8, s.scored.col_levels.len);
         for (labels, s.scored.col_levels) |*name, level| name.* = try label(a, level.value);
         try r.kappaWeights(a, out, labels, s.weights.?);
+        try ods_marks.object(a, out, "KappaWeights");
     }
 }
 pub fn renderSummary(a: A, out: *std.ArrayList(u8), report: Report, options: p.Options, scope: Scope, score: model.Score) diag.Error!void {
     if (report.negative_weights or report.matrices.len == 0) return;
+    // SAS 9.4 M9 lists the common risk difference before the CMH statistics
+    // (ODS order CommonPdiff, CommonPdiffTests, StratumWeights, CMH, ...).
+    if (options.common.enabled) {
+        try r.common(a, out, report.common_rows, options.common, scope.alpha, if ((options.common.column orelse scope.inherited_risk_column) == .first) "Column 1 (c = 1)" else "Column 2 (c = 2)");
+        const start = out.items.len;
+        try r.commonWeightsWithControls(a, out, report.common_weights, options.common.selectedWeights(), report.control_names);
+        if (out.items.len > start) try ods_marks.object(a, out, "StratumWeights");
+    }
     if (options.cmh > 0 and report.matrices.len > 0) {
         if (!report.cmh_suppressed) try r.cmh(a, out, report.cmh, options.cmh, switch (score) {
             .table => "Table Scores",
@@ -357,22 +382,30 @@ pub fn renderSummary(a: A, out: *std.ArrayList(u8), report: Report, options: p.O
             .modridit => "Modified Ridit Scores",
         });
         try ods_marks.object(a, out, "CMH");
-        if (options.mantel_fleiss) try r.mantelFleiss(a, out, report.mantel_fleiss);
+        if (options.mantel_fleiss) {
+            try r.mantelFleiss(a, out, report.mantel_fleiss);
+            try ods_marks.object(a, out, "MantelFleiss");
+        }
         if (report.ratios.len > 0) {
             try r.ratios(a, out, report.ratios, scope.alpha);
             try ods_marks.object(a, out, "CommonRelRisks");
         }
         if (report.breslow_day) |v| {
             try r.chiSquare(a, out, if (options.bdt) "Breslow-Day-Tarone Test for\nHomogeneity of Odds Ratios\n--------------------------" else "Breslow-Day Test for\nHomogeneity of Odds Ratios\n--------------------------", if (options.bdt) v.tarone else v.unadjusted, true);
-            try ods_marks.object(a, out, "BreslowDayTest");
+            if (options.bdt) try ods_marks.objectLabeled(a, out, "BreslowDayTest", "Breslow-Day-Tarone Test") else try ods_marks.object(a, out, "BreslowDayTest");
         }
-        if (options.qor) try r.chiSquare(a, out, "Q Test for Homogeneity of Odds Ratios", report.qor, false);
-        if (options.i2) try r.heterogeneity(a, out, report.i_square, if (report.qor) |v| v.df else null, scope.alpha);
+        if (options.qor) {
+            try r.chiSquare(a, out, "Q Test for Homogeneity of Odds Ratios", report.qor, false);
+            try ods_marks.object(a, out, "QOR");
+        }
+        if (options.i2) {
+            try r.heterogeneity(a, out, report.i_square, if (report.qor) |v| v.df else null, scope.alpha);
+            try ods_marks.object(a, out, "I2");
+        }
     }
-    if (options.gail_simon and report.gail_simon != null) try r.gailSimon(a, out, report.gail_simon);
-    if (options.common.enabled) {
-        try r.common(a, out, report.common_rows, options.common, scope.alpha, if ((options.common.column orelse scope.inherited_risk_column) == .first) "Column 1 (c = 1)" else "Column 2 (c = 2)");
-        try r.commonWeightsWithControls(a, out, report.common_weights, options.common.selectedWeights(), report.control_names);
+    if (options.gail_simon and report.gail_simon != null) {
+        try r.gailSimon(a, out, report.gail_simon);
+        try ods_marks.object(a, out, "GailSimonTest");
     }
     inline for (.{ false, true }) |weighted| {
         const pooled = if (weighted) report.pooled_weighted else report.pooled_simple;

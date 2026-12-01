@@ -1,0 +1,378 @@
+select BinomialTest
+                                      The FREQ Procedure
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+select Binomial BinomialCLs
+                                      The FREQ Procedure
+
+Binomial Proportion
+a = 1
+
+Proportion                      0.5000
+ASE                             0.0884
+
+Confidence Limits for the Binomial Proportion
+Proportion = 0.5000
+
+Type                       95% Confidence Limits
+Wilson                           0.3363        0.6637
+exclude BinomialEquivTest
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 1
+
+Proportion                      0.5000
+ASE                             0.0884
+95% Lower Conf Limit            0.3268
+95% Upper Conf Limit            0.6732
+
+Exact Conf Limits
+95% Lower Conf Limit            0.3189
+95% Upper Conf Limit            0.6811
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+
+Equivalence Analysis
+
+H0: P - p0 <= Lower Margin or >= Upper Margin
+Ha: Lower Margin < P - p0 < Upper Margin
+
+p0 = 0.5   Lower Margin = -0.2   Upper Margin = 0.2
+
+Proportion    ASE (Sample)
+
+0.5000  0.0884
+
+Equivalence Limits    90% Confidence Limits
+
+0.3000 0.7000 0.3546 0.6454
+
+Sample Size = 32
+select GammaTest TauB
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Test of H0: Gamma = 0
+
+ASE under H0                0.2088
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Kendall's Tau-b
+----------------------------------
+Estimate                    0.3900
+ASE                         0.1440
+95% Lower Conf Limit        0.1078
+95% Upper Conf Limit        0.6722
+select PdiffCLs PdiffTest
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Confidence Limits for the Risk Difference
+Risk Difference = 0.2500; Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                               -0.0827        0.5827
+
+Equality Test for the Risk Difference (Column 1)
+Null = 0; Method = Wald
+
+Risk Difference                   0.2500
+Z                                 1.4729
+Standard Error                    0.1697
+One-sided Pr > Z                  0.0704
+Two-sided Pr > |Z|                0.1408
+exclude RiskDiffCol1 RiskDiffCol2
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      7 |     16
+                       |  28.13 |  21.88 |  50.00
+                       |  56.25 |  43.75 |
+                       |  64.29 |  38.89 |
+              ---------+--------+--------+
+              2        |      5 |     11 |     16
+                       |  15.63 |  34.38 |  50.00
+                       |  31.25 |  68.75 |
+                       |  35.71 |  61.11 |
+              ---------+--------+--------+
+              Total          14       18       32
+                          43.75    56.25   100.00
+
+Statistics for Table of a by b
+
+Noninferiority Analysis for the Risk Difference (Column 1)
+Limit = -0.3; Method = Wald
+
+Risk Difference                   0.2500
+Z                                 3.2404
+Standard Error                    0.1697
+Pr > Z                            0.0006
+90% Lower Conf Limit             -0.0292
+90% Upper Conf Limit              0.5292
+
+Risk Estimates
+Column 1 (b = 1)
+
+Relative Risk                     1.8000
+
+Confidence Limits for the Relative Risk
+Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                                0.7728        4.1926
+
+Sample Size = 32
+select KappaDetails KappaWeights WtKappaTest
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Kappa Details
+Observed Agreement             0.5455
+Chance-Expected Agreement      0.3370
+Maximum Kappa                  0.9086
+B_N Measure                    0.2997
+
+Test of H0: Weighted Kappa = 0.1
+Estimate     Std Err            Z    Pr > Z    Pr > |Z|
+  0.3681        0.1333      2.0119    0.0221      0.0442
+
+Kappa Coefficient Weights
+                       1           2           3
+1                 1.0000      0.5000      0.0000
+2                 0.5000      1.0000      0.5000
+3                 0.0000      0.5000      1.0000
+select CommonPdiff StratumWeights QOR
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Confidence Limits for the Common Risk Difference
+Method                 Value       Error    95% Confidence Limits
+Mantel-Haenszel         0.2500      0.1712     -0.0855      0.5855
+Summary Score           0.2051      0.1569     -0.1024      0.5126
+
+Column 1 (c = 1)
+
+Stratum Risk Differences and Weights
+Stratum         s            Difference   Frequency    Fraction   MH Weight
+1               1                0.3750          16      0.5000      0.5000
+2               2                0.1250          16      0.5000      0.5000
+
+Q Test for Homogeneity of Odds Ratios
+Chi-Square        DF    Pr > ChiSq
+    0.5404         1        0.4623
+select OddsRatioCLs SenSpec
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Sensitivity and Specificity
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Sensitivity                       0.6429      0.1281        0.3919        0.8939
+Specificity                       0.6111      0.1149        0.3859        0.8363
+Positive Predictive Value         0.5625      0.1240        0.3194        0.8056
+Negative Predictive Value         0.6875      0.1159        0.4604        0.9146
+
+Risk Estimates
+
+Odds Ratio                        2.8286
+
+Confidence Limits for the Odds Ratio
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Score                               0.6721       11.8732
+exclude Measures MantelFleiss GailSimonTest
+                        The FREQ Procedure
+
+                        Table 1 of a by b
+                        Controlling for s=1
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      5 |      3 |      8
+                       |  31.25 |  18.75 |  50.00
+                       |  62.50 |  37.50 |
+                       |  71.43 |  33.33 |
+              ---------+--------+--------+
+              2        |      2 |      6 |      8
+                       |  12.50 |  37.50 |  50.00
+                       |  25.00 |  75.00 |
+                       |  28.57 |  66.67 |
+              ---------+--------+--------+
+              Total           7        9       16
+                          43.75    56.25   100.00
+
+Statistics for Table 1 of a by b
+Controlling for s=1
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      5.0000        0.5842       42.7971
+Relative Risk (Column 1)        2.5000        0.6713        9.3099
+Relative Risk (Column 2)        0.5000        0.1877        1.3322
+
+Sample Size = 16
+
+
+                        Table 2 of a by b
+                        Controlling for s=2
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      4 |      4 |      8
+                       |  25.00 |  25.00 |  50.00
+                       |  50.00 |  50.00 |
+                       |  57.14 |  44.44 |
+              ---------+--------+--------+
+              2        |      3 |      5 |      8
+                       |  18.75 |  31.25 |  50.00
+                       |  37.50 |  62.50 |
+                       |  42.86 |  55.56 |
+              ---------+--------+--------+
+              Total           7        9       16
+                          43.75    56.25   100.00
+
+Statistics for Table 2 of a by b
+Controlling for s=2
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      1.6667        0.2273       12.2214
+Relative Risk (Column 1)        1.3333        0.4300        4.1341
+Relative Risk (Column 2)        0.8000        0.3330        1.9220
+
+Sample Size = 16
+exclude Measures MantelFleiss GailSimonTest
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Cochran-Mantel-Haenszel Statistics (Based on Table Scores)
+Statistic    Alternative Hypothesis    DF       Value      Prob
+---------------------------------------------------------------
+        1    Nonzero Correlation       1      1.9048    0.1675
+        2    Row Mean Scores Differ    1      1.9048    0.1675
+        3    General Association       1      1.9048    0.1675
+
+Common Odds Ratio and Relative Risks
+Statistic                 Method               Value    95% Confidence Limits
+-------------------------------------------------------------------------------------
+Odds Ratio                Mantel-Haenszel      2.7778      0.6617     11.6602
+                          Logit                2.7708      0.6432     11.9362
+Relative Risk (Column 1)  Mantel-Haenszel      1.8000      0.7679      4.2191
+                          Logit                1.7422      0.7390      4.1076
+Relative Risk (Column 2)  Mantel-Haenszel      0.6364      0.3318      1.2204
+                          Logit                0.6492      0.3378      1.2477
+
+Breslow-Day Test for
+Homogeneity of Odds Ratios
+--------------------------
+Chi-Square                     0.5442
+DF                                  1
+Pr > ChiSq                     0.4607
+
+Total Sample Size = 32
+select PdiffEquivTest RelriskEquiv
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Two One-Sided Tests (TOST)
+
+Lower Margin Z                    3.2404
+Upper Margin Z                   -0.2946
+Lower Margin Pr > Z               0.0006
+Upper Margin Pr < Z               0.3842
+Overall P-Value                   0.3842
+
+Equivalence Analysis for the Relative Risk (Column 1)
+Equivalence Limits = 0.5, 2; Method = Wald
+
+Relative Risk                     1.8000
+90% Lower Conf Limit              0.8853
+90% Upper Conf Limit              3.6597
+select Freq.Table1.PdiffCLs
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Confidence Limits for the Risk Difference
+Risk Difference = 0.2500; Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                               -0.0827        0.5827
+
+Confidence Limits for the Risk Difference
+Risk Difference = -0.2500; Column 2 (b = 2)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                               -0.5827        0.0827
+select BinomialNoninf BinomialSup
+                                      The FREQ Procedure
+
+Noninferiority Analysis for the Binomial Proportion
+Limit = 0.3; Method = Wald
+
+Proportion                        0.5000
+Z                                 2.2627
+Standard Error                    0.0884
+Pr > Z                            0.0118
+90% Lower Conf Limit              0.3546
+90% Upper Conf Limit              0.6454
+
+Superiority Analysis for the Binomial Proportion
+Limit = 0.7; Method = Wald
+
+Proportion                        0.5000
+Z                                -2.2627
+Standard Error                    0.0884
+Pr > Z                            0.9882
+90% Lower Conf Limit              0.3546
+90% Upper Conf Limit              0.6454

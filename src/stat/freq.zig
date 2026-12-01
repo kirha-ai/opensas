@@ -585,7 +585,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         route_mode = !graphs_only and (listing.named() or listing.trace != null);
         drop_listing = if (graphs_only) listing.selecting() else !route_mode and !listing.accepts("Freq");
     };
-    if (route_mode) for (opts.requests.items) |req| if (!routable(req, opts))
+    if (route_mode) for (opts.requests.items) |req| if (!routable(req))
         return failGap(cx.diags, 0, "PROC FREQ: ODS SELECT/EXCLUDE of object names and ODS TRACE are not implemented for this combination of TABLES, TEST and EXACT options", .{});
     ods_marks.marking = route_mode;
     defer ods_marks.marking = false;
@@ -1098,22 +1098,21 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
         try flush(a, out, b);
     }
 }
-/// Requests whose every listing block carries an ODS object mark. The other
-/// options produce tables that are not identified yet (exact tests, risk
-/// analyses, TEST statement tables, agreement details, common risk
-/// differences, score listings); routing them would attribute their text to
-/// a neighbouring object.
-fn routable(req: Request, opts: Options) bool {
-    const s = req.stratified;
-    const ag = s.agreement;
-    // Plain RISKDIFF and RELRISK list only the identified risk tables.
+/// Requests whose every listing block carries an ODS object mark, in the
+/// order SAS 9.4 M9 reports the objects. The exceptions are not identified
+/// yet: routing them would attribute their text to a neighbouring object.
+fn routable(req: Request) bool {
+    // The exact tables are not laid out as the SAS objects are (an exact
+    // p-value is listed apart from the test table it belongs to).
+    if (req.exact.families.count() != 0) return false;
+    // A binomial equivalence analysis with VAR=NULL is listed as one block
+    // where SAS has three tables.
+    if (req.risk.binomial) |b| if (b.equiv and b.variance != null and b.variance.? != .sample) return false;
     inline for (.{ req.risk.difference, req.risk.relative_risk }) |maybe| if (maybe) |risk| {
-        if (risk.cls.len != 0 or risk.tests() or risk.common or risk.printall or risk.norisks) return false;
+        if (risk.printall) return false;
     };
-    return req.exact.families.count() == 0 and req.risk.binomial == null and req.risk.odds_ratio == null and !req.risk.senspec and !req.scorout and
-        @as(u8, @bitCast(opts.tests.requests)) == 0 and !opts.agreement_tests.kappa and !opts.agreement_tests.weighted_kappa and
-        !s.mantel_fleiss and !s.qor and !s.i2 and !s.gail_simon and !s.common.enabled and
-        !ag.ac1 and !ag.pabak and !ag.details and !ag.weighted_details and !ag.print_weights and ag.null_kappa == null and ag.null_weighted == null;
+    // SAS lists the SCOROUT tables before the statistics header.
+    return !req.scorout;
 }
 /// `request` is the 1-based number of the table request (ODS path `TableN`).
 fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, request: usize) !void {
@@ -2175,6 +2174,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
     const nc = tab.dimensions[n - 1].levels.len;
     if (nr == 0 or nc == 0) return;
     var number: usize = 0;
+    var kappa_weights_listed = false;
     // Displayed statistics include combinations without input observations.
     // The output-only path retains its existing sparse stratum enumeration.
     const observed_ids = if (opts.noprint) try analysisStrata(a, tab) else null;
@@ -2203,7 +2203,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .matrix = inferenceMatrix(scored.matrix),
                     .numeric_table_scores_valid = scored.numeric_table_scores_valid,
                     .score_display = if (req.scorout) try scoreDisplay(a, tab, scored) else null,
-                    .defer_relative_risks = req.risk.difference != null,
+                    .defer_relative_risks = req.risk.difference != null or req.risk.senspec,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
                 if (writer) |w| {
                     var analyzed: ?strat_exec.Stratum = null;
@@ -2238,16 +2238,22 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         try @import("ods_freq_risk.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, scored.matrix, req.statistics.alpha, req.exact.pformat, risk_report, limits);
                         try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, limits.simulations.items, req.exact, req.stratified.agreement.restore);
                     }
-                    try risk_render.render(a, &body, risk_report);
-                    if (req.risk.difference != null and req.statistics.measures and !req.statistics.measures_only_implied and scored.matrix.rows == 2 and scored.matrix.cols == 2)
+                    try risk_render.renderPart(a, &body, risk_report, false);
+                    if ((req.risk.difference != null or req.risk.senspec) and req.statistics.measures and !req.statistics.measures_only_implied and scored.matrix.rows == 2 and scored.matrix.cols == 2)
                         try stat_render.risks(a, &body, try stat_kernel.risks(scored.matrix.counts, req.statistics.alpha), req.statistics.alpha);
+                    try risk_render.renderPart(a, &body, risk_report, true);
                     try body.appendSlice(a, limits.odds_listing);
                     for (stratified.strata) |s| if (s.id == stratum) {
                         if (cx.capture) |capture| {
                             const table_name = try @import("ods_freq_exact_rows.zig").tableName(a, tab, number);
                             try @import("ods_freq_agreement.zig").publish(a, cx.diags, capture, source, by, by_row, table_name, s, req.stratified, stratScope(req, opts), req.exact, limits);
                         }
-                        try strat_exec.renderStratum(a, &body, s, req.stratified, stratScope(req, opts));
+                        // The kappa weights are the same in every stratum;
+                        // SAS 9.4 M9 lists them with the first one only.
+                        var listed = s;
+                        if (kappa_weights_listed) listed.weights = null;
+                        try strat_exec.renderStratum(a, &body, listed, req.stratified, stratScope(req, opts));
+                        if (s.weights != null) kappa_weights_listed = true;
                         break;
                     };
                 }

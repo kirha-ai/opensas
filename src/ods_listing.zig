@@ -257,7 +257,8 @@ const identities = [_]Identity{
 };
 
 // PROC FREQ objects the listing routes (names, labels and templates from ODS
-// TRACE in SAS 9.4 M9). KappaStatistics is labelled per table by its producer.
+// TRACE in SAS 9.4 M9). KappaStatistics, PlCorr and PlCorrTest are labelled per
+// table by their producers.
 const freq_identities = [_]Identity{
     .{ .name = "NLevels", .template = "Base.Freq.NLevels" },
     .{ .name = "OneWayFreqs", .template = "Base.Freq.OneWayFreqs", .label = "One-Way Frequencies" },
@@ -285,6 +286,61 @@ const freq_identities = [_]Identity{
     .{ .name = "EqualKappaTest", .template = "Base.Freq.AgreeTests", .label = "Test for Equal Kappas" },
     .{ .name = "EqualKappaTests", .template = "Base.Freq.AgreeTests", .label = "Tests for Equal Kappas" },
     .{ .name = "CochransQ", .template = "Base.Freq.AgreeTests", .label = "Cochran's Q" },
+    .{ .name = "Binomial", .template = "Base.Freq.BinomialStatFactoid", .label = "Binomial Proportion" },
+    .{ .name = "BinomialTest", .template = "Base.Freq.BinomialStatFactoid", .label = "Binomial Proportion Test" },
+    .{ .name = "BinomialCLs", .template = "Base.Freq.BinomialCLs", .label = "Binomial Confidence Limits" },
+    .{ .name = "BinomialEquiv", .template = "Base.Freq.NoninfTest", .label = "Binomial Equivalence Analysis" },
+    .{ .name = "BinomialEquivTest", .template = "Base.Freq.EquivTest", .label = "Binomial Equivalence Test (TOST)" },
+    .{ .name = "BinomialEquivLimits", .template = "Base.Freq.EquivLimits", .label = "Binomial Equivalence Limits" },
+    .{ .name = "BinomialNoninf", .template = "Base.Freq.NoninfTest", .label = "Binomial Noninferiority Analysis" },
+    .{ .name = "BinomialSup", .template = "Base.Freq.NoninfTest", .label = "Binomial Superiority Analysis" },
+    .{ .name = "TauB", .template = "Base.Freq.StatFactoid", .label = "Kendall's Tau-b" },
+    .{ .name = "TauBTest", .template = "Base.Freq.StatFactoid", .label = "Kendall's Tau-b Test" },
+    .{ .name = "Gamma", .template = "Base.Freq.StatFactoid", .label = "Gamma" },
+    .{ .name = "GammaTest", .template = "Base.Freq.StatFactoid", .label = "Gamma Test" },
+    .{ .name = "TauC", .template = "Base.Freq.StatFactoid", .label = "Stuart's Tau-c" },
+    .{ .name = "TauCTest", .template = "Base.Freq.StatFactoid", .label = "Stuart's Tau-c Test" },
+    .{ .name = "SomersDCR", .template = "Base.Freq.StatFactoid", .label = "Somers' D C|R" },
+    .{ .name = "SomersDCRTest", .template = "Base.Freq.StatFactoid", .label = "Somers' D C|R Test" },
+    .{ .name = "SomersDRC", .template = "Base.Freq.StatFactoid", .label = "Somers' D R|C" },
+    .{ .name = "SomersDRCTest", .template = "Base.Freq.StatFactoid", .label = "Somers' D R|C Test" },
+    .{ .name = "PearsonCorr", .template = "Base.Freq.StatFactoid", .label = "Pearson Correlation Coefficient" },
+    .{ .name = "PearsonCorrTest", .template = "Base.Freq.StatFactoid", .label = "Pearson Correlation Test" },
+    .{ .name = "SpearmanCorr", .template = "Base.Freq.StatFactoid", .label = "Spearman Correlation Coefficient" },
+    .{ .name = "SpearmanCorrTest", .template = "Base.Freq.StatFactoid", .label = "Spearman Correlation Test" },
+    .{ .name = "KappaTest", .template = "Base.Freq.KappaTest", .label = "Simple Kappa Test" },
+    .{ .name = "WtKappaTest", .template = "Base.Freq.KappaTest", .label = "Weighted Kappa Test" },
+    .{ .name = "PlCorr", .template = "Base.Freq.StatFactoid", .label = "Polychoric Correlation" },
+    .{ .name = "PlCorrTest", .template = "Base.Freq.StatFactoid", .label = "Polychoric Correlation Test" },
+    .{ .name = "PdiffCLs", .template = "Base.Freq.PdiffCLs", .label = "Risk Difference Confidence Limits" },
+    .{ .name = "PdiffTest", .template = "Base.Freq.EqualTestFactoid", .label = "Risk Difference Test" },
+    .{ .name = "PdiffNoninf", .template = "Base.Freq.NoninfTest", .label = "Noninferiority Analysis for the Risk Difference" },
+    .{ .name = "PdiffSup", .template = "Base.Freq.NoninfTest", .label = "Superiority Analysis for the Risk Difference" },
+    .{ .name = "PdiffEquiv", .template = "Base.Freq.NoninfTest", .label = "Equivalence Analysis for the Risk Difference" },
+    .{ .name = "PdiffEquivTest", .template = "Base.Freq.EquivTest", .label = "Equivalence Test (TOST) for the Risk Difference" },
+    .{ .name = "RelativeRiskCLs", .template = "Base.Freq.RelativeRiskCLs", .label = "Relative Risk Confidence Limits" },
+    .{ .name = "RelriskTest", .template = "Base.Freq.EqualTestFactoid", .label = "Relative Risk Test" },
+    .{ .name = "RelriskNoninf", .template = "Base.Freq.NoninfTest", .label = "Noninferiority Analysis for the Relative Risk" },
+    .{ .name = "RelriskEquiv", .template = "Base.Freq.NoninfTest", .label = "Equivalence Analysis for the Relative Risk" },
+    .{ .name = "RelriskEquivTest", .template = "Base.Freq.EquivTest", .label = "Equivalence Test (TOST) for the Relative Risk" },
+    .{ .name = "OddsRatioCLs", .template = "Base.Freq.ORCLs", .label = "Odds Ratio Confidence Limits" },
+    .{ .name = "SenSpec", .template = "Base.Freq.SenSpec", .label = "Sensitivity and Specificity" },
+    .{ .name = "RelriskSup", .template = "Base.Freq.NoninfTest", .label = "Superiority Analysis for the Relative Risk" },
+    .{ .name = "KappaDetails", .template = "Base.Freq.Agree", .label = "Kappa Details" },
+    .{ .name = "WtKappaDetails", .template = "Base.Freq.Agree", .label = "Weighted Kappa Details" },
+    .{ .name = "KappaWeights", .template = "Base.Freq.KappaWeights", .label = "Kappa Weights" },
+    .{ .name = "CommonPdiff", .template = "Base.Freq.CommonPdiff", .label = "Common Risk Difference Confidence Limits" },
+    .{ .name = "CommonPdiffTests", .template = "Base.Freq.CommonPdiffTests", .label = "Common Risk Difference Tests" },
+    .{ .name = "StratumWeights", .template = "Base.Freq.StratumWeights", .label = "Stratum Weights" },
+    .{ .name = "MantelFleiss", .template = "Base.Freq.StatFactoid", .label = "Mantel-Fleiss Criterion" },
+    .{ .name = "QOR", .template = "Base.Freq.QOR", .label = "Q Test" },
+    .{ .name = "I2", .template = "Base.Freq.I2", .label = "I-Square" },
+    .{ .name = "GailSimonTest", .template = "Base.Freq.GailSimon", .label = "Gail-Simon Test" },
+    .{ .name = "PearsonChiSq", .template = "Base.Freq.ChisqExactFactoid", .label = "Pearson Chi-Square Test" },
+    .{ .name = "LRChiSq", .template = "Base.Freq.ChisqExactFactoid", .label = "Likelihood Ratio Chi-Square Test" },
+    .{ .name = "MHChiSq", .template = "Base.Freq.ChisqExactFactoid", .label = "Mantel-Haenszel Chi-Square Test" },
+    .{ .name = "RowScores", .template = "Base.Freq.RowColScores", .label = "Row Scores" },
+    .{ .name = "ColScores", .template = "Base.Freq.RowColScores", .label = "Column Scores" },
 };
 
 /// Boundary marks for a listing whose blocks pass through several buffers
@@ -322,6 +378,13 @@ pub fn mark(a: std.mem.Allocator, out: *std.ArrayList(u8), kind: MarkKind, paylo
 /// End of the block of output object `name`.
 pub fn object(a: std.mem.Allocator, out: *std.ArrayList(u8), name: []const u8) !void {
     try mark(a, out, .object, name);
+}
+/// As `object` for a second table of the same name in one scope (the risk
+/// difference tables of column 2 under RISKDIFF(COLUMN=BOTH)): blocks of one
+/// name are otherwise one object.
+pub fn objectAgain(a: std.mem.Allocator, out: *std.ArrayList(u8), name: []const u8) !void {
+    if (!marking) return;
+    try mark(a, out, .object, try std.fmt.allocPrint(a, "+{s}", .{name}));
 }
 /// As `object`, with a label that depends on the table (ODS TRACE `Label:`).
 pub fn objectLabeled(a: std.mem.Allocator, out: *std.ArrayList(u8), name: []const u8, label: []const u8) !void {
@@ -386,8 +449,10 @@ pub const Router = struct {
                     if (statistics_kept > 0 and !self.listing.selecting()) try out.appendSlice(a, chunk);
                 },
                 .object => {
-                    const bar = std.mem.indexOfScalar(u8, payload, '|');
-                    const name = if (bar) |i| payload[0..i] else payload;
+                    const again = payload.len > 0 and payload[0] == '+';
+                    const named = payload[@intFromBool(again)..];
+                    const bar = std.mem.indexOfScalar(u8, named, '|');
+                    const name = if (bar) |i| named[0..i] else named;
                     const path = if (scope.len > 0) try std.fmt.allocPrint(a, "{s}.{s}.{s}", .{ self.base, scope, name }) else try std.fmt.allocPrint(a, "{s}.{s}", .{ self.base, name });
                     if (!self.listing.accepts(path)) continue;
                     if (pending_by) |heading| {
@@ -411,10 +476,10 @@ pub const Router = struct {
                     try out.appendSlice(a, chunk);
                     var seen = false;
                     for (traced.items) |old| seen = seen or eq(old, path);
-                    if (!seen) {
+                    if (!seen or again) {
                         try traced.append(a, path);
                         const known_object = freqIdentity(name);
-                        try self.listing.traceObject(a, name, if (bar) |i| payload[i + 1 ..] else if (known_object) |o| o.label else null, if (known_object) |o| o.template else null, path);
+                        try self.listing.traceObject(a, name, if (bar) |i| named[i + 1 ..] else if (known_object) |o| o.label else null, if (known_object) |o| o.template else null, path);
                     }
                 },
             }

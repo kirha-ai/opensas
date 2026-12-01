@@ -1,6 +1,7 @@
 //! Listing of typed risk reports. No inference, parsing, or dataset access.
 const std = @import("std");
 const Error = @import("../diag.zig").Error;
+const ods = @import("../ods_listing.zig");
 pub const Row = struct { label: []const u8, values: [5]?f64 = .{ null, null, null, null, null }, probability: [5]bool = .{ false, false, false, false, false } };
 pub const Section = struct {
     title: []const u8,
@@ -12,6 +13,11 @@ pub const Section = struct {
     /// ODS object that ends with this section (RiskDiffCol1, RelativeRisks);
     /// empty when the section is not identified as an object.
     object: []const u8 = "",
+    /// Listed after the odds ratio and relative risks of MEASURES (the odds
+    /// ratio and relative risk limits and tests).
+    late: bool = false,
+    /// A second table of this name in the same crosstabulation.
+    again: bool = false,
 };
 pub const RiskColumn = struct {
     estimates: [4]@import("freq_risk.zig").Estimate,
@@ -31,11 +37,17 @@ fn pad(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8, width: usiz
     if (!right) try out.appendNTimes(a, ' ', n);
 }
 pub fn render(a: std.mem.Allocator, out: *std.ArrayList(u8), report: Report) Error!void {
-    if (report.binomial) |bin| return renderBinomial(a, out, bin);
-    for (report.sections) |section| {
+    try renderPart(a, out, report, false);
+    try renderPart(a, out, report, true);
+}
+/// The sections before (`late` false) or after the place where MEASURES
+/// lists its odds ratio and relative risks.
+pub fn renderPart(a: std.mem.Allocator, out: *std.ArrayList(u8), report: Report, late: bool) Error!void {
+    if (report.binomial) |bin| return if (late) {} else renderBinomial(a, out, bin);
+    for (report.sections) |section| if (section.late == late) {
         try renderSection(a, out, section);
-        if (section.object.len > 0) try @import("../ods_listing.zig").object(a, out, section.object);
-    }
+        if (section.object.len > 0) try (if (section.again) ods.objectAgain(a, out, section.object) else ods.object(a, out, section.object));
+    };
 }
 fn renderSection(a: std.mem.Allocator, out: *std.ArrayList(u8), section: Section) Error!void {
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n", .{section.title}));
@@ -88,7 +100,9 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             try pair(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), bin.limits[0].values[0], false);
             try pair(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), bin.limits[0].values[1], false);
         }
+        try ods.object(a, out, "Binomial");
     } else if (bin.limits.len > 0) {
+        try ods.object(a, out, "Binomial");
         try out.appendSlice(a, try std.fmt.allocPrint(a, "\nConfidence Limits for the Binomial Proportion\nProportion = {s}\n\nType                       {s}% Confidence Limits\n", .{ try number(a, bin.estimate.estimate, false), level }));
         for (bin.limits) |row| {
             try pad(a, out, row.label, 27, false);
@@ -96,8 +110,11 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             try pad(a, out, try number(a, row.values[1], false), 14, true);
             try out.append(a, '\n');
         }
-    }
+        try ods.object(a, out, "BinomialCLs");
+    } else try ods.object(a, out, "Binomial");
     for (bin.analyses) |analysis| {
+        // Ends the table that the remaining text of this analysis belongs to.
+        var object: []const u8 = "BinomialTest";
         const result = analysis.result;
         const p0 = try @import("../format.zig").bestNumW(a, analysis.null_value, 12);
         if (analysis.hypothesis == .equality) {
@@ -111,13 +128,21 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             const bounds = analysis.hypothesis.equivalence;
             const format = @import("../format.zig");
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Analysis\n\nH0: P - p0 <= Lower Margin or >= Upper Margin\nHa: Lower Margin < P - p0 < Upper Margin\n\np0 = {s}   Lower Margin = {s}   Upper Margin = {s}\n\nProportion    ASE (Sample)\n\n", .{ p0, try format.bestNumW(a, bounds.lower - analysis.null_value, 12), try format.bestNumW(a, bounds.upper - analysis.null_value, 12) }));
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}  {s}\n\nTwo One-Sided Tests (TOST)\n\nTest                   Z        P-Value\n\n", .{ try number(a, bin.estimate.estimate, false), try number(a, result.lower.se, false) }));
+            try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}  {s}\n", .{ try number(a, bin.estimate.estimate, false), try number(a, result.lower.se, false) }));
+            try ods.object(a, out, "BinomialEquiv");
+            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nTwo One-Sided Tests (TOST)\n\nTest                   Z        P-Value\n\n", .{}));
             try out.appendSlice(a, try std.fmt.allocPrint(a, "Lower Margin {s} Pr > Z {s}\nUpper Margin {s} Pr < Z {s}\nOverall {s}\n", .{ try number(a, result.lower.z, false), try number(a, result.lower.right, true), try number(a, result.upper.?.z, false), try number(a, result.upper.?.left, true), try number(a, result.p, true) }));
+            try ods.object(a, out, "BinomialEquivTest");
+            object = "BinomialEquivLimits";
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Limits    {s}% Confidence Limits\n\n{s} {s} {s} {s}\n", .{ try confidence(a, 2 * bin.alpha), try number(a, bounds.lower, false), try number(a, bounds.upper, false), try number(a, result.limits.lower, false), try number(a, result.limits.upper, false) }));
         } else {
             try renderSection(a, out, analysis.fallback);
+            // An equivalence analysis in this single-block form is three
+            // SAS tables; it stays unidentified (the caller refuses to route it).
+            if (analysis.hypothesis == .greater) try ods.object(a, out, if (std.mem.startsWith(u8, analysis.name, "Noninferiority")) "BinomialNoninf" else "BinomialSup");
             continue;
         }
         if (analysis.fallback.note.len > 0) try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n", .{analysis.fallback.note}));
+        try ods.object(a, out, object);
     }
 }

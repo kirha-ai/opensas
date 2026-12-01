@@ -1,6 +1,7 @@
 //! Typed stratified FREQ listings. All estimates/tests/weights are supplied by
 //! kernels; this module never rebuilds a table or substitutes another method.
 const std = @import("std");
+const ods_marks = @import("../ods_listing.zig");
 const k = @import("freq_stratified.zig");
 const risk = @import("freq_stratified_risk.zig");
 const parse = @import("freq_stratified_parse.zig");
@@ -127,7 +128,10 @@ pub fn common(a: A, out: *Out, rows: []const CommonRow, options: parse.Common, a
         try num(a, out, if (row.result) |r| r.limits.upper else null, 12);
         try text(a, out, "\n");
     };
-    if (heading) try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+    if (heading) {
+        try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+        try ods_marks.object(a, out, "CommonPdiff");
+    }
     heading = false;
     for (rows) |row| if (selected(row.method, tests)) {
         if (!heading) {
@@ -140,7 +144,10 @@ pub fn common(a: A, out: *Out, rows: []const CommonRow, options: parse.Common, a
         try prob(a, out, if (row.result) |r| r.p_two else null, 12);
         try text(a, out, "\n");
     };
-    if (heading) try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+    if (heading) {
+        try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+        try ods_marks.object(a, out, "CommonPdiffTests");
+    }
 }
 pub const WeightRow = struct { controls: []const []const u8 = &.{}, stratum: []const u8, difference: ?f64, frequency: f64, fraction: f64, mh: ?f64 = null, mr: ?f64 = null, score_midpoint: ?f64 = null, score: ?f64 = null };
 pub fn commonWeights(a: A, out: *Out, rows: []const WeightRow, selected_weights: parse.Methods) Error!void {

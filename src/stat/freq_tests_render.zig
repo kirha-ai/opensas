@@ -114,12 +114,16 @@ fn measureRow(a: A, out: *Out, label: []const u8, m: k.Measure, cl: bool) Error!
     }
     try text(a, out, "\n");
 }
-fn testMeasure(a: A, out: *Out, label: []const u8, m: k.Measure, alpha: f64, poly: bool, lr: ?k.Test) Error!void {
+/// `object` is the ODS name of the estimate table (Gamma, TauB, PlCorr); the
+/// test that follows it is `<object>Test`.
+fn testMeasure(a: A, out: *Out, label: []const u8, object: []const u8, m: k.Measure, alpha: f64, poly: bool, lr: ?k.Test) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n----------------------------------\n", .{label}));
     try pair(a, out, "Estimate", m.estimate, false);
     try pair(a, out, "ASE", m.ase, false);
     try pair(a, out, try std.fmt.allocPrint(a, "{d}% Lower Conf Limit", .{100 * (1 - alpha)}), m.lower, false);
     try pair(a, out, try std.fmt.allocPrint(a, "{d}% Upper Conf Limit", .{100 * (1 - alpha)}), m.upper, false);
+    // A 2x2 table reports the tetrachoric correlation under the same name.
+    if (poly) try ods_marks.objectLabeled(a, out, object, label) else try ods_marks.object(a, out, object);
     try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = 0\n\n", .{label}));
     if (!poly) try pair(a, out, "ASE under H0", m.null_se, false);
     try pair(a, out, "Z", m.z, false);
@@ -129,6 +133,8 @@ fn testMeasure(a: A, out: *Out, label: []const u8, m: k.Measure, alpha: f64, pol
         try pair(a, out, "LR Chi-Square", if (lr) |v| v.statistic else null, false);
         try pair(a, out, "Pr > ChiSq", if (lr) |v| v.p else null, true);
     }
+    const test_object = try std.fmt.allocPrint(a, "{s}Test", .{object});
+    if (poly) try ods_marks.objectLabeled(a, out, test_object, try std.fmt.allocPrint(a, "{s} Test", .{label})) else try ods_marks.object(a, out, test_object);
 }
 pub fn correlationNonconvergence(two: bool) []const u8 {
     return if (two) "Tetrachoric correlation computations did not converge." else "Polychoric correlation computations did not converge.";
@@ -151,18 +157,25 @@ pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, pol
     const nominal_names = [_][]const u8{ "Lambda Asymmetric C|R", "Lambda Asymmetric R|C", "Lambda Symmetric", "Uncertainty Coefficient C|R", "Uncertainty Coefficient R|C", "Uncertainty Coefficient Symmetric" };
     const ns = [_]k.Measure{ nominal.lambda_cr, nominal.lambda_rc, nominal.lambda_symmetric, nominal.uncertainty_cr, nominal.uncertainty_rc, nominal.uncertainty_symmetric };
     for (nominal_names, ns) |name, m| try measureRow(a, out, name, m, opts.cl);
-    for (names, ms, selected) |name, m, selected_test| if (selected_test) {
-        try testMeasure(a, out, name, m, opts.alpha, false, null);
+    // ODS order in SAS 9.4 M9: Measures, then an estimate table and a test
+    // table for each TEST statement measure (Gamma, GammaTest, ...).
+    try ods_marks.object(a, out, "Measures");
+    const objects = [_][]const u8{ "Gamma", "TauB", "TauC", "SomersDCR", "SomersDRC", "PearsonCorr", "SpearmanCorr" };
+    var last_test: ?[]const u8 = null;
+    for (names, objects, ms, selected) |name, object, m, selected_test| if (selected_test) {
+        try testMeasure(a, out, name, object, m, opts.alpha, false, null);
+        last_test = object;
     };
     if (poly) |p| {
-        if (tests.polychoric) try testMeasure(a, out, poly_name, p.coefficient, opts.alpha, true, p.likelihood_ratio);
+        if (tests.polychoric) try testMeasure(a, out, poly_name, "PlCorr", p.coefficient, opts.alpha, true, p.likelihood_ratio);
         if (!p.converged) {
             try out.append(a, '\n');
             try text(a, out, correlationNonconvergence(two));
             try out.append(a, '\n');
+            // The message continues the table listed just before it.
+            if (tests.polychoric) try ods_marks.objectLabeled(a, out, "PlCorrTest", try std.fmt.allocPrint(a, "{s} Test", .{poly_name})) else if (last_test) |object| try ods_marks.object(a, out, try std.fmt.allocPrint(a, "{s}Test", .{object})) else try ods_marks.object(a, out, "Measures");
         }
     }
-    try ods_marks.object(a, out, "Measures");
 }
 pub fn risks(a: A, out: *Out, r: k.Risks, alpha: f64) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\nOdds Ratio and Relative Risks\n\nStatistic                        Value       {d}% Confidence Limits\n------------------------------------------------------------------\n", .{100 * (1 - alpha)}));
@@ -218,7 +231,9 @@ pub fn scores(a: A, out: *Out, m: k.CountMatrix, display: ScoreDisplay, kind: pa
         },
     }));
     try scoreRows(a, out, "Row Scores", display.row_name, display.row_labels, rs);
+    try ods_marks.object(a, out, "RowScores");
     try scoreRows(a, out, "Column Scores", display.col_name, display.col_labels, cs);
+    try ods_marks.object(a, out, "ColScores");
 }
 fn scoreRows(a: A, out: *Out, title: []const u8, variable: []const u8, labels: []const []const u8, values: []const f64) Error!void {
     var width = variable.len;
