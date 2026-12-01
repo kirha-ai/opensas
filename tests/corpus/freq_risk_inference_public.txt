@@ -21,18 +21,28 @@ Two-sided Pr > |Z|              0.2636
 
 Continuity correction included.
 
-Equivalence Analysis for the Binomial Proportion
-Equivalence Limits = 0.2, 0.6; Method = Wald
+Equivalence Analysis
 
-Proportion                        0.3500
-Lower Margin Z                    1.3975
-Standard Error                    0.1095
-Upper Margin Z                   -2.0540
-Lower Margin Pr > Z               0.0811
-Upper Margin Pr < Z               0.0200
-Overall P-Value                   0.0811
-90% Lower Conf Limit              0.1448
-90% Upper Conf Limit              0.5552
+H0: P - p0 <= Lower Margin or >= Upper Margin
+Ha: Lower Margin < P - p0 < Upper Margin
+
+p0 = 0.5   Lower Margin = -0.3   Upper Margin = 0.1
+
+Proportion    ASE under H0
+
+0.3500  0.1095
+
+Two One-Sided Tests (TOST)
+
+Test                   Z        P-Value
+
+Lower Margin 1.3975 Pr > Z 0.0811
+Upper Margin -2.0540 Pr < Z 0.0200
+Overall 0.0811
+
+Equivalence Limits    90% Confidence Limits
+
+0.2000 0.6000 0.1448 0.5552
 
 Continuity correction included.
 
