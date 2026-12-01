@@ -497,3 +497,29 @@ these caused real regressions (see D-001).
   Check: tests/corpus/print_0obs_sum.sas, tests/corpus/po_sort_empty.sas,
   tests/corpus/supplemental/stat_results_univ_empty_output.sas.
   [files: src/main.zig]
+- D-032 **GAMMA(THETA=EST) USES THE SAS NEWTON ITERATION WITH THOM'S VALUE AS
+  THE DEFAULT STARTING SHAPE — A KNOWN, MEASURED DIVERGENCE** (2026-12-01,
+  FEAT-univ-distributions; user decision). SAS 9.4 M9 fits the threshold by
+  Newton steps on the profile likelihood in (theta, alpha) from theta =
+  minimum − 0.1; plain Newton steps reproduce M9 iterates to ten digits when
+  ALPHAINITIAL= supplies the start. Without ALPHAINITIAL= M9 starts from a
+  shape 0.2–0.9% above the conditional estimate, a function of the log-mean
+  gap that is not identified (not Thom, Greenwood–Durand or the exact
+  estimate). opensas starts from Thom's value instead. Because SAS stops at a
+  loose tolerance (decrement ≤ 1e-8·|logL|), the different start shows in the
+  results. Measured on 190 invented samples against M9 without ALPHAINITIAL=:
+  of 143 samples SAS fits, relative difference (largest of theta/range, sigma,
+  alpha) < 1e-6 in 24, < 1e-5 in 48 more, < 1e-4 in 41, < 1e-3 in 19, larger
+  in 8, and 3 get the warning instead; of 47 samples where SAS warns
+  ("Estimate of ALPHA may not be valid.") opensas also warns in 28 and prints
+  a fit in 19. Steps from indefinite points and bound-limited steps follow the
+  beta-scale rules and are not confirmed for gamma; arbitrary ALPHAINITIAL=
+  values far from the estimate can therefore also differ. Do NOT tune the
+  start or a tolerance to one sample: identify the M9 default start (probe:
+  ALPHADELTA= sweeps expose successive iterates) and replace the `ponytail:`
+  line. The previous code (likelihood scan) printed shapes near 1e12 on
+  samples where SAS reports a boundary fit.
+  Check: univ_gamma_threshold.zig test "gamma threshold iteration reproduces
+  SAS M9 iterates from a supplied starting shape";
+  tests/corpus/stat_univ_fit_gamma_threshold_iteration.sas.
+  [files: src/stat/univ_gamma_threshold.zig, src/stat/univ_distribution_fit.zig]

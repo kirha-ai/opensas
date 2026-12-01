@@ -230,12 +230,16 @@ pub const FamilyOptions = struct {
                 const value = try numeric(d, t, i);
                 if (value < 5 or value > 100) return d.fail(error.ParseError, 0, "The parameter value {s} is not within the required range of 5 and 100.", .{try @import("../format.zig").bestNum(a, value)});
                 self.common.maxiter = @intFromFloat(value);
+                self.common.maxiter_given = true;
                 continue;
             }
             if (kind == .gamma and (eq(key, "alphadelta") or eq(key, "alphainitial"))) {
                 const value = try numeric(d, t, i);
                 if (value <= 0) return d.fail(error.ParseError, 0, "UNIVARIATE: gamma iteration controls must be positive", .{});
-                if (eq(key, "alphadelta")) self.common.alphadelta = value else self.common.alphainitial = value;
+                if (eq(key, "alphadelta")) {
+                    self.common.alphadelta = value;
+                    self.common.alphadelta_given = true;
+                } else self.common.alphainitial = value;
                 continue;
             }
             if (eq(key, "percents") or eq(key, "percent")) {

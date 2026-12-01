@@ -1,5 +1,6 @@
 //! Parameter estimation, independent of graph and table rendering.
 const std = @import("std");
+const gamma_threshold = @import("univ_gamma_threshold.zig");
 const dist = @import("univ_distributions.zig");
 const diag = @import("../diag.zig");
 const functions = @import("../functions.zig");
@@ -129,6 +130,9 @@ pub const Request = struct {
     maxiter: usize = 20,
     alphainitial: ?f64 = null,
     alphadelta: f64 = 1e-5,
+    /// The threshold iterations use other defaults than the shape iterations.
+    maxiter_given: bool = false,
+    alphadelta_given: bool = false,
     fitmethod: JohnsonMethod = .percentiles,
     fitinterval: f64 = 0.524,
     fittolerance: f64 = 0.01,
@@ -466,8 +470,44 @@ fn lognormalProfileSlope(x: []const f64, theta: f64) f64 {
     return -(reciprocal + (n - 1) * cross / ss);
 }
 
+fn fitGammaThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
+    const n: f64 = @floatFromInt(x.len);
+    const start = x[0] - 0.1;
+    var mean: f64 = 0;
+    var logmean: f64 = 0;
+    for (x) |v| {
+        mean += (v - start) / n;
+        logmean += @log(v - start) / n;
+    }
+    const gap = @log(mean) - logmean;
+    // ponytail: D-032. Without ALPHAINITIAL= M9 starts 0.2-0.9% above the
+    // conditional shape estimate, from a formula not yet identified. Thom's
+    // value starts slightly below it; see the decision for the measured
+    // divergence. Upgrade when the M9 default start is known.
+    const alpha = r.alphainitial orelse (3 - gap + @sqrt((gap - 3) * (gap - 3) + 24 * gap)) / (12 * gap);
+    const outcome = if (alpha > 0 and std.math.isFinite(alpha))
+        gamma_threshold.fit(x, alpha, .{ .tolerance = if (r.alphadelta_given) r.alphadelta else 1e-8, .maxiter = if (r.maxiter_given) r.maxiter else 50 })
+    else
+        gamma_threshold.Outcome{ .status = .failed };
+    if (r.report) |report| report.iterations = outcome.iterations;
+    if (outcome.status == .failed) {
+        try d.warn(0, "Estimate of ALPHA may not be valid.", .{});
+        try d.note(0, "The gamma curve was not drawn because estimates could not be computed for all parameters.", .{});
+        if (r.report) |report| {
+            report.converged = false;
+            report.no_fit = true;
+            report.reason = "iteration_limit";
+        }
+        return error.ParseError;
+    }
+    const result: dist.Distribution = .{ .family = .gamma, .p = .{ .theta = outcome.theta, .sigma = outcome.sigma, .alpha = outcome.alpha } };
+    try result.validate(d);
+    return result;
+}
+
 fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
     if (x[0] == x[x.len - 1]) return support(d);
+    if (r.family == .gamma and r.sigma == null and r.alpha == null) return fitGammaThreshold(d, x, r);
     var best: ?dist.Distribution = null;
     var best_ll = -std.math.inf(f64);
     var left: f64 = -16;
