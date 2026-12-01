@@ -143,6 +143,7 @@ pub const Request = struct {
     scorout: bool = false,
 };
 const Options = struct {
+    compress: bool = false,
     output: ?stat_output.Spec = null,
     exact: ?exact_parse.Options = null,
     tables_statement_count: usize = 0,
@@ -435,9 +436,10 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     if (page and compress) return parser.fail("PAGE and COMPRESS cannot be specified together");
     // PAGE puts every table on its own page, each under the procedure
     // heading. This listing has no page length and already heads every
-    // table, so PAGE is its ordinary layout. COMPRESS would have to drop the
-    // repeated headings, which it does not do.
-    if (compress) return failGap(cx.diags, 0, "PROC FREQ: COMPRESS output is not supported by this listing destination", .{});
+    // table, so PAGE is its ordinary layout. COMPRESS lets a one-way table
+    // share the page of the one-way table before it (Statistical Procedures
+    // p. 78): that table then has no heading of its own.
+    opts.compress = compress;
     const raw = (if (input_name) |n| cx.lib.find(n) else lastDataset(cx.lib)) orelse {
         try cx.diags.report(.err, 0, "File {s} does not exist", .{input_name orelse "_last_"});
         return;
@@ -615,10 +617,16 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         if (any and opts.nlevels and !opts.noprint) try renderLevels(cx, out, ds, vars.items, opts.order, analysis_wc, opts.zeros, fl.items, &view, bc, group.rep);
         var rendered = any and opts.nlevels and !opts.noprint;
         var binomial_rendered = false;
+        // COMPRESS starts the next one-way table on the page of the one
+        // before it, so it gets no procedure heading of its own.
+        var oneway_listed = false;
         for (opts.requests.items, 0..) |request, k| {
             var req = request;
-            req.procedure_title = req.risk.binomial == null or !binomial_rendered;
+            req.procedure_title = (req.risk.binomial == null or !binomial_rendered) and !(opts.compress and oneway_listed and req.vars.len == 1);
             const request_start = out.items.len;
+            defer if (out.items.len > request_start) {
+                oneway_listed = request.vars.len == 1;
+            };
             const cols = try a.alloc(usize, req.vars.len);
             for (req.vars, 0..) |vn, j| cols[j] = ds.indexOf(vn).?;
             const output_cols = try uniqueColumns(a, cols);
@@ -1719,11 +1727,14 @@ test "table syntax rejects invalid SAS and keeps destination gaps explicit" {
         try std.testing.expectEqual(@as(usize, 0), out.items.len);
     }
     {
+        // COMPRESS: the second one-way table follows the first without a
+        // heading; the crosstabulation keeps its own.
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         diag.resetGap();
-        try std.testing.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, "proc freq data=d compress;tables x;run;", &d)));
-        try std.testing.expect(diag.gapHit());
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, "proc freq data=d compress;tables x y x*y;run;", &d));
+        try std.testing.expect(!d.hasErrors() and !diag.gapHit());
+        try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.items, "The FREQ Procedure"));
     }
     // PAGE heads every table, which this listing does anyway; CONTENTS= has
     // no listing effect. Both print what the plain step prints.

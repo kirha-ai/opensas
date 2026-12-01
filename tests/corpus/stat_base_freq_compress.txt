@@ -1,0 +1,60 @@
+                      The FREQ Procedure
+
+              g        Frequency     Percent
+              ---------------------------------
+              0              4       50.00
+              1              4       50.00
+
+
+              h        Frequency     Percent
+              ---------------------------------
+              0              4       50.00
+              1              4       50.00
+
+
+              x        Frequency     Percent
+              ---------------------------------
+              1              1       12.50
+              2              1       12.50
+              3              1       12.50
+              4              1       12.50
+              5              1       12.50
+              6              1       12.50
+              7              1       12.50
+              8              1       12.50
+
+                                       g=0
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              h      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              0              2       50.00              2        50.00
+              1              2       50.00              4       100.00
+
+
+                                          Cumulative    Cumulative
+              x      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1              1       25.00              1        25.00
+              2              1       25.00              2        50.00
+              3              1       25.00              3        75.00
+              4              1       25.00              4       100.00
+
+                                       g=1
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              h      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              0              2       50.00              2        50.00
+              1              2       50.00              4       100.00
+
+
+                                          Cumulative    Cumulative
+              x      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              5              1       25.00              1        25.00
+              6              1       25.00              2        50.00
+              7              1       25.00              3        75.00
+              8              1       25.00              4       100.00
