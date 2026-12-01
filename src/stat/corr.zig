@@ -2527,7 +2527,7 @@ test "CORR resolves separated four-level projections with distinguishable likeli
     }
 }
 
-test "CORR keeps a separated four-level projection unresolved when likelihood gaps overlap" {
+test "CORR publishes the boundary value when rounding decides the last projection (D-035)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2540,12 +2540,22 @@ test "CORR keeps a separated four-level projection unresolved when likelihood ga
     var d = diag.Diagnostics.init(a);
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
     const spec = try parse(cx, try lex.tokenize(a, "proc corr polychoric(converge=1e-6);var x;with y;freq f;run;", &d));
-    // M9 returns -0.99999. Accepting the first projection would report -0.999.
-    try std.testing.expectError(error.ParseError, compute(cx, spec));
-    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "boundary information is unresolved") != null);
+    // User ruling (D-035): publish what the iteration produced, no warning.
+    // SAS 9.4 M9: N 3792, Corr -0.99999, StdErr 0, LRChiSq 1529.01554311601.
+    // Here the likelihood comparison of the first projection falls inside
+    // its rounding, so the estimate stays at -0.999: the largest difference
+    // from M9 measured on a published boundary value (9.9e-4).
+    const fit = (try compute(cx, spec)).groups[0].polychoric[0].estimate;
+    try std.testing.expect(fit.converged and !fit.unsupported_boundary);
+    try std.testing.expectEqual(@as(f64, 3792), fit.n);
+    try std.testing.expectApproxEqAbs(@as(f64, -0.999), fit.r, 1e-14);
+    try std.testing.expectEqual(@as(f64, 0), fit.se);
+    try std.testing.expect(std.math.isNan(fit.wald));
+    try std.testing.expectApproxEqAbs(@as(f64, 1529.01554311601), fit.lr, 1e-8);
+    try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
 }
 
-test "CORR four-level staircase keeps a captured diagnostic for its unresolved boundary" {
+test "CORR four-level staircase reports the iteration cap and then publishes its boundary value" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2563,9 +2573,15 @@ test "CORR four-level staircase keeps a captured diagnostic for its unresolved b
     try std.testing.expect(!fit.converged and std.math.isNan(fit.r) and std.math.isNan(fit.se) and std.math.isNan(fit.lr));
     try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
     try std.testing.expectEqualStrings("The algorithm for polychoric correlation between y and x did not converge.", d.list.items[0].message);
+    // D-035. SAS 9.4 M9: Corr 0.999999, StdErr 0, LRChiSq 15356.3430903964;
+    // rotating the input rows of this table makes M9 print 0.99999.
     const s = try parse(cx, try lex.tokenize(a, "proc corr polychoric(converge=1e-6); var x y; freq f; run;", &d));
-    try std.testing.expectError(error.ParseError, compute(cx, s));
-    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "boundary information is unresolved") != null);
+    const published = (try compute(cx, s)).groups[0].polychoric[0].estimate;
+    try std.testing.expect(published.converged and !published.unsupported_boundary);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9999), published.r, 1e-14);
+    try std.testing.expectEqual(@as(f64, 0), published.se);
+    try std.testing.expectApproxEqAbs(@as(f64, 15356.3430903964), published.lr, 1e-7);
+    try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
 }
 
 test "CORR convergence and iteration exhaustion match asymmetric SAS table" {

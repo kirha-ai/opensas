@@ -1,0 +1,14 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT), run 2026-11-30.
+# Separated tables of the frequency family at MAXITER=25, where M9 converges.
+# opensas used to stop here with 'polychoric boundary information is unresolved'; it now publishes the
+# value its iteration produced (docs/decisions.md D-035). These points are ones where M9 prints the same Corr;
+# M9 prints more nines on other multiples and row orders of the same table.
+row CORRFIT positive-first-freq11-m25 1881~0 0.9999~5e-06 0~0 . 1689.19773994361~3.862e-06
+row CORRFIT positive-rotated-freq10-m25 1710~0 0.9999~5e-06 0~0 . 1535.63430903964~3.52e-06
+row CORRFIT reflect-x-rotated-freq50-m25 8550~0 -0.9999~5e-06 0~0 . 7678.17154519823~1.72e-05
+row CORRFIT reflect-y-first-freq10-m25 1710~0 -0.9999~5e-06 0~0 . 1535.63430903964~3.52e-06
+row CORRFIT reflect-y-rotated-freq100-m25 17100~0 -0.9999~5e-06 0~0 . 15356.3430903964~3.43e-05
+stdout-count 5 CORRFIT
+stderr-count 0 did not converge
+stderr-count 0 unresolved

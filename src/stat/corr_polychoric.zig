@@ -61,6 +61,10 @@ pub const PolychoricOptions = struct {
     maxiter: usize = 200,
     alpha: f64 = 0.05,
     score_origin: ?[2]f64 = null,
+    /// D-035: PROC CORR and PROC FREQ publish a converged fit on a separated
+    /// table even when rounding decided its last projected step. Without it
+    /// the fit is reported as unresolved.
+    publish_rounded_boundary: bool = false,
 };
 pub const Polychoric = struct { coefficient: Measure, likelihood_ratio: ?Test, converged: bool, iterations: usize, information_unresolved: bool = false };
 /// Accurate normal upper tail; erfc avoids subtracting a CDF from one.
@@ -708,8 +712,10 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
     }
     // When the specified limit is reached before convergence, CORR reports
     // ordinary nonconvergence. An unresolved likelihood retraction prevents
-    // publishing an estimate or diagnosing an earlier numerical failure.
-    if (!converged or unresolved_projection) return .{
+    // diagnosing an earlier numerical failure, and prevents publishing an
+    // estimate unless the caller accepts the rounded boundary value (D-035):
+    // then the converged iterate below is what the iteration produced.
+    if (!converged or (unresolved_projection and !opts.publish_rounded_boundary)) return .{
         .coefficient = .{},
         .likelihood_ratio = null,
         .converged = false,

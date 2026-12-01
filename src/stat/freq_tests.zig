@@ -742,7 +742,14 @@ pub const Polychoric = struct { coefficient: Measure, likelihood_ratio: ?Test, c
 /// rounding decides a step: sparse rare cells and separated tables.
 pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOptions) Error!Polychoric {
     if (!(opts.converge > 0)) return error.ExecError;
-    const fit = try @import("corr_polychoric.zig").polychoric(a, input, .{ .adjust = opts.adjust, .alpha = opts.alpha, .converge = opts.converge, .maxiter = opts.maxiter });
+    const fit = try @import("corr_polychoric.zig").polychoric(a, input, .{
+        .adjust = opts.adjust,
+        .alpha = opts.alpha,
+        .converge = opts.converge,
+        .maxiter = opts.maxiter,
+        // D-035: like CORR, publish the converged value on a separated table.
+        .publish_rounded_boundary = true,
+    });
     const se = fit.coefficient.ase orelse std.math.nan(f64);
     const coefficient = if (fit.coefficient.estimate) |rho| measure(rho, se * se, se * se, opts.alpha) else Measure{};
     return .{ .coefficient = coefficient, .likelihood_ratio = fit.likelihood_ratio, .converged = fit.converged, .iterations = fit.iterations, .unresolved_boundary = fit.information_unresolved };
@@ -801,6 +808,26 @@ test "PLCORR reproduces SAS 9.4 M9 PROC FREQ iterates through the CORR scoring k
     const adjusted = try polychoric(a, zero, .{ .adjust = true });
     try std.testing.expectApproxEqAbs(@as(f64, -0.90831504713551), adjusted.coefficient.estimate.?, 1e-13);
     try std.testing.expectApproxEqAbs(@as(f64, 0.10005101204), adjusted.coefficient.ase.?, 1e-11);
+}
+
+test "PLCORR publishes the boundary value when rounding decides the last projection (D-035)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Separated staircase: rows 0, 11, 12, 23 by columns 0, 19, 23, 27.
+    // SAS 9.4 M9 PROC FREQ (CONVERGE=1e-6 MAXITER=200): 0.99999, ASE 0,
+    // LR chi-square 15356.3430903964; M9 PROC CORR prints 0.999999 on the
+    // same table. The iteration here ends at 0.9999 (user ruling: publish it).
+    // The kernel without the option keeps its stop.
+    const m: CountMatrix = .{ .rows = 4, .cols = 4, .counts = &.{ 3500, 0, 0, 0, 2500, 0, 0, 0, 1800, 0, 0, 0, 1500, 3300, 3100, 1400 }, .row_scores = &.{ 0, 11, 12, 23 }, .col_scores = &.{ 0, 19, 23, 27 } };
+    const freq = try polychoric(a, m, .{ .converge = 1e-6, .maxiter = 200 });
+    try std.testing.expect(freq.converged and !freq.unresolved_boundary);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9999), freq.coefficient.estimate.?, 1e-14);
+    try std.testing.expectEqual(@as(f64, 0), freq.coefficient.ase.?);
+    try std.testing.expect(freq.coefficient.z == null);
+    try std.testing.expectApproxEqAbs(@as(f64, 15356.3430903964), freq.likelihood_ratio.?.statistic, 1e-7);
+    const stopped = try @import("corr_polychoric.zig").polychoric(a, m, .{ .converge = 1e-6 });
+    try std.testing.expect(!stopped.converged and stopped.information_unresolved and stopped.coefficient.estimate == null);
 }
 
 test "FEAT-freq-tests SAS joint polychoric MLE not two-step approximation" {

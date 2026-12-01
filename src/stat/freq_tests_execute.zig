@@ -151,7 +151,8 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         const nominal = try k.nominal(a, m, options.alpha);
         const poly = if (options.plcorr) try k.polychoric(a, m, options.polychoric) else null;
         if (poly) |result| if (result.unresolved_boundary) {
-            // Same stop as PROC CORR: rounding decides the boundary estimate.
+            // Same stop as PROC CORR: the iteration produced no estimate
+            // (projection reached +/-1, or no trial step had a likelihood).
             diag.markGap();
             return d.fail(error.ExecError, 0, "PROC FREQ: polychoric boundary information is unresolved at the requested tolerance.", .{});
         };

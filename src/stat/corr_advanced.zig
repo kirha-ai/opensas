@@ -189,6 +189,7 @@ pub fn polychoric(a: std.mem.Allocator, data: []const Observation, opt: PolyOpti
         .score_origin = .{ data[0].x, data[0].y },
         .converge = opt.converge,
         .maxiter = opt.maxiter,
+        .publish_rounded_boundary = true,
     });
     result.converged = estimate.converged;
     result.unsupported_boundary = estimate.information_unresolved;
