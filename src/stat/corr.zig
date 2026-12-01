@@ -605,7 +605,10 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
     const s = result.spec;
     if (s.options.noprint) return;
     for (result.groups, 1..) |g, by_group| {
-        const tables: @import("../ods_listing.zig").Tables = .{ .selection = selection, .prefix = if (g.by_values != null and selection != null) try std.fmt.allocPrint(a, "Corr.ByGroup{d}", .{by_group}) else "Corr" };
+        var tables: @import("../ods_listing.zig").Tables = .{ .selection = selection, .prefix = if (g.by_values != null and selection != null) try std.fmt.allocPrint(a, "Corr.ByGroup{d}", .{by_group}) else "Corr" };
+        if (selection) |chosen| if (chosen.trace_label) {
+            tables.labels = if (g.by_values) |row| try std.fmt.allocPrint(a, "'The Corr Procedure'.{s}", .{try @import("../ods_listing.zig").labelPart(a, try by_groups.labelText(a, s.ds, row, s.by))}) else "'The Corr Procedure'";
+        };
         const header_start = out.items.len;
         if (g.by_values) |row| try by_groups.appendLine(a, out, s.ds, row, s.by);
         try out.appendSlice(a, "The CORR Procedure\n\n");

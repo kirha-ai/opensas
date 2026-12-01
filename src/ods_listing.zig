@@ -44,6 +44,10 @@ const Persistent = struct { select: bool, names: []const []const u8 };
 pub const Listing = struct {
     open: bool = true,
     trace: ?*diag.Diagnostics = null,
+    /// ODS TRACE ON / LISTING writes each record into the listing, ahead of
+    /// its table, instead of the log; / LABEL adds the Label Path line.
+    trace_listing: bool = false,
+    trace_label: bool = false,
     overall: List = .all,
     destination: List = .all,
     overall_kept: ?Persistent = null,
@@ -60,9 +64,13 @@ pub const Listing = struct {
 
     pub fn traceObject(self: Listing, a: std.mem.Allocator, name: []const u8, label: ?[]const u8, template: ?[]const u8, path: []const u8) !void {
         const d = self.trace orelse return;
-        const label_line = if (label) |v| try std.fmt.allocPrint(a, "Label:      {s}\n", .{v}) else "";
-        const template_line = if (template) |v| try std.fmt.allocPrint(a, "Template:   {s}\n", .{v}) else "";
-        try d.plainLine(try std.fmt.allocPrint(a, "Output Added:\n-------------\nName:       {s}\n{s}{s}Path:       {s}\n-------------", .{ name, label_line, template_line, path }));
+        // Only tables routed through `Tables` know their listing position
+        // and label path; any other producer stops rather than drop the option.
+        if (self.trace_listing or self.trace_label) {
+            diag.markGap();
+            return d.fail(error.ExecError, 0, "ODS TRACE ON / LISTING and / LABEL are not implemented for output object {s}", .{path});
+        }
+        try d.plainLine(try traceRecord(a, name, label, template, path, null));
     }
 
     /// STAT-ODSSEL-001: a SELECT or EXCLUDE list of object names is active.
@@ -93,11 +101,23 @@ pub const Listing = struct {
         if (t.len < 3 or t[1].tag != .name) return false;
         if (eq(t[1].text, "trace")) {
             if (t[2].tag != .name or (!eq(t[2].text, "on") and !eq(t[2].text, "off"))) return d.fail(error.ParseError, t[2].line, "ODS TRACE: expected ON or OFF", .{});
-            if (t.len > 3 and t[3].tag != .semicolon and t[3].tag != .eof) {
-                diag.markGap();
-                return d.fail(error.ParseError, t[3].line, "ODS TRACE: unsupported option {s}", .{t[3].text});
+            const on = eq(t[2].text, "on");
+            var listing = false;
+            var label = false;
+            var k: usize = 3;
+            if (on and k < t.len and t[k].tag == .slash) {
+                k += 1;
+                while (k < t.len and t[k].tag == .name) : (k += 1) {
+                    if (eq(t[k].text, "listing")) listing = true else if (eq(t[k].text, "label")) label = true else break;
+                }
             }
-            self.trace = if (eq(t[2].text, "on")) d else null;
+            if (k < t.len and t[k].tag != .semicolon and t[k].tag != .eof) {
+                diag.markGap();
+                return d.fail(error.ParseError, t[k].line, "ODS TRACE: unsupported option {s}", .{t[k].text});
+            }
+            self.trace = if (on) d else null;
+            self.trace_listing = listing;
+            self.trace_label = label;
             return true;
         }
         const local = eq(t[1].text, "listing");
@@ -250,11 +270,26 @@ fn known(name: []const u8) bool {
     return identity(name) != null or @import("stat/graph_ods.zig").known(name);
 }
 
+fn traceRecord(a: std.mem.Allocator, name: []const u8, label: ?[]const u8, template: ?[]const u8, path: []const u8, label_path: ?[]const u8) ![]const u8 {
+    const label_line = if (label) |v| try std.fmt.allocPrint(a, "Label:      {s}\n", .{v}) else "";
+    const template_line = if (template) |v| try std.fmt.allocPrint(a, "Template:   {s}\n", .{v}) else "";
+    const label_path_line = if (label_path) |v| try std.fmt.allocPrint(a, "\nLabel Path: {s}", .{v}) else "";
+    return std.fmt.allocPrint(a, "Output Added:\n-------------\nName:       {s}\n{s}{s}Path:       {s}{s}\n-------------", .{ name, label_line, template_line, path, label_path_line });
+}
+
+/// One quoted segment of an ODS label path.
+pub fn labelPart(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "'{s}'", .{try std.mem.replaceOwned(u8, a, text, "'", "''")});
+}
+
 /// A table's listing text can be suppressed after its numerical and typed ODS
 /// production. The caller sets each boundary explicitly; no listing text is parsed.
 pub const Tables = struct {
     selection: ?*const Listing = null,
     prefix: []const u8 = "",
+    /// The label path of `prefix`, each segment quoted: for
+    /// `Univariate.ByGroup1.x` it is `'The Univariate Procedure'.'g=0'.'x'`.
+    labels: []const u8 = "",
 
     pub fn finish(self: Tables, a: std.mem.Allocator, out: *std.ArrayList(u8), start: usize, name: []const u8) !void {
         try self.section(a, out, start, name, true);
@@ -269,9 +304,22 @@ pub const Tables = struct {
             out.shrinkRetainingCapacity(start);
             return;
         }
-        if (first and selection.trace != null) {
+        if (first) if (selection.trace) |d| {
             const obj = identity(name) orelse return;
-            try selection.traceObject(a, obj.name, obj.label, obj.template, path);
-        }
+            var label_path: ?[]const u8 = null;
+            if (selection.trace_label) {
+                if (self.labels.len == 0) {
+                    diag.markGap();
+                    return d.fail(error.ExecError, 0, "ODS TRACE ON / LABEL is not implemented for output object {s}", .{path});
+                }
+                // A table without a label takes its parent path as the last
+                // segment (SAS 9.4: 'The Corr Procedure'.'g=0'.'Corr.ByGroup1').
+                label_path = try std.fmt.allocPrint(a, "{s}.{s}", .{ self.labels, try labelPart(a, obj.label orelse self.prefix) });
+            }
+            const record = try traceRecord(a, obj.name, obj.label, obj.template, path, label_path);
+            if (selection.trace_listing) {
+                try out.insertSlice(a, start, try std.fmt.allocPrint(a, "\n{s}\n", .{record}));
+            } else try d.plainLine(record);
+        };
     }
 };

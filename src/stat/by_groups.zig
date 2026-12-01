@@ -138,6 +138,20 @@ pub fn reportNote(a: A, d: *diag.Diagnostics, ds: *const Dataset, row: []const V
     try d.report(.note, 0, "The above message was for the following BY group:\n      {s}", .{keys.items});
 }
 
+/// The BY group's segment of an ODS label path: `g=00 Aitch=a`, each
+/// variable shown by its label when it has one and each value formatted.
+pub fn labelText(a: A, ds: *const Dataset, row: []const Value, by: []const usize) ![]const u8 {
+    var keys: std.ArrayList(u8) = .empty;
+    for (by, 0..) |ci, j| {
+        const info = ds.columns.items[ci];
+        const text = if (info.format) |fmt| try format.apply(a, row[ci], fmt) else try proc.cellText(a, row[ci]);
+        const shown = std.mem.trimEnd(u8, info.label orelse "", " ");
+        if (j > 0) try keys.append(a, ' ');
+        try keys.print(a, "{s}={s}", .{ if (shown.len > 0) shown else info.name, std.mem.trim(u8, text, " ") });
+    }
+    return keys.items;
+}
+
 pub fn appendLine(a: A, out: *std.ArrayList(u8), ds: *Dataset, row: []const Value, cols: []const usize) !void {
     if (!formatted(ds, cols)) return proc.appendByLine(a, out, ds, row, cols);
     const display = try a.dupe(Value, row);

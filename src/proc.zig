@@ -4935,6 +4935,10 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         if (partial != null and partial.? == 0) break;
         input_offset += bs.rows.len;
         extra.listing = .{ .selection = cx.listing, .prefix = if (bs.rep != null and cx.listing != null and (filtered or cx.listing.?.trace != null)) try std.fmt.allocPrint(arena, "Univariate.ByGroup{d}", .{by_number}) else "Univariate" };
+        if (cx.listing) |traced| if (traced.trace_label) {
+            const ods_names = @import("ods_listing.zig");
+            extra.listing.labels = if (bs.rep) |r| try std.fmt.allocPrint(arena, "'The Univariate Procedure'.{s}", .{try ods_names.labelPart(arena, try by_groups.labelText(arena, formatted_input, r, obcols.items))}) else "'The Univariate Procedure'";
+        };
         const by_start = out.items.len;
         if (bs.rep) |r| try by_groups.appendLine(arena, out, formatted_input, r, obcols.items);
         const by_end = out.items.len;
@@ -4963,11 +4967,16 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
                 const first_var = if (stopped_at_summary) block / groups.len else 0;
                 const end_var = if (stopped_at_summary) first_var + 1 else acols.items.len;
                 var hdr: std.ArrayList(u8) = .empty;
+                var class_extra = extra;
                 for (ccols.items, 0..) |ci, k| {
                     if (k > 0) try hdr.appendSlice(arena, " ");
                     const col = bd.columns.items[ci];
                     const lv = if (col.format) |spec| try format.apply(arena, g.rep[ci], spec) else try classCell(arena, g.rep[ci]);
                     try hdr.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}={s}", .{ col.name, lv }));
+                    const ods_names = @import("ods_listing.zig");
+                    const level = std.mem.trim(u8, lv, " ");
+                    class_extra.class_path = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_path, try ods_names.pathPart(arena, level) });
+                    class_extra.class_labels = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_labels, try ods_names.labelPart(arena, try std.fmt.allocPrint(arena, "{s} = {s}", .{ col.name, level })) });
                 }
                 const class_start = out.items.len;
                 try out.append(arena, '\n');
@@ -4980,7 +4989,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
                 for (bd.columns.items) |c| try gd.columns.append(arena, c);
                 for (g.rows) |r| try gd.rows.append(arena, r);
                 const analysis = try univ.analysisView(arena, gd, acols.items, wcol, extra);
-                for (acols.items[first_var..end_var], first_var..) |ix, vi| try emitUnivariate(arena, out, analysis.ds, ix, analysis.weight, vardef, pctldef, extra.inference.mu(vi, mu0), extra, icols.items, cx, obcols.items, ccols.items);
+                for (acols.items[first_var..end_var], first_var..) |ix, vi| try emitUnivariate(arena, out, analysis.ds, ix, analysis.weight, vardef, pctldef, extra.inference.mu(vi, mu0), class_extra, icols.items, cx, obcols.items, ccols.items);
             }
         }
     }
@@ -5070,7 +5079,11 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     if (col < extra.round_units.len and extra.round_units[col] > 0)
         try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Values Rounded to the Nearest Multiple of {d}\n\n", .{extra.round_units[col]}));
     var opts = extra;
-    if (opts.listing.selection) |_| opts.listing.prefix = try std.fmt.allocPrint(arena, "{s}.{s}", .{ extra.listing.prefix, vname });
+    if (opts.listing.selection) |_| {
+        // SAS 9.4: Univariate[.ByGroupN].<variable>[.<class level>...].<table>
+        opts.listing.prefix = try std.fmt.allocPrint(arena, "{s}.{s}{s}", .{ extra.listing.prefix, vname, extra.class_path });
+        if (extra.listing.labels.len > 0) opts.listing.labels = try std.fmt.allocPrint(arena, "{s}.{s}{s}", .{ extra.listing.labels, try @import("ods_listing.zig").labelPart(arena, vname), extra.class_labels });
+    }
     const vals = try arena.alloc(f64, k);
     for (pairs, 0..) |q, j| vals[j] = q.x;
     if (cx.capture) |capture| if (capture.requests.items.len != 0) {

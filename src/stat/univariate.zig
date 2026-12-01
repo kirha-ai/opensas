@@ -85,6 +85,11 @@ pub const Options = struct {
     precision_reported: bool = false,
     ods: ?@import("ods_univariate.zig").Context = null,
     listing: @import("../ods_listing.zig").Tables = .{},
+    /// CLASS levels of the block being listed, as ODS path segments after the
+    /// variable (`.a` in Univariate.x.a.Moments) and as label-path segments
+    /// (`.'h = a'`).
+    class_path: []const u8 = "",
+    class_labels: []const u8 = "",
     key_levels: []const []const u8 = &.{},
     key_move: bool = true,
     inference: inference_parse.Options = .{},
