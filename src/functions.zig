@@ -4504,25 +4504,15 @@ pub fn holidayDate(name: []const u8, yr: i64) ?i64 {
     return null;
 }
 
-/// The base SAS time intervals INTTEST accepts (a leading name, optional DT prefix,
-/// before any multiplier/shift). ponytail: names only — the multiplier.shift suffix
-/// is stripped but not range-checked.
-const interval_bases = [_][]const u8{
-    "YEAR", "SEMIYEAR", "QTR", "MONTH", "SEMIMONTH", "TENDAY", "WEEK",
-    "WEEKDAY", "DAY", "HOUR", "MINUTE", "SECOND", "YEARV", "WEEKV", "QTRV",
-    "WEEKU", "WEEKW",
-};
+/// INTTEST: is `spec` an interval name INTNX/INTCK accept — base name, DT
+/// prefix, multiplier and shift index all checked by the one parser
+/// (BUG-datefnshift: MONTH0, YEAR.13 and HOUR.2 are not intervals).
+/// INTTEST reads only the first blank-delimited word, from the first character:
+/// ' MONTH' is 0 and 'MONTH 2' is 1 in SAS 9.4 M9, although INTNX takes the
+/// former and rejects the latter.
 pub fn validInterval(spec: []const u8) bool {
-    var s = std.mem.trim(u8, spec, " ");
-    if (s.len == 0) return false;
-    if (std.ascii.startsWithIgnoreCase(s, "DT")) s = s[2..]; // datetime variant
-    var i: usize = 0;
-    while (i < s.len and std.ascii.isAlphabetic(s[i])) i += 1;
-    var base = s[0..i];
-    // WEEKDAYnW: keep just the WEEKDAY head
-    if (std.ascii.startsWithIgnoreCase(base, "WEEKDAY")) base = base[0..7];
-    for (interval_bases) |b| if (std.ascii.eqlIgnoreCase(base, b)) return true;
-    return false;
+    const end = std.mem.indexOfScalar(u8, spec, ' ') orelse spec.len;
+    return end > 0 and Iv.parse(spec[0..end]) != null;
 }
 
 /// Split an interval spec into its base name (uppercased, DT prefix dropped),
@@ -4843,15 +4833,6 @@ pub fn catq(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Err
     return .{ .str = try std.mem.join(ev.arena, delim, parts.items) };
 }
 
-/// Seconds in a time interval base (HOUR/MINUTE/SECOND), else null. A DT-prefixed
-/// time base is the same unit on a datetime (already seconds) — no special case.
-fn timeSecsOf(base: []const u8) ?i64 {
-    if (eqi(base, "HOUR")) return 3600;
-    if (eqi(base, "MINUTE")) return 60;
-    if (eqi(base, "SECOND")) return 1;
-    return null;
-}
-
 /// Monday of ISO week 1 of year `y` (the Monday of the week containing Jan 4).
 fn isoYearStart(y: i64) i64 {
     const jan4 = sasDate(y, 1, 4);
@@ -4903,164 +4884,397 @@ fn weekdayBucketFirst(b: i64, we: u8) i64 {
     return w * 7 - 5 + o;
 }
 
-/// Bucket index of SAS date `d` for a parsed interval (multiplier + shift-index
-/// applied). `bucketFirst` inverts it, so INTCK (bucket difference) and INTNX
-/// (bucket → day) can never disagree. null = unrecognised base, or a shift-index
-/// on a base that has none → the caller's loud "unknown interval" NOTE.
-fn dateBucket(base: []const u8, mult: i64, shift: i64, wkend: u8, d: i64) ?i64 {
-    if (eqi(base, "DAY")) return @divFloor(d - (shift - 1), mult);
-    if (eqi(base, "WEEK") or eqi(base, "WEEKU")) return @divFloor(d + 5 - (shift - 1), 7 * mult); // weeks start Sunday (WEEKU = WEEK's U descriptor)
-    if (eqi(base, "WEEKW")) return @divFloor(d + 6 - (shift - 1), 7 * mult); // Saturday start = WEEK offset 1 day
-    if (eqi(base, "WEEKDAY")) {
-        if (shift != 1 or wkend == 0x7F) return null; // all-weekend = invalid
-        return @divFloor(weekdayBucket(d, wkend), mult);
-    }
-    if (eqi(base, "WEEKV")) { // ISO week = Monday-start week
-        if (shift != 1) return null;
-        return @divFloor(d + 4, 7 * mult);
-    }
-    if (eqi(base, "YEARV")) { // ISO year
-        if (shift != 1) return null;
-        return @divFloor(isoYearOf(d), mult);
-    }
-    if (eqi(base, "QTRV")) { // 13-week quarters of the ISO year; a 53rd week lands in Q4
-        if (shift != 1) return null;
-        const iy = isoYearOf(d);
-        const q = @min(@divFloor(@divFloor(d - isoYearStart(iy), 7), 13), 3);
-        return @divFloor(iy * 4 + q, mult);
-    }
-    const c = civilFromSas(d);
-    const mi = c.y * 12 + (c.m - 1); // absolute month index
-    const bm: ?i64 = if (eqi(base, "QUARTER")) 3 else baseMonths(base);
-    if (bm) |m| return @divFloor(mi - (shift - 1), m * mult); // YEAR/SEMIYEAR/QTR/MONTH: shift in months
-    if (eqi(base, "SEMIMONTH")) { // 1st–15th / 16th–end
-        const raw = mi * 2 + @as(i64, if (c.d >= 16) 1 else 0);
-        return @divFloor(raw - (shift - 1), mult);
-    }
-    if (eqi(base, "TENDAY")) { // 1st / 11th / 21st
-        const raw = mi * 3 + @as(i64, if (c.d >= 21) 2 else if (c.d >= 11) 1 else 0);
-        return @divFloor(raw - (shift - 1), mult);
-    }
-    return null;
+// ── interval engine: INTNX / INTCK (BUG-datefnshift) ─────────────────────────
+// Every rule below was measured on SAS 9.4 M9 across intervals, multipliers,
+// shift indexes, weekend codes, alignments and fractional or extreme arguments;
+// tests/corpus/intnx_shift_same.sas and its siblings pin samples of each.
+//
+//  * An interval is `span` consecutive UNITS. The unit is the month for
+//    YEAR/SEMIYEAR/QTR/MONTH, the half month for SEMIMONTH, the ten-day period
+//    for TENDAY, the day for DAY and the WEEK family, the working day (with the
+//    weekend days that follow it) for WEEKDAY, and the hour/minute/second for
+//    the time intervals. Units are numbered from 01JAN1960, so a multiplier
+//    that does not divide the year (QTR3, YEAR3, WEEKDAY3) is aligned to 1960.
+//  * The shift index moves the interval start by shift-1 shift units (months
+//    for YEAR/SEMIYEAR/QTR, days for WEEK, weeks for YEARV, else the unit) and
+//    is valid only up to the number of shift units in the interval: MONTH.2,
+//    DAY.2, WEEK.8, YEAR.13, HOUR.2 are invalid interval names.
+//  * SAME alignment advances n*span UNITS and keeps the offset inside the unit,
+//    clamped to the target unit's last day. Multiplier and shift index do not
+//    otherwise matter (YEAR.3 SAME is "same day n years on"). YEARV keeps the
+//    offset from the interval start instead.
+//  * A date interval works only inside 01JAN1582..31DEC20000 (datetimes: the
+//    same days in seconds); outside it the result is missing with a note.
+
+pub const min_sas_date: i64 = -138061; // 01JAN1582
+pub const max_sas_date: i64 = 6589335; // 31DEC20000
+
+pub const IvErr = error{ BadInterval, OutOfRange };
+
+const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekw, weekv, day, weekday, yearv, qtrv, hour, minute, second };
+
+const iv_names = [_]struct { n: []const u8, b: IvBase }{
+    .{ .n = "YEAR", .b = .year },           .{ .n = "SEMIYEAR", .b = .semiyear },
+    .{ .n = "QTR", .b = .qtr },             .{ .n = "QUARTER", .b = .qtr },
+    .{ .n = "MONTH", .b = .month },         .{ .n = "SEMIMONTH", .b = .semimonth },
+    .{ .n = "TENDAY", .b = .tenday },       .{ .n = "WEEK", .b = .week },
+    .{ .n = "WEEKU", .b = .week },          .{ .n = "WEEKW", .b = .weekw },
+    .{ .n = "WEEKV", .b = .weekv },         .{ .n = "DAY", .b = .day },
+    .{ .n = "WEEKDAY", .b = .weekday },     .{ .n = "YEARV", .b = .yearv },
+    .{ .n = "QTRV", .b = .qtrv },           .{ .n = "HOUR", .b = .hour },
+    .{ .n = "MINUTE", .b = .minute },       .{ .n = "SECOND", .b = .second },
+};
+
+/// A digit run as a multiplier or shift index: 1..2**31-1 (leading zeros are
+/// fine, zero is not: MONTH0 and MONTH.0 are invalid in SAS).
+fn ivCount(digits: []const u8) ?i64 {
+    const v = std.fmt.parseInt(i64, digits, 10) catch return null;
+    return if (v >= 1 and v <= std.math.maxInt(i32)) v else null;
 }
 
-/// First day of bucket `b` — the inverse of `dateBucket`.
-fn bucketFirst(base: []const u8, mult: i64, shift: i64, wkend: u8, b: i64) ?i64 {
-    if (eqi(base, "DAY")) return b * mult + (shift - 1);
-    if (eqi(base, "WEEK") or eqi(base, "WEEKU")) return b * 7 * mult - 5 + (shift - 1);
-    if (eqi(base, "WEEKW")) return b * 7 * mult - 6 + (shift - 1);
-    if (eqi(base, "WEEKDAY")) {
-        if (shift != 1 or wkend == 0x7F) return null;
-        return weekdayBucketFirst(b * mult, wkend);
+const SameDay = struct { day: i64, from: i64, to: i64, clamped: bool };
+
+pub const Iv = struct {
+    base: IvBase,
+    dt: bool,
+    mult: i64,
+    shift: i64,
+    wkend: u8 = 0b1000001, // WEEKDAY weekend days, bit 0 = Sunday … bit 6 = Saturday
+
+    /// `[DT]name[multiplier][.[shift]]`, or `[DT]WEEKDAY[days W][multiplier][.[shift]]`.
+    /// null = not an interval name SAS accepts (or one this engine does not model).
+    pub fn parse(spec: []const u8) ?Iv {
+        var s = std.mem.trim(u8, spec, " ");
+        var iv: Iv = .{ .base = .day, .dt = false, .mult = 1, .shift = 1 };
+        if (std.ascii.startsWithIgnoreCase(s, "DT")) {
+            iv.dt = true;
+            s = s[2..];
+        }
+        var i: usize = 0;
+        while (i < s.len and std.ascii.isAlphabetic(s[i])) i += 1;
+        var name = s[0..i];
+        // WEEKDAY17W: the W closes the weekend-day list, so the name scan above
+        // cannot have swallowed it; WEEKDAYW (no days) is invalid.
+        if (std.ascii.startsWithIgnoreCase(name, "WEEKDAY") and name.len == 7) {
+            var j = i;
+            while (j < s.len and std.ascii.isDigit(s[j])) j += 1;
+            if (j < s.len and (s[j] == 'w' or s[j] == 'W')) {
+                if (j == i) return null;
+                var m: u8 = 0;
+                for (s[i..j]) |c| {
+                    if (c < '1' or c > '7') return null;
+                    m |= @as(u8, 1) << @intCast(c - '1');
+                }
+                if (m == 0x7F) return null; // no working day left
+                iv.wkend = m;
+                i = j + 1;
+                name = s[0..7];
+            }
+        }
+        iv.base = for (iv_names) |e| {
+            if (std.ascii.eqlIgnoreCase(name, e.n)) break e.b;
+        } else return null;
+        var j = i;
+        while (j < s.len and std.ascii.isDigit(s[j])) j += 1;
+        if (j > i) iv.mult = ivCount(s[i..j]) orelse return null;
+        if (j < s.len and s[j] == '.') {
+            const k0 = j + 1;
+            j = k0;
+            while (j < s.len and std.ascii.isDigit(s[j])) j += 1;
+            if (j > k0) iv.shift = ivCount(s[k0..j]) orelse return null;
+        }
+        if (j != s.len) return null;
+        const shift_units: i64 = switch (iv.base) {
+            .year => 12,
+            .semiyear => 6,
+            .qtr => 3,
+            .week, .weekw, .weekv => 7,
+            .yearv => 52,
+            // ponytail: QTRV is not an interval name in SAS 9.4 M9 at all; the
+            // existing unshifted model is kept, a shift index stays invalid.
+            .qtrv => 0,
+            else => 1,
+        };
+        if (iv.base == .qtrv) {
+            if (iv.shift != 1) return null;
+        } else if (iv.shift > shift_units * iv.mult) return null;
+        return iv;
     }
-    if (eqi(base, "WEEKV")) {
-        if (shift != 1) return null;
-        return b * 7 * mult - 4;
+
+    fn timeUnit(self: Iv) ?i64 {
+        return switch (self.base) {
+            .hour => 3600,
+            .minute => 60,
+            .second => 1,
+            else => null,
+        };
     }
-    if (eqi(base, "YEARV")) {
-        if (shift != 1) return null;
-        return isoYearStart(b * mult);
+
+    /// YEARV/QTRV are built from ISO years, not from a fixed unit sequence.
+    fn isoBased(self: Iv) bool {
+        return self.base == .yearv or self.base == .qtrv;
     }
-    if (eqi(base, "QTRV")) {
-        if (shift != 1) return null;
-        const raw = b * mult;
-        return isoYearStart(@divFloor(raw, 4)) + @mod(raw, 4) * 91; // 13-week quarters
+
+    /// Units per interval.
+    fn span(self: Iv) i64 {
+        return self.mult * @as(i64, switch (self.base) {
+            .year => 12,
+            .semiyear => 6,
+            .qtr => 3,
+            .week, .weekw, .weekv => 7,
+            else => 1,
+        });
     }
-    const bm: ?i64 = if (eqi(base, "QUARTER")) 3 else baseMonths(base);
-    if (bm) |m| {
-        const fm = b * m * mult + (shift - 1); // first month index of the period
-        return sasDate(@divFloor(fm, 12), @mod(fm, 12) + 1, 1);
+
+    /// Unit index at which interval 0 starts: the shift, plus the weekday on
+    /// which the week containing 01JAN1960 starts (Sunday 27DEC1959 for WEEK).
+    fn origin(self: Iv) i64 {
+        return self.shift - 1 + @as(i64, switch (self.base) {
+            .week => -5,
+            .weekw => -6,
+            .weekv => -4,
+            else => 0,
+        });
     }
-    if (eqi(base, "SEMIMONTH")) {
-        const raw = b * mult + (shift - 1);
-        const mt = @divFloor(raw, 2);
-        return sasDate(@divFloor(mt, 12), @mod(mt, 12) + 1, if (@mod(raw, 2) == 0) 1 else 16);
+
+    fn unitOf(self: Iv, d: i64) i64 {
+        switch (self.base) {
+            .day, .week, .weekw, .weekv => return d,
+            .weekday => return weekdayBucket(d, self.wkend) - weekdayBucket(0, self.wkend),
+            else => {},
+        }
+        const c = civilFromSas(d);
+        const mi = (c.y - 1960) * 12 + (c.m - 1);
+        return switch (self.base) {
+            .semimonth => mi * 2 + @as(i64, if (c.d >= 16) 1 else 0),
+            .tenday => mi * 3 + @as(i64, if (c.d >= 21) 2 else if (c.d >= 11) 1 else 0),
+            else => mi,
+        };
     }
-    if (eqi(base, "TENDAY")) {
-        const raw = b * mult + (shift - 1);
-        const mt = @divFloor(raw, 3);
-        return sasDate(@divFloor(mt, 12), @mod(mt, 12) + 1, @mod(raw, 3) * 10 + 1);
+
+    /// First day of unit `u`; null when `u` is far outside the SAS date range
+    /// (keeps the calendar arithmetic from overflowing on absurd increments).
+    fn unitFirst(self: Iv, u: i64) ?i64 {
+        const per_month: i64 = switch (self.base) {
+            .day, .week, .weekw, .weekv, .weekday => {
+                if (u < -10_000_000 or u > 10_000_000) return null;
+                return if (self.base == .weekday) weekdayBucketFirst(u + weekdayBucket(0, self.wkend), self.wkend) else u;
+            },
+            .semimonth => 2,
+            .tenday => 3,
+            else => 1,
+        };
+        if (u < -400_000 * per_month or u > 400_000 * per_month) return null;
+        const mi = @divFloor(u, per_month);
+        const part = @mod(u, per_month);
+        const month_start = sasDate(1960 + @divFloor(mi, 12), @mod(mi, 12) + 1, 1);
+        return month_start + part * @as(i64, if (per_month == 2) 15 else 10);
     }
-    return null;
+
+    /// First day of interval `b`.
+    fn first(self: Iv, b: i64) ?i64 {
+        const m = std.math.mul(i64, b, self.mult) catch return null;
+        switch (self.base) {
+            .yearv => {
+                if (m < -30_000 or m > 30_000) return null;
+                // the shift counts 52 weeks per year of the interval: YEARV2.54
+                // starts with the second ISO year, not 53 weeks into the first
+                return isoYearStart(1960 + m + @divFloor(self.shift - 1, 52)) + 7 * @mod(self.shift - 1, 52);
+            },
+            .qtrv => {
+                if (m < -120_000 or m > 120_000) return null;
+                return isoYearStart(@divFloor(m, 4)) + @mod(m, 4) * 91; // 13-week quarters
+            },
+            else => {},
+        }
+        const u = std.math.mul(i64, b, self.span()) catch return null;
+        return self.unitFirst(std.math.add(i64, u, self.origin()) catch return null);
+    }
+
+    /// Index of the interval that contains day `d` (inside the SAS date range).
+    fn bucket(self: Iv, d: i64) i64 {
+        switch (self.base) {
+            .yearv => {
+                var b = @divFloor(isoYearOf(d) - 1960, self.mult);
+                while (self.first(b).? > d) b -= 1; // the shift can move d into a neighbour
+                while (self.first(b + 1).? <= d) b += 1;
+                return b;
+            },
+            .qtrv => { // a 53rd week lands in the fourth quarter
+                const iy = isoYearOf(d);
+                const q = @min(@divFloor(@divFloor(d - isoYearStart(iy), 7), 13), 3);
+                return @divFloor(iy * 4 + q, self.mult);
+            },
+            else => return @divFloor(self.unitOf(d) - self.origin(), self.span()),
+        }
+    }
+
+    /// Day `d` moved `du` units on, offset inside the unit kept and clamped.
+    fn sameUnits(self: Iv, d: i64, du: i64) ?SameDay {
+        const u = self.unitOf(d);
+        const from = self.unitFirst(u) orelse return null;
+        const tu = std.math.add(i64, u, du) catch return null;
+        const to = self.unitFirst(tu) orelse return null;
+        const last = (self.unitFirst(tu + 1) orelse return null) - 1;
+        const day = to + (d - from);
+        return .{ .day = @min(day, last), .from = from, .to = to, .clamped = day > last };
+    }
+
+    /// SAME alignment `n` intervals on from day `d` in interval `b`.
+    fn same(self: Iv, d: i64, b: i64, n: i64) ?SameDay {
+        if (!self.isoBased()) return self.sameUnits(d, std.math.mul(i64, n, self.span()) catch return null);
+        const from = self.first(b) orelse return null;
+        const tb = std.math.add(i64, b, n) catch return null;
+        const to = self.first(tb) orelse return null;
+        const last = (self.first(tb + 1) orelse return null) - 1;
+        const day = to + (d - from);
+        return .{ .day = @min(day, last), .from = from, .to = to, .clamped = day > last };
+    }
+};
+
+fn inDateRange(d: i64) bool {
+    return d >= min_sas_date and d <= max_sas_date;
 }
 
-/// The serial index of the interval that contains `n` — differencing two
-/// of these gives `intck`'s boundary count. null = unrecognised interval.
-/// Routed through `parseInterval`: DT prefix, multipliers, and shift-index all
-/// recognised (GAP-intnxintervals), so INTCK accepts what INTTEST accepts.
-pub fn bucketOf(iv: []const u8, n: i64) ?i64 {
-    var buf: [32]u8 = undefined;
-    const pi = parseInterval(iv, &buf);
-    if (pi.mult > 100_000 or pi.shift > 100_000) return null; // parse-overflow sentinel
-    if (timeSecsOf(pi.base)) |unit| return @divFloor(n - (pi.shift - 1) * unit, unit * pi.mult);
-    const is_dt = std.ascii.startsWithIgnoreCase(std.mem.trim(u8, iv, " "), "DT");
-    const d = if (is_dt) @divFloor(n, 86400) else n; // datetime → its calendar day
-    return dateBucket(pi.base, pi.mult, pi.shift, pi.wkend, d);
+/// Whole part of a date/datetime/time argument, or OutOfRange when it cannot
+/// be a SAS value the interval can place.
+fn ivWhole(iv: Iv, x: f64) IvErr!i64 {
+    // ponytail: time intervals have no range limit in SAS; values beyond
+    // +-1e13 seconds (317,000 years) are refused here rather than computed.
+    if (!std.math.isFinite(x) or @abs(x) > 1e13) return error.OutOfRange;
+    const w: i64 = @intFromFloat(@floor(x));
+    if (iv.timeUnit() != null) return w;
+    const lo = if (iv.dt) min_sas_date * 86400 else min_sas_date;
+    const hi = if (iv.dt) (max_sas_date + 1) * 86400 - 1 else max_sas_date;
+    return if (w >= lo and w <= hi) w else error.OutOfRange;
 }
 
-/// The first date of the interval `n` intervals on from `start` (BEGINNING
-/// alignment). null = unrecognised interval. Same `parseInterval` routing as
-/// `bucketOf`; a datetime result is the period start at midnight.
-fn intnxOf(iv: []const u8, start: i64, n: i64) ?i64 {
-    var buf: [32]u8 = undefined;
-    const pi = parseInterval(iv, &buf);
-    if (pi.mult > 100_000 or pi.shift > 100_000) return null;
-    if (timeSecsOf(pi.base)) |unit| {
-        const b = @divFloor(start - (pi.shift - 1) * unit, unit * pi.mult);
-        return (b + n) * unit * pi.mult + (pi.shift - 1) * unit;
+fn f64of(v: i64) f64 {
+    return @floatFromInt(v);
+}
+
+/// INTNX(interval, start, n, alignment). `start` keeps its fraction: BEGINNING,
+/// MIDDLE and END return whole values; SAME re-attaches the fraction unless the
+/// day had to be clamped (the time of day of a datetime survives the clamp).
+pub fn intnxValue(spec: []const u8, x: f64, n: i64, al: Align) IvErr!f64 {
+    const iv = Iv.parse(spec) orelse return error.BadInterval;
+    const xi = try ivWhole(iv, x);
+    const mul = std.math.mul;
+    const add = std.math.add;
+    if (iv.timeUnit()) |unit| {
+        const span = unit * iv.mult;
+        const sh = (iv.shift - 1) * unit;
+        const tb = add(i64, @divFloor(xi - sh, span), n) catch return error.OutOfRange;
+        const begin = add(i64, mul(i64, tb, span) catch return error.OutOfRange, sh) catch return error.OutOfRange;
+        switch (al) {
+            .begin => return f64of(begin),
+            .end => return f64of(add(i64, begin, span - 1) catch return error.OutOfRange),
+            .middle => return f64of(add(i64, begin, @divFloor(span - 1, 2)) catch return error.OutOfRange),
+            .same => {
+                const ub = @divFloor(xi, unit) * unit; // SAS measures the offset from the unit start
+                const step = mul(i64, n, span) catch return error.OutOfRange;
+                return f64of(add(i64, ub, step) catch return error.OutOfRange) + (x - f64of(ub));
+            },
+        }
     }
-    const is_dt = std.ascii.startsWithIgnoreCase(std.mem.trim(u8, iv, " "), "DT");
-    const d = if (is_dt) @divFloor(start, 86400) else start;
-    const b = dateBucket(pi.base, pi.mult, pi.shift, pi.wkend, d) orelse return null;
-    const first = bucketFirst(pi.base, pi.mult, pi.shift, pi.wkend, b + n) orelse return null;
-    return if (is_dt) first * 86400 else first;
+    if (n < -10_000_000 or n > 10_000_000) return error.OutOfRange;
+    const d = if (iv.dt) @divFloor(xi, 86400) else xi;
+    const scale: i64 = if (iv.dt) 86400 else 1;
+    const b = iv.bucket(d);
+    const f = iv.first(b + n) orelse return error.OutOfRange;
+    if (al == .begin) return if (inDateRange(f)) f64of(f * scale) else error.OutOfRange;
+    const nf = iv.first(b + n + 1) orelse return error.OutOfRange;
+    if (!inDateRange(nf)) return error.OutOfRange; // END, MIDDLE and SAME need the next interval too
+    if (al == .end) return f64of(nf * scale - 1);
+    if (f < min_sas_date) return error.OutOfRange;
+    if (al == .middle) return f64of(@divFloor(f * scale + nf * scale - 1, 2));
+    const s = iv.same(d, b, n) orelse return error.OutOfRange;
+    if (s.clamped) {
+        // the day fraction is dropped with the clamped days; a time of day is kept
+        return if (iv.dt) f64of(s.day * 86400) + (x - f64of(d * 86400)) else f64of(s.day);
+    }
+    return f64of(s.to * scale) + (x - f64of(s.from * scale));
+}
+
+/// `x` moved onto the anniversary `s`: SAS adds the day difference in floating
+/// point, so a fraction can round away at the larger magnitude. A clamped date
+/// loses its fraction; a clamped datetime keeps its time of day.
+fn ivMoved(iv: Iv, x: f64, dx: i64, s: SameDay) f64 {
+    const scale: f64 = if (iv.dt) 86400 else 1;
+    if (s.clamped) return if (iv.dt) f64of(s.day * 86400) + (x - f64of(dx * 86400)) else f64of(s.day);
+    return x + f64of(s.day - dx) * scale;
+}
+
+/// Is `y` earlier inside its unit than the moved `from` value `m` is inside its
+/// own? Both offsets are taken from the start of the unit the value falls in.
+fn ivBefore(iv: Iv, y: f64, dy: i64, m: f64) bool {
+    const scale: i64 = if (iv.dt) 86400 else 1;
+    const fscale: f64 = @floatFromInt(scale);
+    const dm: i64 = @intFromFloat(@floor(m / fscale));
+    const uy = iv.unitFirst(iv.unitOf(dy)) orelse return false;
+    const um = iv.unitFirst(iv.unitOf(dm)) orelse return false;
+    return y - f64of(uy * scale) < m - f64of(um * scale);
+}
+
+/// INTCK(interval, from, to, method). DISCRETE counts interval starts crossed.
+/// CONTINUOUS counts whole intervals measured from `from`: the units between
+/// the two values, one fewer when `to` sits earlier inside its unit than `from`
+/// (moved there with the SAME-alignment clamp) does, floor-divided by the
+/// units per interval. It needs the start of `from`'s interval, the last
+/// anniversary and the next one inside the SAS date range.
+pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!i64 {
+    const iv = Iv.parse(spec) orelse return error.BadInterval;
+    const xi = try ivWhole(iv, x);
+    const yi = try ivWhole(iv, y);
+    if (iv.timeUnit()) |unit| {
+        const sh = (iv.shift - 1) * unit;
+        if (!continuous) return @divFloor(yi - sh, unit * iv.mult) - @divFloor(xi - sh, unit * iv.mult);
+        const fu: f64 = @floatFromInt(unit);
+        const n0 = @divFloor(yi, unit) - @divFloor(xi, unit);
+        const moved = x + f64of(n0 * unit);
+        const borrow: i64 = if (y - @floor(y / fu) * fu < moved - @floor(moved / fu) * fu) 1 else 0;
+        return @divFloor(n0 - borrow, iv.mult);
+    }
+    const dx = if (iv.dt) @divFloor(xi, 86400) else xi;
+    const dy = if (iv.dt) @divFloor(yi, 86400) else yi;
+    const bx = iv.bucket(dx);
+    if (!continuous) return iv.bucket(dy) - bx;
+    if ((iv.first(bx) orelse return error.OutOfRange) < min_sas_date) return error.OutOfRange;
+    var n: i64 = undefined;
+    if (!iv.isoBased()) {
+        const n0 = iv.unitOf(dy) - iv.unitOf(dx);
+        const s = iv.sameUnits(dx, n0) orelse return error.OutOfRange;
+        const borrow: i64 = if (ivBefore(iv, y, dy, ivMoved(iv, x, dx, s))) 1 else 0;
+        n = @divFloor(n0 - borrow, iv.span());
+    } else {
+        // ISO years have no fixed unit: find the last anniversary not after `to`.
+        n = iv.bucket(dy) - bx;
+        var guard: usize = 0;
+        while (guard < 8) : (guard += 1) {
+            const s = iv.same(dx, bx, n) orelse return error.OutOfRange;
+            if (ivMoved(iv, x, dx, s) <= y) break;
+            n -= 1;
+        }
+        guard = 0;
+        while (guard < 8) : (guard += 1) {
+            const s = iv.same(dx, bx, n + 1) orelse break;
+            if (ivMoved(iv, x, dx, s) > y) break;
+            n += 1;
+        }
+    }
+    const last = iv.same(dx, bx, n) orelse return error.OutOfRange;
+    const next = iv.same(dx, bx, n + 1) orelse return error.OutOfRange;
+    if (last.day < min_sas_date or next.day > max_sas_date) return error.OutOfRange;
+    return n;
 }
 
 pub const Align = enum { begin, middle, end, same };
 
-/// intnx with alignment. `intnxOf` gives the interval's first day (BEGINNING);
-/// END is the day before the next interval, MIDDLE the midpoint, and SAME keeps
-/// the source's offset into its own interval.
+/// INTNX on whole dates for the callers that step by intervals (TIMEVALUE,
+/// SAVINGS). null = invalid interval or a result outside the SAS date range.
 pub fn intnxAlign(iv: []const u8, start: i64, n: i64, al: Align) ?i64 {
-    const b = intnxOf(iv, start, n) orelse return null;
-    return switch (al) {
-        .begin => b,
-        .same => sameAlign(iv, start, b) orelse return null,
-        .end => (intnxOf(iv, start, n + 1) orelse return null) - 1,
-        .middle => b + @divFloor((intnxOf(iv, start, n + 1) orelse return null) - 1 - b, 2),
-    };
-}
-
-/// SAME alignment: `start`'s position within its interval, applied to the target
-/// period that begins at `b`. All month-shift-period intervals (MONTH, QTR,
-/// SEMIYEAR, YEAR — SAS gives them a shift period of MONTH) must preserve the
-/// source MONTH-offset + DAY, clamping an overflowing day to the target month's
-/// last day (Feb 29→28; 31Jan +1mo→29Feb, NOT 02Mar). A plain day offset instead
-/// spills into the next month (BUG-intnxyearsame for YEAR; BUG-intnxmonthsame for
-/// MONTH/QTR).
-fn sameAlign(iv: []const u8, start: i64, b: i64) ?i64 {
-    const ps = intnxOf(iv, start, 0) orelse return null; // start's period beginning
-    var ibuf: [32]u8 = undefined;
-    const base = parseInterval(iv, &ibuf).base; // uppercased, DT/multiplier stripped
-    const is_dt = std.ascii.startsWithIgnoreCase(std.mem.trim(u8, iv, " "), "DT");
-    if (eqi(base, "MONTH") or eqi(base, "QTR") or eqi(base, "QUARTER") or
-        eqi(base, "SEMIYEAR") or eqi(base, "YEAR"))
-    {
-        // DT: clamp the calendar day like the date variant, then re-attach the
-        // time-of-day (BUG-intnxdtsameoverflow — plain seconds offset spills).
-        const tod: i64 = if (is_dt) @mod(start, 86400) else 0;
-        const sd = if (is_dt) @divFloor(start, 86400) else start;
-        const psd = if (is_dt) @divFloor(ps, 86400) else ps;
-        const bd = if (is_dt) @divFloor(b, 86400) else b;
-        const s = civilFromSas(sd);
-        const bc = civilFromSas(bd); // target period beginning; bc.m is its start month
-        const idx = (bc.m - 1) + (s.m - civilFromSas(psd).m); // 0-based month index from bc.y
-        const ty = bc.y + @divFloor(idx, 12);
-        const tm = @mod(idx, 12) + 1;
-        const day = sasDate(ty, tm, @min(s.d, daysInMonth(ty, tm)));
-        return if (is_dt) day * 86400 + tod else day;
-    }
-    return b + (start - ps);
+    const r = intnxValue(iv, f64of(start), n, al) catch return null;
+    return @intFromFloat(r);
 }
 
 pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
@@ -6452,7 +6666,8 @@ test "date: mdy anchors on the SAS 1960 epoch; year/month/day/qtr/weekday extrac
     // guard: absurd date arg saturates in floorI64 instead of panicking on
     // @intFromFloat overflow / downstream calendar-math i64 overflow.
     try t.expect(!std.math.isNan((try dispatch(&e, "year", &.{numV(1e300)})).num));
-    try t.expect(!std.math.isNan((try dispatch(&e, "intnx", &.{ strV("year"), numV(1e300), numV(5) })).num));
+    // BUG-datefnshift: a start outside 01JAN1582..31DEC20000 is missing in SAS 9.4 M9.
+    try t.expect((try dispatch(&e, "intnx", &.{ strV("year"), numV(1e300), numV(5) })).isMissing());
 }
 
 test "datetime: datepart/timepart split; hour/minute/second read the clock" {

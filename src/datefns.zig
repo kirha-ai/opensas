@@ -42,7 +42,6 @@ const unknownInterval = fns.unknownInterval;
 const validInterval = fns.validInterval;
 const weekdayOf = fns.weekdayOf;
 const yrdif = fns.yrdif;
-const bucketOf = fns.bucketOf;
 const fmtIvl = fns.fmtIvl;
 const baseMonths = fns.baseMonths;
 const baseSeasons = fns.baseSeasons;
@@ -489,11 +488,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const ff = toNum(args[1]);
         const tf = toNum(args[2]);
         if (isMiss(ff) or isMiss(tf)) return Value.missing;
-        const from = floorI64(ff);
-        const to = floorI64(tf);
-        const bf = bucketOf(iv, from) orelse return unknownInterval(ev, iv);
-        const bt = bucketOf(iv, to).?; // same interval → also non-null
-        const d = bt - bf; // DISCRETE: boundary crossings
+        if (fns.Iv.parse(iv) == null) return unknownInterval(ev, iv);
         // BUG-intckcont: 4th method arg. CONTINUOUS ('C') counts COMPLETE (anniversary)
         // intervals; DISCRETE ('D', default) = the crossings. BUG-intckdtcontinuous F2:
         // unknown NON-BLANK method → NOTE + missing (SAS "Invalid argument to
@@ -510,27 +505,14 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 },
             };
         }
-        if (!continuous or d == 0) return numVal(@floatFromInt(d));
-        // the anniversary of `from`, d intervals out. Month-based intervals use a
-        // calendar month/day shift (BUG-intckcontyear: NOT INTNX SAME's day-of-year,
-        // which mis-counts across leap boundaries); day/week/time fall back to SAME.
-        // BUG-intckdtcontinuous F1: DT-prefixed intervals keep from/to on the
-        // SECONDS scale, but addMonthsCal shifts a DAYS-scale SAS date — shift the
-        // calendar day, re-attach the time-of-day, compare in seconds (mirrors
-        // sameAlign's days↔seconds handling, BUG-intnxdtsameoverflow).
-        var buf: [32]u8 = undefined;
-        const pi = parseInterval(iv, &buf);
-        const is_dt = std.ascii.startsWithIgnoreCase(std.mem.trim(u8, iv, " "), "DT");
-        const anniv = if (baseMonths(pi.base)) |bm| blk: {
-            if (is_dt) {
-                const fd = @divFloor(from, 86400);
-                break :blk addMonthsCal(fd, d * bm * pi.mult) * 86400 + @mod(from, 86400);
-            }
-            break :blk addMonthsCal(from, d * bm * pi.mult);
-        } else intnxAlign(iv, from, d, .same) orelse return numVal(@floatFromInt(d));
-        const overshoot = if (d > 0) anniv > to else anniv < to;
-        const adj: i64 = if (d > 0) 1 else -1;
-        return numVal(@floatFromInt(if (overshoot) d - adj else d));
+        // BUG-datefnshift: the counting rules live in functions.zig `intckValue`;
+        // a value outside the SAS date range is an invalid argument (missing +
+        // note), as in SAS.
+        const r = fns.intckValue(iv, ff, tf, continuous) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, iv),
+            error.OutOfRange => domErr(ev, "INTCK"),
+        };
+        return numVal(@floatFromInt(r));
     }
     if (eqi(name, "intnx")) {
         if (args.len < 3 or args.len > 4) return badArity(ev, name, "3 or 4", args.len);
@@ -559,9 +541,15 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // SAS's fuzzed FLOOR = floor(x + 1e-12): -0.5 is -1, 0.7 is 0, and a value
         // within 1e-12 below an integer is that integer (SAS 9.4 M9, measured for
         // every alignment on date, datetime and time intervals; the Functions
-        // Reference p.1090 only says "integer"). Start date stays floored.
-        const r = intnxAlign(iv, floorI64(sf), floorI64(nf + 1e-12), al) orelse return unknownInterval(ev, iv);
-        return numVal(@floatFromInt(r));
+        // Reference p.1090 only says "integer").
+        // BUG-datefnshift: the start value keeps its fraction (SAME returns it);
+        // a result outside the SAS date range is missing with a note, as in SAS
+        // ("Invalid argument to function INTNX").
+        const r = fns.intnxValue(iv, sf, floorI64(nf + 1e-12), al) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, iv),
+            error.OutOfRange => domErr(ev, "INTNX"),
+        };
+        return numVal(r);
     }
     if (eqi(name, "timevalue")) {
         // TIMEVALUE(base, ref, amount, compound-interval, date1, rate1 <, date2, rate2, …>)
