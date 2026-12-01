@@ -51,6 +51,13 @@ Row 1                               0.5160        0.6777
 Row 2                               0.1219        0.2257
 Total                               0.2971        0.3867
 
+Noninferiority Analysis for the Risk Difference (Column 1)
+Limit = -0.2; Method = Newcombe
+
+Risk Difference                   0.4333
+-20% Lower Conf Limit             0.4666
+-20% Upper Conf Limit             0.4013
+
 Column 2 Risk Estimates
 
 Statistic / Method              Estimate         ASE  40% Lower CL  40% Upper CL
@@ -68,25 +75,21 @@ Row 1                               0.3223        0.4840
 Row 2                               0.7743        0.8781
 Total                               0.6133        0.7029
 
-Noninferiority Analysis for the Risk Difference (Column 1)
-Limit = -0.2; Method = Newcombe
-
-Risk Difference                   0.4333
--20% Lower Conf Limit             0.4666
--20% Upper Conf Limit             0.4013
-
 Equivalence Analysis for the Relative Risk (Column 1)
 Equivalence Limits = 0.8, 1.25; Method = Farrington-Manning
 
 Relative Risk                     3.6000
-Lower Margin Z                    3.8010
 Lower Margin ASE (F-M)            0.1228
 Upper Margin ASE (F-M)            0.1526
+-20% Lower Conf Limit                  .
+-20% Upper Conf Limit                  .
+
+Two One-Sided Tests (TOST)
+
+Lower Margin Z                    3.8010
 Upper Margin Z                    2.5661
 Lower Margin Pr > Z               <.0001
 Upper Margin Pr < Z               0.9949
 Overall P-Value                   0.9949
--20% Lower Conf Limit                  .
--20% Upper Conf Limit                  .
 
 Sample Size = 50

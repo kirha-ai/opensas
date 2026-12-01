@@ -63,6 +63,15 @@ Row 1                               0.5160        0.6777
 Row 2                               0.1219        0.2257
 Total                               0.2971        0.3867
 
+Equality Test for the Risk Difference (Column 1)
+Null = 0.1; Method = Wald
+
+Risk Difference                   0.4333
+Z                                 2.4183
+Standard Error                    0.1378
+One-sided Pr > Z                  0.0078
+Two-sided Pr > |Z|                0.0156
+
 Column 2 Risk Estimates
 
 Statistic / Method              Estimate         ASE  40% Lower CL  40% Upper CL
@@ -79,15 +88,6 @@ Statistic / Method            40% Lower CL  40% Upper CL
 Row 1                               0.3223        0.4840
 Row 2                               0.7743        0.8781
 Total                               0.6133        0.7029
-
-Equality Test for the Risk Difference (Column 1)
-Null = 0.1; Method = Wald
-
-Risk Difference                   0.4333
-Z                                 2.4183
-Standard Error                    0.1378
-One-sided Pr > Z                  0.0078
-Two-sided Pr > |Z|                0.0156
 
 Equality Test for the Risk Difference (Column 2)
 Null = 0.1; Method = Wald

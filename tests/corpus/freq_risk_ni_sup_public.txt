@@ -137,16 +137,19 @@ Equivalence Analysis for the Risk Difference (Column 1)
 Equivalence Limits = -0.1, 0.6; Method = Wald
 
 Risk Difference                   0.4333
-Lower Margin Z                    3.6715
 Standard Error                    0.1339
-Upper Margin Z                   -1.0758
-Lower Margin Pr > Z               0.0001
-Upper Margin Pr < Z               0.1410
-Overall P-Value                   0.1410
 90% Lower Conf Limit              0.1714
 90% Upper Conf Limit              0.6953
 
 Continuity correction included.
+
+Two One-Sided Tests (TOST)
+
+Lower Margin Z                    3.6715
+Upper Margin Z                   -1.0758
+Lower Margin Pr > Z               0.0001
+Upper Margin Pr < Z               0.1410
+Overall P-Value                   0.1410
 
 Sample Size = 50
                         The FREQ Procedure

@@ -5,6 +5,20 @@
 Summary Statistics for r by c
 Controlling for s
 
+Confidence Limits for the Common Risk Difference
+Method                 Value       Error    95% Confidence Limits
+Mantel-Haenszel         0.2738      0.0904      0.0965      0.4510
+Minimum Risk            0.2759      0.0890      0.0944      0.4573
+Newcombe                0.2738                  0.0894      0.4328
+Summary Score           0.2611      0.0878      0.0890      0.4331
+
+Column 1 (c = 1)
+
+Stratum Risk Differences and Weights
+Stratum         s            Difference   Frequency    Fraction   MH Weight   MR Weight Score Midpoint Score Weight
+1               1                0.3926          52      0.4333      0.4905      0.4997         0.3663       0.5159
+2               3                0.1593          54      0.4500      0.5095      0.5003         0.1489       0.4841
+
 Cochran-Mantel-Haenszel Statistics (Based on Table Scores)
 Statistic    Alternative Hypothesis    DF       Value      Prob
 ---------------------------------------------------------------
@@ -38,19 +52,5 @@ Statistic                              Value      Prob
 Q+ (Positive Risk Differences)         11.6027    0.0011
 Q- (Negative Risk Differences)          0.0000    0.7500
 Q (Two-Sided)                           0.0000    0.5000
-
-Confidence Limits for the Common Risk Difference
-Method                 Value       Error    95% Confidence Limits
-Mantel-Haenszel         0.2738      0.0904      0.0965      0.4510
-Minimum Risk            0.2759      0.0890      0.0944      0.4573
-Newcombe                0.2738                  0.0894      0.4328
-Summary Score           0.2611      0.0878      0.0890      0.4331
-
-Column 1 (c = 1)
-
-Stratum Risk Differences and Weights
-Stratum         s            Difference   Frequency    Fraction   MH Weight   MR Weight Score Midpoint Score Weight
-1               1                0.3926          52      0.4333      0.4905      0.4997         0.3663       0.5159
-2               3                0.1593          54      0.4500      0.5095      0.5003         0.1489       0.4841
 
 Total Sample Size = 120
