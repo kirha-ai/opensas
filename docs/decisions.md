@@ -531,3 +531,42 @@ these caused real regressions (see D-001).
   lognormal gamma Weibull" (the warning);
   tests/corpus/stat_univ_fit_gamma_threshold_iteration.sas.
   [files: src/stat/univ_gamma_threshold.zig, src/stat/univ_distribution_fit.zig]
+
+- D-033 **WEIBULL(THETA=EST) RETURNS THE STATIONARY POINT UPHILL FROM THE SAS
+  START, OR THE SAS BOUND, OR NO CURVE — NEVER THE LAST POINT OF A SEARCH**
+  (2026-12-01, FEAT-univ-distributions; user ruling: completely wrong results
+  must be fixed, small deviations may stay with a warning). Measured facts
+  about SAS 9.4 M9 (MAXITER=k prints the k-th iterate, k >= 5): it iterates
+  in (theta, log sigma, 1/c) with Newton steps, an identity ridge that is
+  halved after a successful step, and a line search; theta starts at
+  minimum - |minimum|/2 and is kept <= minimum - 0.001; after 50 iterations it
+  prints the current point without a warning. Its starting scale and shape,
+  the first ridge and the line-search rule are NOT identified, so the path is
+  not reproduced. On 240 invented samples M9's printed point is not a
+  stationary point in 63 (typically data far from zero relative to their
+  range: theta stays near minimum/2 with shapes of 50-350).
+  opensas (univ_weibull_threshold.zig) climbs the profile likelihood from
+  theta = minimum - |minimum|/2: first stationary point uphill; the bound
+  minimum - 0.001 with conditional scale and shape when the likelihood still
+  rises there; no curve (WARNING + NOTE, step continues, rc 0) when it rises
+  without limit away from the data (search limit 1e4 sample ranges). Supplied
+  SIGMA= or C= use the same rule. Every request also writes
+  "WARNING: WEIBULL(THETA=EST): the estimates may differ from SAS 9.4."
+  Measured against M9 (relative difference: theta/range, sigma, c):
+  no supplied parameter, 239 samples — where M9 is stationary or on the bound
+  (176): identical < 1e-6 in 149, < 1e-3 in 21, different in 6 (M9 took the
+  other of two local maxima or stopped loosely on a flat likelihood); where
+  M9 is unconverged (63): opensas prints a stationary/bound fit in 48 and no
+  curve in 15. The previous likelihood scan printed shapes above 1000 or
+  thresholds beyond 100 ranges in 41 of the 239 and stopped the step with an
+  error in 33. C= supplied, 100 samples: 95 identical, 4 < 1e-3, 1 different.
+  SIGMA= supplied, 100 samples: 73 identical, 8 < 1e-3, 19 different (two
+  local maxima; in 3 of them the previous scan agreed with M9).
+  Do NOT pick between two maxima by tuning to samples and do NOT print an
+  unconverged point: identify the M9 start and ridge schedule and replace the
+  module (`ponytail:` line there).
+  Check: univ_weibull_threshold.zig test "Weibull threshold fits match SAS M9
+  where its iteration converges"; univ_distribution_fit.zig test "UNIVARIATE
+  estimated thresholds SAS M9 lognormal gamma Weibull" (the warning);
+  tests/corpus/stat_univ_fit_weibull_threshold_profile.sas.
+  [files: src/stat/univ_weibull_threshold.zig, src/stat/univ_distribution_fit.zig]

@@ -1,6 +1,7 @@
 //! Parameter estimation, independent of graph and table rendering.
 const std = @import("std");
 const gamma_threshold = @import("univ_gamma_threshold.zig");
+const weibull_threshold = @import("univ_weibull_threshold.zig");
 const dist = @import("univ_distributions.zig");
 const diag = @import("../diag.zig");
 const functions = @import("../functions.zig");
@@ -63,7 +64,7 @@ test "UNIVARIATE Weibull trace records real fits without changing optimization" 
     try std.testing.expectEqual(@as(usize, 2), failed_trace.weibull.items.len);
 }
 
-test "UNIVARIATE Weibull threshold trace records profile and selected parameters" {
+test "UNIVARIATE Weibull threshold trace records the selected parameters" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -75,7 +76,8 @@ test "UNIVARIATE Weibull threshold trace records profile and selected parameters
     var trace: Trace = .{ .allocator = a };
     const traced = try fit(&d, &x, .{ .family = .weibull, .theta = null, .itprint = true, .trace = &trace });
     try std.testing.expectEqualDeep(plain, traced);
-    try std.testing.expect(trace.weibull.items.len > 100);
+    // The profile search (univ_weibull_threshold.zig) is not traced.
+    try std.testing.expectEqual(@as(usize, 1), trace.weibull.items.len);
     const last = trace.weibull.items[trace.weibull.items.len - 1];
     try std.testing.expectEqual(@FieldType(WeibullIteration, "phase").selected, last.phase);
     try std.testing.expectEqualDeep(traced.p, last.parameters);
@@ -447,7 +449,6 @@ fn thresholdLikelihood(d: *diag.Diagnostics, x: []const f64, r: Request, distanc
     // its n-1 shape estimate. The unadjusted MLE gives theta=.398939 on the
     // retained gamma-score sample; SAS returns .896031.
     const likelihood = logLikelihood(x, candidate) + (if (r.family == .lognormal and r.sigma == null) @log(candidate.p.sigma) else @as(f64, 0));
-    if (r.family == .weibull) if (r.trace) |trace| try traceWeibull(r, candidate.p, likelihood, .threshold_profile, trace.weibull.items.len);
     return likelihood;
 }
 
@@ -505,12 +506,36 @@ fn fitGammaThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Erro
     return result;
 }
 
+fn fitWeibullThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
+    const outcome = weibull_threshold.fit(x, .{ .sigma = r.sigma, .c = r.c });
+    if (outcome.status == .no_maximum or outcome.status == .failed) {
+        // D-033: no stationary point and no bound fit. Never print the last
+        // point of a search; omit this curve and continue.
+        try d.warn(0, "The maximum likelihood estimates for the Weibull curve with THETA=EST could not be computed.", .{});
+        try d.note(0, "The Weibull curve was not drawn because estimates could not be computed for all parameters.", .{});
+        if (r.report) |report| {
+            report.converged = false;
+            report.no_fit = true;
+            report.reason = if (outcome.status == .failed) "conditional_fit_failed" else "no_interior_maximum";
+        }
+        return error.ParseError;
+    }
+    const result: dist.Distribution = .{ .family = .weibull, .p = .{ .theta = outcome.theta, .sigma = outcome.sigma, .c = outcome.c } };
+    try result.validate(d);
+    if (r.trace != null) try traceWeibull(r, result.p, logLikelihood(x, result), .selected, 0);
+    return result;
+}
+
 fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
     if (x[0] == x[x.len - 1]) return support(d);
     // D-032 (user decision): the M9 default starting shape is not identified,
     // so every gamma threshold request says its estimates are not confirmed.
     if (r.family == .gamma) try d.warn(0, "GAMMA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
     if (r.family == .gamma and r.sigma == null and r.alpha == null) return fitGammaThreshold(d, x, r);
+    // D-033 (user decision): M9 often prints an unconverged iterate here, and
+    // its path between two local maxima is not reproduced.
+    if (r.family == .weibull) try d.warn(0, "WEIBULL(THETA=EST): the estimates may differ from SAS 9.4.", .{});
+    if (r.family == .weibull) return fitWeibullThreshold(d, x, r);
     var best: ?dist.Distribution = null;
     var best_ll = -std.math.inf(f64);
     var left: f64 = -16;
@@ -571,7 +596,6 @@ fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dis
         }
         return convergence(d);
     };
-    if (r.family == .weibull) if (r.trace) |trace| try traceWeibull(r, result.p, best_ll, .selected, trace.weibull.items.len);
     if (r.family == .lognormal and r.zeta == null and r.sigma == null) {
         // M9 bisects the distance from the minimum on an absolute binary
         // grid and reports the midpoint of the 2^-16 cell holding the root
@@ -630,7 +654,7 @@ test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
     try std.testing.expectApproxEqAbs(@as(f64, 2.37173), gamma.p.theta, 5e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 2.659039), gamma.p.alpha, 5e-5);
     // D-032: one warning per gamma threshold request, with or without
-    // ALPHAINITIAL=; none for the other families.
+    // ALPHAINITIAL=; none for lognormal.
     try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
     try std.testing.expect(d.list.items[0].severity == .warning);
     try std.testing.expectEqualStrings("GAMMA(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
@@ -638,7 +662,10 @@ test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
     try std.testing.expectEqual(@as(usize, 2), d.list.items.len);
     try std.testing.expectEqualStrings(d.list.items[0].message, d.list.items[1].message);
     const weibull = try fit(&d, &x, .{ .family = .weibull, .theta = null });
-    try std.testing.expectEqual(@as(usize, 2), d.list.items.len);
+    // D-033: the same warning for every Weibull threshold request.
+    try std.testing.expectEqual(@as(usize, 3), d.list.items.len);
+    try std.testing.expect(d.list.items[2].severity == .warning);
+    try std.testing.expectEqualStrings("WEIBULL(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[2].message);
     try std.testing.expectApproxEqAbs(@as(f64, 2.76106), weibull.p.theta, 2e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 1.592397), weibull.p.c, 2e-5);
     // Pareto on this sample is not covered by this threshold-fit assertion:
