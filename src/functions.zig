@@ -4921,6 +4921,7 @@ const iv_names = [_]struct { n: []const u8, b: IvBase }{
     .{ .n = "WEEKU", .b = .week },          .{ .n = "WEEKW", .b = .weekw },
     .{ .n = "WEEKV", .b = .weekv },         .{ .n = "DAY", .b = .day },
     .{ .n = "WEEKDAY", .b = .weekday },     .{ .n = "YEARV", .b = .yearv },
+    .{ .n = "WEEKDAYS", .b = .weekday }, // SAS 9.4 M9 takes the plural: intnx('weekdays', 21929, 1) = 21930
     .{ .n = "QTRV", .b = .qtrv },           .{ .n = "HOUR", .b = .hour },
     .{ .n = "MINUTE", .b = .minute },       .{ .n = "SECOND", .b = .second },
 };
