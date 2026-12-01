@@ -47,7 +47,11 @@ fn run(a: std.mem.Allocator, enabled: bool, options: []const u8) !Run {
     const program = try std.fmt.allocPrint(a, "proc freq data=t; weight n; tables s*r*c / {s}; run;", .{options});
     diag.resetGap();
     defer diag.resetGap();
-    const failed = if (@import("freq.zig").runFreq(.{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphs, .listing = &listing }, &output, try @import("../lexer.zig").tokenize(a, program, &d))) |_| false else |_| true;
+    // The graphs trace through their own session. The tables of these
+    // requests (RELRISK, OR) are not routed as ODS objects yet, so the
+    // procedure itself gets an untraced listing.
+    const tables: @import("../ods_listing.zig").Listing = .{};
+    const failed = if (@import("freq.zig").runFreq(.{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphs, .listing = &tables }, &output, try @import("../lexer.zig").tokenize(a, program, &d))) |_| false else |_| true;
     if (!failed) try graphs.flush();
     var files: usize = 0;
     var first: []const u8 = "";

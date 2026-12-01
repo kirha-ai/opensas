@@ -87,6 +87,7 @@ fn isFreqTablesGapOption(kw: []const u8) bool {
 const table_model = @import("freq_table.zig");
 const stat_parse = @import("freq_tests_parse.zig");
 const stat_output = @import("freq_output.zig");
+const ods_marks = @import("../ods_listing.zig");
 const stat_exec = @import("freq_tests_execute.zig");
 const stat_kernel = @import("freq_tests.zig");
 const stat_render = @import("freq_tests_render.zig");
@@ -573,6 +574,21 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     @memset(outputs, null);
     const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc, @as(u8, @bitCast(opts.tests.requests)) != 0) else null;
     if (input.rows.items.len == 0) try cx.diags.report(.note, 0, "No observations in data set {s}.", .{input.name});
+    // ODS SELECT/EXCLUDE of object names and ODS TRACE: every block is marked
+    // while it is rendered and routed per BY group below. A list of graph
+    // names only leaves the tables as before (SELECT drops them, EXCLUDE
+    // keeps them), and so does a listing that is filtered as a whole.
+    var route_mode = false;
+    var drop_listing = false;
+    if (cx.listing) |listing| if (!opts.noprint) {
+        const graphs_only = listing.named() and listing.onlyGraphs();
+        route_mode = !graphs_only and (listing.named() or listing.trace != null);
+        drop_listing = if (graphs_only) listing.selecting() else !route_mode and !listing.accepts("Freq");
+    };
+    if (route_mode) for (opts.requests.items) |req| if (!routable(req, opts))
+        return failGap(cx.diags, 0, "PROC FREQ: ODS SELECT/EXCLUDE of object names and ODS TRACE are not implemented for this combination of TABLES, TEST and EXACT options", .{});
+    ods_marks.marking = route_mode;
+    defer ods_marks.marking = false;
     for (groups, 1..) |group, by_number| {
         const listing_start = out.items.len;
         const messages = cx.diags.count();
@@ -613,8 +629,15 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             break;
         };
         if (negative) try cx.diags.report(.note, 0, "Percentages and other statistics are not computed because there are negative weights. Plots are not produced.", .{});
-        if (any and !opts.noprint) if (group.rep) |row| try appendByHeading(a, out, &view, row, bc);
-        if (any and opts.nlevels and !opts.noprint) try renderLevels(cx, out, ds, vars.items, opts.order, analysis_wc, opts.zeros, fl.items, &view, bc, group.rep);
+        if (any and !opts.noprint) if (group.rep) |row| {
+            try appendByHeading(a, out, &view, row, bc);
+            try ods_marks.mark(a, out, .by, "");
+        };
+        if (any and opts.nlevels and !opts.noprint) {
+            try ods_marks.mark(a, out, .scope, "2:0:");
+            try renderLevels(cx, out, ds, vars.items, opts.order, analysis_wc, opts.zeros, fl.items, &view, bc, group.rep);
+            try ods_marks.object(a, out, "NLevels");
+        }
         var rendered = any and opts.nlevels and !opts.noprint;
         var binomial_rendered = false;
         // COMPRESS starts the next one-way table on the page of the one
@@ -622,6 +645,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         var oneway_listed = false;
         for (opts.requests.items, 0..) |request, k| {
             var req = request;
+            analysis.request_number = k + 1;
             req.procedure_title = (req.risk.binomial == null or !binomial_rendered) and !(opts.compress and oneway_listed and req.vars.len == 1);
             const request_start = out.items.len;
             defer if (out.items.len > request_start) {
@@ -680,11 +704,24 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 if (!opts.noprint) rendered = true;
             } else if (!opts.noprint and !req.noprint) {
                 if (rendered) try out.append(a, '\n');
-                try renderTable(a, out, &tab, req, opts);
+                try renderTable(a, out, &tab, req, opts, k + 1);
                 rendered = true;
             }
             if (req.risk.binomial != null and tab.dimensions.len == 1 and out.items.len > request_start) binomial_rendered = true;
         }
+        if (route_mode) {
+            const router: ods_marks.Router = .{
+                .listing = cx.listing.?,
+                .base = if (bc.len > 0) try std.fmt.allocPrint(a, "Freq.ByGroup{d}", .{by_number}) else "Freq",
+                .oneway_title = ONEWAY_TITLE,
+                .twoway_title = TWOWAY_TITLE,
+                .table_objects = &.{ "NLevels", "OneWayFreqs", "CrossTabFreqs", "CrossList", "List" },
+            };
+            const routed = try router.route(a, out.items[listing_start..]) orelse
+                return failGap(cx.diags, 0, "PROC FREQ: an output block of this request is not identified for ODS SELECT/EXCLUDE or TRACE", .{});
+            out.shrinkRetainingCapacity(listing_start);
+            try out.appendSlice(a, routed);
+        } else if (drop_listing) out.shrinkRetainingCapacity(listing_start);
         var heading: std.ArrayList(u8) = .empty;
         if (out.items.len > listing_start) if (cx.listing_titles) |titles| {
             if (bc.len > 0 and group.rep != null) {
@@ -1061,9 +1098,31 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
         try flush(a, out, b);
     }
 }
-fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options) !void {
-    if (tab.dimensions.len == 1) return renderOne(a, out, tab, req);
-    if (req.list) return renderList(a, out, tab, req, opts.zeros);
+/// Requests whose every listing block carries an ODS object mark. The other
+/// options produce tables that are not identified yet (exact tests, risk
+/// analyses, TEST statement tables, agreement details, common risk
+/// differences, score listings); routing them would attribute their text to
+/// a neighbouring object.
+fn routable(req: Request, opts: Options) bool {
+    const s = req.stratified;
+    const ag = s.agreement;
+    return req.exact.families.count() == 0 and !req.risk.any() and !req.scorout and
+        @as(u8, @bitCast(opts.tests.requests)) == 0 and !opts.agreement_tests.kappa and !opts.agreement_tests.weighted_kappa and
+        !s.mantel_fleiss and !s.qor and !s.i2 and !s.gail_simon and !s.common.enabled and
+        !ag.ac1 and !ag.pabak and !ag.details and !ag.weighted_details and !ag.print_weights and ag.null_kappa == null and ag.null_weighted == null;
+}
+/// `request` is the 1-based number of the table request (ODS path `TableN`).
+fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, request: usize) !void {
+    if (tab.dimensions.len == 1) {
+        try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "1:{d}:Table{d}", .{ request, request }));
+        try renderOne(a, out, tab, req);
+        return ods_marks.object(a, out, "OneWayFreqs");
+    }
+    if (req.list) {
+        try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "2:{d}:Table{d}", .{ request, request }));
+        try renderList(a, out, tab, req, opts.zeros);
+        return ods_marks.object(a, out, "List");
+    }
     const n = tab.dimensions.len;
     const nr = tab.dimensions[n - 2].levels.len;
     const nc = tab.dimensions[n - 1].levels.len;
@@ -1077,10 +1136,18 @@ fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: 
         };
         if (hidden) continue;
         number += 1;
+        try ods_marks.mark(a, out, .scope, try tableScope(a, request, if (n > 2) number else 0));
         if (number > 1) try out.append(a, '\n');
         const slice = try tab.slice(a, stratum);
         if (req.crosslist) try renderCross(a, out, slice, req, number, opts.zeros) else try renderGrid(a, out, slice, req, opts.formchar, if (n > 2) number else 0, opts.zeros);
+        try ods_marks.object(a, out, if (req.crosslist) "CrossList" else "CrossTabFreqs");
     }
+}
+/// ODS scope of a crosstabulation: `Table2`, or `Table1of2` for stratum 1 of
+/// a multiway request (SAS 9.4 M9 ODS TRACE paths).
+fn tableScope(a: std.mem.Allocator, request: usize, stratum: usize) ![]const u8 {
+    if (stratum == 0) return std.fmt.allocPrint(a, "2:{d}:Table{d}", .{ request, request });
+    return std.fmt.allocPrint(a, "2:{d}:Table{d}of{d}", .{ request, stratum, request });
 }
 fn shown(l: table_model.Level, req: Request) bool {
     return req.missing or req.missprint or !l.missing;
@@ -1897,7 +1964,7 @@ test "STAT-FREQ-001 grid headings preserve long variable names above short level
         try ds.appendRow(&.{ .{ .num = 1 }, .{ .num = 2 } });
         var tab = try computeTable(a, &ds, &.{ 0, 1 }, null, false, false, .internal, &.{});
         var out: std.ArrayList(u8) = .empty;
-        try renderTable(a, &out, &tab, .{}, .{});
+        try renderTable(a, &out, &tab, .{}, .{}, 1);
         const heading = try std.fmt.allocPrint(a, "{s}     Enrollment\n", .{row_name});
         try std.testing.expect(std.mem.indexOf(u8, out.items, heading) != null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, "Col Pct  |2       |  Total") != null);
@@ -1920,7 +1987,7 @@ test "STAT-FREQ-004 long row levels wrap without dropping text or moving cell co
     });
     var tab = try computeTable(a, &ds, &.{ 0, 1 }, 2, false, false, .data, &.{});
     var out: std.ArrayList(u8) = .empty;
-    try renderTable(a, &out, &tab, .{}, .{});
+    try renderTable(a, &out, &tab, .{}, .{}, 1);
     for ([_][]const u8{
         "Exposure          Response(Heart Disease)",
         "High Cholesterol |     11 |      4 |     15",
@@ -1942,7 +2009,7 @@ test "CROSSLIST numeric columns do not overwrite neighboring counts" {
     try ds.appendRow(&.{ .{ .num = 20 }, .{ .num = 4 }, .{ .num = 4 } });
     var tab = try computeTable(a, &ds, &.{ 0, 1 }, 2, false, false, .internal, &.{});
     var out: std.ArrayList(u8) = .empty;
-    try renderTable(a, &out, &tab, .{ .crosslist = true, .expected = true, .deviation = true, .cellchi2 = true, .pearsonres = true, .stdres = true }, .{});
+    try renderTable(a, &out, &tab, .{ .crosslist = true, .expected = true, .deviation = true, .cellchi2 = true, .pearsonres = true, .stdres = true }, .{}, 1);
     var lines = std.mem.splitScalar(u8, out.items, '\n');
     var found = false;
     while (lines.next()) |row| {
@@ -2043,6 +2110,8 @@ pub fn analysisStrata(a: std.mem.Allocator, table: *const Table) ![]usize {
 }
 
 const AnalysisState = struct {
+    /// 1-based position of the table request in the step (ODS path `TableN`).
+    request_number: usize = 0,
     simulation_seed: u64 = 1,
     noted_newcombe: bool = false,
     /// "EQUAL test does not use the MARGIN= value": once per step for
@@ -2057,7 +2126,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
     const a = cx.arena;
     const requested_tests = exact_public.asymptoticTests(req, opts.tests.requests);
     if (tab.negative) {
-        if (!opts.noprint and !req.noprint) try renderTable(a, out, tab, req, opts);
+        if (!opts.noprint and !req.noprint) try renderTable(a, out, tab, req, opts, analysis.request_number);
         return; // The existing BY/table path already reported the negative-weight note.
     }
     if (tab.dimensions.len == 1) {
@@ -2080,12 +2149,20 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result);
         try risk_render.render(a, &body, risk_report);
         try body.appendSlice(a, exact_tables.odds_listing);
-        if (!req.noprint) try renderOne(a, out, tab, req) else if (body.items.len > 0 and req.procedure_title) try out.appendSlice(a, ONEWAY_TITLE);
+        try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "1:{d}:Table{d}", .{ analysis.request_number, analysis.request_number }));
+        if (!req.noprint) {
+            try renderOne(a, out, tab, req);
+            try ods_marks.object(a, out, "OneWayFreqs");
+        } else if (body.items.len > 0 and req.procedure_title) {
+            try out.appendSlice(a, ONEWAY_TITLE);
+            try ods_marks.mark(a, out, .title, "");
+        }
         try out.appendSlice(a, body.items);
         const sample_size = if (result.goodness_of_fit) |gof| gof.total else risk_report.sample_size;
         if (sample_size) |total| {
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSample Size = {s}\n", .{try freqText(a, total)}));
             if (!req.missing) try appendFreqMissing(a, out, tab.missing);
+            try ods_marks.mark(a, out, .footer, "");
         }
         return;
     }
@@ -2179,9 +2256,11 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             else
                 "\nTable is empty. No statistics are computed.\n");
         }
+        try ods_marks.mark(a, out, .scope, try tableScope(a, analysis.request_number, if (n > 2) number else 0));
         if (number > 1) try out.append(a, '\n');
         if (!req.noprint) {
             if (req.crosslist) try renderCross(a, out, sl, req, number, opts.zeros) else try renderGrid(a, out, sl, req, opts.formchar, if (n > 2) number else 0, opts.zeros);
+            try ods_marks.object(a, out, if (req.crosslist) "CrossList" else "CrossTabFreqs");
         }
         if (body.items.len > 0) {
             const row_name = tab.dimensions[n - 2].name;
@@ -2195,9 +2274,12 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 if (req.noprint) try out.appendSlice(a, TWOWAY_TITLE);
                 try out.appendSlice(a, try std.fmt.allocPrint(a, "\nStatistics for Table of {s} by {s}\n", .{ row_name, col_name }));
             }
+            // TABLES NOPRINT already decided about the procedure title.
+            try ods_marks.mark(a, out, .header, if (req.noprint) "1" else "");
             try out.appendSlice(a, body.items);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSample Size = {s}\n", .{try freqText(a, if (excluded_control) 0 else sl.total)}));
             if (!req.missing) try appendFreqMissing(a, out, if (excluded_control) sl.missing + sl.total else sl.missing);
+            try ods_marks.mark(a, out, .footer, "");
         }
     }
     if (!opts.noprint) {
@@ -2212,6 +2294,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         var summary: std.ArrayList(u8) = .empty;
         try strat_exec.renderSummary(a, &summary, stratified, req.stratified, stratScope(req, opts), req.scores);
         if (summary.items.len > 0) {
+            try ods_marks.mark(a, out, .scope, try tableScope(a, analysis.request_number, 0));
             try out.appendSlice(a, SUMMARY_PAGE);
             try out.appendSlice(a, TWOWAY_TITLE);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSummary Statistics for {s} by {s}\n", .{ tab.dimensions[n - 2].name, tab.dimensions[n - 1].name }));
@@ -2220,8 +2303,10 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 for (tab.dimensions[0 .. n - 2]) |dim| try out.appendSlice(a, try std.fmt.allocPrint(a, " {s}", .{dim.name}));
                 try out.append(a, '\n');
             }
+            try ods_marks.mark(a, out, .header, "1");
             try out.appendSlice(a, summary.items);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nTotal Sample Size = {s}\n", .{try freqText(a, tab.total)}));
+            try ods_marks.mark(a, out, .footer, "");
         }
     }
 }

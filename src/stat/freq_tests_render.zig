@@ -5,6 +5,7 @@ const parse = @import("freq_tests_parse.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const Error = @import("../diag.zig").Error;
+const ods_marks = @import("../ods_listing.zig");
 fn text(a: A, out: *Out, s: []const u8) Error!void {
     try out.appendSlice(a, s);
 }
@@ -55,12 +56,14 @@ pub fn goodnessOfFit(a: A, out: *Out, result: k.GoodnessOfFit, opts: parse.Optio
     try pair(a, out, "DF", result.pearson.df, false);
     try pair(a, out, "Pr > ChiSq", result.pearson.p, true);
     if (opts.lrchi) {
+        try ods_marks.object(a, out, "OneWayChiSq");
         try text(a, out, try std.fmt.allocPrint(a, "\nLikelihood Ratio Chi-Square Test\nfor {s}\n\n", .{hypothesis}));
         try pair(a, out, "Chi-Square", result.likelihood_ratio.statistic, false);
         try pair(a, out, "DF", result.likelihood_ratio.df, false);
         try pair(a, out, "Pr > ChiSq", result.likelihood_ratio.p, true);
     }
     if (result.sparse and opts.warn.display) try warningFootnote(a, out, result.small_percent, exact_comparison);
+    try ods_marks.object(a, out, if (opts.lrchi) "OneWayLRChiSq" else "OneWayChiSq");
 }
 fn chiRow(a: A, out: *Out, label: []const u8, result: k.Test) Error!void {
     try pad(a, out, label, 30, false);
@@ -89,6 +92,7 @@ pub fn contingency(a: A, out: *Out, result: k.ChiSquare, opts: parse.Options, fi
     try coefficient(a, out, "Contingency Coefficient", result.contingency);
     try coefficient(a, out, "Cramer's V", result.cramer_v);
     if (result.sparse and opts.warn.display) try warningFootnote(a, out, result.small_percent, exact_comparison);
+    try ods_marks.object(a, out, "ChiSq");
     if (result.fisher) |f| try fisher(a, out, f, first_cell);
 }
 pub fn fisher(a: A, out: *Out, f: k.Fisher, first_cell: f64) Error!void {
@@ -98,6 +102,7 @@ pub fn fisher(a: A, out: *Out, f: k.Fisher, first_cell: f64) Error!void {
     try pair(a, out, "Right-sided Pr >= F", f.right, true);
     try pair(a, out, "Table Probability (P)", f.probability, true);
     try pair(a, out, "Two-sided Pr <= P", f.two_sided, true);
+    try ods_marks.object(a, out, "FishersExact");
 }
 fn measureRow(a: A, out: *Out, label: []const u8, m: k.Measure, cl: bool) Error!void {
     try pad(a, out, label, 36, false);
@@ -157,6 +162,7 @@ pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, pol
             try out.append(a, '\n');
         }
     }
+    try ods_marks.object(a, out, "Measures");
 }
 pub fn risks(a: A, out: *Out, r: k.Risks, alpha: f64) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\nOdds Ratio and Relative Risks\n\nStatistic                        Value       {d}% Confidence Limits\n------------------------------------------------------------------\n", .{100 * (1 - alpha)}));
@@ -175,6 +181,7 @@ pub fn risks(a: A, out: *Out, r: k.Risks, alpha: f64) Error!void {
         try text(a, out, "\n");
     }
     if (missing) try text(a, out, "\nOne or more statistics not computed -- zero cell.\n");
+    try ods_marks.object(a, out, "RelativeRisks");
 }
 
 test "FEAT-freq-tests renderer retains automatic Fisher and requested TEST output" {

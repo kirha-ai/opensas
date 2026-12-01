@@ -78,6 +78,12 @@ pub const Listing = struct {
         return self.overall == .select or self.overall == .exclude or self.destination == .select or self.destination == .exclude;
     }
 
+    /// A SELECT list is in effect. SAS then drops the output that belongs to
+    /// no object (PROC FREQ sample-size lines); an EXCLUDE list keeps it.
+    pub fn selecting(self: Listing) bool {
+        return self.overall == .select or self.destination == .select;
+    }
+
     /// STAT-ODSSEL-001: every name in the active SELECT/EXCLUDE lists is a
     /// statistical graph, which the native graphics output routes itself.
     pub fn onlyGraphs(self: Listing) bool {
@@ -250,6 +256,178 @@ const identities = [_]Identity{
     .{ .name = "FitQuantiles", .template = "base.univariate.FitQuant", .label = "Quantiles" },
 };
 
+// PROC FREQ objects the listing routes (names, labels and templates from ODS
+// TRACE in SAS 9.4 M9). KappaStatistics is labelled per table by its producer.
+const freq_identities = [_]Identity{
+    .{ .name = "NLevels", .template = "Base.Freq.NLevels" },
+    .{ .name = "OneWayFreqs", .template = "Base.Freq.OneWayFreqs", .label = "One-Way Frequencies" },
+    .{ .name = "OneWayChiSq", .template = "Base.Freq.StatFactoid", .label = "One-Way Chi-Square Test" },
+    .{ .name = "OneWayLRChiSq", .template = "Base.Freq.StatFactoid", .label = "One-Way Likelihood Ratio Chi-Square Test" },
+    .{ .name = "CrossTabFreqs", .template = "Base.Freq.CrossTabFreqs", .label = "Cross-Tabular Freq Table" },
+    .{ .name = "List", .template = "Base.Freq.List", .label = "LIST Frequencies" },
+    .{ .name = "CrossList", .template = "Base.Freq.CrossList", .label = "Crosstabulation Table" },
+    .{ .name = "ChiSq", .template = "Base.Freq.ChiSq", .label = "Chi-Square Tests" },
+    .{ .name = "FishersExact", .template = "Base.Freq.ChisqExactFactoid", .label = "Fisher's Exact Test" },
+    .{ .name = "Measures", .template = "Base.Freq.Measures", .label = "Measures of Association" },
+    .{ .name = "RelativeRisks", .template = "Base.Freq.RelativeRisks", .label = "Relative Risk Estimates" },
+    .{ .name = "TrendTest", .template = "Base.Freq.StatFactoid", .label = "Trend Test" },
+    .{ .name = "JTTest", .template = "Base.Freq.StatFactoid", .label = "Jonckheere-Terpstra Test" },
+    .{ .name = "McNemarsTest", .template = "Base.Freq.AgreeTests", .label = "McNemar's Test" },
+    .{ .name = "SymmetryTest", .template = "Base.Freq.AgreeTests", .label = "Symmetry Test" },
+    .{ .name = "KappaStatistics", .template = "Base.Freq.Agree", .label = "Kappa Statistics" },
+    .{ .name = "CMH", .template = "Base.Freq.CMH", .label = "Cochran-Mantel-Haenszel Statistics" },
+    .{ .name = "CommonRelRisks", .template = "Base.Freq.CommonRelRisks", .label = "Common Relative Risk Estimates" },
+    .{ .name = "BreslowDayTest", .template = "Base.Freq.StatFactoid", .label = "Breslow-Day Test" },
+    .{ .name = "OverallKappa", .template = "Base.Freq.Agree", .label = "Overall Kappa Coefficient" },
+    .{ .name = "OverallKappas", .template = "Base.Freq.Agree", .label = "Overall Kappa Coefficients" },
+    .{ .name = "EqualKappaTest", .template = "Base.Freq.AgreeTests", .label = "Test for Equal Kappas" },
+    .{ .name = "EqualKappaTests", .template = "Base.Freq.AgreeTests", .label = "Tests for Equal Kappas" },
+    .{ .name = "CochransQ", .template = "Base.Freq.AgreeTests", .label = "Cochran's Q" },
+};
+
+/// Boundary marks for a listing whose blocks pass through several buffers
+/// before they reach the output (PROC FREQ renders statistics into a body
+/// that is placed under a header later). While `marking` is on, a producer
+/// ends each block with a mark; `Router` then keeps or drops the text between
+/// marks and strips every mark. With `marking` off nothing is written, so an
+/// unfiltered listing is unchanged.
+pub var marking: bool = false;
+const mark_open = '\x01';
+const mark_close = '\x02';
+pub const MarkKind = enum(u8) {
+    /// The text since the previous mark is the named output object.
+    object = 'O',
+    /// Scope of the following objects, `kind:request:scope`: `1:2:Table2` for
+    /// a one-way table, `2:2:Table1of2` for a crosstabulation of request 2.
+    scope = 'P',
+    /// BY-group heading, kept when anything of the group is kept.
+    by = 'B',
+    /// Statistics header, kept with the first statistics object after it.
+    /// Payload `1` when the text already carries the procedure title.
+    header = 'H',
+    /// The procedure title alone (a table suppressed by TABLES NOPRINT).
+    title = 'T',
+    /// Sample-size footer of the statistics.
+    footer = 'F',
+};
+pub fn mark(a: std.mem.Allocator, out: *std.ArrayList(u8), kind: MarkKind, payload: []const u8) !void {
+    if (!marking) return;
+    try out.append(a, mark_open);
+    try out.append(a, @intFromEnum(kind));
+    try out.appendSlice(a, payload);
+    try out.append(a, mark_close);
+}
+/// End of the block of output object `name`.
+pub fn object(a: std.mem.Allocator, out: *std.ArrayList(u8), name: []const u8) !void {
+    try mark(a, out, .object, name);
+}
+/// As `object`, with a label that depends on the table (ODS TRACE `Label:`).
+pub fn objectLabeled(a: std.mem.Allocator, out: *std.ArrayList(u8), name: []const u8, label: []const u8) !void {
+    if (!marking) return;
+    try mark(a, out, .object, try std.fmt.allocPrint(a, "{s}|{s}", .{ name, label }));
+}
+
+pub const Router = struct {
+    listing: *const Listing,
+    /// `Freq` or `Freq.ByGroup2`.
+    base: []const u8,
+    oneway_title: []const u8,
+    twoway_title: []const u8,
+    table_objects: []const []const u8,
+
+    /// Returns the routed text, or null when text follows the last mark: a
+    /// block that no producer identified cannot be routed.
+    pub fn route(self: Router, a: std.mem.Allocator, text: []const u8) !?[]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        var scope: []const u8 = "";
+        var one_way = false;
+        var pending_by: ?[]const u8 = null;
+        var pending_header: ?[]const u8 = null;
+        var header_titled = false;
+        var request: []const u8 = "";
+        var titled = false;
+        var statistics_kept: usize = 0;
+        var traced: std.ArrayList([]const u8) = .empty;
+        var carry: []const u8 = "";
+        var at: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, text, at, mark_open)) |open| {
+            const close = std.mem.indexOfScalarPos(u8, text, open, mark_close) orelse return null;
+            const chunk = try std.mem.concat(a, u8, &.{ carry, text[at..open] });
+            carry = "";
+            const payload = text[open + 2 .. close];
+            at = close + 1;
+            switch (@as(MarkKind, @enumFromInt(text[open + 1]))) {
+                .scope => {
+                    var parts = std.mem.splitScalar(u8, payload, ':');
+                    one_way = eq(parts.first(), "1");
+                    const number = parts.next() orelse "";
+                    scope = parts.rest();
+                    // The procedure title opens each table request once.
+                    if (!eq(number, request)) titled = false;
+                    request = number;
+                    pending_header = null;
+                    statistics_kept = 0;
+                    traced.clearRetainingCapacity();
+                    carry = chunk;
+                },
+                .by => pending_by = chunk,
+                .header => {
+                    pending_header = chunk;
+                    header_titled = payload.len > 0 and payload[0] == '1';
+                    statistics_kept = 0;
+                },
+                .title => {
+                    titled = true;
+                    carry = chunk;
+                },
+                .footer => {
+                    if (statistics_kept > 0 and !self.listing.selecting()) try out.appendSlice(a, chunk);
+                },
+                .object => {
+                    const bar = std.mem.indexOfScalar(u8, payload, '|');
+                    const name = if (bar) |i| payload[0..i] else payload;
+                    const path = if (scope.len > 0) try std.fmt.allocPrint(a, "{s}.{s}.{s}", .{ self.base, scope, name }) else try std.fmt.allocPrint(a, "{s}.{s}", .{ self.base, name });
+                    if (!self.listing.accepts(path)) continue;
+                    if (pending_by) |heading| {
+                        try out.appendSlice(a, heading);
+                        pending_by = null;
+                    }
+                    var is_table = false;
+                    for (self.table_objects) |table| is_table = is_table or eq(table, name);
+                    if (!is_table) {
+                        // Statistics without their table still open with the
+                        // procedure title the table would have carried.
+                        const needs_title = !titled and !(pending_header != null and header_titled);
+                        if (needs_title) try out.appendSlice(a, if (one_way) self.oneway_title else self.twoway_title);
+                        if (pending_header) |header| {
+                            try out.appendSlice(a, header);
+                            pending_header = null;
+                        }
+                        statistics_kept += 1;
+                    }
+                    titled = true;
+                    try out.appendSlice(a, chunk);
+                    var seen = false;
+                    for (traced.items) |old| seen = seen or eq(old, path);
+                    if (!seen) {
+                        try traced.append(a, path);
+                        const known_object = freqIdentity(name);
+                        try self.listing.traceObject(a, name, if (bar) |i| payload[i + 1 ..] else if (known_object) |o| o.label else null, if (known_object) |o| o.template else null, path);
+                    }
+                },
+            }
+        }
+        if (std.mem.trim(u8, text[at..], " \n").len != 0) return null;
+        try out.appendSlice(a, carry);
+        try out.appendSlice(a, text[at..]);
+        return out.items;
+    }
+};
+fn freqIdentity(name: []const u8) ?Identity {
+    for (freq_identities) |obj| if (eq(name, obj.name)) return obj;
+    return null;
+}
+
 fn identity(name: []const u8) ?Identity {
     for (identities) |obj| if (eq(name, obj.name)) return obj;
     return null;
@@ -265,6 +443,7 @@ fn known(name: []const u8) bool {
     for (candisc_names) |n| if (eq(name, n)) return true;
     for(npar_names) |n| if(eq(name,n)) return true;
     if (@import("stat/genmod_ods.zig").known(name)) return true;
+    if (freqIdentity(name) != null) return true;
     if (eq(name, "Position")) return true; // STAT-CONTENTS-001: PROC CONTENTS VARNUM table
     if (@import("stat/calis_groups.zig").known(name)) return true; // STAT-CALIS-003
     return identity(name) != null or @import("stat/graph_ods.zig").known(name);

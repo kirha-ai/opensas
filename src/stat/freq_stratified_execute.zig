@@ -12,6 +12,7 @@ const risk = @import("freq_risk.zig");
 const exact = @import("freq_exact_distribution.zig");
 const callbacks = @import("freq_stratified_exact.zig");
 const Value = @import("../value.zig").Value;
+const ods_marks = @import("../ods_listing.zig");
 const A = std.mem.Allocator;
 pub const Scope = struct {
     /// Already formatted by existing BY code; never re-sort or reinterpret it.
@@ -315,16 +316,24 @@ pub fn jointMatrices(a: A, report: Report) diag.Error![]@import("freq_tests.zig"
 /// PROC NOPRINT does. Caller interleaves renderStratum with existing table grids.
 pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Options, scope: Scope) diag.Error!void {
     if (s.total <= 0) return;
-    if (options.trend and s.trend_eligible) try r.ordered(a, out, s.trend, false);
-    if (options.jt) try r.ordered(a, out, s.jt, true);
+    if (options.trend and s.trend_eligible) {
+        try r.ordered(a, out, s.trend, false);
+        try ods_marks.object(a, out, "TrendTest");
+    }
+    if (options.jt) {
+        try r.ordered(a, out, s.jt, true);
+        try ods_marks.object(a, out, "JTTest");
+    }
     if (!options.agreement.enabled or s.scored.matrix.rows != s.scored.matrix.cols or s.scored.matrix.rows < 2) return;
     const ag = options.agreement;
     const two = s.scored.matrix.rows == 2;
     if (two) try r.mcnemar(a, out, s.symmetry, ag.null_ratio, ag.restore) else try r.chiSquare(a, out, "Symmetry Test", s.symmetry, ag.restore);
+    try ods_marks.object(a, out, if (two) "McNemarsTest" else "SymmetryTest");
     if (ag.restore) {
         try r.kappa(a, out, "Simple Kappa Coefficient", if (s.simple) |v| v.coefficient else null, scope.alpha, true);
         if (!two) try r.kappa(a, out, "Weighted Kappa Coefficient", if (s.weighted) |v| v.coefficient else null, scope.alpha, true);
     } else try r.kappaStatistics(a, out, s.simple, s.weighted, !two, scope.alpha);
+    try ods_marks.objectLabeled(a, out, "KappaStatistics", if (two) "Simple Kappa Coefficient" else "Kappa Statistics");
     if (s.details) |details| {
         if (ag.pabak) try r.kappa(a, out, "P-B Adjusted Kappa", details.pabak, scope.alpha, ag.restore);
         if (ag.ac1) try r.kappa(a, out, "Chance-Corrected AC1", details.ac1, scope.alpha, ag.restore);
@@ -347,9 +356,16 @@ pub fn renderSummary(a: A, out: *std.ArrayList(u8), report: Report, options: p.O
             .ridit => "Ridit Scores",
             .modridit => "Modified Ridit Scores",
         });
+        try ods_marks.object(a, out, "CMH");
         if (options.mantel_fleiss) try r.mantelFleiss(a, out, report.mantel_fleiss);
-        if (report.ratios.len > 0) try r.ratios(a, out, report.ratios, scope.alpha);
-        if (report.breslow_day) |v| try r.chiSquare(a, out, if (options.bdt) "Breslow-Day-Tarone Test for\nHomogeneity of Odds Ratios\n--------------------------" else "Breslow-Day Test for\nHomogeneity of Odds Ratios\n--------------------------", if (options.bdt) v.tarone else v.unadjusted, true);
+        if (report.ratios.len > 0) {
+            try r.ratios(a, out, report.ratios, scope.alpha);
+            try ods_marks.object(a, out, "CommonRelRisks");
+        }
+        if (report.breslow_day) |v| {
+            try r.chiSquare(a, out, if (options.bdt) "Breslow-Day-Tarone Test for\nHomogeneity of Odds Ratios\n--------------------------" else "Breslow-Day Test for\nHomogeneity of Odds Ratios\n--------------------------", if (options.bdt) v.tarone else v.unadjusted, true);
+            try ods_marks.object(a, out, "BreslowDayTest");
+        }
         if (options.qor) try r.chiSquare(a, out, "Q Test for Homogeneity of Odds Ratios", report.qor, false);
         if (options.i2) try r.heterogeneity(a, out, report.i_square, if (report.qor) |v| v.df else null, scope.alpha);
     }
@@ -361,11 +377,19 @@ pub fn renderSummary(a: A, out: *std.ArrayList(u8), report: Report, options: p.O
     inline for (.{ false, true }) |weighted| {
         const pooled = if (weighted) report.pooled_weighted else report.pooled_simple;
         if (pooled) |v| {
+            // One overall kappa for 2x2 strata; larger tables add the weighted
+            // kappa and SAS names the objects in the plural.
+            const larger = report.matrices[0].rows > 2;
             try r.kappa(a, out, if (weighted) "Overall Weighted Kappa Coefficient" else "Overall Kappa Coefficient", v.coefficient, scope.alpha, options.agreement.restore);
+            try ods_marks.object(a, out, if (larger) "OverallKappas" else "OverallKappa");
             try r.chiSquare(a, out, if (weighted) "Test for Equal Weighted Kappas" else "Test for Equal Kappas", v.homogeneity, options.agreement.restore);
+            try ods_marks.object(a, out, if (larger) "EqualKappaTests" else "EqualKappaTest");
         }
     }
-    if (report.cochran) |q| try r.chiSquare(a, out, "Cochran's Q", q, options.agreement.restore);
+    if (report.cochran) |q| {
+        try r.chiSquare(a, out, "Cochran's Q", q, options.agreement.restore);
+        try ods_marks.object(a, out, "CochransQ");
+    }
 }
 pub fn listing(a: A, out: *std.ArrayList(u8), report: Report, options: p.Options, scope: Scope, score: model.Score, proc_noprint: bool) diag.Error!void {
     if (proc_noprint or report.negative_weights or report.matrices.len == 0) return;

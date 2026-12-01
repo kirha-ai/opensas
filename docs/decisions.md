@@ -107,6 +107,11 @@ these caused real regressions (see D-001).
   ODS LISTING can be closed and reopened. Overall and LISTING-specific SELECT
   and EXCLUDE lists route implemented, named procedure objects. TRACE ON/OFF
   reports producer-supplied identities and BY paths for CORR and UNIVARIATE.
+  PROC FREQ routes its frequency tables, chi-square, measures, trend, JT,
+  agreement and CMH objects the same way (paths `Freq.TableN`,
+  `Freq.TableMofN`, `Freq.ByGroupG.*`); a request with tables that are not
+  identified yet (risk analyses, exact tests, TEST statement tables) stops
+  with a gap diagnostic under a named SELECT/EXCLUDE list or TRACE.
   The ODS OUTPUT registry in `src/ods.zig` defines which typed datasets a
   procedure can produce. An unmatched output name gives a warning and leaves
   the target dataset uncreated. A documented statistical object that still
