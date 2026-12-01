@@ -21,12 +21,17 @@ what it changes.
 ## Found while fixing GitHub issues
 
 - [TODO] BUG-sysfuncifc (qa, oracle, P1 silent-wrong) — `%sysfunc(ifc(2=2,yes,no))` returns `no` with only a NOTE and status 0; SAS returns `yes` (found at GH#64, reproduced 2026-11-30). (likely: src/macro.zig %sysfunc argument evaluation)
-- [TODO] BUG-best8small (qa, oracle, P2 silent-wrong) — BEST8. of 0.000012345 prints `1.235E-5`; SAS prints `0.000012` (found at GH#64). (likely: src/format.zig)
+- [TODO] BUG-bestnarrow (qa, oracle, P2 silent-wrong) — BESTw. still differs from SAS on narrow E-notation forms (width 8 and below: SAS writes `123E-7`, `12E-10`), on a few values just below 1e-4 at widths 6-7, and at widths under 6 (rest of BUG-best8small; widths 9-16 fixed). (likely: src/format.zig)
 - [TODO] BUG-leadingblanks (qa, oracle, P2 silent-wrong) — the PROC PRINT listing keeps a character value's leading blanks where SAS left-aligns it, and named PUT `y= $char10.` keeps them where SAS prints `y=2` (found at GH#64). (likely: src/proc.zig, PUT in src/exec.zig)
 - [TODO] BUG-sqlintoprint (qa, P2) — `SELECT ... INTO` without NOPRINT prints the listing in SAS; opensas suppresses it. (likely: src/sql.zig)
 - [TODO] GAP-sysinfometa (qa, silent-wrong) — procedure outputs other than the MEANS and FREQ ones may lack the label, TYPE=, format or informat SAS attaches, so `PROC COMPARE` against a copy can read &SYSINFO lower than SAS on bits 1/2/4/8/32 (GH#68 follow-up). (likely: output data set producers in src/proc.zig, src/stat/)
 - [TODO] GAP-charlenunknown (qa) — character length is unrecorded for keyword-form MEANS output with CLASS, PROC RANK and CONTENTS OUT=, SQL computed columns, ARRAY `$w` elements and similar; `PROC COMPARE` then warns and sets bit 16 although the data sets may be identical (GH#68 follow-up). (likely: those producers)
 - [TODO] GAP-comparemore (qa, oracle) — unsorted ID input and `ID ... NOTSORTED/DESCENDING`, BY-variable SYSINFO bits and `METHOD=RELATIVE(delta)` are fail-loud; SAS resets &SYSINFO when the next step is read, opensas later; OUT= layout differs (SAS: DIF rows by default, `_TYPE_ _OBS_` first). (likely: src/proc.zig runCompare, src/macro.zig)
+- [DOING @dev7] BUG-datefnshift (qa, oracle, P1 silent-wrong; user-approved) — SAS 9.4 M9 vs opensas, start 15JAN2020: `intnx('year.3',d,0,'s')`, `'month2.2'`, `'year2.13'` give 21929 vs 21564; `intnx('weekday3',d,0)` 21929 vs 21928 and `(d,1,'e')` 21936 vs 21935; `intnx('weekday','29FEB2020'd,1,'s')` 21976 vs 21977; fractional start with 's' (`'month',21929.2,0` keeps .2; `'second',100.75,1` 101.75 vs 101); `intnx('month',d,1e10)` must be missing with a note; `intck('day',21929.9999,21931.9,'c')` 1 vs 2. (likely: src/datefns.zig)
+- [TODO] BUG-floorfuzz (qa, oracle, P3 silent-wrong) — SAS FLOOR/CEIL/INT fit `floor(x+1e-12)` / `ceil(x-1e-12)`; opensas snaps when `|x-round(x)|<1e-12`, so they differ exactly at the boundary (`floor(-1e-12)` 0 vs -1; `floor(1000-1.01e-12)` 1000 vs 999). FUZZ() follows another rule, not fitted. (likely: src/functions.zig fuzzInt)
+- [TODO] BUG-arraynameassign (qa, P2 silent-wrong) — `r = 1;` where `r` is an array name runs silently; SAS: ERROR Illegal reference to the array r. (likely: src/parser.zig, src/exec.zig)
+- [TODO] GAP-arrayinitneg (qa, P2) — `array a[2] _temporary_ (1 -2);` fails with "An expression is not a valid initial value": a negative value after another is parsed as subtraction. (likely: src/parser.zig)
+- [TODO] GAP-puttrailingat (qa, P3) — `put x @;` (trailing-@ line hold) is unsupported and fails loud. (likely: src/exec.zig)
 
 ---
 
