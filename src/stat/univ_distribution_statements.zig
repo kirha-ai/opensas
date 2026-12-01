@@ -151,6 +151,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             endpoint_labels = true;
             if (t[i.*].tag != .eq) continue;
         }
+        if (@import("univ_traditional_options.zig").documentedHistogramGap(key)) return proc.failGap(d, 0, "UNIVARIATE: HISTOGRAM option {s} is not supported", .{key});
         if (t[i.*].tag != .eq) return d.fail(error.ParseError, 0, "UNIVARIATE: unsupported HISTOGRAM option {s}", .{key});
         i.* += 1;
         if (try layout.text(d, t, i, key)) continue;
