@@ -174,7 +174,9 @@ test "gamma threshold iteration reproduces SAS M9 iterates from a supplied start
     for (points) |point| {
         const result = fit(&x, start, .{ .tolerance = point.alphadelta, .maxiter = 100 });
         try std.testing.expectEqual(Status.converged, result.status);
-        try std.testing.expectApproxEqRel(point.distance, x[0] - result.theta, 1e-9);
+        // The distance is a difference of values near 100; digamma and
+        // trigamma rounding reaches it at about 2e-9.
+        try std.testing.expectApproxEqRel(point.distance, x[0] - result.theta, 1e-8);
         try std.testing.expectApproxEqRel(point.alpha, result.alpha, 1e-9);
         try std.testing.expectApproxEqRel(point.sigma, result.sigma, 1e-9);
     }
