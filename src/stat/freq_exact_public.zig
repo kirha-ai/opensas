@@ -243,9 +243,19 @@ fn oddsRatioMarginTooLarge(m: anytype) bool {
     const limit: f64 = 2147483647;
     return c[0] + c[1] > limit or c[2] + c[3] > limit or c[0] + c[2] > limit or c[1] + c[3] > limit;
 }
-fn warnFractional(d: *diag.Diagnostics, f: parse.Family) diag.Error!void {
-    if (f == .fisher) return d.report(.warning, 0, "Fisher's exact test cannot be computed when there are noninteger frequencies.", .{});
-    try d.report(.warning, 0, "PROC FREQ EXACT {s} cannot be computed when there are noninteger frequencies.", .{@tagName(f)});
+// M9 writes one warning for the whole step, whatever the number of tables,
+// strata or BY groups with noninteger frequencies; integer tables in the same
+// step keep their exact results. The wording depends on the requested
+// statistics (29 M9 steps): Fisher alone has its own text, any statistic
+// with exact confidence limits adds "and confidence limits".
+fn warnFractional(d: *diag.Diagnostics, families: parse.Families, warned: *bool) diag.Error!void {
+    if (warned.*) return;
+    warned.* = true;
+    if (families.count() == 1 and families.contains(.fisher))
+        return d.report(.warning, 0, "Fisher's exact test cannot be computed when there are noninteger frequencies.", .{});
+    const limits = families.contains(.oddsratio) or families.contains(.relrisk) or families.contains(.riskdiff) or
+        families.contains(.comor) or families.contains(.binomial) or families.contains(.measures);
+    try d.report(.warning, 0, "Exact p-values{s} cannot be computed when there are noninteger frequencies.", .{if (limits) " and confidence limits" else ""});
 }
 
 pub const Tables = struct {
@@ -260,7 +270,7 @@ pub const Tables = struct {
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
 };
-pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
+pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, warned_fractional: *bool, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
     var limits: Tables = .{};
     if (req.exact.families.count() == 0) return limits;
     var total: f64 = 0;
@@ -315,7 +325,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
         const result = runFamily(a, m, f, c) catch |err| {
             if (err == error.OutOfMemory) return err;
             if (fractionalCounts(m.counts)) {
-                try warnFractional(d, f);
+                try warnFractional(d, req.exact.families, warned_fractional);
                 continue;
             }
             return d.fail(error.ExecError, 0, "PROC FREQ EXACT {s}: invalid counts, scores, or reference distribution", .{@tagName(f)});
@@ -438,7 +448,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
     return limits;
 }
 
-pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64) diag.Error!@import("ods_freq_exact_strata.zig").Results {
+pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64, warned_fractional: *bool) diag.Error!@import("ods_freq_exact_strata.zig").Results {
     var tables: @import("ods_freq_exact_strata.zig").Results = .{};
     if (!req.exact.families.contains(.comor) and !req.exact.families.contains(.eqor)) return tables;
     const n = tab.dimensions.len;
@@ -473,7 +483,7 @@ pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, re
                 if (fractionalCounts(m.counts)) break true;
             } else false;
             if (!fractional) return d.fail(error.ExecError, 0, "PROC FREQ EXACT: invalid stratified reference distribution", .{});
-            try warnFractional(d, f);
+            try warnFractional(d, req.exact.families, warned_fractional);
             continue;
         };
         switch (result) {
