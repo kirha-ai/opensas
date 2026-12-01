@@ -13,6 +13,9 @@ const strata = @import("freq_stratified_execute.zig");
 const strat = @import("freq_stratified.zig");
 const risk = @import("freq_risk.zig");
 const functions = @import("../functions.zig");
+const risk_parse = @import("freq_risk_parse.zig");
+const risk_exec = @import("freq_risk_execute.zig");
+const risk_infer = @import("freq_risk_inference.zig");
 const Test = kernels.Test;
 
 pub const Option = enum { n, nmiss, all, chisq, pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, measures, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, riskdiff, riskdiff1, riskdiff2, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, relrisk, rror, rrc1, rrc2, trend, jt, agree, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmh, cmh1, cmh2, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, binomial };
@@ -87,11 +90,14 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     const measures_ok = stats.measures and !stats.measures_only_implied;
     var available: Atoms = .empty;
     if (stats.chisq) available.setUnion(chisq_atoms);
-    if (measures_ok) available.setUnion(measure_atoms);
+    // A TEST statement computes the measures without the MEASURES option,
+    // and SAS writes them; the odds ratio and relative risks need MEASURES
+    // or RELRISK.
+    if (stats.measures) available.setUnion(measure_atoms);
     if (measures_ok or req.risk.relative_risk != null) available.setUnion(risk_atoms);
     if (stats.plcorr) available.insert(.plcorr);
     if (req.risk.difference != null) available.setUnion(difference_atoms);
-    if (req.risk.binomial != null) available.insert(.bin);
+    if (req.risk.binomial != null and one) available.insert(.bin);
     const across = req.stratified;
     if (across.trend) available.insert(.trend);
     if (across.jt) available.insert(.jt);
@@ -103,7 +109,18 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     var dropped = false;
     var options = spec.requested.iterator();
     while (options.next()) |option| {
-        const atoms = atomsOf(option);
+        var atoms = atomsOf(option);
+        // RISKDIFF(NORISKS) leaves the difference of the analysed column in
+        // the RISKDIFF group (SAS 9.4 M9); single statistics are unaffected.
+        if (req.risk.difference) |rd| if (rd.norisks) switch (option) {
+            .riskdiff => {
+                atoms = .empty;
+                if (rd.both_columns or rd.column == 0) atoms.insert(.rdif1);
+                if (rd.both_columns or rd.column == 1) atoms.insert(.rdif2);
+            },
+            .riskdiff1, .riskdiff2 => return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT RISKDIFF1/RISKDIFF2 with RISKDIFF(NORISKS) is not implemented", .{}),
+            else => {},
+        };
         if (atoms.count() != 0 and atoms.intersectWith(available).count() == 0) dropped = true;
         wanted.setUnion(atoms);
     }
@@ -125,25 +142,12 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
             return proc.failGap(cx.diags, 0, "PROC FREQ: this OUTPUT statistic for a one-way table is not implemented", .{});
         atoms = atoms.intersectWith(one_way);
     }
-    // The risk and binomial variables below are the default Wald and exact
-    // results. Suboptions that change the analysis (CL=, CORRECT, tests,
-    // LEVEL=, VAR=) alter the variables SAS writes and are not verified.
-    if (atoms.intersectWith(difference_atoms).count() != 0) {
-        const rd = req.risk.difference.?;
-        if (rd.cls.len != 0 or rd.correct or rd.tests() or rd.common or rd.method != .wald)
-            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of RISKDIFF with suboptions is not implemented", .{});
-    }
-    var null_proportion: f64 = 0.5;
-    if (atoms.contains(.bin)) {
-        const bin = req.risk.binomial.?;
-        const first_level = switch (bin.level) {
-            .number => |number| number == 1,
-            .value => false,
-        };
-        if (bin.cls.len != 0 or bin.correct or bin.noninf or bin.sup or bin.equiv or bin.variance != null or !first_level)
-            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of BINOMIAL with suboptions is not implemented", .{});
-        null_proportion = bin.p;
-    }
+    // RISKDIFF suboptions (CL=, tests, METHOD=, COMMON) leave the OUTPUT
+    // variables as they are; CORRECT applies the continuity correction to
+    // the Wald limits. BINOMIAL follows LEVEL=, P=, VAR=, CORRECT and the
+    // CL= types (SAS 9.4 M9).
+    const risk_correct = if (req.risk.difference) |rd| rd.correct else false;
+    const binomial: ?risk_parse.Request = if (atoms.contains(.bin)) req.risk.binomial.? else null;
     // TEST statement: the tested measures and kappas carry their limits and
     // the asymptotic test (E0_, Z_, PL_, PR_, P2_).
     var tested: Atoms = .empty;
@@ -151,14 +155,7 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     inline for (.{ .{ m.gamma, Atom.gamma }, .{ m.tau_b, Atom.kentb }, .{ m.tau_c, Atom.stutc }, .{ m.somers_cr, Atom.smdcr }, .{ m.somers_rc, Atom.smdrc }, .{ m.pearson, Atom.pcorr }, .{ m.spearman, Atom.scorr }, .{ tests.kappa, Atom.kappa }, .{ tests.weighted_kappa, Atom.wtkap } }) |pair|
         if (pair[0]) tested.insert(pair[1]);
     tested = tested.intersectWith(atoms);
-    if (m.polychoric and atoms.contains(.plcorr))
-        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the TEST PLCORR results is not implemented", .{});
-    // MEASURES computed only because TEST asked for one of them: what SAS
-    // writes for an OUTPUT measure then is not verified.
-    if (stats.measures and stats.measures_only_implied and wanted.intersectWith(measure_atoms).count() != 0)
-        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of a TEST statement measure without the MEASURES option is not implemented", .{});
-    if (stats.cl and atoms.contains(.plcorr))
-        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT PLCORR with CL is not implemented", .{});
+    if (m.polychoric and atoms.contains(.plcorr)) tested.insert(.plcorr);
     if (dropped) try cx.diags.report(.warning, 0, "Statistics that are not requested in the TABLES statement cannot be included in the OUTPUT data set.", .{});
     const a = cx.arena;
     const name = spec.name orelse blk: {
@@ -185,7 +182,7 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (report_n) try column(ds, "N", if (one) "Number of Subjects" else "Number of Subjects in the Stratum");
     if (spec.requested.contains(.nmiss)) try column(ds, "NMISS", "Number of Missing Subjects");
     const writer = try a.create(Writer);
-    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .null_proportion = null_proportion, .tested = tested };
+    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .tested = tested, .risk_correct = risk_correct, .binomial = binomial, .diags = cx.diags };
     return writer;
 }
 fn column(ds: *data.Dataset, name: []const u8, label: []const u8) !void {
@@ -246,6 +243,8 @@ const Record = struct {
     counts: ?[]const f64 = null,
     stratum: ?strata.Stratum = null,
     summary: ?strata.Report = null,
+    /// Index of the BINOMIAL event level, null when LEVEL= matched none.
+    event: ?usize = null,
 };
 
 pub const Writer = struct {
@@ -260,8 +259,15 @@ pub const Writer = struct {
     warning: bool,
     multiway: bool,
     one: bool,
-    null_proportion: f64,
     tested: Atoms = .empty,
+    /// RISKDIFF(CORRECT): continuity-corrected Wald limits.
+    risk_correct: bool = false,
+    /// The BINOMIAL request when its variables are written.
+    binomial: ?risk_parse.Request = null,
+    /// Index of the BINOMIAL event level of the table being appended.
+    event: ?usize = null,
+    bin_columns: usize = 0,
+    diags: *diag.Diagnostics,
     binary: bool = false,
     /// A square table larger than 2x2 (Bowker's test and weighted kappa).
     larger_square: bool = false,
@@ -295,7 +301,59 @@ pub const Writer = struct {
                 else => null,
             };
         };
-        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .counts = if (counts) |c| try a.dupe(f64, c) else null, .stratum = stratum });
+        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .counts = if (counts) |c| try a.dupe(f64, c) else null, .stratum = stratum, .event = self.event });
+    }
+    /// The CL= entry that produces limits of `method`; without CL= the Wald
+    /// and exact (Clopper-Pearson) limits are written.
+    fn binLimit(self: *const Writer, method: risk_parse.Method) ?risk_parse.CL {
+        const request = self.binomial orelse return null;
+        if (request.cls.len == 0) return if (method == .wald or method == .exact) .{ .method = method } else null;
+        for (request.cls) |cl| if (cl.method == method) return cl;
+        return null;
+    }
+    /// Proportion of the event level, the requested limits and the test of
+    /// H0: p = P= (VAR=, CORRECT as in the listing).
+    fn binValues(self: *Writer, row: *std.ArrayList(Value), record: Record) !void {
+        const a = self.ds.arena;
+        const request = self.binomial.?;
+        var total: f64 = 0;
+        if (record.counts) |c| for (c) |x| {
+            total += x;
+        };
+        const sample: ?risk.Binomial = if (record.counts) |c| (if (record.event != null and record.event.? < c.len and total > 0) risk.Binomial{ .success = c[record.event.?], .total = total } else null) else null;
+        const s = sample orelse return row.appendNTimes(a, Value.missing, self.bin_columns);
+        const estimate = risk.proportion(s, self.alpha, request.correct) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return row.appendNTimes(a, Value.missing, self.bin_columns),
+        };
+        try row.append(a, optional(estimate.estimate));
+        try row.append(a, optional(estimate.se));
+        // A corrected Wald limit also corrects the test, as in the listing.
+        var correct = request.correct;
+        for (bin_limits) |kind| if (self.binLimit(kind.method)) |cl| {
+            if (cl.method == .wald and cl.correct) correct = true;
+            // Fractional counts have no exact, Blaker or mid-p limits.
+            const whole = s.success == @floor(s.success) and s.total == @floor(s.total);
+            const interval: risk.Interval = if (!whole and (cl.method == .exact or cl.method == .blaker or cl.method == .midp)) .{} else risk_exec.binomialInterval(a, self.diags, s, cl, request.correct, self.alpha) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => risk.Interval{},
+            };
+            try row.append(a, optional(interval.lower));
+            try row.append(a, optional(interval.upper));
+        };
+        const analysis: ?risk_infer.Analysis = risk_infer.binomial(s, .{ .equality = request.p }, request.variance orelse .null_value, self.alpha, correct) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => null,
+        };
+        if (analysis) |v| {
+            const t = v.lower;
+            const left = (t.z orelse 0) <= 0;
+            try row.append(a, optional(t.se));
+            try row.append(a, optional(t.z));
+            try row.append(a, if (left) optional(t.left) else Value.missing);
+            try row.append(a, if (left) Value.missing else optional(t.right));
+            try row.append(a, optional(v.p));
+        } else try row.appendNTimes(a, Value.missing, 5);
     }
     fn tableAtoms(self: *const Writer) Atoms {
         return self.atoms.differenceWith(summary_atoms);
@@ -354,7 +412,18 @@ pub const Writer = struct {
             .smdrc => try measureColumns(ds, "SMDRC", "Somers' D R|C", self.cl, self.tested.contains(.smdrc)),
             .pcorr => try measureColumns(ds, "PCORR", "Pearson Correlation", self.cl, self.tested.contains(.pcorr)),
             .scorr => try measureColumns(ds, "SCORR", "Spearman Correlation", self.cl, self.tested.contains(.scorr)),
-            .plcorr => try measureColumns(ds, "PLCORR", "Polychoric Correlation", false, false),
+            .plcorr => {
+                const tested = self.tested.contains(.plcorr);
+                try measureColumns(ds, "PLCORR", "Polychoric Correlation", self.cl or tested, false);
+                if (tested) {
+                    try column(ds, "Z_PLCORR", "Standardized (Z) Polychoric Correlation");
+                    try column(ds, "PL_PLCORR", "P-value, Polychoric Corr (Left-sided)");
+                    try column(ds, "PR_PLCORR", "P-value, Polychoric Corr (Right-sided)");
+                    try column(ds, "P2_PLCORR", "P-value, Polychoric Corr (Two-sided)");
+                    try column(ds, "LR_PLCORR", "LR Chi-Square, Polychoric Corr");
+                    try column(ds, "PLR_PLCORR", "P-value, LR Chi-Square, Polychoric Corr");
+                }
+            },
             .lamcr => try measureColumns(ds, "LAMCR", "Lambda Asymmetric C|R", self.cl, false),
             .lamrc => try measureColumns(ds, "LAMRC", "Lambda Asymmetric R|C", self.cl, false),
             .lamdas => try measureColumns(ds, "LAMDAS", "Lambda Symmetric", self.cl, false),
@@ -413,17 +482,19 @@ pub const Writer = struct {
             .lgrrc2 => try riskColumns(ds, "LGRRC2", "Logit Adjusted Col2 Relative Risk", "Logit Adj Col2 Rel Risk"),
             .bdchi => try chiColumns(ds, "BDCHI", "DF_BDCHI", "Breslow-Day Chi-Square", "DF for Breslow-Day Chi-Square", "P-value for Breslow-Day Chi-Square"),
             .bin => {
+                const before = ds.columns.items.len;
                 try column(ds, "_BIN_", "Binomial Proportion P");
                 try column(ds, "E_BIN", "ASE of Binomial Proportion");
-                try column(ds, "L_BIN", "Lower CL, Binomial Proportion");
-                try column(ds, "U_BIN", "Upper CL, Binomial Proportion");
-                try column(ds, "XL_BIN", "Exact Lower CL, Binomial Proportion");
-                try column(ds, "XU_BIN", "Exact Upper CL, Binomial Proportion");
+                for (bin_limits) |kind| if (self.binLimit(kind.method) != null) {
+                    try column(ds, kind.lower, kind.lower_label);
+                    try column(ds, kind.upper, kind.upper_label);
+                };
                 try column(ds, "E0_BIN", "H0 ASE of Binomial Proportion");
                 try column(ds, "Z_BIN", "Standardized (Z) Binomial Proportion");
                 try column(ds, "PL_BIN", "P-value, Binomial P (Left-sided)");
                 try column(ds, "PR_BIN", "P-value, Binomial P (Right-sided)");
                 try column(ds, "P2_BIN", "P-value, Binomial P (Two-sided)");
+                self.bin_columns = ds.columns.items.len - before;
             },
         };
         for (self.records.items) |record| {
@@ -476,7 +547,22 @@ pub const Writer = struct {
                         try sidedValues(a, &row, v.null_se, v.z, v.p_one, v.p_two);
                     }
                 },
-                .plcorr => try measureValues(a, &row, if (result.polychoric) |v| v.coefficient else null, false),
+                .plcorr => {
+                    const tested = self.tested.contains(.plcorr);
+                    const coefficient: ?kernels.Measure = if (result.polychoric) |v| v.coefficient else null;
+                    try measureValues(a, &row, coefficient, self.cl or tested);
+                    if (tested) {
+                        const v = coefficient orelse kernels.Measure{};
+                        try row.append(a, optional(v.z));
+                        const left = (v.z orelse 0) < 0;
+                        try row.append(a, if (left) optional(v.p_one) else Value.missing);
+                        try row.append(a, if (left) Value.missing else optional(v.p_one));
+                        try row.append(a, optional(v.p_two));
+                        const lr: ?Test = if (result.polychoric) |pc| pc.likelihood_ratio else null;
+                        try row.append(a, if (lr) |t| .{ .num = t.statistic } else Value.missing);
+                        try row.append(a, if (lr) |t| .{ .num = t.p } else Value.missing);
+                    }
+                },
                 .lamcr, .lamrc, .lamdas, .ucr, .urc, .u => {
                     const m: ?kernels.Measure = if (result.nominal) |v| switch (atom) {
                         .lamcr => v.lambda_cr,
@@ -505,37 +591,17 @@ pub const Writer = struct {
                         .rsk22 => .{ .success = c[3], .total = c[2] + c[3] },
                         else => .{ .success = c[1] + c[3], .total = c[0] + c[1] + c[2] + c[3] },
                     } else null;
-                    try proportionValues(a, &row, sample, self.alpha);
+                    try proportionValues(a, &row, sample, self.alpha, self.risk_correct);
                 },
                 .rdif1, .rdif2 => {
-                    const estimate: ?risk.Estimate = if (record.counts) |c| risk.difference(.{ .cells = c[0..4].* }, if (atom == .rdif1) .first else .second, self.alpha, false) catch |err| switch (err) {
+                    const estimate: ?risk.Estimate = if (record.counts) |c| risk.difference(.{ .cells = c[0..4].* }, if (atom == .rdif1) .first else .second, self.alpha, self.risk_correct) catch |err| switch (err) {
                         error.OutOfMemory => return error.OutOfMemory,
                         else => null,
                     } else null;
                     const e = estimate orelse risk.Estimate{};
                     for ([_]?f64{ e.estimate, e.se, e.limits.lower, e.limits.upper }) |x| try row.append(a, optional(x));
                 },
-                .bin => {
-                    // Proportion of the first level, its Wald and exact
-                    // (Clopper-Pearson) limits and the test of H0: p = P=.
-                    var total: f64 = 0;
-                    if (record.counts) |c| for (c) |x| {
-                        total += x;
-                    };
-                    const sample: ?risk.Binomial = if (record.counts) |c| (if (c.len > 0 and total > 0) risk.Binomial{ .success = c[0], .total = total } else null) else null;
-                    try proportionValues(a, &row, sample, self.alpha);
-                    if (sample) |v| {
-                        const p0 = self.null_proportion;
-                        const e0 = @sqrt(p0 * (1 - p0) / v.total);
-                        const z = (v.proportion() - p0) / e0;
-                        const one_sided = functions.distCdf(.normal, -@abs(z), &.{});
-                        try row.append(a, .{ .num = e0 });
-                        try row.append(a, .{ .num = z });
-                        try row.append(a, if (z < 0) optional(one_sided) else Value.missing);
-                        try row.append(a, if (z < 0) Value.missing else optional(one_sided));
-                        try row.append(a, if (one_sided) |v1| Value{ .num = 2 * v1 } else Value.missing);
-                    } else try row.appendNTimes(a, Value.missing, 5);
-                },
+                .bin => try self.binValues(&row, record),
                 .trend, .jt => {
                     // The one-sided p-value is stored on the side of the
                     // statistic; the other side is missing.
@@ -571,6 +637,23 @@ pub const Writer = struct {
         }
     }
 };
+/// Limit pairs of the binomial proportion, in the order SAS 9.4 M9 writes
+/// them whatever the order of the CL= list.
+const BinLimit = struct { method: risk_parse.Method, lower: []const u8, upper: []const u8, lower_label: []const u8, upper_label: []const u8 };
+fn binLimitOf(comptime method: risk_parse.Method, comptime infix: []const u8, comptime name: []const u8) BinLimit {
+    return .{ .method = method, .lower = "L" ++ infix ++ "_BIN", .upper = "U" ++ infix ++ "_BIN", .lower_label = "Lower CL" ++ name ++ ", Binomial Proportion", .upper_label = "Upper CL" ++ name ++ ", Binomial Proportion" };
+}
+const bin_limits = [_]BinLimit{
+    binLimitOf(.wald, "", ""),
+    .{ .method = .exact, .lower = "XL_BIN", .upper = "XU_BIN", .lower_label = "Exact Lower CL, Binomial Proportion", .upper_label = "Exact Upper CL, Binomial Proportion" },
+    binLimitOf(.ac, "_AC", " (Agresti-Coull)"),
+    binLimitOf(.blaker, "_BK", " (Blaker)"),
+    binLimitOf(.jeffreys, "_J", " (Jeffreys)"),
+    binLimitOf(.lr, "_LR", " (Likelihood Ratio)"),
+    binLimitOf(.logit, "_LG", " (Logit)"),
+    binLimitOf(.midp, "_MP", " (Mid-p)"),
+    binLimitOf(.wilson, "_W", " (Wilson)"),
+};
 fn proportionColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []const u8) !void {
     try column(ds, "_" ++ name ++ "_", label);
     try column(ds, "E_" ++ name, "ASE of " ++ label);
@@ -586,9 +669,9 @@ fn differenceColumns(ds: *data.Dataset, comptime name: []const u8, comptime labe
     try column(ds, "U_" ++ name, "Upper CL, " ++ label);
 }
 /// Proportion, ASE, Wald limits and exact (Clopper-Pearson) limits.
-fn proportionValues(a: std.mem.Allocator, row: *std.ArrayList(Value), sample: ?risk.Binomial, alpha: f64) !void {
+fn proportionValues(a: std.mem.Allocator, row: *std.ArrayList(Value), sample: ?risk.Binomial, alpha: f64, correct: bool) !void {
     const s = sample orelse return row.appendNTimes(a, Value.missing, 6);
-    const wald = risk.proportion(s, alpha, false) catch |err| switch (err) {
+    const wald = risk.proportion(s, alpha, correct) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return row.appendNTimes(a, Value.missing, 6),
     };
@@ -630,10 +713,10 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
         .lrchi, .ajchi, .mhchi, .fisher, .rror, .rrc1, .rrc2 => try row.appendNTimes(a, Value.missing, 3),
         .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => try row.appendNTimes(a, Value.missing, 6),
         .rdif1, .rdif2 => try row.appendNTimes(a, Value.missing, 4),
-        .bin => try row.appendNTimes(a, Value.missing, 11),
+        .bin => try row.appendNTimes(a, Value.missing, w.bin_columns),
         .phi, .contgy, .cramv => try row.append(a, Value.missing),
         .gamma, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .lamcr, .lamrc, .lamdas, .ucr, .urc, .u => try row.appendNTimes(a, Value.missing, if (w.tested.contains(atom)) 9 else if (w.cl) 4 else 2),
-        .plcorr => try row.appendNTimes(a, Value.missing, 2),
+        .plcorr => try row.appendNTimes(a, Value.missing, if (w.tested.contains(.plcorr)) 10 else if (w.cl) 4 else 2),
         .trend, .jt => try row.appendNTimes(a, Value.missing, 5),
         .mcnem => try row.appendNTimes(a, Value.missing, 2),
         .tsymm => try row.appendNTimes(a, Value.missing, 3),

@@ -2158,7 +2158,10 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         var body: std.ArrayList(u8) = .empty;
         const exact_one_way = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi);
         const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = exact_one_way, .defer_goodness_of_fit = exact_one_way }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
-        if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
+        if (writer) |w| {
+            if (req.risk.binomial) |bin| w.event = risk_exec.binomialLevel((try riskTable(a, tab, scored, true, false)).row_labels, bin.level);
+            try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
+        }
         // SAS skips risk analysis when PROC NOPRINT has no output request.
         // Existing test-family NOPRINT execution remains independent above.
         var active = req;

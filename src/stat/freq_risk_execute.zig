@@ -248,6 +248,26 @@ pub fn execute(a: A, d: *diag.Diagnostics, table: Table, options: p.Options, alp
     return executeResolved(a, d, table, &resolved, alpha);
 }
 
+/// Index of the BINOMIAL event level among the displayed levels, null when
+/// LEVEL= names no level of the table.
+pub fn binomialLevel(labels: []const []const u8, level: p.Level) ?usize {
+    switch (level) {
+        .number => |n| return if (n >= 1 and n <= labels.len) n - 1 else null,
+        .value => |v| {
+            // M9 matches the argument in the width of the longest displayed level.
+            var width: usize = 0;
+            for (labels) |label| width = @max(width, label.len);
+            const key = std.mem.trimEnd(u8, v[0..@min(v.len, width)], " ");
+            for (labels, 0..) |label, i| if (std.mem.eql(u8, key, std.mem.trimEnd(u8, label, " "))) return i;
+            return null;
+        },
+    }
+}
+/// Confidence limits of a binomial proportion by one CL= method.
+pub fn binomialInterval(a: A, d: *diag.Diagnostics, s: k.Binomial, cl: p.CL, correct: bool, alpha: f64) diag.Error!k.Interval {
+    var b = Builder{ .a = a, .d = d, .alpha = alpha };
+    return binLimits(&b, s, cl, correct);
+}
 /// The one-way caller shares the resolved event and valid tests with EXACT.
 pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Options, alpha: f64) diag.Error!r.Report {
     if (!options.any()) return .{};
@@ -264,14 +284,10 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
                     options.binomial = null;
                     return .{};
                 } else n - 1,
-                .value => |v| blk: {
-                    // M9 matches the argument in the width of the longest displayed level.
+                .value => |v| binomialLevel(table.row_labels, req.level) orelse {
                     var width: usize = 0;
                     for (table.row_labels) |label| width = @max(width, label.len);
-                    const shown = v[0..@min(v.len, width)];
-                    const key = std.mem.trimEnd(u8, shown, " ");
-                    for (table.row_labels, 0..) |label, i| if (std.mem.eql(u8, key, std.mem.trimEnd(u8, label, " "))) break :blk i;
-                    try d.recoverableErr(0, "BINOMIAL LEVEL='{s}' is not found for variable {s}.", .{ shown, table.name });
+                    try d.recoverableErr(0, "BINOMIAL LEVEL='{s}' is not found for variable {s}.", .{ v[0..@min(v.len, width)], table.name });
                     options.binomial = null;
                     return .{};
                 },
