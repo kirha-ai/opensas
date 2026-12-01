@@ -28,8 +28,6 @@ TABLE scores with numeric missing
               Total          38       56       66      160
                           23.75    35.00    41.25   100.00
 
-Statistics for Table of x by y
-
 Scores for Table of x by y
 Score Type = TABLE
 
@@ -48,6 +46,8 @@ Column Scores
 10          10
 20          20
 30          30
+
+Statistics for Table of x by y
 
 Statistic                     DF       Value      Prob
 ------------------------------------------------------
@@ -133,8 +133,6 @@ RANK scores with numeric missing
               Total          38       56       66      160
                           23.75    35.00    41.25   100.00
 
-Statistics for Table of x by y
-
 Scores for Table of x by y
 Score Type = RANK
 
@@ -153,6 +151,8 @@ Column Scores
 10        19.5
 20        66.5
 30       127.5
+
+Statistics for Table of x by y
 
 Statistic                     DF       Value      Prob
 ------------------------------------------------------
