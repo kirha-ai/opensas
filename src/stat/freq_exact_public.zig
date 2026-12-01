@@ -192,7 +192,7 @@ fn interval(a: A, out: *Out, name: []const u8, ci: anytype, alpha: f64) diag.Err
     const level = try @import("freq_risk_render.zig").confidence(a, alpha);
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\nExact Confidence Limits\n{s}% Lower Conf Limit  {s}\n{s}% Upper Conf Limit  {s}\n", .{ name, level, try boundText(a, ci.lower), level, try boundText(a, ci.upper) }));
 }
-fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u32, n: u32, c: exec.Config) diag.Error!void {
+fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u64, n: u64, c: exec.Config) diag.Error!void {
     if (!request.noninf and !request.sup and !request.equiv) return;
     const exact = @import("freq_exact.zig");
     const control = exact.Control{ .context = c.budget.context, .expired = c.budget.expired };
@@ -414,7 +414,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
             },
             .binomial => |b| {
                 try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
-                if (req.risk.binomial) |request| try binomialHypotheses(a, out, request, try @import("freq_exact.zig").integerCount(m.counts[c.event_index]), try @import("freq_exact.zig").integerCount(total), c);
+                if (req.risk.binomial) |request| try binomialHypotheses(a, out, request, try @import("freq_exact.zig").wideCount(m.counts[c.event_index]), try @import("freq_exact.zig").wideCount(total), c);
             },
             .interval => |ci| {
                 limits.odds_ratio = ci;

@@ -12,6 +12,16 @@ pub fn integerCount(value: f64) Error!u32 {
     if (!std.math.isFinite(value) or value < 0 or value > std.math.maxInt(u32) or @floor(value) != value) return error.ExecError;
     return @intFromFloat(value);
 }
+/// Counts for the binomial kernels, which sum only the terms near the observed
+/// count and so are not tied to the 32-bit range. 2^53 is the last count a
+/// frequency stored in binary64 can still distinguish from its neighbour.
+pub fn wideCount(value: f64) Error!u64 {
+    if (!std.math.isFinite(value) or value < 0 or value > 9007199254740992 or @floor(value) != value) return error.ExecError;
+    return @intFromFloat(value);
+}
+/// A binomial tail visits about sqrt(n) terms. Past this many the sum stops
+/// and reports exhaustion (n above roughly 1e12) instead of running unbounded.
+const binomial_term_limit: u64 = 1 << 24;
 pub const Tails = struct { point: f64, left: f64, right: f64 };
 pub const Binomial = struct { tails: Tails, one_sided: f64, two_sided: f64, mid_p: f64, limits: Interval };
 pub const BinomialResult = union(enum) { complete: Binomial, exhausted };
@@ -29,10 +39,10 @@ fn validAlpha(alpha: f64) bool {
     return std.math.isFinite(alpha) and alpha > 0 and alpha < 1;
 }
 /// Stirling's remainder log(n!) - (n+1/2)log(n) + n - log(2*pi)/2.
-fn factorialRemainder(n: u32) f64 {
+fn factorialRemainder(n: u64) f64 {
     const x: f64 = @floatFromInt(n);
     if (n < 10) {
-        var factorial: u32 = 1;
+        var factorial: u64 = 1;
         for (2..@as(usize, n) + 1) |i| factorial *= @intCast(i);
         return @log(@as(f64, @floatFromInt(factorial))) - (x + 0.5) * @log(x) + x - 0.5 * @log(@as(f64, 2 * std.math.pi));
     }
@@ -73,7 +83,7 @@ pub fn poissonDeviance(x: f64, mean: f64, delta: f64) f64 {
 }
 
 /// Log probability of k successes for 0 < p < 1, including an empty split.
-pub fn binomialLogPoint(k: u32, n: u32, p: f64) f64 {
+pub fn binomialLogPoint(k: u64, n: u64, p: f64) f64 {
     const total: f64 = @floatFromInt(n);
     if (k == 0) return total * std.math.log1p(-p);
     if (k == n) return total * @log(p);
@@ -89,10 +99,10 @@ pub fn binomialLogPoint(k: u32, n: u32, p: f64) f64 {
 /// Inclusive binomial tails. Start at the observed mass and sum away from
 /// the mode. Ratios decrease on that side, so a geometric series bounds
 /// the unvisited mass. The opposite inclusive tail excludes only strict mass.
-pub fn binomialTails(k: u32, n: u32, p: f64) Error!Tails {
+pub fn binomialTails(k: u64, n: u64, p: f64) Error!Tails {
     return (try binomialTailsControlled(k, n, p, .{})).?;
 }
-pub fn binomialTailsControlled(k: u32, n: u32, p: f64, control: Control) Error!?Tails {
+pub fn binomialTailsControlled(k: u64, n: u64, p: f64, control: Control) Error!?Tails {
     if (n == 0 or k > n or !std.math.isFinite(p) or p < 0 or p > 1) return error.ExecError;
     if (control.stopped()) return null;
     if (p == 0) return .{ .point = if (k == 0) 1 else 0, .left = 1, .right = if (k == 0) 1 else 0 };
@@ -111,8 +121,11 @@ pub fn binomialTailsControlled(k: u32, n: u32, p: f64, control: Control) Error!?
     var relative: f64 = 1;
     var beyond: f64 = 0;
     var compensation: f64 = 0;
+    var visited: u64 = 0;
     while (i > 0) : (i -= 1) {
         if (control.stopped()) return null;
+        visited += 1;
+        if (visited > binomial_term_limit) return null;
         const x: f64 = @floatFromInt(i);
         const ratio = x / (total - x + 1) * odds;
         relative *= ratio;
@@ -131,10 +144,10 @@ pub fn binomialTailsControlled(k: u32, n: u32, p: f64, control: Control) Error!?
 /// inversion. Exact binomial two-sided p is twice the smaller inclusive tail,
 /// unlike Fisher's probability ordering. The separately reported binomial
 /// mid-p adjusts the one-sided value; the ordinary p-values remain unchanged.
-pub fn binomial(k: u32, n: u32, p0: f64, alpha: f64, midp: bool) Error!Binomial {
+pub fn binomial(k: u64, n: u64, p0: f64, alpha: f64, midp: bool) Error!Binomial {
     return (try binomialControlled(k, n, p0, alpha, midp, .{})).complete;
 }
-pub fn binomialControlled(k: u32, n: u32, p0: f64, alpha: f64, midp: bool, control: Control) Error!BinomialResult {
+pub fn binomialControlled(k: u64, n: u64, p0: f64, alpha: f64, midp: bool, control: Control) Error!BinomialResult {
     if (!validAlpha(alpha)) return error.ExecError;
     if (control.stopped()) return .exhausted;
     const tails = (try binomialTailsControlled(k, n, p0, control)) orelse return .exhausted;
@@ -147,7 +160,7 @@ pub fn binomialControlled(k: u32, n: u32, p0: f64, alpha: f64, midp: bool, contr
 /// Exact NI/TOST limits invert each one-sided test at alpha, hence nominal
 /// confidence 1-2*alpha. Keep the full 0<alpha<1 SAS option range; discreteness
 /// can leave overlapping limits even when nominal confidence is nonpositive.
-pub fn binomialOneSidedLimits(k: u32, n: u32, alpha: f64, control: Control) Error!OddsResult {
+pub fn binomialOneSidedLimits(k: u64, n: u64, alpha: f64, control: Control) Error!OddsResult {
     if (n == 0 or k > n or !validAlpha(alpha)) return error.ExecError;
     if (control.stopped()) return .exhausted;
     var limits = Interval{ .lower = 0, .upper = 1 };
@@ -156,7 +169,7 @@ pub fn binomialOneSidedLimits(k: u32, n: u32, alpha: f64, control: Control) Erro
     return .{ .complete = limits };
 }
 
-fn binomialLimitControlled(k: u32, n: u32, target: f64, midp: bool, lower: bool, control: Control) Error!?f64 {
+fn binomialLimitControlled(k: u64, n: u64, target: f64, midp: bool, lower: bool, control: Control) Error!?f64 {
     if (control.stopped()) return null;
     if ((lower and k == n) or (!lower and k == 0)) {
         const log_tail = @log(if (midp) 2 * target else target) / @as(f64, @floatFromInt(n));
@@ -605,4 +618,23 @@ test "exact binomial high alpha one-sided limits match SAS" {
         try std.testing.expectApproxEqAbs(lo, result.lower, 0.00005);
         try std.testing.expectApproxEqAbs(hi, result.upper, 0.00005);
     }
+}
+
+// 3000020000 of 6000000000 at P=.5. Reference values from a 40-digit sum of
+// the 471793 significant terms: right tail 0.30279281560954013, point
+// 9.0148500116905e-6. SAS 9.4 M9 sums every term in binary64 and reports
+// XPR_BIN=0.30278590251325 and XPT_BIN=9.0148423985805E-6 (2e-5 relative, the
+// same 0.3028 in the listing); its XU_BIN=0.50001598492978 agrees fully.
+test "binomial tails and limits beyond the 32-bit range" {
+    const t = std.testing;
+    const b = try binomial(3_000_020_000, 6_000_000_000, 0.5, 0.05, false);
+    try t.expectApproxEqRel(@as(f64, 0.30279281560954013), b.tails.right, 1e-13);
+    try t.expectApproxEqRel(@as(f64, 9.0148500116905e-6), b.tails.point, 1e-12);
+    try t.expectApproxEqRel(@as(f64, 0.30278590251325), b.tails.right, 3e-5);
+    try t.expectApproxEqRel(@as(f64, 0.50001598492978), b.limits.upper, 1e-11);
+    try t.expect(b.limits.lower > 0.49999 and b.limits.lower < 0.5000033);
+    try t.expectEqual(@as(u64, 9007199254740992), try wideCount(9007199254740992));
+    try t.expectError(error.ExecError, wideCount(0.5));
+    // About sqrt(n) terms would be needed here: a bounded, reported stop.
+    try t.expect((try binomialTailsControlled(3_000_000_000_000_000, 6_000_000_000_000_000, 0.4999999, .{})) == null);
 }

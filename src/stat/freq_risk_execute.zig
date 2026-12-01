@@ -262,11 +262,15 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
             var rows: std.ArrayList(r.Row) = .empty;
             const cls = if (req.cls.len == 0) &[_]p.CL{.{ .method = .exact }} else req.cls;
             var integer_counts = true;
-            for (table.counts) |v| if (!integer(v)) {
-                integer_counts = false;
-            };
+            // Clopper-Pearson limits are beta quantiles and need no 32-bit
+            // range; SAS prints them for a total of 5000000009.
+            var whole_counts = true;
+            for (table.counts) |v| {
+                if (!integer(v)) integer_counts = false;
+                if (!(std.math.isFinite(v) and v >= 0 and v <= 9007199254740992 and v == @floor(v))) whole_counts = false;
+            }
             for (cls) |cl| {
-                if (cl.method == .exact and !integer_counts) continue;
+                if (cl.method == .exact and !whole_counts) continue;
                 if (cl.method == .blaker and !integer_counts) {
                     for (table.counts) |v| if (v > std.math.maxInt(u32)) return p.gap(d, 0, "Blaker limits for oversized counts");
                     try d.report(.note, 0, "Blaker confidence limits for the binomial proportion cannot be computed when there are noninteger frequencies.", .{});
