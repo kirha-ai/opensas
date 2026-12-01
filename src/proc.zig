@@ -4897,12 +4897,14 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     try extra.configureRounding(arena, diags, cds, acols.items, vars.items.len > 0);
     if (wcol != null and (histograms.items.len > 0 or distribution_plots.items.len > 0)) return diags.fail(error.ParseError, 0, "A WEIGHT variable cannot be used together with a CDFPLOT, HISTOGRAM, PPPLOT, PROBPLOT, or QQPLOT statement.", .{});
     try extra.applyAll(arena, wcol != null);
-    try extra.inference.validate(diags, wcol != null, vardef == .df, acols.items.len);
+    // SAS 9.4 notes, in this order, ahead of the option diagnostics.
+    if (wcol == null and (vardef == .wdf or vardef == .wgt)) try diags.note(0, "VARDEF=WEIGHT or VARDEF=WDF specified but no WEIGHT variable given; WEIGHT of 1 assumed for each observation.", .{});
+    if (vardef == .wdf or vardef == .wgt) try diags.note(0, "The skewness and kurtosis are set to missing for VARDEF=WGT or WDF.", .{});
+    try extra.inference.validate(diags, wcol != null, vardef == .df, acols.items.len, pctldef != 5);
 
-    // SAS computes weighted percentiles with definition 5 only — say so rather
-    // than silently honoring PCTLDEF= on the weighted path (BUG-univpctldef).
-    if (wcol != null and pctldef != 5)
-        diags.warn(toks[0].line, "PROC UNIVARIATE: PCTLDEF= is ignored with a WEIGHT statement — weighted percentiles use Definition 5", .{}) catch {};
+    // SAS computes weighted percentiles with definition 5 only; validate()
+    // above says so in SAS's words rather than silently honoring PCTLDEF=
+    // on the weighted path (BUG-univpctldef).
 
 
     var overflow = try univ.calculationFailure(cx, cds, acols.items, ccols.items, obcols.items, wcol, vardef, if (wcol == null) pctldef else 5, &extra, outputs.items, noprint);
@@ -5139,12 +5141,20 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         tstat = (s.mean - mu0) / (s.std / @sqrt(s.sumw)); // F1: test against MU0=
         tp = @import("stat/univ_inference.zig").tProbability(tstat, nf - 1);
     }
-    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Tests for Location: Mu0={d}\n\n", .{mu0}));
-    try out.appendSlice(arena, "Test           -Statistic-    -----p Value------\n\n");
-    try testLine(arena, out, "Student's t", "t", tstat, "Pr > |t|", tp);
+    // Student's t needs VARDEF=DF: under any other divisor real SAS 9.4 leaves
+    // the row out, and with a WEIGHT statement (no sign or signed-rank test)
+    // it then prints no Tests for Location table at all.
+    const student = vardef == .df;
     const univ_ods = @import("stat/ods_univariate.zig");
-    var location = try univ_ods.locationTable(opts.ods);
-    if (location) |*tbl| try univ_ods.locationRow(tbl, "Student's t", "t", tstat, "Pr > |t|", tp, mu0);
+    var location = if (student or wcol == null) try univ_ods.locationTable(opts.ods) else null;
+    if (student or wcol == null) {
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Tests for Location: Mu0={d}\n\n", .{mu0}));
+        try out.appendSlice(arena, "Test           -Statistic-    -----p Value------\n\n");
+    }
+    if (student) {
+        try testLine(arena, out, "Student's t", "t", tstat, "Pr > |t|", tp);
+        if (location) |*tbl| try univ_ods.locationRow(tbl, "Student's t", "t", tstat, "Pr > |t|", tp, mu0);
+    }
     if (wcol == null) {
         // Observations equal to Mu0 are dropped (SAS); the sign of (x−Mu0) feeds
         // the sign test, average ranks of |x−Mu0| the signed-rank test (F1).

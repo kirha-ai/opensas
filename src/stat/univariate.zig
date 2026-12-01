@@ -755,7 +755,7 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
             };
             // SAS orders normal limits before distribution-free limits, each
             // lower group before upper, independently of source option order.
-            if (wc != null and spec.cis.items.len > 0) try cx.diags.warn(0, "UNIVARIATE: confidence intervals for percentiles are not computed with WEIGHT", .{});
+            if (wc != null and spec.cis.items.len > 0) try cx.diags.warn(0, "Confidence intervals for percentiles are not computed when a WEIGHT statement is used.", .{});
             for ([_]bool{ false, true }) |dfci| for (spec.cis.items) |ci| {
                 if (wc != null) continue;
                 if (ci.df != dfci) continue;

@@ -78,15 +78,27 @@ pub const Options = struct {
         }
         return false;
     }
-    pub fn validate(self: *Options, d: *diag.Diagnostics, weighted: bool, df: bool, vars: usize) diag.Error!void {
+    pub fn validate(self: *Options, d: *diag.Diagnostics, weighted: bool, df: bool, vars: usize, pctldef_given: bool) diag.Error!void {
         if (self.location.len > 1 and self.location.len != vars) return d.fail(error.ParseError, 0, "UNIVARIATE: MU0 list must match VAR list", .{});
+        // The texts and their order are real SAS 9.4's (see
+        // tests/corpus/stat_base_univ_option_diagnostics.sas).
+        if (weighted) {
+            if (self.normal) try d.note(0, "NORMAL option not allowed with a WEIGHT statement.", .{});
+            if (self.loccount) try d.note(0, "LOCCOUNT option not allowed with a WEIGHT statement.", .{});
+            if (self.robustscale) try d.note(0, "ROBUSTSCALE option not allowed with a WEIGHT statement.", .{});
+            if (pctldef_given) try d.note(0, "PCTLDEF option not allowed with a WEIGHT statement.", .{});
+            if (self.trim.len > 0 or self.winsor.len > 0) try d.warn(0, "The TRIMMED= and WINSORIZED= options cannot be used with a WEIGHT statement.", .{});
+            if (self.df != null or self.normal_ci != null) try d.warn(0, "Confidence intervals for percentiles are not computed when a WEIGHT statement is used.", .{});
+        } else if (!df) {
+            if (self.normal_ci != null) try d.warn(0, "Confidence intervals for percentiles assuming normality are not computed when the value of VARDEF= is not DF.", .{});
+        }
         if (self.basic != null and !df) {
-            try d.warn(0, "UNIVARIATE: CIBASIC requires VARDEF=DF; confidence limits not computed", .{});
+            try d.warn(0, "Confidence intervals for basic parameters are not computed when the value of VARDEF= is not DF.", .{});
             self.basic = null;
         }
-        if (!df and (self.trim.len > 0 or self.winsor.len > 0)) try d.warn(0, "UNIVARIATE: trimmed/Winsorized confidence limits require VARDEF=DF", .{});
+        if (!df and !weighted and self.trim.len > 0) try d.warn(0, "Confidence intervals for trimmed means are not computed when the value of VARDEF= is not DF.", .{});
+        if (!df and !weighted and self.winsor.len > 0) try d.warn(0, "Confidence intervals for winsorized means are not computed when the value of VARDEF= is not DF.", .{});
         if (weighted) {
-            if (self.normal or self.robustscale or self.loccount or self.df != null or self.normal_ci != null or self.trim.len > 0 or self.winsor.len > 0) try d.warn(0, "UNIVARIATE: normality, rank confidence limits and robust inference not computed with WEIGHT", .{});
             self.normal = false;
             self.robustscale = false;
             self.loccount = false;
