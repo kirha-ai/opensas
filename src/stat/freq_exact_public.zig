@@ -243,6 +243,29 @@ fn oddsRatioMarginTooLarge(m: anytype) bool {
     const limit: f64 = 2147483647;
     return c[0] + c[1] > limit or c[2] + c[3] > limit or c[0] + c[2] > limit or c[1] + c[3] > limit;
 }
+/// Warnings a PROC FREQ step writes at most once, whatever the number of
+/// tables, strata and BY groups.
+pub const StepWarnings = struct {
+    fractional: bool = false,
+    relrisk_sas: bool = false,
+};
+/// D-034: exact relative risk limits are known to differ from SAS 9.4. The
+/// values are unchanged; the log says so once per step. Exact odds ratio and
+/// common odds ratio limits also differ (below 2.2e-7 relative) and, by the
+/// user's decision, carry no warning.
+fn warnRelRiskLimits(d: *diag.Diagnostics, warnings: *StepWarnings) diag.Error!void {
+    if (warnings.relrisk_sas) return;
+    warnings.relrisk_sas = true;
+    try d.report(.warning, 0, "PROC FREQ EXACT RELRISK: the exact confidence limits for the relative risk may differ from SAS 9.4.", .{});
+}
+/// A limit of 0 or infinity is structural and agrees with SAS.
+fn computedLimit(ci: anytype) bool {
+    return computedEndpoint(ci.lower) or computedEndpoint(ci.upper);
+}
+fn computedEndpoint(endpoint: ?f64) bool {
+    const value = endpoint orelse return false;
+    return std.math.isFinite(value) and value != 0;
+}
 // M9 writes one warning for the whole step, whatever the number of tables,
 // strata or BY groups with noninteger frequencies; integer tables in the same
 // step keep their exact results. The wording depends on the requested
@@ -270,7 +293,7 @@ pub const Tables = struct {
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
 };
-pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, warned_fractional: *bool, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
+pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, warnings: *StepWarnings, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
     var limits: Tables = .{};
     if (req.exact.families.count() == 0) return limits;
     var total: f64 = 0;
@@ -325,7 +348,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
         const result = runFamily(a, m, f, c) catch |err| {
             if (err == error.OutOfMemory) return err;
             if (fractionalCounts(m.counts)) {
-                try warnFractional(d, req.exact.families, warned_fractional);
+                try warnFractional(d, req.exact.families, &warnings.fractional);
                 continue;
             }
             return d.fail(error.ExecError, 0, "PROC FREQ EXACT {s}: invalid counts, scores, or reference distribution", .{@tagName(f)});
@@ -433,7 +456,10 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                         try d.report(.note, 0, "Exact {s} computations were terminated when time exceeded MAXTIME={d}.", .{ if (f == .riskdiff) "risk difference" else "relative risk", limit });
                         noted = true;
                     };
-                    if (column) |ci| try interval(a, out, try std.fmt.allocPrint(a, "{s} (Column {d})", .{ title(f), i + 1 }), ci, c.alpha);
+                    if (column) |ci| {
+                        if (f == .relrisk and computedLimit(ci)) try warnRelRiskLimits(d, warnings);
+                        try interval(a, out, try std.fmt.allocPrint(a, "{s} (Column {d})", .{ title(f), i + 1 }), ci, c.alpha);
+                    }
                 }
             },
             .barnard => |b| {
@@ -448,7 +474,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
     return limits;
 }
 
-pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64, warned_fractional: *bool) diag.Error!@import("ods_freq_exact_strata.zig").Results {
+pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64, warnings: *StepWarnings) diag.Error!@import("ods_freq_exact_strata.zig").Results {
     var tables: @import("ods_freq_exact_strata.zig").Results = .{};
     if (!req.exact.families.contains(.comor) and !req.exact.families.contains(.eqor)) return tables;
     const n = tab.dimensions.len;
@@ -483,7 +509,7 @@ pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, re
                 if (fractionalCounts(m.counts)) break true;
             } else false;
             if (!fractional) return d.fail(error.ExecError, 0, "PROC FREQ EXACT: invalid stratified reference distribution", .{});
-            try warnFractional(d, req.exact.families, warned_fractional);
+            try warnFractional(d, req.exact.families, &warnings.fractional);
             continue;
         };
         switch (result) {

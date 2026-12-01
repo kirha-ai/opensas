@@ -2124,7 +2124,7 @@ const AnalysisState = struct {
     /// Notes written by table analyses; a BY group that adds one gets the
     /// "above message" trailer.
     table_notes: usize = 0,
-    warned_fractional_exact: bool = false,
+    exact_warnings: exact_public.StepWarnings = .{},
 };
 fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, analysis: *AnalysisState, stratified: strat_exec.Report, writer: ?*stat_output.Writer, source: *const Dataset, by: []const usize, by_row: ?[]const Value) diag.Error!void {
     const a = cx.arena;
@@ -2148,7 +2148,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.executeResolved(a, cx.diags, try riskTable(a, tab, scored, true, false), &active.risk, req.statistics.alpha);
         if (req.risk.binomial != null and active.risk.binomial == null) active.exact.families.remove(.binomial);
         if (opts.noprint) return;
-        const exact_tables = try exact_public.render(a, cx.diags, &body, scored, true, active, &analysis.simulation_seed, &analysis.warned_fractional_exact, result);
+        const exact_tables = try exact_public.render(a, cx.diags, &body, scored, true, active, &analysis.simulation_seed, &analysis.exact_warnings, result);
         if (cx.capture) |capture| try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 1, exact_tables.simulations.items, req.exact, req.stratified.agreement.restore);
         if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result, exact_tables.exact_tests.get(.pchi));
         try risk_render.render(a, &body, risk_report);
@@ -2229,7 +2229,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     };
                 }
                 if (!opts.noprint) {
-                    const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, &analysis.warned_fractional_exact, result);
+                    const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
                     if (defer_fisher) if (result.chi_square) |chi| if (chi.fisher) |fisher| try stat_render.fisher(a, &body, fisher, scored.matrix.counts[0]);
                     if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null);
                     if (cx.capture) |capture| {
@@ -2290,7 +2290,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         }
     }
     if (!opts.noprint) {
-        const exact_strata = try exact_public.renderStrata(a, cx.diags, out, tab, req, analysis.simulation_seed, &analysis.warned_fractional_exact);
+        const exact_strata = try exact_public.renderStrata(a, cx.diags, out, tab, req, analysis.simulation_seed, &analysis.exact_warnings);
         if (exact_strata.common != null or exact_strata.zelen != null) if (cx.capture) |capture| {
             const title = try std.fmt.allocPrint(a, "Summary for {s} * {s}", .{ tab.dimensions[n - 2].name, tab.dimensions[n - 1].name });
             try @import("ods_freq_exact_strata.zig").publish(a, cx.diags, capture, source, by, by_row, title, stratified, exact_strata, req.statistics.alpha, req.exact);

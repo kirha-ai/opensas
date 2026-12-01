@@ -579,3 +579,45 @@ these caused real regressions (see D-001).
   estimated thresholds SAS M9 lognormal gamma Weibull" (the warning);
   tests/corpus/stat_univ_fit_weibull_threshold_profile.sas.
   [files: src/stat/univ_weibull_threshold.zig, src/stat/univ_distribution_fit.zig]
+- D-034 **FREQ EXACT CONFIDENCE LIMITS DIFFER FROM SAS 9.4 IN MEASURED WAYS:
+  RELRISK WARNS, OR AND COMOR ARE ACCEPTED SILENTLY, HUGE COUNTS STAY AN
+  ERROR** (2026-12-01, FEAT-freq-exact; user decisions). Nothing here changes
+  a value, the listing or the exit status.
+  (a) EXACT RELRISK, METHOD=SCORE, NOSCORE or SCORE2: a request that reports a
+  limit other than the structural 0 or infinity writes, once per PROC FREQ
+  step (never per table, stratum or BY group), "PROC FREQ EXACT RELRISK: the
+  exact confidence limits for the relative risk may differ from SAS 9.4."
+  No narrower condition holds. On 38 ordinary 2x2 tables at alpha=.05 every
+  finite SCORE and SCORE2 limit differed from M9 beyond 1e-12: SCORE 128 of
+  128 (26 at four decimals, largest relative difference 5.6e-4), SCORE2 134 of
+  134 (21 at four decimals). NOSCORE differed in 14 of 57 finite limits (6 at
+  four decimals) and in 6 places where M9 prints a value near 4e-6 (or its
+  reciprocal) and opensas the structural limit. On fully opposing tables
+  (0,n1;n2,0) NOSCORE and SCORE agree with M9 in about 70% of 324 limits and
+  SCORE2 in none of the finite ones. Cause: M9 inverts with a bisection that
+  stops within 1e-6 in probability and maximises the nuisance parameter with
+  an undocumented search that falls back to a 0.001 grid value on parts of
+  the range; opensas maximises as the manual defines (pp. 189-194, 205).
+  OPEN DEFECT: SCORE2 differs by up to 12.5% (0 4 / 2 2: M9 1.6911, opensas
+  1.4793). The warning marks it; it is not accepted as final.
+  (b) Exact odds ratio limits (EXACT OR, also through EXACT MEASURES) and
+  exact common odds ratio limits (EXACT COMOR) also differ from M9 and carry
+  NO warning: the user accepts these differences. M9 stops its root search
+  short of the root: 31 of 42 single-table limits and 95 of 144 stratified
+  limits differed, all between 1e-11 and 2.2e-7 relative, one visible at four
+  decimals (234.9964 against 234.9965). opensas returns the root (checked to
+  40 digits for 3 1 / 1 3). Do not add a warning for them.
+  (c) Exact requests on integer counts beyond the supported range keep
+  stopping with an ERROR (EXACT RELRISK, RISKDIFF, BARNARD and the enumerating
+  tests above a 32-bit table total), although M9 writes a "not enough memory"
+  warning and continues: the user decided the loud stop stays. Exceptions
+  already matching M9: noninteger tables warn once per step, EXACT OR warns
+  when a margin exceeds 2147483647, EXACT BINOMIAL computes up to 2**53.
+  Do NOT silence the RELRISK warning by tuning a tolerance to one table, and
+  do NOT widen it to requests without measured differences. Remove it only
+  when the M9 search is reproduced on the probe set (three pinned cases wait
+  in tests/corpus/pending/stat_freq_rr_antidiagonal_*).
+  Check: tests/corpus/stat_freq_exact_sas_divergence_warning.sas (two warning
+  steps; quiet OR over BY groups, COMOR, FISHER/PCHI/RISKDIFF/BARNARD, EQOR,
+  BINOMIAL).
+  [files: src/stat/freq_exact_public.zig, src/stat/freq.zig]
