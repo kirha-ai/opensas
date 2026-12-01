@@ -227,14 +227,14 @@ test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
     try t.expectEqual(@as(usize, 2), r.files);
     try t.expect(!logged(r.d, "RelRiskPlot") and !logged(r.d, "ORPlot"));
     // Documented but unrendered requests are loud gaps (rc 2) ...
-    for ([_][]const u8{ "relriskplot(cl=exact)", "oddsratioplot(cl=exact)", "relriskplot(exact)", "oddsratioplot(cl=midp)", "riskdiffplot", "kappaplot", "wtkappaplot", "all" }) |request| {
+    for ([_][]const u8{ "relriskplot(cl=exact)", "oddsratioplot(cl=exact)", "relriskplot(exact)", "oddsratioplot(cl=midp)", "riskdiffplot(cl=newcombe)", "kappaplot", "wtkappaplot", "all" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
         try t.expectEqual(@as(u8, 2), r.rc);
         try t.expect(logged(r.d, "PROC FREQ: unsupported"));
         try t.expectEqual(@as(usize, 0), r.files);
     }
     // ... undocumented names and values are the user's errors (rc 1).
-    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)", "relriskplot(range=(4,0.5))", "relriskplot(cldisplay=dots)", "relriskplot(cldisplay=bar 2)", "relriskplot(npanelpos=1.5)", "relriskplot(cl=agresti)" }) |request| {
+    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)", "relriskplot(range=(4,0.5))", "relriskplot(cldisplay=dots)", "relriskplot(cldisplay=bar 2)", "relriskplot(npanelpos=1.5)", "relriskplot(cl=agresti)", "riskdiffplot(logbase=2)", "riskdiffplot(cl=score)" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
         try t.expectEqual(@as(u8, 1), r.rc);
         try t.expectEqual(@as(usize, 0), r.files);
