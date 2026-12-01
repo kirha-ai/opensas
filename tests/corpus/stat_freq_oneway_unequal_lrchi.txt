@@ -1,5 +1,5 @@
 # corpus assertions
 row Exact Pr >= ChiSq 0.5815
-row Point Pr = ChiSq 0.0810
+row Exact Pr = ChiSq 0.0810
 row-count 1 Exact Pr >= ChiSq {any}
-row-count 1 Point Pr = ChiSq {any}
+row-count 1 Exact Pr = ChiSq {any}
