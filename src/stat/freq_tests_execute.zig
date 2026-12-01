@@ -73,6 +73,10 @@ pub fn resolveExpected(a: std.mem.Allocator, source: p.ExpectedSource, secondary
 fn warn(a: std.mem.Allocator, d: *diag.Diagnostics, table: Table, sparse: bool, percent: ?u8, options: p.Options, noprint: bool) diag.Error!void {
     if (!sparse or !noprint or !options.warn.log) return;
     const location = if (table.one_way and table.name != null) try std.fmt.allocPrint(a, " for the table of {s}", .{table.name.?}) else table.warning_location;
+    // With an exact chi-square test of a crosstabulation SAS 9.4 M9 words
+    // the log warning as the listing footnote does.
+    if (table.exact_chisq and !table.one_way and percent != null and location.len > 0)
+        return d.report(.warning, 0, "{d}% of the cells have expected counts less than 5,{s}. (Asymptotic) Chi-Square may not be a valid test.", .{ percent.?, location });
     try d.report(.warning, 0, "{s}", .{try render.sparseWarning(a, percent, location)});
 }
 /// Called once per one-way table or two-way stratum, AFTER table construction.

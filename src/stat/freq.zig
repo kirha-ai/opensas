@@ -2160,16 +2160,27 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = exact_one_way, .defer_goodness_of_fit = exact_one_way }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
         if (writer) |w| {
             if (req.risk.binomial) |bin| w.event = risk_exec.binomialLevel((try riskTable(a, tab, scored, true, false)).row_labels, bin.level);
-            try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
         }
         // SAS skips risk analysis when PROC NOPRINT has no output request.
         // Existing test-family NOPRINT execution remains independent above.
         var active = req;
         const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.executeResolved(a, cx.diags, try riskTable(a, tab, scored, true, false), &active.risk, req.statistics.alpha);
         if (req.risk.binomial != null and active.risk.binomial == null) active.exact.families.remove(.binomial);
-        if (opts.noprint) return;
+        if (opts.noprint) {
+            // The OUTPUT data set carries the exact results, listed or not.
+            if (writer) |w| {
+                var unlisted: std.ArrayList(u8) = .empty;
+                if (w.wantsExact()) w.exact_tables = try exact_public.render(a, cx.diags, &unlisted, scored, true, active, &analysis.simulation_seed, &analysis.exact_warnings, result);
+                try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
+            }
+            return;
+        }
         const gof_at = body.items.len;
         const exact_tables = try exact_public.render(a, cx.diags, &body, scored, true, active, &analysis.simulation_seed, &analysis.exact_warnings, result);
+        if (writer) |w| {
+            w.exact_tables = exact_tables;
+            try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
+        }
         if (result.goodness_of_fit) |gof| if (exact_one_way) {
             // The chi-square table carries the exact p-values (SAS 9.4 M9).
             var gof_text: std.ArrayList(u8) = .empty;
@@ -2233,13 +2244,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .score_display = if (req.scorout) try scoreDisplay(a, tab, scored) else null,
                     .defer_relative_risks = req.risk.difference != null or req.risk.senspec,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
-                if (writer) |w| {
-                    var analyzed: ?strat_exec.Stratum = null;
-                    for (stratified.strata) |s| if (s.id == stratum) {
-                        analyzed = s;
-                    };
-                    try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, if (scored.matrix.rows == 2 and scored.matrix.cols == 2) scored.matrix.counts else null, analyzed);
-                }
+                var exact_tables: ?exact_public.Tables = null;
                 const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), try graph.impliedRisk(a, cx, req), req.statistics.alpha);
                 if (risk_report.sections.len > 0) {
                     inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
@@ -2258,6 +2263,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 }
                 if (!opts.noprint) {
                     const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
+                    exact_tables = limits;
                     if (defer_fisher) if (result.chi_square) |chi| if (chi.fisher) |fisher| try stat_render.fisher(a, &body, fisher, scored.matrix.counts[0]);
                     if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null);
                     if (cx.capture) |capture| {
@@ -2284,6 +2290,19 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         if (s.weights != null) kappa_weights_listed = true;
                         break;
                     };
+                }
+                if (writer) |w| {
+                    // The OUTPUT data set carries the exact results, listed or not.
+                    if (opts.noprint and w.wantsExact()) {
+                        var unlisted: std.ArrayList(u8) = .empty;
+                        exact_tables = try exact_public.render(a, cx.diags, &unlisted, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
+                    }
+                    var analyzed: ?strat_exec.Stratum = null;
+                    for (stratified.strata) |s| if (s.id == stratum) {
+                        analyzed = s;
+                    };
+                    w.exact_tables = exact_tables;
+                    try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, if (scored.matrix.rows == 2 and scored.matrix.cols == 2) scored.matrix.counts else null, analyzed);
                 }
             }
         }

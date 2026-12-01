@@ -16,6 +16,9 @@ const functions = @import("../functions.zig");
 const risk_parse = @import("freq_risk_parse.zig");
 const risk_exec = @import("freq_risk_execute.zig");
 const risk_infer = @import("freq_risk_inference.zig");
+const exact_parse = @import("freq_exact_parse.zig");
+const exact_public = @import("freq_exact_public.zig");
+const Probabilities = @import("freq_exact_distribution.zig").Probabilities;
 const Test = kernels.Test;
 
 pub const Option = enum { n, nmiss, all, chisq, pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, measures, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, riskdiff, riskdiff1, riskdiff2, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, relrisk, rror, rrc1, rrc2, trend, jt, agree, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmh, cmh1, cmh2, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, binomial };
@@ -95,6 +98,12 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     // or RELRISK.
     if (stats.measures) available.setUnion(measure_atoms);
     if (measures_ok or req.risk.relative_risk != null) available.setUnion(risk_atoms);
+    // TABLES OR has the odds ratio alone; with CL= SAS writes the limits of
+    // the requested types under other names.
+    if (req.risk.odds_ratio) |odds| {
+        if (odds.cls.len == 0) available.insert(.rror) else if (spec.requested.contains(.rror) or spec.requested.contains(.relrisk) or spec.requested.contains(.all))
+            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the odds ratio with OR(CL=) is not implemented", .{});
+    }
     if (stats.plcorr) available.insert(.plcorr);
     if (req.risk.difference != null) available.setUnion(difference_atoms);
     if (req.risk.binomial != null and one) available.insert(.bin);
@@ -131,8 +140,24 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
         try cx.diags.report(.warning, 0, "No OUTPUT data set is produced because no statistic options are specified in the corresponding TABLES statement.", .{});
         return null;
     }
-    if (req.exact.families.count() != 0 and atoms.count() != 0)
-        return proc.failGap(cx.diags, 0, "PROC FREQ: exact test OUTPUT is not implemented", .{});
+    // EXACT statement: the exact p-values and limits join their statistics
+    // (XP_, XPL_/XPR_/XP2_, XL_/XU_; XPT_ and XMP_ under POINT and MIDP).
+    // Monte Carlo estimates are not written (SAS 9.4 M9).
+    var exact: exact_parse.Families = if (req.exact.mc) .initEmpty() else req.exact.expanded(one);
+    if (atoms.count() != 0 and req.exact.families.count() != 0) {
+        if (req.exact.mc and (req.exact.point or req.exact.midp))
+            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of Monte Carlo exact tests with POINT or MIDP is not implemented", .{});
+        if ((exact.contains(.comor) or exact.contains(.eqor)) and atoms.intersectWith(cmh_atoms).count() != 0)
+            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact common odds ratio tests (COMOR, EQOR) is not implemented", .{});
+    }
+    // The exact unconditional limits agree with SAS to four or five digits
+    // only (D-034): enough for the listing, not for a data set.
+    if ((exact.contains(.riskdiff) and atoms.intersectWith(Atoms.initMany(&.{ .rdif1, .rdif2 })).count() != 0) or (exact.contains(.relrisk) and atoms.intersectWith(Atoms.initMany(&.{ .rrc1, .rrc2 })).count() != 0))
+        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact RISKDIFF and RELRISK confidence limits is not implemented", .{});
+    exact.remove(.comor);
+    exact.remove(.eqor);
+    exact.remove(.barnard);
+    const exact_fisher_only_p2 = req.exact.families.contains(.fisher);
     if (one) {
         // A one-way table has the goodness-of-fit tests only. The likelihood
         // ratio test needs CHISQ(LRCHI).
@@ -156,6 +181,9 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
         if (pair[0]) tested.insert(pair[1]);
     tested = tested.intersectWith(atoms);
     if (m.polychoric and atoms.contains(.plcorr)) tested.insert(.plcorr);
+    // An exact test of a measure or kappa brings its asymptotic test along.
+    inline for (.{ .{ exact_parse.Family.kentb, Atom.kentb }, .{ exact_parse.Family.stutc, Atom.stutc }, .{ exact_parse.Family.smdcr, Atom.smdcr }, .{ exact_parse.Family.smdrc, Atom.smdrc }, .{ exact_parse.Family.pcorr, Atom.pcorr }, .{ exact_parse.Family.scorr, Atom.scorr }, .{ exact_parse.Family.kappa, Atom.kappa }, .{ exact_parse.Family.wtkappa, Atom.wtkap } }) |pair|
+        if (exact.contains(pair[0]) and atoms.contains(pair[1])) tested.insert(pair[1]);
     if (dropped) try cx.diags.report(.warning, 0, "Statistics that are not requested in the TABLES statement cannot be included in the OUTPUT data set.", .{});
     const a = cx.arena;
     const name = spec.name orelse blk: {
@@ -179,10 +207,12 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     var report_n = spec.requested.contains(.n);
     inline for (.{ Option.all, Option.chisq, Option.measures, Option.agree, Option.cmh, Option.cmh1, Option.cmh2, Option.riskdiff, Option.riskdiff1, Option.riskdiff2, Option.binomial }) |group|
         report_n = report_n or (spec.requested.contains(group) and atomsOf(group).intersectWith(available).count() != 0);
+    // A one-way table always carries its total.
+    report_n = report_n or (one and atoms.count() != 0);
     if (report_n) try column(ds, "N", if (one) "Number of Subjects" else "Number of Subjects in the Stratum");
     if (spec.requested.contains(.nmiss)) try column(ds, "NMISS", "Number of Missing Subjects");
     const writer = try a.create(Writer);
-    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .tested = tested, .risk_correct = risk_correct, .binomial = binomial, .diags = cx.diags };
+    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .tested = tested, .risk_correct = risk_correct, .binomial = binomial, .diags = cx.diags, .exact = exact, .exact_fisher = exact_fisher_only_p2, .point = req.exact.families.count() != 0 and req.exact.point, .midp = req.exact.families.count() != 0 and req.exact.midp, .exact_relrisk = req.exact.relrisk.column orelse .first, .exact_riskdiff = req.exact.riskdiff.column orelse .both };
     return writer;
 }
 fn column(ds: *data.Dataset, name: []const u8, label: []const u8) !void {
@@ -245,6 +275,7 @@ const Record = struct {
     summary: ?strata.Report = null,
     /// Index of the BINOMIAL event level, null when LEVEL= matched none.
     event: ?usize = null,
+    exact: ?exact_public.Tables = null,
 };
 
 pub const Writer = struct {
@@ -268,6 +299,18 @@ pub const Writer = struct {
     event: ?usize = null,
     bin_columns: usize = 0,
     diags: *diag.Diagnostics,
+    /// Exact test families whose results are written (none under MC).
+    exact: exact_parse.Families = .initEmpty(),
+    /// EXACT FISHER was requested (the r x c p-value XP2_FISH).
+    exact_fisher: bool = false,
+    point: bool = false,
+    midp: bool = false,
+    exact_relrisk: exact_parse.Column = .first,
+    exact_riskdiff: exact_parse.Column = .both,
+    /// Exact results of the table being appended.
+    exact_tables: ?exact_public.Tables = null,
+    /// Number of columns per statistic, for observations without it.
+    widths: std.EnumArray(Atom, usize) = .initFill(0),
     binary: bool = false,
     /// A square table larger than 2x2 (Bowker's test and weighted kappa).
     larger_square: bool = false,
@@ -301,7 +344,60 @@ pub const Writer = struct {
                 else => null,
             };
         };
-        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .counts = if (counts) |c| try a.dupe(f64, c) else null, .stratum = stratum, .event = self.event });
+        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .counts = if (counts) |c| try a.dupe(f64, c) else null, .stratum = stratum, .event = self.event, .exact = self.exact_tables });
+        self.exact_tables = null;
+    }
+    /// The exact computations are needed for this data set.
+    pub fn wantsExact(self: *const Writer) bool {
+        return self.exact.count() != 0;
+    }
+    fn exactColumn(self: *const Writer, column_choice: exact_parse.Column, second: bool) bool {
+        _ = self;
+        return column_choice == .both or (column_choice == .second) == second;
+    }
+    /// XP_ (two-sided test), with the point probability and mid p-value.
+    fn chiExactColumns(self: *const Writer, family: exact_parse.Family, names: [3][]const u8, labels: [3][]const u8) !void {
+        if (!self.exact.contains(family)) return;
+        try column(self.ds, names[0], labels[0]);
+        if (self.point) try column(self.ds, names[1], labels[1]);
+        if (self.midp) try column(self.ds, names[2], labels[2]);
+    }
+    fn chiExactValues(self: *const Writer, row: *std.ArrayList(Value), family: exact_parse.Family, tables: ?exact_public.Tables) !void {
+        if (!self.exact.contains(family)) return;
+        const a = self.ds.arena;
+        const p: ?Probabilities = if (tables) |t| t.exact_tests.get(family) else null;
+        try row.append(a, if (p) |v| .{ .num = v.two_sided } else Value.missing);
+        if (self.point) try row.append(a, if (p) |v| .{ .num = v.point } else Value.missing);
+        if (self.midp) try row.append(a, if (p) |v| .{ .num = @max(0, v.two_sided - v.point / 2) } else Value.missing);
+    }
+    /// XPL_, XPR_, XP2_ (directional test), then XPT_ and XMP_. The binomial
+    /// test has the two-sided p-value last.
+    fn sidedExactColumns(self: *const Writer, family: exact_parse.Family, names: [5][]const u8, labels: [5][]const u8) !void {
+        if (!self.exact.contains(family)) return;
+        const two_last = family == .binomial;
+        try column(self.ds, names[0], labels[0]);
+        try column(self.ds, names[1], labels[1]);
+        if (!two_last) try column(self.ds, names[2], labels[2]);
+        if (self.point) try column(self.ds, names[3], labels[3]);
+        if (self.midp) try column(self.ds, names[4], labels[4]);
+        if (two_last) try column(self.ds, names[2], labels[2]);
+    }
+    fn sidedExactValues(self: *const Writer, row: *std.ArrayList(Value), family: exact_parse.Family, p: ?Probabilities) !void {
+        if (!self.exact.contains(family)) return;
+        const a = self.ds.arena;
+        const two_last = family == .binomial;
+        const two: Value = if (p) |v| .{ .num = v.two_sided } else Value.missing;
+        try row.append(a, if (p) |v| (if (v.right_sided) Value.missing else Value{ .num = v.one_sided }) else Value.missing);
+        try row.append(a, if (p) |v| (if (v.right_sided) Value{ .num = v.one_sided } else Value.missing) else Value.missing);
+        if (!two_last) try row.append(a, two);
+        if (self.point) try row.append(a, if (p) |v| .{ .num = v.point } else Value.missing);
+        if (self.midp) try row.append(a, if (p) |v| .{ .num = @max(0, v.one_sided - v.point / 2) } else Value.missing);
+        if (two_last) try row.append(a, two);
+    }
+    fn limitValues(self: *const Writer, row: *std.ArrayList(Value), interval: ?risk.Interval) !void {
+        const v = interval orelse risk.Interval{};
+        try row.append(self.ds.arena, optional(v.lower));
+        try row.append(self.ds.arena, optional(v.upper));
     }
     /// The CL= entry that produces limits of `method`; without CL= the Wald
     /// and exact (Clopper-Pearson) limits are written.
@@ -385,33 +481,67 @@ pub const Writer = struct {
         if (!self.larger_square) present = present.differenceWith(larger_atoms);
         if (!self.square) present = present.differenceWith(agree_atoms);
         if (!self.multiway) present = present.differenceWith(multiway_atoms);
+        // An r x c table has the exact Fisher p-value under EXACT FISHER;
+        // POINT and MIDP add their Fisher columns for any table.
+        if (self.atoms.contains(.fisher) and (self.exact_fisher or self.point or self.midp)) present.insert(.fisher);
         var order = present.iterator();
-        while (order.next()) |atom| switch (atom) {
+        while (order.next()) |atom| {
+          const first_column = ds.columns.items.len;
+          switch (atom) {
             .pchi => {
                 try testColumns(ds, "PCHI", "Chi-Square");
                 if (self.warning) try column(ds, "WARN_PCHI", "Chi-Square Warning");
+                try self.chiExactColumns(.pchi, .{ "XP_PCHI", "XPT_PCHI", "XMP_PCHI" }, .{ "Exact P-value for Chi-Square", "Exact Point Probability for Chi-Square", "Exact Mid P-value, Chi-Square" });
             },
-            .lrchi => try testColumns(ds, "LRCHI", "Likelihood Ratio Chi-Square"),
+            .lrchi => {
+                try testColumns(ds, "LRCHI", "Likelihood Ratio Chi-Square");
+                try self.chiExactColumns(.lrchi, .{ "XP_LRCHI", "XPT_LRCH", "XMP_LRCHI" }, .{ if (self.one) "Exact P-value for LR Chi-Square" else "Exact P-value, Likelihood Ratio Chi-Sq", if (self.one) "Exact Point Prob for LR Chi-Square" else "Exact Pt Prob, Likelihood Ratio Chi-Sq", if (self.one) "Exact Mid P-value, LR Chi-square" else "Exact Mid P-value, Likelihood Ratio Chi-Sq" });
+            },
             .ajchi => {
                 try testColumns(ds, "AJCHI", "Continuity Adjusted Chi-Square");
                 ds.setLabel("P_AJCHI", "P-value for Continuity Adj. Chi-Square");
             },
-            .mhchi => try testColumns(ds, "MHCHI", "Mantel-Haenszel Chi-Square"),
+            .mhchi => {
+                try testColumns(ds, "MHCHI", "Mantel-Haenszel Chi-Square");
+                try self.chiExactColumns(.mhchi, .{ "XP_MHCHI", "XPT_MHCH", "XMP_MHCHI" }, .{ "Exact P-value, Mantel-Haenszel Chi-Sq", "Exact Pt Prob, Mantel-Haenszel Chi-Sq", "Exact Mid P-value, Mantel-Haenszel Chi-Sq" });
+            },
             .fisher => {
-                try column(ds, "XPL_FISH", "Fisher's Exact Test P-value (Left)");
-                try column(ds, "XPR_FISH", "Fisher's Exact Test P-value (Right)");
-                try column(ds, "XP2_FISH", "Fisher's Exact Test P-value (2-Tail)");
+                if (self.binary) {
+                    try column(ds, "XPL_FISH", "Fisher's Exact Test P-value (Left)");
+                    try column(ds, "XPR_FISH", "Fisher's Exact Test P-value (Right)");
+                }
+                if (self.binary or self.exact_fisher) try column(ds, "XP2_FISH", "Fisher's Exact Test P-value (2-Tail)");
+                if (self.point) try column(ds, "XPT_FISH", "Fisher's Exact Test Point Probability");
+                if (self.midp) try column(ds, "XMP_FISH", "Exact Mid P-value, Fisher's Exact Test");
             },
             .phi => try column(ds, "_PHI_", "Phi Coefficient"),
             .contgy => try column(ds, "_CONTGY_", "Contingency Coefficient"),
             .cramv => try column(ds, "_CRAMV_", "Cramer's V"),
             .gamma => try measureColumns(ds, "GAMMA", "Gamma", self.cl, self.tested.contains(.gamma)),
-            .kentb => try measureColumns(ds, "KENTB", "Kendall's Tau-b", self.cl, self.tested.contains(.kentb)),
-            .stutc => try measureColumns(ds, "STUTC", "Stuart's Tau-c", self.cl, self.tested.contains(.stutc)),
-            .smdcr => try measureColumns(ds, "SMDCR", "Somers' D C|R", self.cl, self.tested.contains(.smdcr)),
-            .smdrc => try measureColumns(ds, "SMDRC", "Somers' D R|C", self.cl, self.tested.contains(.smdrc)),
-            .pcorr => try measureColumns(ds, "PCORR", "Pearson Correlation", self.cl, self.tested.contains(.pcorr)),
-            .scorr => try measureColumns(ds, "SCORR", "Spearman Correlation", self.cl, self.tested.contains(.scorr)),
+            .kentb => {
+                try measureColumns(ds, "KENTB", "Kendall's Tau-b", self.cl, self.tested.contains(.kentb));
+                try self.sidedExactColumns(.kentb, .{ "XPL_KENTB", "XPR_KENTB", "XP2_KENTB", "XPT_KENTB", "XMP_KENTB" }, .{ "Exact P-value, Kendall's Tau-b (Left-sided)", "Exact P-value, Kendall's Tau-b (Right-sided)", "Exact P-value, Kendall's Tau-b (Two-sided)", "Exact Point Prob, Kendall's Tau-b", "Exact Mid P-value, Kendall's Tau-b" });
+            },
+            .stutc => {
+                try measureColumns(ds, "STUTC", "Stuart's Tau-c", self.cl, self.tested.contains(.stutc));
+                try self.sidedExactColumns(.stutc, .{ "XPL_STUTC", "XPR_STUTC", "XP2_STUTC", "XPT_STUTC", "XMP_STUTC" }, .{ "Exact P-value, Stuart's Tau-c (Left-sided)", "Exact P-value, Stuart's Tau-c (Right-sided)", "Exact P-value, Stuart's Tau-c (Two-sided)", "Exact Point Prob, Stuart's Tau-c", "Exact Mid P-value, Stuart's Tau-c" });
+            },
+            .smdcr => {
+                try measureColumns(ds, "SMDCR", "Somers' D C|R", self.cl, self.tested.contains(.smdcr));
+                try self.sidedExactColumns(.smdcr, .{ "XPL_SMDCR", "XPR_SMDCR", "XP2_SMDCR", "XPT_SMDCR", "XMP_SMDCR" }, .{ "Exact P-value, Somers' D C|R (Left-sided)", "Exact P-value, Somers' D C|R (Right-sided)", "Exact P-value, Somers' D C|R (Two-sided)", "Exact Point Prob, Somers' D C|R", "Exact Mid P-value, Somers' D C|R" });
+            },
+            .smdrc => {
+                try measureColumns(ds, "SMDRC", "Somers' D R|C", self.cl, self.tested.contains(.smdrc));
+                try self.sidedExactColumns(.smdrc, .{ "XPL_SMDRC", "XPR_SMDRC", "XP2_SMDRC", "XPT_SMDRC", "XMP_SMDRC" }, .{ "Exact P-value, Somers' D R|C (Left-sided)", "Exact P-value, Somers' D R|C (Right-sided)", "Exact P-value, Somers' D R|C (Two-sided)", "Exact Point Prob, Somers' D R|C", "Exact Mid P-value, Somers' D R|C" });
+            },
+            .pcorr => {
+                try measureColumns(ds, "PCORR", "Pearson Correlation", self.cl, self.tested.contains(.pcorr));
+                try self.sidedExactColumns(.pcorr, .{ "XPL_PCOR", "XPR_PCOR", "XP2_PCOR", "XPT_PCOR", "XMP_PCORR" }, .{ "Exact P-value, Pearson Corr (Left-sided)", "Exact P-value, Pearson Corr (Right-side)", "Exact P-value, Pearson Corr (Two-sided)", "Exact Point Prob, Pearson Correlation", "Exact Mid P-value, Pearson Correlation" });
+            },
+            .scorr => {
+                try measureColumns(ds, "SCORR", "Spearman Correlation", self.cl, self.tested.contains(.scorr));
+                try self.sidedExactColumns(.scorr, .{ "XPL_SCOR", "XPR_SCOR", "XP2_SCOR", "XPT_SCOR", "XMP_SCORR" }, .{ "Exact P-val, Spearman Corr (Left-sided)", "Exact P-val, Spearman Corr (Right-sided)", "Exact P-val, Spearman Corr (Two-sided)", "Exact Point Prob, Spearman Correlation", "Exact Mid P-value, Spearman Correlation" });
+            },
             .plcorr => {
                 const tested = self.tested.contains(.plcorr);
                 try measureColumns(ds, "PLCORR", "Polychoric Correlation", self.cl or tested, false);
@@ -433,20 +563,51 @@ pub const Writer = struct {
             .rsk11 => try proportionColumns(ds, "RSK11", "Column 1 Risk, for Row 1"),
             .rsk21 => try proportionColumns(ds, "RSK21", "Column 1 Risk, for Row 2"),
             .rsk1 => try proportionColumns(ds, "RSK1", "Column 1 Risk"),
-            .rdif1 => try differenceColumns(ds, "RDIF1", "Column 1 Risk Difference"),
+            .rdif1 => {
+                try differenceColumns(ds, "RDIF1", "Column 1 Risk Difference");
+                if (self.exact.contains(.riskdiff) and self.exactColumn(self.exact_riskdiff, false)) {
+                    try column(ds, "XL_RDIF1", "Exact Lower CL, Column 1 Risk Difference");
+                    try column(ds, "XU_RDIF1", "Exact Upper CL, Column 1 Risk Difference");
+                }
+            },
             .rsk12 => try proportionColumns(ds, "RSK12", "Column 2 Risk, for Row 1"),
             .rsk22 => try proportionColumns(ds, "RSK22", "Column 2 Risk, for Row 2"),
             .rsk2 => try proportionColumns(ds, "RSK2", "Column 2 Risk"),
-            .rdif2 => try differenceColumns(ds, "RDIF2", "Column 2 Risk Difference"),
-            .rror => try riskColumns(ds, "RROR", "Odds Ratio Estimate of Relative Risk", "Odds Ratio"),
-            .rrc1 => try riskColumns(ds, "RRC1", "Column 1 Relative Risk", "Column 1 Relative Risk"),
-            .rrc2 => try riskColumns(ds, "RRC2", "Column 2 Relative Risk", "Column 2 Relative Risk"),
+            .rdif2 => {
+                try differenceColumns(ds, "RDIF2", "Column 2 Risk Difference");
+                if (self.exact.contains(.riskdiff) and self.exactColumn(self.exact_riskdiff, true)) {
+                    try column(ds, "XL_RDIF2", "Exact Lower CL, Column 2 Risk Difference");
+                    try column(ds, "XU_RDIF2", "Exact Upper CL, Column 2 Risk Difference");
+                }
+            },
+            .rror => {
+                try riskColumns(ds, "RROR", "Odds Ratio Estimate of Relative Risk", "Odds Ratio");
+                if (self.exact.contains(.oddsratio)) {
+                    try column(ds, "XL_RROR", "Exact Lower CL, Odds Ratio");
+                    try column(ds, "XU_RROR", "Exact Upper CL, Odds Ratio");
+                }
+            },
+            .rrc1 => {
+                try riskColumns(ds, "RRC1", "Column 1 Relative Risk", "Column 1 Relative Risk");
+                if (self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, false)) {
+                    try column(ds, "XL_RRC1", "Exact Lower CL, Col 1 Relative Risk");
+                    try column(ds, "XU_RRC1", "Exact Upper CL, Col 1 Relative Risk");
+                }
+            },
+            .rrc2 => {
+                try riskColumns(ds, "RRC2", "Column 2 Relative Risk", "Column 2 Relative Risk");
+                if (self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, true)) {
+                    try column(ds, "XL_RRC2", "Exact Lower CL, Col 2 Relative Risk");
+                    try column(ds, "XU_RRC2", "Exact Upper CL, Col 2 Relative Risk");
+                }
+            },
             .trend => {
                 try column(ds, "_TREND_", "Cochran-Armitage Trend Test");
                 try column(ds, "DF_TREND", "DF for Trend Test");
                 try column(ds, "PL_TREND", "P-value for Trend Test (Left-sided)");
                 try column(ds, "PR_TREND", "P-value for Trend Test (Right-sided)");
                 try column(ds, "P2_TREND", "P-value for Trend Test (Two-sided)");
+                try self.sidedExactColumns(.trend, .{ "XPL_TREN", "XPR_TREN", "XP2_TREN", "XPT_TREN", "XMP_TREND" }, .{ "Exact P-value, Trend Test (Left-sided)", "Exact P-value, Trend Test (Right-sided)", "Exact P-value, Trend Test (Two-sided)", "Exact Point Prob, Trend Test", "Exact Mid P-value, Trend Test" });
             },
             .jt => {
                 try column(ds, "_JT_", "Jonckheere-Terpstra Test");
@@ -454,19 +615,26 @@ pub const Writer = struct {
                 try column(ds, "PL_JT", "P-value, Jonckheere-Terp. (Left-sided)");
                 try column(ds, "PR_JT", "P-value, Jonckheere-Terp. (Right-sided)");
                 try column(ds, "P2_JT", "P-value, Jonckheere-Terp. (Two-sided)");
+                try self.sidedExactColumns(.jt, .{ "XPL_JT", "XPR_JT", "XP2_JT", "XPT_JT", "XMP_JT" }, .{ "Exact P-value, Jonck-Terp. (Left-sided)", "Exact P-value, Jonck-Terp. (Right-sided)", "Exact P-value, Jonck-Terp. (Two-sided)", "Exact Pt Prob, Jonckheere-Terpstra Test", "Exact Mid P-value, Jonckheere-Terpstra Test" });
             },
             .mcnem => {
                 try column(ds, "_MCNEM_", "McNemar's Test");
                 try column(ds, "P_MCNEM", "P-value for McNemar's Test");
+                try self.chiExactColumns(.mcnem, .{ "XP_MCNEM", "XPT_MCNEM", "XMP_MCNEM" }, .{ "Exact P-value for McNemar's Test", "Exact Point Prob for McNemar's Test", "Exact Mid P-value, McNemar's Test" });
             },
-            .tsymm => try chiColumns(ds, "TSYMM", "DF_TSYMM", "Symmetry Test", "Degrees of Freedom for Symmetry Test", "P-value for Symmetry Test"),
+            .tsymm => {
+                try chiColumns(ds, "TSYMM", "DF_TSYMM", "Symmetry Test", "Degrees of Freedom for Symmetry Test", "P-value for Symmetry Test");
+                try self.chiExactColumns(.symmetry, .{ "XP_TSYMM", "XPT_TSYMM", "XMP_TSYMM" }, .{ "Exact P-value for Symmetry Test", "Exact Point Prob for Symmetry Test", "Exact Mid P-value, Symmetry Test" });
+            },
             .kappa => {
                 try kappaColumns(ds, "KAPPA", "Simple Kappa Coefficient");
                 if (self.tested.contains(.kappa)) try testColumnsFor(ds, "KAPPA", "Simple Kappa Coefficient", "Simple Kappa", "P-value for Kappa");
+                try self.sidedExactColumns(.kappa, .{ "XPL_KAPP", "XPR_KAPP", "XP2_KAPP", "XPT_KAPP", "XMP_KAPPA" }, .{ "Exact P-value for Kappa (Left-sided)", "Exact P-value for Kappa (Right-sided)", "Exact P-value for Kappa (Two-sided)", "Exact Point Prob for Kappa", "Exact Mid P-value, Kappa" });
             },
             .wtkap => {
                 try kappaColumns(ds, "WTKAP", "Weighted Kappa Coefficient");
                 if (self.tested.contains(.wtkap)) try testColumnsFor(ds, "WTKAP", "Weighted Kappa Coefficient", "Weighted Kappa", "P-value for Weighted Kappa");
+                try self.sidedExactColumns(.wtkappa, .{ "XPL_WTKA", "XPR_WTKA", "XP2_WTKA", "XPT_WTKA", "XMP_WTKAP" }, .{ "Exact P-value for Wt Kappa (Left-sided)", "Exact P-value for Wt Kappa (Right-sided)", "Exact P-value for Wt Kappa (Two-sided)", "Exact Point Prob for Weighted Kappa", "Exact Mid P-value, Weighted Kappa" });
             },
             .eqkap => try chiColumns(ds, "EQKAP", "DF_EQKAP", "Test for Equal Simple Kappas", "DF for Test for Equal Simple Kappas", "P-value, Test for Equal Simple Kappas"),
             .eqwkp => try chiColumns(ds, "EQWKP", "DF_EQWKP", "Test for Equal Weighted Kappas", "DF for Test for Equal Weighted Kappas", "P-value, Test for Equal Weighted Kappas"),
@@ -495,8 +663,11 @@ pub const Writer = struct {
                 try column(ds, "PR_BIN", "P-value, Binomial P (Right-sided)");
                 try column(ds, "P2_BIN", "P-value, Binomial P (Two-sided)");
                 self.bin_columns = ds.columns.items.len - before;
+                try self.sidedExactColumns(.binomial, .{ "XPL_BIN", "XPR_BIN", "XP2_BIN", "XPT_BIN", "XMP_BIN" }, .{ "Exact P-value, Binomial P (Left-sided)", "Exact P-value, Binomial P (Right-sided)", "Exact P-value, Binomial P (Two-sided)", "Exact Point Prob, Binomial P", "Exact Mid P-value, Binomial P" });
             },
-        };
+          }
+          self.widths.set(atom, ds.columns.items.len - first_column);
+        }
         for (self.records.items) |record| {
             const result = record.report;
             const chi = result.chi_square;
@@ -507,25 +678,51 @@ pub const Writer = struct {
             if (self.report_missing) try row.append(a, .{ .num = record.nmiss });
             if (record.summary) |total| {
                 order = present.iterator();
-                while (order.next()) |atom| try summaryValues(a, &row, atom, total, self);
+                while (order.next()) |atom| {
+                    // Exact results belong to the tables: missing here.
+                    const end = row.items.len + self.widths.get(atom);
+                    try summaryValues(a, &row, atom, total, self);
+                    std.debug.assert(row.items.len <= end);
+                    try row.appendNTimes(a, Value.missing, end - row.items.len);
+                }
                 try ds.appendRow(row.items);
                 continue;
             }
             const stratum = record.stratum;
+            const exact = record.exact;
             order = present.iterator();
-            while (order.next()) |atom| switch (atom) {
+            while (order.next()) |atom| {
+              const end = row.items.len + self.widths.get(atom);
+              switch (atom) {
                 .pchi => {
                     try testValues(a, &row, if (chi) |v| v.pearson else if (gof) |v| v.pearson else null);
                     if (self.warning) try row.append(a, if (result.warning) |warn| .{ .num = @floatFromInt(@intFromBool(warn)) } else Value.missing);
+                    try self.chiExactValues(&row, .pchi, exact);
                 },
-                .lrchi => try testValues(a, &row, if (chi) |v| v.likelihood_ratio else if (gof) |v| v.likelihood_ratio else null),
+                .lrchi => {
+                    try testValues(a, &row, if (chi) |v| v.likelihood_ratio else if (gof) |v| v.likelihood_ratio else null);
+                    try self.chiExactValues(&row, .lrchi, exact);
+                },
                 .ajchi => try testValues(a, &row, if (chi) |v| v.continuity else null),
-                .mhchi => try testValues(a, &row, if (chi) |v| v.mantel_haenszel else null),
+                .mhchi => {
+                    try testValues(a, &row, if (chi) |v| v.mantel_haenszel else null);
+                    try self.chiExactValues(&row, .mhchi, exact);
+                },
                 .fisher => {
-                    const f = if (chi) |v| v.fisher else null;
-                    if (f) |v| {
-                        for ([_]f64{ v.left, v.right, v.two_sided }) |x| try row.append(a, .{ .num = x });
-                    } else try row.appendNTimes(a, Value.missing, 3);
+                    // The 2x2 test of CHISQ, or the EXACT FISHER result
+                    // (which replaces it and is the only one for r x c).
+                    const asymptotic = if (chi) |v| v.fisher else null;
+                    const exact_fisher = if (exact) |t| t.fisher else null;
+                    const left: ?f64 = if (asymptotic) |v| v.left else if (exact_fisher) |v| v.left else null;
+                    const right: ?f64 = if (asymptotic) |v| v.right else if (exact_fisher) |v| v.right else null;
+                    const two: ?f64 = if (asymptotic) |v| v.two_sided else if (exact_fisher) |v| v.p else null;
+                    if (self.binary) {
+                        try row.append(a, optional(left));
+                        try row.append(a, optional(right));
+                    }
+                    if (self.binary or self.exact_fisher) try row.append(a, optional(two));
+                    if (self.point) try row.append(a, if (exact_fisher) |v| .{ .num = v.point } else Value.missing);
+                    if (self.midp) try row.append(a, if (exact_fisher) |v| .{ .num = @max(0, v.p - v.point / 2) } else Value.missing);
                 },
                 .phi => try row.append(a, if (chi) |v| .{ .num = v.phi } else Value.missing),
                 .contgy => try row.append(a, if (chi) |v| .{ .num = v.contingency } else Value.missing),
@@ -546,6 +743,16 @@ pub const Writer = struct {
                         const v = m orelse kernels.Measure{};
                         try sidedValues(a, &row, v.null_se, v.z, v.p_one, v.p_two);
                     }
+                    const family: exact_parse.Family = switch (atom) {
+                        .gamma => .measures, // no exact test of gamma: never in `exact`
+                        .kentb => .kentb,
+                        .stutc => .stutc,
+                        .smdcr => .smdcr,
+                        .smdrc => .smdrc,
+                        .pcorr => .pcorr,
+                        else => .scorr,
+                    };
+                    try self.sidedExactValues(&row, family, if (exact) |t| t.exact_tests.get(family) else null);
                 },
                 .plcorr => {
                     const tested = self.tested.contains(.plcorr);
@@ -581,6 +788,15 @@ pub const Writer = struct {
                         else => v.column2,
                     } else .{};
                     for ([_]?f64{ r.estimate, r.lower, r.upper }) |x| try row.append(a, optional(x));
+                    switch (atom) {
+                        .rror => if (self.exact.contains(.oddsratio)) {
+                            const ci = if (exact) |t| t.odds_ratio else null;
+                            try row.append(a, if (ci) |v| .{ .num = v.lower } else Value.missing);
+                            try row.append(a, if (ci) |v| .{ .num = v.upper } else Value.missing);
+                        },
+                        else => if (self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, atom == .rrc2))
+                            try self.limitValues(&row, if (exact) |t| t.relative_risk[@intFromBool(atom == .rrc2)] else null),
+                    }
                 },
                 .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => {
                     const sample: ?risk.Binomial = if (record.counts) |c| switch (atom) {
@@ -600,8 +816,13 @@ pub const Writer = struct {
                     } else null;
                     const e = estimate orelse risk.Estimate{};
                     for ([_]?f64{ e.estimate, e.se, e.limits.lower, e.limits.upper }) |x| try row.append(a, optional(x));
+                    if (self.exact.contains(.riskdiff) and self.exactColumn(self.exact_riskdiff, atom == .rdif2))
+                        try self.limitValues(&row, if (exact) |t| t.difference[@intFromBool(atom == .rdif2)] else null);
                 },
-                .bin => try self.binValues(&row, record),
+                .bin => {
+                    try self.binValues(&row, record);
+                    try self.sidedExactValues(&row, .binomial, if (exact) |t| t.binomial else null);
+                },
                 .trend, .jt => {
                     // The one-sided p-value is stored on the side of the
                     // statistic; the other side is missing.
@@ -614,12 +835,15 @@ pub const Writer = struct {
                         try row.append(a, if (left) Value.missing else Value{ .num = v.p_one });
                         try row.append(a, .{ .num = v.p_two });
                     } else try row.appendNTimes(a, Value.missing, 5);
+                    const family: exact_parse.Family = if (atom == .trend) .trend else .jt;
+                    try self.sidedExactValues(&row, family, if (exact) |x| x.exact_tests.get(family) else null);
                 },
                 .mcnem, .tsymm => {
                     const c: ?strat.Chi = if (stratum) |v| v.symmetry else null;
                     try row.append(a, if (c) |v| .{ .num = v.statistic } else Value.missing);
                     if (atom == .tsymm) try row.append(a, if (c) |v| .{ .num = v.df } else Value.missing);
                     try row.append(a, if (c) |v| .{ .num = v.p } else Value.missing);
+                    try self.chiExactValues(&row, if (atom == .mcnem) .mcnem else .symmetry, exact);
                 },
                 .kappa, .wtkap => {
                     const kp: ?strat.Kappa = if (stratum) |v| (if (atom == .kappa) v.simple else v.weighted) else null;
@@ -628,11 +852,15 @@ pub const Writer = struct {
                         const t: ?strat.Normal = if (kp) |v| v.test_result else null;
                         try sidedValues(a, &row, if (kp) |v| @sqrt(v.null_variance) else null, if (t) |v| v.z else null, if (t) |v| v.p_one else null, if (t) |v| v.p_two else null);
                     }
+                    const family: exact_parse.Family = if (atom == .kappa) .kappa else .wtkappa;
+                    try self.sidedExactValues(&row, family, if (exact) |x| x.exact_tests.get(family) else null);
                 },
                 // Statistics of the summary observation.
                 .eqkap, .eqwkp, .cochq, .cmhcor, .cmhrms, .cmhga, .bdchi => try row.appendNTimes(a, Value.missing, 3),
                 .mhor, .lgor, .mhrrc1, .lgrrc1, .mhrrc2, .lgrrc2 => try row.appendNTimes(a, Value.missing, 3),
-            };
+              }
+              std.debug.assert(row.items.len == end);
+            }
             try ds.appendRow(row.items);
         }
     }
@@ -710,7 +938,8 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
     }.at;
     switch (atom) {
         .pchi => try row.appendNTimes(a, Value.missing, if (w.warning) 4 else 3),
-        .lrchi, .ajchi, .mhchi, .fisher, .rror, .rrc1, .rrc2 => try row.appendNTimes(a, Value.missing, 3),
+        .fisher => {},
+        .lrchi, .ajchi, .mhchi, .rror, .rrc1, .rrc2 => try row.appendNTimes(a, Value.missing, 3),
         .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => try row.appendNTimes(a, Value.missing, 6),
         .rdif1, .rdif2 => try row.appendNTimes(a, Value.missing, 4),
         .bin => try row.appendNTimes(a, Value.missing, w.bin_columns),

@@ -292,6 +292,8 @@ pub const Tables = struct {
     barnard: ?exec.Barnard = null,
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
+    /// Exact binomial test of a one-way table.
+    binomial: ?@import("freq_exact_distribution.zig").Probabilities = null,
 };
 /// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
 /// null when the exact computation produced none.
@@ -458,6 +460,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                 try renderers.monteCarlo(a, out, f, title(f), simulation.table_probability, report, displayed_seed, options, req.stratified.agreement.restore);
             },
             .binomial => |b| {
+                limits.binomial = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .right_sided = b.one_sided == b.tails.right, .tables = 0 };
                 try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
                 if (req.risk.binomial) |request| try binomialHypotheses(a, out, request, try @import("freq_exact.zig").wideCount(m.counts[c.event_index]), try @import("freq_exact.zig").wideCount(total), c);
             },

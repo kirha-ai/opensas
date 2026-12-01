@@ -1,0 +1,901 @@
+A _PCHI_=Chi-Square
+A DF_PCHI=DF for Chi-Square
+A P_PCHI=P-value for Chi-Square
+A XP_PCHI=Exact P-value for Chi-Square
+A  18.662211083            4  0.000915586 0.0006528008
+B N=Number of Subjects in the Stratum
+B _PCHI_=Chi-Square
+B DF_PCHI=DF for Chi-Square
+B P_PCHI=P-value for Chi-Square
+B XP_PCHI=Exact P-value for Chi-Square
+B _LRCHI_=Likelihood Ratio Chi-Square
+B DF_LRCHI=DF for Likelihood Ratio Chi-Square
+B P_LRCHI=P-value for Likelihood Ratio Chi-Square
+B XP_LRCHI=Exact P-value, Likelihood Ratio Chi-Sq
+B _MHCHI_=Mantel-Haenszel Chi-Square
+B DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+B P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+B XP_MHCHI=Exact P-value, Mantel-Haenszel Chi-Sq
+B _PHI_=Phi Coefficient
+B _CONTGY_=Contingency Coefficient
+B _CRAMV_=Cramer's V
+B            51 18.662211083            4  0.000915586 0.0006528008 18.510619074            4 0.0009804352 0.0019377284
+B  14.810350255            1 0.0001188812 0.0000781371 0.6049179345 0.5175864773 0.4277415736
+C XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+C  0.0015568801
+D N=Number of Subjects in the Stratum
+D _PCHI_=Chi-Square
+D DF_PCHI=DF for Chi-Square
+D P_PCHI=P-value for Chi-Square
+D _LRCHI_=Likelihood Ratio Chi-Square
+D DF_LRCHI=DF for Likelihood Ratio Chi-Square
+D P_LRCHI=P-value for Likelihood Ratio Chi-Square
+D _AJCHI_=Continuity Adjusted Chi-Square
+D DF_AJCHI=DF for Continuity Adjusted Chi-Square
+D P_AJCHI=P-value for Continuity Adj. Chi-Square
+D _MHCHI_=Mantel-Haenszel Chi-Square
+D DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+D P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+D XPL_FISH=Fisher's Exact Test P-value (Left)
+D XPR_FISH=Fisher's Exact Test P-value (Right)
+D XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+D _PHI_=Phi Coefficient
+D _CONTGY_=Contingency Coefficient
+D _CRAMV_=Cramer's V
+D            40 6.3198918011            1 0.0119390914 6.4874650235            1 0.0108637786 4.8122864707            1
+D  0.0282575285 6.1618945061            1  0.013053133  0.997986251 0.0135692311 0.0238368959 0.3974887357 0.3693780238
+D  0.3974887357
+E _KENTB_=Kendall's Tau-b
+E E_KENTB=ASE of Kendall's Tau-b
+E L_KENTB=Lower CL, Kendall's Tau-b
+E U_KENTB=Upper CL, Kendall's Tau-b
+E E0_KENTB=H0 ASE of Kendall's Tau-b
+E Z_KENTB=Standardized (Z) Kendall's Tau-b
+E PL_KENTB=P-value, Kendall's Tau-b (Left-sided)
+E PR_KENTB=P-value, Kendall's Tau-b (Right-sided)
+E P2_KENTB=P-value, Kendall's Tau-b (Two-sided)
+E XPL_KENTB=Exact P-value, Kendall's Tau-b (Left-sided)
+E XPR_KENTB=Exact P-value, Kendall's Tau-b (Right-sided)
+E XP2_KENTB=Exact P-value, Kendall's Tau-b (Two-sided)
+E _STUTC_=Stuart's Tau-c
+E E_STUTC=ASE of Stuart's Tau-c
+E L_STUTC=Lower CL, Stuart's Tau-c
+E U_STUTC=Upper CL, Stuart's Tau-c
+E E0_STUTC=H0 ASE of Stuart's Tau-c
+E Z_STUTC=Standardized (Z) Stuart's Tau-c
+E PL_STUTC=P-value, Stuart's Tau-c (Left-sided)
+E PR_STUTC=P-value, Stuart's Tau-c (Right-sided)
+E P2_STUTC=P-value, Stuart's Tau-c (Two-sided)
+E XPL_STUTC=Exact P-value, Stuart's Tau-c (Left-sided)
+E XPR_STUTC=Exact P-value, Stuart's Tau-c (Right-sided)
+E XP2_STUTC=Exact P-value, Stuart's Tau-c (Two-sided)
+E _SMDCR_=Somers' D C|R
+E E_SMDCR=ASE of Somers' D C|R
+E L_SMDCR=Lower CL, Somers' D C|R
+E U_SMDCR=Upper CL, Somers' D C|R
+E E0_SMDCR=H0 ASE of Somers' D C|R
+E Z_SMDCR=Standardized (Z) Somers' D C|R
+E PL_SMDCR=P-value, Somers' D C|R (Left-sided)
+E PR_SMDCR=P-value, Somers' D C|R (Right-sided)
+E P2_SMDCR=P-value, Somers' D C|R (Two-sided)
+E XPL_SMDCR=Exact P-value, Somers' D C|R (Left-sided)
+E XPR_SMDCR=Exact P-value, Somers' D C|R (Right-sided)
+E XP2_SMDCR=Exact P-value, Somers' D C|R (Two-sided)
+E _SMDRC_=Somers' D R|C
+E E_SMDRC=ASE of Somers' D R|C
+E L_SMDRC=Lower CL, Somers' D R|C
+E U_SMDRC=Upper CL, Somers' D R|C
+E E0_SMDRC=H0 ASE of Somers' D R|C
+E Z_SMDRC=Standardized (Z) Somers' D R|C
+E PL_SMDRC=P-value, Somers' D R|C (Left-sided)
+E PR_SMDRC=P-value, Somers' D R|C (Right-sided)
+E P2_SMDRC=P-value, Somers' D R|C (Two-sided)
+E XPL_SMDRC=Exact P-value, Somers' D R|C (Left-sided)
+E XPR_SMDRC=Exact P-value, Somers' D R|C (Right-sided)
+E XP2_SMDRC=Exact P-value, Somers' D R|C (Two-sided)
+E _PCORR_=Pearson Correlation
+E E_PCORR=ASE of Pearson Correlation
+E L_PCORR=Lower CL, Pearson Correlation
+E U_PCORR=Upper CL, Pearson Correlation
+E E0_PCORR=H0 ASE of Pearson Correlation
+E Z_PCORR=Standardized (Z) Pearson Correlation
+E PL_PCORR=P-value, Pearson Corr (Left-sided)
+E PR_PCORR=P-value, Pearson Corr (Right-sided)
+E P2_PCORR=P-value, Pearson Corr (Two-sided)
+E XPL_PCOR=Exact P-value, Pearson Corr (Left-sided)
+E XPR_PCOR=Exact P-value, Pearson Corr (Right-side)
+E XP2_PCOR=Exact P-value, Pearson Corr (Two-sided)
+E _SCORR_=Spearman Correlation
+E E_SCORR=ASE of Spearman Correlation
+E L_SCORR=Lower CL, Spearman Correlation
+E U_SCORR=Upper CL, Spearman Correlation
+E E0_SCORR=H0 ASE of Spearman Correlation
+E Z_SCORR=Standardized (Z) Spearman Correlation
+E PL_SCORR=P-value, Spearman Corr (Left-sided)
+E PR_SCORR=P-value, Spearman Corr (Right-sided)
+E P2_SCORR=P-value, Spearman Corr (Two-sided)
+E XPL_SCOR=Exact P-val, Spearman Corr (Left-sided)
+E XPR_SCOR=Exact P-val, Spearman Corr (Right-sided)
+E XP2_SCOR=Exact P-val, Spearman Corr (Two-sided)
+E  0.4936298656 0.1038587964 0.2900703652  0.697189366 0.1052529519 4.6899384432            . 1.3664363E-6 2.7328725E-6
+E             . 0.0000266138 0.0000551866  0.491349481 0.1047667228 0.2860104774 0.6966884845 0.1047667228 4.6899384432
+E             . 1.3664363E-6 2.7328725E-6            . 0.0000266138 0.0000551866 0.4919168591 0.1046180201 0.2868693076
+E  0.6969644107 0.1048877006 4.6899384432            . 1.3664363E-6 2.7328725E-6            . 0.0000266138 0.0000551866
+E  0.4953488372 0.1032183877 0.2930445148 0.6976531596 0.1056194752 4.6899384432            . 1.3664363E-6 2.7328725E-6
+E             . 0.0000266138 0.0000551866 0.5442490286   0.10893945 0.3307316302  0.757766427 0.1291275833 4.2148161879
+E             . 0.0000124991 0.0000249982            .  0.000046227 0.0000781371  0.539431403 0.1104045289 0.3230425027
+E  0.7558203033 0.1115729695 4.8347857494            . 6.6644557E-7 1.3328911E-6            . 0.0000396253 0.0000715353
+F N=Number of Subjects in the Stratum
+F _MCNEM_=McNemar's Test
+F P_MCNEM=P-value for McNemar's Test
+F XP_MCNEM=Exact P-value for McNemar's Test
+F _KAPPA_=Simple Kappa Coefficient
+F E_KAPPA=ASE of Simple Kappa Coefficient
+F L_KAPPA=Lower CL, Simple Kappa Coefficient
+F U_KAPPA=Upper CL, Simple Kappa Coefficient
+F E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+F Z_KAPPA=Standardized (Z) Simple Kappa
+F PL_KAPPA=P-value for Kappa (Left-sided)
+F PR_KAPPA=P-value for Kappa (Right-sided)
+F P2_KAPPA=P-value for Kappa (Two-sided)
+F XPL_KAPP=Exact P-value for Kappa (Left-sided)
+F XPR_KAPP=Exact P-value for Kappa (Right-sided)
+F XP2_KAPP=Exact P-value for Kappa (Two-sided)
+F            40 0.3333333333 0.5637028617 0.7744140625  0.395465995 0.1449862136 0.1112982381 0.6796337519  0.157309273
+F  2.5139394983            . 0.0059695457 0.0119390914            . 0.0135692311 0.0238368959
+G N=Number of Subjects in the Stratum
+G _TSYMM_=Symmetry Test
+G DF_TSYMM=Degrees of Freedom for Symmetry Test
+G P_TSYMM=P-value for Symmetry Test
+G XP_TSYMM=Exact P-value for Symmetry Test
+G _KAPPA_=Simple Kappa Coefficient
+G E_KAPPA=ASE of Simple Kappa Coefficient
+G L_KAPPA=Lower CL, Simple Kappa Coefficient
+G U_KAPPA=Upper CL, Simple Kappa Coefficient
+G E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+G Z_KAPPA=Standardized (Z) Simple Kappa
+G PL_KAPPA=P-value for Kappa (Left-sided)
+G PR_KAPPA=P-value for Kappa (Right-sided)
+G P2_KAPPA=P-value for Kappa (Two-sided)
+G XPL_KAPP=Exact P-value for Kappa (Left-sided)
+G XPR_KAPP=Exact P-value for Kappa (Right-sided)
+G XP2_KAPP=Exact P-value for Kappa (Two-sided)
+G _WTKAP_=Weighted Kappa Coefficient
+G E_WTKAP=ASE of Weighted Kappa Coefficient
+G L_WTKAP=Lower CL, Weighted Kappa Coefficient
+G U_WTKAP=Upper CL, Weighted Kappa Coefficient
+G E0_WTKAP=H0 ASE of Weighted Kappa Coefficient
+G Z_WTKAP=Standardized (Z) Weighted Kappa
+G PL_WTKAP=P-value for Weighted Kappa (Left-sided)
+G PR_WTKAP=P-value for Weighted Kappa (Right-sided)
+G P2_WTKAP=P-value for Weighted Kappa (Two-sided)
+G XPL_WTKA=Exact P-value for Wt Kappa (Left-sided)
+G XPR_WTKA=Exact P-value for Wt Kappa (Right-sided)
+G XP2_WTKA=Exact P-value for Wt Kappa (Two-sided)
+G            51 0.5670995671            3 0.9039211028            1 0.3809248555 0.1042967681 0.1765069464 0.5853427646
+G  0.0989171107 3.8509500826            . 0.0000588302 0.0001176605            .  0.000199009 0.0002181129 0.4607929515
+G  0.1010771292 0.2626854187 0.6589004843 0.1095218817 4.2073140477            . 0.0000129212 0.0000258424            .
+G  0.0000410771 0.0000416797
+H _TREND_=Cochran-Armitage Trend Test
+H DF_TREND=DF for Trend Test
+H PL_TREND=P-value for Trend Test (Left-sided)
+H PR_TREND=P-value for Trend Test (Right-sided)
+H P2_TREND=P-value for Trend Test (Two-sided)
+H XPL_TREN=Exact P-value, Trend Test (Left-sided)
+H XPR_TREN=Exact P-value, Trend Test (Right-sided)
+H XP2_TREN=Exact P-value, Trend Test (Two-sided)
+H _JT_=Jonckheere-Terpstra Test
+H Z_JT=Standardized (Z) Jonckheere-Terpstra
+H PL_JT=P-value, Jonckheere-Terp. (Left-sided)
+H PR_JT=P-value, Jonckheere-Terp. (Right-sided)
+H P2_JT=P-value, Jonckheere-Terp. (Two-sided)
+H XPL_JT=Exact P-value, Jonck-Terp. (Left-sided)
+H XPR_JT=Exact P-value, Jonck-Terp. (Right-sided)
+H XP2_JT=Exact P-value, Jonck-Terp. (Two-sided)
+H  -2.623933924            1 0.0043460323            . 0.0086920646  0.007351884            . 0.0129196382          328
+H  2.5953013259            . 0.0047254012 0.0094508023            . 0.0057529612 0.0113207154
+I _RROR_=Odds Ratio Estimate of Relative Risk
+I L_RROR=Lower CL, Odds Ratio
+I U_RROR=Upper CL, Odds Ratio
+I XL_RROR=Exact Lower CL, Odds Ratio
+I XU_RROR=Exact Upper CL, Odds Ratio
+I _RRC1_=Column 1 Relative Risk
+I L_RRC1=Lower CL, Column 1 Relative Risk
+I U_RRC1=Upper CL, Column 1 Relative Risk
+I _RRC2_=Column 2 Relative Risk
+I L_RRC2=Lower CL, Column 2 Relative Risk
+I U_RRC2=Upper CL, Column 2 Relative Risk
+I  5.4857142857  1.393762671 21.591237769 2.3193277311   1.16347671 4.6234540647 0.4227941176   1.169356  27.305924
+I  0.1929467594  0.926446583
+J N=Number of Subjects
+J _BIN_=Binomial Proportion P
+J E_BIN=ASE of Binomial Proportion
+J L_BIN=Lower CL, Binomial Proportion
+J U_BIN=Upper CL, Binomial Proportion
+J XL_BIN=Exact Lower CL, Binomial Proportion
+J XU_BIN=Exact Upper CL, Binomial Proportion
+J E0_BIN=H0 ASE of Binomial Proportion
+J Z_BIN=Standardized (Z) Binomial Proportion
+J PL_BIN=P-value, Binomial P (Left-sided)
+J PR_BIN=P-value, Binomial P (Right-sided)
+J P2_BIN=P-value, Binomial P (Two-sided)
+J XPL_BIN=Exact P-value, Binomial P (Left-sided)
+J XPR_BIN=Exact P-value, Binomial P (Right-sided)
+J XP2_BIN=Exact P-value, Binomial P (Two-sided)
+J            40        0.425  0.078162491 0.2718043327 0.5781956673 0.2704290313 0.5910994196 0.0790569415 -0.948683298
+J  0.1713908556            . 0.3427817111 0.2147952539            . 0.4295905078
+K N=Number of Subjects
+K _PCHI_=Chi-Square
+K DF_PCHI=DF for Chi-Square
+K P_PCHI=P-value for Chi-Square
+K XP_PCHI=Exact P-value for Chi-Square
+K            30          2.6            2  0.272531793 0.3106549656
+L _PCHI_=Chi-Square
+L DF_PCHI=DF for Chi-Square
+L P_PCHI=P-value for Chi-Square
+L XP_PCHI=Exact P-value for Chi-Square
+L XPT_PCHI=Exact Point Probability for Chi-Square
+L XMP_PCHI=Exact Mid P-value, Chi-Square
+L  18.662211083            4  0.000915586 0.0006528008  1.594557E-6 0.0006520036
+M N=Number of Subjects
+M _PCHI_=Chi-Square
+M DF_PCHI=DF for Chi-Square
+M P_PCHI=P-value for Chi-Square
+M XP_PCHI=Exact P-value for Chi-Square
+M _LRCHI_=Likelihood Ratio Chi-Square
+M DF_LRCHI=DF for Likelihood Ratio Chi-Square
+M P_LRCHI=P-value for Likelihood Ratio Chi-Square
+M XP_LRCHI=Exact P-value for LR Chi-Square
+M            30          2.6            2  0.272531793 0.3106549656 2.5312841284            2 0.2820581386 0.3340507313
+N N=Number of Subjects in the Stratum
+N _PCHI_=Chi-Square
+N DF_PCHI=DF for Chi-Square
+N P_PCHI=P-value for Chi-Square
+N XP_PCHI=Exact P-value for Chi-Square
+N _LRCHI_=Likelihood Ratio Chi-Square
+N DF_LRCHI=DF for Likelihood Ratio Chi-Square
+N P_LRCHI=P-value for Likelihood Ratio Chi-Square
+N XP_LRCHI=Exact P-value, Likelihood Ratio Chi-Sq
+N _AJCHI_=Continuity Adjusted Chi-Square
+N DF_AJCHI=DF for Continuity Adjusted Chi-Square
+N P_AJCHI=P-value for Continuity Adj. Chi-Square
+N _MHCHI_=Mantel-Haenszel Chi-Square
+N DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+N P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+N XP_MHCHI=Exact P-value, Mantel-Haenszel Chi-Sq
+N XPL_FISH=Fisher's Exact Test P-value (Left)
+N XPR_FISH=Fisher's Exact Test P-value (Right)
+N XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+N _PHI_=Phi Coefficient
+N _CONTGY_=Contingency Coefficient
+N _CRAMV_=Cramer's V
+N            40 6.3198918011            1 0.0119390914 0.0238368959 6.4874650235            1 0.0108637786 0.0238368959
+N  4.8122864707            1 0.0282575285 6.1618945061            1  0.013053133 0.0238368959  0.997986251 0.0135692311
+N  0.0238368959 0.3974887357 0.3693780238 0.3974887357
+O N=Number of Subjects in the Stratum
+O _GAMMA_=Gamma
+O E_GAMMA=ASE of Gamma
+O _KENTB_=Kendall's Tau-b
+O E_KENTB=ASE of Kendall's Tau-b
+O _STUTC_=Stuart's Tau-c
+O E_STUTC=ASE of Stuart's Tau-c
+O _SMDCR_=Somers' D C|R
+O E_SMDCR=ASE of Somers' D C|R
+O _SMDRC_=Somers' D R|C
+O E_SMDRC=ASE of Somers' D R|C
+O _PCORR_=Pearson Correlation
+O E_PCORR=ASE of Pearson Correlation
+O L_PCORR=Lower CL, Pearson Correlation
+O U_PCORR=Upper CL, Pearson Correlation
+O E0_PCORR=H0 ASE of Pearson Correlation
+O Z_PCORR=Standardized (Z) Pearson Correlation
+O PL_PCORR=P-value, Pearson Corr (Left-sided)
+O PR_PCORR=P-value, Pearson Corr (Right-sided)
+O P2_PCORR=P-value, Pearson Corr (Two-sided)
+O XPL_PCOR=Exact P-value, Pearson Corr (Left-sided)
+O XPR_PCOR=Exact P-value, Pearson Corr (Right-side)
+O XP2_PCOR=Exact P-value, Pearson Corr (Two-sided)
+O _SCORR_=Spearman Correlation
+O E_SCORR=ASE of Spearman Correlation
+O L_SCORR=Lower CL, Spearman Correlation
+O U_SCORR=Upper CL, Spearman Correlation
+O E0_SCORR=H0 ASE of Spearman Correlation
+O Z_SCORR=Standardized (Z) Spearman Correlation
+O PL_SCORR=P-value, Spearman Corr (Left-sided)
+O PR_SCORR=P-value, Spearman Corr (Right-sided)
+O P2_SCORR=P-value, Spearman Corr (Two-sided)
+O XPL_SCOR=Exact P-val, Spearman Corr (Left-sided)
+O XPR_SCOR=Exact P-val, Spearman Corr (Right-sided)
+O XP2_SCOR=Exact P-val, Spearman Corr (Two-sided)
+O _LAMCR_=Lambda Asymmetric C|R
+O E_LAMCR=ASE of Lambda Asymmetric C|R
+O _LAMRC_=Lambda Asymmetric R|C
+O E_LAMRC=ASE of Lambda Asymmetric R|C
+O _LAMDAS_=Lambda Symmetric
+O E_LAMDAS=ASE of Lambda Symmetric
+O _UCR_=Uncertainty Coefficient C|R
+O E_UCR=ASE of Uncertainty Coefficient C|R
+O _URC_=Uncertainty Coefficient R|C
+O E_URC=ASE of Uncertainty Coefficient R|C
+O _U_=Uncertainty Coefficient Symmetric
+O E_U=ASE of Uncertainty Coeff. Symmetric
+O            51 0.6848874598  0.120386725 0.4936298656 0.1038587964  0.491349481 0.1047667228 0.4919168591 0.1046180201
+O  0.4953488372 0.1032183877 0.5442490286   0.10893945 0.3307316302  0.757766427 0.1291275833 4.2148161879            .
+O  0.0000124991 0.0000249982            .  0.000046227 0.0000781371  0.539431403 0.1104045289 0.3230425027 0.7558203033
+O  0.1115729695 4.8347857494            . 6.6644557E-7 1.3328911E-6            . 0.0000396253 0.0000715353      0.34375
+O  0.1409501449 0.3636363636 0.1232609219 0.3538461538 0.1223281731  0.166446618 0.0706462882 0.1653608805 0.0707158272
+O  0.1659019729 0.0706724133
+P XPL_FISH=Fisher's Exact Test P-value (Left)
+P XPR_FISH=Fisher's Exact Test P-value (Right)
+P XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+P XPT_FISH=Fisher's Exact Test Point Probability
+P XMP_FISH=Exact Mid P-value, Fisher's Exact Test
+P   0.997986251 0.0135692311 0.0238368959 0.0115554821 0.0180591548
+Q _MCNEM_=McNemar's Test
+Q P_MCNEM=P-value for McNemar's Test
+Q XP_MCNEM=Exact P-value for McNemar's Test
+Q XPT_MCNEM=Exact Point Prob for McNemar's Test
+Q XMP_MCNEM=Exact Mid P-value, McNemar's Test
+Q  0.3333333333 0.5637028617 0.7744140625   0.38671875 0.5810546875
+R N=Number of Subjects in the Stratum
+R _PCHI_=Chi-Square
+R DF_PCHI=DF for Chi-Square
+R P_PCHI=P-value for Chi-Square
+R XP_PCHI=Exact P-value for Chi-Square
+R XPT_PCHI=Exact Point Probability for Chi-Square
+R XMP_PCHI=Exact Mid P-value, Chi-Square
+R _LRCHI_=Likelihood Ratio Chi-Square
+R DF_LRCHI=DF for Likelihood Ratio Chi-Square
+R P_LRCHI=P-value for Likelihood Ratio Chi-Square
+R XP_LRCHI=Exact P-value, Likelihood Ratio Chi-Sq
+R XPT_LRCH=Exact Pt Prob, Likelihood Ratio Chi-Sq
+R XMP_LRCHI=Exact Mid P-value, Likelihood Ratio Chi-Sq
+R _MHCHI_=Mantel-Haenszel Chi-Square
+R DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+R P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+R XP_MHCHI=Exact P-value, Mantel-Haenszel Chi-Sq
+R XPT_MHCH=Exact Pt Prob, Mantel-Haenszel Chi-Sq
+R XMP_MHCHI=Exact Mid P-value, Mantel-Haenszel Chi-Sq
+R XPT_FISH=Fisher's Exact Test Point Probability
+R XMP_FISH=Exact Mid P-value, Fisher's Exact Test
+R _PHI_=Phi Coefficient
+R _CONTGY_=Contingency Coefficient
+R _CRAMV_=Cramer's V
+R            51 18.662211083            4  0.000915586 0.0006528008  1.594557E-6 0.0006520036 18.510619074            4
+R  0.0009804352 0.0019377284 0.0000239184 0.0019257692 14.810350255            1 0.0001188812 0.0000781371 0.0000308064
+R  0.0000627339            .            . 0.6049179345 0.5175864773 0.4277415736
+S N=Number of Subjects
+S _PCHI_=Chi-Square
+S DF_PCHI=DF for Chi-Square
+S P_PCHI=P-value for Chi-Square
+S XP_PCHI=Exact P-value for Chi-Square
+S XPT_PCHI=Exact Point Probability for Chi-Square
+S XMP_PCHI=Exact Mid P-value, Chi-Square
+S _LRCHI_=Likelihood Ratio Chi-Square
+S DF_LRCHI=DF for Likelihood Ratio Chi-Square
+S P_LRCHI=P-value for Likelihood Ratio Chi-Square
+S XP_LRCHI=Exact P-value for LR Chi-Square
+S XPT_LRCH=Exact Point Prob for LR Chi-Square
+S XMP_LRCHI=Exact Mid P-value, LR Chi-square
+S            30          2.6            2  0.272531793 0.3106549656 0.0916732044 0.2648183634 2.5312841284            2
+S  0.2820581386 0.3340507313 0.0484810215 0.3098102206
+T N=Number of Subjects in the Stratum
+T _KENTB_=Kendall's Tau-b
+T E_KENTB=ASE of Kendall's Tau-b
+T L_KENTB=Lower CL, Kendall's Tau-b
+T U_KENTB=Upper CL, Kendall's Tau-b
+T E0_KENTB=H0 ASE of Kendall's Tau-b
+T Z_KENTB=Standardized (Z) Kendall's Tau-b
+T PL_KENTB=P-value, Kendall's Tau-b (Left-sided)
+T PR_KENTB=P-value, Kendall's Tau-b (Right-sided)
+T P2_KENTB=P-value, Kendall's Tau-b (Two-sided)
+T XPL_KENTB=Exact P-value, Kendall's Tau-b (Left-sided)
+T XPR_KENTB=Exact P-value, Kendall's Tau-b (Right-sided)
+T XP2_KENTB=Exact P-value, Kendall's Tau-b (Two-sided)
+T XPT_KENTB=Exact Point Prob, Kendall's Tau-b
+T XMP_KENTB=Exact Mid P-value, Kendall's Tau-b
+T _SCORR_=Spearman Correlation
+T E_SCORR=ASE of Spearman Correlation
+T L_SCORR=Lower CL, Spearman Correlation
+T U_SCORR=Upper CL, Spearman Correlation
+T E0_SCORR=H0 ASE of Spearman Correlation
+T Z_SCORR=Standardized (Z) Spearman Correlation
+T PL_SCORR=P-value, Spearman Corr (Left-sided)
+T PR_SCORR=P-value, Spearman Corr (Right-sided)
+T P2_SCORR=P-value, Spearman Corr (Two-sided)
+T XPL_SCOR=Exact P-val, Spearman Corr (Left-sided)
+T XPR_SCOR=Exact P-val, Spearman Corr (Right-sided)
+T XP2_SCOR=Exact P-val, Spearman Corr (Two-sided)
+T XPT_SCOR=Exact Point Prob, Spearman Correlation
+T XMP_SCORR=Exact Mid P-value, Spearman Correlation
+T _TSYMM_=Symmetry Test
+T DF_TSYMM=Degrees of Freedom for Symmetry Test
+T P_TSYMM=P-value for Symmetry Test
+T XP_TSYMM=Exact P-value for Symmetry Test
+T XPT_TSYMM=Exact Point Prob for Symmetry Test
+T XMP_TSYMM=Exact Mid P-value, Symmetry Test
+T _KAPPA_=Simple Kappa Coefficient
+T E_KAPPA=ASE of Simple Kappa Coefficient
+T L_KAPPA=Lower CL, Simple Kappa Coefficient
+T U_KAPPA=Upper CL, Simple Kappa Coefficient
+T E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+T Z_KAPPA=Standardized (Z) Simple Kappa
+T PL_KAPPA=P-value for Kappa (Left-sided)
+T PR_KAPPA=P-value for Kappa (Right-sided)
+T P2_KAPPA=P-value for Kappa (Two-sided)
+T XPL_KAPP=Exact P-value for Kappa (Left-sided)
+T XPR_KAPP=Exact P-value for Kappa (Right-sided)
+T XP2_KAPP=Exact P-value for Kappa (Two-sided)
+T XPT_KAPP=Exact Point Prob for Kappa
+T XMP_KAPPA=Exact Mid P-value, Kappa
+T _WTKAP_=Weighted Kappa Coefficient
+T E_WTKAP=ASE of Weighted Kappa Coefficient
+T L_WTKAP=Lower CL, Weighted Kappa Coefficient
+T U_WTKAP=Upper CL, Weighted Kappa Coefficient
+T E0_WTKAP=H0 ASE of Weighted Kappa Coefficient
+T Z_WTKAP=Standardized (Z) Weighted Kappa
+T PL_WTKAP=P-value for Weighted Kappa (Left-sided)
+T PR_WTKAP=P-value for Weighted Kappa (Right-sided)
+T P2_WTKAP=P-value for Weighted Kappa (Two-sided)
+T XPL_WTKA=Exact P-value for Wt Kappa (Left-sided)
+T XPR_WTKA=Exact P-value for Wt Kappa (Right-sided)
+T XP2_WTKA=Exact P-value for Wt Kappa (Two-sided)
+T XPT_WTKA=Exact Point Prob for Weighted Kappa
+T XMP_WTKAP=Exact Mid P-value, Weighted Kappa
+T            51 0.4936298656 0.1038587964 0.2900703652  0.697189366 0.1052529519 4.6899384432            . 1.3664363E-6
+T  2.7328725E-6            . 0.0000266138 0.0000551866  2.760091E-6 0.0000252337  0.539431403 0.1104045289 0.3230425027
+T  0.7558203033 0.1115729695 4.8347857494            . 6.6644557E-7 1.3328911E-6            . 0.0000396253 0.0000715353
+T  1.6077352E-6 0.0000388214 0.5670995671            3 0.9039211028            1 0.1850509644 0.9074745178 0.3809248555
+T  0.1042967681 0.1765069464 0.5853427646 0.0989171107 3.8509500826            . 0.0000588302 0.0001176605            .
+T   0.000199009 0.0002181129  0.000132463 0.0001327776 0.4607929515 0.1010771292 0.2626854187 0.6589004843 0.1095218817
+T  4.2073140477            . 0.0000129212 0.0000258424            . 0.0000410771 0.0000416797 0.0000344091 0.0000238725
+U _TREND_=Cochran-Armitage Trend Test
+U DF_TREND=DF for Trend Test
+U PL_TREND=P-value for Trend Test (Left-sided)
+U PR_TREND=P-value for Trend Test (Right-sided)
+U P2_TREND=P-value for Trend Test (Two-sided)
+U XPL_TREN=Exact P-value, Trend Test (Left-sided)
+U XPR_TREN=Exact P-value, Trend Test (Right-sided)
+U XP2_TREN=Exact P-value, Trend Test (Two-sided)
+U XPT_TREN=Exact Point Prob, Trend Test
+U XMP_TREND=Exact Mid P-value, Trend Test
+U _JT_=Jonckheere-Terpstra Test
+U Z_JT=Standardized (Z) Jonckheere-Terpstra
+U PL_JT=P-value, Jonckheere-Terp. (Left-sided)
+U PR_JT=P-value, Jonckheere-Terp. (Right-sided)
+U P2_JT=P-value, Jonckheere-Terp. (Two-sided)
+U XPL_JT=Exact P-value, Jonck-Terp. (Left-sided)
+U XPR_JT=Exact P-value, Jonck-Terp. (Right-sided)
+U XP2_JT=Exact P-value, Jonck-Terp. (Two-sided)
+U XPT_JT=Exact Pt Prob, Jonckheere-Terpstra Test
+U XMP_JT=Exact Mid P-value, Jonckheere-Terpstra Test
+U  -2.623933924            1 0.0043460323            . 0.0086920646  0.007351884            . 0.0129196382 0.0051032687
+U  0.0048002496          328 2.5953013259            . 0.0047254012 0.0094508023            . 0.0057529612 0.0113207154
+U  0.0026152885 0.0044453169
+V N=Number of Subjects
+V _BIN_=Binomial Proportion P
+V E_BIN=ASE of Binomial Proportion
+V L_BIN=Lower CL, Binomial Proportion
+V U_BIN=Upper CL, Binomial Proportion
+V XL_BIN=Exact Lower CL, Binomial Proportion
+V XU_BIN=Exact Upper CL, Binomial Proportion
+V E0_BIN=H0 ASE of Binomial Proportion
+V Z_BIN=Standardized (Z) Binomial Proportion
+V PL_BIN=P-value, Binomial P (Left-sided)
+V PR_BIN=P-value, Binomial P (Right-sided)
+V P2_BIN=P-value, Binomial P (Two-sided)
+V XPL_BIN=Exact P-value, Binomial P (Left-sided)
+V XPR_BIN=Exact P-value, Binomial P (Right-sided)
+V XPT_BIN=Exact Point Prob, Binomial P
+V XMP_BIN=Exact Mid P-value, Binomial P
+V XP2_BIN=Exact P-value, Binomial P (Two-sided)
+V            40        0.425  0.078162491 0.2718043327 0.5781956673 0.2704290313 0.5910994196 0.0790569415 -0.948683298
+V  0.1713908556            . 0.3427817111 0.2147952539            . 0.0807016284 0.1744444397 0.4295905078
+W _PCHI_=Chi-Square
+W DF_PCHI=DF for Chi-Square
+W P_PCHI=P-value for Chi-Square
+W WARN_PCHI=Chi-Square Warning
+W XP_PCHI=Exact P-value for Chi-Square
+W  18.662211083            4  0.000915586            1 0.0006528008
+X XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+X _KENTB_=Kendall's Tau-b
+X E_KENTB=ASE of Kendall's Tau-b
+X             . 0.4936298656 0.1038587964
+Y s=
+Y N=Number of Subjects in the Stratum
+Y _TREND_=Cochran-Armitage Trend Test
+Y DF_TREND=DF for Trend Test
+Y PL_TREND=P-value for Trend Test (Left-sided)
+Y PR_TREND=P-value for Trend Test (Right-sided)
+Y P2_TREND=P-value for Trend Test (Two-sided)
+Y XPL_TREN=Exact P-value, Trend Test (Left-sided)
+Y XPR_TREN=Exact P-value, Trend Test (Right-sided)
+Y XP2_TREN=Exact P-value, Trend Test (Two-sided)
+Y _MCNEM_=McNemar's Test
+Y P_MCNEM=P-value for McNemar's Test
+Y XP_MCNEM=Exact P-value for McNemar's Test
+Y _KAPPA_=Simple Kappa Coefficient
+Y E_KAPPA=ASE of Simple Kappa Coefficient
+Y L_KAPPA=Lower CL, Simple Kappa Coefficient
+Y U_KAPPA=Upper CL, Simple Kappa Coefficient
+Y E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+Y Z_KAPPA=Standardized (Z) Simple Kappa
+Y PL_KAPPA=P-value for Kappa (Left-sided)
+Y PR_KAPPA=P-value for Kappa (Right-sided)
+Y P2_KAPPA=P-value for Kappa (Two-sided)
+Y XPL_KAPP=Exact P-value for Kappa (Left-sided)
+Y XPR_KAPP=Exact P-value for Kappa (Right-sided)
+Y XP2_KAPP=Exact P-value for Kappa (Two-sided)
+Y _EQKAP_=Test for Equal Simple Kappas
+Y DF_EQKAP=DF for Test for Equal Simple Kappas
+Y P_EQKAP=P-value, Test for Equal Simple Kappas
+Y _COCHQ_=Cochran's Q
+Y DF_COCHQ=Degrees of Freedom for Cochran's Q
+Y P_COCHQ=P-value for Cochran's Q
+Y             1           40 -2.513939498            1 0.0059695457            . 0.0119390914 0.0135692311            .
+Y  0.0238368959 0.3333333333 0.5637028617 0.7744140625  0.395465995 0.1449862136 0.1112982381 0.6796337519  0.157309273
+Y  2.5139394983            . 0.0059695457 0.0119390914            . 0.0135692311 0.0238368959            .            .
+Y             .            .            .            .
+Y             2           34 -1.764526314            1 0.0388217045            .  0.077643409 0.0785284777            .
+Y  0.1570569554 1.3333333333  0.248213079 0.3876953125 0.2941176471 0.1593110814 -0.018126335  0.606361629 0.1666836276
+Y  1.7645263142            . 0.0388217045  0.077643409            . 0.0785284777 0.1570569554            .            .
+Y             .            .            .            .
+Y             .           74            .            .            .            .            .            .            .
+Y             .            .            .            . 0.3495522692 0.1072281756 0.1393889068 0.5597156315            .
+Y             .            .            .            .            .            .            . 0.2213633882            1
+Y  0.6380030428 2.1224489796            2 0.3460318384
+Z s=
+Z _PCORR_=Pearson Correlation
+Z E_PCORR=ASE of Pearson Correlation
+Z L_PCORR=Lower CL, Pearson Correlation
+Z U_PCORR=Upper CL, Pearson Correlation
+Z E0_PCORR=H0 ASE of Pearson Correlation
+Z Z_PCORR=Standardized (Z) Pearson Correlation
+Z PL_PCORR=P-value, Pearson Corr (Left-sided)
+Z PR_PCORR=P-value, Pearson Corr (Right-sided)
+Z P2_PCORR=P-value, Pearson Corr (Two-sided)
+Z XPL_PCOR=Exact P-value, Pearson Corr (Left-sided)
+Z XPR_PCOR=Exact P-value, Pearson Corr (Right-side)
+Z XP2_PCOR=Exact P-value, Pearson Corr (Two-sided)
+Z _KAPPA_=Simple Kappa Coefficient
+Z E_KAPPA=ASE of Simple Kappa Coefficient
+Z L_KAPPA=Lower CL, Simple Kappa Coefficient
+Z U_KAPPA=Upper CL, Simple Kappa Coefficient
+Z E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+Z Z_KAPPA=Standardized (Z) Simple Kappa
+Z PL_KAPPA=P-value for Kappa (Left-sided)
+Z PR_KAPPA=P-value for Kappa (Right-sided)
+Z P2_KAPPA=P-value for Kappa (Two-sided)
+Z XPL_KAPP=Exact P-value for Kappa (Left-sided)
+Z XPR_KAPP=Exact P-value for Kappa (Right-sided)
+Z XP2_KAPP=Exact P-value for Kappa (Two-sided)
+Z _WTKAP_=Weighted Kappa Coefficient
+Z E_WTKAP=ASE of Weighted Kappa Coefficient
+Z L_WTKAP=Lower CL, Weighted Kappa Coefficient
+Z U_WTKAP=Upper CL, Weighted Kappa Coefficient
+Z E0_WTKAP=H0 ASE of Weighted Kappa Coefficient
+Z Z_WTKAP=Standardized (Z) Weighted Kappa
+Z PL_WTKAP=P-value for Weighted Kappa (Left-sided)
+Z PR_WTKAP=P-value for Weighted Kappa (Right-sided)
+Z P2_WTKAP=P-value for Weighted Kappa (Two-sided)
+Z XPL_WTKA=Exact P-value for Wt Kappa (Left-sided)
+Z XPR_WTKA=Exact P-value for Wt Kappa (Right-sided)
+Z XP2_WTKA=Exact P-value for Wt Kappa (Two-sided)
+Z             1 0.5442490286   0.10893945 0.3307316302  0.757766427 0.1291275833 4.2148161879            . 0.0000124991
+Z  0.0000249982            .  0.000046227 0.0000781371 0.3809248555 0.1042967681 0.1765069464 0.5853427646 0.0989171107
+Z  3.8509500826            . 0.0000588302 0.0001176605            .  0.000199009 0.0002181129 0.4607929515 0.1010771292
+Z  0.2626854187 0.6589004843 0.1095218817 4.2073140477            . 0.0000129212 0.0000258424            . 0.0000410771
+Z  0.0000416797
+Z             2 0.3769280333 0.1278855287  0.126277003 0.6275790636 0.1367282244 2.7567682889            . 0.0029187851
+Z  0.0058375702            . 0.0055806808 0.0111613617     0.234375 0.1074170081 0.0238415329 0.4449084671 0.1007877139
+Z  2.3254322479            . 0.0100244294 0.0200488588            . 0.0176260385 0.0242903602 0.3039772727 0.1101430366
+Z  0.0881008878 0.5198536577 0.1117499578 2.7201555925            . 0.0032625603 0.0065251205            . 0.0068501502
+Z  0.0080384136
+Z             .            .            .            .            .            .            .            .            .
+Z             .            .            .            . 0.3098093121 0.0748277386 0.1631496393 0.4564689849            .
+Z             .            .            .            .            .            .            . 0.3891035149 0.0744714635
+Z  0.2431421287 0.5350649012            .            .            .            .            .            .            .
+Z             .
+AA N=Number of Subjects in the Stratum
+AA _PCHI_=Chi-Square
+AA DF_PCHI=DF for Chi-Square
+AA P_PCHI=P-value for Chi-Square
+AA XP_PCHI=Exact P-value for Chi-Square
+AA _LRCHI_=Likelihood Ratio Chi-Square
+AA DF_LRCHI=DF for Likelihood Ratio Chi-Square
+AA P_LRCHI=P-value for Likelihood Ratio Chi-Square
+AA XP_LRCHI=Exact P-value, Likelihood Ratio Chi-Sq
+AA _AJCHI_=Continuity Adjusted Chi-Square
+AA DF_AJCHI=DF for Continuity Adjusted Chi-Square
+AA P_AJCHI=P-value for Continuity Adj. Chi-Square
+AA _MHCHI_=Mantel-Haenszel Chi-Square
+AA DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+AA P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+AA XP_MHCHI=Exact P-value, Mantel-Haenszel Chi-Sq
+AA XPL_FISH=Fisher's Exact Test P-value (Left)
+AA XPR_FISH=Fisher's Exact Test P-value (Right)
+AA XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+AA _PHI_=Phi Coefficient
+AA _CONTGY_=Contingency Coefficient
+AA _CRAMV_=Cramer's V
+AA _GAMMA_=Gamma
+AA E_GAMMA=ASE of Gamma
+AA _KENTB_=Kendall's Tau-b
+AA E_KENTB=ASE of Kendall's Tau-b
+AA _STUTC_=Stuart's Tau-c
+AA E_STUTC=ASE of Stuart's Tau-c
+AA _SMDCR_=Somers' D C|R
+AA E_SMDCR=ASE of Somers' D C|R
+AA _SMDRC_=Somers' D R|C
+AA E_SMDRC=ASE of Somers' D R|C
+AA _PCORR_=Pearson Correlation
+AA E_PCORR=ASE of Pearson Correlation
+AA L_PCORR=Lower CL, Pearson Correlation
+AA U_PCORR=Upper CL, Pearson Correlation
+AA E0_PCORR=H0 ASE of Pearson Correlation
+AA Z_PCORR=Standardized (Z) Pearson Correlation
+AA PL_PCORR=P-value, Pearson Corr (Left-sided)
+AA PR_PCORR=P-value, Pearson Corr (Right-sided)
+AA P2_PCORR=P-value, Pearson Corr (Two-sided)
+AA XPL_PCOR=Exact P-value, Pearson Corr (Left-sided)
+AA XPR_PCOR=Exact P-value, Pearson Corr (Right-side)
+AA XP2_PCOR=Exact P-value, Pearson Corr (Two-sided)
+AA _SCORR_=Spearman Correlation
+AA E_SCORR=ASE of Spearman Correlation
+AA L_SCORR=Lower CL, Spearman Correlation
+AA U_SCORR=Upper CL, Spearman Correlation
+AA E0_SCORR=H0 ASE of Spearman Correlation
+AA Z_SCORR=Standardized (Z) Spearman Correlation
+AA PL_SCORR=P-value, Spearman Corr (Left-sided)
+AA PR_SCORR=P-value, Spearman Corr (Right-sided)
+AA P2_SCORR=P-value, Spearman Corr (Two-sided)
+AA XPL_SCOR=Exact P-val, Spearman Corr (Left-sided)
+AA XPR_SCOR=Exact P-val, Spearman Corr (Right-sided)
+AA XP2_SCOR=Exact P-val, Spearman Corr (Two-sided)
+AA _LAMCR_=Lambda Asymmetric C|R
+AA E_LAMCR=ASE of Lambda Asymmetric C|R
+AA _LAMRC_=Lambda Asymmetric R|C
+AA E_LAMRC=ASE of Lambda Asymmetric R|C
+AA _LAMDAS_=Lambda Symmetric
+AA E_LAMDAS=ASE of Lambda Symmetric
+AA _UCR_=Uncertainty Coefficient C|R
+AA E_UCR=ASE of Uncertainty Coefficient C|R
+AA _URC_=Uncertainty Coefficient R|C
+AA E_URC=ASE of Uncertainty Coefficient R|C
+AA _U_=Uncertainty Coefficient Symmetric
+AA E_U=ASE of Uncertainty Coeff. Symmetric
+AA _RSK11_=Column 1 Risk, for Row 1
+AA E_RSK11=ASE of Column 1 Risk, for Row 1
+AA L_RSK11=Lower CL, Column 1 Risk, for Row 1
+AA U_RSK11=Upper CL, Column 1 Risk, for Row 1
+AA XL_RSK11=Exact Lower CL, Column 1 Risk, for Row 1
+AA XU_RSK11=Exact Upper CL, Column 1 Risk, for Row 1
+AA _RSK21_=Column 1 Risk, for Row 2
+AA E_RSK21=ASE of Column 1 Risk, for Row 2
+AA L_RSK21=Lower CL, Column 1 Risk, for Row 2
+AA U_RSK21=Upper CL, Column 1 Risk, for Row 2
+AA XL_RSK21=Exact Lower CL, Column 1 Risk, for Row 2
+AA XU_RSK21=Exact Upper CL, Column 1 Risk, for Row 2
+AA _RSK1_=Column 1 Risk
+AA E_RSK1=ASE of Column 1 Risk
+AA L_RSK1=Lower CL, Column 1 Risk
+AA U_RSK1=Upper CL, Column 1 Risk
+AA XL_RSK1=Exact Lower CL, Column 1 Risk
+AA XU_RSK1=Exact Upper CL, Column 1 Risk
+AA _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+AA E_RDIF1=ASE of Column 1 Risk Difference
+AA L_RDIF1=Lower CL, Column 1 Risk Difference
+AA U_RDIF1=Upper CL, Column 1 Risk Difference
+AA _RSK12_=Column 2 Risk, for Row 1
+AA E_RSK12=ASE of Column 2 Risk, for Row 1
+AA L_RSK12=Lower CL, Column 2 Risk, for Row 1
+AA U_RSK12=Upper CL, Column 2 Risk, for Row 1
+AA XL_RSK12=Exact Lower CL, Column 2 Risk, for Row 1
+AA XU_RSK12=Exact Upper CL, Column 2 Risk, for Row 1
+AA _RSK22_=Column 2 Risk, for Row 2
+AA E_RSK22=ASE of Column 2 Risk, for Row 2
+AA L_RSK22=Lower CL, Column 2 Risk, for Row 2
+AA U_RSK22=Upper CL, Column 2 Risk, for Row 2
+AA XL_RSK22=Exact Lower CL, Column 2 Risk, for Row 2
+AA XU_RSK22=Exact Upper CL, Column 2 Risk, for Row 2
+AA _RSK2_=Column 2 Risk
+AA E_RSK2=ASE of Column 2 Risk
+AA L_RSK2=Lower CL, Column 2 Risk
+AA U_RSK2=Upper CL, Column 2 Risk
+AA XL_RSK2=Exact Lower CL, Column 2 Risk
+AA XU_RSK2=Exact Upper CL, Column 2 Risk
+AA _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+AA E_RDIF2=ASE of Column 2 Risk Difference
+AA L_RDIF2=Lower CL, Column 2 Risk Difference
+AA U_RDIF2=Upper CL, Column 2 Risk Difference
+AA _RROR_=Odds Ratio Estimate of Relative Risk
+AA L_RROR=Lower CL, Odds Ratio
+AA U_RROR=Upper CL, Odds Ratio
+AA XL_RROR=Exact Lower CL, Odds Ratio
+AA XU_RROR=Exact Upper CL, Odds Ratio
+AA _RRC1_=Column 1 Relative Risk
+AA L_RRC1=Lower CL, Column 1 Relative Risk
+AA U_RRC1=Upper CL, Column 1 Relative Risk
+AA _RRC2_=Column 2 Relative Risk
+AA L_RRC2=Lower CL, Column 2 Relative Risk
+AA U_RRC2=Upper CL, Column 2 Relative Risk
+AA _TREND_=Cochran-Armitage Trend Test
+AA DF_TREND=DF for Trend Test
+AA PL_TREND=P-value for Trend Test (Left-sided)
+AA PR_TREND=P-value for Trend Test (Right-sided)
+AA P2_TREND=P-value for Trend Test (Two-sided)
+AA XPL_TREN=Exact P-value, Trend Test (Left-sided)
+AA XPR_TREN=Exact P-value, Trend Test (Right-sided)
+AA XP2_TREN=Exact P-value, Trend Test (Two-sided)
+AA _MCNEM_=McNemar's Test
+AA P_MCNEM=P-value for McNemar's Test
+AA XP_MCNEM=Exact P-value for McNemar's Test
+AA _KAPPA_=Simple Kappa Coefficient
+AA E_KAPPA=ASE of Simple Kappa Coefficient
+AA L_KAPPA=Lower CL, Simple Kappa Coefficient
+AA U_KAPPA=Upper CL, Simple Kappa Coefficient
+AA E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+AA Z_KAPPA=Standardized (Z) Simple Kappa
+AA PL_KAPPA=P-value for Kappa (Left-sided)
+AA PR_KAPPA=P-value for Kappa (Right-sided)
+AA P2_KAPPA=P-value for Kappa (Two-sided)
+AA XPL_KAPP=Exact P-value for Kappa (Left-sided)
+AA XPR_KAPP=Exact P-value for Kappa (Right-sided)
+AA XP2_KAPP=Exact P-value for Kappa (Two-sided)
+AA            40 6.3198918011            1 0.0119390914 0.0238368959 6.4874650235            1 0.0108637786 0.0238368959
+AA  4.8122864707            1 0.0282575285 6.1618945061            1  0.013053133 0.0238368959  0.997986251 0.0135692311
+AA  0.0238368959 0.3974887357 0.3693780238 0.3974887357 0.6916299559 0.1823326702 0.3974887357 0.1451666877       0.3925
+AA  0.1442892061 0.4015345269 0.1463479577 0.3934837093 0.1445166398 0.3974887357 0.1451666877 0.1129672562 0.6820102153
+AA  0.1461231442  2.720231198            . 0.0032618143 0.0065236287            . 0.0135692311 0.0238368959 0.3974887357
+AA  0.1451666877 0.1129672562 0.6820102153 0.1461231442  2.720231198            . 0.0032618143 0.0065236287            .
+AA  0.0135692311 0.0238368959 0.3684210526 0.1724585309 0.2941176471 0.2154239781 0.3333333333 0.1814436847 0.1172043711
+AA  0.0881535118 0.1189305048 0.0892951357 0.1180611289 0.0887007898 0.7058823529  0.110510169 0.4892864017 0.9224783041
+AA  0.4404172812 0.8968644856 0.3043478261 0.0959438755 0.1163012855 0.4923943667 0.1321028797  0.529191666        0.475
+AA  0.0789580585 0.3202450491 0.6297549509 0.3151197066 0.6387198647 0.4015345269 0.1463479577 0.1146978006 0.6883712531
+AA  0.2941176471  0.110510169 0.0775216959 0.5107135983 0.1031355144 0.5595827188 0.6956521739 0.0959438755 0.5076056333
+AA  0.8836987145  0.470808334 0.8678971203        0.525 0.0789580585 0.3702450491 0.6797549509 0.3612801353 0.6848802934
+AA  -0.401534527 0.1463479577 -0.688371253 -0.114697801 5.4857142857  1.393762671 21.591237769   1.169356  27.305924
+AA  2.3193277311   1.16347671 4.6234540647 0.4227941176 0.1929467594  0.926446583 -2.513939498            1 0.0059695457
+AA             . 0.0119390914 0.0135692311            . 0.0238368959 0.3333333333 0.5637028617 0.7744140625  0.395465995
+AA  0.1449862136 0.1112982381 0.6796337519  0.157309273 2.5139394983            . 0.0059695457 0.0119390914            .
+AA  0.0135692311 0.0238368959
+AB _RROR_=Odds Ratio Estimate of Relative Risk
+AB L_RROR=Lower CL, Odds Ratio
+AB U_RROR=Upper CL, Odds Ratio
+AB XL_RROR=Exact Lower CL, Odds Ratio
+AB XU_RROR=Exact Upper CL, Odds Ratio
+AB  5.4857142857  1.393762671 21.591237769   1.169356  27.305924
+AC _JT_=Jonckheere-Terpstra Test
+AC Z_JT=Standardized (Z) Jonckheere-Terpstra
+AC PL_JT=P-value, Jonckheere-Terp. (Left-sided)
+AC PR_JT=P-value, Jonckheere-Terp. (Right-sided)
+AC P2_JT=P-value, Jonckheere-Terp. (Two-sided)
+AC XPL_JT=Exact P-value, Jonck-Terp. (Left-sided)
+AC XPR_JT=Exact P-value, Jonck-Terp. (Right-sided)
+AC XP2_JT=Exact P-value, Jonck-Terp. (Two-sided)
+AC           646 3.9207227779            . 0.0000441419 0.0000882838            . 0.0000266138 0.0000551866
+AD N=Number of Subjects in the Stratum
+AD _MCNEM_=McNemar's Test
+AD P_MCNEM=P-value for McNemar's Test
+AD XP_MCNEM=Exact P-value for McNemar's Test
+AD XPT_MCNEM=Exact Point Prob for McNemar's Test
+AD _KAPPA_=Simple Kappa Coefficient
+AD E_KAPPA=ASE of Simple Kappa Coefficient
+AD L_KAPPA=Lower CL, Simple Kappa Coefficient
+AD U_KAPPA=Upper CL, Simple Kappa Coefficient
+AD E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+AD Z_KAPPA=Standardized (Z) Simple Kappa
+AD PL_KAPPA=P-value for Kappa (Left-sided)
+AD PR_KAPPA=P-value for Kappa (Right-sided)
+AD P2_KAPPA=P-value for Kappa (Two-sided)
+AD XPL_KAPP=Exact P-value for Kappa (Left-sided)
+AD XPR_KAPP=Exact P-value for Kappa (Right-sided)
+AD XP2_KAPP=Exact P-value for Kappa (Two-sided)
+AD XPT_KAPP=Exact Point Prob for Kappa
+AD            40 0.3333333333 0.5637028617 0.7744140625   0.38671875  0.395465995 0.1449862136 0.1112982381 0.6796337519
+AD   0.157309273 2.5139394983            . 0.0059695457 0.0119390914            . 0.0135692311 0.0238368959 0.0115554821
+AE N=Number of Subjects
+AE _PCHI_=Chi-Square
+AE DF_PCHI=DF for Chi-Square
+AE P_PCHI=P-value for Chi-Square
+AE            30          2.6            2  0.272531793
+AF _RROR_=Odds Ratio Estimate of Relative Risk
+AF L_RROR=Lower CL, Odds Ratio
+AF U_RROR=Upper CL, Odds Ratio
+AF  5.4857142857  1.393762671 21.591237769
+AG _RROR_=Odds Ratio Estimate of Relative Risk
+AG L_RROR=Lower CL, Odds Ratio
+AG U_RROR=Upper CL, Odds Ratio
+AG XL_RROR=Exact Lower CL, Odds Ratio
+AG XU_RROR=Exact Upper CL, Odds Ratio
+AG  5.4857142857  1.393762671 21.591237769   1.169356  27.305924
+AH _STUTC_=Stuart's Tau-c
+AH E_STUTC=ASE of Stuart's Tau-c
+AH L_STUTC=Lower CL, Stuart's Tau-c
+AH U_STUTC=Upper CL, Stuart's Tau-c
+AH E0_STUTC=H0 ASE of Stuart's Tau-c
+AH Z_STUTC=Standardized (Z) Stuart's Tau-c
+AH PL_STUTC=P-value, Stuart's Tau-c (Left-sided)
+AH PR_STUTC=P-value, Stuart's Tau-c (Right-sided)
+AH P2_STUTC=P-value, Stuart's Tau-c (Two-sided)
+AH XPL_STUTC=Exact P-value, Stuart's Tau-c (Left-sided)
+AH XPR_STUTC=Exact P-value, Stuart's Tau-c (Right-sided)
+AH XP2_STUTC=Exact P-value, Stuart's Tau-c (Two-sided)
+AH XPT_STUTC=Exact Point Prob, Stuart's Tau-c
+AH XMP_STUTC=Exact Mid P-value, Stuart's Tau-c
+AH _SMDCR_=Somers' D C|R
+AH E_SMDCR=ASE of Somers' D C|R
+AH L_SMDCR=Lower CL, Somers' D C|R
+AH U_SMDCR=Upper CL, Somers' D C|R
+AH E0_SMDCR=H0 ASE of Somers' D C|R
+AH Z_SMDCR=Standardized (Z) Somers' D C|R
+AH PL_SMDCR=P-value, Somers' D C|R (Left-sided)
+AH PR_SMDCR=P-value, Somers' D C|R (Right-sided)
+AH P2_SMDCR=P-value, Somers' D C|R (Two-sided)
+AH XPL_SMDCR=Exact P-value, Somers' D C|R (Left-sided)
+AH XPR_SMDCR=Exact P-value, Somers' D C|R (Right-sided)
+AH XP2_SMDCR=Exact P-value, Somers' D C|R (Two-sided)
+AH XPT_SMDCR=Exact Point Prob, Somers' D C|R
+AH XMP_SMDCR=Exact Mid P-value, Somers' D C|R
+AH _SMDRC_=Somers' D R|C
+AH E_SMDRC=ASE of Somers' D R|C
+AH L_SMDRC=Lower CL, Somers' D R|C
+AH U_SMDRC=Upper CL, Somers' D R|C
+AH E0_SMDRC=H0 ASE of Somers' D R|C
+AH Z_SMDRC=Standardized (Z) Somers' D R|C
+AH PL_SMDRC=P-value, Somers' D R|C (Left-sided)
+AH PR_SMDRC=P-value, Somers' D R|C (Right-sided)
+AH P2_SMDRC=P-value, Somers' D R|C (Two-sided)
+AH XPL_SMDRC=Exact P-value, Somers' D R|C (Left-sided)
+AH XPR_SMDRC=Exact P-value, Somers' D R|C (Right-sided)
+AH XP2_SMDRC=Exact P-value, Somers' D R|C (Two-sided)
+AH XPT_SMDRC=Exact Point Prob, Somers' D R|C
+AH XMP_SMDRC=Exact Mid P-value, Somers' D R|C
+AH _PCORR_=Pearson Correlation
+AH E_PCORR=ASE of Pearson Correlation
+AH L_PCORR=Lower CL, Pearson Correlation
+AH U_PCORR=Upper CL, Pearson Correlation
+AH E0_PCORR=H0 ASE of Pearson Correlation
+AH Z_PCORR=Standardized (Z) Pearson Correlation
+AH PL_PCORR=P-value, Pearson Corr (Left-sided)
+AH PR_PCORR=P-value, Pearson Corr (Right-sided)
+AH P2_PCORR=P-value, Pearson Corr (Two-sided)
+AH XPL_PCOR=Exact P-value, Pearson Corr (Left-sided)
+AH XPR_PCOR=Exact P-value, Pearson Corr (Right-side)
+AH XP2_PCOR=Exact P-value, Pearson Corr (Two-sided)
+AH XPT_PCOR=Exact Point Prob, Pearson Correlation
+AH XMP_PCORR=Exact Mid P-value, Pearson Correlation
+AH   0.491349481 0.1047667228 0.2860104774 0.6966884845 0.1047667228 4.6899384432            . 1.3664363E-6 2.7328725E-6
+AH             . 0.0000266138 0.0000551866  2.760091E-6 0.0000252337 0.4919168591 0.1046180201 0.2868693076 0.6969644107
+AH  0.1048877006 4.6899384432            . 1.3664363E-6 2.7328725E-6            . 0.0000266138 0.0000551866  2.760091E-6
+AH  0.0000252337 0.4953488372 0.1032183877 0.2930445148 0.6976531596 0.1056194752 4.6899384432            . 1.3664363E-6
+AH  2.7328725E-6            . 0.0000266138 0.0000551866  2.760091E-6 0.0000252337 0.5442490286   0.10893945 0.3307316302
+AH   0.757766427 0.1291275833 4.2148161879            . 0.0000124991 0.0000249982            .  0.000046227 0.0000781371
+AH  0.0000308064 0.0000308238
+AI N=Number of Subjects in the Stratum
+AI _MCNEM_=McNemar's Test
+AI P_MCNEM=P-value for McNemar's Test
+AI XP_MCNEM=Exact P-value for McNemar's Test
+AI XMP_MCNEM=Exact Mid P-value, McNemar's Test
+AI _KAPPA_=Simple Kappa Coefficient
+AI E_KAPPA=ASE of Simple Kappa Coefficient
+AI L_KAPPA=Lower CL, Simple Kappa Coefficient
+AI U_KAPPA=Upper CL, Simple Kappa Coefficient
+AI            40 0.3333333333 0.5637028617 0.7744140625 0.5810546875  0.395465995 0.1449862136 0.1112982381 0.6796337519
+AJ N=Number of Subjects in the Stratum
+AJ _PCHI_=Chi-Square
+AJ DF_PCHI=DF for Chi-Square
+AJ P_PCHI=P-value for Chi-Square
+AJ _LRCHI_=Likelihood Ratio Chi-Square
+AJ DF_LRCHI=DF for Likelihood Ratio Chi-Square
+AJ P_LRCHI=P-value for Likelihood Ratio Chi-Square
+AJ _MHCHI_=Mantel-Haenszel Chi-Square
+AJ DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+AJ P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+AJ XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+AJ XPT_FISH=Fisher's Exact Test Point Probability
+AJ _PHI_=Phi Coefficient
+AJ _CONTGY_=Contingency Coefficient
+AJ _CRAMV_=Cramer's V
+AJ            51 18.662211083            4  0.000915586 18.510619074            4 0.0009804352 14.810350255            1
+AJ  0.0001188812 0.0015568801 0.0000701605 0.6049179345 0.5175864773 0.4277415736
