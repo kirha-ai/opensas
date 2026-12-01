@@ -16495,7 +16495,7 @@ test "BUG-univmu0freq: MU0= + FREQ + fail-loud unrecognized option/statement (ca
     // ROOT-CAUSE: an unrecognized option / unmodeled statement now fails loud.
     const Case = struct { src: []const u8, needle: []const u8 };
     const bad = [_]Case{
-        .{ .src = "proc univariate data=d novarcontents; var x; run;", .needle = "novarcontents" },
+        .{ .src = "proc univariate data=d annotate=a; var x; run;", .needle = "annotate" },
         .{ .src = "proc univariate data=d; inset x; var x; run;", .needle = "inset" },
     };
     for (bad) |c| {
@@ -17093,11 +17093,11 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FREQ: TABLES option chisqq is not supported") != null);
     }
-    { // UNIVARIATE header: NOVARCONTENTS is documented (rc 2); `nromal` is a typo (rc 1)
+    { // UNIVARIATE header: ANNOTATE= is documented (rc 2); `nromal` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc univariate data=have novarcontents; var age; run;", &d);
+        const toks = try lex.tokenize(a, "proc univariate data=have annotate=a; var age; run;", &d);
         try t.expectError(error.ParseError, runUnivariate(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
