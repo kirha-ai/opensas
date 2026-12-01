@@ -572,7 +572,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     const groups = if (slices.len == 0) try bySlices(a, input.rows.items, &.{}) else slices;
     const outputs = try a.alloc(?*Dataset, opts.requests.items.len);
     @memset(outputs, null);
-    const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc, @as(u8, @bitCast(opts.tests.requests)) != 0) else null;
+    const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc, .{ .measures = opts.tests.requests, .kappa = opts.agreement_tests.kappa, .weighted_kappa = opts.agreement_tests.weighted_kappa }) else null;
     if (input.rows.items.len == 0) try cx.diags.report(.note, 0, "No observations in data set {s}.", .{input.name});
     // ODS SELECT/EXCLUDE of object names and ODS TRACE: every block is marked
     // while it is rendered and routed per BY group below. A list of graph

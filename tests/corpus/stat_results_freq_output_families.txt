@@ -272,3 +272,47 @@ M PR_BIN=P-value, Binomial P (Right-sided)
 M P2_BIN=P-value, Binomial P (Two-sided)
 M   30  0          2.6            2  0.272531793 0.4666666667 0.0910840068 0.3168468077 0.6164865256 0.3084640272 0.6300524449
 M  0.0894427191 0.7453559925            . 0.2280282701 0.4560565403
+N _GAMMA_=Gamma
+N E_GAMMA=ASE of Gamma
+N L_GAMMA=Lower CL, Gamma
+N U_GAMMA=Upper CL, Gamma
+N E0_GAMMA=H0 ASE of Gamma
+N Z_GAMMA=Standardized (Z) Gamma
+N PL_GAMMA=P-value, Gamma (Left-sided)
+N PR_GAMMA=P-value, Gamma (Right-sided)
+N P2_GAMMA=P-value, Gamma (Two-sided)
+N _KENTB_=Kendall's Tau-b
+N E_KENTB=ASE of Kendall's Tau-b
+N _SCORR_=Spearman Correlation
+N E_SCORR=ASE of Spearman Correlation
+N L_SCORR=Lower CL, Spearman Correlation
+N U_SCORR=Upper CL, Spearman Correlation
+N E0_SCORR=H0 ASE of Spearman Correlation
+N Z_SCORR=Standardized (Z) Spearman Correlation
+N PL_SCORR=P-value, Spearman Corr (Left-sided)
+N PR_SCORR=P-value, Spearman Corr (Right-sided)
+N P2_SCORR=P-value, Spearman Corr (Two-sided)
+N _KAPPA_=Simple Kappa Coefficient
+N E_KAPPA=ASE of Simple Kappa Coefficient
+N L_KAPPA=Lower CL, Simple Kappa Coefficient
+N U_KAPPA=Upper CL, Simple Kappa Coefficient
+N E0_KAPPA=H0 ASE of Simple Kappa Coefficient
+N Z_KAPPA=Standardized (Z) Simple Kappa
+N PL_KAPPA=P-value for Kappa (Left-sided)
+N PR_KAPPA=P-value for Kappa (Right-sided)
+N P2_KAPPA=P-value for Kappa (Two-sided)
+N _WTKAP_=Weighted Kappa Coefficient
+N E_WTKAP=ASE of Weighted Kappa Coefficient
+N L_WTKAP=Lower CL, Weighted Kappa Coefficient
+N U_WTKAP=Upper CL, Weighted Kappa Coefficient
+N E0_WTKAP=H0 ASE of Weighted Kappa Coefficient
+N Z_WTKAP=Standardized (Z) Weighted Kappa
+N PL_WTKAP=P-value for Weighted Kappa (Left-sided)
+N PR_WTKAP=P-value for Weighted Kappa (Right-sided)
+N P2_WTKAP=P-value for Weighted Kappa (Two-sided)
+N  0.6848874598  0.120386725 0.4489338147 0.9208411049  0.146033358 4.6899384432            . 1.3664363E-6 2.7328725E-6
+N  0.4936298656 0.1038587964  0.539431403 0.1115729695 4.8347857494 1.3328911E-6
+N  0.3809248555 0.0989171107 3.8509500826            . 0.0000588302 0.0001176605 0.4607929515 0.1095218817 4.2073140477 0.0000258424
+O  1  40 0.6916299559 0.3342644892 0.2542541077  2.720231198 0.0032618143  0.395465995  0.157309273 2.5139394983 0.0059695457 0.0119390914            .
+O  2  34 0.5704697987 0.0744388511 0.3081406787 1.8513290779 0.0320611126 0.2941176471 0.1666836276 1.7645263142 0.0388217045  0.077643409            .
+O  .  74            .            .            .            .            . 0.3495522692            .            .            .            . 0.2213633882

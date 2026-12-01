@@ -66,6 +66,12 @@ fn atomsOf(option: Option) Atoms {
         inline else => |tag| Atoms.initOne(@field(Atom, @tagName(tag))),
     };
 }
+/// TEST statement requests that add test variables to the OUTPUT data set.
+pub const TestRequests = struct {
+    measures: @import("freq_tests_parse.zig").Tests = .{},
+    kappa: bool = false,
+    weighted_kappa: bool = false,
+};
 pub const Spec = struct {
     name: ?[]const u8 = null,
     dataset_options: []const lex.Token = &.{},
@@ -74,7 +80,7 @@ pub const Spec = struct {
 
 /// Returns null when no statistic was requested in the corresponding TABLES
 /// statement. This warning does not create or replace a member of WORK.
-pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, by: []const usize, tests_requested: bool) diag.Error!?*Writer {
+pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, by: []const usize, tests: TestRequests) diag.Error!?*Writer {
     const count = spec.requested.contains(.n) or spec.requested.contains(.nmiss);
     const one = req.vars.len == 1;
     const stats = req.statistics;
@@ -138,8 +144,19 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
             return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of BINOMIAL with suboptions is not implemented", .{});
         null_proportion = bin.p;
     }
-    if (tests_requested and atoms.intersectWith(measure_atoms.unionWith(Atoms.initOne(.plcorr))).count() != 0)
-        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of TEST statement results is not implemented", .{});
+    // TEST statement: the tested measures and kappas carry their limits and
+    // the asymptotic test (E0_, Z_, PL_, PR_, P2_).
+    var tested: Atoms = .empty;
+    const m = tests.measures;
+    inline for (.{ .{ m.gamma, Atom.gamma }, .{ m.tau_b, Atom.kentb }, .{ m.tau_c, Atom.stutc }, .{ m.somers_cr, Atom.smdcr }, .{ m.somers_rc, Atom.smdrc }, .{ m.pearson, Atom.pcorr }, .{ m.spearman, Atom.scorr }, .{ tests.kappa, Atom.kappa }, .{ tests.weighted_kappa, Atom.wtkap } }) |pair|
+        if (pair[0]) tested.insert(pair[1]);
+    tested = tested.intersectWith(atoms);
+    if (m.polychoric and atoms.contains(.plcorr))
+        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the TEST PLCORR results is not implemented", .{});
+    // MEASURES computed only because TEST asked for one of them: what SAS
+    // writes for an OUTPUT measure then is not verified.
+    if (stats.measures and stats.measures_only_implied and wanted.intersectWith(measure_atoms).count() != 0)
+        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of a TEST statement measure without the MEASURES option is not implemented", .{});
     if (stats.cl and atoms.contains(.plcorr))
         return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT PLCORR with CL is not implemented", .{});
     if (dropped) try cx.diags.report(.warning, 0, "Statistics that are not requested in the TABLES statement cannot be included in the OUTPUT data set.", .{});
@@ -168,7 +185,7 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (report_n) try column(ds, "N", if (one) "Number of Subjects" else "Number of Subjects in the Stratum");
     if (spec.requested.contains(.nmiss)) try column(ds, "NMISS", "Number of Missing Subjects");
     const writer = try a.create(Writer);
-    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .null_proportion = null_proportion };
+    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .null_proportion = null_proportion, .tested = tested };
     return writer;
 }
 fn column(ds: *data.Dataset, name: []const u8, label: []const u8) !void {
@@ -181,14 +198,27 @@ fn testColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []c
 }
 /// Estimate and asymptotic standard error, with confidence limits under CL.
 /// Labels are the ones SAS 9.4 M9 writes (PROC CONTENTS).
-fn measureColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []const u8, cl: bool) !void {
+fn measureColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []const u8, cl: bool, tested: bool) !void {
     const symmetric_u = comptime std.mem.eql(u8, name, "U");
     try column(ds, "_" ++ name ++ "_", label);
     try column(ds, "E_" ++ name, if (symmetric_u) "ASE of Uncertainty Coeff. Symmetric" else "ASE of " ++ label);
-    if (cl) {
+    if (cl or tested) {
         try column(ds, "L_" ++ name, if (symmetric_u) "Lower CL, Uncertainty Coeff Symmetric" else "Lower CL, " ++ label);
         try column(ds, "U_" ++ name, if (symmetric_u) "Upper CL, Uncertainty Coeff Symmetric" else "Upper CL, " ++ label);
     }
+    if (tested) {
+        // SAS shortens the two correlations in the p-value labels.
+        const short = comptime if (std.mem.eql(u8, name, "PCORR")) "Pearson Corr" else if (std.mem.eql(u8, name, "SCORR")) "Spearman Corr" else label;
+        try testColumnsFor(ds, name, label, label, "P-value, " ++ short);
+    }
+}
+/// Variables of an asymptotic test of a measure (TEST statement).
+fn testColumnsFor(ds: *data.Dataset, comptime name: []const u8, comptime ase_label: []const u8, comptime z_label: []const u8, comptime p_label: []const u8) !void {
+    try column(ds, "E0_" ++ name, "H0 ASE of " ++ ase_label);
+    try column(ds, "Z_" ++ name, "Standardized (Z) " ++ z_label);
+    try column(ds, "PL_" ++ name, p_label ++ " (Left-sided)");
+    try column(ds, "PR_" ++ name, p_label ++ " (Right-sided)");
+    try column(ds, "P2_" ++ name, p_label ++ " (Two-sided)");
 }
 fn riskColumns(ds: *data.Dataset, comptime name: []const u8, comptime label: []const u8, comptime limit_label: []const u8) !void {
     try column(ds, "_" ++ name ++ "_", label);
@@ -231,6 +261,7 @@ pub const Writer = struct {
     multiway: bool,
     one: bool,
     null_proportion: f64,
+    tested: Atoms = .empty,
     binary: bool = false,
     /// A square table larger than 2x2 (Bowker's test and weighted kappa).
     larger_square: bool = false,
@@ -316,20 +347,20 @@ pub const Writer = struct {
             .phi => try column(ds, "_PHI_", "Phi Coefficient"),
             .contgy => try column(ds, "_CONTGY_", "Contingency Coefficient"),
             .cramv => try column(ds, "_CRAMV_", "Cramer's V"),
-            .gamma => try measureColumns(ds, "GAMMA", "Gamma", self.cl),
-            .kentb => try measureColumns(ds, "KENTB", "Kendall's Tau-b", self.cl),
-            .stutc => try measureColumns(ds, "STUTC", "Stuart's Tau-c", self.cl),
-            .smdcr => try measureColumns(ds, "SMDCR", "Somers' D C|R", self.cl),
-            .smdrc => try measureColumns(ds, "SMDRC", "Somers' D R|C", self.cl),
-            .pcorr => try measureColumns(ds, "PCORR", "Pearson Correlation", self.cl),
-            .scorr => try measureColumns(ds, "SCORR", "Spearman Correlation", self.cl),
-            .plcorr => try measureColumns(ds, "PLCORR", "Polychoric Correlation", false),
-            .lamcr => try measureColumns(ds, "LAMCR", "Lambda Asymmetric C|R", self.cl),
-            .lamrc => try measureColumns(ds, "LAMRC", "Lambda Asymmetric R|C", self.cl),
-            .lamdas => try measureColumns(ds, "LAMDAS", "Lambda Symmetric", self.cl),
-            .ucr => try measureColumns(ds, "UCR", "Uncertainty Coefficient C|R", self.cl),
-            .urc => try measureColumns(ds, "URC", "Uncertainty Coefficient R|C", self.cl),
-            .u => try measureColumns(ds, "U", "Uncertainty Coefficient Symmetric", self.cl),
+            .gamma => try measureColumns(ds, "GAMMA", "Gamma", self.cl, self.tested.contains(.gamma)),
+            .kentb => try measureColumns(ds, "KENTB", "Kendall's Tau-b", self.cl, self.tested.contains(.kentb)),
+            .stutc => try measureColumns(ds, "STUTC", "Stuart's Tau-c", self.cl, self.tested.contains(.stutc)),
+            .smdcr => try measureColumns(ds, "SMDCR", "Somers' D C|R", self.cl, self.tested.contains(.smdcr)),
+            .smdrc => try measureColumns(ds, "SMDRC", "Somers' D R|C", self.cl, self.tested.contains(.smdrc)),
+            .pcorr => try measureColumns(ds, "PCORR", "Pearson Correlation", self.cl, self.tested.contains(.pcorr)),
+            .scorr => try measureColumns(ds, "SCORR", "Spearman Correlation", self.cl, self.tested.contains(.scorr)),
+            .plcorr => try measureColumns(ds, "PLCORR", "Polychoric Correlation", false, false),
+            .lamcr => try measureColumns(ds, "LAMCR", "Lambda Asymmetric C|R", self.cl, false),
+            .lamrc => try measureColumns(ds, "LAMRC", "Lambda Asymmetric R|C", self.cl, false),
+            .lamdas => try measureColumns(ds, "LAMDAS", "Lambda Symmetric", self.cl, false),
+            .ucr => try measureColumns(ds, "UCR", "Uncertainty Coefficient C|R", self.cl, false),
+            .urc => try measureColumns(ds, "URC", "Uncertainty Coefficient R|C", self.cl, false),
+            .u => try measureColumns(ds, "U", "Uncertainty Coefficient Symmetric", self.cl, false),
             .rsk11 => try proportionColumns(ds, "RSK11", "Column 1 Risk, for Row 1"),
             .rsk21 => try proportionColumns(ds, "RSK21", "Column 1 Risk, for Row 2"),
             .rsk1 => try proportionColumns(ds, "RSK1", "Column 1 Risk"),
@@ -360,8 +391,14 @@ pub const Writer = struct {
                 try column(ds, "P_MCNEM", "P-value for McNemar's Test");
             },
             .tsymm => try chiColumns(ds, "TSYMM", "DF_TSYMM", "Symmetry Test", "Degrees of Freedom for Symmetry Test", "P-value for Symmetry Test"),
-            .kappa => try kappaColumns(ds, "KAPPA", "Simple Kappa Coefficient"),
-            .wtkap => try kappaColumns(ds, "WTKAP", "Weighted Kappa Coefficient"),
+            .kappa => {
+                try kappaColumns(ds, "KAPPA", "Simple Kappa Coefficient");
+                if (self.tested.contains(.kappa)) try testColumnsFor(ds, "KAPPA", "Simple Kappa Coefficient", "Simple Kappa", "P-value for Kappa");
+            },
+            .wtkap => {
+                try kappaColumns(ds, "WTKAP", "Weighted Kappa Coefficient");
+                if (self.tested.contains(.wtkap)) try testColumnsFor(ds, "WTKAP", "Weighted Kappa Coefficient", "Weighted Kappa", "P-value for Weighted Kappa");
+            },
             .eqkap => try chiColumns(ds, "EQKAP", "DF_EQKAP", "Test for Equal Simple Kappas", "DF for Test for Equal Simple Kappas", "P-value, Test for Equal Simple Kappas"),
             .eqwkp => try chiColumns(ds, "EQWKP", "DF_EQWKP", "Test for Equal Weighted Kappas", "DF for Test for Equal Weighted Kappas", "P-value, Test for Equal Weighted Kappas"),
             .cochq => try chiColumns(ds, "COCHQ", "DF_COCHQ", "Cochran's Q", "Degrees of Freedom for Cochran's Q", "P-value for Cochran's Q"),
@@ -432,7 +469,12 @@ pub const Writer = struct {
                         .pcorr => v.pearson,
                         else => v.spearman,
                     } else null;
-                    try measureValues(a, &row, m, self.cl);
+                    const with_test = self.tested.contains(atom);
+                    try measureValues(a, &row, m, self.cl or with_test);
+                    if (with_test) {
+                        const v = m orelse kernels.Measure{};
+                        try sidedValues(a, &row, v.null_se, v.z, v.p_one, v.p_two);
+                    }
                 },
                 .plcorr => try measureValues(a, &row, if (result.polychoric) |v| v.coefficient else null, false),
                 .lamcr, .lamrc, .lamdas, .ucr, .urc, .u => {
@@ -516,6 +558,10 @@ pub const Writer = struct {
                 .kappa, .wtkap => {
                     const kp: ?strat.Kappa = if (stratum) |v| (if (atom == .kappa) v.simple else v.weighted) else null;
                     try estimateValues(a, &row, if (kp) |v| v.coefficient else null);
+                    if (self.tested.contains(atom)) {
+                        const t: ?strat.Normal = if (kp) |v| v.test_result else null;
+                        try sidedValues(a, &row, if (kp) |v| @sqrt(v.null_variance) else null, if (t) |v| v.z else null, if (t) |v| v.p_one else null, if (t) |v| v.p_two else null);
+                    }
                 },
                 // Statistics of the summary observation.
                 .eqkap, .eqwkp, .cochq, .cmhcor, .cmhrms, .cmhga, .bdchi => try row.appendNTimes(a, Value.missing, 3),
@@ -586,13 +632,16 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
         .rdif1, .rdif2 => try row.appendNTimes(a, Value.missing, 4),
         .bin => try row.appendNTimes(a, Value.missing, 11),
         .phi, .contgy, .cramv => try row.append(a, Value.missing),
-        .gamma, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .lamcr, .lamrc, .lamdas, .ucr, .urc, .u => try row.appendNTimes(a, Value.missing, if (w.cl) 4 else 2),
+        .gamma, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .lamcr, .lamrc, .lamdas, .ucr, .urc, .u => try row.appendNTimes(a, Value.missing, if (w.tested.contains(atom)) 9 else if (w.cl) 4 else 2),
         .plcorr => try row.appendNTimes(a, Value.missing, 2),
         .trend, .jt => try row.appendNTimes(a, Value.missing, 5),
         .mcnem => try row.appendNTimes(a, Value.missing, 2),
         .tsymm => try row.appendNTimes(a, Value.missing, 3),
-        .kappa => try estimateValues(a, row, if (w.multiway) (if (total.pooled_simple) |v| v.coefficient else null) else null),
-        .wtkap => try estimateValues(a, row, if (w.multiway) (if (total.pooled_weighted) |v| v.coefficient else null) else null),
+        .kappa, .wtkap => {
+            const pooled = if (atom == .kappa) total.pooled_simple else total.pooled_weighted;
+            try estimateValues(a, row, if (w.multiway) (if (pooled) |v| v.coefficient else null) else null);
+            if (w.tested.contains(atom)) try row.appendNTimes(a, Value.missing, 5);
+        },
         .eqkap => try chiValues(a, row, if (total.pooled_simple) |v| v.homogeneity else null),
         .eqwkp => try chiValues(a, row, if (total.pooled_weighted) |v| v.homogeneity else null),
         .cochq => try chiValues(a, row, total.cochran),
@@ -610,6 +659,16 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
 }
 fn optional(x: ?f64) Value {
     return if (x) |v| .{ .num = v } else Value.missing;
+}
+/// H0 standard error, Z and the p-values of an asymptotic test. The
+/// one-sided p-value is stored on the side of Z, the other side is missing.
+fn sidedValues(a: std.mem.Allocator, row: *std.ArrayList(Value), null_se: ?f64, z: ?f64, p_one: ?f64, p_two: ?f64) !void {
+    try row.append(a, optional(null_se));
+    try row.append(a, optional(z));
+    const left = (z orelse 0) < 0;
+    try row.append(a, if (left) optional(p_one) else Value.missing);
+    try row.append(a, if (left) Value.missing else optional(p_one));
+    try row.append(a, optional(p_two));
 }
 fn measureValues(a: std.mem.Allocator, row: *std.ArrayList(Value), measure: ?kernels.Measure, cl: bool) !void {
     const m = measure orelse kernels.Measure{};

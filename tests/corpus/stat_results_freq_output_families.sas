@@ -2,7 +2,8 @@
    Statistical Procedures, FREQ, OUTPUT Statement pp. 90-101 and "Contents of
    the OUTPUT Statement Output Data Set" pp. 236-237): MEASURES and its
    members, RELRISK, the single chi-square statistics, AGREE, CMH, TREND, JT,
-   ALL, RISKDIFF with its members and BINOMIAL. Variable order is fixed by SAS and independent of the order of the
+   ALL, RISKDIFF with its members, BINOMIAL, and the test variables a TEST
+   statement adds to a measure or kappa (limits, E0_, Z_, PL_, PR_, P2_). Variable order is fixed by SAS and independent of the order of the
    options; a multiway request adds one summary observation whose stratum
    variable is missing. Every line of the expected output is real SAS 9.4 M9
    output. Invented counts. */
@@ -115,4 +116,24 @@ proc freq data=one noprint; weight n; tables x / chisq binomial(p=0.4) alpha=0.1
 data _null_; file print; set o13;
   put 'M ' n 4. nmiss 3. (_pchi_ df_pchi p_pchi _bin_ e_bin l_bin u_bin xl_bin xu_bin) (+1 best12.);
   put 'M ' (e0_bin z_bin pl_bin pr_bin p2_bin) (+1 best12.);
+run;
+
+/* TEST statement: the tested statistics carry limits and the asymptotic test;
+   KENTB is not tested and keeps its two variables. The one-sided p-value is on
+   the side of Z. In a multiway request the summary observation leaves the
+   test variables missing. */
+proc freq data=t33 noprint; weight n; tables a*b / measures agree;
+  test kappa wtkap gamma scorr;
+  output out=o14 gamma scorr kentb kappa wtkap; run;
+%names(o14, N)
+data _null_; file print; set o14;
+  put 'N ' (_gamma_ e_gamma l_gamma u_gamma e0_gamma z_gamma pl_gamma pr_gamma p2_gamma) (+1 best12.);
+  put 'N ' (_kentb_ e_kentb _scorr_ e0_scorr z_scorr p2_scorr) (+1 best12.);
+  put 'N ' (_kappa_ e0_kappa z_kappa pl_kappa pr_kappa p2_kappa _wtkap_ e0_wtkap z_wtkap p2_wtkap) (+1 best12.);
+run;
+proc freq data=st noprint; weight n; tables s*r*c / agree measures;
+  test kappa gamma;
+  output out=o15 agree gamma; run;
+data _null_; file print; set o15;
+  put 'O ' s 2. n 4. (_gamma_ l_gamma e0_gamma z_gamma pr_gamma _kappa_ e0_kappa z_kappa pr_kappa p2_kappa _eqkap_) (+1 best12.);
 run;
