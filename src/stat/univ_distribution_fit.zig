@@ -4,6 +4,7 @@ const gamma_threshold = @import("univ_gamma_threshold.zig");
 const weibull_threshold = @import("univ_weibull_threshold.zig");
 const dist = @import("univ_distributions.zig");
 const diag = @import("../diag.zig");
+const format = @import("../format.zig");
 const functions = @import("../functions.zig");
 const johnson = @import("univ_johnson_fit.zig");
 const endpoint = @import("univ_endpoint_fit.zig");
@@ -839,6 +840,14 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
         .pareto => .pareto,
         else => unreachable,
     };
+    // SAS 9.4 M9: a supplied scale that cannot cover the sample when the
+    // threshold is estimated omits the curve with two NOTEs; the step goes on.
+    if (r.family == .beta and r.theta == null and r.sigma != null and x.len > 0 and r.sigma.? > 0 and r.sigma.? <= x[x.len - 1] - x[0]) {
+        try d.note(0, "The beta scale parameter (SIGMA) must be greater than {s}.", .{try format.bestNum(d.arena, x[x.len - 1] - x[0])});
+        try d.note(0, "The beta curve was not drawn because estimates could not be computed for all parameters.", .{});
+        if (r.report) |report| report.* = .{ .converged = false, .no_fit = true, .reason = "scale_not_above_range" };
+        return error.ParseError;
+    }
     // D-036 (user decision): the M9 iteration is reproduced only in part.
     if (r.family == .beta and r.theta == null) try d.warn(0, "BETA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
     const result = endpoint.fit(family, x, .{ .theta = r.theta, .sigma = r.sigma, .alpha = r.alpha, .beta = r.beta }, .{});

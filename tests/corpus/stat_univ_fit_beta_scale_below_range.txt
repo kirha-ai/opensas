@@ -1,0 +1,9 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 log for this program (no WARNING and no ERROR).
+stderr-count 2 NOTE: The beta scale parameter (SIGMA) must be greater than 14.
+stderr-count 1 NOTE: The beta scale parameter (SIGMA) must be greater than 3.376543211.
+stderr-count 3 NOTE: The beta curve was not drawn because estimates could not be computed for all parameters.
+stderr-count 0 WARNING:
+stderr-count 0 ERROR:
+row-count 0 Fitted Beta Distribution for x
+stdout-count 1 after the histograms
