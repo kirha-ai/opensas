@@ -3,6 +3,7 @@
 const std = @import("std");
 const f = @import("../functions.zig");
 const beta_solver = @import("univ_beta_fit.zig");
+const beta_threshold = @import("univ_beta_threshold.zig");
 pub const Family = enum { beta, power, pareto };
 pub const Parameters = struct { theta: f64 = 0, sigma: f64 = 1, alpha: f64 = 1, beta: f64 = 1 };
 /// Null requests estimation. Caller applies SAS defaults before entering.
@@ -74,6 +75,7 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
     if (power_curve and fixed.theta == null and fixed.sigma != null and
         fixed.alpha != null and fixed.alpha.? > 0 and fixed.alpha.? < 1)
         return powerLocation(x, fixed.sigma.?, fixed.alpha.?);
+    if (family == .beta and fixed.theta == null) return betaThreshold(x, fixed);
     if (power_curve and fixed.theta != null) {
         const sigma = fixed.sigma orelse (powerScaleStart(x, fixed.theta.?, fixed.alpha == null) orelse return fail(.initialization_failed));
         if (!std.math.isFinite(sigma) or !(sigma > x[x.len - 1] - fixed.theta.?)) return fail(.initialization_failed);
@@ -351,6 +353,12 @@ const ScaleMoments = struct {
     variance: f64,
     floor: f64,
     pilot: ?beta_solver.Point = null,
+    /// Second shape of the four-moment solution.
+    pilot_beta: f64 = 0,
+    skew: f64 = 0,
+    /// Sum of the two four-moment shapes and the denominator it came from.
+    total: f64 = 0,
+    denominator: f64 = 0,
 
     fn admissibleWidth(self: ScaleMoments, x: []const f64, theta: f64, estimate_alpha: bool) ?f64 {
         if (estimate_alpha and self.pilot == null) return null;
@@ -389,7 +397,7 @@ fn scaleMoments(x: []const f64) ?ScaleMoments {
     const kurt = n * (n + 1) * ss4 / ((n - 1) * (n - 2) * (n - 3) * variance * variance) - 3 * (n - 1) * (n - 1) / ((n - 2) * (n - 3));
     const denominator = 1.5 * skew * skew - kurt;
     const total = (6 + 3 * kurt - 3 * skew * skew) / denominator;
-    var moments: ScaleMoments = .{ .mean = mean, .variance = variance, .floor = span + 0.002 };
+    var moments: ScaleMoments = .{ .mean = mean, .variance = variance, .floor = span + 0.002, .skew = skew, .total = total, .denominator = denominator };
     if (denominator > 0 and total > 0 and std.math.isFinite(total)) {
         const imbalance2 = skew * skew * (total + 2) * (total + 2) / (16 * (total + 1) + skew * skew * (total + 2) * (total + 2));
         if (!(imbalance2 >= 0 and imbalance2 < 1)) return null;
@@ -397,6 +405,7 @@ fn scaleMoments(x: []const f64) ?ScaleMoments {
         if (!std.math.isFinite(width)) return null;
         moments.floor = span + @min(@as(f64, 0.002), 0.1 * (width - span));
         moments.pilot = .{ .sigma = width, .alpha = 0.5 * (1 - std.math.copysign(@sqrt(imbalance2), skew)) * total };
+        moments.pilot_beta = total - moments.pilot.?.alpha;
     }
     return moments;
 }
@@ -422,6 +431,48 @@ fn betaScaleStart(x: []const f64, theta: f64, fixed_alpha: ?f64) ?beta_solver.St
         .floor = span + 0.002,
         .estimate_alpha = fixed_alpha == null,
     };
+}
+
+/// BETA(THETA=EST): the M9 iteration of univ_beta_threshold.zig, started
+/// from the supplied values or the four-moment values (D-036).
+fn betaThreshold(x: []const f64, fixed: Fixed) Result {
+    if (fixed.sigma != null and fixed.sigma.? <= x[x.len - 1] - x[0]) return fail(.outside_support);
+    var alpha = fixed.alpha;
+    var beta = fixed.beta;
+    var width: f64 = 0;
+    if (alpha == null or beta == null or fixed.sigma == null) {
+        // ponytail: with no four-moment solution (other than the case
+        // below) the M9 start is not identified (M9 fits about a quarter of
+        // such samples).
+        const moments = scaleMoments(x) orelse return fail(.initialization_failed);
+        if (moments.pilot) |pilot| {
+            if (alpha == null) alpha = pilot.alpha;
+            if (beta == null) beta = moments.pilot_beta;
+            width = pilot.sigma;
+        } else {
+            // A shape total between -1 and 0: M9 still starts from the
+            // four-moment values, with the shapes taken positive (26 of 29
+            // such M9 fits reproduced within 1e-3). Not for the mask with
+            // nothing supplied, where both M9 fits seen differ.
+            const total = moments.total;
+            if (!(moments.denominator > 0) or !(total > -1 and total < 0)) return fail(.initialization_failed);
+            if (fixed.sigma == null and fixed.alpha == null and fixed.beta == null) return fail(.initialization_failed);
+            const s2 = moments.skew * moments.skew * (total + 2) * (total + 2);
+            const imbalance2 = s2 / (16 * (total + 1) + s2);
+            if (!(imbalance2 >= 0 and imbalance2 < 1)) return fail(.initialization_failed);
+            const share = 0.5 * (1 - std.math.copysign(@sqrt(imbalance2), moments.skew));
+            if (alpha == null) alpha = share * -total;
+            if (beta == null) beta = (1 - share) * -total;
+            width = 2 * (x[x.len - 1] - x[0]) * @sqrt(moments.variance * (total + 1) / (1 - imbalance2));
+        }
+    }
+    if (!(alpha.? > 0) or !(beta.? > 0)) return fail(.initialization_failed);
+    const outcome = beta_threshold.fit(x, .{ .sigma = fixed.sigma, .width = width, .alpha = alpha.?, .beta = beta.?, .estimate_alpha = fixed.alpha == null, .estimate_beta = fixed.beta == null });
+    if (outcome.status == .failed) return fail(.iteration_limit);
+    const curve: Curve = .{ .parameters = .{ .theta = outcome.theta, .sigma = outcome.sigma, .alpha = outcome.alpha, .beta = outcome.beta }, .log_likelihood = outcome.log_likelihood, .iterations = outcome.iterations };
+    // On a bound the score of that parameter points outward: M9 reports the
+    // curve, but it is not a stationary likelihood maximum.
+    return if (outcome.status == .bound) .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } } else .{ .converged = curve };
 }
 
 fn powerScaleStart(x: []const f64, theta: f64, estimate_alpha: bool) ?f64 {
@@ -1298,4 +1349,71 @@ test "beta scale iteration reproduces SAS M9 estimates and dispositions" {
         try std.testing.expectApproxEqRel(expected.sigma, p.sigma, 1e-9);
         try std.testing.expectApproxEqRel(expected.alpha, p.alpha, 1e-9);
     }
+}
+
+fn expectBetaThreshold(expected: Parameters, on_bound: bool, x: []const f64, fixed: Fixed) !void {
+    const curve = switch (fit(.beta, x, fixed, .{})) {
+        .converged => |c| blk: {
+            try std.testing.expect(!on_bound);
+            break :blk c;
+        },
+        .nonconverged => |n| blk: {
+            try std.testing.expect(on_bound);
+            try std.testing.expectEqual(Reason.nonstationary_candidate, n.reason);
+            break :blk n.best.?;
+        },
+    };
+    const range = x[x.len - 1] - x[0];
+    try std.testing.expectApproxEqAbs(expected.theta, curve.parameters.theta, 1e-7 * range);
+    try std.testing.expectApproxEqRel(expected.sigma, curve.parameters.sigma, 1e-7);
+    try std.testing.expectApproxEqRel(expected.alpha, curve.parameters.alpha, 1e-7);
+    try std.testing.expectApproxEqRel(expected.beta, curve.parameters.beta, 1e-7);
+}
+
+test "beta estimated threshold reproduces SAS M9 estimates and dispositions" {
+    // Invented samples, held out from the samples the rules were measured on.
+    // SAS 9.4 M9 ParameterEstimates (binary64) for HISTOGRAM / BETA(THETA=EST
+    // ...); "no curve" is M9's "One or more parameters for the beta
+    // distribution cannot be estimated." (D-036).
+    // Scale supplied, Newton convergence at an interior point.
+    const a = [_]f64{ 12.53955, 12.55238, 12.55554, 12.56982, 12.57123, 12.57394, 12.57855, 12.57897, 12.58195 };
+    try expectBetaThreshold(.{ .theta = 12.52862135055024, .sigma = 0.0636, .alpha = 4.103618498130202, .beta = 3 }, false, &a, .{ .theta = null, .sigma = 0.0636, .beta = 3 });
+    const b = [_]f64{ 5.32748, 6.446688, 16.50433, 24.36919, 56.33121, 61.55058, 97.28363 };
+    try expectBetaThreshold(.{ .theta = 4.796446092671546, .sigma = 92.87571, .alpha = 1.5, .beta = 1.5 }, false, &b, .{ .theta = null, .sigma = 92.87571, .alpha = 1.5, .beta = 1.5 });
+    // Threshold on its upper bound, both shapes then fitted there.
+    const c = [_]f64{ 0.2502446, 0.2502923, 0.2503094, 0.2503904, 0.250469, 0.250512, 0.2505648, 0.2506908, 0.2507386 };
+    try expectBetaThreshold(.{ .theta = 0.2502060420430877, .sigma = 0.001482, .alpha = 1.6963811575151129, .beta = 7.983302873926284 }, true, &c, .{ .theta = null, .sigma = 0.001482 });
+    const d = [_]f64{ 0.03278315, 0.3352484, 0.6627776, 0.9470685, 1.080687, 1.090395, 1.785561, 2.887322, 5.493873 };
+    try expectBetaThreshold(.{ .theta = 0.031783149999999996, .sigma = 5.515701, .alpha = 0.7407377813313353, .beta = 3 }, true, &d, .{ .theta = null, .sigma = 5.515701, .beta = 3 });
+    // Data far from zero: the threshold information is tiny in the data
+    // units, the ridge holds the threshold near its start and M9 prints that
+    // point. It is not a likelihood maximum; it is M9's result.
+    const e = [_]f64{ 730576.9, 934557.9, 1009972.0, 1026648.0, 1063734.0, 1103929.0, 1127844.0, 1143724.0, 1194368.0 };
+    try expectBetaThreshold(.{ .theta = 707387.3499688997, .sigma = 510170.2, .alpha = 1.4598270714579549, .beta = 0.9416214580093101 }, false, &e, .{ .theta = null, .sigma = 510170.2 });
+    // Scale estimated: interior point, both bounds, large data.
+    const g = [_]f64{ 0.06958695, 0.0746581, 0.2061981, 0.2560071, 0.3315364, 0.3666398, 0.3742981 };
+    try expectBetaThreshold(.{ .theta = 0.06314321854664223, .sigma = 0.31767427424706846, .alpha = 1.1, .beta = 1.1 }, false, &g, .{ .theta = null, .alpha = 1.1, .beta = 1.1 });
+    const h = [_]f64{ 0.002553423, 0.002714443, 0.003060022, 0.003992565, 0.005159849, 0.006496358, 0.007255161, 0.008429356, 0.008989582 };
+    try expectBetaThreshold(.{ .theta = 0.0015534230000000017, .sigma = 0.008436158999999993, .alpha = 0.8, .beta = 1.1 }, true, &h, .{ .theta = null, .alpha = 0.8, .beta = 1.1 });
+    const i = [_]f64{ 671920.1, 694916.2, 722642.0, 746569.2, 773309.1, 810142.7, 837437.9, 853986.3, 990981.5 };
+    try expectBetaThreshold(.{ .theta = 273843.2894304278, .sigma = 1452088.6595096758, .alpha = 1.1, .beta = 2 }, false, &i, .{ .theta = null, .alpha = 1.1, .beta = 2 });
+    // First-moment threshold above the minimum and no Newton convergence from
+    // the midpoint: M9 reports the upper bound (second shape to 4e-8 only).
+    const j = [_]f64{ 248629.2, 446165.6, 523782.2, 595540.2, 642848.3 };
+    const restarted = fit(.beta, &j, .{ .theta = null, .sigma = 398161.3, .alpha = 0.9 }, .{}).nonconverged.best.?.parameters;
+    try std.testing.expectApproxEqAbs(@as(f64, 248629.19900000002), restarted.theta, 1e-9);
+    try std.testing.expectApproxEqRel(@as(f64, 0.5561463149890589), restarted.beta, 1e-6);
+    // No curve: iteration limit, no improving step, the upper-endpoint pole,
+    // no four-moment start.
+    const k = [_]f64{ 0.0008721789, 0.00087781, 0.001105222, 0.001232557, 0.001450471, 0.002035329, 0.002265727, 0.004345178, 0.004560767 };
+    const l = [_]f64{ -2.810263, -2.579817, -2.452654, -2.309861, -2.300843, -2.286142, -2.275854, -2.229735, -2.126901 };
+    const m = [_]f64{ 6.574984, 6.620991, 6.671182, 6.698983, 6.702094, 6.717792, 6.725938 };
+    const n = [_]f64{ 90.95077, 92.41006, 92.42583, 93.30151, 93.91542 };
+    const none = [_]Result{
+        fit(.beta, &k, .{ .theta = null, .sigma = 0.005532882, .alpha = 1.2 }, .{}),
+        fit(.beta, &l, .{ .theta = null }, .{}),
+        fit(.beta, &m, .{ .theta = null, .alpha = 0.9 }, .{}),
+        fit(.beta, &n, .{ .theta = null, .sigma = 2.994296 }, .{}),
+    };
+    for (none) |result| try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
 }

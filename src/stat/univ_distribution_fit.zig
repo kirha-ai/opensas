@@ -673,6 +673,29 @@ test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
     // Tracked as PARETO-PRESENCE in the dev4 acceptance inventory, not accepted.
 }
 
+test "UNIVARIATE beta estimated threshold warns on every request" {
+    // D-036. SAS 9.4 M9: theta 12.52862, alpha 4.103618 for the first
+    // request; no curve for the second (invented samples).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d = diag.Diagnostics.init(arena.allocator());
+    const a = [_]f64{ 12.53955, 12.55238, 12.55554, 12.56982, 12.57123, 12.57394, 12.57855, 12.57897, 12.58195 };
+    const fitted = try fit(&d, &a, .{ .family = .beta, .theta = null, .sigma = 0.0636, .beta = 3 });
+    try std.testing.expectApproxEqAbs(@as(f64, 12.52862135055024), fitted.p.theta, 1e-8);
+    try std.testing.expectApproxEqAbs(@as(f64, 4.103618498130202), fitted.p.alpha, 1e-6);
+    try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
+    try std.testing.expect(d.list.items[0].severity == .warning);
+    try std.testing.expectEqualStrings("BETA(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
+    const b = [_]f64{ 0.0008721789, 0.00087781, 0.001105222, 0.001232557, 0.001450471, 0.002035329, 0.002265727, 0.004345178, 0.004560767 };
+    var report: Report = .{};
+    try std.testing.expectError(error.ParseError, fit(&d, &b, .{ .family = .beta, .theta = null, .sigma = 0.005532882, .alpha = 1.2, .report = &report }));
+    try std.testing.expect(report.no_fit);
+    try std.testing.expectEqual(@as(usize, 4), d.list.items.len);
+    try std.testing.expectEqualStrings(d.list.items[0].message, d.list.items[1].message);
+    try std.testing.expectEqualStrings("One or more parameters for the beta distribution cannot be estimated.", d.list.items[2].message);
+    try std.testing.expect(d.list.items[3].severity == .note);
+}
+
 fn samplePercentile(x: []const f64, probability: f64) f64 {
     const rank = @as(f64, @floatFromInt(x.len)) * probability;
     const lower: usize = @intFromFloat(@floor(rank));
@@ -816,6 +839,8 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
         .pareto => .pareto,
         else => unreachable,
     };
+    // D-036 (user decision): the M9 iteration is reproduced only in part.
+    if (r.family == .beta and r.theta == null) try d.warn(0, "BETA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
     const result = endpoint.fit(family, x, .{ .theta = r.theta, .sigma = r.sigma, .alpha = r.alpha, .beta = r.beta }, .{});
     const success = switch (result) {
         .converged => |success| success,
@@ -825,12 +850,15 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
                 else => {},
             }
             if (r.report) |report| report.* = .{ .converged = false, .no_fit = failure.best == null, .reason = @tagName(failure.reason) };
-            if ((r.family == .power or r.family == .beta) and failure.best != null and failure.reason == .nonstationary_candidate) {
+            if (r.family == .beta and r.theta == null and failure.best != null and failure.reason == .nonstationary_candidate) {
+                // A parameter on its bound: M9 prints the curve without comment.
+            } else if ((r.family == .power or r.family == .beta) and failure.best != null and failure.reason == .nonstationary_candidate) {
                 try d.note(0, "UNIVARIATE: {s} fit retained the finite fallback curve ({s}).", .{ @tagName(r.family), @tagName(failure.reason) });
             } else if (r.family == .pareto and failure.best == null and (failure.reason == .initialization_failed or failure.reason == .no_local_maximum)) {
                 try d.warn(0, "Unable to obtain maximum likelihood estimates.", .{});
             } else if (r.family == .beta and failure.best == null) {
                 try d.warn(0, "One or more parameters for the beta distribution cannot be estimated.", .{});
+                try d.note(0, "The beta curve was not drawn because estimates could not be computed for all parameters.", .{});
             } else try d.warn(0, "UNIVARIATE: {s} fit did not converge ({s}); {s}", .{ @tagName(r.family), @tagName(failure.reason), if (failure.best != null) "retaining the finite fallback curve" else "no fitted curve is available" });
             break :blk failure.best orelse return error.ParseError;
         },

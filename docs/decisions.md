@@ -709,3 +709,62 @@ these caused real regressions (see D-001).
   when rounding decides the last projection (D-035)".
   [files: src/stat/corr_polychoric.zig, src/stat/corr_advanced.zig,
   src/stat/corr.zig, src/stat/freq_tests.zig, src/stat/freq_tests_execute.zig]
+
+- D-036 **BETA(THETA=EST) USES THE SAS NEWTON/RIDGE ITERATION IN (THETA,
+  SIGMA, ALPHA, BETA) FROM THE FOUR-MOMENT START — REPRODUCED IN PART, WARNED
+  ALWAYS** (2026-12-01, FEAT-univ-distributions; user ruling: completely wrong
+  results must be fixed, small deviations may stay with a warning). All eight
+  THETA=EST masks (SIGMA=, ALPHA=, BETA= each supplied or estimated) go
+  through src/stat/univ_beta_threshold.zig; the simplex search is no longer
+  used for beta with an estimated threshold. Measured facts about SAS 9.4 M9
+  (rules listed in the module header): the iteration is the one of the beta
+  scale fit (Newton on the observed information, ridge ||H||/32 quadrupled
+  until positive definite when indefinite or ill-conditioned, half the
+  distance to a bound, 50 iterations); start = supplied values, else the
+  four-moment shapes and width (range + 0.1 when the width does not exceed
+  the range); threshold start = first-moment threshold mean -
+  sigma*alpha/(alpha+beta), or the midpoint of (maximum - sigma, minimum)
+  when that is outside; bounds theta <= minimum - min(0.001, gap/10), sigma
+  >= range + min(0.002, excess/10), shapes >= 0.001. M9 works in the data
+  units, so for data far from zero the threshold barely moves and M9 prints
+  that unconverged point; opensas reproduces those printouts rather than a
+  better likelihood maximum.
+  Two rules are inferred from outcomes, not from iterates, and marked in the
+  module: (a) a small-gain stop with the upper endpoint on the largest
+  observation is a likelihood pole -> no curve (M9: no curve in 88 of 88);
+  (b) `ponytail:` when the first-moment threshold is not below the minimum
+  and the run from the midpoint ends neither Newton-converged nor on a bound,
+  the iteration is repeated from the upper threshold bound (M9 reports that
+  bound in 25 of 27 such samples; its own path there is not identified).
+  When the four-moment shape total lies between -1 and 0 M9 still starts
+  from the four-moment values with the shapes taken positive (26 of 29 such
+  M9 fits within 1e-3); used except when nothing is supplied (both M9 fits
+  seen for that mask differ, so no curve there).
+  NOT identified: the M9 start in the other cases without a four-moment
+  solution (no curve here; M9 fits about a quarter of those), M9's exact
+  stopping point on a bound (differences of 1e-6..1e-4 in the shapes), and
+  why M9 fails on some samples where this iteration converges.
+  Held-out measurement, 640 invented samples over the eight masks, generated
+  after the last rule was fixed (relative difference: theta/range, sigma,
+  alpha, beta): of 265 M9 fits — identical < 1e-6 in 132, < 1e-3 in 85,
+  larger in 1 (0.2%, M9 marginally more likely), no curve in 47; of 375
+  samples M9 does not fit — no curve in 345, a curve in 30 (all within 11
+  sample ranges, shapes below 39). The previous code on the same samples:
+  identical 22, < 1e-3 49, larger 35 (15 above 100%, 10 between 10% and
+  100%), no curve 159; a curve in 94 of the 375, 3 of them with an endpoint
+  beyond 100 ranges or a shape above 1000 (up to 9e6 ranges, shape 6e7).
+  About 26 of the 265 M9 printouts are not stationary points; 25 of those
+  are reproduced. On an earlier held-out set of 640 one fit differed by 98%:
+  M9 on the threshold bound with the higher likelihood, opensas at an
+  interior local maximum.
+  Every BETA(THETA=EST) request writes one log line
+  "WARNING: BETA(THETA=EST): the estimates may differ from SAS 9.4."
+  No curve = M9's own WARNING "One or more parameters for the beta
+  distribution cannot be estimated." + NOTE "The beta curve was not drawn
+  ...", step continues, rc 0. Do NOT tune a constant to a sample; replace the
+  two inferred rules only with measured M9 behaviour.
+  Check: univ_endpoint_fit.zig test "beta estimated threshold reproduces SAS
+  M9 estimates and dispositions"; univ_beta_threshold.zig test;
+  tests/corpus/stat_univ_fit_beta_threshold_iteration.sas.
+  [files: src/stat/univ_beta_threshold.zig, src/stat/univ_endpoint_fit.zig,
+  src/stat/univ_distribution_fit.zig]
