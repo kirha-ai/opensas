@@ -3947,28 +3947,140 @@ pub fn bestNumW(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 
         if (try wideFixed(arena, ax, sign)) |s| return s;
         return wideE(arena, x, w, sign, e);
     }
-    const fixed = try fixedStr(arena, x, w, sign, e);
-    const estr = try eStr(arena, x, w, sign, e);
-    // BUG-best8small: below 1, SAS 9.4 M9 does not compare significant digits.
-    // It prints fixed notation down to 1e-5 as long as the first significant
-    // digit lies within the w-sign-2 decimals of the field, and E notation
-    // otherwise: BEST8. shows 0.0000627333 as 0.000063 and 6.27333E-6 as
-    // 6.273E-6. Matches every probed value below 1 for w = 8..16 (1,566 of
-    // them, decision and fixed text). ponytail: with six columns besides the
-    // sign SAS also prints 0.0001 for values in [5e-5, 1e-4) that are not a
-    // short E form (6.27333E-5, not 5E-5); those stay E here. Fields narrower
-    // than 6 follow another convention and keep the comparison below.
-    if (ax < 1 and w >= 6) {
-        var k = e;
-        if (ax < pow10f(k)) k -= 1;
-        if (ax >= pow10f(k + 1)) k += 1;
-        const decimals: i32 = @intCast(w - sign - 2);
-        if (k >= -5 and k >= -decimals) if (fixed) |fs| return fs;
-        return estr;
+    // BUG-bestnarrow / BUG-best8small: fitted to SAS 9.4 M9 BEST1.-BEST9. on
+    // 14,292 (value, width) pairs (runs of 2026-12-02), all reproduced.
+    const aw = w - sign; // columns besides the sign
+    if (ax >= 1) {
+        // Fixed notation whenever the integer part fits; E notation otherwise
+        // (1234567.8 is 1234568 at BEST7. and 1.23E6 at BEST6.).
+        if (try fixedStr(arena, x, w, sign, e)) |fs| return fs;
+        if (try bestE(arena, x, w, sign)) |es| return es;
+        return stars(arena, w);
     }
-    // pick the notation showing more significant digits; a tie prefers fixed
-    if (fixed) |fs| return if (sigDigits(estr) > sigDigits(fs)) estr else fs;
-    return estr;
+    // Below 1 with fewer than five columns SAS never writes E notation: the
+    // value is rounded into the field (0.012 is `.01` at BEST3.) or shown as 0.
+    if (aw < 5) return bestTinyFixed(arena, ax, w, sign);
+    // Otherwise fixed notation down to 1e-5 as long as the leading digit lies
+    // within the w-sign-2 decimals. SAS judges that from the BINARY exponent:
+    // with x = f*2^E, f in [0.5,1), the decimal exponent is taken as
+    // floor(E*log10(2)). So BEST6. prints every value from 2**-14 (6.1035e-5)
+    // up as fixed (6.27333e-5 is 0.0001, 9e-5 is 0.0001) and 6e-5 as 6E-5;
+    // BEST5. prints 0.000994 as 0.001 and 0.00095 as 95E-5 (boundary 2**-10).
+    const decimals: i32 = @intCast(aw - 2);
+    const bin_e = std.math.frexp(ax).exponent;
+    const k_est: i32 = @intFromFloat(@floor(@as(f64, @floatFromInt(bin_e)) * 0.30102999566398120));
+    if (ax >= 1e-5 and k_est >= -decimals) {
+        if (try fixedStr(arena, x, w, sign, e)) |fs| return fs;
+    }
+    if (try bestE(arena, x, w, sign)) |es| return es;
+    return stars(arena, w); // 1e-100 at BEST5.
+}
+
+/// The first 15 significant digits of `ax` (> 0) as an integer in
+/// [1e14, 1e15), with the decimal exponent of the leading digit. SAS rounds
+/// its displayed digits from this 15-digit value, half up: 0.045 (stored just
+/// below) is `.05` at BEST3.
+fn digits15(ax: f64) struct { d: u64, e: i32 } {
+    var buf: [40]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, "{e:.14}", .{ax}) catch unreachable;
+    const epos = std.mem.indexOfScalar(u8, s, 'e').?;
+    var d: u64 = 0;
+    for (s[0..epos]) |c| if (c != '.') {
+        d = d * 10 + (c - '0');
+    };
+    return .{ .d = d, .e = std.fmt.parseInt(i32, s[epos + 1 ..], 10) catch unreachable };
+}
+
+/// `d` (15 digits) rounded half up to its first `n` digits (1 <= n <= 15).
+/// The result has n digits, or n+1 (a power of ten) when the rounding carries.
+fn roundDigits(d: u64, n: usize) u64 {
+    if (n >= 15) return d;
+    var div: u64 = 1;
+    for (0..15 - n) |_| div *= 10;
+    return (d + div / 2) / div;
+}
+
+/// BESTw. E notation (BUG-bestnarrow). With four or more columns left for
+/// the mantissa SAS writes `d.ddE±x`; with fewer it writes an INTEGER
+/// mantissa and lowers the exponent, which shows one more digit:
+/// 1.2345678e-11 is 1.23E-11 at BEST8. but 123E-13 at BEST7. and 12E-12 at
+/// BEST6. The digit count comes from the width of the normalised exponent
+/// (BEST6. shows 1.2345678e10 as 123E8, not 1235E7), is cut back while the
+/// lowered exponent does not fit (3.14e-9 is 31E-10 at BEST6.), and grows by
+/// one only when that costs no column (1.2345678e12 is 1235E9 at BEST6.,
+/// 1.2345678e11 is 123E9 at BEST5.). Trailing zeros of the mantissa go back
+/// into the exponent (4.5e12 is 45E11). Null when not even one digit fits.
+fn bestE(arena: std.mem.Allocator, x: f64, w: usize, sign: usize) Error!?[]const u8 {
+    const aw = w - sign;
+    const neg: []const u8 = if (sign == 1) "-" else "";
+    const dg = digits15(@abs(x));
+    var d15 = dg.d;
+    var e = dg.e;
+    var ebuf: [16]u8 = undefined;
+    var pass: usize = 0;
+    while (pass < 3) : (pass += 1) {
+        const es = std.fmt.bufPrint(&ebuf, "E{d}", .{e}) catch unreachable;
+        if (aw <= es.len) return null;
+        const room = aw - es.len;
+        if (room >= 4) return try eStr(arena, x, w, sign, e);
+        var n: usize = room;
+        while (n >= 1) : (n -= 1) {
+            const xs = std.fmt.bufPrint(&ebuf, "E{d}", .{e - @as(i32, @intCast(n)) + 1}) catch unreachable;
+            if (n + xs.len <= aw) break;
+        }
+        if (n == 0) return null;
+        // one more digit when the exponent shrinks by a character for it
+        {
+            var b1: [16]u8 = undefined;
+            var b2: [16]u8 = undefined;
+            const cur = std.fmt.bufPrint(&b1, "E{d}", .{e - @as(i32, @intCast(n)) + 1}) catch unreachable;
+            const nxt = std.fmt.bufPrint(&b2, "E{d}", .{e - @as(i32, @intCast(n))}) catch unreachable;
+            if (n + cur.len == aw and nxt.len < cur.len) n += 1;
+        }
+        var m = roundDigits(d15, n);
+        var limit: u64 = 1;
+        for (0..n) |_| limit *= 10;
+        if (m >= limit) { // 9.96 -> 10: redo the layout for the next decade
+            d15 = 100000000000000;
+            e += 1;
+            continue;
+        }
+        var xexp = e - @as(i32, @intCast(n)) + 1;
+        while (m % 10 == 0) {
+            m /= 10;
+            xexp += 1;
+        }
+        return try std.fmt.allocPrint(arena, "{s}{d}E{d}", .{ neg, m, xexp });
+    }
+    return null;
+}
+
+/// BESTw. for |x| < 1 in a field with fewer than five columns besides the
+/// sign (BUG-bestnarrow). The value is rounded half up to the decimals that
+/// fit — with a leading zero in four columns (`0.12`), without in fewer
+/// (`.12`, `-.1`); a short result gets its zero back (`0.1`). A value that
+/// rounds to zero is `0`; a negative one is `-0` where SAS's layout keeps
+/// the sign (BEST2. and BEST5.) and `0` elsewhere.
+fn bestTinyFixed(arena: std.mem.Allocator, ax: f64, w: usize, sign: usize) Error![]const u8 {
+    const aw = w - sign;
+    const d: usize = if (aw >= 4) aw - 2 else if (aw >= 1) aw - 1 else 0;
+    const dg = digits15(ax);
+    // q = round(ax * 10^d): keep the 15-digit value's digits down to 10^-d
+    const keep: i32 = dg.e + @as(i32, @intCast(d)) + 1; // digits kept, may be <= 0
+    const q: u64 = if (keep < 0) 0 else if (keep == 0) (if (dg.d >= 500000000000000) 1 else 0) else roundDigits(dg.d, @intCast(keep));
+    if (q == 0) return if (sign == 1 and (aw == 1 or aw == 4)) "-0" else "0";
+    if (aw == 0) return stars(arena, w); // BEST1. cannot show a negative value
+    var scale: u64 = 1;
+    for (0..d) |_| scale *= 10;
+    const neg: []const u8 = if (sign == 1) "-" else "";
+    const ip = q / scale;
+    const fp = q % scale;
+    if (fp == 0) return std.fmt.allocPrint(arena, "{s}{d}", .{ neg, ip });
+    var fbuf: [8]u8 = undefined;
+    var frac: []const u8 = std.fmt.bufPrint(&fbuf, "{d}", .{fp + scale}) catch unreachable;
+    frac = std.mem.trimEnd(u8, frac[1..], "0");
+    const lead: []const u8 = if (frac.len + 2 <= aw) "0" else "";
+    return std.fmt.allocPrint(arena, "{s}{s}.{s}", .{ neg, lead, frac });
 }
 
 /// BESTw. with more than 16 columns besides the sign (STAT-BEST-001, fitted to
@@ -4152,21 +4264,6 @@ fn eStr(arena: std.mem.Allocator, x: f64, w: usize, sign: usize, e_in: i32) Erro
         assert(es.len <= ebuf.len); // renormalized exponent still fits the [16]u8
     }
     return std.fmt.allocPrint(arena, "{d}{s}", .{ rmant, es });
-}
-
-/// Count significant digits in a rendered number (skip sign/dot/leading zeros;
-/// stop at the exponent marker).
-fn sigDigits(s: []const u8) usize {
-    var count: usize = 0;
-    var started = false;
-    for (s) |ch| {
-        if (ch == 'E' or ch == 'e') break;
-        if (ch >= '1' and ch <= '9') {
-            started = true;
-            count += 1;
-        } else if (ch == '0' and started) count += 1;
-    }
-    return count;
 }
 
 fn pow10f(e: i32) f64 {
@@ -4723,6 +4820,60 @@ test "BUG-best8small: BEST prints fixed notation down to 1e-5 (SAS 9.4 M9)" {
     try expectFmt("       5E-11", .{ .num = 5e-11 }, "best12.");
 }
 
+test "BUG-bestnarrow: BEST1.-BEST9. as SAS 9.4 M9 prints them" {
+    // Every text is SAS output (runs of 2026-12-02; 14,292 pairs compared).
+    const C = struct { v: f64, f: []const u8, t: []const u8 };
+    const cases = [_]C{
+        // integer mantissa when fewer than four columns are left for it
+        .{ .v = 1.2345678e-11, .f = "best8.", .t = "1.23E-11" },
+        .{ .v = 1.2345678e-11, .f = "best7.", .t = "123E-13" },
+        .{ .v = 1.2345678e-11, .f = "best6.", .t = "12E-12" },
+        .{ .v = 1.2345678e-11, .f = "best5.", .t = "1E-11" },
+        .{ .v = -1.2345678e-11, .f = "best8.", .t = "-123E-13" },
+        .{ .v = -1.2345678e-100, .f = "best9.", .t = "-123E-102" },
+        .{ .v = 4.5e-11, .f = "best7.", .t = " 45E-12" },
+        .{ .v = 3.14159265358979e-9, .f = "best6.", .t = "31E-10" },
+        .{ .v = 3.14159265358979e-8, .f = "best6.", .t = " 31E-9" },
+        .{ .v = 1.2345678e10, .f = "best6.", .t = " 123E8" },
+        .{ .v = 1.2345678e11, .f = "best5.", .t = "123E9" },
+        .{ .v = 1.2345678e12, .f = "best6.", .t = "1235E9" },
+        .{ .v = 4.5e12, .f = "best6.", .t = " 45E11" },
+        .{ .v = 1.2345678e100, .f = "best5.", .t = "12E99" },
+        .{ .v = 9.96e-5, .f = "best5.", .t = " 1E-4" },
+        .{ .v = 12345.678, .f = "best4.", .t = "12E3" },
+        .{ .v = 1234.5678, .f = "best3.", .t = "1E3" },
+        .{ .v = 9999.96, .f = "best4.", .t = " 1E4" },
+        // fixed or E below 1 follows the binary exponent
+        .{ .v = 6e-5, .f = "best6.", .t = "  6E-5" },
+        .{ .v = 6.27333e-5, .f = "best6.", .t = "0.0001" },
+        .{ .v = 9e-5, .f = "best6.", .t = "0.0001" },
+        .{ .v = 5.5e-5, .f = "best6.", .t = " 55E-6" },
+        .{ .v = 0.00095, .f = "best5.", .t = "95E-5" },
+        .{ .v = 0.000994, .f = "best5.", .t = "0.001" },
+        .{ .v = 9.5e-6, .f = "best7.", .t = " 9.5E-6" },
+        // fewer than five columns: no E notation below 1
+        .{ .v = 0.012345678, .f = "best3.", .t = ".01" },
+        .{ .v = 0.12345678, .f = "best2.", .t = ".1" },
+        .{ .v = 0.1, .f = "best3.", .t = "0.1" },
+        .{ .v = 0.045, .f = "best3.", .t = ".05" },
+        .{ .v = 0.95, .f = "best2.", .t = " 1" },
+        .{ .v = 0.0012345678, .f = "best4.", .t = "   0" },
+        .{ .v = -0.12345678, .f = "best4.", .t = "-.12" },
+        .{ .v = -0.12345678, .f = "best3.", .t = "-.1" },
+        .{ .v = -0.0012345678, .f = "best5.", .t = "   -0" },
+        .{ .v = -0.0012345678, .f = "best4.", .t = "   0" },
+        .{ .v = -0.0012345678, .f = "best2.", .t = "-0" },
+        .{ .v = -0.45, .f = "best1.", .t = "0" },
+        // nothing fits
+        .{ .v = 1e-100, .f = "best5.", .t = "*****" },
+        .{ .v = -1.2345678, .f = "best1.", .t = "*" },
+        .{ .v = 9.99996, .f = "best1.", .t = "*" },
+        .{ .v = 123.45678, .f = "best2.", .t = "**" },
+        .{ .v = -1234.5678, .f = "best3.", .t = "***" },
+    };
+    for (cases) |c| try expectFmt(c.t, .{ .num = c.v }, c.f);
+}
+
 test "HEX16. informat reads the floating-point representation" {
     // SAS 9.4 M9: input('3FC3333333333333', hex16.) = 0.15; shorter widths
     // stay integers (hex4. on 000F = 15).
@@ -4789,7 +4940,7 @@ test "BUG-fmtwidth: numeric output is fit to width w (reduce d, drop sep, BEST/E
     try expectFmt("1.23", .{ .num = 1.23456 }, "4.3"); // 1.235 → 1.23
     try expectFmt("$1000000", .{ .num = 1000000 }, "dollar8."); // $1,000,000 → drop commas, keep $
     try expectFmt("1.23E6", .{ .num = 1234567 }, "comma6."); // drop commas → still 7 → BEST/E
-    try expectFmt("1.2E5", .{ .num = 123456 }, "5."); // no decimals to drop → BEST/E fills the field
+    try expectFmt("123E3", .{ .num = 123456 }, "5."); // no decimals to drop → BEST/E fills the field (SAS 9.4: 123E3, BUG-bestnarrow)
     try expectFmt("**", .{ .num = 123456 }, "2."); // nothing fits → asterisks
     try expectFmt(" 12.50", .{ .num = 12.5 }, "6.2"); // already fits → unchanged (no regression)
     try expectFmt("-1235", .{ .num = -1234.5 }, "5."); // sign kept, rounds to fit
