@@ -5,4 +5,4 @@ proc datasets library=work nolist;
     attrib sbp format=6.1 label='Systolic BP';
 quit;
 proc contents data=vs out=meta noprint; run;
-proc print data=meta noobs; run;
+proc print data=meta(drop=crdate modate) noobs; run;

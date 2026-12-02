@@ -1,4 +1,4 @@
-LIBNAME   MEMNAME   MEMLABEL   TYPEMEM   NAME      TYPE   LENGTH   VARNUM   LABEL       FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD
+LIBNAME   MEMNAME   MEMLABEL   TYPEMEM   NAME      TYPE   LENGTH   VARNUM   LABEL       FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD   JUST   NPOS   NOBS   ENGINE   DELOBS   IDXUSAGE   MEMTYPE   IDXCOUNT   PROTECT   FLAGS   COMPRESS   REUSE   SORTED   SORTEDBY   CHARSET   COLLATE   NODUPKEY   NODUPREC   ENCRYPT   POINTOBS   GENMAX   GENNUM   GENNEXT   TRANSCOD
 
-WORK      LB                             usubjid      2        3        1                              0         0                    0         0
-WORK      LB                             aval         1        8        2   Lab Value   F              6         2                    0         0
+WORK      LB                             aval         1        8        2   Lab Value   F              6         2                    0         0      1      0      1   V9            0   NONE       DATA             0   ---       ---     NO         NO           .          .                       NO         NO         NO        YES             0        .         .   YES
+WORK      LB                             usubjid      2        3        1                              0         0                    0         0      0      8      1   V9            0   NONE       DATA             0   ---       ---     NO         NO           .          .                       NO         NO         NO        YES             0        .         .   YES
