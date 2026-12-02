@@ -1030,7 +1030,7 @@ these caused real regressions (see D-001).
   4000, 8000, ..."; tests/corpus/date_leap4000.sas (31 lines identical to SAS).
   [files: src/calendar.zig, src/functions.zig, src/format.zig, src/io.zig,
   src/eval.zig, src/datefns.zig]
-- D-040 **TIMEVALUE AND SAVINGS USE THE METHOD MEASURED ON SAS 9.4 M9; ONE KNOWN
+- D-041 **TIMEVALUE AND SAVINGS USE THE METHOD MEASURED ON SAS 9.4 M9; ONE KNOWN
   RESIDUAL WITH SEVERAL RATE CHANGES IS ACCEPTED** (2026-12-02, BUG-datefnshift;
   coordinator's decision). The Functions Reference (pp. 1460, 1564) gives no
   method. Measured on about 60,000 SAS values:
@@ -1073,6 +1073,6 @@ these caused real regressions (see D-001).
   Do not tune a constant to that example; replace rule 7 only with an
   arithmetic that reproduces the structured probe.
   Check: functions.zig test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method
-  (D-040)"; tests/corpus/fin_timevalue_rules.sas (1,156 lines identical to
+  (D-041)"; tests/corpus/fin_timevalue_rules.sas (1,156 lines identical to
   SAS).
   [files: src/functions.zig `timeValue`/`savingsValue`, src/datefns.zig]

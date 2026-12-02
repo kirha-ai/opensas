@@ -5318,7 +5318,7 @@ pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
 // "simple interest is applied for partial periods". The method below was
 // measured on SAS 9.4 M9 (about 48,000 values over 30 intervals, start dates,
 // spans and rate schedules; tests/corpus/fin_timevalue_rules.sas pins a sample;
-// D-040 records the known residual with several rate changes):
+// D-041 records the known residual with several rate changes):
 //
 //  * Compounding periods are the CALENDAR intervals (BEGINNING alignment), not
 //    periods counted from either date. A partial period at either end earns
@@ -8408,7 +8408,7 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectEqual(@as(f64, 4482), try intnxValue("yearv", 101.0 - 1e-13, 12, .same));
 }
 
-test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-040)" {
+test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-041)" {
     const mk = struct {
         fn pairs(comptime n: usize, v: [n]f64) [n]Value {
             var out: [n]Value = undefined;
@@ -8444,7 +8444,7 @@ test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-040)" {
     try t.expectApproxEqRel(@as(f64, 8458.79415896917), try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &ps), 1e-13);
     try t.expectError(error.Invalid, savingsValue(sasDate(2005, 1, 1), d2000, 300, 0, "MONTH", "QUARTER", &ps));
     try t.expectError(error.BadInterval, savingsValue(d2000, d2000, 300, 1, "MONTH", "bogus", &ps));
-    // KNOWN RESIDUAL (D-040): the manual's five-rate example is 8665.5059376 in
+    // KNOWN RESIDUAL (D-041): the manual's five-rate example is 8665.5059376 in
     // SAS; six of its 24 deposits differ here by one cross term each.
     const p5 = mk.pairs(10, .{ @floatFromInt(d2000), 4, @floatFromInt(sasDate(2001, 1, 1)), 4.25, @floatFromInt(sasDate(2002, 1, 1)), 4.5, @floatFromInt(sasDate(2003, 1, 1)), 4.75, @floatFromInt(sasDate(2004, 1, 1)), 5 });
     const b5 = try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &p5);
