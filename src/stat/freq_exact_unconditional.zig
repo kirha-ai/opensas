@@ -512,6 +512,7 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
         var width: f64 = 2;
         var lo: f64 = if (lower) (if (family == .difference) -1 else center - width) else center;
         var hi: f64 = if (lower) center else if (family == .difference) 1 else center + width;
+        var reentries: usize = 0;
         if (family == .relative_risk and method == .noscore) {
             // The nuisance endpoint p2=0 makes both successes zero. If that
             // table is in the ordered tail, its probability is 1 for EVERY RR:
@@ -522,27 +523,44 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
             if (selected(zero_score, observed_score, if (lower) .right else .left)) continue;
         }
         while (true) {
-            const boundary = if (lower) lo else hi;
-            if (family == .relative_risk and @abs(boundary) > 700) return .exhausted;
-            const boundary_result = try tail(c, family, method, if (family == .difference) boundary else @exp(boundary), if (method == .score2) .two_sided else if (lower) .right else .left, &work);
-            if (boundary_result == .exhausted) return .exhausted;
-            if (boundary_result.complete.upper <= target) break;
-            if (family == .difference) break;
-            width *= 2;
-            if (lower) lo = center - width else hi = center + width;
+            while (true) {
+                const boundary = if (lower) lo else hi;
+                if (family == .relative_risk and @abs(boundary) > 700) return .exhausted;
+                const boundary_result = try tail(c, family, method, if (family == .difference) boundary else @exp(boundary), if (method == .score2) .two_sided else if (lower) .right else .left, &work);
+                if (boundary_result == .exhausted) return .exhausted;
+                if (boundary_result.complete.upper <= target) break;
+                if (family == .difference) break;
+                width *= 2;
+                if (lower) lo = center - width else hi = center + width;
+            }
+            for (0..100) |_| {
+                if (hi - lo <= options.inversion_tolerance) break;
+                const mid = (lo + hi) / 2;
+                const null_value = if (family == .difference) mid else @exp(mid);
+                const result = try tail(c, family, method, null_value, if (method == .score2) .two_sided else if (lower) .right else .left, &work);
+                if (result == .exhausted) return .exhausted;
+                // Use the certified upper bound, conservatively including nuisance
+                // uncertainty. p-error is at most Options.tolerance.
+                const accepted = result.complete.upper > target;
+                if (accepted == lower) hi = mid else lo = mid;
+            }
+            if (hi - lo > options.inversion_tolerance) return .exhausted;
+            if (family != .relative_risk or method != .score2) break;
+            // The bisection found ONE boundary of the acceptance set. The
+            // limit is its outermost boundary: restart from an accepted
+            // ratio farther out, if there is one.
+            const again = switch (try score2Reentry(c, if (lower) lo else hi, lower, target, &work)) {
+                .exhausted => return .exhausted,
+                .none => break,
+                .accepted => |x| x,
+            };
+            reentries += 1;
+            if (reentries > 64) return .exhausted;
+            center = again;
+            width = 2;
+            lo = if (lower) center - width else center;
+            hi = if (lower) center else center + width;
         }
-        for (0..100) |_| {
-            if (hi - lo <= options.inversion_tolerance) break;
-            const mid = (lo + hi) / 2;
-            const null_value = if (family == .difference) mid else @exp(mid);
-            const result = try tail(c, family, method, null_value, if (method == .score2) .two_sided else if (lower) .right else .left, &work);
-            if (result == .exhausted) return .exhausted;
-            // Use the certified upper bound, conservatively including nuisance
-            // uncertainty. p-error is at most Options.tolerance.
-            const accepted = result.complete.upper > target;
-            if (accepted == lower) hi = mid else lo = mid;
-        }
-        if (hi - lo > options.inversion_tolerance) return .exhausted;
         var endpoint = if (family == .difference) (lo + hi) / 2 else @exp((lo + hi) / 2);
         if (report_score2 and lower and c[1] == 0 and c[2] == 0) {
             const log_plateau = @log(2 * @as(f64, @floatFromInt(c[3])));
@@ -556,6 +574,88 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
         }
     }
     return .{ .complete = out };
+}
+
+const Reentry = union(enum) { none, exhausted, accepted: f64 };
+const score2_scan_step = 0.02;
+const score2_scan_steps = 35;
+const score2_tie_width = 1e-7;
+
+/// The two-sided p-value of the SCORE2 test is NOT monotone in the ratio:
+/// when a table joins the ordered tail the p-value jumps up, so the set of
+/// accepted ratios can have gaps. Agresti and Min's interval, and the limit
+/// SAS reports, is the outermost boundary (pp. 189-190: the limits are the
+/// extreme ratios whose p-value exceeds alpha). SAS 9.4 M9, alpha=.05,
+/// with the boundary nearest the estimate in parentheses:
+/// 0 4 / 2 2 upper 1.691126 (1.4793), 2 5 / 4 0 upper .926385 (.8686),
+/// 2 0 / 1 5 lower .762829 (1.0000), 1 9 / 2 1 upper 1.204114 (1.0000).
+///
+/// `from` is the log ratio just outside the boundary already found. Returns
+/// the outermost accepted log ratio among the scan points within a factor of
+/// two and the ratios on either side of each change of the tail set.
+/// ponytail: a gap whose far side lies more than a factor of two out, or two
+/// tail changes that cancel between adjacent scan points, are not seen; on
+/// 90 held-out tables (row totals 2 to 13) the farthest gap spans a factor 1.31.
+fn score2Reentry(c: [4]u32, from: f64, lower: bool, target: f64, work: *Work) Error!Reentry {
+    const step: f64 = if (lower) -score2_scan_step else score2_scan_step;
+    var marks: [score2_scan_steps + 1]u64 = undefined;
+    for (&marks, 0..) |*mark, k| {
+        mark.* = (try score2TailMark(c, from + step * @as(f64, @floatFromInt(k)), work)) orelse return .exhausted;
+    }
+    // Farthest first: the first accepted ratio is the answer. The p-value
+    // can also rise smoothly with no change of the tail set (2 5 / 4 0
+    // between .8686 and .9057), so the scan points themselves are tested.
+    var k: usize = score2_scan_steps;
+    while (k > 0) : (k -= 1) {
+        const inner = from + step * @as(f64, @floatFromInt(k - 1));
+        const outer = from + step * @as(f64, @floatFromInt(k));
+        const result = try tail(c, .relative_risk, .score2, @exp(outer), .two_sided, work);
+        if (result == .exhausted) return .exhausted;
+        if (result.complete.upper > target) return .{ .accepted = outer };
+        const found = try score2ChangeAccepted(c, inner, marks[k - 1], outer, marks[k], target, work);
+        if (found != .none) return found;
+    }
+    return .none;
+}
+
+/// Fingerprint of the two-sided tail set at one log ratio; null when the
+/// budget ends. Equal sets give equal marks; a collision is not excluded.
+fn score2TailMark(c: [4]u32, x: f64, work: *Work) Error!?u64 {
+    const n1 = c[0] + c[1];
+    const n2 = c[2] + c[3];
+    const r = @exp(x);
+    const observed = try statistic(c, .relative_risk, .score2, r);
+    var mark: u64 = 0;
+    for (0..@as(usize, n1) + 1) |xx| for (0..@as(usize, n2) + 1) |yy| {
+        if (!work.tick()) return null;
+        const a: u32 = @intCast(xx);
+        const b: u32 = @intCast(yy);
+        const value = try statistic(.{ a, n1 - a, b, n2 - b }, .relative_risk, .score2, r);
+        if (selected(value, observed, .two_sided)) mark +%= (@as(u64, xx) * (@as(u64, n2) + 1) + yy + 1) *% 0x9E3779B97F4A7C15;
+    };
+    return mark;
+}
+
+/// The tail set differs between `inner` and `outer`. Locate each change to
+/// score2_tie_width and test the ratios on both sides of it, farthest first.
+fn score2ChangeAccepted(c: [4]u32, inner: f64, inner_mark: u64, outer: f64, outer_mark: u64, target: f64, work: *Work) Error!Reentry {
+    if (inner_mark == outer_mark) return .none;
+    if (@abs(outer - inner) <= score2_tie_width) {
+        // The p-value can peak on either side of the change: a table
+        // joining the tail raises it beyond the change, a table leaving
+        // ends a rise just before it (1 6 / 9 0, column 2, at 2.5205).
+        for ([_]f64{ outer, inner }) |x| {
+            const result = try tail(c, .relative_risk, .score2, @exp(x), .two_sided, work);
+            if (result == .exhausted) return .exhausted;
+            if (result.complete.upper > target) return .{ .accepted = x };
+        }
+        return .none;
+    }
+    const mid = inner + (outer - inner) / 2;
+    const mid_mark = (try score2TailMark(c, mid, work)) orelse return .exhausted;
+    const far = try score2ChangeAccepted(c, mid, mid_mark, outer, outer_mark, target, work);
+    if (far != .none) return far;
+    return score2ChangeAccepted(c, inner, inner_mark, mid, mid_mark, target, work);
 }
 
 fn reportedScore2Threshold(z: f64) f64 {

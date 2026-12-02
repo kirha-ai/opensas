@@ -611,8 +611,14 @@ these caused real regressions (see D-001).
   stops within 1e-6 in probability and maximises the nuisance parameter with
   an undocumented search that falls back to a 0.001 grid value on parts of
   the range; opensas maximises as the manual defines (pp. 189-194, 205).
-  OPEN DEFECT: SCORE2 differs by up to 12.5% (0 4 / 2 2: M9 1.6911, opensas
-  1.4793). The warning marks it; it is not accepted as final.
+  SCORE2 reports the OUTERMOST boundary of the accepted ratios (fixed
+  2026-12-02): its two-sided p-value is not monotone in the ratio, and the
+  boundary nearest the estimate was up to 31% away from the M9 limit (21 of
+  314 finite limits on 90 held-out tables; 0 4 / 2 2: M9 1.6911, formerly
+  1.4793). After the fix the largest SCORE2 difference on those tables is
+  3.4e-4, the search difference above. The scan looks a factor of two beyond
+  the first boundary (score2Reentry); do not shorten it without re-measuring.
+  Check: tests/corpus/stat_freq_exact_relrisk_score2_outermost.sas.
   (b) Exact odds ratio limits (EXACT OR, also through EXACT MEASURES) and
   exact common odds ratio limits (EXACT COMOR) also differ from M9 and carry
   NO warning: the user accepts these differences. M9 stops its root search
