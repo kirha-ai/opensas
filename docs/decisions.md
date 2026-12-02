@@ -1188,3 +1188,26 @@ these caused real regressions (see D-001).
   identical to the SAS 9.4 log lines).
   [files: src/proc.zig, src/sql.zig, src/exec.zig, src/io.zig, src/parser.zig,
   src/main.zig]
+- D-045 **PROC COMPARE OUT=, BY AND ID ORDER FOLLOW SAS 9.4 M9 RUNS**
+  (2026-12-02, GAP-comparemore). OUT=: `_TYPE_` ($8) and `_OBS_` first, then
+  BY, ID and the compared variables; types BASE, COMPARE, DIF, PERCENT, DIF
+  alone by default (it used to be BASE rows with the two variables last, a
+  silent difference for any program reading OUT=). `_OBS_` is the base /
+  comparison observation number, and the pair number inside the BY group on
+  DIF and PERCENT rows. OUTNOEQUAL writes `.E` for values judged equal. SAS has
+  OUTPERCENT, not OUTPCT. A special missing prints its letter under every
+  numeric format (format.zig missStr).
+  BY sets 256 / 512 (with 64 / 128); conflicting BY types give 24576. ID
+  DESCENDING merges descending; ID NOTSORTED pairs one to one and ends in
+  SAS's ERROR when the IDs do not line up.
+  KEPT FAIL-LOUD on purpose: unsorted ID input without NOTSORTED (SAS warns,
+  switches to a matching that is not plain positional when one side is sorted,
+  and ends in ERROR in nearly every case measured); BY NOTSORTED; a BY
+  variable missing from the comparison data set (SAS pairs oddly); OUT= with a
+  character variable whose length is not recorded.
+  NOT changed: SAS resets &SYSINFO when the next step is read, opensas later;
+  an unsorted BY leaves &SYSINFO 0 in SAS and 32768 here (never lower).
+  Check: tests/corpus/compare_out_layout.sas (168 lines) and
+  compare_by_id_order.sas (220 lines), identical to the SAS log; proc.zig
+  tests "GH#68 PROC COMPARE ...".
+  [files: src/proc.zig, src/format.zig]
