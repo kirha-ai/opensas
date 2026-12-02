@@ -25,7 +25,7 @@ pub const Limits = enum { wald, waldmodified, score, lr, exact, midp, ac, ha, mn
 const ErrorBars = enum { serif, line, serifarrow, linearrow, bar };
 const Layout = enum { cluster, groupvertical, grouphorizontal, stacked };
 const Scale = enum { freq, percent, grouppercent };
-const Plot = struct { kind: Kind, scale: Scale = .freq, layout: Layout = .groupvertical, dot: bool = false, horizontal: bool = false, byrow: bool = false, nostat: bool = false, legend: bool = true, partial: bool = true, showscale: bool = true, square: bool = false, stats: bool = false, second_column: bool = false, common: bool = true, logbase: LogBase = .none, order: Order = .table, limits: Limits = .wald, column_given: bool = false, error_bars: ErrorBars = .serif, bar_width: ?f64 = null, range_lo: ?f64 = null, range_hi: ?f64 = null, clip: bool = false, npanelpos: i64 = 0 };
+const Plot = struct { npanel_given: bool = false, kind: Kind, scale: Scale = .freq, layout: Layout = .groupvertical, dot: bool = false, horizontal: bool = false, byrow: bool = false, nostat: bool = false, legend: bool = true, partial: bool = true, showscale: bool = true, square: bool = false, stats: bool = false, second_column: bool = false, common: bool = true, logbase: LogBase = .none, order: Order = .table, limits: Limits = .wald, column_given: bool = false, error_bars: ErrorBars = .serif, bar_width: ?f64 = null, range_lo: ?f64 = null, range_hi: ?f64 = null, clip: bool = false, npanelpos: i64 = 0 };
 pub const Options = struct {
     plots: []const Plot = &.{},
     only: bool = false,
@@ -74,9 +74,19 @@ fn plotOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, o
         p.square = true;
         return;
     }
-    // Documented (Tables 3.12 and 3.15) and not drawn.
-    if ((p.kind == .agreeplot and eq(key, "stats")) or (p.kind == .freqplot and eq(key, "npanelpos")))
-        return proc.failGap(d, 0, "PROC FREQ: {s} plot option {s} is not supported", .{ name, key });
+    if (p.kind == .agreeplot and eq(key, "stats")) {
+        p.stats = true;
+        return;
+    }
+    if (p.kind == .freqplot and eq(key, "npanelpos")) {
+        if (!token(t, i.*, .eq)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option {s}", .{ name, key });
+        i.* += 1;
+        const value = try signedNumber(d, t, i, name, key);
+        if (value != @trunc(value) or @abs(value) > 1e6) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option NPANELPOS=", .{name});
+        p.npanelpos = @intFromFloat(value);
+        p.npanel_given = true;
+        return;
+    }
     if (!token(t, i.*, .eq) or !token(t, i.* + 1, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option", .{key});
     const v = t[i.* + 1].text;
     i.* += 2;
@@ -462,9 +472,14 @@ const Grid = struct {
 };
 // A vertical panel layout puts the table's row levels on the Y axis.
 // Turning each graph cell horizontally exchanges category and panel roles.
+/// Whether the row levels run along the category axis, the column levels
+/// then being the sections (cells) of the plot. SAS 9.4M9 sections, from the
+/// panel counts of 20 layouts of a 3 x 6 table: the GROUPBY= variable (the
+/// column variable by default), except in the vertical bar chart of the
+/// GROUPVERTICAL layout, where it is the other variable.
 fn rowsOnAxis(p: Plot) bool {
-    const transposed = (p.layout == .groupvertical and p.horizontal) or (p.layout == .grouphorizontal and !p.horizontal);
-    return p.byrow != transposed;
+    const vertical_bars = !p.dot and !p.horizontal and p.layout == .groupvertical;
+    return p.byrow == vertical_bars;
 }
 fn twoFrequency(a: A, p: Plot, g: Grid, row: tm.Dimension, col: tm.Dimension, subtitle: []const u8, start: usize, nfacets: usize) ![]const u8 {
     const rows_on_axis = rowsOnAxis(p);
@@ -556,7 +571,25 @@ fn mosaic(a: A, p: Plot, g: Grid, row: tm.Dimension, col: tm.Dimension, sub: []c
     try w.writeAll("</svg>");
     return out.written();
 }
-fn agreement(a: A, p: Plot, g: Grid, row: tm.Dimension, col: tm.Dimension, sub: []const u8) ![]const u8 {
+/// AGREEPLOT(STATS): the statistics SAS template Base.Freq.Graphics.AgreePlot
+/// writes into the plot: B_N, Kappa and Wt Kappa in 6.4, N in BEST7.; the
+/// weighted kappa only for more than two levels.
+const AgreeStats = struct { bn: f64, kappa: ?f64, weighted: ?f64, n: f64 };
+
+/// Bangdiwala's B_N: the squared diagonal counts over the sum of the
+/// products of the row and column totals (SAS 9.4M9 ODS table BnMeasure:
+/// 0.41397849462366 for the 3 x 3 table of the fixture).
+fn bangdiwala(g: Grid) f64 {
+    var agree: f64 = 0;
+    var area: f64 = 0;
+    for (g.rows, g.cols, 0..) |rows, cols, i| {
+        agree += g.at(i, i) * g.at(i, i);
+        area += rows * cols;
+    }
+    return agree / area;
+}
+
+fn agreement(a: A, p: Plot, g: Grid, row: tm.Dimension, col: tm.Dimension, sub: []const u8, stats: ?AgreeStats) ![]const u8 {
     const r = Rect{ .x = 102, .y = 64, .w = 400, .h = 400 };
     var out: W.Allocating = .init(a);
     const w = &out.writer;
@@ -603,6 +636,19 @@ fn agreement(a: A, p: Plot, g: Grid, row: tm.Dimension, col: tm.Dimension, sub: 
         try w.print("<text text-anchor=\"middle\" transform=\"translate(557 {d}) rotate(-90)\">Cumulative Frequency</text>", .{r.y + r.h / 2});
     }
     try axisTitles(w, r, row.label orelse row.name, col.label orelse col.name);
+    if (stats) |v| {
+        const fmt = @import("../format.zig");
+        try w.print("<g class=\"stats\" data-bn=\"{d}\" data-n=\"{d}\">", .{ v.bn, v.n });
+        var y: f64 = r.y + 16;
+        const lines = [_]struct { []const u8, ?f64, []const u8 }{ .{ "B_N", v.bn, "6.4" }, .{ "Kappa", v.kappa, "6.4" }, .{ "Wt Kappa", v.weighted, "6.4" }, .{ "N", v.n, "BEST7." } };
+        for (lines) |line| {
+            const value = line[1] orelse continue;
+            try text(w, r.x + 8, y, line[0], "start");
+            try text(w, r.x + 118, y, std.mem.trim(u8, try fmt.apply(a, .{ .num = value }, line[2]), " "), "end");
+            y += 15;
+        }
+        try w.writeAll("</g>");
+    }
     if (p.legend) {
         try text(w, 125, 536, "Exact agreement", "start");
         try w.writeAll("<rect x=\"106\" y=\"526\" width=\"11\" height=\"11\" fill=\"#8eafcf\"/>");
@@ -1185,7 +1231,7 @@ fn ratioGraphs(cx: proc.ProcCtx, sink: Sink, tab: *tm.Table, req: freq.Request, 
                 .kappaplot => .KappaPlot,
                 .wtkappaplot => .WtKappaPlot,
                 else => unreachable,
-            }, by_number, table_number, 0, false, false, false);
+            }, by_number, table_number, 0, .{});
             if (sizes.len > 1) {
                 // SAS 9.4M9 ODS TRACE of a paneled plot.
                 object.label = try std.fmt.allocPrint(a, "Panel {d}", .{panel});
@@ -1272,7 +1318,7 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
             };
             // SAS 9.4M9 ODS TRACE: a stratum's graphs are Freq.Table1of2.<name>.
             const stratum = if (n > 2) stratumNumber(tab, req, id) else 0;
-            const object = try svg.graph_ods.freq(a, name, by_number, table_number, stratum, n == 1, p.dot, p.layout == .cluster or p.layout == .stacked);
+            const object = try svg.graph_ods.freq(a, name, by_number, table_number, stratum, .{ .one = n == 1, .dot = p.dot, .stacked = p.layout == .cluster or p.layout == .stacked, .percent = p.scale != .freq, .horizontal_groups = p.layout == .grouphorizontal });
             if (n == 1) {
                 if (p.scale == .grouppercent) return cx.diags.fail(error.ParseError, 0, "PROC FREQ: GROUPPERCENT requires a two-way table", .{});
                 const bytes = one(a, tab, req, p, sc, sub) catch |e| return if (e == error.ExecError) error.ExecError else error.OutOfMemory;
@@ -1285,17 +1331,44 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
             switch (p.kind) {
                 .freqplot => {
                     const facets = if (p.layout == .groupvertical or p.layout == .grouphorizontal) (if (rowsOnAxis(p)) g.cols.len else g.rows.len) else 1;
-                    const pages = (facets + 3) / 4;
-                    const per_page = (facets + pages - 1) / pages;
+                    // NPANELPOS=n: at most |n| sections per panel, balanced
+                    // for n > 0; 4 by default, 0 for one panel (p.137).
+                    const sizes = try panelSizes(a, facets, if (p.npanel_given) p.npanelpos else 4);
                     var first: usize = 0;
-                    while (first < facets) : (first += per_page) {
-                        const bytes = twoFrequency(a, p, g, row, col, sub, first, @min(per_page, facets - first)) catch return error.OutOfMemory;
-                        try sink.put(a, kind, bytes, object, stratum, true);
+                    for (sizes, 1..) |size, panel| {
+                        const bytes = twoFrequency(a, p, g, row, col, sub, first, size) catch return error.OutOfMemory;
+                        first += size;
+                        var panel_object = object;
+                        if (sizes.len > 1) {
+                            // SAS 9.4M9 ODS TRACE of a paneled frequency plot.
+                            panel_object.name = .FreqPlotPanel;
+                            panel_object.label = try std.fmt.allocPrint(a, "Panel {d}", .{panel});
+                            panel_object.path = try std.fmt.allocPrint(a, "{s}.FreqPlotPanel", .{object.path});
+                        }
+                        try sink.put(a, kind, bytes, panel_object, stratum, true);
                     }
                 },
                 .mosaicplot => try sink.put(a, kind, mosaic(a, p, g, row, col, sub) catch return error.OutOfMemory, object, stratum, true),
                 .agreeplot => if (g.rows.len == g.cols.len) {
-                    try sink.put(a, kind, agreement(a, p, g, row, col, sub) catch return error.OutOfMemory, object, stratum, false);
+                    var stats: ?AgreeStats = null;
+                    if (p.stats) {
+                        const alpha = req.statistics.alpha;
+                        const simple = strat.kappa(a, sc.matrix, .simple, alpha, 0) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.ExecError;
+                        var weighted: ?f64 = null;
+                        if (g.rows.len > 2 and (tab.score_kind != .table or tm.validNumericScores(sc.col_levels))) {
+                            // As the listing: no weighted kappa without valid weights.
+                            const weight = req.stratified.agreement.weight;
+                            const weights = strat.agreementWeights(a, sc.matrix, weight) catch |e| blk: {
+                                if (e == error.OutOfMemory) return error.OutOfMemory;
+                                break :blk strat.AgreementWeights{ .values = &.{}, .valid = false };
+                            };
+                            if (weights.valid) if (strat.kappa(a, sc.matrix, weight, alpha, 0) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.ExecError) |v| {
+                                weighted = v.coefficient.value;
+                            };
+                        }
+                        stats = .{ .bn = bangdiwala(g), .kappa = if (simple) |v| v.coefficient.value else null, .weighted = weighted, .n = g.total };
+                    }
+                    try sink.put(a, kind, agreement(a, p, g, row, col, sub, stats) catch return error.OutOfMemory, object, stratum, false);
                 },
                 else => {},
             }

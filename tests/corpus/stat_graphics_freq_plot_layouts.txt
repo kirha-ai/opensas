@@ -1,0 +1,311 @@
+# corpus assertions
+svg-count 77
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.HGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.HGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupPercentChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupPercentChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedPercentChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupPercentDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupPercentDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupPercentChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupPercentChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedPercentChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupPercentChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupPercentChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 3
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.StackedFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.HGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.VGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.HGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.HGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.HGroupFreqDotPlot
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.VGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 1
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlotPanel
+log-row Label: Panel 2
+log-row Template: Base.Freq.Graphics.HGroupFreqChart
+log-row Path: Freq.Table1.FreqPlot.FreqPlotPanel
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqChart
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqChart
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: DeviationPlot
+log-row Label: Deviation Plot
+log-row Template: Base.Freq.Graphics.OneWayDeviationChart
+log-row Path: Freq.Table1.DeviationPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqChart
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqChart
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: DeviationPlot
+log-row Label: Deviation Plot
+log-row Template: Base.Freq.Graphics.OneWayDeviationChart
+log-row Path: Freq.Table1.DeviationPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: DeviationPlot
+log-row Label: Deviation Plot
+log-row Template: Base.Freq.Graphics.OneWayDeviationDotPlot
+log-row Path: Freq.Table1.DeviationPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayFreqDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: DeviationPlot
+log-row Label: Deviation Plot
+log-row Template: Base.Freq.Graphics.OneWayDeviationDotPlot
+log-row Path: Freq.Table1.DeviationPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentChart
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentChart
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentChart
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentChart
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+log-row Name: FreqPlot
+log-row Label: Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.FreqPlot
+log-row Name: CumFreqPlot
+log-row Label: Cumulative Frequency Plot
+log-row Template: Base.Freq.Graphics.OneWayPercentDotPlot
+log-row Path: Freq.Table1.OneWayFreqPlots.CumFreqPlot
+stderr-count 0 ERROR
