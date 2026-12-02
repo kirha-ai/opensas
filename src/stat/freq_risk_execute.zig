@@ -381,7 +381,11 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
                 current.column = col;
                 var rows: std.ArrayList(r.Row) = .empty;
                 for (current.cls) |cl| {
-                    if (cl.method == .exact) continue; // public EXACT adapter owns unconditional limits
+                    if (cl.method == .exact) {
+                        // The public EXACT adapter owns the unconditional limits.
+                        try rows.append(a, .{ .label = r.exact_row });
+                        continue;
+                    }
                     const method: k.DifferenceMethod = switch (cl.method) {
                         .wald => .wald,
                         .ac => .agresti_caffo,
@@ -425,7 +429,11 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
         for ([_]?p.Request{ options.odds_ratio, options.relative_risk }) |maybe| if (maybe) |req| {
             var rows: std.ArrayList(r.Row) = .empty;
             for (req.cls) |cl| {
-                if (cl.method == .exact) continue; // public EXACT adapter owns these limits
+                if (cl.method == .exact) {
+                    // The public EXACT adapter owns these limits.
+                    try rows.append(a, .{ .label = r.exact_row });
+                    continue;
+                }
                 const ci: k.Interval = if (cl.method == .midp) blk: {
                     var cells: [4]u32 = undefined;
                     for (c, 0..) |v, i| {

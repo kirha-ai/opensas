@@ -1128,17 +1128,14 @@ fn routable(req: Request) bool {
         // The exact binomial p-values are rows of the binomial test; exact
         // noninferiority, superiority and equivalence tests are apart.
         if (req.risk.binomial == null or !req.risk.binomial.?.tests()) placed.insert(.binomial);
+        // The exact limits of the odds ratio, relative risk and risk
+        // difference are in the SAS tables (`placeRiskLimits`); their
+        // position next to the SENSPEC tables is not verified.
+        const risk_limits = exact_parse.Families.initMany(&.{ .oddsratio, .relrisk, .riskdiff });
+        if (req.exact.families.intersectWith(risk_limits).count() != 0 and (req.vars.len == 1 or req.risk.senspec)) return false;
+        placed.setUnion(risk_limits);
         const rest = req.exact.families.differenceWith(chi_family).differenceWith(placed);
-        const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
-        if (rest.count() != 0 and !odds_only) return false;
-        // EXACT OR implies the plain relative risk table; with other risk
-        // analyses the position of its limits is not verified.
-        if (odds_only) {
-            if (req.vars.len == 1 or req.risk.difference != null or req.risk.senspec) return false;
-            inline for (.{ req.risk.odds_ratio, req.risk.relative_risk }) |maybe| if (maybe) |ratio| {
-                if (ratio.cls.len != 0 or ratio.tests()) return false;
-            };
-        }
+        if (rest.count() != 0) return false;
     }
     inline for (.{ req.risk.difference, req.risk.relative_risk }) |maybe| if (maybe) |risk| {
         if (risk.printall) return false;
@@ -2303,7 +2300,15 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     } else try heading.appendSlice(a, try std.fmt.allocPrint(a, "Table of {s} by {s}", .{ row_name, col_name }));
                     try stat_render.scores(a, &score_tables, inferenceMatrix(scored.matrix), try scoreDisplay(a, tab, scored), req.statistics.score_type, heading.items);
                 }
-                const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), try graph.impliedRisk(a, cx, req), req.statistics.alpha);
+                var risk_options = try graph.impliedRisk(a, cx, req);
+                // RISKDIFF(NORISKS) with EXACT RISKDIFF: SAS 9.4 M9 lists the
+                // exact limits in the limits table (PdiffCLs), as CL=EXACT does.
+                if (risk_options.difference) |*rd| if (rd.norisks and req.exact.families.contains(.riskdiff)) {
+                    var has_exact = false;
+                    for (rd.cls) |cl| has_exact = has_exact or cl.method == .exact;
+                    if (!has_exact) rd.cls = try std.mem.concat(a, risk_parse.CL, &.{ &.{.{ .method = .exact }}, rd.cls });
+                };
+                const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), risk_options, req.statistics.alpha);
                 if (risk_report.sections.len > 0) {
                     inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
                         if (family) |f| if (f.equalIgnoresMargin() and !analysis.noted_equal_margin[slot]) {
@@ -2367,11 +2372,11 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         try @import("ods_freq_risk.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, scored.matrix, req.statistics.alpha, req.exact.pformat, risk_report, limits);
                         try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, limits.simulations.items, req.exact, req.stratified.agreement.restore);
                     }
-                    try risk_render.renderPart(a, &body, risk_report, false);
+                    const listed_risks = try exact_public.placeRiskLimits(a, cx.diags, risk_report, limits, req, scored.matrix.counts);
+                    try risk_render.renderPart(a, &body, listed_risks, false);
                     if ((req.risk.difference != null or req.risk.senspec) and req.statistics.measures and !req.statistics.measures_only_implied and scored.matrix.rows == 2 and scored.matrix.cols == 2)
                         try stat_render.risks(a, &body, try stat_kernel.risks(scored.matrix.counts, req.statistics.alpha), req.statistics.alpha);
-                    try risk_render.renderPart(a, &body, risk_report, true);
-                    try body.appendSlice(a, limits.odds_listing);
+                    try risk_render.renderPart(a, &body, listed_risks, true);
                     var inline_listed = false;
                     var agreement_listed = false;
                     for (stratified.strata) |s| if (s.id == stratum) {

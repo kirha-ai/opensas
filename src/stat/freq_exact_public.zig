@@ -133,7 +133,13 @@ pub fn validateClRequests(req: anytype, d: *diag.Diagnostics) diag.Error!void {
             continue;
         }
         const column: parse.Column = if (family == .riskdiff) req.exact.riskdiff.column orelse (if (r.norisks) parse.Column.first else .both) else req.exact.relrisk.column orelse .first;
-        if (family != .oddsratio and column != .both and ((r.column == 1) != (column == .second))) try d.report(.warning, 0, "To display exact confidence limits for column {d} {s}, request that column in the EXACT statement.", .{ r.column + 1, @tagName(family) });
+        if (family != .oddsratio and column != .both and ((r.column == 1) != (column == .second))) {
+            // SAS 9.4 M9 wording for RELRISK; RISKDIFF not observed.
+            if (family == .relrisk)
+                try d.report(.warning, 0, "To display exact confidence limits for the column {d} relative risk, you must also request the column {d} relative risk in the EXACT statement.", .{ r.column + 1, r.column + 1 })
+            else
+                try d.report(.warning, 0, "To display exact confidence limits for column {d} {s}, request that column in the EXACT statement.", .{ r.column + 1, @tagName(family) });
+        }
     };
 }
 
@@ -613,7 +619,6 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                         if (f == .relrisk and (computedLimit(ci) or
                             (req.exact.relrisk.method == .noscore and noscoreStructuralDiffers(ci, m.counts[i], m.counts[2 + i]))))
                             try warnRelRiskLimits(d, warnings);
-                        try interval(a, out, try std.fmt.allocPrint(a, "{s} (Column {d})", .{ title(f), i + 1 }), ci, c.alpha);
                     }
                 }
             },
@@ -627,6 +632,131 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
         }
     }
     return limits;
+}
+
+/// The risk report with the exact limits of the EXACT statement in their
+/// SAS 9.4 M9 places:
+/// - the exact limits of the risk difference are the "Difference" row of the
+///   exact limits in the column's risk table (RiskDiffCol1, RiskDiffCol2);
+/// - a CL=EXACT row of the limits tables (PdiffCLs, RelativeRiskCLs,
+///   OddsRatioCLs) is named after the method ("Exact", "Exact (Score)",
+///   "Exact (Score2)"), and dropped when the limits were not computed;
+/// - without CL=EXACT the odds ratio and the relative risk have tables of
+///   their own (OddsRatioExactCL, RelRisk1ExactCL, RelRisk2ExactCL), listed
+///   after the plain odds ratio and relative risks, each before the limits
+///   table and tests of its statistic.
+pub fn placeRiskLimits(a: A, d: *diag.Diagnostics, report: @import("freq_risk_render.zig").Report, limits: Tables, req: anytype, counts: []const f64) diag.Error!@import("freq_risk_render.zig").Report {
+    const rr = @import("freq_risk_render.zig");
+    const risk = @import("freq_risk.zig");
+    if (report.binomial != null) return report;
+    var difference_listed = [2]bool{ false, false };
+    const methodLabel = struct {
+        fn of(method: parse.Method) []const u8 {
+            return switch (method) {
+                .noscore => "Exact",
+                .score => "Exact (Score)",
+                .score2 => "Exact (Score2)",
+            };
+        }
+    }.of;
+    var sections: std.ArrayList(rr.Section) = .empty;
+    var cl_exact = [2]bool{ false, false }; // odds ratio, relative risk
+    for (report.sections) |original| {
+        var section = original;
+        inline for (.{ "Column 1 Exact Risk Confidence Limits", "Column 2 Exact Risk Confidence Limits" }, 0..) |name, col| {
+            if (std.mem.eql(u8, section.title, name)) if (limits.difference[col]) |ci| {
+                const rows = try a.alloc(rr.Row, section.rows.len + 1);
+                @memcpy(rows[0..section.rows.len], section.rows);
+                rows[section.rows.len] = .{ .label = "Difference", .values = .{ ci.lower, ci.upper, null, null, null } };
+                section.rows = rows;
+                difference_listed[col] = true;
+                section.note = switch (req.exact.riskdiff.method) {
+                    .score => "Exact confidence limits for the risk difference are based on a score statistic.",
+                    .score2 => "Exact confidence limits for the risk difference are based on a two-sided score test.",
+                    .noscore => "",
+                };
+            };
+        }
+        const kind: ?usize = for ([_][]const u8{ "PdiffCLs", "OddsRatioCLs", "RelativeRiskCLs" }, 0..) |object, i| {
+            if (std.mem.eql(u8, section.object, object)) break i;
+        } else null;
+        if (kind) |which| {
+            var rows: std.ArrayList(rr.Row) = .empty;
+            for (section.rows) |row| {
+                if (!std.mem.eql(u8, row.label, rr.exact_row)) {
+                    try rows.append(a, row);
+                    continue;
+                }
+                const second = switch (which) {
+                    0 => std.mem.indexOf(u8, section.subtitle, "Column 2") != null,
+                    2 => if (req.risk.relative_risk) |r| r.column == 1 else false,
+                    else => false,
+                };
+                const found: ?risk.Interval = switch (which) {
+                    0 => limits.difference[@intFromBool(second)],
+                    1 => if (limits.odds_ratio) |ci| risk.Interval{ .lower = ci.lower, .upper = ci.upper } else null,
+                    else => limits.relative_risk[@intFromBool(second)],
+                };
+                const ci = found orelse continue;
+                if (which == 0) difference_listed[@intFromBool(second)] = true else cl_exact[which - 1] = true;
+                try rows.append(a, .{ .label = switch (which) {
+                    0 => methodLabel(req.exact.riskdiff.method),
+                    1 => "Exact",
+                    else => methodLabel(req.exact.relrisk.method),
+                }, .values = .{ ci.lower, ci.upper, null, null, null } });
+            }
+            if (rows.items.len == 0) {
+                // No limits are left: the table goes, with the estimate
+                // listed for it.
+                if (sections.items.len > 0 and sections.items[sections.items.len - 1].object.len == 0 and std.mem.eql(u8, sections.items[sections.items.len - 1].title, "Risk Estimates")) _ = sections.pop();
+                continue;
+            }
+            section.rows = rows.items;
+        }
+        try sections.append(a, section);
+    }
+    for (limits.difference, difference_listed) |ci, listed| if (ci != null and !listed)
+        return d.fail(error.ExecError, 0, "PROC FREQ: exact risk difference limits have no table to be listed in", .{});
+    // The tables of the exact limits. A statistic's tables start with the
+    // "Risk Estimates" section listed for its limits table.
+    var relrisk_tables: Out = .empty;
+    if (!cl_exact[1] and counts.len == 4) for (limits.relative_risk, 0..) |maybe, col| if (maybe) |ci| {
+        const estimate = try risk.ratio(.{ .cells = counts[0..4].* }, if (col == 0) .first else .second, .relative_risk, req.statistics.alpha, .wald, true);
+        try renderers.ratioLimits(a, &relrisk_tables, try std.fmt.allocPrint(a, "Relative Risk (Column {d})", .{col + 1}), "Relative Risk", estimate, .{ .lower = ci.lower orelse std.math.nan(f64), .upper = ci.upper orelse std.math.nan(f64) }, req.statistics.alpha);
+        // The column 2 table names the score statistic under METHOD=SCORE2
+        // as well (SAS 9.4 M9, eight tables).
+        switch (req.exact.relrisk.method) {
+            .score => try relrisk_tables.appendSlice(a, "\nExact confidence limits are based on a score statistic.\n"),
+            .score2 => try relrisk_tables.appendSlice(a, if (col == 0) "\nExact confidence limits are based on a two-sided score test.\n" else "\nExact confidence limits are based on a score statistic.\n"),
+            .noscore => {},
+        }
+        try @import("../ods_listing.zig").object(a, &relrisk_tables, if (col == 0) "RelRisk1ExactCL" else "RelRisk2ExactCL");
+    };
+    const odds_tables: []const u8 = if (cl_exact[0]) "" else limits.odds_listing;
+    var placed: std.ArrayList(rr.Section) = .empty;
+    var odds_placed = odds_tables.len == 0;
+    var relrisk_placed = relrisk_tables.items.len == 0;
+    for (sections.items, 0..) |section, i| {
+        if (section.late and !std.mem.eql(u8, section.object, "RelativeRisks")) {
+            // The object this section belongs to.
+            var owner = section.object;
+            if (owner.len == 0 and i + 1 < sections.items.len) owner = sections.items[i + 1].object;
+            if (!odds_placed) {
+                try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = odds_tables });
+                odds_placed = true;
+            }
+            if (!relrisk_placed and !std.mem.eql(u8, owner, "OddsRatioCLs")) {
+                try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = relrisk_tables.items });
+                relrisk_placed = true;
+            }
+        }
+        try placed.append(a, section);
+    }
+    if (!odds_placed) try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = odds_tables });
+    if (!relrisk_placed) try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = relrisk_tables.items });
+    var result = report;
+    result.sections = placed.items;
+    return result;
 }
 
 pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64, warnings: *StepWarnings) diag.Error!@import("ods_freq_exact_strata.zig").Results {
@@ -1365,11 +1495,12 @@ test "public CL EXACT requires the statement and does not override its column de
     try std.testing.expect(std.mem.indexOf(u8, alone, "4.7229") == null);
     var d = diag.Diagnostics.init(a);
     const out = try h.run("proc freq data=d; weight w; tables r*c / riskdiff(column=2 cl=exact) relrisk(column=2 cl=exact) oddsratio(cl=exact) noprint; exact riskdiff relrisk oddsratio; run;", &d);
-    for ([_][]const u8{ "Risk Difference (Column 1)", "Risk Difference (Column 2)", "Relative Risk (Column 1)", "-0.9363", "-0.3017", "0.0118", "1.7874", "4.7229" }) |value| try std.testing.expect(std.mem.indexOf(u8, out, value) != null);
-    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "column 2 relrisk") != null);
+    for ([_][]const u8{ "Column 1 Exact Risk Confidence Limits", "Column 2 Exact Risk Confidence Limits", "Exact (Score)", "Relative Risk (Column 1)", "-0.9363", "-0.3017", "0.0118", "1.7874", "4.7229" }) |value| try std.testing.expect(std.mem.indexOf(u8, out, value) != null);
+    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "column 2 relative risk") != null);
     const norisks = try h.run("proc freq data=d; weight w; tables r*c / riskdiff(norisks cl=exact) noprint; exact riskdiff; run;", &d);
-    try std.testing.expect(std.mem.indexOf(u8, norisks, "Risk Difference (Column 1)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, norisks, "Risk Difference (Column 2)") == null);
+    try std.testing.expect(std.mem.indexOf(u8, norisks, "Exact (Score)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, norisks, "Column 1 (") != null);
+    try std.testing.expect(std.mem.indexOf(u8, norisks, "Column 2 (") == null);
 }
 
 test "public BINOMIAL Blaker limits match SAS interior boundaries and fractional omission" {

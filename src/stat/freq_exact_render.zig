@@ -77,9 +77,14 @@ pub fn chiSquare(a: A, out: *Out, title: []const u8, asymptotic: @import("freq_t
 }
 
 pub fn oddsRatio(a: A, out: *Out, estimate: @import("freq_risk.zig").Ratio, exact: @import("freq_exact.zig").Interval, alpha: f64) Error!void {
+    return ratioLimits(a, out, "Odds Ratio", "Odds Ratio", estimate, exact, alpha);
+}
+/// The estimate of an odds ratio or relative risk with its asymptotic and
+/// exact limits (SAS 9.4 M9 OddsRatioExactCL, RelRisk1ExactCL).
+pub fn ratioLimits(a: A, out: *Out, title: []const u8, name: []const u8, estimate: @import("freq_risk.zig").Ratio, exact: @import("freq_exact.zig").Interval, alpha: f64) Error!void {
     const level = try @import("freq_risk_render.zig").confidence(a, alpha);
-    try out.appendSlice(a, "\nOdds Ratio\n-----------------------------------\n");
-    try nLine(a, out, "Odds Ratio", estimate.estimate orelse std.math.nan(f64));
+    try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n-----------------------------------\n", .{title}));
+    try nLine(a, out, name, estimate.estimate orelse std.math.nan(f64));
     try out.appendSlice(a, "\nAsymptotic Conf Limits\n");
     try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), estimate.limits.lower orelse std.math.nan(f64));
     try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), estimate.limits.upper orelse std.math.nan(f64));

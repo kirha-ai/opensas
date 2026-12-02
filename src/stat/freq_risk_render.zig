@@ -18,7 +18,13 @@ pub const Section = struct {
     late: bool = false,
     /// A second table of this name in the same crosstabulation.
     again: bool = false,
+    /// A table rendered elsewhere (the exact limits of the odds ratio and
+    /// the relative risk), listed in this place as it is.
+    raw: []const u8 = "",
 };
+/// Label of a CL=EXACT row until the EXACT statement results fill it in
+/// (`freq_exact_public.placeRiskLimits`), which every listed report passes.
+pub const exact_row = "Exact";
 pub const RiskColumn = struct {
     estimates: [4]@import("freq_risk.zig").Estimate,
     binomial_limits: [3]?@import("freq_risk.zig").Interval = @splat(null),
@@ -52,6 +58,7 @@ pub fn renderPart(a: std.mem.Allocator, out: *std.ArrayList(u8), report: Report,
     };
 }
 fn renderSection(a: std.mem.Allocator, out: *std.ArrayList(u8), section: Section) Error!void {
+    if (section.raw.len > 0) return out.appendSlice(a, section.raw);
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n", .{section.title}));
     if (section.subtitle.len > 0) try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}\n", .{section.subtitle}));
     try out.append(a, '\n');

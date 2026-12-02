@@ -273,6 +273,8 @@ const freq_identities = [_]Identity{
     .{ .name = "LRChiSq", .template = "Base.Freq.ChisqExactFactoid", .label = "Likelihood Ratio Chi-Square Test" },
     .{ .name = "MHChiSq", .template = "Base.Freq.ChisqExactFactoid", .label = "Mantel-Haenszel Chi-Square Test" },
     .{ .name = "OddsRatioExactCL", .template = "Base.Freq.StatFactoid", .label = "Exact Confidence Limits for the Odds Ratio" },
+    .{ .name = "RelRisk1ExactCL", .template = "Base.Freq.StatFactoid", .label = "Exact Confidence Limits for the Relative Risk (Column 1)" },
+    .{ .name = "RelRisk2ExactCL", .template = "Base.Freq.StatFactoid", .label = "Exact Confidence Limits for the Relative Risk (Column 2)" },
     .{ .name = "Measures", .template = "Base.Freq.Measures", .label = "Measures of Association" },
     .{ .name = "RelativeRisks", .template = "Base.Freq.RelativeRisks", .label = "Relative Risk Estimates" },
     .{ .name = "RiskDiffCol1", .template = "Base.Freq.RiskDiff", .label = "Column 1 Risk Estimates" },
