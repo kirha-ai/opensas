@@ -1111,7 +1111,8 @@ pub fn agg(kind: Agg, args: []const Value) Value {
 
 // ── shared helpers ─────────────────────────────────────────────────────────
 
-/// SAS-style fuzz: snap to the nearest integer when within 1e-12 of it.
+/// FUZZ(): snap to the nearest integer when within 1e-12 of it.
+/// ponytail: SAS's exact FUZZ boundary rule is not fitted (BUG-floorfuzz).
 fn fuzzInt(x: f64) f64 {
     return if (@abs(x - @round(x)) < 1e-12) @round(x) else x;
 }
@@ -1126,11 +1127,16 @@ pub fn unary(ev: *eval.Evaluator, name: []const u8, args: []const Value, op: Una
     // math-domain NOTE on its way to missing (NOTE-overflownonote).
     return ovfVal(ev, name, switch (op) {
         .abs => @abs(x),
-        // INT/CEIL/FLOOR fuzz: an argument within 1e-12 of an integer snaps to
-        // it first (SAS 9.4), so FP noise like 0.3/0.1=2.9999…996 floors to 3.
-        .trunc => @trunc(fuzzInt(x)),
-        .ceil => @ceil(fuzzInt(x)),
-        .floor => @floor(fuzzInt(x)),
+        // INT/CEIL/FLOOR fuzz, so FP noise like 0.3/0.1=2.9999…996 floors to
+        // 3. BUG-floorfuzz: SAS 9.4 (runs 2026-12-02, 70 boundary values)
+        // behaves as floor(x + 1e-12) and ceil(x - 1e-12) with the sum taken
+        // in double precision, INT as FLOOR for x >= 0 and CEIL below — not as
+        // "snap when |x - round(x)| < 1e-12", which differs at the boundary:
+        // floor(-1e-12) is 0, floor(3-1.0001e-12) is 3 (the sum rounds to 3),
+        // floor(1e4-1e-12) is 10000 and floor(1e4-3e-12) is 9999.
+        .trunc => (if (x >= 0) @floor(x + 1e-12) else @ceil(x - 1e-12)) + 0.0,
+        .ceil => @ceil(x - 1e-12) + 0.0,
+        .floor => @floor(x + 1e-12) + 0.0,
         .truncz => @trunc(x),
         .ceilz => @ceil(x),
         .floorz => @floor(x),
