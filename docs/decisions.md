@@ -972,6 +972,18 @@ these caused real regressions (see D-001).
       are limited to 2**53 (missing beyond). SAME and INTCK on values above
       1e25 are refused (SAS: a number at 1e25, missing at 1e300; the limit
       between was not measured).
+  13. The ends of the date range (measured on 450 values at 01JAN1582 and
+      31DEC20000). No ISO year before 1582 or after 20000 has a start, so
+      YEARV and the retail calendars return missing where one is needed
+      (END, MIDDLE and SAME for any day of ISO year 20000); the ISO year
+      1582 starts on 11JAN1582, a week after its first Monday, for INTNX,
+      while days are counted into the true ISO years and a continuous count
+      measures from the true start. SAME needs the start of the interval the
+      start value is in. A continuous count needs the interval of its last
+      anniversary to start inside the range and the interval AFTER the one
+      `to` is in to start inside it (this replaces "the next anniversary
+      inside the range" of rule 8). tests/corpus/intnx_range_limits.sas
+      (152 lines identical to SAS).
   Check: functions.zig test "BUG-datefnshift: interval engine follows the SAS
   9.4 M9 rules (D-037)"; tests/corpus/intnx_shift_same.sas (153 lines
   identical to SAS); tests/corpus/intnx_boundary_time.sas (rules 10-12,

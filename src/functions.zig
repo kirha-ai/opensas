@@ -5107,8 +5107,12 @@ pub const Iv = struct {
                 return if (self.base == .weekday) weekdayBucketFirst(u + weekdayBucket(0, self.wkend), self.wkend) else u;
             },
             .retail_year, .retail_qtr, .retail_month => {
-                if (u < -400_000 or u > 400_000) return null;
-                return isoYearStart(1960 + @divFloor(u, 12)) + 7 * retail_weeks[self.retail][@intCast(@mod(u, 12))];
+                // the ISO year limits of YEARV apply (see `first`): none before
+                // 1582 or after 20000, and 1582 starts a week late
+                const y = 1960 + @divFloor(u, 12);
+                const m = @mod(u, 12);
+                if (y < 1582 or y > 20000) return null;
+                return isoYearStart(y) + 7 * retail_weeks[self.retail][@intCast(m)] + @as(i64, if (y == 1582) 7 else 0);
             },
             .semimonth => 2,
             .tenday => 3,
@@ -5121,15 +5125,27 @@ pub const Iv = struct {
         return month_start + part * @as(i64, if (per_month == 2) 15 else 10);
     }
 
+    /// First day of YEARV interval `b` on the true ISO calendar. The shift
+    /// counts 52 weeks per year of the interval: YEARV2.54 starts with the
+    /// second ISO year, not 53 weeks into the first.
+    fn yearvStart(self: Iv, b: i64) i64 {
+        return isoYearStart(1960 + b * self.mult + @divFloor(self.shift - 1, 52)) + 7 * @mod(self.shift - 1, 52);
+    }
+
     /// First day of interval `b`.
     fn first(self: Iv, b: i64) ?i64 {
         const m = std.math.mul(i64, b, self.mult) catch return null;
         switch (self.base) {
             .yearv => {
                 if (m < -30_000 or m > 30_000) return null;
-                // the shift counts 52 weeks per year of the interval: YEARV2.54
-                // starts with the second ISO year, not 53 weeks into the first
-                return isoYearStart(1960 + m + @divFloor(self.shift - 1, 52)) + 7 * @mod(self.shift - 1, 52);
+                // SAS 9.4 M9 at the ends of its date range: no ISO year before
+                // 1582 or after 20000 has a start (missing), and the ISO year
+                // 1582 starts on 11JAN1582, a week after its first Monday
+                // (intnx('yearv', '04JAN1582'd, 0) is -138051). Days are still
+                // counted into the true ISO years (`yearvStart`).
+                const y = 1960 + m + @divFloor(self.shift - 1, 52);
+                if (y < 1582 or y > 20000) return null;
+                return self.yearvStart(b) + @as(i64, if (y == 1582) 7 else 0);
             },
             else => {},
         }
@@ -5142,8 +5158,8 @@ pub const Iv = struct {
         switch (self.base) {
             .yearv => {
                 var b = @divFloor(isoYearOf(d) - 1960, self.mult);
-                while (self.first(b).? > d) b -= 1; // the shift can move d into a neighbour
-                while (self.first(b + 1).? <= d) b += 1;
+                while (self.yearvStart(b) > d) b -= 1; // the shift can move d into a neighbour
+                while (self.yearvStart(b + 1) <= d) b += 1;
                 return b;
             },
             else => return @divFloor(self.unitOf(d) - self.origin(), self.span()),
@@ -5161,9 +5177,13 @@ pub const Iv = struct {
     }
 
     /// SAME alignment `n` intervals on from day `d` in interval `b`.
-    fn same(self: Iv, d: i64, b: i64, n: i64) ?SameDay {
+    /// `counting` (continuous INTCK) measures the offset from the true ISO
+    /// year start; INTNX measures it from SAS's late start of 1582 (SAS 9.4
+    /// M9: intnx('yearv', '04JAN1582'd, 1, 's') is a week before 03JAN1583,
+    /// intck('yearv', '04JAN1582'd, 0, 'c') is 377, not 378).
+    fn same(self: Iv, d: i64, b: i64, n: i64, counting: bool) ?SameDay {
         if (!self.isoBased()) return self.sameUnits(d, std.math.mul(i64, n, self.span()) catch return null);
-        const from = self.first(b) orelse return null;
+        const from = if (counting) self.yearvStart(b) else self.first(b) orelse return null;
         const tb = std.math.add(i64, b, n) catch return null;
         const to = self.first(tb) orelse return null;
         const last = (self.first(tb + 1) orelse return null) - 1;
@@ -5290,7 +5310,10 @@ pub fn intnxValue(spec: []const u8, x: f64, n: f64, al: Align) IvErr!f64 {
     if (al == .end) return f64of(nf * scale - 1);
     if (f < min_sas_date) return error.OutOfRange;
     if (al == .middle) return f64of(@divFloor(f * scale + nf * scale - 1, 2));
-    const s = iv.same(d, b, ni) orelse return error.OutOfRange;
+    // SAME also needs the start of the interval the start value is in
+    // (SAS 9.4 M9: intnx('week', '01JAN1582'd, 1, 's') is missing)
+    if ((iv.first(b) orelse return error.OutOfRange) < min_sas_date) return error.OutOfRange;
+    const s = iv.same(d, b, ni, false) orelse return error.OutOfRange;
     return ivSameValue(iv, x, d, s);
 }
 
@@ -5334,20 +5357,28 @@ pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!f64 
         n = iv.bucket(dy) - bx;
         var guard: usize = 0;
         while (guard < 8) : (guard += 1) {
-            const s = iv.same(dx, bx, n) orelse return error.OutOfRange;
+            const s = iv.same(dx, bx, n, true) orelse return error.OutOfRange;
             if (ivSameValue(iv, x, dx, s) <= y) break;
             n -= 1;
         }
         guard = 0;
         while (guard < 8) : (guard += 1) {
-            const s = iv.same(dx, bx, n + 1) orelse break;
+            const s = iv.same(dx, bx, n + 1, true) orelse break;
             if (ivSameValue(iv, x, dx, s) > y) break;
             n += 1;
         }
     }
-    const last = iv.same(dx, bx, n) orelse return error.OutOfRange;
-    const next = iv.same(dx, bx, n + 1) orelse return error.OutOfRange;
-    if (last.day(dx) < min_sas_date or next.day(dx) > max_sas_date) return error.OutOfRange;
+    // SAS 9.4 M9 at the ends of the date range: the interval of the last
+    // anniversary must start inside the range (a count back to 04JAN1582 by
+    // WEEK is missing: that anniversary's week starts in 1581), and the
+    // interval after the one `to` is in must start inside it too (a count
+    // forward to 29DEC20000 by WEEKV is 941333, to 30DEC20000 it is missing;
+    // by YEAR it is missing for every day of 20000).
+    const last = iv.same(dx, bx, n, true) orelse return error.OutOfRange;
+    const ld = last.day(dx);
+    if (!inDateRange(ld)) return error.OutOfRange;
+    if ((iv.first(iv.bucket(ld)) orelse return error.OutOfRange) < min_sas_date) return error.OutOfRange;
+    if ((iv.first(iv.bucket(dy) + 1) orelse return error.OutOfRange) > max_sas_date) return error.OutOfRange;
     return f64of(n);
 }
 
@@ -8452,6 +8483,19 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectError(error.OutOfRange, intckValue("second", 0, 1e17, true));
     try t.expectEqual(@as(f64, 3333333333333333), try intckValue("second30.11", 0.75, 1e17, true));
     try t.expectEqual(@as(f64, 4482), try intnxValue("yearv", 101.0 - 1e-13, 12, .same));
+    // rule 13: the ends of the date range
+    try t.expectEqual(@as(f64, -138051), try intnxValue("yearv", -138058, 0, .begin)); // ISO 1582 starts a week late
+    try t.expectEqual(@as(f64, -137701), try intnxValue("yearv", -138058, 1, .same));
+    try t.expectError(error.OutOfRange, intnxValue("yearv", -138061, 0, .begin)); // ISO 1581 has no start
+    try t.expectEqual(@as(f64, 6588970), try intnxValue("yearv", 6589333, 0, .begin));
+    try t.expectError(error.OutOfRange, intnxValue("yearv", 6589333, 0, .end)); // ISO 20001 has no start
+    try t.expectError(error.OutOfRange, intnxValue("week", -138061, 1, .same)); // its week starts in 1581
+    try t.expectEqual(@as(f64, 377), try intckValue("yearv", -138058, 0, true));
+    try t.expectEqual(@as(f64, 18040), try intckValue("yearv", 0, 6588969, true));
+    try t.expectError(error.OutOfRange, intckValue("week", 0, -138058, true));
+    try t.expectEqual(@as(f64, 941333), try intckValue("weekv", 0, 6589333, true));
+    try t.expectError(error.OutOfRange, intckValue("weekv", 0, 6589334, true));
+    try t.expectError(error.OutOfRange, intckValue("year", 0, 6588971, true));
 }
 
 test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-041)" {
