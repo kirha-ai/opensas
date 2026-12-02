@@ -91,6 +91,6 @@ Obs   _TYPE_     _NAME_          a         b         c
   8   PRIORS               1.00000   1.00000   1.00000
   9   EIGENVAL             2.52598   0.46120   0.01281
  10   UNROTATE   Factor1   0.99523   0.85800   0.89406
- 11   TRANSFOR   Factor1   1.00000         .         .
+ 11   TRANSFOR   Factor1   1.00000    .         .
  12   PATTERN    Factor1   0.99523   0.85800   0.89406
  13   SCORE      Factor1   0.39400   0.33967   0.35395

@@ -132,8 +132,8 @@ Obs   _TYPE_     _NAME_             Age       Weight      RunTime     RunPulse  
  11   EIGENVAL                 2.309306     1.192200     0.882227     0.502567     0.113700
  12   UNROTATE   Factor1       0.297953     0.432815     0.919832     0.726712     0.811788
  13   UNROTATE   Factor2       0.936754    -0.177496     0.287825    -0.381905    -0.233436
- 14   TRANSFOR   Factor1       0.925363    -0.379081            .            .            .
- 15   TRANSFOR   Factor2       0.379081     0.925363            .            .            .
+ 14   TRANSFOR   Factor1       0.925363    -0.379081      .            .            .
+ 15   TRANSFOR   Factor2       0.379081     0.925363      .            .            .
  16   PATTERN    Factor1      -0.079391     0.467797     0.742070     0.817246     0.839691
  17   PATTERN    Factor2       0.979786    -0.000177     0.615033    -0.077918     0.091720
  18   SCORE      Factor1      -0.178465     0.229872     0.277067     0.412635     0.399517

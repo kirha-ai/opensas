@@ -59,7 +59,7 @@ Obs   x   z   y      pred     negres        res
   1   1   0   2   2.16667    0.16667   -0.16667
   2   2   1   4   3.66667   -0.33333    0.33333
   3   3   0   5   5.16667    0.16667   -0.16667
-  4   4   1   .   6.66667          .          .
+  4   4   1   .   6.66667     .          .
 C8 OUTSEB rows ignored
 Obs   x   z   y        m1
 
@@ -73,7 +73,7 @@ Obs   x   z   y   Intercept        m1
   1   1   0   2          10   6.16667
   2   2   1   4          10   5.66667
   3   3   0   5          10   6.16667
-  4   4   1   .          10         .
+  4   4   1   .          10    .
 C10 standardization
 Obs   x   z   y   S1   Intercept    S1b
 
