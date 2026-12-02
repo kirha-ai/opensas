@@ -37,7 +37,7 @@ data c2;
 2 50
 ;
 run;
-proc compare base=b2 compare=c2 out=d outdif outpct;
+proc compare base=b2 compare=c2 out=d outdif outpercent;
   id id;
 run;
 proc print data=d;

@@ -7354,6 +7354,7 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
 const CompCol = struct { bi: usize, ci: usize, name: []const u8, cname: []const u8 };
 const CompPair = struct { br: usize, cr: usize };
 const CompDiff = struct { p: CompPair, col: CompCol };
+const CompEvent = struct { kind: enum { pair, base, comp }, br: usize = 0, cr: usize = 0, pi: usize = 0 };
 
 /// BUG-comparetypemismatch: pair the columns only when the TYPES match — SAS
 /// requires matching variables be the same type and never cross-compares a
@@ -7381,7 +7382,7 @@ const CompMethod = enum { exact, absolute, relative, percent };
 /// 100·|c-b|/|b|<=γ against the BASE value, never equal when the base is 0.
 /// The bounds are inclusive. Chars, a one-side-missing pair and two different
 /// missing kinds never fuzz away.
-fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
+fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64, delta: f64) bool {
     if (cmpValue(x, y) == .eq) return true;
     if (method == .exact) return false;
     if (x != .num or y != .num) return false;
@@ -7392,7 +7393,10 @@ fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
     return switch (method) {
         .exact => false,
         .absolute => d <= crit,
-        .relative => d / ((@abs(a) + @abs(bv)) / 2) <= crit,
+        // METHOD=RELATIVE(δ) adds δ to the denominator (SAS 9.4 runs: 2.5 vs
+        // 2.6 with δ=0.5 is unequal at γ=0.02 and equal at γ=0.039, where
+        // plain RELATIVE, 0.0392, is unequal).
+        .relative => d / ((@abs(a) + @abs(bv)) / 2 + delta) <= crit,
         .percent => a != 0 and 100 * d / @abs(a) <= crit,
     };
 }
@@ -7502,6 +7506,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // METHOD=EXACT ignores CRITERION= (SAS warns and ignores it too).
     var criterion_opt: ?f64 = null;
     var method_opt: ?CompMethod = null;
+    var rel_delta: f64 = 0; // METHOD=RELATIVE(δ)
     var out_name: ?[]const u8 = null; // BUG-compareout
     var out_base = false;
     var out_comp = false;
@@ -7523,10 +7528,15 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             method_opt = if (eqi(v, "exact")) .exact else if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use EXACT|ABSOLUTE|RELATIVE|PERCENT)", .{v});
             i += 3;
             if (atTag(toks, i, .lparen)) {
-                // METHOD=RELATIVE(δ) changes the denominator; silently dropping
-                // δ would move the verdict, so it is a named gap.
-                unsupported("PROC COMPARE: METHOD=RELATIVE(delta) is not supported");
-                return;
+                // METHOD=RELATIVE(δ): δ joins the denominator (compEqual).
+                if (method_opt.? != .relative or !atTag(toks, i + 1, .number) or !atTag(toks, i + 2, .rparen))
+                    return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: METHOD={s}(...) is not valid; only RELATIVE takes a parameter, a number", .{v});
+                rel_delta = std.fmt.parseFloat(f64, toks[i + 1].text) catch
+                    return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD=RELATIVE({s}) is not a number", .{toks[i + 1].text});
+                // SAS 9.4: "ERROR: The parameter value 100 is not within the required range of 0 and 1."
+                if (!(rel_delta >= 0 and rel_delta <= 1))
+                    return diags.fail(error.ParseError, toks[i].line, "The parameter value {s} is not within the required range of 0 and 1.", .{toks[i + 1].text});
+                i += 3;
             }
         } else if (tkKw(toks[i], "criterion") and i + 2 < toks.len and
             toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
@@ -7537,6 +7547,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         } else if (optAt(toks, i, "out")) |v| {
             out_name = v;
             i += 3;
+            if (atTag(toks, i, .lparen)) i = skipParen(toks, i); // out=o(label=… keep=…), applied by applyOutOptions
         } else if (tkKw(toks[i], "outbase")) {
             out_base = true;
             i += 1;
@@ -7546,7 +7557,14 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         } else if (tkKw(toks[i], "outdif")) {
             out_dif = true;
             i += 1;
-        } else if (tkKw(toks[i], "outpct")) {
+        } else if (tkKw(toks[i], "outpercent")) {
+            // (SAS 9.4 rejects the spelling OUTPCT: it falls to the unknown-option arm)
+            out_pct = true;
+            i += 1;
+        } else if (tkKw(toks[i], "outall")) {
+            out_base = true;
+            out_comp = true;
+            out_dif = true;
             out_pct = true;
             i += 1;
         } else if (tkKw(toks[i], "outnoequal")) {
@@ -7779,6 +7797,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
 
     // matched (base,comp) observation pairs + the per-side unmatched counts
     var pairs: std.ArrayList(CompPair) = .empty;
+    // every observation in report order, for OUT=: a matched pair (pi = its
+    // index in `pairs`), or one found on a single side
+    var events: std.ArrayList(CompEvent) = .empty;
     var obs_common: usize = 0;
     var obs_base_only: usize = 0;
     var obs_comp_only: usize = 0;
@@ -7787,27 +7808,41 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         var cr: usize = 0;
         while (br < nb and cr < nc) switch (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr)) {
             .eq => {
+                try events.append(arena, .{ .kind = .pair, .br = br, .cr = cr, .pi = pairs.items.len });
                 try pairs.append(arena, .{ .br = br, .cr = cr });
                 obs_common += 1;
                 br += 1;
                 cr += 1;
             },
             .lt => {
+                try events.append(arena, .{ .kind = .base, .br = br });
                 obs_base_only += 1;
                 br += 1;
             },
             .gt => {
+                try events.append(arena, .{ .kind = .comp, .cr = cr });
                 obs_comp_only += 1;
                 cr += 1;
             },
         };
-        obs_base_only += nb - br;
-        obs_comp_only += nc - cr;
+        while (br < nb) : (br += 1) {
+            try events.append(arena, .{ .kind = .base, .br = br });
+            obs_base_only += 1;
+        }
+        while (cr < nc) : (cr += 1) {
+            try events.append(arena, .{ .kind = .comp, .cr = cr });
+            obs_comp_only += 1;
+        }
     } else {
         obs_common = @min(nb, nc);
         obs_base_only = nb - obs_common;
         obs_comp_only = nc - obs_common;
-        for (0..obs_common) |ri| try pairs.append(arena, .{ .br = ri, .cr = ri });
+        for (0..obs_common) |ri| {
+            try events.append(arena, .{ .kind = .pair, .br = ri, .cr = ri, .pi = ri });
+            try pairs.append(arena, .{ .br = ri, .cr = ri });
+        }
+        for (obs_common..nb) |ri| try events.append(arena, .{ .kind = .base, .br = ri });
+        for (obs_common..nc) |ri| try events.append(arena, .{ .kind = .comp, .cr = ri });
     }
 
     // compare the VAR cells within matched pairs only, recording each difference.
@@ -7824,7 +7859,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         assert(col.ci < c.columns.items.len);
         var any = false;
         for (pairs.items, 0..) |p, pi| {
-            if (!compEqual(b.row(p.br)[col.bi], c.row(p.cr)[col.ci], method, criterion)) {
+            if (!compEqual(b.row(p.br)[col.bi], c.row(p.cr)[col.ci], method, criterion, rel_delta)) {
                 total_unequal += 1;
                 any = true;
                 pair_unequal[pi] = true;
@@ -7887,60 +7922,109 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         return;
     }
 
-    // BUG-compareout: OUT= materializes the comparison as a dataset for
-    // downstream QC steps — per matched pair one row per requested _TYPE_
-    // (BASE by default when no OUTxxx option is given; COMP/DIF/PCT on
-    // demand), keyed by the ID vars + _OBS_. DIF = compare−base (SAS: Diff =
-    // comparison − base — BUG-comparedifsign), PCT = dif/base×100 (char
-    // columns and a zero base → missing).
-    // ponytail: observations in one side only are not written.
+    // BUG-compareout, reworked for GAP-comparemore against SAS 9.4 M9 runs:
+    // OUT= holds, per observation, one row per requested _TYPE_ — BASE,
+    // COMPARE, DIF, PERCENT; DIF alone when no OUTxxx option is given.
+    // Variables: _TYPE_ ($8), _OBS_, the ID variables, then the compared
+    // variables with the base attributes (a character one as long as the
+    // longer side). _OBS_ is the observation number in the base data set for a
+    // BASE row, in the comparison data set for a COMPARE row, and the number
+    // of the matched pair for DIF and PERCENT. An observation
+    // on one side only gives its BASE or COMPARE row. DIF = comparison − base
+    // and PERCENT = 100 × DIF / base, missing when either value is missing
+    // (PERCENT also when the base is 0); a character DIF / PERCENT marks each
+    // position `.` equal or `X` different. OUTNOEQUAL drops the matched
+    // observations judged all equal and writes the special missing .E in DIF /
+    // PERCENT for the values judged equal.
     if (out_name) |on| {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, on);
+        {
+            const ti = try o.addColumn("_TYPE_", .char);
+            o.columns.items[ti].len = 8;
+            o.columns.items[ti].label = "Type of Observation";
+            const oi = try o.addColumn("_OBS_", .num);
+            o.columns.items[oi].label = "Observation Number";
+        }
         for (id_bi.items) |bi| _ = try o.addColumnLike(b.columns.items[bi].name, b.columns.items[bi]);
-        for (cols.items) |col| _ = try o.addColumnLike(col.name, b.columns.items[col.bi]);
-        _ = try o.addColumn("_TYPE_", .char);
-        _ = try o.addColumn("_OBS_", .num);
-        const want_base = out_base or !(out_comp or out_dif or out_pct);
+        const char_w = try arena.alloc(usize, cols.items.len); // DIF pattern width
+        for (cols.items, 0..) |col, k| {
+            const bc = b.columns.items[col.bi];
+            const cc = c.columns.items[col.ci];
+            const oi = try o.addColumnLike(col.name, bc);
+            char_w[k] = 0;
+            if (bc.type == .char) {
+                if (bc.len != null and cc.len != null) {
+                    o.columns.items[oi].len = @max(bc.len.?, cc.len.?);
+                    char_w[k] = o.columns.items[oi].len.?;
+                } else {
+                    // A length opensas has not recorded: the pattern would be
+                    // too short or too long, so the step fails loud.
+                    unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: OUT= needs the length of character variable {s}, which is not recorded on both data sets (declare it with LENGTH)", .{col.name}));
+                    return;
+                }
+            }
+        }
+        const want_dif = out_dif or !(out_base or out_comp or out_pct);
         const nid = id_bi.items.len;
-        const w = nid + cols.items.len + 2;
-        for (pairs.items, 0..) |p, pi| {
-            if (out_noequal and !pair_unequal[pi]) continue;
-            const brow = b.row(p.br);
-            const crow = c.row(p.cr);
-            const obs: f64 = @floatFromInt(p.br + 1);
-            var kind: usize = 0; // 0=BASE 1=COMP 2=DIF 3=PCT
+        const w = 2 + nid + cols.items.len;
+        for (events.items) |ev| {
+            if (ev.kind == .pair and out_noequal and !pair_unequal[ev.pi]) continue;
+            var kind: usize = 0; // 0=BASE 1=COMPARE 2=DIF 3=PERCENT
             while (kind < 4) : (kind += 1) {
-                if (kind == 0 and !want_base) continue;
-                if (kind == 1 and !out_comp) continue;
-                if (kind == 2 and !out_dif) continue;
-                if (kind == 3 and !out_pct) continue;
+                const want = switch (kind) {
+                    0 => out_base and ev.kind != .comp,
+                    1 => out_comp and ev.kind != .base,
+                    2 => want_dif and ev.kind == .pair,
+                    else => out_pct and ev.kind == .pair,
+                };
+                if (!want) continue;
                 const r = try arena.alloc(Value, w);
-                for (id_bi.items, 0..) |bi, k| r[k] = brow[bi];
+                r[0] = .{ .str = switch (kind) {
+                    0 => "BASE",
+                    1 => "COMPARE",
+                    2 => "DIF",
+                    else => "PERCENT",
+                } };
+                r[1] = .{ .num = @floatFromInt(switch (kind) {
+                    0 => ev.br + 1,
+                    1 => ev.cr + 1,
+                    else => ev.pi + 1,
+                }) };
+                for (id_bi.items, id_ci.items, 0..) |bi, ci, k|
+                    r[2 + k] = if (ev.kind == .comp) c.row(ev.cr)[ci] else b.row(ev.br)[bi];
                 for (cols.items, 0..) |col, k| {
-                    r[nid + k] = switch (kind) {
-                        0 => brow[col.bi],
-                        1 => crow[col.ci],
+                    r[2 + nid + k] = switch (kind) {
+                        0 => b.row(ev.br)[col.bi],
+                        1 => c.row(ev.cr)[col.ci],
                         else => blk: {
-                            if (b.columns.items[col.bi].type == .char) break :blk Value.missing;
-                            const d = toNum(crow[col.ci]) - toNum(brow[col.bi]); // BUG-comparedifsign: Diff = comparison − base
-                            if (kind == 2) break :blk .{ .num = d };
-                            const bv = toNum(brow[col.bi]);
-                            if (bv == 0) break :blk if (d == 0) .{ .num = 0 } else Value.missing;
-                            break :blk .{ .num = d / bv * 100 };
+                            const bv = b.row(ev.br)[col.bi];
+                            const cv = c.row(ev.cr)[col.ci];
+                            if (b.columns.items[col.bi].type == .char) {
+                                const pat = try arena.alloc(u8, char_w[k]);
+                                const bs = valStr(bv);
+                                const cs = valStr(cv);
+                                for (pat, 0..) |*ch, j| {
+                                    const x: u8 = if (j < bs.len) bs[j] else ' ';
+                                    const y: u8 = if (j < cs.len) cs[j] else ' ';
+                                    ch.* = if (x == y) '.' else 'X';
+                                }
+                                break :blk Value{ .str = pat };
+                            }
+                            if (out_noequal and compEqual(bv, cv, method, criterion, rel_delta)) break :blk Value.specialMissing('E');
+                            if (bv.isMissing() or cv.isMissing()) break :blk Value.missing;
+                            const d = toNum(cv) - toNum(bv); // BUG-comparedifsign: Diff = comparison − base
+                            if (kind == 2) break :blk Value{ .num = d };
+                            const base_v = toNum(bv);
+                            if (base_v == 0) break :blk Value.missing;
+                            break :blk Value{ .num = d / base_v * 100 };
                         },
                     };
                 }
-                r[w - 2] = .{ .str = switch (kind) {
-                    0 => "BASE",
-                    1 => "COMP",
-                    2 => "DIF",
-                    else => "PCT",
-                } };
-                r[w - 1] = .{ .num = obs };
                 try o.appendRow(r);
             }
         }
+        try applyOutOptions(arena, o, toks, diags, "out");
         try lib.put(on, o);
     }
 
@@ -18051,7 +18135,7 @@ test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= form
         .{ .b = 1, .c = 1.0001, .m = .absolute, .g = 0.00001, .eq = false },
     };
     for (cases) |cs| {
-        t.expectEqual(cs.eq, compEqual(n(cs.b), n(cs.c), cs.m, cs.g)) catch |e| {
+        t.expectEqual(cs.eq, compEqual(n(cs.b), n(cs.c), cs.m, cs.g, 0)) catch |e| {
             std.debug.print("compEqual({d}, {d}, {s}, {d}) expected {}\n", .{ cs.b, cs.c, @tagName(cs.m), cs.g, cs.eq });
             return e;
         };
@@ -18059,11 +18143,17 @@ test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= form
     // Missing values never fuzz away: `.` vs 0 and `.` vs `.A` stay unequal
     // under any criterion; `.` vs `.` is equal.
     const miss = Value.missing;
-    try t.expect(!compEqual(miss, n(0), .absolute, 5));
-    try t.expect(compEqual(miss, miss, .exact, 0));
-    try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01));
-    try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5));
-    try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0));
+    try t.expect(!compEqual(miss, n(0), .absolute, 5, 0));
+    try t.expect(compEqual(miss, miss, .exact, 0, 0));
+    try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01, 0));
+    try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5, 0));
+    try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0, 0));
+    // METHOD=RELATIVE(δ) adds δ to the denominator (SAS 9.4 runs: 2.5 vs 2.6,
+    // δ=0.5, is unequal at γ=0.02 and equal at γ=0.039; without δ, 0.0392,
+    // it is unequal at 0.039).
+    try t.expect(!compEqual(n(2.5), n(2.6), .relative, 0.02, 0.5));
+    try t.expect(compEqual(n(2.5), n(2.6), .relative, 0.039, 0.5));
+    try t.expect(!compEqual(n(2.5), n(2.6), .relative, 0.039, 0));
 }
 
 test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unsorted input is a gap" {
@@ -18181,7 +18271,12 @@ test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the e
         .{ .prog = "proc compare base=c1 compare=c2 noprint; run;", .sysinfo = "16", .outcome = .ok },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by x; run;", .sysinfo = "32768", .outcome = .gap },
         .{ .prog = "proc compare base=v1 compare=v2 noprint outstats=s; run;", .sysinfo = "32768", .outcome = .gap },
-        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(1) criterion=0.1; run;", .sysinfo = "32768", .outcome = .gap },
+        // METHOD=RELATIVE(δ): δ in [0, 1]; SAS rejects 100 ("The parameter
+        // value 100 is not within the required range of 0 and 1.").
+        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(1) criterion=0.1; run;", .sysinfo = "7168", .outcome = .ok },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(100) criterion=0.1; run;", .sysinfo = "32768", .outcome = .raised },
+        // SAS has no OUTPCT option (OUTPERCENT is the spelling).
+        .{ .prog = "proc compare base=v1 compare=v2 noprint out=o outpct; run;", .sysinfo = "32768", .outcome = .raised },
         .{ .prog = "proc compare base=v1 compare=v4 noprint; id y; var x; run;", .sysinfo = "32768", .outcome = .gap },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; id z; run;", .sysinfo = "32768", .outcome = .gap },
         // with VAR the unrecorded character length is not needed (no bit 16).
