@@ -11,7 +11,7 @@
 //!   data rows keep the padded width of the last column;
 //! - every member (DATA=_ALL_) is its own page with the titles repeated;
 //!   a blank line ends each page.
-//! - OPTIONS CENTER (the SAS default; batched SAS 9.4M9 runs):
+//! - OPTIONS CENTER (the SAS default):
 //!   every title, the procedure title and the table start at
 //!   floor((LINESIZE - width) / 2), a title's leading blanks counted in its
 //!   width; the table title is centred over the table as above, the blank

@@ -1,8 +1,8 @@
 /* STAT-SURVEYFREQ-001: several STRATA (and CLUSTER) statements accumulate their variables (an
    all single-cluster design gives missing variances); only the first WEIGHT
    statement is used; the table without ROW.
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

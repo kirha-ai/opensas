@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-BGLIMM-001: documented invalid PROC BGLIMM input stops the step with
- * the SAS 9.4 diagnostics (live probes): NMC=0 and NBI=-1 below
+ * the SAS 9.4 diagnostics: NMC=0 and NBI=-1 below
  * their minimum, an unknown MISSING= keyword, an unknown option, a missing
  * MODEL statement, a FREQ statement, an empty input data set and an
  * unsorted BY variable. Nothing is listed. Invented data.

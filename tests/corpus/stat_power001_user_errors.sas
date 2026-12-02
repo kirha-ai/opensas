@@ -1,5 +1,5 @@
 /* STAT-POWER-001 / STAT-POWER-002: invalid PROC POWER requests. Each step is an
-   error in SAS 9.4 as well (message noted per step, runs) and
+   error in SAS 9.4 as well (message noted per step) and
    prints no listing.
    expect-rc: 1 (user errors only) */
 options nosyntaxcheck;

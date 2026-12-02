@@ -3,7 +3,7 @@
  * (g=1) has no event, which SAS 9.4 reports as
  * "ERROR: No event records specified in the DATA= data set." and skips;
  * the next group (g=0) is still analysed. Invented data; the expected .txt
- * is the SAS 9.4 listing of this exact step (batched run).
+ * is the SAS 9.4 listing of this exact step.
  * Hand check: 2 events in the window, QUADRAT(2,2), both in quadrat (1,1):
  * expected 0.5, chi-square (1.5^2 + 3*0.5^2)/0.5 = 6.00 on 3 DF.
  */

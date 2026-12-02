@@ -5,7 +5,7 @@
  * level column as wide as the longest level); a formatted numeric STRATA
  * variable with a 3-character name and times in [1000, 10000) (2 decimals).
  * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this
- * exact program (batched reference run), not opensas output.
+ * exact program, not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

@@ -4,8 +4,8 @@
    ODDSRATIO=/RELATIVERISK=, NTOTAL= (rounded down, NOTE), NPERGROUP=,
    GROUPNS=, GROUPWEIGHTS=, SIDES=, ALPHA=, NULLPROPORTIONDIFF= with explicit
    TEST=PCHI, NFRACTIONAL; forward power and inverse sample size. Every listing
-   below is the SAS 9.4 listing of the same statements (batched run,
-   titles removed). */
+   below is the SAS 9.4 listing of the same statements
+   (titles removed). */
 proc power; twosamplefreq test=pchi groupproportions=(0.3 0.5) ntotal=100 power=.; run;
 proc power; twosamplefreq groupproportions=(0.3 0.5) ntotal=. power=0.8; run;
 proc power; twosamplefreq test=pchi refproportion=0.3 proportiondiff=0.2 ntotal=100 power=. sides=u; run;

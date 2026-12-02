@@ -146,7 +146,7 @@ test "STAT-GAM-001 PROC GAM statement defaults and explicit options" {
 test "STAT-GAM-001 documented declaration rules and invalid input" {
     var e = try env();
     defer e.arena.deinit();
-    // SAS 9.4 verified messages (probe).
+    // SAS 9.4 verified messages.
     try e.fails("proc gam data=a; model y = param(x) spline(z); class c; run;", false, "CLASS statement must precede the MODEL statement.");
     try e.fails("proc gam data=a; run;", false, "A MODEL statement is required.");
     try e.fails("proc gam data=a; model y = param(x); model y = spline(z); run;", false, "Only one MODEL statement is permitted.");

@@ -1,8 +1,8 @@
 /*
  * STAT-CAUSALTRT-001: repeated METHOD=/ALPHA=/ORDER=/RORDER= (last wins), estimates of 1 or more (four decimals), and the hint note wrapped at LINESIZE=100.
  * Trial rows: the SAS 9.4 output of the invented generator in
- * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4 (batched real-SAS
- * runs), titles name each case.
+ * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4,
+ * titles name each case.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

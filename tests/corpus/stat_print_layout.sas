@@ -1,6 +1,6 @@
 /* STAT-PRINT-001: Base PROC PRINT layout rules needed by STAT originals.
- * Invented data. Expected tokens come from a SAS 9.4 run of this same program
- * (dev4 probe); spacing follows the opensas PRINT gutter.
+ * Invented data. Expected tokens come from a SAS 9.4 run of this same program;
+ * spacing follows the opensas PRINT gutter.
  * (1) one fixed-decimal format per unformatted numeric column;
  * (2) unformatted numeric names split at lower-to-upper case changes. */
 options nodate nonumber nocenter linesize=160 pagesize=max;

@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-HPLOGISTIC-003: an EVENT= value matching no response level (the
- * match is case-sensitive): SAS 9.4 (batched run) lists the two HP
+ * match is case-sensitive): SAS 9.4 lists the two HP
  * tables, then "ERROR: The chosen event or reference level '7' for variable
  * y is not valid." Published Getting Started data; expected = that listing
  * with "Number of Threads" 1 for the machine-specific 2.

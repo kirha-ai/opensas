@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STEPDISC-001 close-out 2: an incomplete TYPE=CSSCP input data set is
- * an ERROR with no listing (batched SAS 9.4 run, case E6):
+ * an ERROR with no listing (SAS 9.4, case E6):
  * no per-class and no pooled CSSCP rows.
  * Invented data.
  */

@@ -4,7 +4,7 @@
 //! (pp.1565-1568).
 //!
 //! Entered from calis.run when the step has a GROUP statement. Implemented
-//! (reference runs, invented data, plus the ticket's Example
+//! (invented data, plus the ticket's Example
 //! 33.21 reference listing):
 //!   - `GROUP i < / DATA= NOBS= LABEL=|NAME= >`, its range ERROR and the
 //!     duplicate-number ERROR; the scope of a GROUP statement (FREQ twice in

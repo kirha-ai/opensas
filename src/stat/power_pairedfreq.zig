@@ -412,7 +412,7 @@ fn field(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8, value
 
 test "STAT-POWER-013 McNemar exact and approximate power against SAS 9.4 and hand values" {
     const t = std.testing;
-    // SAS 9.4 (batch, C01): p10 .15, p01 .45, N 80 -> 0.0366 / 0.936.
+    // SAS 9.4 (C01): p10 .15, p01 .45, N 80 -> 0.0366 / 0.936.
     const c01 = (Design{ .p10 = 0.15, .p01 = 0.45 }).exact(80);
     try t.expect(@abs(c01.actual - 0.0366) < 0.00005);
     try t.expect(@abs(c01.power - 0.936) < 0.0005);

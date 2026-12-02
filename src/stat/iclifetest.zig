@@ -245,7 +245,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (kw(t, i, "time")) {
             // TIME (left, right); p.5170. SAS 9.4 also accepts the boundaries
             // without the comma, and with several TIME statements warns and
-            // keeps the first (batched SAS run).
+            // keeps the first (SAS run).
             if (!at(t, i + 1, .lparen)) return invalid(cx, t, i + 1);
             const left = try numericColumn(cx, ds, t, i + 2, "TIME");
             const k: usize = if (at(t, i + 3, .comma)) i + 4 else i + 3;

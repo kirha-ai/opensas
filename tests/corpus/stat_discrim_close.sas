@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-DISCRIM-001 close-out (PDF pp.2652-2664, Input Data Sets pp.2675-2676).
- * Expected listing: the SAS 9.4 output of this program (batched run),
+ * Expected listing: the SAS 9.4 output of this program,
  * minus the blank line SAS writes at the top of each page
  * (opensas page convention).
  * D1: an empty input data set gives a NOTE and no listing.

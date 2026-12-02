@@ -5,7 +5,7 @@
  * CLASS ORDER=FREQ with a FREQ statement and with tied counts, OFFSET= with
  * FREQ, WEIGHT and NOINT. Published Getting Started data (Chapter 61, first
  * 47 rows) with derived invented variables. Expected = the SAS 9.4 listing
- * of this program (batched run), "Number of Threads" 1 for the
+ * of this program, "Number of Threads" 1 for the
  * machine-specific 2.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

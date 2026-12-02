@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CALIS-001 rarer TYPE= shapes and edges, each compared with a SAS
- * 9.4 / SAS/STAT 15.4 listing of this invented data (reference run):
+ * 9.4 / SAS/STAT 15.4 listing of this invented data:
  * missing diagonals (two missing, data order differing from
  * the model order, TYPE=CORR/UCOV/SSCP: SAS names the first missing one in
  * data order, the second variable when it is the first), incomplete

@@ -2,8 +2,8 @@
    the continuity-adjusted arcsine test) and TEST=LRCHI (asymptotic normal
    likelihood-ratio statistic), S154 physical pp.7892-7893. N=10 below is the
    Walters validity bound 1/(2 w1 w2 |p1-p2|), where power equals alpha. Every
-   listing below is the SAS 9.4 listing of the same statements (batched run,
-   titles removed). */
+   listing below is the SAS 9.4 listing of the same statements
+   (titles removed). */
 proc power; twosamplefreq test=fisher groupproportions=(0.3 0.5) ntotal=100 power=.; run;
 proc power; twosamplefreq test=fisher groupproportions=(0.3 0.5) ntotal=. power=0.8; run;
 proc power; twosamplefreq test=fisher refproportion=0.3 proportiondiff=0.2 groupweights=(1 2) ntotal=99 power=. sides=u; run;

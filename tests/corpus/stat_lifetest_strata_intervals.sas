@@ -1,6 +1,6 @@
 /* STAT-LIFETEST-001: STRATA interval lists: `age(3,6)` (stratum headings `age < 3`, `age = 4.5`, `age >= 6`; labels ` <3`, `  4.5`, `>=6`, the middle interval named by its midpoint, leading spaces dropped in the covariance tables), `age(2.5, 5, 7.5)` and `age(4 to 8 by 4)`; intervals are closed on the left; an exact variance tie 1.094375 prints 1.09438.
- * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (reference run), not opensas output.
+ * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program,
+ * not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

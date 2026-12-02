@@ -1,7 +1,7 @@
 /* STAT-HPLOGISTIC-001: FREQ values missing, 0, -1 and 0.5 on an otherwise
  * valid row leave it read but unused and out of both frequency sums (no
  * truncation NOTE for 0.5). Invented data; expected = SAS 9.4 listing of
- * this program (batched run) with the one deliberate edit
+ * this program with the one deliberate edit
  * "Number of Threads" 1 for the machine-specific 2 (STAT-HP-002).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

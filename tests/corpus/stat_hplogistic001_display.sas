@@ -3,7 +3,7 @@
  * 10000, t values and chi-squares of 1000 or more. (The same SAS run's
  * x3 = x/100000 models, -33189 / 1625.62 / -1581.4, take an ill-scaled
  * Newton path opensas gaps; their display rules are unit tested.) Invented data; expected = SAS 9.4
- * listing of this program (batched run) with "Number of Threads"
+ * listing of this program with "Number of Threads"
  * 1 for the machine-specific 2 (STAT-HP-002).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

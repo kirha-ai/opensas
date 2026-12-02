@@ -251,7 +251,7 @@ pub const Selected = struct {
     x: []const []const f64,
     w: []const f64,
     /// Observations whose analysis variables are all missing: kept out of
-    /// `x` (SAS leaves them out of every statistic and of EM, reference run)
+    /// `x` (SAS leaves them out of every statistic and of EM)
     /// but counted in the pattern table and the missing counts.
     empty: usize,
     empty_freq: f64 = 0,
@@ -614,8 +614,8 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
     var c: Computed = .{ .sel = sel, .patterns = pats.items, .total = sel.empty_freq };
     for (sel.w) |f| c.total += f;
     if (sel.empty > 0) {
-        // The all-missing group is listed last with O markers and no means
-        // (reference run); mask 0 cannot arise otherwise.
+        // The all-missing group is listed last with O markers and no means;
+        // mask 0 cannot arise otherwise.
         const means = try a.alloc(f64, s.vars.len);
         @memset(means, 0);
         try pats.append(a, .{ .mask = 0, .freq = sel.empty_freq, .means = means });

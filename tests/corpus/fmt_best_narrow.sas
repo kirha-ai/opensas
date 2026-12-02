@@ -3,8 +3,8 @@
    12E-12), chooses fixed or E notation below 1 from the binary exponent
    (BEST6.: 6.27333e-5 is 0.0001, 6e-5 is 6E-5), never writes E notation
    below 1 in fewer than five columns (.01, -.1, 0), and fills the field with
-   asterisks when nothing fits. Expected lines are SAS output (runs;
-   14,292 value/width pairs compared, all equal). */
+   asterisks when nothing fits. Expected lines are SAS output
+   (14,292 value/width pairs compared, all equal). */
 data _null_;
   array v[12] _temporary_ (1.2345678e-11 -1.2345678e-11 4.5e-7 6.27333e-5 6e-5 0.00095 0.012345678 -0.12345678 1.2345678e10 1.2345678e12 -1234.5678 9.99996);
   do i = 1 to 12;

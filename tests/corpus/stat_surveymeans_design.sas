@@ -1,7 +1,6 @@
 /* STAT-SURVEYMEANS-001: Data Summary, single-unit strata, ALPHA= and
  * STRATA / LIST without TOTAL=. Invented data. Expected listing is the
- * SAS 9.4 (SAS/STAT 15.4) output of this exact program
- * (reference run):
+ * SAS 9.4 (SAS/STAT 15.4) output of this exact program:
  * - J, J2: nonpositive weights with STRATA or CLUSTER: Observations is the
  *   count read, Used is after every exclusion (the missing stratum too).
  * - L: single-observation strata of two variables are omitted from each

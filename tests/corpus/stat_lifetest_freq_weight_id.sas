@@ -3,8 +3,8 @@
  * hold sums of freq x weight, Freq and Weight columns, censoring summary in FREQ counts); a numeric ID with a
  * user VALUE format (12-wide column, labels left-aligned, unmatched values and `.` right-aligned).
  * Source: S154 / Chapter 77 / FREQ, ID, WEIGHT statements (PDF pp. 5663, 5670).
- * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (reference run), not opensas output.
+ * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program,
+ * not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

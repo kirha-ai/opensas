@@ -3,7 +3,7 @@
    format is its padded unformatted text, e.g. "     ."; unformatted numbers
    as right-aligned BEST12. text, so _ sorts after A..Z and digits).
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run; blank lines at step boundaries dropped
+   (blank lines at step boundaries dropped
    per the corpus convention). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

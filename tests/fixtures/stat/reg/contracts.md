@@ -215,7 +215,7 @@ freedom; durable tests verify both rescalings. The CLI fixture
 `stat_reg_restrict_single.sas` asserts the complete coefficient/covariance output
 at five decimal places from these hand-calculated values.
 
-Real SAS 9.4 (probe) contradicts the guide's "each RESTRICT replaces
+Real SAS 9.4 contradicts the guide's "each RESTRICT replaces
 any previous RESTRICT" within one RUN group: `restrict x=0; restrict z=0;`
 applies both, exactly as `restrict x=0, z=0;`. Replacement is only observed
 across RUN groups (interactive RESTRICT, still a loud gap). With x=z=0 the model

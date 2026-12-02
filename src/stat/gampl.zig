@@ -92,7 +92,7 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize) 
 }
 fn numericColumn(cx: proc.ProcCtx, data_name: []const u8, ds: *const Dataset, t: []const lex.Token, i: usize, role: []const u8) diag.Error!usize {
     const c = try column(cx, ds, t, i);
-    // SAS 9.4 (batched run).
+    // SAS 9.4 message.
     if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "The variable '{s}' from data source {s}.DATA has been specified in the {s} statement but is not a numeric variable.", .{ t[i].text, data_name, role });
     return c;
 }

@@ -493,7 +493,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             const is_freq = eq(word, "freq");
             if (end != i + 2 or !at(t, i + 1, .name)) return userErr(cx, l, "the {s} statement takes exactly one variable", .{word});
             // SAS 9.4 (verified): "Only one FREQ statement is allowed." and
-            // "Only one WEIGHT statement is allowed." (probe).
+            // "Only one WEIGHT statement is allowed."
             if (is_freq and s.freq != null) return cx.diags.fail(error.ParseError, l, "Only one FREQ statement is allowed.", .{});
             if (!is_freq and s.weight != null) return cx.diags.fail(error.ParseError, l, "Only one WEIGHT statement is allowed.", .{});
             const role: []const u8 = if (is_freq) "FREQ" else "WEIGHT";
@@ -517,7 +517,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     if (!model_seen) return userErr(cx, l0, "a MODEL statement is required", .{});
     // p.2389: the MODEL effects are the treatment and the mediator, consistent
     // with the MEDIATOR statement; covariates belong in COVAR.
-    // SAS 9.4 messages (probe): another variable, an interaction
+    // SAS 9.4 messages: another variable, an interaction
     // without both main effects (checked before the main effects), a missing
     // mediator main effect.
     const dcols = ds.columns.items;
@@ -748,7 +748,7 @@ fn renderProfile(cx: proc.ProcCtx, out: *Out, title: []const u8, name: []const u
 
 /// Start-of-page marker in the listing body: the caller (src/main.zig)
 /// replaces it with a blank line plus the TITLE lines, or removes it when no
-/// title is set. SAS 9.4 (probe, titled steps) repeats the titles
+/// title is set. SAS 9.4 (titled steps) repeats the titles
 /// at the top of every CAUSALMED page.
 pub const page_mark = "\x0c";
 fn heading(a: A, out: *Out) !void {
@@ -1065,7 +1065,7 @@ fn outcomeKind(cx: proc.ProcCtx, s: *const Spec, l0: usize) diag.Error!Kind {
     const name = s.input.ds.columns.items[s.outcome].name;
     const link_msg = "The specified link function in the MODEL statement is not currently supported for the distribution family specified.";
     if (classIndex(s, s.outcome) != null) {
-        // SAS 9.4 messages (probe).
+        // SAS 9.4 messages.
         if (s.dist != null and s.dist.? != .binary) return cx.diags.fail(error.ParseError, l0, "Because you declare {s} as a classification variable in the CLASS statement, the DISTRIBUTION= option you specify must be either BINARY or BINOMIAL.", .{name});
         if (s.link != null and s.link.? == .identity) return gap(cx, l0, "LINK=IDENTITY for a binary outcome is not verified (STAT-CAUSALMED-004)", .{});
         if (s.link != null and s.link.? == .log) return gap(cx, l0, "LINK=LOG for a binary outcome (risk ratio scale) is not implemented (STAT-CAUSALMED-004)", .{});
@@ -1261,7 +1261,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     }
     // Continuous mediator (normal-identity mediator model, p.2388) and
     // continuous treatment (t1/t0 = mean +- 0.5, p.2389): verified against
-    // SAS 9.4 (probe) with the plain PROC statement only.
+    // SAS 9.4 with the plain PROC statement only.
     const m_cont = classIndex(&s, s.mediator) == null;
     const t_cont = classIndex(&s, s.treatment) == null;
     if (m_cont or t_cont) {
@@ -1293,7 +1293,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         }
         const counts = select(&s, rows);
         if (counts.used == 0) {
-            // SAS 9.4 (probe, BY group whose outcome is all
+            // SAS 9.4 (BY group whose outcome is all
             // missing) prints self-contradictory tables (0 outcome levels yet
             // 200 observations used) and then stops with "ERROR: Insufficient
             // memory to complete the CAUSALMED procedure.". That output is not
@@ -1352,7 +1352,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                 continue;
             }
             const lv = class_lv[classIndex(&s, ci).?];
-            // SAS 9.4 (probe) prints Model Information and Class
+            // SAS 9.4 prints Model Information and Class
             // Level Information before these errors; only the error is kept.
             const role_name = [_][]const u8{ "response", "mediator", "treatment" };
             if (lv.levels.len > 2) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALMED does not support categorical {s} variable ({s}) with more than 2 class levels.", .{ role_name[k], cols[ci].name });

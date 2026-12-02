@@ -2255,8 +2255,8 @@ fn stars(arena: std.mem.Allocator, w: usize) Error![]const u8 {
 }
 
 /// GAP-missingalign: a missing value under a format with decimals sits where
-/// the decimal point would be, not at the right edge. SAS 9.4 M9 (run,
-/// 70 format/width pairs): `put x 12.8` is `   .        `, and
+/// the decimal point would be, not at the right edge. SAS 9.4 M9
+/// (70 format/width pairs): `put x 12.8` is `   .        `, and
 /// 8.2, COMMA10.2, DOLLAR10.2, Z8.2, PVALUE6.4, NLNUM, EURO alike, special
 /// missings and the OPTIONS MISSING= character too. `tail` is the room the
 /// format keeps after the digits: PERCENT keeps two columns (`%)`), so
@@ -4861,7 +4861,7 @@ test "BUG-best8small: BEST prints fixed notation down to 1e-5 (SAS 9.4 M9)" {
 }
 
 test "BUG-bestnarrow: BEST1.-BEST9. as SAS 9.4 M9 prints them" {
-    // Every text is SAS output (runs; 14,292 pairs compared).
+    // Every text is SAS output (14,292 pairs compared).
     const C = struct { v: f64, f: []const u8, t: []const u8 };
     const cases = [_]C{
         // integer mantissa when fewer than four columns are left for it

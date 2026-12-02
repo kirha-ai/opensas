@@ -1,7 +1,7 @@
 /* expect-rc: 2
  * STAT-QUANTSELECT-001: BY groups, SELECTION=FORWARD Model Information.
- * Invented data; the listing was produced by SAS 9.4 on this exact program
- * (probe): Model Information once before the first BY line, then
+ * Invented data; the listing was produced by SAS 9.4 on this exact program:
+ * Model Information once before the first BY line, then
  * the first group (g=., missing BY values sort first) with 6 of 6 rows used.
  * The selection (STAT-QUANTSELECT-002) is a loud D-009 gap after the first
  * group's pre-selection tables.

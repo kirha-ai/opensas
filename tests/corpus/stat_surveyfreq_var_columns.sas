@@ -1,8 +1,8 @@
 /* STAT-SURVEYFREQ-001: TABLES variable column widths: short names (width 5 for
    "Total"), wide numeric levels, a character length wider than its values,
    NOMCAR without missing values, a short VARHEADER=LABEL label.
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data t;

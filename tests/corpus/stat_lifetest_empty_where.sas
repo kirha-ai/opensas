@@ -1,8 +1,8 @@
 /* STAT-LIFETEST-001: a WHERE statement that selects no observation: SAS
  * writes "NOTE: No observations were selected from data set WORK.E." and
  * "NOTE: The SAS System stopped processing this step because of errors.",
- * prints no listing and the job ends with exit status 0 (batched reference
- * run). Invented data.
+ * prints no listing and the job ends with exit status 0.
+ * Invented data.
  */
 data e;
 input time status g $;

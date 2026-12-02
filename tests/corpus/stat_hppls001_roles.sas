@@ -3,7 +3,7 @@
  * NFAC=min(15,p,N) and its NOTE, BY groups with missing values (p.4919),
  * a repeated PROC option (last wins), NFAC= above min(p,N) (extracts
  * min(p,N), Dimensions keeps the request), WHERE, and a single response.
- * Expected listing: SAS 9.4 / STAT 15.4 (batched run), with the
+ * Expected listing: SAS 9.4 / STAT 15.4, with the
  * truthful opensas thread count 1.
  * The blank line SAS writes before the title of each new page is not
  * kept (opensas page separation).

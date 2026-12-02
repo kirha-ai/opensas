@@ -7,7 +7,7 @@
    the guide prints on p.8904 (the full 120 rows are elided there as
    "... more lines ..."), plus an invented four-variable set retaining two
    factors (multi-factor SCORE row order). Expected: every value equals the
-   SAS 9.4 / SAS/STAT 15.4 listing of this same program (one batched run);
+   SAS 9.4 / SAS/STAT 15.4 listing of this same program;
    only the PROC PRINT spacing is opensas's. */
 options nodate nonumber nocenter linesize=120 pagesize=max;
 title;

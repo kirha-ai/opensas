@@ -7,8 +7,8 @@
  * W delete-one-PSU jackknife weights (R = 8); W2 VARMETHOD=JACKKNIFE with
  * JKCOEFS=0.75; W3 four replicates of another construction (held out:
  * predicted by opensas before the SAS run).
- * Expected output is the SAS 9.4 listing of this exact program (one real-SAS
- * run); the blank page-start line before each new page's title
+ * Expected output is the SAS 9.4 listing of this exact program;
+ * the blank page-start line before each new page's title
  * is dropped as in every titled corpus fixture. Data: invented design; the
  * 0/1 responses are the SAS draws for streaminit 722,
  * rand('bernoulli',0.3), written literally. */

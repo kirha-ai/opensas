@@ -151,7 +151,7 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize) 
 }
 fn numericColumn(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize, role: []const u8) diag.Error!usize {
     const c = try column(cx, ds, t, i);
-    // SAS 9.4 (batched run): "The variable g in the FREQ
+    // SAS 9.4: "The variable g in the FREQ
     // statement must be numeric."
     if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "The variable {s} in the {s} statement must be numeric.", .{ t[i].text, role });
     return c;
@@ -190,7 +190,7 @@ fn keyword(comptime E: type, cx: proc.ProcCtx, t: []const lex.Token, i: *usize, 
     const text = t[i.* + 2].text;
     const lower = try std.ascii.allocLowerString(cx.arena, text);
     const v = std.meta.stringToEnum(E, lower) orelse
-        // SAS 9.4 (batched run) for EXCLUSION=foo:
+        // SAS 9.4 for EXCLUSION=foo:
         // "ERROR 22-322: Syntax error, expecting one of the following: ALL, ANY, NONE."
         return cx.diags.fail(error.ParseError, t[i.* + 2].line, "Syntax error, expecting one of the following: {s}.", .{expecting});
     i.* += 3;
@@ -233,7 +233,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "namelen")) {
             const line = t[i].line;
             const x = try number(cx, t, &i);
-            // SAS 9.4 (batched run): NAMELEN=10 gives "The
+            // SAS 9.4: NAMELEN=10 gives "The
             // parameter value 10 is not within the required range of 20 and
             // 200." and stops the step.
             if (!(x >= 20 and x <= 200)) return cx.diags.fail(error.ParseError, line, "The parameter value {d} is not within the required range of 20 and 200.", .{x});
@@ -414,7 +414,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (!kw(t, i, "where")) return invalid(cx, t, i);
         i = end + 1;
     }
-    // SAS 9.4 (batched run): `freq f; freq n; weight w; weight f;`
+    // SAS 9.4: `freq f; freq n; weight w; weight f;`
     // logs the WEIGHT message, then the FREQ message, and stops the step.
     if (weight_twice and freq_twice) try cx.diags.report(.err, 0, "Only one WEIGHT statement can be specified.", .{});
     if (freq_twice) return cx.diags.fail(error.ParseError, 0, "Only one FREQ statement can be specified.", .{});
@@ -790,13 +790,13 @@ fn unverifiedOption(s: Spec) ?[]const u8 {
 /// The "Iteration History" (on unless NOITPRINT) is not reproduced: SAS's
 /// dual quasi-Newton line search is undocumented, so the default listing is a
 /// D-009 gap before anything is printed; with NOITPRINT the listing is the
-/// SAS one (probe P4).
+/// SAS one.
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
-    // SAS 9.4 (batched run): an empty input stops the step with
+    // SAS 9.4: an empty input stops the step with
     // "ERROR: No observations in input data set WORK.E.DATA."
     // An input that options leave empty (`(obs=0)`) is "No valid
-    // observations present." instead (probe X3), see below.
+    // observations present." instead, see below.
     if (s.raw_empty) return cx.diags.fail(error.ParseError, 0, "No observations in input data set {s}.DATA.", .{s.data_name});
     const groups = try plan(cx, s);
     const m = s.model;

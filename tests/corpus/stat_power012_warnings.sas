@@ -1,5 +1,5 @@
 /* STAT-POWER-012: ONESAMPLEFREQ forward scenarios that SAS 9.4
-   (batched run) answers with the power and a log WARNING: an upper one-sided
+   answers with the power and a log WARNING: an upper one-sided
    exact test whose proportion lies below the null (power <.001), and SIDES=1
    with a zero effect under METHOD=NORMAL (power = alpha).
    expect-rc: 1 */

@@ -1182,12 +1182,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (!verified_order) return proc.failGap(cx.diags, l0, "PROC GEE: ORDER={s} {s} DESCENDING is not verified against SAS output", .{ @tagName(s.order), if (s.descending) "with" else "without" });
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (s.by_cols.len > 0) if (cx.listing_titles) |titles| {
-        // SAS 9.4 (run, PAGESIZE=MAX): FOOTNOTE lines close each
+        // SAS 9.4 (PAGESIZE=MAX): FOOTNOTE lines close each
         // BY page at the page bottom (filled to PAGESIZE); not implemented.
         for (titles.footnotes) |ln| if (ln != null) return proc.failGap(cx.diags, l0, "PROC GEE: FOOTNOTE lines with BY groups (placed at the bottom of every BY page) are not implemented", .{});
         if (titles.hasBySubst()) return proc.failGap(cx.diags, l0, "PROC GEE: #BYVAL/#BYVAR in TITLE lines are not implemented", .{});
         // SAS prints a blank line for an unset lower-numbered TITLE (title1 +
-        // title3, run); the shared title lines drop it.
+        // title3); the shared title lines drop it.
         var last: usize = 0;
         for (titles.titles, 0..) |ln, k| if (ln != null) {
             last = k + 1;

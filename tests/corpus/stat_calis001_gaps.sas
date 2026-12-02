@@ -6,8 +6,8 @@
  * variable), another arrow form, PROC statement options (METHOD=ULS,
  * METHOD=FIML missing-pattern analysis: STAT-CALIS-014), other model
  * statements, several PATH entries, a model without PATH. Invented data.
- * The TYPE=UCOV case without MEAN is a SAS ERROR (reference run,
- * rc 1). (FREQ with WEIGHT and a fractional FREQ moved to
+ * The TYPE=UCOV case without MEAN is a SAS ERROR
+ * (rc 1). (FREQ with WEIGHT and a fractional FREQ moved to
  * stat_calis001_input, verified against SAS.)
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;

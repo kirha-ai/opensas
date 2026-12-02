@@ -2,7 +2,7 @@
    the single observation's _RATE_ / _TOTAL_ applies to the whole sample
    (finite population correction 1-f); a zero standard deviation of a weighted
    frequency prints 0. Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of
-   this program (batched reference run; blank lines at step
+   this program (blank lines at step
    boundaries dropped per the corpus convention). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

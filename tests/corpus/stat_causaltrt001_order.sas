@@ -1,8 +1,8 @@
 /*
  * STAT-CAUSALTRT-001: ORDER= (CLASS levels; FREQ ties in formatted order) and RORDER= (outcome levels); neither reorders the treatment; the outcome-event hint note when no EVENT=/REF=/DESCENDING chose the event.
  * Trial rows: the SAS 9.4 output of the invented generator in
- * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4 (batched real-SAS
- * runs), titles name each case.
+ * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4,
+ * titles name each case.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

@@ -5,7 +5,7 @@
    observations (after nonpositive-weight and missing-value exclusions) per BY
    group, ties in their order of first appearance there. ORDER=FORMATTED of an
    unformatted number (BEST12. text). Expected listing: real SAS 9.4 /
-   SAS/STAT 15.4 run of this program (batched reference run; blank
+   SAS/STAT 15.4 run of this program (blank
    lines at step boundaries dropped per the corpus convention). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

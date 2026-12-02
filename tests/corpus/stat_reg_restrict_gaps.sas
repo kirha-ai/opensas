@@ -1,6 +1,6 @@
 /* expect-rc: 2 */
-/* STAT-REG-007 loud gap (real SAS 9.4 behaviour recorded, probe
-   P1): with two aliases (w=x+z, u=x-z) the equation x=0 resolves only one;
+/* STAT-REG-007 loud gap (real SAS 9.4 behaviour recorded):
+   with two aliases (w=x+z, u=x-z) the equation x=0 resolves only one;
    SAS re-sweeps w, keeps u aliased as "u = - 2 * z + w" with z and w
    biased. That partial re-sweep is not implemented and fails loudly. */
 options nosyntaxcheck;

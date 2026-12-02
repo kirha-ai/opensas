@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: log diagnostics of observation selection and
  * repeated declarations. Invented data. Expected log lines are the SAS 9.4
- * (SAS/STAT 15.4) log of the same steps (reference run): the
+ * (SAS/STAT 15.4) log of the same steps: the
  * repeated WEIGHT WARNING, the nonpositive-weight NOTE, the single-unit
  * stratum NOTEs (cluster / observation wording) and "No observations." with
  * no listing when every weight is nonpositive.

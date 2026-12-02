@@ -1,6 +1,6 @@
 /* expect-rc: 1
- * STAT-GAMPL-001: an input data set without observations. SAS 9.4 (batched
- * run) lists the Performance and Data Access tables, then
+ * STAT-GAMPL-001: an input data set without observations. SAS 9.4
+ * lists the Performance and Data Access tables, then
  * "ERROR: Invalid or missing data." and stops the step; an input whose
  * every row is dropped (missing response or PARAM() variable) does the
  * same, with or without FREQ (same run). Thread count is

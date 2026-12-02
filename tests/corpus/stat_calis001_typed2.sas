@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CALIS-001 TYPE= and option edges, each compared with a SAS 9.4 /
- * SAS/STAT 15.4 listing of this invented data (batched reference run):
+ * SAS/STAT 15.4 listing of this invented data:
  * TYPE=SSCP from a DATA step with and without the N row,
  * Raw Residual Matrix column widths for names of 5 to 9 characters,
  * TYPE=UCOV without MEAN (ERROR), an incomplete COV matrix (ERROR),

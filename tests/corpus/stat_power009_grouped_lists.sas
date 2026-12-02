@@ -4,7 +4,7 @@
    GROUPMEANS= crossed with a DOLIST. Without NFRACTIONAL each group size is
    rounded down and printed as Nominal/Actual Group 1/2 Sample Size with the log
    NOTE; NFRACTIONAL keeps the fractional size. Every listing below is the SAS 9.4
-   listing of the same statements (batched runs, titles removed).
+   listing of the same statements (titles removed).
    The two-sample powers are also the STAT-POWER-002 noncentral t power with
    N = n1 + n2 and weight n1/N (GROUPNS=(10 20) = weights 1:2 at N=30, 0.547). */
 proc power; twosamplemeans meandiff=1 stddev=1.2 groupns=(10 20) power=.; run;

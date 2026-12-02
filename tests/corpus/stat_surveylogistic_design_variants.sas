@@ -5,7 +5,7 @@
  * group, titles repeated); D FREQ with CLUSTER (frequency rows, totals
  * and frequency-weighted fit, variance and association); E NOPRINT (no listing); F WEIGHT only (no
  * Rao-Scott note, df n-1); G CLUSTER without STRATA. Expected output is the
- * SAS 9.4 listing of this exact program (one real-SAS run).
+ * SAS 9.4 listing of this exact program.
  * The blank page-start line SAS prints before each new page's title is
  * dropped, as in every titled corpus fixture. Data: invented design; the 0/1 responses are the SAS draws for
  * streaminit 722, rand('bernoulli',0.3), written literally. */

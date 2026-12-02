@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: repeated declarations. Invented data. Expected
- * listing is the SAS 9.4 (SAS/STAT 15.4) output of this exact program
- * (reference run). Physical p.9934: only the first WEIGHT
+ * listing is the SAS 9.4 (SAS/STAT 15.4) output of this exact program.
+ * Physical p.9934: only the first WEIGHT
  * statement is used (log WARNING "Multiple WEIGHT statements. Only the
  * first WEIGHT statement will be used."); p.9933 / p.9925: the variables of
  * several STRATA (CLUSTER) statements together define the strata

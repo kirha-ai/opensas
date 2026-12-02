@@ -6,7 +6,7 @@
    Nominal/Actual Total Sample Size as fixed elements; when NTOTAL varies, or the
    actual totals differ across scenarios, the table has Nominal N Total and
    Actual N Total columns. Every listing below is the SAS 9.4 listing of the
-   same statements (batched runs, titles removed); the log NOTE
+   same statements (titles removed); the log NOTE
    "The input sample size is adjusted in ..." appears once per adjusted step. */
 proc power; twosamplemeans meandiff=1 stddev=1.2 groupweights=(1 2) ntotal=31 power=.; run;
 proc power; twosamplemeans meandiff=1 stddev=1.2 ntotal=31 power=.; run;

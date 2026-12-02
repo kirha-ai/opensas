@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CALIS-001 last corners, each compared with a SAS 9.4 / SAS/STAT
- * 15.4 listing of this invented data (reference run): a
+ * 15.4 listing of this invented data: a
  * missing first diagonal (in data set order) with VAR statements in three
  * orders (SAS still names the second variable in data set order), and
  * constant variables inside BY groups: all constant in the first or last

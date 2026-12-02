@@ -6464,7 +6464,7 @@ fn contentsRouted(cx: ProcCtx, out: *std.ArrayList(u8), members: []const *Datase
     for (pos.other_paths) |p| if (sel.accepts(p))
         return failGap(cx.diags, 0, "ODS: listing the PROC CONTENTS object {s} is not implemented (only Position is)", .{p});
     if (!sel.accepts(pos.path)) return true; // e.g. SELECT NONE: nothing listed
-    // SAS 9.4M9 (dev3 probe): the POSITION option, with or
+    // SAS 9.4M9: the POSITION option, with or
     // without VARNUM, creates the same Position table as VARNUM.
     _ = position_opt;
     if (noprint or short or !varnum) {
@@ -8176,7 +8176,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
 
     if (id_mismatch) |m| {
         // SAS 9.4: the step ends in ERROR; &SYSINFO is 32768 plus 4096 when a
-        // value differed in the pairs matched before (runs: 32768, 36864).
+        // value differed in the pairs matched before (32768, 36864).
         try lib.setMacroVar("sysinfo", if (total_unequal > 0) "36864" else "32768");
         diags.report(.err, id_line, "The ID variable values do not match at observation {d} in the base data set {s} and observation {d} in the comparison data set {s}.", .{ m.br + 1, b.name, m.cr + 1, c.name }) catch {};
         return;

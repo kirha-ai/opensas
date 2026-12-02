@@ -3,7 +3,7 @@
    formulas pp.7915-7917): forward power with NTOTAL=, N per group solve,
    SIDES=1/ALPHA= with pooled distinct value sets and an N total solve, and
    GROUPWEIGHTS=(1 2). Every listing below is the SAS 9.4 listing of the same
-   statements (batched run, titles removed). */
+   statements (titles removed). */
 proc power;
 twosamplewilcoxon
 vardist("A") = ordinal((1 2 3 4) : (0.1 0.3 0.4 0.2))

@@ -4,7 +4,7 @@
    in the order of their internal values) and with special missing STRATA
    values under MISSING (order . A, shown as the letter).
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run; blank lines at step boundaries dropped
+   (blank lines at step boundaries dropped
    per the corpus convention). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

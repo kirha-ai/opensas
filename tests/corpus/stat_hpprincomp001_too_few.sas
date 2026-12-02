@@ -8,8 +8,8 @@
    weights in the input data set must be greater than 1 when VARDEF=WDF is
    specified." Two observations: r = -1, eigenvalues 2 and 0 with the
    positive-definiteness WARNING. Later steps still run.
-   Expected listing: SAS 9.4 / SAS/STAT 15.4 output of this program
-   (sasrun), except "Number of Threads" (SAS: one per host CPU,
+   Expected listing: SAS 9.4 / SAS/STAT 15.4 output of this program,
+   except "Number of Threads" (SAS: one per host CPU,
    2 there; opensas: its 1 thread, STAT-HP-002). The blank line SAS writes
    before the title of each new page is not kept. Data invented (D-011).
    OPTIONS NOSYNTAXCHECK (D-024) keeps the later steps reachable after the

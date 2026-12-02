@@ -81,7 +81,7 @@ pub const Result = struct { sample_size: f64, power: f64, fractional: ?f64 = nul
 /// statements, and never implicitly consume the latest WORK dataset.
 /// PLOTONLY controls presentation, not computation. SAS 9.4 also accepts
 /// the graph-catalog options ANNOTATE=, GOUT=, COMPRESS and IMAGEMAP
-/// (its own syntax-error list, run); they stay loud gaps.
+/// (its own syntax-error list); they stay loud gaps.
 pub fn declaration(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error!Options {
     var options: Options = .{};
     while (i.* < t.len and !at(t, i.*, .semicolon) and !at(t, i.*, .eof)) {
@@ -164,7 +164,7 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
         const result = d.sampleSize(s.power.?);
         // Below the range the smallest design already meets the target: SAS
         // reports its lower search bound, rounded up to an executable total
-        // (N=2 one sample, 4 balanced, 3 for weights 1:2; runs).
+        // (N=2 one sample, 4 balanced, 3 for weights 1:2).
         if (result.status == .target_below_range and s.sides != 2) return proc.failGap(cx.diags, s.line, "PROC POWER: a one-sided sample size at the search bound is not implemented", .{});
         if (result.status != .converged and result.status != .target_below_range) return proc.failGap(cx.diags, s.line, "PROC POWER: sample-size inversion did not converge ({s})", .{@tagName(result.status)});
         if (s.nfractional) {
@@ -430,7 +430,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         // columns (SAS 9.4 run): not implemented yet.
         if (s.group_ns and count > 1) for (results) |result| if (result.nominal != null) return proc.failGap(cx.diags, s.line, "PROC POWER: GROUPNS scenario tables with adjusted group sample sizes are not implemented", .{});
         // SAS 9.4 log WARNING for a one-sided two-sample effect against the
-        // alternative (runs; one-scenario text only verified).
+        // alternative (one-scenario text only verified).
         if (s.kind == .two_sample) {
             var opposite: usize = 0;
             for (scenarios) |sc| opposite += @intFromBool(oppositeDirection(sc));

@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CALIS-001 TYPE= and edge cases, each compared with a SAS 9.4 /
- * SAS/STAT 15.4 listing of this invented data (reference run):
+ * SAS/STAT 15.4 listing of this invented data:
  * a missing COV diagonal (ERROR naming the variable; a missing first
  * diagonal names the second variable), TYPE=UCORR without MEAN and an
  * incomplete CORR matrix (ERRORs), VARDEF=N/WDF/WGT with TYPE=UCOV, SSCP

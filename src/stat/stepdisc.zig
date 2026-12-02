@@ -810,7 +810,7 @@ fn warnings(cx: proc.ProcCtx, r: candisc.Result) !void {
     if (excluded > 0) try cx.diags.warnStatus(0, "A total of {d} of the {d} observations in the DATA= data set were excluded (frequency sum = {s}).", .{ excluded, r.n_read, std.mem.trim(u8, try format.apply(cx.arena, .{ .num = r.freq_used }, "best12."), " ") });
 }
 
-/// TYPE=CSSCP rows of one BY group, checked as SAS 9.4 does (runs):
+/// TYPE=CSSCP rows of one BY group, checked as SAS 9.4 does:
 /// an N row whose variables disagree gives a WARNING per level
 /// and the first variable's N is used; a level without its N row, MEAN row or
 /// complete CSSCP matrix (when there are no pooled PSSCP rows) is an ERROR.

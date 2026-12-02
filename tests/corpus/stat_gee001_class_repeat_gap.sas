@@ -1,7 +1,7 @@
 /* expect-rc: 2
  * STAT-GEE-001: a variable repeated in a second CLASS statement. SAS 9.4
  * prints Model Information and the observation counts, then fails with
- * "An exception has been encountered" (Segmentation Violation, reference run):
+ * "An exception has been encountered" (Segmentation Violation):
  * no listing to reproduce, so the step must fail visibly (D-009
  * gap). Getting Started published sample data (Children).
  */

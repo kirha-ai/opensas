@@ -3,8 +3,8 @@
    zero-frequency cell it creates is shown with missing estimates, and
    nonpositive weights are still excluded (Data Summary Used / Nonpositive rows
    only in the group that has them).
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

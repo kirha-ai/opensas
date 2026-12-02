@@ -241,7 +241,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 
 /// A covariance value (INIT= or the covariance variable). ponytail: SAS 9.4
 /// prints coefficients derived from non-dyadic values one fourth-decimal
-/// unit low in a pattern not identified (reference runs: 0.3 ->
+/// unit low in a pattern not identified (0.3 ->
 /// 0.2999, 0.65 -> 0.6499, 1.135 -> 1.1349, and 0.123456 gives
 /// Cov(parent, offspring) 0.5616 where (1 + 0.123456)/2 = 0.561728), while
 /// dyadic values (0.25, 0.46875, 0.875) print exactly rounded. So only

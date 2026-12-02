@@ -1729,7 +1729,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             for (ft.names) |nm| nw = @max(nw, nm.len);
             // ponytail: SAS widens the Estimate column by one in its 11-, 12-
             // and 21-row tables with an aliased row, not in 7-, 8-, 9- or
-            // 10-row ones (batched run: 9 and 10 aliased rows stay
+            // 10-row ones (9 and 10 aliased rows stay
             // 8 wide, 11 aliased rows widen), nor in an 11-row table without
             // aliasing. A later run (g|h: 12 aliased rows, at most 6 columns
             // per effect) stays 8 wide: every widened table has an effect of

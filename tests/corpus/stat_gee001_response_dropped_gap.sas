@@ -2,7 +2,7 @@
  * STAT-GEE-001: every event row dropped (the Response Profile still lists
  * both levels, the used rows have one). SAS 9.4 lists through GEE Model
  * Information, then "ERROR: The generalized Hessian matrix is not positive
- * definite. Iteration will be terminated." (reference run). That
+ * definite. Iteration will be terminated." That
  * partial listing is not implemented, so the step must fail visibly (D-009
  * gap). Getting Started published sample data (Children).
  */

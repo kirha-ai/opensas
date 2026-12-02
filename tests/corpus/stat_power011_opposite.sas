@@ -1,6 +1,6 @@
 /* STAT-POWER-011: a one-sided CUSTOM DIST=NORMAL or COXREG scenario against
-   its effect prints the power and the SAS 9.4 WARNING (batched runs,
-   listing and log).
+   its effect prints the power and the SAS 9.4 WARNING
+   (listing and log).
    expect-rc: 1 */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 proc power; custom dist=normal primnc=-0.2 sides=u ntotal=100 power=.; run;

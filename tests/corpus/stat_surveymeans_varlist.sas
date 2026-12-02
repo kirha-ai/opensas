@@ -1,7 +1,7 @@
 /* STAT-SURVEYMEANS-001: VAR variable-list shorthand (y--z is y z in this
  * data set; the expansion is the shared SAS variable-list expander).
  * Invented data. Expected listing is the SAS 9.4 (SAS/STAT 15.4) output of
- * the same step written `var y z;` (reference run).
+ * the same step written `var y z;`.
  */
 options nodate nonumber nocenter linesize=160;
 data a;

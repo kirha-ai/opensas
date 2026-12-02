@@ -360,7 +360,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         const x = v orelse return invalid(cx, s.line, "PROC POWER: {s} must be nonmissing", .{label(effect_slot)});
         if (s.cox and !(x > 0)) return invalid(cx, s.line, "PROC POWER: HAZARDRATIO values must be positive", .{});
         if (!s.cox and (custom.dist == .chisquare or custom.dist == .f) and !(x > 0)) {
-            // SAS 9.4 (run, PRIMNC=0 with DIST=CHISQUARE).
+            // SAS 9.4 (PRIMNC=0 with DIST=CHISQUARE).
             return invalid(cx, s.line, "Values for the PRIMNC option must be greater than 0 when TEST=TEST and DIST={s}.", .{if (custom.dist == .f) "F" else "CHISQUARE"});
         }
     }

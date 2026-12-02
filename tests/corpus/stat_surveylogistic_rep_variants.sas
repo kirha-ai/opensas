@@ -9,8 +9,8 @@
  * Estimation table with the Missing Values row); C2 two STRATA statements
  * and C3 two CLUSTER statements accumulate; C4 estimates and standard errors
  * below 0.01 in magnitude print five decimals.
- * Expected output is the SAS 9.4 listing of this exact program (one real-SAS
- * run); the blank page-start line before each new page's title
+ * Expected output is the SAS 9.4 listing of this exact program;
+ * the blank page-start line before each new page's title
  * is dropped as in every titled corpus fixture. Data: invented design; the
  * 0/1 responses are the SAS draws for streaminit 722,
  * rand('bernoulli',0.3), written literally. */

@@ -2,7 +2,7 @@
  * tables beyond (-10, 100): 4 decimals below 100 in magnitude, 1 decimal
  * from 100 up (921.1, 357.8, -374.1, -169.0, -29.7328). Invented data
  * y = +-2x + s*e; expected = SAS 9.4 / SAS/STAT 15.4 listing of the same
- * program (reference run) with gradient residue (about 1E-15,
+ * program with gradient residue (about 1E-15,
  * true value exactly 0) printed as the exact 0 (user decision).
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;

@@ -383,7 +383,7 @@ test "STAT-CAUSALMED-004 MODEL terms: SAS user errors and loud gaps" {
     try expect(!(try env.parse("proc causalmed data=s; mediator m=t; model y=m t; run;")).interaction);
     try expect((try env.parse("proc causalmed data=s; mediator m=t; model y=t m t*m; run;")).interaction);
     try expect((try env.parse("proc causalmed data=s; mediator m=t; model y=m|t; run;")).interaction);
-    // SAS 9.4 messages (probe).
+    // SAS 9.4 messages.
     try env.fails("proc causalmed data=s; mediator m=t; model y=t m*t; run;", false);
     try expect(hasMsg(&env, "You cannot specify a model that has an interaction effect between the treatment and mediator variables without also specifying the corresponding main effects in the MODEL statement."));
     try env.fails("proc causalmed data=s; mediator m=t; model y=t; run;", false);

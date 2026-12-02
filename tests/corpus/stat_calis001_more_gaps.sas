@@ -1,5 +1,5 @@
 /* expect-rc: 2
- * STAT-CALIS-001: requests whose SAS 9.4 listing (reference run)
+ * STAT-CALIS-001: requests whose SAS 9.4 listing
  * needs machinery outside this ticket must fail visibly and
  * print nothing: values of 1E-3 scale (SAS iterates with GCONV2 and uses
  * a Moore-Penrose inverse, STAT-CALIS-017/-025), an error variance below

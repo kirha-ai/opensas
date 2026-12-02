@@ -60,7 +60,7 @@ fn variable(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: *usiz
     i.* += 1;
     return ci;
 }
-/// Effect validation messages are the SAS 9.4 GLMMOD wording (live probe):
+/// Effect validation messages are the SAS 9.4 GLMMOD wording:
 /// a character non-CLASS factor and a continuous nesting variable.
 fn factor(cx: proc.ProcCtx, ds: *const Dataset, classes: []const usize, t: []const lex.Token, i: *usize, inside: bool) diag.Error!usize {
     const line = if (i.* < t.len) t[i.*].line else 0;

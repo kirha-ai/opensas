@@ -1,5 +1,5 @@
 /* STAT-CALIS-001 listing-field forms, each compared with a SAS 9.4 /
- * SAS/STAT 15.4 listing of this invented data (reference run):
+ * SAS/STAT 15.4 listing of this invented data:
  * NOBS= of 1E6, 1E7 and 1E9 give standard errors below 0.001 (7 decimals
  * from 1E-5: 0.0001016; a 6-digit mantissa below: 7.72385E-6), t values
  * of 1E5 and more without decimals (127878, 1278783) and a Fit Summary

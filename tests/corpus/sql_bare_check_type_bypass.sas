@@ -11,7 +11,7 @@
    directly after the column name, at parenthesis depth 0 of that item — never
    nested inside a predicate or any parenthesized sub-expression.
 
-   Oracle, real SAS 9.4 on the dev box, (/tmp/dev1probe2). Every one of
+   Oracle, real SAS 9.4 on the dev box (/tmp/dev1probe2). Every one of
    these logs the SAME diagnostics and does NOT create the table:
      ERROR 22-322: Syntax error, expecting one of the following: CHAR, CHARACTER,
                    DATE, DEC, DECIMAL, DOUBLE, FLOAT, INT, …

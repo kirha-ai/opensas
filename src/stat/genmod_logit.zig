@@ -592,7 +592,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, r
 /// by RORDER= (default FORMATTED), reversed by PROC DESCENDING or the
 /// response option DESCENDING (both together reverse once); EVENT='c' puts
 /// that level first, REF='c' the other. The first ordered level is the event.
-/// SAS 9.4 (verified, runs): Model Information shows "Dependent
+/// SAS 9.4 (verified): Model Information shows "Dependent
 /// Variable", the Response Profile lists the two levels, the modeling NOTE is
 /// printed (with the DESCENDING advice unless PROC DESCENDING or RORDER= was
 /// given), and the fit statistics omit the deviance and Pearson rows.

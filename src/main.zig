@@ -728,7 +728,7 @@ fn parseLibnames(a: std.mem.Allocator, diags: ?*sas.diag.Diagnostics, toks: []co
             } else if (toks[j].tag == .name and eqi(toks[j].text, "sqlgeneration")) {
                 // STAT-FREQ-020: the chapter names LIBNAME as a place for
                 // SQLGENERATION=; SAS 9.4M9 assigns `libname bx base "…"
-                // sqlgeneration=dbms;` clean (probe). Inert for the
+                // sqlgeneration=dbms;` clean. Inert for the
                 // same reason as the OPTIONS arm: no DBMS tables exist here.
                 // An invalid value is SAS's `ERROR 23-7: Invalid value for the
                 // SQLGENERATION option.` + `Error in the LIBNAME statement.`
@@ -2027,7 +2027,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // MACRO is valid only at startup of the SAS System or startup of
                 // a SAS process. The SAS option is ignored.` (BLOTKEYWORDS draws
                 // the same shape, WARNING 30-12) and the run continues with the
-                // macro facility still on (oracle probes). opensas
+                // macro facility still on. opensas
                 // honours that exact shape: warn, ignore, keep expanding. NOT a
                 // D-018 rc-2 gap — real SAS ignores the runtime form too, so
                 // there is no unimplemented behavior to gap.
@@ -2356,7 +2356,7 @@ const SqlGenValue = union(enum) { ok: usize, missing, invalid: struct { start: u
 /// STAT-FREQ-020: the `= value` of SQLGENERATION, `j` pointing just past the
 /// option name. `.ok` carries the token count consumed (the `=` included);
 /// `.invalid` the value's token range [start, end).
-/// Observed on SAS 9.4M9 (two runs, OPTIONS statement): NONE,
+/// Observed on SAS 9.4M9 (OPTIONS statement): NONE,
 /// DBMS, `''` (reset to the default), `(NONE DBMS='TERADATA')`,
 /// `(DBMS EXCLUDEDB='ORACLE' EXCLUDEPROC="teradata='freq'")` are accepted;
 /// `bogus`, `'bogus'`, `(bogus)`, `(dbms foo='x')` are each
@@ -8469,7 +8469,7 @@ test "GAP-macrooptfamily: documented-but-absent macro options are rc-2 gaps that
     try std.testing.expectEqual(@as(u8, 2), testRc(&d));
 
     // MACRO/NOMACRO/BLOTKEYWORDS: Valid-in EXCLUDES the OPTIONS statement and
-    // real SAS warns + ignores (oracle probes) — warn, keep the
+    // real SAS warns + ignores — warn, keep the
     // macro facility on, rc 0.
     resetRcSignals();
     out.clearRetainingCapacity();

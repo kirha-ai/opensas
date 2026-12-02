@@ -1128,7 +1128,7 @@ pub fn unary(ev: *eval.Evaluator, name: []const u8, args: []const Value, op: Una
     return ovfVal(ev, name, switch (op) {
         .abs => @abs(x),
         // INT/CEIL/FLOOR fuzz, so FP noise like 0.3/0.1=2.9999…996 floors to
-        // 3. BUG-floorfuzz: SAS 9.4 (runs, 70 boundary values)
+        // 3. BUG-floorfuzz: SAS 9.4 (70 boundary values)
         // behaves as floor(x + 1e-12) and ceil(x - 1e-12) with the sum taken
         // in double precision, INT as FLOOR for x >= 0 and CEIL below — not as
         // "snap when |x - round(x)| < 1e-12", which differs at the boundary:

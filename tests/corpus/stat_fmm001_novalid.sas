@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-FMM-001: a BY group in which no observation is usable stops PROC FMM
  * with "ERROR: No valid observations present." after the earlier groups are
- * listed (SAS 9.4 probe X2). Expected listing: SAS 9.4 run of
+ * listed. Expected listing: SAS 9.4 run of
  * this program; Number of Threads is opensas's truthful 1 (SAS: 2).
  * Invented data.
  */

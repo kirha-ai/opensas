@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-CALIS-001 constant variables and last TYPE= edges, each compared
- * with a SAS 9.4 / SAS/STAT 15.4 listing of this invented data (reference
- * run): a partly negative corrected UCORR and UCOV diagonal
+ * with a SAS 9.4 / SAS/STAT 15.4 listing of this invented data:
+ * a partly negative corrected UCORR and UCOV diagonal
  * (WARNING, row and column set to zero, constant WARNING, two pages, not
  * positive definite ERROR; Std Dev 0), one record in a BY group (ERROR,
  * next group analysed), one record with FREQ 5 and TYPE=COV with N = 1

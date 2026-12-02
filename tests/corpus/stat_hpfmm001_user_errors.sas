@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-HPFMM-001: documented invalid declarations stop the PROC HPFMM step
- * with the SAS 9.4 messages (batched SAS run): no MODEL
+ * with the SAS 9.4 messages: no MODEL
  * statement, NAMELEN= outside 20..200, a character FREQ variable, duplicate
  * FREQ/WEIGHT statements, ORDER= (not an HPFMM option), CRITERION=DIC and an
  * unsorted BY variable. Nothing is listed. Invented data.

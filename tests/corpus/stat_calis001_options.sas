@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CALIS-001 basic PROC CALIS options, each compared with a SAS 9.4 /
- * SAS/STAT 15.4 listing of this invented data (batched reference run):
+ * SAS/STAT 15.4 listing of this invented data:
  * NOBS= (N Obs in Dataset / N Obs Used, n = NOBS - 1, also
  * with FREQ and BY), VARDEF=N / WDF / WGT / DF (divisors N, sum of weights
  * - 1, sum of weights; fit multiplier N - 1 for DF/WDF, N for N/WGT),

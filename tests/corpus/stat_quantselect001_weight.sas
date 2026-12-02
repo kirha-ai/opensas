@@ -1,7 +1,7 @@
 /* expect-rc: 2
  * STAT-QUANTSELECT-001: declarations, variable roles, WEIGHT and missing
  * value rules (SAS/STAT 15.4 pp.8467-8476, 8491). Invented data; the listing
- * was produced by SAS 9.4 on this exact program (probe). 17 rows
+ * was produced by SAS 9.4 on this exact program. 17 rows
  * read: weight 0, -1 and . exclude three, a missing response and a blank
  * CLASS level exclude two more, so 12 are used. The selection itself
  * (STAT-QUANTSELECT-002) is a loud D-009 gap after the pre-selection tables.

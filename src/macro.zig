@@ -329,7 +329,7 @@ const State = struct {
     mlogic: bool = false,
     /// MREPLACE | NOMREPLACE (Macro Ref ch.20 p.478, default MREPLACE):
     /// NOMREPLACE refuses to REDEFINE an already-compiled macro — the original
-    /// definition stays in effect (oracle probe: the second `%macro`
+    /// definition stays in effect (oracle: the second `%macro`
     /// ERRORs, a following invocation runs the FIRST body).
     mreplace: bool = true,
     /// MCOMPILENOTE= NONE | NOAUTOCALL | ALL (ch.20 p.454, default NONE): NOTE
@@ -5616,7 +5616,7 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // MCOMPILENOTE=&mode — the ticket's repro. Oracle (real SAS 9.4, probe):
+    // MCOMPILENOTE=&mode — the ticket's repro. Oracle (real SAS 9.4):
     // `%let mode=all; options mcompilenote=&mode; %macro q; %put
     // hello; %mend q; %q` logs "NOTE: The macro Q completed compilation without
     // errors." BEFORE `hello`. Before the fix the value only reached main.zig's

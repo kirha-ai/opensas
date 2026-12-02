@@ -482,7 +482,7 @@ test "STAT-POWER-004 random-X MULTREG matches the exact density of the sample co
 
 test "STAT-POWER-012 ONECORR DIST=T one-sided powers against SAS 9.4 and the two-sided exact law" {
     const t = std.testing;
-    // SAS 9.4 (batched run): fixed X upper, corr 0.3, N 60 ->
+    // SAS 9.4: fixed X upper, corr 0.3, N 60 ->
     // 0.777; random X SIDES=1 -> 0.763; random two-sided, 4 partialled,
     // corr 0.45, N 40 -> 0.807.
     const fixed: TCorr = .{ .random = false, .sides = .upper, .rho = 0.3 };

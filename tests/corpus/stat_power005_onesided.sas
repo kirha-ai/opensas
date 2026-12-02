@@ -2,7 +2,7 @@
    power and inverse NTOTAL: the noncentral t(N-1, sqrt(N)(mean-nullmean)/sd)
    (S154 physical p.7887). SIDES=1 takes the direction of the effect; U for a
    negative effect gives <.001. Every listing below is the SAS 9.4 listing of
-   the same statements (batched runs, titles removed); H4 and H8
+   the same statements (titles removed); H4 and H8
    were predicted by opensas before the SAS run. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 /* C23 */
