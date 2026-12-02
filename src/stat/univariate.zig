@@ -92,6 +92,8 @@ pub const Options = struct {
     class_labels: []const u8 = "",
     /// The same levels as listing lines under `Variable:` (`g = 0\n`).
     class_lines: []const u8 = "",
+    /// `Freq:  f\n` and `Weight:  w\n` for the FREQ and WEIGHT statements.
+    role_lines: []const u8 = "",
     key_levels: []const []const u8 = &.{},
     key_move: bool = true,
     inference: inference_parse.Options = .{},
@@ -2400,7 +2402,7 @@ pub fn renderInference(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col:
     const inf = opt.inference;
     if (!inf.normal and !inf.robustscale and !inf.loccount and inf.basic == null and inf.df == null and inf.normal_ci == null and inf.trim.len == 0 and inf.winsor.len == 0) return;
     const z = try summarize(a, ds, col, wc, vd, mu0, opt.inference.robustscale, opt);
-    try inference_render.render(a, out, z, vd == .df, def, mu0, opt.inference, opt.listing, opt.ods);
+    try inference_render.render(a, out, z, vd == .df, def, mu0, opt.inference, opt.listing, opt.ods, wc != null);
 }
 
 // Numerical distribution tests stay independent of rendering/ODS integration.

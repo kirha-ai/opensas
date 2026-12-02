@@ -4924,6 +4924,13 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         try role.add(arena, input_view.ds, entry.name, diags);
     }
     const wcol = weights.first();
+    {
+        // SAS 9.4M9 names the FREQ and WEIGHT variables under the Variable: line.
+        var lines: std.ArrayList(u8) = .empty;
+        if (frequencies.first()) |ci| try lines.print(arena, "Freq:  {s}\n", .{input_view.ds.columns.items[ci].name});
+        if (wcol) |ci| try lines.print(arena, "Weight:  {s}\n", .{input_view.ds.columns.items[ci].name});
+        extra.role_lines = lines.items;
+    }
     // Repeated VAR and ID selections keep their original order.
     // The input descriptor supplies the order for name ranges and prefixes.
     for (var_lists.items) |tokens| try var_list.append(arena, input_view.ds, tokens, &vars, diags);
@@ -5227,11 +5234,19 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         try std.fmt.allocPrint(arena, "Variable:  {s} ({s})\n", .{ vname, vlabel })
     else
         try std.fmt.allocPrint(arena, "Variable:  {s}\n", .{vname}));
+    // SAS 9.4M9 header: Variable:, the ROUND= line, a blank line before Freq: and
+    // Weight:, then one line per CLASS variable.
+    if (col < extra.round_units.len and extra.round_units[col] > 0)
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Values Rounded to the Nearest Multiple of {d}\n", .{extra.round_units[col]}));
+    if (extra.role_lines.len > 0) try out.append(arena, '\n');
+    try out.appendSlice(arena, extra.role_lines);
     try out.appendSlice(arena, extra.class_lines);
     try out.append(arena, '\n');
-    if (col < extra.round_units.len and extra.round_units[col] > 0)
-        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Values Rounded to the Nearest Multiple of {d}\n\n", .{extra.round_units[col]}));
+    // Under WEIGHT SAS 9.4M9 titles these tables "Weighted ...", and the
+    // quantiles lose their "(Definition n)".
+    const weighted_title: []const u8 = if (wcol != null) "Weighted " else "";
     var opts = extra;
+    opts.listing.weighted = wcol != null;
     if (opts.listing.selection) |_| {
         // SAS 9.4: Univariate[.ByGroupN].<variable>[.<class level>...].<table>
         opts.listing.prefix = try std.fmt.allocPrint(arena, "{s}.{s}{s}", .{ extra.listing.prefix, vname, extra.class_path });
@@ -5250,7 +5265,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         return;
     }
     var table_start = first;
-    try out.appendSlice(arena, (" " ** 27) ++ "Moments\n\n");
+    try out.appendSlice(arena, if (wcol != null) (" " ** 22) ++ "Weighted Moments\n\n" else (" " ** 27) ++ "Moments\n\n");
     try momentLine(arena, out, "N", nf, "Sum Weights", s.sumw);
     try momentLine(arena, out, "Mean", s.mean, "Sum Observations", s.sum);
     try momentLine(arena, out, "Std Deviation", s.std, "Variance", variance);
@@ -5264,7 +5279,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     // Location: Mean/Median/Mode; Variability: Std Dev/Variance/Range/IQR. Mode
     // reuses the MEANS modeOf over the sorted values (most frequent, ties →
     // smallest, all-unique → missing).
-    try out.appendSlice(arena, "\n" ++ (" " ** 20) ++ "Basic Statistical Measures\n\n");
+    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "{s}Basic Statistical Measures\n\n", .{weighted_title}));
     try out.appendSlice(arena, (" " ** 6) ++ "Location" ++ (" " ** 20) ++ "Variability\n\n");
     try momentLine(arena, out, "Mean", s.mean, "Std Deviation", s.std);
     try momentLine(arena, out, "Median", med, "Variance", variance);
@@ -5314,7 +5329,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     const univ_ods = @import("stat/ods_univariate.zig");
     var location = if (student or wcol == null) try univ_ods.locationTable(opts.ods) else null;
     if (student or wcol == null) {
-        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Tests for Location: Mu0={d}\n\n", .{mu0}));
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "{s}Tests for Location: Mu0={d}\n\n", .{ weighted_title, mu0 }));
         try out.appendSlice(arena, "Test           -Statistic-    -----p Value------\n\n");
     }
     if (student) {
@@ -5388,7 +5403,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     if (location) |*tbl| try tbl.finish();
     try opts.listing.finish(arena, out, table_start, "TestsForLocation");
     table_start = out.items.len;
-    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Quantiles (Definition {d})\n\n", .{edef}));
+    try out.appendSlice(arena, if (wcol != null) "\n" ++ (" " ** 20) ++ "Weighted Quantiles\n\n" else try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Quantiles (Definition {d})\n\n", .{edef}));
     try quantLine(arena, out, "100% Max", s.max);
     try quantLine(arena, out, "99%", p99);
     try quantLine(arena, out, "95%", p95);

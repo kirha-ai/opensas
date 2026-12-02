@@ -605,6 +605,9 @@ pub const Tables = struct {
     /// The label path of `prefix`, each segment quoted: for
     /// `Univariate.ByGroup1.x` it is `'The Univariate Procedure'.'g=0'.'x'`.
     labels: []const u8 = "",
+    /// PROC UNIVARIATE under WEIGHT: SAS 9.4M9 ODS TRACE labels these tables
+    /// "Weighted Moments", "Weighted Quantiles", "Weighted Frequencies", ...
+    weighted: bool = false,
 
     pub fn finish(self: Tables, a: std.mem.Allocator, out: *std.ArrayList(u8), start: usize, name: []const u8) !void {
         try self.section(a, out, start, name, true);
@@ -621,6 +624,10 @@ pub const Tables = struct {
         }
         if (first) if (selection.trace) |d| {
             const obj = identity(name) orelse return;
+            var label = obj.label;
+            if (self.weighted and label != null) for ([_][]const u8{ "Moments", "BasicMeasures", "BasicIntervals", "TestsForLocation", "Quantiles", "Frequencies" }) |weighted_name| {
+                if (std.mem.eql(u8, name, weighted_name)) label = try std.fmt.allocPrint(a, "Weighted {s}", .{label.?});
+            };
             var label_path: ?[]const u8 = null;
             if (selection.trace_label) {
                 if (self.labels.len == 0) {
@@ -629,9 +636,9 @@ pub const Tables = struct {
                 }
                 // A table without a label takes its parent path as the last
                 // segment (SAS 9.4: 'The Corr Procedure'.'g=0'.'Corr.ByGroup1').
-                label_path = try std.fmt.allocPrint(a, "{s}.{s}", .{ self.labels, try labelPart(a, obj.label orelse self.prefix) });
+                label_path = try std.fmt.allocPrint(a, "{s}.{s}", .{ self.labels, try labelPart(a, label orelse self.prefix) });
             }
-            const record = try traceRecord(a, obj.name, obj.label, obj.template, path, label_path);
+            const record = try traceRecord(a, obj.name, label, obj.template, path, label_path);
             if (selection.trace_listing) {
                 try out.insertSlice(a, start, try std.fmt.allocPrint(a, "\n{s}\n", .{record}));
             } else try d.plainLine(record);
