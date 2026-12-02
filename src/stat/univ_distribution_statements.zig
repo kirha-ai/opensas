@@ -372,6 +372,9 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
             // Output order is BY, variable, then class cell; each variable's
             // cells share one bin plan, including empty-key resolution.
             for (cols, 0..) |ci, variable_index| {
+                // ODS TRACE position of this variable's first table.
+                const trace_log = if (cx.listing) |selection| selection.trace else null;
+                const trace_mark = if (trace_log) |log| log.list.items.len else 0;
                 const cells = try a.alloc(binning.Cell, groups.len);
                 const can_fit = try a.alloc(bool, groups.len);
                 var pooled: std.ArrayList(f64) = .empty;
@@ -544,7 +547,19 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                             object.label = statement.description orelse try std.fmt.allocPrint(a, "Histogram {d}", .{histogram});
                             object.path = try std.fmt.allocPrint(a, "{s}.{s}.Histogram.{s}", .{ if (bcols.len > 0) try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{by_number}) else "Univariate", try @import("../ods_listing.zig").pathPart(a, column.name), saved });
                         }
+                        const before = if (trace_log) |log| log.list.items.len else 0;
                         try session.queue(statement.order, "histogram", bytes, object);
+                        // SAS 9.4M9 ODS TRACE lists the graph before the
+                        // tables of its curves; the graph is drawn after
+                        // the fits here, so its record moves up past theirs.
+                        if (trace_log) |log| {
+                            const entries = log.list.items[trace_mark..];
+                            const added = log.list.items.len - before;
+                            const only_tables = for (entries[0 .. entries.len - added]) |entry| {
+                                if (!entry.plain) break false;
+                            } else true;
+                            if (only_tables and added > 0) std.mem.rotate(@TypeOf(entries[0]), entries, entries.len - added);
+                        }
                     }
                 };
             }
