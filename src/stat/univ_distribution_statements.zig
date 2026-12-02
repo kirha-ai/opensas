@@ -509,7 +509,12 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                         };
                         if (traditional) {
                             const graph_catalog = @import("graph_catalog.zig");
-                            const saved = try graph_catalog.save(a, cx.diags, cx.lib, opt.gout.?, statement.name, statement.description orelse try std.fmt.allocPrint(a, "Histogram for {s}", .{column.name}));
+                            // SAS 9.4M9 PROC CATALOG: "Histogram for x for BY group g=a h=00".
+                            var by_suffix: std.ArrayList(u8) = .empty;
+                            for (panels.items[0].keys) |key| if (!key.class) {
+                                try by_suffix.print(a, "{s} {s}={s}", .{ if (by_suffix.items.len == 0) " for BY group" else "", key.column.name, key.display });
+                            };
+                            const saved = try graph_catalog.save(a, cx.diags, cx.lib, opt.gout.?, statement.name, statement.description orelse try std.fmt.allocPrint(a, "Histogram for {s}{s}", .{ column.name, by_suffix.items }));
                             // SAS 9.4M9 ODS TRACE of a traditional histogram.
                             object.grseg = saved;
                             object.template = null;

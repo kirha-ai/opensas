@@ -4924,6 +4924,11 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
 
     var overflow = try univ.calculationFailure(cx, cds, acols.items, ccols.items, obcols.items, wcol, vardef, if (wcol == null) pctldef else 5, &extra, outputs.items, noprint);
     if (overflow) |failure| cds.rows.items = cds.rows.items[0 .. failure.completed_rows + failure.failing_rows];
+    // SAS names the traditional graphs of a step variable by variable, the
+    // histograms of a variable before its other plots; the two kinds are
+    // drawn apart here, so their entry names would come out in another order.
+    if (extra.gout != null and histograms.items.len > 0 and distribution_plots.items.len > 0) if (cx.univariate_plot_sink) |sink| if (!sink.enabled)
+        return failGap(diags, 0, "PROC UNIVARIATE: GOUT= with both HISTOGRAM and CDFPLOT, PPPLOT, PROBPLOT or QQPLOT statements in one step is not supported; use one step for the histograms", .{});
     try univ_plots.execute(cx, out, cds, acols.items, ccols.items, obcols.items, wcol, extra, fmt_levels.items, distribution_plots.items, vars.items.len > 0);
     try univ.buildOutputs(cx, cds, acols.items, ccols.items, obcols.items, icols.items,
         wcol, vardef, pctldef, mu0, extra, outputs.items, fmt_levels.items, toks, noprint,

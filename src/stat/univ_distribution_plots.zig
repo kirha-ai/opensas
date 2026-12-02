@@ -29,6 +29,11 @@ pub const Statement = struct {
     nadj: f64 = 0.25,
     rotated: bool = false,
     probability_scale: f64 = 1,
+    /// NAME= and DESCRIPTION= of the traditional graph's catalog entry.
+    name: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    /// Traditional-only appearance options named on the statement.
+    traditional_only: []const []const u8 = &.{},
 };
 
 pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *usize) diag.Error!Statement {
@@ -51,8 +56,14 @@ pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *u
             continue;
         }
         i.* += 1;
-        // Traditional-only appearance options have no effect on ODS graphs,
-        // the only kind these statements draw.
+        if (eq(option, "name") or eq(option, "description") or eq(option, "des")) {
+            if (t[i.*].tag != .eq or t[i.* + 1].tag != .string) return d.fail(error.ParseError, t[i.*].line, "UNIVARIATE: {s}= requires a quoted string", .{option});
+            if (eq(option, "name")) statement.name = t[i.* + 1].text else statement.description = t[i.* + 1].text;
+            i.* += 2;
+            continue;
+        }
+        // Traditional-only appearance options have no effect on ODS graphs;
+        // a traditional graph that names one is refused where it is drawn.
         if (try @import("univ_traditional_options.zig").consume(a, d, t, i, option, &ignored)) continue;
         if (eq(option, "pctlaxis") and kind == .qq) {
             statement.axes.percentile = true;
@@ -106,6 +117,7 @@ pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *u
             i.* += 1;
         } else return proc.failGap(d, 0, "UNIVARIATE: unsupported numerical plot option {s}", .{option});
     }
+    statement.traditional_only = ignored.items;
     if (statement.curves.requests.len == 0) {
         const request = try a.alloc(fitting.Request, 1);
         request[0] = .{ .family = .normal };
@@ -326,14 +338,21 @@ test "UNIVARIATE public QQ Weibull ITPRINT reaches listing and consumer" {
 
 pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: []const usize, ccols: []const usize, bcols: []const usize, wc: ?usize, opt: univ.Options, levels: []const h.FmtLevels, statements: []const Statement, has_var: bool) diag.Error!void {
     const a = cx.arena;
-    for (statements) |statement| {
+    // With ODS Graphics off, GOUT= asks for the traditional graphs: they are
+    // drawn the same way, held back, and saved as GRSEG catalog entries in
+    // the order SAS names them (`saveTraditional`).
+    var held: std.ArrayList(Held) = .empty;
+    for (statements, 0..) |statement, statement_number| {
         if (wc != null) return cx.diags.fail(error.ParseError, 0, "A WEIGHT variable cannot be used together with a CDFPLOT, HISTOGRAM, PPPLOT, PROBPLOT, or QQPLOT statement.", .{});
         const source = opt.source orelse ds;
         const cols = try variables.resolve(a, cx.diags, source, acols, statement.variables, has_var);
         const sink = cx.univariate_plot_sink orelse return proc.failGap(cx.diags, 0, "UNIVARIATE: {s} graphics require a plot consumer; graphics rendering is not supported", .{@tagName(statement.kind)});
-        // Traditional CDF, P-P, Q-Q and probability plots are not drawn.
-        if (!sink.enabled and opt.gout != null) return proc.failGap(cx.diags, 0, "UNIVARIATE: GOUT= saves traditional histograms only; the traditional {s} plot is not supported", .{@tagName(statement.kind)});
-        if (!sink.enabled) continue;
+        const traditional = !sink.enabled and opt.gout != null;
+        if (!sink.enabled and !traditional) continue;
+        if (traditional and statement.traditional_only.len > 0)
+            return proc.failGap(cx.diags, 0, "UNIVARIATE: the traditional graph option {s} is not supported", .{statement.traditional_only[0]});
+        if (traditional and statement.curves.requests.len > 1)
+            return proc.failGap(cx.diags, 0, "UNIVARIATE: a traditional {s} plot with several distribution parameter values is not supported", .{@tagName(statement.kind)});
         for (try univ.bySlices(a, ds.rows.items, bcols, opt), 0..) |bs, by_index| {
             var bd = Dataset.init(a, ds.name);
             bd.columns = ds.columns;
@@ -385,12 +404,103 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                         plot.inset = try statement.inset.box(a, cx.diags, x.items, &.{.{ .curve = plot.distribution }});
                         plot.by_index = by_index;
                         plot.curve_index = curve_index;
-                        try sink.emit(sink.context, plot);
+                        if (traditional) {
+                            try held.append(a, .{ .plot = plot, .statement = statement_number, .variable = std.mem.indexOfScalar(usize, acols, ci) orelse ci, .column = ci });
+                        } else try sink.emit(sink.context, plot);
                         if (cx.capture) |capture| try publishPoints(a, cx.diags, capture, plot);
                     }
                 }
             }
         }
+    }
+    if (held.items.len > 0) try saveTraditional(cx, cx.univariate_plot_sink.?, opt.gout.?, opt.source orelse ds, acols, statements, has_var, held.items);
+}
+
+const Held = struct {
+    plot: data.Plot,
+    /// Index of its statement, position of its variable among the analysis
+    /// variables, and its column.
+    statement: usize,
+    variable: usize,
+    column: usize,
+
+    /// SAS 9.4M9 saves the entries BY group by BY group, variable by
+    /// variable, the Q-Q plots first, then the CDF, probability and P-P
+    /// plots, each kind in statement order.
+    fn rank(kind: data.Kind) usize {
+        return switch (kind) {
+            .qq => 0,
+            .cdf => 1,
+            .probability => 2,
+            .pp => 3,
+        };
+    }
+    fn before(_: void, l: Held, r: Held) bool {
+        if (l.plot.by_index != r.plot.by_index) return l.plot.by_index < r.plot.by_index;
+        if (l.variable != r.variable) return l.variable < r.variable;
+        if (rank(l.plot.kind) != rank(r.plot.kind)) return rank(l.plot.kind) < rank(r.plot.kind);
+        return l.statement < r.statement;
+    }
+};
+
+/// Save the traditional graphs as GRSEG entries and hand them to the plot
+/// consumer. Names, labels, paths and descriptions are those of SAS 9.4M9
+/// (ODS TRACE and PROC CATALOG CONTENTS): the label is "<kind> Plot n" for
+/// the n-th statement of its kind that plots the variable, or DESCRIPTION=;
+/// the CLASS cells of one statement are one graph.
+fn saveTraditional(cx: proc.ProcCtx, sink: data.Sink, catalog: @import("graph_catalog.zig").Catalog, source: *Dataset, acols: []const usize, statements: []const Statement, has_var: bool, held: []Held) diag.Error!void {
+    const a = cx.arena;
+    std.mem.sort(Held, held, {}, Held.before);
+    var entry: data.Grseg = undefined;
+    for (held, 0..) |item, index| {
+        const statement = statements[item.statement];
+        const kind = item.plot.kind;
+        const first = index == 0 or held[index - 1].statement != item.statement or held[index - 1].variable != item.variable or held[index - 1].plot.by_index != item.plot.by_index;
+        if (first) {
+            var number: usize = 0;
+            for (statements[0 .. item.statement + 1]) |earlier| {
+                if (earlier.kind != kind) continue;
+                const cols = try variables.resolve(a, cx.diags, source, acols, earlier.variables, has_var);
+                if (std.mem.indexOfScalar(usize, cols, item.column) != null) number += 1;
+            }
+            var by: std.ArrayList(u8) = .empty;
+            var by_group = false;
+            for (item.plot.keys) |key| if (!key.class) {
+                by_group = true;
+                try by.print(a, " {s}={s}", .{ key.column.name, key.display });
+            };
+            const variable = item.plot.variable.name;
+            const description = statement.description orelse if (by_group) try std.fmt.allocPrint(a, "{s} {s} for BY group{s}", .{ switch (kind) {
+                .qq => "Q-Q plot for",
+                .cdf => "Cumulative Distribution Plot of",
+                .probability => "Probability plot for",
+                .pp => "P-P plot for",
+            }, variable, by.items }) else try std.fmt.allocPrint(a, "{s} {s}", .{ switch (kind) {
+                .qq => "Q-Q plot for",
+                .cdf => "Cumulative Distribution Plot for",
+                .probability => "Probability Plot for",
+                .pp => "P-P plot for",
+            }, variable });
+            const saved = try @import("graph_catalog.zig").save(a, cx.diags, cx.lib, catalog, statement.name, description);
+            entry = .{
+                .name = saved,
+                .label = statement.description orelse try std.fmt.allocPrint(a, "{s} Plot {d}", .{ switch (kind) {
+                    .qq => "Q-Q",
+                    .cdf => "CDF",
+                    .probability => "Probability",
+                    .pp => "P-P",
+                }, number }),
+                .path = try std.fmt.allocPrint(a, "{s}.{s}.{s}.{s}", .{ if (by_group) try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{item.plot.by_index + 1}) else "Univariate", try @import("../ods_listing.zig").pathPart(a, variable), switch (kind) {
+                    .qq => "QQPlot",
+                    .cdf => "CDFPlot",
+                    .probability => "ProbPlot",
+                    .pp => "PPPlot",
+                }, saved }),
+            };
+        }
+        var plot = item.plot;
+        plot.grseg = entry;
+        try sink.emit(sink.context, plot);
     }
 }
 

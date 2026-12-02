@@ -46,7 +46,11 @@ pub const Plot = struct {
     statement_index: usize = 0,
     by_index: usize = 0,
     curve_index: usize = 0,
+    /// A traditional graph (ODS Graphics off, GOUT=): its catalog entry.
+    grseg: ?Grseg = null,
 };
+/// Identity of a GRSEG catalog entry in ODS TRACE: entry name, label and path.
+pub const Grseg = struct { name: []const u8, label: []const u8, path: []const u8 };
 pub const Sink = struct {
     enabled: bool = true,
     context: ?*anyopaque = null,

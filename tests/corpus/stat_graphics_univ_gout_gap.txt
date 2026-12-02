@@ -1,3 +1,3 @@
 # corpus assertions
 svg-count 0
-stderr-count 1 GOUT= saves traditional histograms only; the traditional qq plot is not supported
+stderr-count 1 GOUT= with both HISTOGRAM and CDFPLOT, PPPLOT, PROBPLOT or QQPLOT statements in one step is not supported

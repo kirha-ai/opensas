@@ -91,7 +91,13 @@ pub const Session = struct {
                 .qq => .QQPlot,
                 .probability => .ProbPlot,
             };
-            const object = try graph_ods.univariate(self.arena, name, if (has_by) p.by_index + 1 else null, p.variable.name, 1);
+            var object = try graph_ods.univariate(self.arena, name, if (has_by) p.by_index + 1 else null, p.variable.name, 1);
+            if (p.grseg) |entry| {
+                object.grseg = entry.name;
+                object.label = entry.label;
+                object.path = entry.path;
+                object.template = null;
+            }
             try self.queue(p.statement_index, @tagName(p.kind), bytes, object);
         }
         std.mem.sort(Artifact, self.prepared.items, {}, byOrder);
