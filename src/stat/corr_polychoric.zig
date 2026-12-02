@@ -2,6 +2,26 @@
 //! cell derivatives and Fisher scoring. SAS uses Pearson initialization and the
 //! information from the final scoring linearization; retained boundary oracles
 //! distinguish these from zero initialization and post-update information.
+//!
+//! PROC FREQ PLCORR uses the same kernel: on regular tables SAS 9.4 M9 gives
+//! the same FREQ and CORR iterate, standard error and LR chi-square at every
+//! iteration (CONVERGE= sweeps, to 1e-15). Where rounding decides a step the
+//! two SAS procedures part from each other and from this code. The user
+//! accepted five such differences without a warning (D-035); none can be
+//! reproduced short of copying the SAS arithmetic bit for bit:
+//!   1. the published value 1 - 10^-k on a separated table: k comes from
+//!      likelihood comparisons inside their own rounding (largest known
+//!      difference 9.9e-4; M9 CORR itself moves from 0.99999 to 0.9999 when
+//!      the input rows are rotated);
+//!   2. sparse tables with one rare occupied corner (probability near 1e-11,
+//!      moving in steps of 2^-53 that decide M9's step halvings): Corr
+//!      differs by up to 6e-5 at the default CONVERGE=;
+//!   3. near-boundary fits (last step divides by an information pivot near
+//!      0.03): Corr differs by up to 1.1e-6;
+//!   4. the LR chi-square after one or two steps on rare-corner tables
+//!      (up to 5e-4);
+//!   5. the SAS PROBBNRM failure for |h| below about 1e-13 with r near +/-1
+//!      (a margin split exactly 50/50): M9 then prints 1 - 1e-14.
 const std = @import("std");
 const fns = @import("../functions.zig");
 const Error = @import("../diag.zig").Error;

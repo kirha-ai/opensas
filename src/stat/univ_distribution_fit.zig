@@ -485,8 +485,8 @@ fn fitGammaThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Erro
     const gap = @log(mean) - logmean;
     // ponytail: D-032. Without ALPHAINITIAL= M9 starts 0.2-0.9% above the
     // conditional shape estimate, from a formula not yet identified. Thom's
-    // value starts slightly below it; see the decision for the measured
-    // divergence. Upgrade when the M9 default start is known.
+    // value starts slightly below it; see the univ_gamma_threshold.zig header
+    // for the measured divergence. Upgrade when the M9 default start is known.
     const alpha = r.alphainitial orelse (3 - gap + @sqrt((gap - 3) * (gap - 3) + 24 * gap)) / (12 * gap);
     const outcome = if (alpha > 0 and std.math.isFinite(alpha))
         gamma_threshold.fit(x, alpha, .{ .tolerance = if (r.alphadelta_given) r.alphadelta else 1e-8, .maxiter = if (r.maxiter_given) r.maxiter else 50 })

@@ -8460,11 +8460,11 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectEqual(@as(f64, 19), try intckValue("weekday", 21975.25, 22000.5, true));
     try t.expectError(error.OutOfRange, intckValue("day", 0, 6589336, false));
     try t.expectEqual(@as(f64, -4536), try intckValue("month", 0, -138061, true));
-    // D-037 rule 10: BEGINNING/END place the start with a fuzzed floor, SAME does not
+    // D-037, fuzz: BEGINNING/END place the start with a fuzzed floor, SAME does not
     try t.expectEqual(@as(f64, 1), try intnxValue("day", -1e-12, 1, .begin));
     try t.expectEqual(@as(f64, 0), try intnxValue("day", -1e-11, 1, .begin));
     try t.expectEqual(@as(f64, 31), try intnxValue("month", -1e-13, 1, .begin));
-    // rule 11: the rounded SAME sum is pulled back to the last day
+    // SAME: the rounded sum is pulled back to the last day
     try t.expectEqual(@as(f64, 1199), try intnxValue("day", -1e-13, 1200, .same));
     try t.expectEqual(@as(f64, 36524), try intnxValue("month", -1e-13, 1200, .same));
     try t.expectEqual(@as(f64, 31536000), try intnxValue("dtyear", -1e-9, 1, .same)); // 31DEC1960:00:00:00
@@ -8473,7 +8473,7 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectEqual(@as(f64, 777600), try intnxValue("dttenday", -1e-7, 1, .same)); // 10JAN1960, time of day gone
     try t.expectEqual(@as(f64, 2946), try intckValue("tenday", 101.0 - 1e-12, 30000.5, true));
     try t.expectEqual(@as(f64, 720), try intckValue("dtmonth", -1e-9, 1894718849.74, true));
-    // rule 12: time intervals in floating point, no range limit
+    // time intervals in floating point, no range limit
     try t.expectEqual(@as(f64, 1894719599), try intnxValue("hour", -1e-9, 526311, .same));
     try t.expectEqual(@as(f64, 526310), try intckValue("hour", -1e-9, 1894718849.74, true));
     try t.expectEqual(@as(f64, 1894718850), try intckValue("second", -1e-9, 1894718849.74, true));
@@ -8487,7 +8487,7 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectError(error.OutOfRange, intnxValue("hour", 1e153, 0, .same));
     try t.expectEqual(@as(f64, 1e153), try intnxValue("hour", 1e153, 0, .begin));
     try t.expectError(error.OutOfRange, intckValue("hour", 0, 1e153, false));
-    // rule 13: the ends of the date range
+    // the ends of the date range
     try t.expectEqual(@as(f64, -138051), try intnxValue("yearv", -138058, 0, .begin)); // ISO 1582 starts a week late
     try t.expectEqual(@as(f64, -137701), try intnxValue("yearv", -138058, 1, .same));
     try t.expectError(error.OutOfRange, intnxValue("yearv", -138061, 0, .begin)); // ISO 1581 has no start

@@ -20,6 +20,14 @@
 //! ponytail: D-033. M9 prints unconverged iterates where this returns the
 //! stationary point or nothing; replace with the M9 iteration when its start
 //! is identified.
+//! Measured against M9 on 239 invented samples with nothing supplied
+//! (relative difference of theta/range, sigma, c): where M9 is stationary or
+//! on the bound (176), below 1e-6 in 149, below 1e-3 in 21, different in 6
+//! (the other of two local maxima, or a loose stop on a flat likelihood);
+//! where M9 prints an unconverged iterate (63, typically data far from zero
+//! relative to their range), a fit of higher likelihood in 48 and no curve in
+//! 15. With C= supplied 95 of 100 identical; with SIGMA= supplied 73 of 100,
+//! 19 different (two local maxima). The user accepted these differences.
 const std = @import("std");
 
 pub const Status = enum { interior, bound, no_maximum, failed };

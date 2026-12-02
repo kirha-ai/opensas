@@ -301,6 +301,12 @@ pub const StepWarnings = struct {
 /// values are unchanged; the log says so once per step. Exact odds ratio and
 /// common odds ratio limits also differ (below 2.2e-7 relative) and, by the
 /// user's decision, carry no warning.
+/// Cause: M9 inverts with a bisection that stops within 1e-6 in probability
+/// and maximises the nuisance parameter with an undocumented search that
+/// falls back to a 0.001 grid value on parts of the range; this code
+/// maximises as the manual defines (pp. 189-194, 205). On 38 ordinary 2x2
+/// tables at alpha=.05 every finite SCORE and SCORE2 limit differed beyond
+/// 1e-12, 47 of 262 at four decimals (largest 5.6e-4 relative).
 fn warnRelRiskLimits(d: *diag.Diagnostics, warnings: *StepWarnings) diag.Error!void {
     if (warnings.relrisk_sas) return;
     warnings.relrisk_sas = true;

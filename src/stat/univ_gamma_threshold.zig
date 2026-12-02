@@ -14,6 +14,17 @@
 //! Steps from points where the information is indefinite, and steps limited
 //! by a bound, follow the rules verified for the beta scale iteration
 //! (univ_beta_fit.zig); for gamma they are not confirmed step by step.
+//!
+//! Default start (D-032). Without ALPHAINITIAL= M9 starts from a shape 0.2 to
+//! 0.9% above the conditional estimate, a function of the log-mean gap that
+//! is not identified (not Thom, Greenwood-Durand or the exact estimate); the
+//! caller passes Thom's value. The tolerance above is loose, so the start
+//! shows in the results. Measured on 190 invented samples: of 143 M9 fits the
+//! relative difference (largest of theta/range, sigma, alpha) is below 1e-6
+//! in 24, below 1e-5 in 48 more, below 1e-4 in 41, below 1e-3 in 19, larger
+//! in 8, and 3 get the warning instead; of 47 samples where M9 warns, 28 warn
+//! here and 19 print a fit. ALPHADELTA= sweeps expose M9's successive iterates
+//! and are the probe for identifying its start.
 const std = @import("std");
 const f = @import("../functions.zig");
 
