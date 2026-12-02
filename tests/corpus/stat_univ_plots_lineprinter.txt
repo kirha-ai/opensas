@@ -220,6 +220,8 @@ Variable:  x
 
 Variable:  x
 
+Freq:  f
+
 
    Stem Leaf                     #  Boxplot                        Normal Probability Plot
      16 0                        1     |          17+                                        *++++

@@ -21,6 +21,8 @@ Order Value Freq    Order Value Freq
 
 Variable:  x
 
+Freq:  w
+
 
 Extreme Values
 Lowest                 Highest
@@ -33,6 +35,8 @@ Order Value Freq    Order Value Freq
 
 Variable:  x
 
+Freq:  f
+
 
 Extreme Values
 Lowest                 Highest
@@ -43,6 +47,8 @@ Order Value Freq    Order Value Freq
                                        g=2
 
 Variable:  x
+
+Freq:  f
 
 
 Extreme Values

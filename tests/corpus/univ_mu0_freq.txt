@@ -2,6 +2,8 @@
 
 Variable:  x
 
+Freq:  f
+
                            Moments
 
 N                              6  Sum Weights                    6

@@ -10,6 +10,8 @@ Missing Value  Count  Percent of All Obs  Percent of Missing Obs
 
 Variable:  x
 
+Weight:  w
+
 
 Missing Values
 Missing Value  Count  Percent of All Obs  Percent of Missing Obs

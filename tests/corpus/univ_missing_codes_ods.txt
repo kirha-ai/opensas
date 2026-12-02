@@ -2,6 +2,8 @@
 
 Variable:  x
 
+Freq:  f
+
 
 Missing Values
 Missing Value  Count  Percent of All Obs  Percent of Missing Obs
@@ -16,6 +18,9 @@ CODE 0 COUNT 7 ALL  70.00 MISSING 100.00
                                  The UNIVARIATE Procedure
 
 Variable:  x
+
+Freq:  f
+Weight:  w
 
 
 Missing Values

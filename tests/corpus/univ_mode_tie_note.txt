@@ -114,7 +114,9 @@ Signed Rank    S       7.5    Pr >= |S| 0.0625
 
 Variable:  x
 
-                           Moments
+Weight:  w
+
+                      Weighted Moments
 
 N                              5  Sum Weights                   21
 Mean                  1.95238095  Sum Observations              41
@@ -123,7 +125,7 @@ Skewness              0.47381112  Kurtosis             -0.27706291
 Uncorrected SS                99  Corrected SS         18.95238095
 Coeff Variation      111.4903634  Std Error Mean        0.47499851
 
-                    Basic Statistical Measures
+                    Weighted Basic Statistical Measures
 
       Location                    Variability
 
@@ -134,13 +136,13 @@ Mode                           1  Range                          2
 
 Note: The mode displayed is the smallest of 2 modes with a count of 2.
 
-                    Tests for Location: Mu0=0
+                    Weighted Tests for Location: Mu0=0
 
 Test           -Statistic-    -----p Value------
 
 Student's t    t 4.1102886    Pr > |t|  0.0147
 
-                    Quantiles (Definition 5)
+                    Weighted Quantiles
 
               100% Max               3
               99%                    3
