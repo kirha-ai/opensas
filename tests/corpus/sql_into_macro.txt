@@ -1,3 +1,22 @@
+_col1
+-----
+    3
+_col1
+-----
+   30
+name
+----
+AGE
+SEX
+RACE
+_col1  _col2
+------------
+   30      1
+ n
+--
+30
+ 1
+ 2
 count=3 max=30
 keeplist=AGE SEX RACE
 hilo=      30        1

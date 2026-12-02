@@ -13,6 +13,11 @@ pid  qty  pick
 P01   10    10
 P02   20    10
 P03   30    30
+_col1
+-----
+over
+under
+under
 into_band
 ---------
 over
