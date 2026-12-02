@@ -256,9 +256,8 @@ for Equal Proportions
 
 Chi-Square                  3.8549
 DF                               2
-Pr > ChiSq                  0.1455
+Asymptotic Pr > ChiSq       0.1455
 
-Likelihood Ratio Chi-Square Test
 Monte Carlo Estimate for the Exact Test
 
 Pr >= ChiSq                       0.1660
