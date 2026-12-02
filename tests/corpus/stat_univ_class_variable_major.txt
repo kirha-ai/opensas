@@ -1,0 +1,98 @@
+# corpus assertions
+# SAS 9.4M9 listing of this program: blocks run variable by variable and, within a
+# variable, CLASS level by level; each CLASS variable has its own line under Variable:.
+# SAS repeats the BY line on every page; it is asserted once per BY group here.
+# T1 class g; var x y
+row Variable: x (The X)
+row g = 0
+row Uncorrected SS 30 Corrected SS 5
+row Variable: x (The X)
+row g = 1
+row Uncorrected SS 174 Corrected SS 5
+row Variable: y
+row g = 0
+row Uncorrected SS 135 Corrected SS 24.75
+row Variable: y
+row g = 1
+row Uncorrected SS 666 Corrected SS 41
+# T2 class g h; var x y
+row Variable: x (The X)
+row g = 0
+row h = 0
+row Uncorrected SS 10 Corrected SS 2
+row Variable: x (The X)
+row g = 0
+row h = 1
+row Uncorrected SS 20 Corrected SS 2
+row Variable: x (The X)
+row g = 1
+row h = 0
+row Uncorrected SS 74 Corrected SS 2
+row Variable: x (The X)
+row g = 1
+row h = 1
+row Uncorrected SS 100 Corrected SS 2
+row Variable: y
+row g = 0
+row h = 0
+row Uncorrected SS 29 Corrected SS 4.5
+row Variable: y
+row g = 0
+row h = 1
+row Uncorrected SS 106 Corrected SS 8
+row Variable: y
+row g = 1
+row h = 0
+row Uncorrected SS 208 Corrected SS 8
+row Variable: y
+row g = 1
+row h = 1
+row Uncorrected SS 458 Corrected SS 8
+# T3 by g; class h c
+row g=0
+row Variable: x (The X)
+row h = Zero
+row c = a
+row Uncorrected SS 10 Corrected SS 2
+row Variable: x (The X)
+row h = One
+row c = b
+row Uncorrected SS 20 Corrected SS 2
+row Variable: y
+row h = Zero
+row c = a
+row Uncorrected SS 29 Corrected SS 4.5
+row Variable: y
+row h = One
+row c = b
+row Uncorrected SS 106 Corrected SS 8
+row g=1
+row Variable: x (The X)
+row h = Zero
+row c = a
+row Uncorrected SS 74 Corrected SS 2
+row Variable: x (The X)
+row h = One
+row c = b
+row Uncorrected SS 100 Corrected SS 2
+row Variable: y
+row h = Zero
+row c = a
+row Uncorrected SS 208 Corrected SS 8
+row Variable: y
+row h = One
+row c = b
+row Uncorrected SS 458 Corrected SS 8
+# T4 class c; var x; weight w
+# T5 by g; var x y
+row g=0
+row Variable: x (The X)
+row Uncorrected SS 30 Corrected SS 5
+row Variable: y
+row Uncorrected SS 135 Corrected SS 24.75
+row g=1
+row Variable: x (The X)
+row Uncorrected SS 174 Corrected SS 5
+row Variable: y
+row Uncorrected SS 666 Corrected SS 41
+# T6 class g(order=freq) 

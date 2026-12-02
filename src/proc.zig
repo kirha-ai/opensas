@@ -5101,35 +5101,41 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             // A procedure stopped partway retains a variable-major prefix of the
             // CLASS summaries, including those in previously completed BY groups.
             const stopped_at_summary = overflow != null and overflow.?.reason == .floating_point;
-            const count = if (stopped_at_summary) partial orelse groups.len * acols.items.len else groups.len;
+            // SAS 9.4M9 lists variable by variable and, within a variable, CLASS
+            // level by level; each block names its level on one `g = 0` line per
+            // CLASS variable under the `Variable:` line.
+            const total = groups.len * acols.items.len;
+            const count = if (stopped_at_summary) partial orelse total else total;
+            const views = try arena.alloc(?univ.Analysis, groups.len);
+            @memset(views, null);
+            const group_extra = try arena.alloc(univ.Options, groups.len);
             for (0..count) |block| {
-                const g = groups[if (stopped_at_summary) block % groups.len else block];
-                const first_var = if (stopped_at_summary) block / groups.len else 0;
-                const end_var = if (stopped_at_summary) first_var + 1 else acols.items.len;
-                var hdr: std.ArrayList(u8) = .empty;
-                var class_extra = extra;
-                for (ccols.items, 0..) |ci, k| {
-                    if (k > 0) try hdr.appendSlice(arena, " ");
-                    const col = bd.columns.items[ci];
-                    const lv = if (col.format) |spec| try format.apply(arena, g.rep[ci], spec) else try classCell(arena, g.rep[ci]);
-                    try hdr.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}={s}", .{ col.name, lv }));
-                    const ods_names = @import("ods_listing.zig");
-                    const level = std.mem.trim(u8, lv, " ");
-                    class_extra.class_path = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_path, try ods_names.pathPart(arena, level) });
-                    class_extra.class_labels = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_labels, try ods_names.labelPart(arena, try std.fmt.allocPrint(arena, "{s} = {s}", .{ col.name, level })) });
+                const gi = block % groups.len;
+                const vi = block / groups.len;
+                const g = groups[gi];
+                if (views[gi] == null) {
+                    var lines: std.ArrayList(u8) = .empty;
+                    var class_extra = extra;
+                    for (ccols.items) |ci| {
+                        const col = bd.columns.items[ci];
+                        const lv = if (col.format) |spec| try format.apply(arena, g.rep[ci], spec) else try classCell(arena, g.rep[ci]);
+                        const ods_names = @import("ods_listing.zig");
+                        const level = std.mem.trim(u8, lv, " ");
+                        try lines.appendSlice(arena, try std.fmt.allocPrint(arena, "{s} = {s}\n", .{ col.name, level }));
+                        class_extra.class_path = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_path, try ods_names.pathPart(arena, level) });
+                        class_extra.class_labels = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_labels, try ods_names.labelPart(arena, try std.fmt.allocPrint(arena, "{s} = {s}", .{ col.name, level })) });
+                    }
+                    class_extra.class_lines = lines.items;
+                    group_extra[gi] = class_extra;
+                    // shallow per-level view (columns shared, rows = the group's)
+                    const gd = try arena.create(Dataset);
+                    gd.* = Dataset.init(arena, bd.name);
+                    for (bd.columns.items) |c| try gd.columns.append(arena, c);
+                    for (g.rows) |r| try gd.rows.append(arena, r);
+                    views[gi] = try univ.analysisView(arena, gd, acols.items, wcol, extra);
                 }
-                const class_start = out.items.len;
-                try out.append(arena, '\n');
-                try out.appendSlice(arena, hdr.items);
-                const class_end = out.items.len;
-                defer if (filtered and out.items.len == class_end) out.shrinkRetainingCapacity(class_start);
-                // shallow per-level view (columns shared, rows = the group's)
-                const gd = try arena.create(Dataset);
-                gd.* = Dataset.init(arena, bd.name);
-                for (bd.columns.items) |c| try gd.columns.append(arena, c);
-                for (g.rows) |r| try gd.rows.append(arena, r);
-                const analysis = try univ.analysisView(arena, gd, acols.items, wcol, extra);
-                for (acols.items[first_var..end_var], first_var..) |ix, vi| try emitUnivariate(arena, out, analysis.ds, ix, analysis.weight, vardef, pctldef, extra.inference.mu(vi, mu0), class_extra, icols.items, cx, obcols.items, ccols.items);
+                const analysis = views[gi].?;
+                try emitUnivariate(arena, out, analysis.ds, acols.items[vi], analysis.weight, vardef, pctldef, extra.inference.mu(vi, mu0), group_extra[gi], icols.items, cx, obcols.items, ccols.items);
             }
         }
     }
@@ -5218,9 +5224,11 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     const vname = ds.columns.items[col].name;
     const vlabel = std.mem.trimEnd(u8, ds.columns.items[col].label orelse "", " ");
     try out.appendSlice(arena, if (vlabel.len > 0)
-        try std.fmt.allocPrint(arena, "Variable:  {s} ({s})\n\n", .{ vname, vlabel })
+        try std.fmt.allocPrint(arena, "Variable:  {s} ({s})\n", .{ vname, vlabel })
     else
-        try std.fmt.allocPrint(arena, "Variable:  {s}\n\n", .{vname}));
+        try std.fmt.allocPrint(arena, "Variable:  {s}\n", .{vname}));
+    try out.appendSlice(arena, extra.class_lines);
+    try out.append(arena, '\n');
     if (col < extra.round_units.len and extra.round_units[col] > 0)
         try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Values Rounded to the Nearest Multiple of {d}\n\n", .{extra.round_units[col]}));
     var opts = extra;
