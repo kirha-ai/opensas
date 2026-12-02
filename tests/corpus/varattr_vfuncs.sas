@@ -20,7 +20,7 @@ data _null_;
   put "FMTN="    fnx;
   put "FMTW="    fwx;
   put "FMTD="    fdx;
-  put "VAL=["    val "]";
+  put "VAL=["    val $char10. "]";
   put "LBL="     lbl;
   put "CHARFMT=" cfx;
 run;

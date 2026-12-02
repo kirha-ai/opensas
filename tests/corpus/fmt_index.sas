@@ -21,7 +21,7 @@ data _null_;
     r = put(g, gradef.); put "grade_" g "=" r;
   end;
   /* discrete numeric, no OTHER: unmatched renders raw */
-  n = put(9, noother.); put "noother_9=" n;
+  n = put(9, noother.); put "noother_9=" n $char3.;
   n = put(1, noother.); put "noother_1=" n;
   /* missing numeric under a format with OTHER -> OTHER */
   m = put(., visf.); put "vis_miss=" m;

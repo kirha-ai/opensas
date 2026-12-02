@@ -3,6 +3,6 @@ data _null_;
   b = put(1e20, best12.);
   c = put(42, best8.);
   put "a=[" a "]";
-  put "b=[" b "]";
-  put "c=[" c "]";
+  put "b=[" b $char12. "]";
+  put "c=[" c $char8. "]";
 run;

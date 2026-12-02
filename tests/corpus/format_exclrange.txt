@@ -4,4 +4,4 @@ grp x=10 y=teens
 grp x=15 y=teens
 grp x=20 y=twentyplus
 grp x=25 y=twentyplus
-ex 0=0  5=gt0to10  10=gt0to10
+ex 0=      0 5=gt0to10  10=gt0to10
