@@ -547,12 +547,13 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
             if (hi - lo > options.inversion_tolerance) return .exhausted;
             // NOSCORE orders the tables independently of the ratio, so its
             // p-value is monotone; the score orderings are not.
-            if (family != .relative_risk or method == .noscore) break;
+            if (method == .noscore) break;
             // The bisection found ONE boundary of the acceptance set. The
             // limit is its outermost boundary: restart from an accepted
             // ratio farther out, if there is one.
             var scan = ReentryScan{
                 .c = c,
+                .family = family,
                 .method = method,
                 .side = if (method == .score2) .two_sided else if (lower) .right else .left,
                 .target = target,
@@ -569,8 +570,8 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
             if (reentries > 64) return .exhausted;
             center = again;
             width = 2;
-            lo = if (lower) center - width else center;
-            hi = if (lower) center else center + width;
+            lo = if (!lower) center else if (family == .difference) -1 else center - width;
+            hi = if (lower) center else if (family == .difference) 1 else center + width;
         }
         var endpoint = if (family == .difference) (lo + hi) / 2 else @exp((lo + hi) / 2);
         if (report_score2 and lower and c[1] == 0 and c[2] == 0) {
@@ -588,6 +589,7 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
 }
 
 const Reentry = union(enum) { none, exhausted, accepted: f64 };
+/// Log ratio for the relative risk, risk difference itself otherwise.
 const reentry_scan_step = 0.02;
 const reentry_scan_steps = 35;
 const reentry_tie_width = 1e-7;
@@ -603,8 +605,12 @@ const reentry_tie_width = 1e-7;
 /// (1.0000). SCORE, alpha=.1: 5 8 / 0 13 lower 1.549905 (2.0216),
 /// 0 1 / 2 4 upper 6.795448 (5.7904).
 ///
+/// The risk difference has the same defect and the same scan (4 3 / 0 2,
+/// SCORE2, alpha=.2, lower: M9 -0.1019, nearest boundary 0.0000).
+///
 /// The scan starts at the log ratio just outside the boundary already found
-/// and looks a factor of two farther out. It tests the ratios on either
+/// and looks a factor of two farther out (for the risk difference: the
+/// difference itself, 0.7 farther out, short of the structural -1 and 1). It tests the ratios on either
 /// side of each change of the tail set, nearest first, and keeps the
 /// farthest accepted one. Between two changes the p-value is tested at the
 /// ends only: where it rises with no change of the tail set (2 5 / 4 0
@@ -619,6 +625,7 @@ const reentry_tie_width = 1e-7;
 /// (row totals 2 to 13) the farthest gap spans a factor 1.31.
 const ReentryScan = struct {
     c: [4]u32,
+    family: Family,
     method: Method,
     side: Side,
     target: f64,
@@ -634,6 +641,8 @@ const ReentryScan = struct {
         var inner_mark = (try self.mark(inner)) orelse return .exhausted;
         for (1..reentry_scan_steps + 1) |k| {
             const outer = from + step * @as(f64, @floatFromInt(k));
+            // The difference is bounded; its end points are structural.
+            if (self.family == .difference and @abs(outer) >= 1) break;
             const outer_mark = (try self.mark(outer)) orelse return .exhausted;
             if (!try self.change(inner, inner_mark, outer, outer_mark)) return .exhausted;
             if (self.capped) break;
@@ -643,13 +652,17 @@ const ReentryScan = struct {
         return if (self.outermost) |x| .{ .accepted = x } else .none;
     }
 
-    /// Fingerprint of the tail set at one log ratio; null when the deadline
+    fn nullValue(self: *const ReentryScan, x: f64) f64 {
+        return if (self.family == .difference) x else @exp(x);
+    }
+
+    /// Fingerprint of the tail set at one scan point; null when the deadline
     /// passes. Equal sets give equal marks; a collision is not excluded.
     fn mark(self: *ReentryScan, x: f64) Error!?u64 {
         const n1 = self.c[0] + self.c[1];
         const n2 = self.c[2] + self.c[3];
-        const r = @exp(x);
-        const observed = try statistic(self.c, .relative_risk, self.method, r);
+        const r = self.nullValue(x);
+        const observed = try statistic(self.c, self.family, self.method, r);
         var result: u64 = 0;
         for (0..@as(usize, n1) + 1) |xx| for (0..@as(usize, n2) + 1) |yy| {
             if (self.work.stopped or self.work.options.budget.stopped()) {
@@ -658,7 +671,7 @@ const ReentryScan = struct {
             }
             const a: u32 = @intCast(xx);
             const b: u32 = @intCast(yy);
-            const value = try statistic(.{ a, n1 - a, b, n2 - b }, .relative_risk, self.method, r);
+            const value = try statistic(.{ a, n1 - a, b, n2 - b }, self.family, self.method, r);
             if (selected(value, observed, self.side)) result +%= (@as(u64, xx) * (@as(u64, n2) + 1) + yy + 1) *% 0x9E3779B97F4A7C15;
         };
         return result;
@@ -677,7 +690,7 @@ const ReentryScan = struct {
                     self.capped = true;
                     return true;
                 }
-                const result = try tail(self.c, .relative_risk, self.method, @exp(x), self.side, self.work);
+                const result = try tail(self.c, self.family, self.method, self.nullValue(x), self.side, self.work);
                 if (result == .exhausted) return false;
                 if (result.complete.upper > self.target) self.outermost = x;
             }

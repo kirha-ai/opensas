@@ -662,8 +662,16 @@ these caused real regressions (see D-001).
   gaps but not all. That search is not reproduced: do not "fix" these cases
   by shortening the scan (ReentryScan: a factor of two beyond the first
   boundary, an eighth of the table budget per scan).
-  Check: tests/corpus/stat_freq_exact_relrisk_score_outermost.sas and
-  stat_freq_exact_relrisk_score2_outermost.sas.
+  Exact RISKDIFF limits (SCORE and SCORE2) had the same defect and use the
+  same scan on the difference itself (reach 0.7): on the same 90 tables at
+  alpha .05 and .2, 30 of 1440 limits differed from M9 at four decimals, by
+  up to 0.10 (4 3 / 0 2, SCORE2, alpha=.2: M9 -0.1019, formerly 0.0000); 10
+  remain, 8 of them wider than M9 for the reason above (largest 0.052) and
+  2 that were there before (10 0 / 2 1, SCORE2, alpha=.2: M9 0.0667,
+  opensas 0.0000). Exact RISKDIFF carries no warning.
+  Check: tests/corpus/stat_freq_exact_relrisk_score_outermost.sas,
+  stat_freq_exact_relrisk_score2_outermost.sas and
+  stat_freq_exact_riskdiff_outermost.sas.
   (b) Exact odds ratio limits (EXACT OR, also through EXACT MEASURES) and
   exact common odds ratio limits (EXACT COMOR) also differ from M9 and carry
   NO warning: the user accepts these differences. M9 stops its root search
