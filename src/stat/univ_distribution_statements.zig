@@ -480,7 +480,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                             const display = if (rep[idx] == .str) rep[idx].str else try @import("../format.zig").apply(a, rep[idx], descriptors.columns.items[idx].format orelse "BEST12.");
                             key.* = .{ .column = descriptors.columns.items[idx], .value = rep[idx], .display = std.mem.trim(u8, display, " "), .class = j >= bcols.len };
                         }
-                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len, .statref = try hist_options.references(a, cx.diags, layout, x, def) });
+                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len, .statref = try hist_options.references(a, cx.diags, layout, x, def, opt.vardef_n) });
                     }
                 }
                 if (graphics) |session| if (panels.items.len > 0) {

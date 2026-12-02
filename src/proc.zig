@@ -4911,6 +4911,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     try extra.configureRounding(arena, diags, cds, acols.items, vars.items.len > 0);
     if (wcol != null and (histograms.items.len > 0 or distribution_plots.items.len > 0)) return diags.fail(error.ParseError, 0, "A WEIGHT variable cannot be used together with a CDFPLOT, HISTOGRAM, PPPLOT, PROBPLOT, or QQPLOT statement.", .{});
     try extra.applyAll(arena, wcol != null);
+    extra.vardef_n = vardef == .n or vardef == .wgt;
     // SAS 9.4 notes, in this order, ahead of the option diagnostics.
     if (wcol == null and (vardef == .wdf or vardef == .wgt)) try diags.note(0, "VARDEF=WEIGHT or VARDEF=WDF specified but no WEIGHT variable given; WEIGHT of 1 assumed for each observation.", .{});
     if (vardef == .wdf or vardef == .wgt) try diags.note(0, "The skewness and kurtosis are set to missing for VARDEF=WGT or WDF.", .{});

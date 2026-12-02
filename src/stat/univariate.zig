@@ -111,6 +111,9 @@ pub const Options = struct {
     modes: bool = false,
     idout: bool = false,
     exclnpwgt: bool = false,
+    /// VARDEF=N or WGT: variances divide by the number of observations
+    /// where no WEIGHT statement applies (the plot statements).
+    vardef_n: bool = false,
     all: bool = false,
     explicit_nextrval: bool = false,
     nextrobs: usize = 5,

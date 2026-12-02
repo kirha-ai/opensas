@@ -140,7 +140,7 @@ pub fn resolve(d: *diag.Diagnostics, given: drawing.Layout, curves: usize, kerne
 
 /// One STATREF= statistic of a sorted sample; null when it does not exist
 /// (the mode of a sample without a repeated value).
-pub fn statistic(a: A, sorted: []const f64, which: Statistic, pctldef: u8) !?f64 {
+pub fn statistic(a: A, sorted: []const f64, which: Statistic, pctldef: u8, vardef_n: bool) !?f64 {
     if (sorted.len == 0) return null;
     const n: f64 = @floatFromInt(sorted.len);
     var sum: f64 = 0;
@@ -151,12 +151,13 @@ pub fn statistic(a: A, sorted: []const f64, which: Statistic, pctldef: u8) !?f64
         .min => return sorted[0],
         .mean => return mean,
         .std => |factor| {
-            // ponytail: the n-1 standard deviation (the VARDEF= default);
-            // the VARDEF= option does not reach the plot statements.
-            if (sorted.len < 2) return null;
+            // The VARDEF= divisor: n - 1 for DF and WDF, n for N and WGT
+            // (no WEIGHT statement beside HISTOGRAM). SAS 9.4M9, with and
+            // without FREQ and CLASS.
+            if (!vardef_n and sorted.len < 2) return null;
             var css: f64 = 0;
             for (sorted) |v| css += (v - mean) * (v - mean);
-            return mean + factor * @sqrt(css / (n - 1));
+            return mean + factor * @sqrt(css / if (vardef_n) n else n - 1);
         },
         .mode => {
             // The smallest of the most frequent values, as the Basic
@@ -193,12 +194,12 @@ pub fn statistic(a: A, sorted: []const f64, which: Statistic, pctldef: u8) !?f64
 /// The STATREF= lines of one cell. A label shows the statistic, written
 /// BEST8. and right-aligned in eight columns, in place of the first
 /// STATREFSUBCHAR= character.
-pub fn references(a: A, d: *diag.Diagnostics, layout: drawing.Layout, sorted: []const f64, pctldef: u8) diag.Error!drawing.References {
+pub fn references(a: A, d: *diag.Diagnostics, layout: drawing.Layout, sorted: []const f64, pctldef: u8, vardef_n: bool) diag.Error!drawing.References {
     if (layout.statref.len == 0) return .{};
     var values: std.ArrayList(f64) = .empty;
     var labels: std.ArrayList([]const u8) = .empty;
     for (layout.statref, 0..) |which, index| {
-        const value = (try statistic(a, sorted, which, pctldef)) orelse continue;
+        const value = (try statistic(a, sorted, which, pctldef, vardef_n)) orelse continue;
         try values.append(a, value);
         if (layout.statref_labels.len == 0) continue;
         var label = layout.statref_labels[index];
@@ -265,6 +266,9 @@ test "STATREF statistics of a sample" {
     // expected values are the HRefValue column of SAS 9.4M9.
     const x = [_]f64{ 4.1, 4.9, 5.1, 5.1, 5.3, 5.5, 5.8, 6.0, 6.1, 6.4, 6.6, 6.9, 7.1, 7.2, 7.5, 7.7, 7.9, 8.1, 8.1, 8.3, 8.8, 9.0 };
     const cases = [_]struct { Statistic, f64 }{ .{ .mean, 6.7045454545 }, .{ .median, 6.75 }, .{ .q1, 5.5 }, .{ .q3, 7.9 }, .{ .{ .percentile = 90 }, 8.3 }, .{ .{ .std = 2 }, 9.4644469523 }, .{ .{ .std = -1 }, 5.3245947057 }, .{ .mode, 5.1 }, .{ .max, 9 }, .{ .min, 4.1 } };
-    for (cases) |case| try std.testing.expectApproxEqAbs(case[1], (try statistic(a, &x, case[0], 5)).?, 5e-11);
-    try std.testing.expectEqual(@as(?f64, null), try statistic(a, &.{ 1, 2, 3 }, .mode, 5));
+    for (cases) |case| try std.testing.expectApproxEqAbs(case[1], (try statistic(a, &x, case[0], 5, false)).?, 5e-11);
+    try std.testing.expectEqual(@as(?f64, null), try statistic(a, &.{ 1, 2, 3 }, .mode, 5, false));
+    // VARDEF=N (and WGT): SAS 9.4M9 HRefValue 9.40099245871242 and 5.35632195246197.
+    try std.testing.expectApproxEqAbs(@as(f64, 9.40099245871242), (try statistic(a, &x, .{ .std = 2 }, 5, true)).?, 5e-14);
+    try std.testing.expectApproxEqAbs(@as(f64, 5.35632195246197), (try statistic(a, &x, .{ .std = -1 }, 5, true)).?, 5e-14);
 }
