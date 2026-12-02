@@ -1122,3 +1122,32 @@ these caused real regressions (see D-001).
   intnx_interval_names.sas (219 lines identical to SAS); intnx_weekuw and
   dt_isoweek_intervals now expect what SAS prints.
   [files: src/functions.zig `iv_names`/`retailName`/`Iv`]
+- D-043 **UNIVARIATE TRADITIONAL GRAPHS: ANNOTATE= IS NOT DRAWN, AND PROCEDURE
+  OUTPUT HAS NO PAGE MODEL** (2026-12-02, FEAT-base-stat-graphics).
+  ANNOTATE=/ANNO= (PROC statement and plot statements) is accepted, the data
+  set must exist ("File x does not exist", rc 1, as SAS stops the step), and
+  it is unused without a traditional graph: SAS 9.4 M9 does the same with ODS
+  Graphics or without a plot statement (manual p.302: "does not apply to ODS
+  Graphics output"). With a traditional graph (ODS Graphics off, GOUT=) the
+  step is a loud gap (rc 2). Do NOT draw the annotation: it needs an
+  interpreter for the SAS/GRAPH annotate functions and coordinate systems,
+  whose reference is not in the tree, and the reference SAS server cannot
+  render traditional images, so no result could be checked against SAS.
+  PAGE MODEL: procedures write one continuous listing. A line printer plot
+  that SAS breaks across pages is a loud gap: schematic plots taller than the
+  page, a CLASS or WEIGHT panel whose extra lines push it past the page, and
+  a page that leaves fewer than seven plot rows (SAS drops the titles with a
+  WARNING). Plot heights do follow PAGESIZE, titles, BY line and footnotes.
+  Considered and not built: (B) breaking pages inside the plot code only,
+  which is right only when the plot starts a page, because after other tables
+  the break position depends on lines the plot code cannot know: right for
+  some programs, silently wrong for others; (C) a page model in the listing
+  writer for every procedure (count lines, insert page breaks, repeat titles,
+  footnotes and BY lines), the only variant that can match SAS. C changes the
+  listing convention and most expected outputs of the corpus and is a ticket
+  of its own; decide it as a product goal, not inside a plot fix.
+  Check: tests/corpus/stat_graphics_univ_annotate.sas, _annotate_missing.sas,
+  _annotate_gap.sas, stat_univ_plots_pagesize_gaps.sas,
+  stat_univ_plots_class_page_gap.sas, stat_univ_plots_gaps.sas.
+  [files: src/proc.zig, src/stat/univ_summary_plots.zig,
+  src/stat/univ_distribution_plots.zig, src/stat/univ_distribution_statements.zig]
