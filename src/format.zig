@@ -5863,7 +5863,7 @@ test "PVALUE displays finite probabilities and strict lower bounds at SAS precis
     try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3."));
     try std.testing.expectEqualStrings(" .    ", try apply(a, Value.missing, "PVALUE6.4")); // GAP-missingalign
     try std.testing.expectEqualStrings("   _    ", try apply(a, Value.specialMissing('_'), "PVALUE8.4")); // at the decimal point (GAP-missingalign; SAS: put a pvalue6.4 is ` A    `)
-    try std.testing.expectEqualStrings("     A", try apply(a, Value.specialMissing('A'), "PVALUE6.4"));
+    try std.testing.expectEqualStrings(" A    ", try apply(a, Value.specialMissing('A'), "PVALUE6.4")); // at the decimal point (GAP-missingalign)
     // every numeric format writes the letter (SAS 9.4 run: .E under DATE9. is E)
     try std.testing.expectEqualStrings("        E", try apply(a, Value.specialMissing('E'), "DATE9."));
     try std.testing.expectEqualStrings("        .", try apply(a, Value.missing, "DATE9."));
