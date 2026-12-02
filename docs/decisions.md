@@ -530,15 +530,23 @@ these caused real regressions (see D-001).
   functions.unary_math) and the evaluator. A function NOT in the table keeps
   the old rule plus evaluation (number if it evaluates to one, else text, no
   ERROR) — add a row rather than widening that default.
-  Arithmetic results are carried at 15 significant digits, cut to 14 below 1
-  (`0.1+0.2=0.3` is 1, `1/3*3=1` is 0, as SAS). Known difference: SAS cuts by
-  printed width, so `1+8e-15=1` is 1 in SAS and 0 here. Do not tune it; fit
-  the width rule from more runs if it matters.
-  NOT changed: %SYSEVALF itself still uses its own smaller evaluator (one
-  comparison, numeric operands only, full double precision, loud on
-  AND/OR/NOT), so `%sysevalf(a=a)` and `%sysevalf(1/3)` differ from SAS.
-  Check: sysfunc_args.zig test; tests/corpus/macro_sysfunc_expr_args.sas,
-  tests/corpus/macro_sysfunc_arg_notnum.sas.
+  Arithmetic results are carried as SAS carries them, as BEST32. text: at
+  most 16 characters of a non-integer, cut not rounded (`0.1+0.2=0.3` is 1,
+  `1/3*3=1` is 0, `1+8e-15=1` is 1).
+  %SYSEVALF uses the same evaluator (GAP-sysfuncmore): its result is the
+  BEST32. text (`%sysevalf(1/3)` is 0.33333333333333), a lone operand comes
+  back as written (`%sysevalf(1e-7)` is 1e-7), INTEGER/CEIL/FLOOR carry the
+  1e-12 fuzz, and a character operand outside a comparison is SAS's ERROR
+  "A character operand was found ... The condition was: <expr>".
+  A %PUT whose own resolution raised an ERROR still writes its line, after
+  the ERROR, and a failed %EVAL resolves to nothing, not 0 (SAS:
+  `%put A=[%eval(3.5)];` is `A=[]`). This replaces NOTE-puttevalpartial.
+  Still different: a comma inside a quoted string splits a %SYSFUNC argument
+  list (needs %STR to mask quotes first); unknown functions and unknown
+  output formats yield `.`/the raw value where SAS yields nothing.
+  Check: sysfunc_args.zig test; macro.zig test "GAP-sysfuncmore: %sysevalf
+  shares the %sysfunc evaluator"; tests/corpus/macro_sysfunc_expr_args.sas,
+  macro_sysfunc_arg_notnum.sas, macro_sysevalf_shared.sas.
   [files: src/sysfunc_args.zig, src/macro.zig]
 
 - D-032 **GAMMA(THETA=EST) USES THE SAS NEWTON ITERATION WITH THOM'S VALUE AS

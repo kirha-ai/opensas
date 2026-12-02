@@ -24,6 +24,7 @@
 const std = @import("std");
 const eval = @import("eval.zig");
 const functions = @import("functions.zig");
+const format = @import("format.zig");
 const Value = @import("value.zig").Value;
 
 pub const Kind = enum { char, num, either, unknown };
@@ -178,14 +179,39 @@ pub fn returnsChar(fname: []const u8) bool {
 /// with a numeric result (a character operand outside a comparison, a missing
 /// operator, an empty expression). A missing result is NaN.
 pub fn evalNumeric(text: []const u8) ?f64 {
+    return evaluate(text).value;
+}
+
+/// What %SYSEVALF itself needs besides the value: the conditions SAS writes a
+/// NOTE for.
+pub const Outcome = struct {
+    value: ?f64,
+    divzero: bool = false, // "Division by zero in %SYSEVALF is invalid."
+    missing_op: bool = false, // an arithmetic operation on a missing value
+    overflow: bool = false, // "A number has become too large in %SYSEVALF evaluation."
+};
+
+pub fn evaluate(text: []const u8) Outcome {
     var p = Parser{ .s = text };
     const v = p.orE();
     p.ws();
-    if (p.bad or p.i < p.s.len) return null;
-    return switch (v) {
+    var out: Outcome = .{ .value = null, .divzero = p.divzero, .missing_op = p.missing_op, .overflow = p.overflow };
+    if (p.bad or p.i < p.s.len) return out;
+    out.value = switch (v) {
         .num => |x| x,
         .text => null,
     };
+    return out;
+}
+
+/// True when `text` is one decimal constant or missing value and nothing
+/// else: %SYSEVALF returns such an operand as written (`1e-7`, `005.50`,
+/// `5.`, `.a`), while `10x` and date literals are converted.
+pub fn isPlainLiteral(text: []const u8) bool {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    if (t.len == 0 or t[0] == '\'' or t[0] == '"') return false;
+    if (t[t.len - 1] == 'x' or t[t.len - 1] == 'X') return false;
+    return literalNumber(t) != null;
 }
 
 /// An operand: a number (NaN payload carries a special missing), or the raw
@@ -262,33 +288,41 @@ fn literalNumber(t: []const u8) ?f64 {
     return std.fmt.parseFloat(f64, buf[0..t.len]) catch null;
 }
 
-/// %SYSEVALF carries the result of each arithmetic operation as text: 15
-/// significant digits, cut (not rounded) to 14 when the value is below 1.
+/// %SYSEVALF carries the result of each arithmetic operation as text, and
+/// that text is the BEST32. rendering: at most 16 characters of a
+/// non-integer, cut rather than rounded (format.bestNumW, STAT-BEST-001).
 /// SAS runs 2026-12-02: `0.1+0.2=0.3`, `4.35*100=435`, `0.7+0.1=0.8` and
 /// `1.1*1.1=1.21` are 1; `1/3` is 0.33333333333333 and `2/3`
 /// 0.66666666666666, so `1/3*3=1` and `49*(1/49)=1` are 0; `1+1e-14=1` is 0
-/// and `1+1e-15=1` is 1; `1/3e5` is 3.3333333333333E-6.
-/// ponytail: the cut SAS applies is by printed width (16 characters), which
-/// this reproduces for every case above but not for `1+8e-15=1` (SAS 1,
-/// here 0: 1.000000000000008 rounds up at 15 digits).
-fn carry(x: f64) f64 {
+/// while `1+1e-15=1` and `1+8e-15=1` are 1; `1/3e5` is 3.3333333333333E-6.
+pub fn carry(x: f64) f64 {
     if (std.math.isNan(x) or std.math.isInf(x) or x == 0 or x == @trunc(x)) return x;
-    var buf: [40]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, "{e:.14}", .{x}) catch return x;
-    const y = std.fmt.parseFloat(f64, s) catch return x;
-    if (@abs(y) >= 1) return y;
-    // below 1: drop the 15th significant digit
-    const s2 = std.fmt.bufPrint(&buf, "{e:.14}", .{y}) catch return y;
-    const epos = std.mem.indexOfScalar(u8, s2, 'e') orelse return y;
-    var buf2: [40]u8 = undefined;
-    const cut = std.fmt.bufPrint(&buf2, "{s}{s}", .{ s2[0 .. epos - 1], s2[epos..] }) catch return y;
-    return std.fmt.parseFloat(f64, cut) catch y;
+    var buf: [512]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const text = format.bestNumW(fba.allocator(), x, 32) catch return x;
+    return std.fmt.parseFloat(f64, text) catch x;
 }
 
 const Parser = struct {
     s: []const u8,
     i: usize = 0,
     bad: bool = false,
+    divzero: bool = false,
+    missing_op: bool = false,
+    overflow: bool = false,
+
+    /// The result of one arithmetic operation, carried as SAS carries it.
+    fn arith(self: *Parser, a: f64, b: f64, r: f64) Operand {
+        if (std.math.isNan(a) or std.math.isNan(b)) {
+            self.missing_op = true;
+            return .{ .num = std.math.nan(f64) };
+        }
+        if (std.math.isInf(r)) {
+            self.overflow = true;
+            return .{ .num = std.math.nan(f64) };
+        }
+        return .{ .num = carry(r) };
+    }
 
     fn ws(self: *Parser) void {
         while (self.i < self.s.len and std.ascii.isWhitespace(self.s[self.i])) self.i += 1;
@@ -459,7 +493,7 @@ const Parser = struct {
             const r = self.mulE();
             const a = self.numOf(l);
             const b = self.numOf(r);
-            l = .{ .num = carry(if (c == '+') a + b else a - b) };
+            l = self.arith(a, b, if (c == '+') a + b else a - b);
         }
         return l;
     }
@@ -477,7 +511,10 @@ const Parser = struct {
             const a = self.numOf(l);
             const b = self.numOf(r);
             // division by zero yields a missing value (SAS: `ifc(1/0,y,n,m)` is m)
-            l = .{ .num = carry(if (c == '*') a * b else if (b == 0) std.math.nan(f64) else a / b) };
+            if (c == '/' and b == 0 and !std.math.isNan(a)) {
+                self.divzero = true;
+                l = .{ .num = std.math.nan(f64) };
+            } else l = self.arith(a, b, if (c == '*') a * b else a / b);
         }
         return l;
     }
@@ -508,7 +545,8 @@ const Parser = struct {
         if (self.i + 1 < self.s.len and self.s[self.i] == '*' and self.s[self.i + 1] == '*') {
             self.i += 2;
             const e = self.numOf(self.unary()); // right-associative; the exponent may be signed
-            return .{ .num = carry(std.math.pow(f64, self.numOf(l), e)) };
+            const base = self.numOf(l);
+            return self.arith(base, e, std.math.pow(f64, base, e));
         }
         return l;
     }
@@ -577,7 +615,7 @@ test "BUG-sysfuncifc: %SYSFUNC numeric arguments evaluate as %SYSEVALF expressio
         "2 > 1 > 0",     "1 =1= 1",        "\"a b\"=\"a b\"", "1d3=1000",   "1e=1e",        "4.35*100=435",
         "0.7+0.1=0.8",   "3*0.1=0.3",      "1.1*1.1=1.21", "1+1e-15=1",     "not 1 = 0",    "not 1 + 1",
         "1 or 0 and 0",  ".=.",            "not .",      "'01jan2020'd>0",  "abc=abc ",     " abc=abc",
-        "1/3=0.33333333333333",
+        "1/3=0.33333333333333", "1+8e-15=1",
     };
     for (one) |e| t.expectEqual(@as(?f64, 1), evalNumeric(e)) catch |err| {
         std.debug.print("expected 1: {s}\n", .{e});
