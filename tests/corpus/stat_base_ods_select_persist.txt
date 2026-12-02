@@ -34,7 +34,7 @@ Variable:  z
 N                              8  Sum Weights                    8
 Mean                         6.5  Sum Observations              52
 Std Deviation         2.44948974  Variance                       6
-Skewness                      -0  Kurtosis                    -1.2
+Skewness                       0  Kurtosis                    -1.2
 Uncorrected SS               380  Corrected SS                  42
 Coeff Variation      37.68445758  Std Error Mean         0.8660254
 
@@ -252,6 +252,6 @@ Variable:  z
 N                              8  Sum Weights                    8
 Mean                         6.5  Sum Observations              52
 Std Deviation         2.44948974  Variance                       6
-Skewness                      -0  Kurtosis                    -1.2
+Skewness                       0  Kurtosis                    -1.2
 Uncorrected SS               380  Corrected SS                  42
 Coeff Variation      37.68445758  Std Error Mean         0.8660254
