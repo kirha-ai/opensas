@@ -1,0 +1,17 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 listing and log for this program.
+row Mean Mu 6.125
+row Std Dev Sigma 4.703722
+row-count 1 Fitted Normal Distribution for x
+stdout-count 0 Fitted Beta Distribution
+stdout-count 0 Fitted Power
+stderr-count 2 ERROR: The largest value of x is greater than or equal to the upper threshold (THETA + SIGMA) for the beta fit.
+stderr-count 2 ERROR: The smallest value of x is less than or equal to the threshold parameter (THETA) for the beta fit.
+stderr-count 1 ERROR: The largest value of x is greater than or equal to the upper threshold (THETA + SIGMA) for the power function fit.
+stderr-count 1 ERROR: The smallest value of x is less than or equal to the threshold parameter (THETA) for the power function fit.
+stderr-count 2 NOTE: The beta scale parameter (SIGMA) must be greater than 15.
+stderr-count 2 NOTE: The beta threshold parameter (THETA) must be less than 1.
+stderr-count 1 NOTE: The power function scale parameter (SIGMA) must be greater than 15.
+stderr-count 1 NOTE: The power function threshold parameter (THETA) must be less than 1.
+stderr-count 4 NOTE: The beta curve was not drawn because estimates could not be computed for all parameters.
+stderr-count 2 NOTE: The power function curve was not drawn because estimates could not be computed for all parameters.

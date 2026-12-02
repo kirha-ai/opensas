@@ -108,11 +108,9 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
     }
     // Supplied threshold, scale and second shape estimated: the iteration of
     // the estimated-threshold fit with the threshold held (D-036).
-    // ponytail: without four-moment values (fewer than four observations) the
-    // M9 start is not identified; the simplex search below stays for those.
-    if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.beta == null) {
-        if (betaMoments(x)) |moments| if (moments.pilot != null) return betaThreshold(x, fixed);
-    }
+    // Without four-moment values there is no curve (M9: fewer than four
+    // observations, first shape supplied or not).
+    if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.beta == null) return betaThreshold(x, fixed);
     if (family == .pareto and fixed.alpha != null and fixed.sigma == null) {
         if (paretoScale(x, fixed.theta.?, fixed.alpha.?, controls)) |curve| return .{ .converged = curve };
     }
@@ -1400,7 +1398,9 @@ test "beta with supplied threshold, scale and second shape estimated, reproduces
     // No curve in M9.
     const g = [_]f64{ 12.5011, 12.50244, 12.50248, 12.50819, 12.5103, 12.51906, 12.54799 };
     const h = [_]f64{ 0.009514737, 0.01340487, 0.0181904, 0.01926058, 0.0216725, 0.02804529, 0.05907736 };
-    const none = [_]Result{ fit(.beta, &g, .{ .theta = 12.5 }, .{}), fit(.beta, &h, .{ .theta = 0, .alpha = 1.1 }, .{}) };
+    // Fewer than four observations: no four-moment start, no curve in M9.
+    const few = [_]f64{ 1, 2, 4 };
+    const none = [_]Result{ fit(.beta, &g, .{ .theta = 12.5 }, .{}), fit(.beta, &h, .{ .theta = 0, .alpha = 1.1 }, .{}), fit(.beta, &few, .{ .theta = 0 }, .{}), fit(.beta, &few, .{ .theta = 0, .alpha = 2 }, .{}) };
     for (none) |result| try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
 }
 

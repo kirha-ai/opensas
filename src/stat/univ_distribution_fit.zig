@@ -177,6 +177,7 @@ pub fn fit(d: *diag.Diagnostics, x: []const f64, request: Request) diag.Error!di
     }
     if (r.maxiter == 0 or (r.family == .gamma and (r.maxiter < 5 or r.maxiter > 100)) or !(r.alphadelta > 0)) return d.fail(error.ParseError, 0, "UNIVARIATE: invalid iteration controls", .{});
     if (r.family == .sb or r.family == .su) return fitJohnson(d, x, r);
+    if (r.family == .beta or r.family == .power) try endpointSupport(d, x, r);
     if (r.family == .pareto or (r.family == .beta and (r.theta == null or r.sigma == null))) return fitEndpoint(d, x, r);
     if (r.family == .power and r.theta != null and r.sigma == null) return fitEndpoint(d, x, r);
     // Verified endpoint helper slice; other power masks keep their guards.
@@ -831,6 +832,27 @@ pub fn resolveSeed(d: *diag.Diagnostics, seed: ?f64) diag.Error!u64 {
     const now = std.Io.Clock.real.now(std.Io.Threaded.global_single_threaded.io()).nanoseconds;
     const bits: u96 = @bitCast(now);
     return @max(1, @as(u64, @truncate(bits)));
+}
+
+/// SAS 9.4 M9, beta and power function curves: an observation on or outside
+/// a supplied endpoint is an ERROR line and two NOTEs; only that curve is
+/// omitted and the step goes on (measured on eight requests: both families,
+/// each endpoint, the other parameters supplied or estimated, observation on
+/// and beyond the endpoint). The lower endpoint is reported first.
+fn endpointSupport(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!void {
+    const theta = r.theta orelse return;
+    const name = if (r.family == .beta) "beta" else "power function";
+    const maximum = x[x.len - 1];
+    if (x[0] <= theta) {
+        try d.recoverableErr(0, "The smallest value of {s} is less than or equal to the threshold parameter (THETA) for the {s} fit.", .{ r.variable, name });
+        try d.note(0, "The {s} threshold parameter (THETA) must be less than {s}.", .{ name, try format.bestNum(d.arena, x[0]) });
+    } else if (r.sigma != null and maximum >= theta + r.sigma.?) {
+        try d.recoverableErr(0, "The largest value of {s} is greater than or equal to the upper threshold (THETA + SIGMA) for the {s} fit.", .{ r.variable, name });
+        try d.note(0, "The {s} scale parameter (SIGMA) must be greater than {s}.", .{ name, try format.bestNum(d.arena, maximum - theta) });
+    } else return;
+    try d.note(0, "The {s} curve was not drawn because estimates could not be computed for all parameters.", .{name});
+    if (r.report) |report| report.* = .{ .converged = false, .no_fit = true, .reason = "outside_support" };
+    return error.ParseError;
 }
 
 fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
