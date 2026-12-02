@@ -668,6 +668,19 @@ pub const Parser = struct {
         return if (v == @trunc(v)) v else null;
     }
 
+    /// One value of an ARRAY or RETAIN `(initial-value-list)`: a constant with
+    /// an optional sign. NOT parseExpr: the list is blank-separated, so in
+    /// `(1 -2)` the `-` starts the second value (GAP-arrayinitneg; SAS 9.4,
+    /// 2026-12-02: `array a[4] (1 -2 +3 -.5)` gives 1 -2 3 -0.5 and
+    /// `(1, -2, 3 -4)` gives 1 -2 3 -4). The caller rejects a non-constant.
+    pub fn parseInitValue(self: *Parser) Error!*const ast.Expr {
+        const t = self.peek();
+        if (t.tag != .minus and t.tag != .plus) return self.parsePrimary();
+        _ = self.advance();
+        const e = try self.parsePrimary();
+        return if (t.tag == .minus) self.mk(.{ .unary = .{ .op = .neg, .operand = e } }) else e;
+    }
+
     fn parseUnary(self: *Parser) Error!*const ast.Expr {
         const t = self.peek();
         switch (t.tag) {

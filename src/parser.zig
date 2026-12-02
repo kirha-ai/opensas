@@ -1503,7 +1503,9 @@ pub const Parser = struct {
                 while (!self.p.check(.rparen) and !self.p.check(.eof)) {
                     if (self.p.eat(.comma)) continue;
                     const val_line = self.p.peek().line;
-                    const v = try self.p.parseExpr();
+                    const v = try self.p.parseInitValue();
+                    if (self.initValueContinues())
+                        return self.p.diags.fail(error.ParseError, val_line, "An expression is not a valid initial value in the RETAIN statement; RETAIN initial values must be constants.", .{});
                     // CONSTANTS ONLY, same hole and same rule as the ARRAY list
                     // (GH#81): `retain x (a);` with `a=5` used to give `x=.` at rc 0.
                     // The BARE form below never had the hole — its `is_val` gate
@@ -1889,7 +1891,9 @@ pub const Parser = struct {
                     _ = self.p.advance(); // the '*'
                 }
                 const val_line = self.p.peek().line;
-                var val = try self.p.parseExpr();
+                var val = try self.p.parseInitValue();
+                if (self.initValueContinues())
+                    return self.p.diags.fail(error.ParseError, val_line, "An expression is not a valid initial value for the array {s}; ARRAY initial values must be constants.", .{name});
                 // CONSTANTS ONLY (GH#81) — checked BEFORE the `$len` desugar below,
                 // which would otherwise wrap the node in a call and hide what it was.
                 // This also gives `array v[2] (1+1 2*3);` an honest diagnostic: the
@@ -2407,10 +2411,6 @@ pub const Parser = struct {
             .call => |c| try std.fmt.allocPrint(self.p.arena, "The function call {s}()", .{c.name}),
             .binary => "An expression",
         };
-    }
-
-    fn parseDatalines(self: *Parser) Error!ast.Stmt {
-        _ = self.p.advance(); // datalines / cards / lines
     /// The first array name `e` uses as if it were a variable, or null. A bare
     /// name that is itself a function argument is not reported: `dim(r)`,
     /// `hbound(r)` and friends take the array.
@@ -2431,6 +2431,20 @@ pub const Parser = struct {
         };
     }
 
+    /// True when an operator other than a sign follows an initial value: the
+    /// value was the start of an expression, which SAS does not accept there.
+    /// `+`/`-` are not operators in the list — they sign the NEXT value.
+    fn initValueContinues(self: *Parser) bool {
+        return switch (self.p.peek().tag) {
+            .star, .slash, .star2, .eq, .ne, .lt, .le, .gt, .ge, .min_op, .max_op, .concat, .amp, .pipe => true,
+            else => false,
+        };
+    }
+
+    }
+
+    fn parseDatalines(self: *Parser) Error!ast.Stmt {
+        _ = self.p.advance(); // datalines / cards / lines
         _ = try self.p.expect(.semicolon, "';' after datalines");
         var lines: std.ArrayList([]const u8) = .empty;
         while (self.p.check(.data_line)) try lines.append(self.p.arena, self.p.advance().text);
@@ -3836,20 +3850,6 @@ test "array/retain initial values are CONSTANTS ONLY — a variable or expressio
     // (initial-value-list) "can be numbers or character strings"; p.26 Ex.3 puts
     // the variable NAMES outside the parentheses. `array v[2](a1 a2);` used to
     // parse clean and declare phantom v1/v2 seeded from an unevaluated variable
-    // read, leaving a1/a2 untouched at rc 0. Same hole in `retain x (a);`.
-    // rc CLASS: the user wrote invalid SAS → 1, not 2 (D-009 —
-    // the rc reports the class in real-SAS terms).
-    const bad = [_]struct { src: []const u8, needle: []const u8 }{
-        .{ .src = "array v[2](a1 a2);", .needle = "The variable a1 is not a valid initial value for the array v" },
-        .{ .src = "array v[2] $ ('x' b);", .needle = "The variable b is not a valid initial value for the array v" },
-        .{ .src = "array v[2] (put(1,8.) 2);", .needle = "The function call put() is not a valid initial value" },
-        // rider (i): the `n*value` repeat rule used to swallow `2*3` and report a
-        // confusing "3 initial values exceeds 2 elements"; `1+1` is now named for
-        // what it is, at the init site.
-        .{ .src = "array v[2] (1+1 2*3);", .needle = "An expression is not a valid initial value for the array v" },
-        // rider (ii): the RETAIN paren list, same rule, same file.
-        .{ .src = "retain x (a);", .needle = "The variable a is not a valid initial value in the RETAIN statement" },
-        .{ .src = "retain x y (1 z);", .needle = "The variable z is not a valid initial value in the RETAIN statement" },
 test "BUG-arraynameassign: an array name without a subscript is an illegal reference" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -3874,6 +3874,36 @@ test "BUG-arraynameassign: an array name without a subscript is an illegal refer
     try testing.expect(!d.hasErrors());
 }
 
+test "GAP-arrayinitneg: a sign starts the next initial value" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    // SAS 9.4 (2026-12-02): (1 -2 +3 -.5) is the four values 1 -2 3 -0.5.
+    const p = try prog(a, &d, "array v[4] (1 -2 +3 -.5);");
+    const inits = p[0].array.inits;
+    try testing.expectEqual(@as(usize, 4), inits.len);
+    try testing.expectEqual(@as(f64, 1), inits[0].num);
+    try testing.expectEqual(@as(f64, 2), inits[1].unary.operand.num);
+    try testing.expectEqual(@as(f64, 3), inits[2].num);
+    try testing.expectEqual(@as(f64, 0.5), inits[3].unary.operand.num);
+}
+
+    // read, leaving a1/a2 untouched at rc 0. Same hole in `retain x (a);`.
+    // rc CLASS: the user wrote invalid SAS → 1, not 2 (D-009 —
+    // the rc reports the class in real-SAS terms).
+    const bad = [_]struct { src: []const u8, needle: []const u8 }{
+        .{ .src = "array v[2](a1 a2);", .needle = "The variable a1 is not a valid initial value for the array v" },
+        .{ .src = "array v[2] $ ('x' b);", .needle = "The variable b is not a valid initial value for the array v" },
+        .{ .src = "array v[2] (put(1,8.) 2);", .needle = "The function call put() is not a valid initial value" },
+        // rider (i): an operator after a value names the expression at the init
+        // site. `+`/`-` are signs of the next value, not operators
+        // (GAP-arrayinitneg), so `(1+1 2*3)` is the four values 1 1 3 3.
+        .{ .src = "array v[2] (1/2 3);", .needle = "An expression is not a valid initial value for the array v" },
+        .{ .src = "retain x (1*2);", .needle = "An expression is not a valid initial value in the RETAIN statement" },
+        // rider (ii): the RETAIN paren list, same rule, same file.
+        .{ .src = "retain x (a);", .needle = "The variable a is not a valid initial value in the RETAIN statement" },
+        .{ .src = "retain x y (1 z);", .needle = "The variable z is not a valid initial value in the RETAIN statement" },
     };
     for (bad) |c| {
         diag.resetGap();
