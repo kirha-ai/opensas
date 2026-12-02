@@ -1126,6 +1126,9 @@ fn routable(req: Request) bool {
         const ag = req.stratified.agreement;
         if (!ag.restore and ag.null_ratio == 1)
             placed.setUnion(exact_parse.Families.initMany(&.{ .agree, .mcnem, .symmetry, .kappa, .wtkappa }));
+        // The exact binomial p-values are rows of the binomial test; exact
+        // noninferiority, superiority and equivalence tests are apart.
+        if (req.risk.binomial == null or !req.risk.binomial.?.tests()) placed.insert(.binomial);
         const rest = req.exact.families.differenceWith(chi_family).differenceWith(placed);
         const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
         if (req.exact.mc or (rest.count() != 0 and !odds_only)) return false;
@@ -2206,7 +2209,16 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         };
         if (cx.capture) |capture| try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 1, exact_tables.simulations.items, req.exact, req.stratified.agreement.restore);
         if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result, exact_tables.exact_tests.get(.pchi), exact_tables.exact_tests.get(.lrchi));
-        try risk_render.render(a, &body, risk_report);
+        var listed_risks = risk_report;
+        if (exact_tables.inline_rows.get(.binomial)) |rows| {
+            var placed = false;
+            if (listed_risks.binomial) |*bin| {
+                for (bin.analyses) |item| placed = placed or item.hypothesis == .equality;
+                if (placed) bin.exact_rows = rows;
+            }
+            if (!placed) try body.appendSlice(a, exact_tables.apart.get(.binomial));
+        }
+        try risk_render.render(a, &body, listed_risks);
         try body.appendSlice(a, exact_tables.odds_listing);
         try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "1:{d}:Table{d}", .{ analysis.request_number, analysis.request_number }));
         if (!req.noprint) {

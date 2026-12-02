@@ -86,7 +86,8 @@ pub fn oddsRatio(a: A, out: *Out, estimate: @import("freq_risk.zig").Ratio, exac
 
 /// Rows of a directional exact test listed inside the table of its
 /// asymptotic test, under "Exact Test" (SAS 9.4 M9 objects TrendTest and
-/// JTTest). `symbol` names the statistic and `two_sided` its two-sided form.
+/// JTTest). `symbol` names the statistic and `two_sided` is the label of the
+/// two-sided p-value.
 pub fn inlineRows(a: A, p: dist.Probabilities, symbol: []const u8, two_sided: []const u8, options: parse.Options, label_width: usize, value_width: usize) Error![]const u8 {
     var out: Out = .empty;
     try out.appendSlice(a, "\nExact Test\n");
@@ -95,7 +96,7 @@ pub fn inlineRows(a: A, p: dist.Probabilities, symbol: []const u8, two_sided: []
         .{ .show = true, .label = try std.fmt.allocPrint(a, "One-sided Pr {s}  {s}", .{ if (p.right_sided) ">=" else "<=", symbol }), .value = p.one_sided },
         .{ .show = options.point, .label = try std.fmt.allocPrint(a, "Point     Pr  =  {s}", .{symbol}), .value = p.point },
         .{ .show = options.midp, .label = "Mid p-Value", .value = @max(0, p.one_sided - p.point / 2) },
-        .{ .show = true, .label = try std.fmt.allocPrint(a, "Two-sided Pr >= {s}", .{two_sided}), .value = p.two_sided },
+        .{ .show = true, .label = two_sided, .value = p.two_sided },
     }) |row| if (row.show) {
         const value = try probability(a, row.value, options.pformat);
         try out.appendSlice(a, row.label);

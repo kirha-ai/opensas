@@ -25,7 +25,9 @@ pub const RiskColumn = struct {
 };
 const inference = @import("freq_risk_inference.zig");
 pub const BinomialAnalysis = struct { name: []const u8, null_value: f64, variance: inference.Variance, hypothesis: inference.Hypothesis, result: inference.Analysis, fallback: Section };
-pub const Binomial = struct { event: []const u8, estimate: @import("freq_risk.zig").Estimate, alpha: f64, explicit_limits: bool, limits: []const Row, analyses: []const BinomialAnalysis };
+pub const Binomial = struct { event: []const u8, estimate: @import("freq_risk.zig").Estimate, alpha: f64, explicit_limits: bool, limits: []const Row, analyses: []const BinomialAnalysis,
+    /// Rows of the exact binomial test, listed inside the test of H0: p = p0.
+    exact_rows: []const u8 = "" };
 pub const Report = struct { sections: []const Section = &.{}, sample_size: ?f64 = null, risk_columns: [2]?RiskColumn = @splat(null), binomial: ?Binomial = null };
 pub fn confidence(a: std.mem.Allocator, alpha: f64) Error![]const u8 {
     return std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = 100 * (1 - alpha) }, "best12."), " ");
@@ -90,7 +92,7 @@ fn pair(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8, value:
 fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) Error!void {
     const level = try confidence(a, bin.alpha);
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\nBinomial Proportion\n{s}\n\n", .{bin.event}));
-    try pair(a, out, "Proportion", bin.estimate.estimate, false);
+    try pair(a, out, if (bin.exact_rows.len > 0) "Proportion (P)" else "Proportion", bin.estimate.estimate, false);
     try pair(a, out, "ASE", bin.estimate.se, false);
     if (!bin.explicit_limits) {
         try pair(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), bin.estimate.limits.lower, false);
@@ -124,6 +126,7 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             const right = (result.lower.z orelse 0) > 0;
             try pair(a, out, if (right) "One-sided Pr >  Z" else "One-sided Pr <  Z", if (right) result.lower.right else result.lower.left, true);
             try pair(a, out, "Two-sided Pr > |Z|", result.p, true);
+            try out.appendSlice(a, bin.exact_rows);
         } else if (analysis.hypothesis == .equivalence) {
             // VAR=NULL has the same three tables with the null standard
             // error, the larger of the two margins' (SAS 9.4 M9).

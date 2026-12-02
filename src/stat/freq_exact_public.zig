@@ -458,9 +458,9 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     limits.apart.set(f, apart.items);
                 } else if (measureIndex(f) != null and !one) {
                     const symbol = parse.directionalSymbol(f).?;
-                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, symbol, try std.fmt.allocPrint(a, "|{s}|", .{symbol}), options, 25, 9));
+                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, symbol, try std.fmt.allocPrint(a, "Two-sided Pr >= |{s}|", .{symbol}), options, 25, 9));
                 } else if (f == .trend or f == .jt) {
-                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, if (f == .jt) "JT" else "Z", if (f == .jt) "|JT - Mean|" else "|Z|", options, 27, 10));
+                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, if (f == .jt) "JT" else "Z", if (f == .jt) "Two-sided Pr >= |JT - Mean|" else "Two-sided Pr >= |Z|", options, 27, 10));
                 } else try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
                 // ODS objects of the exact chi-square tests (SAS 9.4 M9). A
                 // one-way exact test continues the table of its asymptotic test.
@@ -518,7 +518,13 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
             },
             .binomial => |b| {
                 limits.binomial = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .right_sided = b.one_sided == b.tails.right, .tables = 0 };
-                try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
+                // The exact p-values are rows of the test of H0: p = p0
+                // (SAS 9.4 M9 BinomialTest); the caller lists the separate
+                // block when that table is not there.
+                limits.inline_rows.set(.binomial, try renderers.inlineRows(a, limits.binomial.?, "P", "Two-sided = 2 * One-sided", options, 26, 12));
+                var apart: Out = .empty;
+                defer limits.apart.set(.binomial, apart.items);
+                try renderers.testResult(a, &apart, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
                 if (req.risk.binomial) |request| try binomialHypotheses(a, out, request, try @import("freq_exact.zig").wideCount(m.counts[c.event_index]), try @import("freq_exact.zig").wideCount(total), c);
             },
             .interval => |ci| {
