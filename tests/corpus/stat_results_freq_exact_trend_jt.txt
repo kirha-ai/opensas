@@ -3,6 +3,7 @@
 Statistics for Table of r by d
 
 Cochran-Armitage Trend Test
+-------------------------------------
 Statistic (Z)                 -2.6239
 
 Asymptotic Test
@@ -19,6 +20,7 @@ Sample Size = 43
 Statistics for Table of r by d
 
 Cochran-Armitage Trend Test
+-------------------------------------
 Statistic (Z)                 -2.6239
 
 Asymptotic Test
@@ -32,6 +34,7 @@ Mid p-Value                    0.0048
 Two-sided Pr >= |Z|            0.0129
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)               328.0000
 Z                              2.5953
 
@@ -51,6 +54,7 @@ Sample Size = 43
 Statistics for Table of a by b
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)               251.0000
 Z                              2.4730
 
@@ -69,6 +73,7 @@ Statistics for Table 1 of r by d
 Controlling for s=1
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)                58.0000
 Z                              1.6937
 
@@ -87,6 +92,7 @@ Statistics for Table 2 of r by d
 Controlling for s=2
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)                74.5000
 Z                              2.0199
 
@@ -104,6 +110,7 @@ Sample Size = 20
 Statistics for Table of r by d
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)               328.0000
 Z                              2.5953
 

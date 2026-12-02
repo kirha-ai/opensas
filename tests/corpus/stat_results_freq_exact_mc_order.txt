@@ -506,6 +506,7 @@ Number of Samples                 2000
 Initial Seed                      1487291415
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)               251.0000
 Z                              2.4730
 One-sided Pr > Z               0.0067
@@ -733,6 +734,7 @@ Number of Samples                 2000
 Initial Seed                      1850590001
 
 Cochran-Armitage Trend Test
+-------------------------------------
 Statistic (Z)                 -2.6239
 One-sided Pr < Z               0.0043
 Two-sided Pr > |Z|             0.0087
@@ -753,6 +755,7 @@ Number of Samples                 2000
 Initial Seed                      1450808628
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)               328.0000
 Z                              2.5953
 One-sided Pr > Z               0.0047

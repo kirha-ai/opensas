@@ -25,6 +25,7 @@
 Statistics for Table of Adverse by Dose
 
 Cochran-Armitage Trend Test
+-------------------------------------
 Statistic (Z)                 -4.7918
 One-sided Pr < Z               <.0001
 Two-sided Pr > |Z|             <.0001

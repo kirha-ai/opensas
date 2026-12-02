@@ -458,6 +458,7 @@ One-sided Pr >=  r          0.0078
 Two-sided Pr >= |r|         0.0155
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic (JT)               251.0000
 Z                              2.4730
 

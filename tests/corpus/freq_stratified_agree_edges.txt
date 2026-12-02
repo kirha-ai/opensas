@@ -25,11 +25,13 @@
 Statistics for Table of r by c
 
 Cochran-Armitage Trend Test
+-------------------------------------
 Statistic (Z)                 -3.8730
 One-sided Pr < Z               <.0001
 Two-sided Pr > |Z|             0.0001
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic                     54.0000
 Z                              3.7417
 One-sided Pr > Z               <.0001

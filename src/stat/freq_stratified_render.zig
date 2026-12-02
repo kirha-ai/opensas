@@ -125,6 +125,8 @@ pub fn chiSquare(a: A, out: *Out, title: []const u8, result: ?k.Chi, restore: bo
 /// which then names its statistic as with an exact test.
 pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool, exact: ?[]const u8, simulated: bool) Error!void {
     try text(a, out, if (is_jt) "\nJonckheere-Terpstra Test\n" else "\nCochran-Armitage Trend Test\n");
+    // SAS 9.4 M9 rules the title of both tables.
+    try text(a, out, "-------------------------------------\n");
     if (is_jt) try pair(a, out, if (exact != null or simulated) "Statistic (JT)" else "Statistic", if (result) |r| r.statistic else null, false);
     try pair(a, out, if (is_jt) "Z" else "Statistic (Z)", if (result) |r| r.z else null, false);
     if (exact != null) try text(a, out, "\nAsymptotic Test\n");

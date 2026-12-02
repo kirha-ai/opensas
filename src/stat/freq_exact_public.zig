@@ -737,10 +737,10 @@ test "STAT-FREQ-013 public JT ordering scores tails and captured inapplicability
             try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
             const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
             const expected = if (std.mem.eql(u8, order, "data"))
-                "Jonckheere-Terpstra Test Statistic (JT) 10.0000 Z 2.0074 Asymptotic Test One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
+                "Jonckheere-Terpstra Test ------------------------------------- Statistic (JT) 10.0000 Z 2.0074 Asymptotic Test One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
                     "Exact Test One-sided Pr >= JT 0.0500 Point Pr = JT 0.0500 Two-sided Pr >= |JT - Mean| 0.0667 Sample Size = 6"
             else
-                "Jonckheere-Terpstra Test Statistic (JT) 1.0000 Z -2.0074 Asymptotic Test One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
+                "Jonckheere-Terpstra Test ------------------------------------- Statistic (JT) 1.0000 Z -2.0074 Asymptotic Test One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
                     "Exact Test One-sided Pr <= JT 0.0500 Point Pr = JT 0.0500 Two-sided Pr >= |JT - Mean| 0.0667 Sample Size = 6";
             try check(expected, out[start..]);
         }
@@ -749,7 +749,7 @@ test "STAT-FREQ-013 public JT ordering scores tails and captured inapplicability
     var d = diag.Diagnostics.init(a);
     const out = try central.run("proc freq data=d; weight w; tables r*c / jt noprint; run;", &d);
     const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
-    try check("Jonckheere-Terpstra Test Statistic 2.0000 Z 0.0000 One-sided Pr < Z 0.5000 Two-sided Pr > |Z| 1.0000 Sample Size = 4", out[start..]);
+    try check("Jonckheere-Terpstra Test ------------------------------------- Statistic 2.0000 Z 0.0000 One-sided Pr < Z 0.5000 Two-sided Pr > |Z| 1.0000 Sample Size = 4", out[start..]);
     try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
 
     // Negative WEIGHT counts exclude inference (S154 physical pp.3157-3158).
