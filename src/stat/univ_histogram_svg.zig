@@ -23,6 +23,9 @@ pub const Panel = struct {
     statref: References = .{},
     /// BARFILL=: the level of the fill variable that colors this cell's bars.
     fill: ?Fill = null,
+    /// BARFILL= variable that is not a CLASS variable: its value in the
+    /// first observation of the cell.
+    fill_value: ?[]const u8 = null,
     /// OVERLAY: the cells drawn together in this one, itself included.
     overlays: []const Panel = &.{},
 

@@ -6,7 +6,7 @@ const Token = @import("../lexer.zig").Token;
 const fitting = @import("univ_distribution_fit.zig");
 const dist = @import("univ_distributions.zig");
 const eq = std.ascii.eqlIgnoreCase;
-pub const Curves = struct { requests: []fitting.Request, percents: []const f64, noprint: bool, midpercents: bool, invalid_percents: bool = false, noline: bool = false, fill: bool = false };
+pub const Curves = struct { ungrouped: bool = false, requests: []fitting.Request, percents: []const f64, noprint: bool, midpercents: bool, invalid_percents: bool = false, noline: bool = false, fill: bool = false };
 
 pub fn family(name: []const u8) ?dist.Family {
     inline for (std.meta.tags(dist.Family)) |tag| if (eq(name, @tagName(tag))) return tag;

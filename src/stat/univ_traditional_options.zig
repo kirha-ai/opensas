@@ -11,10 +11,10 @@ const eq = std.ascii.eqlIgnoreCase;
 
 const flags = [_][]const u8{ "annokey", "clipref", "frontref", "noframe", "pctlminor", "turnvlabels" };
 const valued = [_][]const u8{
-    "annotate",   "anno",      "barwidth", "caxis",    "cbarline",  "cfill",   "cframe",   "cframeside", "cframetop",
-    "cgrid",      "chref",     "cstatref", "ctext",    "ctextside", "ctexttop", "cvref",   "font",       "haxis",
-    "height",     "hminor",    "hoffset",  "infont",   "inheight",  "interbar", "lgrid",   "lhref",      "lstatref",
-    "lvref",      "pfill",     "vminor",   "voffset",  "waxis",     "wbarline", "wgrid",
+    "annotate", "anno",   "barwidth", "caxis",   "cbarline",  "cfill",    "cframe", "cframeside", "cframetop",
+    "cgrid",    "chref",  "cstatref", "ctext",   "ctextside", "ctexttop", "cvref",  "font",       "haxis",
+    "height",   "hminor", "hoffset",  "infont",  "inheight",  "interbar", "lgrid",  "lhref",      "lstatref",
+    "lvref",    "pfill",  "vminor",   "voffset", "waxis",     "wbarline", "wgrid",
 };
 
 /// Consume one traditional-only option whose keyword `key` was just read

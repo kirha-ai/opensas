@@ -325,12 +325,13 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
         if (ccols.len == 0 and (statement.max_nbin != null or statement.max_sigmas != null)) return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: histogram window controls require CLASS", .{});
         const cols = try plot_variables.resolve(a, cx.diags, opt.source orelse ds, acols, statement.variables, has_var);
         var curve_count: usize = 0;
-        var printed_curves = false;
+        var other_tables = statement.midpercents;
         for (statement.curves) |curves| {
             curve_count += curves.requests.len;
-            printed_curves = printed_curves or !curves.noprint;
+            other_tables = other_tables or (!curves.noprint and curves.midpercents);
+            for (curves.requests) |request| other_tables = other_tables or request.itprint or request.optprint;
         }
-        const layout = try hist_options.resolve(cx.diags, statement.layout, curve_count, statement.kernels.len, printed_curves);
+        const layout = try hist_options.resolve(cx.diags, statement.layout, curve_count, statement.kernels.len, other_tables);
         var keys: std.ArrayList(usize) = .empty;
         try keys.appendSlice(a, bcols);
         try keys.appendSlice(a, ccols);
@@ -457,6 +458,8 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                         try histogram_output.append(cx.diags, output, ds, keys.items, rep, ci, x, plan.endpoints, output_options, null);
                     } else for (statement.curves) |curves| for (curves.requests, 1..) |request, curve_number| {
                         output_options.curve_number = curve_number;
+                        var shown_curves = curves;
+                        shown_curves.ungrouped = if (layout.contents) |text| text.len == 0 else false;
                         var report: fitting.Report = .{};
                         var trace: fitting.Trace = .{ .allocator = a };
                         var actual_request = request;
@@ -486,7 +489,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                         }
                         if (!curves.noprint) {
                             const bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, curve);
-                            try rendering.render(cx, out, analyses[gi].ds, ci, bcols, ccols, histogram, x, def, curve, request, curves, bins, statement.right, !statement.endpoint_labels, by_number, tests);
+                            try rendering.render(cx, out, analyses[gi].ds, ci, bcols, ccols, histogram, x, def, curve, request, shown_curves, bins, statement.right, !statement.endpoint_labels, by_number, tests);
                         }
                     };
                     if (graphics != null) {
@@ -495,7 +498,12 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                             const display = if (rep[idx] == .str) rep[idx].str else try @import("../format.zig").apply(a, rep[idx], descriptors.columns.items[idx].format orelse "BEST12.");
                             key.* = .{ .column = descriptors.columns.items[idx], .value = rep[idx], .display = std.mem.trim(u8, display, " "), .class = j >= bcols.len };
                         }
-                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len, .statref = try hist_options.references(a, cx.diags, layout, x, def, opt.vardef_n) });
+                        var fill_value: ?[]const u8 = null;
+                        if (variable_index < layout.barfill.len) if (descriptors.indexOf(layout.barfill[variable_index])) |fill_column| {
+                            const first = rep[fill_column];
+                            fill_value = std.mem.trim(u8, if (first == .str) first.str else try @import("../format.zig").apply(a, first, descriptors.columns.items[fill_column].format orelse "BEST12."), " ");
+                        };
+                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len, .statref = try hist_options.references(a, cx.diags, layout, x, def, opt.vardef_n) , .fill_value = fill_value });
                     }
                 }
                 if (graphics) |session| if (panels.items.len > 0) {

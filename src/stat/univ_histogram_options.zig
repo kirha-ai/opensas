@@ -99,7 +99,7 @@ pub fn consume(a: A, d: *diag.Diagnostics, t: []const Token, i: *usize, key: []c
 
 /// Statement-level rules that hold whether or not a graph is drawn. Returns
 /// the layout with the options that SAS ignores switched off.
-pub fn resolve(d: *diag.Diagnostics, given: drawing.Layout, curves: usize, kernels: usize, printed_curves: bool) diag.Error!drawing.Layout {
+pub fn resolve(d: *diag.Diagnostics, given: drawing.Layout, curves: usize, kernels: usize, other_tables: bool) diag.Error!drawing.Layout {
     var layout = given;
     if (layout.hanging) {
         if (kernels > 0) return d.fail(error.ParseError, 0, "The HANGING option cannot be used with the KERNEL option.", .{});
@@ -139,9 +139,10 @@ pub fn resolve(d: *diag.Diagnostics, given: drawing.Layout, curves: usize, kerne
         if (label.len > 16) return proc.failGap(d, 0, "UNIVARIATE: a STATREFLABELS= label longer than 16 characters is not supported", .{});
     }
     // CONTENTS='' removes the grouping level from the ODS paths of the graph
-    // and of the fitted-curve tables; only the graph path is handled here.
-    if (layout.contents) |text| if (text.len == 0 and printed_curves)
-        return proc.failGap(d, 0, "UNIVARIATE: CONTENTS='' with fitted curve tables is not supported", .{});
+    // and of the fitted-curve tables; the paths of the bin and iteration
+    // tables without it are not established.
+    if (layout.contents) |text| if (text.len == 0 and other_tables)
+        return proc.failGap(d, 0, "UNIVARIATE: CONTENTS='' with MIDPERCENTS, ITPRINT or OPTPRINT tables is not supported", .{});
     return layout;
 }
 
@@ -236,12 +237,15 @@ pub fn arrange(a: A, d: *diag.Diagnostics, layout: drawing.Layout, panels: []dra
         var levels = std.StringHashMap(usize).init(a);
         for (panels) |*panel| {
             const keys = panel.keys[panel.keys.len - classes ..];
-            const key = for (keys) |key| {
-                if (eq(key.column.name, name)) break key;
-            } else return proc.failGap(d, 0, "UNIVARIATE: a BARFILL= variable that is not a CLASS variable is not supported", .{});
-            const entry = try levels.getOrPut(key.display);
+            // A variable outside the CLASS statement colors each cell by its
+            // value in the cell's first observation (SAS 9.4M9 ODS OUTPUT
+            // Histogram= column BarFill, one and two CLASS variables).
+            const level = for (keys) |key| {
+                if (eq(key.column.name, name)) break key.display;
+            } else panel.fill_value orelse return d.fail(error.ParseError, 0, "UNIVARIATE: BARFILL= variable {s} is not in the input data set", .{name});
+            const entry = try levels.getOrPut(level);
             if (!entry.found_existing) entry.value_ptr.* = levels.count() - 1;
-            panel.fill = .{ .index = entry.value_ptr.*, .value = key.display };
+            panel.fill = .{ .index = entry.value_ptr.*, .value = level };
         }
     }
     if (!layout.overlay) return panels;
