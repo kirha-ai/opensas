@@ -8,6 +8,7 @@
  * Invented data. */
 options nodate nonumber;
 ods listing gpath="%sysfunc(pathname(work))";
+data anno; function='label   '; run;
 data d; input x @@; datalines;
 0.12 0.23 0.31 0.48 0.52 0.76 0.87 1.03 1.29 1.36 1.70 2.28 2.74 3.52 4.85 6.21
 ;
