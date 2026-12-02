@@ -835,6 +835,11 @@ pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_
             // longer fits (SAS 9.4M9, one and two CLASS variables).
             // The two lines that name the WEIGHT variable count likewise
             // (SAS 9.4M9, PAGESIZE 20..40).
+            // Procedures write one continuous listing, so the break is a
+            // loud gap. Do not add page breaks inside the plot code alone:
+            // they are silently wrong after other tables. A page model for
+            // every procedure's listing is a ticket of its own.
+            // Check: tests/corpus/stat_univ_plots_*gap*.sas.
             const above = class_count + if (sample.weights != null) @as(usize, 2) else 0;
             if (page_rows) |free| if (text.rows + above > free)
                 return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the line printer plots of {s} need a page break (PAGESIZE={d} with CLASS or WEIGHT), which is not supported; specify a longer page or enable ODS Graphics", .{ column.name, pagesize });

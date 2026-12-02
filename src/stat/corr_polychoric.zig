@@ -23,7 +23,7 @@
 //!   5. the SAS PROBBNRM failure for |h| below about 1e-13 with r near +/-1
 //!      (a margin split exactly 50/50): M9 then prints 1 - 1e-14.
 //!
-//! Rule (user rulings; policy: docs/decisions.md D-034). On a separated table
+//! Rule (user rulings; policy: docs/decisions.md D-033). On a separated table
 //! PROC CORR POLYCHORIC and PROC FREQ PLCORR publish the value the iteration
 //! ends on (`publish_rounded_boundary`), with no warning. Still loud: a
 //! projection that reaches exactly +/-1, a step with no finite likelihood,

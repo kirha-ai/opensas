@@ -495,18 +495,9 @@ header or function comment), with its guard and its check.
   IN 4000, 8000, 12000, 16000 AND 20000** (BUG-leap4000; measured on SAS 9.4
   M9). functions.zig, format.zig, io.zig and eval.zig all call calendar.zig.
   Do NOT add another conversion. Kept as SAS has it: YRDIF and DATDIF on the
-  ACT bases count plain Gregorian days (4000 is a leap year). NOT changed:
-  outside 01JAN1582..31DEC20000 SAS returns missing or asterisks and opensas
-  computes; five-digit years in date formats; WEEK(date,'V') for 31DEC8000;
-  the DATETIME18. year width.
+  ACT bases count plain Gregorian days (4000 is a leap year).
   Check: calendar.zig test; tests/corpus/date_leap4000.sas.
-- D-033 **PROCEDURE OUTPUT HAS NO PAGE MODEL** (FEAT-base-stat-graphics).
-  Procedures write one continuous listing; a plot that SAS breaks across pages
-  is a loud gap. Not built: (B) page breaks inside the plot code only
-  (silently wrong after other tables); (C) a page model for every procedure's
-  listing: a ticket of its own, a product goal.
-  Check: tests/corpus/stat_univ_plots_*gap*.sas.
-- D-034 **A RESULT THAT MAY DIFFER FROM SAS 9.4: FIX IT, OR WARN, OR RECORD THE
+- D-033 **A RESULT THAT MAY DIFFER FROM SAS 9.4: FIX IT, OR WARN, OR RECORD THE
   ACCEPTED DIFFERENCE NEXT TO ITS CODE** (user rulings). A completely wrong
   result must be fixed. A small deviation may ship when the step logs a
   WARNING ending "the estimates may differ from SAS 9.4."; values, listing and

@@ -31,7 +31,7 @@
 //!
 //! Accepted differences (user ruling: a completely wrong result must be
 //! fixed, a small deviation may stay with a warning; policy: docs/decisions.md
-//! D-034). Where M9 prints an unconverged iterate this module gives a better
+//! D-033). Where M9 prints an unconverged iterate this module gives a better
 //! fit or no curve, and the choice between two local maxima can differ. These
 //! are not open defects: do not reopen them without a new user decision;
 //! replaying the M9 path is not pursued. Every request logs "WARNING:

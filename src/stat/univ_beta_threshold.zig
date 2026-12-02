@@ -44,7 +44,7 @@
 //!     the iteration is repeated from that bound.
 //!
 //! Accepted difference (user ruling as for the Weibull threshold fit; policy:
-//! docs/decisions.md D-034). All eight THETA=EST masks, and a supplied
+//! docs/decisions.md D-033). All eight THETA=EST masks, and a supplied
 //! threshold with scale and second shape estimated, go through this module,
 //! not the simplex search. M9 printouts that are not stationary points are
 //! reproduced, not improved. Inferred from outcomes: the likelihood-pole rule
