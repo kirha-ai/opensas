@@ -29,6 +29,7 @@ const lex = @import("lexer.zig"); // bindVars re-resolves &vars inside string to
 const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step table
 const eval = @import("eval.zig");
 const format = @import("format.zig"); // %sysfunc output-format apply + error suppression
+const sysfunc_args = @import("sysfunc_args.zig"); // %sysfunc argument types and expression evaluation
 const Pdv = @import("pdv.zig").Pdv;
 const Value = @import("value.zig").Value;
 
@@ -3625,6 +3626,25 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     var t = mrp + 1;
     while (t < inner.len and (inner[t] == ' ' or inner[t] == '\t')) t += 1;
     if (t < inner.len and inner[t] == ',') fmt = std.mem.trim(u8, inner[t + 1 ..], " \t");
+    // BUG-sysfuncifc: an argument the function declares NUMERIC is a %SYSEVALF
+    // expression (`ifc(2=2,yes,no)` is yes, `abs(1-3)` is 2); see
+    // sysfunc_args.zig for the SAS runs. A numeric argument that does not
+    // evaluate to a number is the two-line SAS ERROR and the call yields `.`
+    // (nothing for a character function).
+    for (fargs.items, 0..) |*arg, i| {
+        const kind = sysfunc_args.kindOf(fname, i);
+        if (kind == .char) continue;
+        const tr = std.mem.trim(u8, arg.*, " \t");
+        if (plainNumber(tr)) continue;
+        if (sysfunc_args.evalNumeric(tr)) |x| {
+            arg.* = if (std.math.isNan(x)) "." else try std.fmt.allocPrint(st.a, "{d}", .{x});
+        } else if (kind == .num) {
+            try st.diags.macroErr(0, "Argument {d} to function {s} referenced by the %SYSFUNC or %QSYSFUNC macro function is not a number.", .{ i + 1, try upperDup(st.a, fname) });
+            try st.diags.macroErr(0, "Invalid arguments detected in %SYSCALL, %SYSFUNC, or %QSYSFUNC argument list.  Execution of %SYSCALL statement or %SYSFUNC or %QSYSFUNC function reference is terminated.", .{});
+            if (!sysfunc_args.returnsChar(fname)) try out.append(st.a, '.');
+            return pa.end;
+        }
+    }
     var result = try computeSysfunc(st.a, fname, fargs.items, st.diags);
     if (fmt.len > 0) {
         const put_fn: []const u8 = if (fmt[0] == '$') "putc" else "putn";
@@ -3661,6 +3681,21 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     // Plain %sysfunc returns the result unmasked (SAS does not quote it).
     try out.appendSlice(st.a, if (quote) try maskTriggers(st.a, result) else result);
     return pa.end;
+}
+
+/// An argument sysfuncDispatch already reads as a number without evaluation:
+/// a numeric constant, a missing value, or a date/time literal.
+fn plainNumber(tr: []const u8) bool {
+    if (std.mem.eql(u8, tr, ".") or Value.parseSpecialMissing(tr) != null) return true;
+    if (macroDateLiteral(tr) != null) return true;
+    // Zig's parseFloat also reads `0x10`, `inf`, `nan` and `1_0`, which SAS
+    // rejects as numbers; those go to the evaluator, which rejects them too.
+    for (tr) |c| switch (c) {
+        '0'...'9', '.', '+', '-', 'e', 'E' => {},
+        else => return false,
+    };
+    _ = std.fmt.parseFloat(f64, tr) catch return false;
+    return true;
 }
 
 /// Index of the ')' that matches the '(' at `lp` (balanced); s.len if unbalanced.
@@ -3771,7 +3806,11 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     const vals = try a.alloc(Value, args.len);
     for (args, 0..) |arg, i| {
         const trimmed = std.mem.trim(u8, arg, " \t");
-        if (macroDateLiteral(trimmed)) |dnum| {
+        // A CHARACTER argument is literal text even when it looks like a
+        // number: SAS `%sysfunc(reverse(010))` is 010 (BUG-sysfuncifc).
+        if (sysfunc_args.kindOf(fname, i) == .char) {
+            vals[i] = .{ .str = arg };
+        } else if (macroDateLiteral(trimmed)) |dnum| {
             vals[i] = .{ .num = dnum };
         } else vals[i] = if (std.mem.eql(u8, trimmed, "."))
             Value.missing // bare `.` is a numeric missing (BUG-sysfuncmissingdot)

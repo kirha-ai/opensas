@@ -512,6 +512,35 @@ these caused real regressions (see D-001).
   Check: tests/corpus/print_0obs_sum.sas, tests/corpus/po_sort_empty.sas,
   tests/corpus/supplemental/stat_results_univ_empty_output.sas.
   [files: src/main.zig]
+- D-040 **%SYSFUNC TYPES EACH ARGUMENT BY THE FUNCTION'S SIGNATURE: NUMERIC
+  ARGUMENTS ARE %SYSEVALF EXPRESSIONS, CHARACTER ARGUMENTS ARE LITERAL**
+  (2026-12-02, BUG-sysfuncifc; SAS 9.4 runs of about 200 calls).
+  Why: `%sysfunc(ifc(2=2,yes,no))` was `no` at status 0. SAS evaluates a
+  NUMERIC argument as an expression (comparisons with character operands,
+  AND/OR/NOT, chained comparisons, missing values, date literals, `10x` hex,
+  `1d3`), passes a CHARACTER argument through untouched (`length(1+1)` is 3,
+  `ifc(1,2=2,no)` is `2=2`, `reverse(010)` is `010`), and treats a CAT-family
+  argument as a number when it evaluates to one, text otherwise, silently.
+  A numeric argument that is not a number is two ERROR lines ("Argument n to
+  function F referenced by the %SYSFUNC or %QSYSFUNC macro function is not a
+  number." / "Invalid arguments detected in %SYSCALL, %SYSFUNC, or %QSYSFUNC
+  argument list. ...") and the call yields `.`, or nothing for a character
+  function; later steps run.
+  How: src/sysfunc_args.zig holds the signature table (`signatures`, plus
+  functions.unary_math) and the evaluator. A function NOT in the table keeps
+  the old rule plus evaluation (number if it evaluates to one, else text, no
+  ERROR) — add a row rather than widening that default.
+  Arithmetic results are carried at 15 significant digits, cut to 14 below 1
+  (`0.1+0.2=0.3` is 1, `1/3*3=1` is 0, as SAS). Known difference: SAS cuts by
+  printed width, so `1+8e-15=1` is 1 in SAS and 0 here. Do not tune it; fit
+  the width rule from more runs if it matters.
+  NOT changed: %SYSEVALF itself still uses its own smaller evaluator (one
+  comparison, numeric operands only, full double precision, loud on
+  AND/OR/NOT), so `%sysevalf(a=a)` and `%sysevalf(1/3)` differ from SAS.
+  Check: sysfunc_args.zig test; tests/corpus/macro_sysfunc_expr_args.sas,
+  tests/corpus/macro_sysfunc_arg_notnum.sas.
+  [files: src/sysfunc_args.zig, src/macro.zig]
+
 - D-032 **GAMMA(THETA=EST) USES THE SAS NEWTON ITERATION WITH THOM'S VALUE AS
   THE DEFAULT STARTING SHAPE — A KNOWN, MEASURED DIVERGENCE** (2026-12-01,
   FEAT-univ-distributions; user decision). SAS 9.4 M9 fits the threshold by
