@@ -5308,87 +5308,187 @@ pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!f64 
 
 pub const Align = enum { begin, middle, end, same };
 
-/// INTNX on whole dates for the callers that step by intervals (TIMEVALUE,
-/// SAVINGS). null = invalid interval or a result outside the SAS date range.
-pub fn intnxAlign(iv: []const u8, start: i64, n: i64, al: Align) ?i64 {
-    const r = intnxValue(iv, f64of(start), f64of(n), al) catch return null;
-    return @intFromFloat(r);
-}
-
 pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
     note(ev, "unknown date interval '{s}' (set to missing)", .{iv});
     return Value.missing;
 }
 
-/// Compounding periods per year for TIMEVALUE/SAVINGS, extending the EFFRATE set
-/// with WEEK/TENDAY. Null = an interval those functions can't compound over.
-fn ppyOf(iv: []const u8) ?f64 {
-    if (intervalsPerYear(iv)) |v| return v;
-    const w = std.mem.trim(u8, iv, " ");
-    if (eqi(w, "week")) return 52;
-    if (eqi(w, "tenday")) return 36; // 3 periods/month, matching intnxOf's TENDAY stepper
-    return null;
-}
+// ── TIMEVALUE / SAVINGS ──────────────────────────────────────────────────
+// The Functions Reference (pp. 1460, 1564) gives only the argument list and
+// "simple interest is applied for partial periods". The method below was
+// measured on SAS 9.4 M9 (about 48,000 values over 30 intervals, start dates,
+// spans and rate schedules; tests/corpus/fin_timevalue_rules.sas pins a sample;
+// D-040 records the known residual with several rate changes):
+//
+//  * Compounding periods are the CALENDAR intervals (BEGINNING alignment), not
+//    periods counted from either date. A partial period at either end earns
+//    simple interest for its share of the days of that period.
+//  * The rate per period is rate / N, N = the number of interval starts
+//    between 1 January of the year of the earlier date and the next 1 January
+//    (MONTH 12, WEEK 52 or 53, WEEKDAY 260..262, YEAR2 0 or 1); DAY is 365
+//    in every year. N = 0 gives a missing value.
+//  * A rate change inside a period splits it; the pieces ADD (1 + r1*f1 +
+//    r2*f2), they do not compound.
+//  * A date-rate pair with a missing date or rate, or a rate outside
+//    -99..120, is ignored. The earlier of the two dates needs a rate.
+//  * A shift index s acts as s-1 (YEAR.7 compounds on 1 June, YEAR.2 on
+//    1 January) — measured, on 1,700 values; an invalid name (MONTH.2) stays
+//    invalid. A DT prefix on a date interval is ignored.
+//  * CONTINUOUS is exp(sum of rate * days / 365).
+//  * SAVINGS: ceil(number) deposits, the first on the initial date and the
+//    others at the start of the following deposit intervals; each is taken to
+//    the base date as by TIMEVALUE, deposits after the base date are left out.
 
-/// The interest rate (percent) in effect at `date`: the date-rate pair with the
-/// latest date at or before `date`; ties on a date take the last one listed
-/// (SAS: "applies only the final rate that is listed for that date"). `pairs` is
-/// the flat date-1, rate-1, date-2, rate-2, … argument tail. Null if none apply.
-fn rateInEffect(pairs: []const Value, date: i64) ?f64 {
-    var best_date: ?i64 = null;
-    var best_rate: f64 = 0;
+pub const TvErr = error{ BadInterval, Invalid };
+
+const TvRate = struct { date: i64, rate: f64 };
+
+/// The valid date-rate pairs, by date; of two pairs on one date the later
+/// listed wins. `buf` bounds the schedule.
+fn tvSchedule(pairs: []const Value, buf: []TvRate) []TvRate {
+    var n: usize = 0;
     var i: usize = 0;
     while (i + 1 < pairs.len) : (i += 2) {
         const dt = toNum(pairs[i]);
         const rt = toNum(pairs[i + 1]);
-        if (isMiss(dt) or isMiss(rt)) continue;
+        if (isMiss(dt) or isMiss(rt) or rt < -99 or rt > 120) continue;
         const d = floorI64(dt);
-        if (d <= date and (best_date == null or d >= best_date.?)) {
-            best_date = d;
-            best_rate = rt;
+        var k: usize = 0;
+        while (k < n and buf[k].date != d) k += 1;
+        if (k < n) {
+            buf[k].rate = rt;
+        } else if (n < buf.len) {
+            buf[n] = .{ .date = d, .rate = rt };
+            n += 1;
         }
     }
-    return if (best_date == null) null else best_rate;
+    std.mem.sort(TvRate, buf[0..n], {}, struct {
+        fn lt(_: void, a: TvRate, b: TvRate) bool {
+            return a.date < b.date;
+        }
+    }.lt);
+    return buf[0..n];
 }
 
-/// Accumulation factor from `from` to `to` (to > from): the product of per-period
-/// compounding factors under the variable rates, with SAS's simple interest on the
-/// final partial period. Null if the interval is uncompoundable or a period has no
-/// rate in effect.
-fn accumFactor(iv: []const u8, from: i64, to: i64, pairs: []const Value) ?f64 {
-    // Compounding boundaries are anchored at `to` (the base date the balance is
-    // measured at) and stepped backward; the final partial period sits at the
-    // `from` end and earns simple interest.
-    const ppy = ppyOf(iv) orelse return null;
-    var cur = to;
+fn tvRateAt(sched: []const TvRate, d: i64) ?f64 {
+    var r: ?f64 = null;
+    for (sched) |s| {
+        if (s.date <= d) r = s.rate;
+    }
+    return r;
+}
+
+/// The interval as TIMEVALUE and SAVINGS take it (see the rules above).
+fn tvInterval(spec: []const u8) ?Iv {
+    var iv = Iv.parse(spec) orelse return null;
+    if (iv.shift > 1) iv.shift -= 1;
+    if (iv.timeUnit() == null) iv.dt = false;
+    return iv;
+}
+
+pub fn tvIntervalOk(spec: []const u8) bool {
+    return tvInterval(spec) != null;
+}
+
+/// Interval index of value `d`, and the first value of interval `b`, for date
+/// and time intervals alike (a time interval takes the value as seconds).
+fn tvBucket(iv: Iv, d: i64) i64 {
+    if (iv.timeUnit()) |unit| return @divFloor(d - (iv.shift - 1) * unit, unit * iv.mult);
+    return iv.bucket(d);
+}
+fn tvFirst(iv: Iv, b: i64) ?i64 {
+    if (iv.timeUnit()) |unit| {
+        const m = std.math.mul(i64, b, unit * iv.mult) catch return null;
+        return std.math.add(i64, m, (iv.shift - 1) * unit) catch null;
+    }
+    return iv.first(b);
+}
+
+/// Growth factor of one unit from `e` to the later date `l`.
+fn tvFactor(spec: []const u8, e: i64, l: i64, sched: []const TvRate) TvErr!f64 {
+    if (tvRateAt(sched, e) == null) return error.Invalid;
+    const continuous = eqi(std.mem.trim(u8, spec, " "), "continuous");
+    var iv: Iv = undefined;
+    var ppy: f64 = 365;
+    if (!continuous) {
+        iv = tvInterval(spec) orelse return error.BadInterval;
+        if (!inDateRange(e) or !inDateRange(l)) return error.Invalid;
+        if (!(iv.base == .day and iv.mult == 1)) {
+            const y = civilFromSas(e).y;
+            ppy = f64of(tvBucket(iv, sasDate(y + 1, 1, 1)) - tvBucket(iv, sasDate(y, 1, 1)));
+        }
+        if (ppy <= 0) return error.Invalid;
+    }
     var f: f64 = 1;
-    while (cur > from) {
-        const prv = intnxAlign(iv, cur, -1, .same) orelse return null;
-        if (prv >= cur) return null; // guard: interval must retreat
-        if (prv >= from) {
-            const rate = rateInEffect(pairs, prv) orelse return null;
-            f *= (1 + rate / 100.0 / ppy);
-            cur = prv;
-        } else {
-            const rate = rateInEffect(pairs, from) orelse return null;
-            const frac = @as(f64, @floatFromInt(cur - from)) / @as(f64, @floatFromInt(cur - prv));
-            f *= (1 + rate / 100.0 / ppy * frac); // simple interest for the partial period
-            cur = from;
+    var acc: f64 = 0; // simple interest of the period that is still open
+    var u = e;
+    while (u < l) {
+        // the segment [u, v) has one rate: v is the next rate date or `l`
+        var v = l;
+        for (sched) |s| {
+            if (s.date > u and s.date < v) v = s.date;
         }
+        const rate = tvRateAt(sched, u).? / 100;
+        if (continuous) {
+            acc += rate * f64of(v - u) / 365;
+            u = v;
+            continue;
+        }
+        const r = rate / ppy;
+        const bu = tvBucket(iv, u);
+        const p0 = tvFirst(iv, bu) orelse return error.Invalid;
+        const b1 = tvFirst(iv, bu + 1) orelse return error.Invalid;
+        if (v < b1) {
+            acc += r * (f64of(v - u) / f64of(b1 - p0));
+            u = v;
+            continue;
+        }
+        const f0 = f64of(b1 - u) / f64of(b1 - p0);
+        acc += r * f0;
+        f *= 1 + acc;
+        const bv = tvBucket(iv, v);
+        const q0 = tvFirst(iv, bv) orelse return error.Invalid;
+        const q1 = tvFirst(iv, bv + 1) orelse return error.Invalid;
+        // SAS counts the whole periods as floor((f0 + m + f1) - f0) in floating
+        // point: when the sum rounds below m (m = 8, 16, 32, 64 with some
+        // f0) one whole period is taken as the trailing partial period and
+        // ADDED to the first period of the next rate. Measured: 25 such cases
+        // among 7,433 with one rate change, all reproduced by this expression
+        // with the one-epsilon guard (m = 1, 2, 4 never do it in SAS).
+        const w = (f0 + f64of(bv - bu - 1) + f64of(v - q0) / f64of(q1 - q0)) - f0;
+        const n = @floor(w + std.math.floatEps(f64));
+        f *= std.math.pow(f64, 1 + r, n);
+        acc = r * (w - n);
+        u = v;
     }
-    return f;
+    return if (continuous) @exp(acc) else f * (1 + acc);
 }
 
-/// Time value at `base` of `amount` sitting at `from`: accumulate forward when
-/// base is later, discount when base is earlier.
-pub fn timeGrow(amount: f64, from: i64, base: i64, iv: []const u8, pairs: []const Value) ?f64 {
-    if (base == from) return amount;
-    if (base > from) {
-        const f = accumFactor(iv, from, base, pairs) orelse return null;
-        return amount * f;
+/// TIMEVALUE: `amount` at `ref` taken to `base`.
+pub fn timeValue(amount: f64, ref: i64, base: i64, spec: []const u8, pairs: []const Value) TvErr!f64 {
+    if (base == ref) return amount; // SAS checks nothing else then
+    var buf: [256]TvRate = undefined;
+    const sched = tvSchedule(pairs, &buf);
+    const f = try tvFactor(spec, @min(base, ref), @max(base, ref), sched);
+    return if (base > ref) amount * f else amount / f;
+}
+
+/// SAVINGS: the balance at `base` of `count` deposits of `amount`.
+pub fn savingsValue(base: i64, init: i64, amount: f64, count: f64, dep_spec: []const u8, cmp_spec: []const u8, pairs: []const Value) TvErr!f64 {
+    if (!(count > 0) or amount < 0) return error.Invalid;
+    const dep = tvInterval(dep_spec) orelse return error.BadInterval;
+    if (!eqi(std.mem.trim(u8, cmp_spec, " "), "continuous") and tvInterval(cmp_spec) == null) return error.BadInterval;
+    if (!inDateRange(init)) return error.Invalid;
+    const n: i64 = @intFromFloat(@min(@ceil(count), 1_000_000)); // ponytail: sane cap
+    const b0 = tvBucket(dep, init);
+    var total: f64 = 0;
+    var k: i64 = 0;
+    while (k < n) : (k += 1) {
+        const d = if (k == 0) init else tvFirst(dep, b0 + k) orelse return error.Invalid;
+        if (d > base) break; // deposit dates only grow
+        total += try timeValue(amount, d, base, cmp_spec, pairs);
     }
-    const f = accumFactor(iv, base, from, pairs) orelse return null;
-    return amount / f;
+    return total;
 }
 
 /// `eval.Error!Value` for the same reason as `unary`: the arity guard aborts
@@ -8306,4 +8406,47 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectError(error.OutOfRange, intckValue("second", 0, 1e17, true));
     try t.expectEqual(@as(f64, 3333333333333333), try intckValue("second30.11", 0.75, 1e17, true));
     try t.expectEqual(@as(f64, 4482), try intnxValue("yearv", 101.0 - 1e-13, 12, .same));
+}
+
+test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-040)" {
+    const mk = struct {
+        fn pairs(comptime n: usize, v: [n]f64) [n]Value {
+            var out: [n]Value = undefined;
+            for (v, 0..) |x, i| out[i] = numV(x);
+            return out;
+        }
+    };
+    const d2000 = sasDate(2000, 1, 1);
+    const p1 = mk.pairs(2, .{ @floatFromInt(sasDate(1950, 1, 1)), 10 });
+    // calendar periods, simple interest at both ends: 31JAN2000 -> 01JAN2001, monthly
+    try t.expectApproxEqRel(@as(f64, 1095.87771899468), try timeValue(1000, sasDate(2000, 1, 31), sasDate(2001, 1, 1), "MONTH", &p1), 1e-13);
+    // the rate per period is the rate over the interval starts of the year: 53 weeks in 2000, 52 in 1999
+    try t.expectApproxEqRel(@as(f64, 1103.58036904794), try timeValue(1000, d2000, sasDate(2001, 1, 1), "WEEK", &p1), 1e-13);
+    try t.expectApproxEqRel(@as(f64, 904.675436473889), try timeValue(1000, d2000, sasDate(1999, 1, 1), "WEEK", &p1), 1e-13);
+    try t.expectApproxEqRel(@as(f64, 1105.45856402214), try timeValue(1000, d2000, sasDate(2001, 1, 1), "DAY", &p1), 1e-13); // 365 in a leap year too
+    try t.expectApproxEqRel(@as(f64, 1105.47374610994), try timeValue(1000, d2000, sasDate(2001, 1, 1), "CONTINUOUS", &p1), 1e-13);
+    try t.expectError(error.Invalid, timeValue(1000, d2000, sasDate(2001, 1, 1), "YEAR2", &p1)); // no YEAR2 start in 2000
+    try t.expectError(error.BadInterval, timeValue(1000, d2000, sasDate(2001, 1, 1), "MONTH.2", &p1));
+    try t.expectEqual(@as(f64, 1000), try timeValue(1000, d2000, d2000, "bogus", &p1));
+    // a rate change inside a period adds: 12% to 15AUG2000, then 5%
+    const p3 = mk.pairs(8, .{ @floatFromInt(sasDate(2000, 7, 1)), 20, @floatFromInt(sasDate(1990, 1, 1)), 10, @floatFromInt(sasDate(2000, 8, 15)), 5, @floatFromInt(sasDate(2000, 7, 1)), 12 });
+    try t.expectApproxEqRel(@as(f64, 1086.70832364764), try timeValue(1000, d2000, sasDate(2001, 1, 1), "MONTH", &p3), 1e-13);
+    // a shift index s acts as s-1: QTR.2 is QTR
+    try t.expectEqual(try timeValue(1000, sasDate(2000, 1, 31), sasDate(2001, 1, 1), "QTR", &p1), try timeValue(1000, sasDate(2000, 1, 31), sasDate(2001, 1, 1), "QTR.2", &p1));
+    // SAS's floating-point whole-period count: 09JUN2000 -> 10APR2001 with a change on 01MAR2001
+    const pj = mk.pairs(4, .{ @floatFromInt(sasDate(1950, 1, 1)), 10, @floatFromInt(sasDate(2001, 3, 1)), 20 });
+    const exact = (1 + 0.1 / 12.0 * 22.0 / 30.0) * std.math.pow(f64, 1 + 0.1 / 12.0, 8) * (1 + 0.2 / 12.0) * (1 + 0.2 / 12.0 * 9.0 / 30.0);
+    const sas = try timeValue(1000, sasDate(2000, 6, 9), sasDate(2001, 4, 10), "MONTH", &pj);
+    try t.expect(sas < 1000 * exact * (1 - 1e-4)); // one period added instead of compounded
+    // SAVINGS: ceil(number) deposits, the later ones at interval starts
+    const ps = mk.pairs(2, .{ @floatFromInt(d2000), 4 });
+    try t.expectApproxEqRel(@as(f64, 1094.54670910183), try savingsValue(sasDate(2005, 1, 1), d2000, 300, 2.5, "MONTH", "QUARTER", &ps), 1e-13);
+    try t.expectApproxEqRel(@as(f64, 8458.79415896917), try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &ps), 1e-13);
+    try t.expectError(error.Invalid, savingsValue(sasDate(2005, 1, 1), d2000, 300, 0, "MONTH", "QUARTER", &ps));
+    try t.expectError(error.BadInterval, savingsValue(d2000, d2000, 300, 1, "MONTH", "bogus", &ps));
+    // KNOWN RESIDUAL (D-040): the manual's five-rate example is 8665.5059376 in
+    // SAS; six of its 24 deposits differ here by one cross term each.
+    const p5 = mk.pairs(10, .{ @floatFromInt(d2000), 4, @floatFromInt(sasDate(2001, 1, 1)), 4.25, @floatFromInt(sasDate(2002, 1, 1)), 4.5, @floatFromInt(sasDate(2003, 1, 1)), 4.75, @floatFromInt(sasDate(2004, 1, 1)), 5 });
+    const b5 = try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &p5);
+    try t.expect(@abs(b5 - 8665.5059376) < 0.31 and @abs(b5 - 8665.5059376) > 0.29);
 }

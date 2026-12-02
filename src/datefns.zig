@@ -32,12 +32,10 @@ const floorI64 = fns.floorI64;
 const haversineKm = fns.haversineKm;
 const holidayDate = fns.holidayDate;
 const intervalBetween = fns.intervalBetween;
-const intnxAlign = fns.intnxAlign;
 const mvalidCompat = fns.mvalidCompat;
 const mvalidExtend = fns.mvalidExtend;
 const parseInterval = fns.parseInterval;
 const sasDate = fns.sasDate;
-const timeGrow = fns.timeGrow;
 const unknownInterval = fns.unknownInterval;
 const validInterval = fns.validInterval;
 const weekdayOf = fns.weekdayOf;
@@ -563,33 +561,29 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const amount = toNum(args[2]);
         if (isMiss(base) or isMiss(ref) or isMiss(amount)) return Value.missing;
         const iv = try toStr(ev, args[3]);
-        const r = timeGrow(amount, floorI64(ref), floorI64(base), iv, args[4..]) orelse return unknownInterval(ev, iv);
+        const r = fns.timeValue(amount, floorI64(ref), floorI64(base), iv, args[4..]) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, iv),
+            error.Invalid => domErr(ev, "TIMEVALUE"),
+        };
         return numVal(r);
     }
     if (eqi(name, "savings")) {
         // SAVINGS(base, init-deposit-date, amount, count, deposit-interval,
-        //         compound-interval, date1, rate1 <, …>): each of `count` equal
-        //         deposits (at deposit-interval starts from init-deposit-date) is
-        //         time-valued to base and summed.
+        //         compound-interval, date1, rate1 <, …>); the method is in
+        //         functions.zig `savingsValue`.
         if (args.len < 8 or args.len % 2 != 0) return badArity(ev, name, "8, 10, 12, …", args.len);
         const base = toNum(args[0]);
         const init = toNum(args[1]);
         const amount = toNum(args[2]);
         const count = toNum(args[3]);
-        if (isMiss(base) or isMiss(init) or isMiss(amount) or isMiss(count) or count < 0) return Value.missing;
+        if (isMiss(base) or isMiss(init) or isMiss(amount) or isMiss(count)) return Value.missing;
         const dep_iv = try toStr(ev, args[4]);
         const cmp_iv = try toStr(ev, args[5]);
-        const nbase = floorI64(base);
-        const n: usize = @intFromFloat(@min(count, 1_000_000)); // sane cap
-        var total: f64 = 0;
-        var k: usize = 0;
-        while (k < n) : (k += 1) {
-            const dep_date = intnxAlign(dep_iv, floorI64(init), @intCast(k), .same) orelse return unknownInterval(ev, dep_iv);
-            if (dep_date > nbase) continue; // deposits after the base date don't contribute
-            const v = timeGrow(amount, dep_date, nbase, cmp_iv, args[6..]) orelse return unknownInterval(ev, cmp_iv);
-            total += v;
-        }
-        return numVal(total);
+        const r = fns.savingsValue(floorI64(base), floorI64(init), amount, count, dep_iv, cmp_iv, args[6..]) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, if (fns.tvIntervalOk(dep_iv)) cmp_iv else dep_iv),
+            error.Invalid => domErr(ev, "SAVINGS"),
+        };
+        return numVal(r);
     }
 
     // ── time zones. This interpreter keeps wall-clock in UTC (see

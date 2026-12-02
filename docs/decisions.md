@@ -1030,3 +1030,49 @@ these caused real regressions (see D-001).
   4000, 8000, ..."; tests/corpus/date_leap4000.sas (31 lines identical to SAS).
   [files: src/calendar.zig, src/functions.zig, src/format.zig, src/io.zig,
   src/eval.zig, src/datefns.zig]
+- D-040 **TIMEVALUE AND SAVINGS USE THE METHOD MEASURED ON SAS 9.4 M9; ONE KNOWN
+  RESIDUAL WITH SEVERAL RATE CHANGES IS ACCEPTED** (2026-12-02, BUG-datefnshift;
+  coordinator's decision). The Functions Reference (pp. 1460, 1564) gives no
+  method. Measured on about 60,000 SAS values:
+  1. Compounding periods are the CALENDAR intervals (BEGINNING alignment); a
+     partial period at either end earns simple interest for its share of the
+     days of that period. (The old code counted periods back from the base
+     date: right only when both dates sit on period starts.)
+  2. Rate per period = rate / N, N = interval starts between 1 January of the
+     year of the earlier date and the next 1 January (WEEK 52 or 53, WEEKDAY
+     260..262, YEAR2 0 or 1 -> missing when 0); DAY is always 365.
+  3. A rate change inside a period splits it and the pieces ADD.
+  4. A pair with a missing date or rate, or a rate outside -99..120, is
+     ignored; the earlier date needs a rate; base = reference returns the
+     amount unchecked.
+  5. A shift index s acts as s-1 (QTR.2 is QTR, YEAR.7 compounds on 1 June;
+     1,700 values); an invalid name stays invalid. A DT prefix on a date
+     interval is ignored. CONTINUOUS is exp(sum rate * days / 365).
+  6. SAVINGS: ceil(number) deposits, the first on the initial date, the
+     others at the starts of the following deposit intervals, each taken to
+     the base date as by TIMEVALUE; number <= 0 or a negative amount is
+     missing.
+  7. SAS counts the whole periods of a rate segment in floating point,
+     floor((f0 + m + f1) - f0): when that rounds below m (m = 8, 16, 32, 64
+     with some start fractions f0) one whole period is taken as the trailing
+     partial period and ADDED to the first period of the next rate instead of
+     compounding. Reproduced exactly for ONE rate change (22,500 of 22,500
+     probed values) with a one-epsilon guard on the floor.
+  KNOWN RESIDUAL, accepted, no warning: with TWO OR MORE rate changes SAS
+  takes the positions cumulatively and the same merge happens at other
+  junctions; its exact arithmetic was not identified (best formula 19,580 of
+  19,680 probed cases). opensas then compounds where SAS adds, so the result
+  is HIGHER by at most rate1/N * rate2/N relative per affected junction
+  (below 1.4e-4 at 10% and 20% monthly; 1.1e-5, a cent per 1000, at 4% and
+  4.25% monthly). The manual's own example shows it:
+  SAVINGS("01jan2005"d, "01jan2000"d, 300, 24, "MONTH", "QUARTER",
+  "01jan2000"d, 4.00, "01jan2001"d, 4.25, "01jan2002"d, 4.50, "01jan2003"d,
+  4.75, "01jan2004"d, 5.00) is 8665.5059376 in SAS and in the manual and
+  8665.8051623 here (six of the 24 deposits, those of 01FEB, 01MAY and 01SEP,
+  differ by one cross term each). The old code gave the same 8665.8051623.
+  Do not tune a constant to that example; replace rule 7 only with an
+  arithmetic that reproduces the structured probe.
+  Check: functions.zig test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method
+  (D-040)"; tests/corpus/fin_timevalue_rules.sas (1,156 lines identical to
+  SAS).
+  [files: src/functions.zig `timeValue`/`savingsValue`, src/datefns.zig]
