@@ -1,0 +1,11 @@
+# corpus assertions
+stderr-count 2 NOTE: The MIDP option is not available with the OR option in the EXACT statement.
+stderr-count 0 NOTE: The POINT option is not available with the OR option in the EXACT statement.
+stderr-count 2 NOTE: The MIDP option is not available with the RELRISK option in the EXACT statement.
+stderr-count 1 NOTE: The POINT option is not available with the RELRISK option in the EXACT statement.
+stderr-count 1 NOTE: The MIDP option is not available with the RISKDIFF option in the EXACT statement.
+stderr-count 1 NOTE: The POINT option is not available with the RISKDIFF option in the EXACT statement.
+stderr-count 1 NOTE: The POINT option is not available with the BARNARD option in the EXACT statement.
+stderr-count 1 NOTE: The MIDP option is not available with the EQOR option in the EXACT statement.
+stderr-count 1 ERROR: The POINT option is not available with the EQOR option in the EXACT statement.
+stderr-count 10 option is not available with the

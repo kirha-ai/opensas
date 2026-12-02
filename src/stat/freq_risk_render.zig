@@ -31,9 +31,20 @@ pub const RiskColumn = struct {
 };
 const inference = @import("freq_risk_inference.zig");
 pub const BinomialAnalysis = struct { name: []const u8, null_value: f64, variance: inference.Variance, hypothesis: inference.Hypothesis, result: inference.Analysis, fallback: Section };
+/// Exact p-values and limits of the noninferiority, superiority and
+/// equivalence tests of a binomial proportion (EXACT BINOMIAL). SAS 9.4 M9
+/// lists them in the tables of the asymptotic analyses (BinomialNoninf,
+/// BinomialSup, BinomialEquivTest, BinomialEquivLimits).
+pub const BinomialExact = struct {
+    noninferiority: ?f64 = null,
+    superiority: ?f64 = null,
+    equivalence: ?[2]f64 = null,
+    limits: @import("freq_risk.zig").Interval,
+};
 pub const Binomial = struct { event: []const u8, estimate: @import("freq_risk.zig").Estimate, alpha: f64, explicit_limits: bool, limits: []const Row, analyses: []const BinomialAnalysis,
     /// Rows of the exact binomial test, listed inside the test of H0: p = p0.
-    exact_rows: []const u8 = "" };
+    exact_rows: []const u8 = "",
+    exact_tests: ?BinomialExact = null };
 pub const Report = struct { sections: []const Section = &.{}, sample_size: ?f64 = null, risk_columns: [2]?RiskColumn = @splat(null), binomial: ?Binomial = null };
 pub fn confidence(a: std.mem.Allocator, alpha: f64) Error![]const u8 {
     return std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = 100 * (1 - alpha) }, "best12."), " ");
@@ -142,16 +153,47 @@ fn renderBinomial(a: std.mem.Allocator, out: *std.ArrayList(u8), bin: Binomial) 
             const shown_se: ?f64 = if (sample or result.lower.se == null) result.lower.se else @max(result.lower.se.?, upper_se.?);
             const bounds = analysis.hypothesis.equivalence;
             const format = @import("../format.zig");
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Analysis\n\nH0: P - p0 <= Lower Margin or >= Upper Margin\nHa: Lower Margin < P - p0 < Upper Margin\n\np0 = {s}   Lower Margin = {s}   Upper Margin = {s}\n\nProportion    {s}\n\n", .{ p0, try format.bestNumW(a, bounds.lower - analysis.null_value, 12), try format.bestNumW(a, bounds.upper - analysis.null_value, 12), if (sample) "ASE (Sample)" else "ASE under H0" }));
+            const exact_equivalence: ?[2]f64 = if (bin.exact_tests) |e| e.equivalence else null;
+            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Analysis\n\nH0: P - p0 <= Lower Margin or >= Upper Margin\nHa: Lower Margin < P - p0 < Upper Margin\n\np0 = {s}   Lower Margin = {s}   Upper Margin = {s}\n\n{s}    {s}\n\n", .{ p0, try format.bestNumW(a, bounds.lower - analysis.null_value, 12), try format.bestNumW(a, bounds.upper - analysis.null_value, 12), if (exact_equivalence != null) "Proportion (P)" else "Proportion", if (sample) "ASE (Sample)" else "ASE under H0" }));
             try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}  {s}\n", .{ try number(a, bin.estimate.estimate, false), try number(a, shown_se, false) }));
             try ods.object(a, out, "BinomialEquiv");
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nTwo One-Sided Tests (TOST)\n\nTest                   Z        P-Value\n\n", .{}));
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "Lower Margin {s} Pr > Z {s}\nUpper Margin {s} Pr < Z {s}\nOverall {s}\n", .{ try number(a, result.lower.z, false), try number(a, result.lower.right, true), try number(a, result.upper.?.z, false), try number(a, result.upper.?.left, true), try number(a, result.p, true) }));
-            try ods.object(a, out, "BinomialEquivTest");
-            object = "BinomialEquivLimits";
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Limits    {s}% Confidence Limits\n\n{s} {s} {s} {s}\n", .{ try confidence(a, 2 * bin.alpha), try number(a, bounds.lower, false), try number(a, bounds.upper, false), try number(a, result.limits.lower, false), try number(a, result.limits.upper, false) }));
+            if (exact_equivalence) |tails| {
+                // The exact p-values and limits are columns of the two tables.
+                const exact = bin.exact_tests.?;
+                try out.appendSlice(a, "\nTwo One-Sided Tests (TOST)\n\nTest                   Z        P-Value         Exact P-Value\n\n");
+                try out.appendSlice(a, try std.fmt.allocPrint(a, "Lower Margin {s} Pr > Z {s} Pr >= P {s}\nUpper Margin {s} Pr < Z {s} Pr <= P {s}\nOverall {s} {s}\n", .{ try number(a, result.lower.z, false), try number(a, result.lower.right, true), try number(a, tails[0], true), try number(a, result.upper.?.z, false), try number(a, result.upper.?.left, true), try number(a, tails[1], true), try number(a, result.p, true), try number(a, @max(tails[0], tails[1]), true) }));
+                try ods.object(a, out, "BinomialEquivTest");
+                object = "BinomialEquivLimits";
+                const tost_level = try confidence(a, 2 * bin.alpha);
+                try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Limits    Asymptotic {s}% Confidence Limits    Exact {s}% Confidence Limits\n\n{s} {s} {s} {s} {s} {s}\n", .{ tost_level, tost_level, try number(a, bounds.lower, false), try number(a, bounds.upper, false), try number(a, result.limits.lower, false), try number(a, result.limits.upper, false), try number(a, exact.limits.lower, false), try number(a, exact.limits.upper, false) }));
+            } else {
+                try out.appendSlice(a, try std.fmt.allocPrint(a, "\nTwo One-Sided Tests (TOST)\n\nTest                   Z        P-Value\n\n", .{}));
+                try out.appendSlice(a, try std.fmt.allocPrint(a, "Lower Margin {s} Pr > Z {s}\nUpper Margin {s} Pr < Z {s}\nOverall {s}\n", .{ try number(a, result.lower.z, false), try number(a, result.lower.right, true), try number(a, result.upper.?.z, false), try number(a, result.upper.?.left, true), try number(a, result.p, true) }));
+                try ods.object(a, out, "BinomialEquivTest");
+                object = "BinomialEquivLimits";
+                try out.appendSlice(a, try std.fmt.allocPrint(a, "\nEquivalence Limits    {s}% Confidence Limits\n\n{s} {s} {s} {s}\n", .{ try confidence(a, 2 * bin.alpha), try number(a, bounds.lower, false), try number(a, bounds.upper, false), try number(a, result.limits.lower, false), try number(a, result.limits.upper, false) }));
+            }
         } else {
-            try renderSection(a, out, analysis.fallback);
+            const noninferiority = std.mem.startsWith(u8, analysis.name, "Noninferiority");
+            var section = analysis.fallback;
+            const exact_p: ?f64 = if (analysis.hypothesis != .greater) null else if (bin.exact_tests) |e| (if (noninferiority) e.noninferiority else e.superiority) else null;
+            if (exact_p) |p_value| {
+                // The exact p-value follows the asymptotic one and the
+                // exact limits the asymptotic limits.
+                const exact = bin.exact_tests.?;
+                const limit_level = try confidence(a, 2 * bin.alpha);
+                var rows: std.ArrayList(Row) = .empty;
+                for (section.rows) |row| {
+                    var listed = row;
+                    if (std.mem.eql(u8, row.label, "Proportion")) listed.label = "Proportion (P)";
+                    try rows.append(a, listed);
+                    if (std.mem.eql(u8, row.label, "Pr > Z")) try rows.append(a, .{ .label = "Exact Pr >= P", .values = .{ p_value, null, null, null, null }, .probability = .{ true, false, false, false, false } });
+                }
+                try rows.append(a, .{ .label = try std.fmt.allocPrint(a, "Exact {s}% Lower Conf Limit", .{limit_level}), .values = .{ exact.limits.lower, null, null, null, null } });
+                try rows.append(a, .{ .label = try std.fmt.allocPrint(a, "Exact {s}% Upper Conf Limit", .{limit_level}), .values = .{ exact.limits.upper, null, null, null, null } });
+                section.rows = rows.items;
+            }
+            try renderSection(a, out, section);
             if (analysis.hypothesis == .greater) try ods.object(a, out, if (std.mem.startsWith(u8, analysis.name, "Noninferiority")) "BinomialNoninf" else "BinomialSup");
             continue;
         }

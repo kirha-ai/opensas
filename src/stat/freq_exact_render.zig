@@ -238,10 +238,27 @@ fn simulationRows(a: A, out: *Out, family: parse.Family, sample: ?Sample, seed: 
     if (sample == null) try out.appendSlice(a, "NOTE: Monte Carlo computation did not complete within the resource limit.\n");
 }
 
+/// The Mantel-Haenszel estimate of the common odds ratio with its
+/// asymptotic and exact limits (SAS 9.4 M9 CommonOddsRatioCL).
+pub fn commonOddsLimits(a: A, out: *Out, r: strata.Common, estimate: f64, lower: ?f64, upper: ?f64, alpha: f64) Error!void {
+    const level = try @import("freq_risk_render.zig").confidence(a, alpha);
+    try out.appendSlice(a, "\nCommon Odds Ratio\n------------------------------------\n");
+    try nLine(a, out, "Mantel-Haenszel Estimate", estimate);
+    try out.appendSlice(a, "\nAsymptotic Conf Limits\n");
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), lower orelse std.math.nan(f64));
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), upper orelse std.math.nan(f64));
+    try out.appendSlice(a, "\nExact Conf Limits\n");
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), r.limits.lower);
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), r.limits.upper);
+}
 pub fn commonOdds(a: A, out: *Out, r: strata.Common, alpha: f64, options: parse.Options) Error!void {
     try out.appendSlice(a, "\nCommon Odds Ratio\n\nExact Confidence Limits\n");
     try nLine(a, out, try std.fmt.allocPrint(a, "{d}% Lower Conf Limit", .{100 * (1 - alpha)}), r.limits.lower);
     try nLine(a, out, try std.fmt.allocPrint(a, "{d}% Upper Conf Limit", .{100 * (1 - alpha)}), r.limits.upper);
+    try commonOddsTest(a, out, r, options);
+}
+/// The exact test of the common odds ratio (SAS 9.4 M9 CommonOddsRatioTest).
+pub fn commonOddsTest(a: A, out: *Out, r: strata.Common, options: parse.Options) Error!void {
     try out.appendSlice(a, "\nExact Test of H0: Common Odds Ratio = 1\n\n");
     try nLine(a, out, "Cell (1,1) Sum (S)", @floatFromInt(r.observed));
     try nLine(a, out, "Mean of S under H0", r.expected);
@@ -272,6 +289,12 @@ test "Fisher rendering distinguishes observed mass from tied POINT and missing r
     try std.testing.expectEqualStrings("0.289063", try probability(a, 37.0 / 128.0, .{ .named = "8.6" }));
 }
 
+/// The rows Zelen's test adds to the homogeneity tests of the odds ratios
+/// (SAS 9.4 M9 EqualOddsRatios).
+pub fn zelenRows(a: A, out: *Out, r: strata.Zelen, options: parse.Options) Error!void {
+    try pLine(a, out, "Zelen's Exact Test (P)", r.point, options);
+    try pLine(a, out, "Exact Pr <= P", r.p, options);
+}
 pub fn zelen(a: A, out: *Out, r: strata.Zelen, options: parse.Options) Error!void {
     try out.appendSlice(a, "\nZelen's Exact Test for Equal Odds Ratios\n\n");
     try pLine(a, out, "Zelen's Exact Test (P)", r.point, options);

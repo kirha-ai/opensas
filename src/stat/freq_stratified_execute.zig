@@ -40,6 +40,11 @@ pub const Scope = struct {
     mc_symmetry: ?[]const u8 = null,
     mc_kappa: ?[]const u8 = null,
     mc_wtkappa: ?[]const u8 = null,
+    /// Stratified exact results listed in the summary: the homogeneity
+    /// tests with Zelen's test replace the Breslow-Day table, and the
+    /// common odds ratio tables follow it.
+    exact_homogeneity: []const u8 = "",
+    exact_common: []const u8 = "",
 };
 pub const Stratum = struct {
     id: usize,
@@ -356,7 +361,10 @@ pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Optio
     const ag = options.agreement;
     const two = s.scored.matrix.rows == 2;
     const used: ?*[3]bool = if (ag.restore) null else scope.exact_used;
-    if (used != null and scope.exact_symmetry != null and s.symmetry != null and (!two or ag.null_ratio == 1)) {
+    if (used != null and scope.exact_symmetry != null and s.symmetry != null) {
+        // A null ratio other than 1 is named above the table (SAS 9.4 M9
+        // lists it as the first column).
+        if (two and ag.null_ratio != 1) try r.nullRatio(a, out, ag.null_ratio);
         try r.chiSquareExact(a, out, if (two) "McNemar's Test" else "Symmetry Test", s.symmetry, scope.exact_symmetry.?);
         used.?[0] = true;
     } else if (two) try r.mcnemar(a, out, s.symmetry, ag.null_ratio, ag.restore) else try r.chiSquare(a, out, "Symmetry Test", s.symmetry, ag.restore);
@@ -443,10 +451,13 @@ pub fn renderSummary(a: A, out: *std.ArrayList(u8), report: Report, options: p.O
             try r.ratios(a, out, report.ratios, scope.alpha);
             try ods_marks.object(a, out, "CommonRelRisks");
         }
-        if (report.breslow_day) |v| {
+        if (scope.exact_homogeneity.len > 0) {
+            try out.appendSlice(a, scope.exact_homogeneity);
+        } else if (report.breslow_day) |v| {
             try r.chiSquare(a, out, if (options.bdt) "Breslow-Day-Tarone Test for\nHomogeneity of Odds Ratios\n--------------------------" else "Breslow-Day Test for\nHomogeneity of Odds Ratios\n--------------------------", if (options.bdt) v.tarone else v.unadjusted, true);
             if (options.bdt) try ods_marks.objectLabeled(a, out, "BreslowDayTest", "Breslow-Day-Tarone Test") else try ods_marks.object(a, out, "BreslowDayTest");
         }
+        try out.appendSlice(a, scope.exact_common);
         if (options.qor) {
             try r.chiSquare(a, out, "Q Test for Homogeneity of Odds Ratios", report.qor, false);
             try ods_marks.object(a, out, "QOR");

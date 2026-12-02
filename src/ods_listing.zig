@@ -362,6 +362,9 @@ const freq_identities = [_]Identity{
     .{ .name = "SymmetryMC", .template = "Base.Freq.MCTest", .label = "Monte Carlo Exact Symmetry Test" },
     .{ .name = "KappaMC", .template = "Base.Freq.MCTest", .label = "Monte Carlo Exact Kappa Test" },
     .{ .name = "WtKappaMC", .template = "Base.Freq.MCTest", .label = "Monte Carlo Exact Weighted Kappa Test" },
+    .{ .name = "EqualOddsRatios", .template = "Base.Freq.StatFactoid", .label = "Tests for Homogeneity of Odds Ratios" },
+    .{ .name = "CommonOddsRatioCL", .template = "Base.Freq.StatFactoid", .label = "Exact Confidence Limits for the Common Odds Ratio" },
+    .{ .name = "CommonOddsRatioTest", .template = "Base.Freq.StatFactoid", .label = "Common Odds Ratio Test" },
     .{ .name = "RowScores", .template = "Base.Freq.RowColScores", .label = "Row Scores" },
     .{ .name = "ColScores", .template = "Base.Freq.RowColScores", .label = "Column Scores" },
 };

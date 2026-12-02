@@ -408,8 +408,11 @@ pub fn heterogeneity(a: A, out: *Out, value: ?k.Heterogeneity, df: ?f64, alpha: 
         if (df != null and df.? > 0) try text(a, out, "I-square is not computed because Q is 0.\n");
     }
 }
+pub fn nullRatio(a: A, out: *Out, null_ratio: f64) Error!void {
+    try pair(a, out, "Null Ratio", null_ratio, false);
+}
 pub fn mcnemar(a: A, out: *Out, result: ?k.Chi, null_ratio: f64, restore: bool) Error!void {
-    if (null_ratio != 1) try pair(a, out, "Null Ratio", null_ratio, false);
+    if (null_ratio != 1) try nullRatio(a, out, null_ratio);
     try chiSquare(a, out, "McNemar's Test", result, restore);
     if (result == null) try text(a, out, "NOTE: There are no discordant pairs.\n");
 }

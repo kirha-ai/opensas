@@ -1123,17 +1123,23 @@ fn routable(req: Request) bool {
         // The exact agreement p-values are columns of their test tables,
         // except in the layouts where they are still listed apart.
         const ag = req.stratified.agreement;
-        if (!ag.restore and ag.null_ratio == 1)
+        if (!ag.restore)
             placed.setUnion(exact_parse.Families.initMany(&.{ .agree, .mcnem, .symmetry, .kappa, .wtkappa }));
-        // The exact binomial p-values are rows of the binomial test; exact
-        // noninferiority, superiority and equivalence tests are apart.
-        if (req.risk.binomial == null or !req.risk.binomial.?.tests()) placed.insert(.binomial);
+        // The exact binomial p-values are rows of the binomial test, and
+        // the exact noninferiority, superiority and equivalence tests are
+        // in the tables of those analyses.
+        if (req.risk.binomial == null or !req.risk.binomial.?.tests() or req.exact.pformat == .default) placed.insert(.binomial);
         // The exact limits of the odds ratio, relative risk and risk
         // difference are in the SAS tables (`placeRiskLimits`); their
         // position next to the SENSPEC tables is not verified.
         const risk_limits = exact_parse.Families.initMany(&.{ .oddsratio, .relrisk, .riskdiff });
         if (req.exact.families.intersectWith(risk_limits).count() != 0 and (req.vars.len == 1 or req.risk.senspec)) return false;
         placed.setUnion(risk_limits);
+        // The stratified exact results are tables of the summary; their
+        // position next to the Tarone, Q and I-square statistics is not
+        // verified.
+        if (!req.stratified.bdt and !req.stratified.qor and !req.stratified.i2)
+            placed.setUnion(exact_parse.Families.initMany(&.{ .comor, .eqor }));
         const rest = req.exact.families.differenceWith(chi_family).differenceWith(placed);
         if (rest.count() != 0) return false;
     }
@@ -2210,6 +2216,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             if (listed_risks.binomial) |*bin| {
                 for (bin.analyses) |item| placed = placed or item.hypothesis == .equality;
                 if (placed) bin.exact_rows = rows;
+                bin.exact_tests = exact_tables.binomial_tests;
             }
             if (!placed) try body.appendSlice(a, exact_tables.apart.get(.binomial));
         }
@@ -2412,7 +2419,10 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         // table) keeps the separate listing.
                         inline for (.{ exact_parse.Family.mcnem, exact_parse.Family.symmetry, exact_parse.Family.kappa, exact_parse.Family.wtkappa }, .{ 0, 0, 1, 2 }, .{ "McNemarsTest", "SymmetryTest", "KappaTest", "WtKappaTest" }, .{ "", "SymmetryMC", "KappaMC", "WtKappaMC" }) |f, slot, object, simulated| {
                             const block = limits.apart.get(f);
-                            if (!exact_used[slot] and block.len > 0) {
+                            // EXACT WTKAPPA alone on a 2x2 table: SAS 9.4 M9
+                            // lists no kappa test and no exact test.
+                            const unlisted_kappa = f == .kappa and scored.matrix.rows == 2 and !req.exact.families.contains(.kappa) and !req.exact.families.contains(.agree);
+                            if (!exact_used[slot] and block.len > 0 and !unlisted_kappa) {
                                 try body.appendSlice(a, block);
                                 try ods_marks.object(a, &body, if (limits.mc.get(f) != null) simulated else object);
                             }
@@ -2498,9 +2508,19 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         };
     }
     if (writer) |w| try w.summary(by_row, tab.total, tab.missing, stratified, exact_strata);
+    // The stratified exact results are tables of the summary statistics;
+    // without a summary to hold them they are listed apart, before it.
+    var strata_listing: exact_public.StrataListing = .{};
+    if (!opts.noprint) {
+        if (hasStratified(req.stratified)) strata_listing = try exact_public.strataListing(a, exact_strata, stratified, req);
+        try exact_public.renderStrataApart(a, out, exact_strata, strata_listing, req);
+    }
     if (!opts.noprint and hasStratified(req.stratified)) {
         var summary: std.ArrayList(u8) = .empty;
-        try strat_exec.renderSummary(a, &summary, stratified, req.stratified, stratScope(req, opts), req.scores);
+        var summary_scope = stratScope(req, opts);
+        summary_scope.exact_homogeneity = strata_listing.homogeneity;
+        summary_scope.exact_common = strata_listing.common;
+        try strat_exec.renderSummary(a, &summary, stratified, req.stratified, summary_scope, req.scores);
         if (summary.items.len > 0) {
             try ods_marks.mark(a, out, .scope, try tableScope(a, analysis.request_number, 0));
             try out.appendSlice(a, SUMMARY_PAGE);

@@ -231,6 +231,22 @@ pub fn statement(a: std.mem.Allocator, tokens: []const lex.Token, cursor: *usize
         };
         return error.ParseError;
     }
+    // A lone BARNARD or EQOR request stops the step the same way.
+    if ((out.point or out.midp) and out.families.count() == 1 and (out.families.contains(.barnard) or out.families.contains(.eqor))) {
+        const name = if (out.families.contains(.barnard)) "BARNARD" else "EQOR";
+        inline for (.{ out.point, out.midp }, .{ "POINT", "MIDP" }) |given, option| if (given)
+            try d.report(.err, 0, "The " ++ option ++ " option is not available with the {s} option in the EXACT statement.", .{name});
+        return error.ParseError;
+    }
+    // Next to a test that has the option, SAS 9.4 M9 notes each request
+    // without it (eleven steps). The OR note is not written when RELRISK is
+    // requested as well.
+    inline for (.{ out.point, out.midp }, .{ "POINT", "MIDP" }) |given, option| if (given and !out.mc) {
+        inline for (.{ Family.oddsratio, Family.relrisk, Family.riskdiff, Family.barnard, Family.eqor }, .{ "OR", "RELRISK", "RISKDIFF", "BARNARD", "EQOR" }) |f, name| {
+            if (out.families.contains(f) and !(f == .oddsratio and out.families.contains(.relrisk)))
+                try d.report(.note, 0, "The " ++ option ++ " option is not available with the " ++ name ++ " option in the EXACT statement.", .{});
+        }
+    };
     if (out.mc and out.point) return r.fail("POINT is not available with MC");
     if (out.mc and out.midp) return r.fail("MIDP is not available with MC");
     try r.expect(.semicolon);

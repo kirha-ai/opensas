@@ -203,7 +203,44 @@ fn interval(a: A, out: *Out, name: []const u8, ci: anytype, alpha: f64) diag.Err
     const level = try @import("freq_risk_render.zig").confidence(a, alpha);
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\nExact Confidence Limits\n{s}% Lower Conf Limit  {s}\n{s}% Upper Conf Limit  {s}\n", .{ name, level, try boundText(a, ci.lower), level, try boundText(a, ci.upper) }));
 }
-fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u64, n: u64, c: exec.Config) diag.Error!void {
+/// Exact noninferiority, superiority and equivalence tests of a binomial
+/// proportion; null when none is requested. An exhausted computation is
+/// listed in `out`.
+fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u64, n: u64, c: exec.Config) diag.Error!?@import("freq_risk_render.zig").BinomialExact {
+    if (!request.noninf and !request.sup and !request.equiv) return null;
+    const exact = @import("freq_exact.zig");
+    const control = exact.Control{ .context = c.budget.context, .expired = c.budget.expired };
+    const limits = try exact.binomialOneSidedLimits(k, n, c.alpha, control);
+    if (limits == .exhausted) {
+        try renderers.testResult(a, out, "Exact Binomial Hypothesis Tests", .exhausted, c.options);
+        return null;
+    }
+    var result: @import("freq_risk_render.zig").BinomialExact = .{ .limits = .{ .lower = limits.complete.lower, .upper = limits.complete.upper } };
+    const margin = request.margin orelse [2]f64{ 0.2, 0.2 };
+    for ([_]bool{ false, true }) |superiority| {
+        if (if (superiority) !request.sup else !request.noninf) continue;
+        const p0 = request.p + (if (superiority) margin[0] else -margin[0]);
+        const tails = (try exact.binomialTailsControlled(k, n, p0, control)) orelse {
+            try renderers.testResult(a, out, "Exact Binomial Hypothesis Tests", .exhausted, c.options);
+            return null;
+        };
+        if (superiority) result.superiority = tails.right else result.noninferiority = tails.right;
+    }
+    if (request.equiv) {
+        const lower = request.p + (if (request.paired_margin) margin[0] else -margin[0]);
+        const upper = request.p + margin[1];
+        const lower_tails = try exact.binomialTailsControlled(k, n, lower, control);
+        const upper_tails = try exact.binomialTailsControlled(k, n, upper, control);
+        if (lower_tails == null or upper_tails == null) {
+            try renderers.testResult(a, out, "Exact Binomial Hypothesis Tests", .exhausted, c.options);
+            return null;
+        }
+        result.equivalence = .{ lower_tails.?.right, upper_tails.?.left };
+    }
+    return result;
+}
+/// The separate listing, kept for a PFORMAT= other than the default.
+fn binomialHypothesesApart(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u64, n: u64, c: exec.Config) diag.Error!void {
     if (!request.noninf and !request.sup and !request.equiv) return;
     const exact = @import("freq_exact.zig");
     const control = exact.Control{ .context = c.budget.context, .expired = c.budget.expired };
@@ -316,6 +353,9 @@ pub const Tables = struct {
     barnard: ?exec.Barnard = null,
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
+    /// Exact noninferiority, superiority and equivalence tests of a binomial
+    /// proportion: the caller lists them in the tables of those analyses.
+    binomial_tests: ?@import("freq_risk_render.zig").BinomialExact = null,
     /// Exact binomial test of a one-way table.
     binomial: ?@import("freq_exact_distribution.zig").Probabilities = null,
     /// Exact rows that belong inside the table of the asymptotic test
@@ -595,7 +635,11 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                 var apart: Out = .empty;
                 defer limits.apart.set(.binomial, apart.items);
                 try renderers.testResult(a, &apart, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
-                if (req.risk.binomial) |request| try binomialHypotheses(a, out, request, try @import("freq_exact.zig").wideCount(m.counts[c.event_index]), try @import("freq_exact.zig").wideCount(total), c);
+                if (req.risk.binomial) |request| {
+                    const events = try @import("freq_exact.zig").wideCount(m.counts[c.event_index]);
+                    const trials = try @import("freq_exact.zig").wideCount(total);
+                    if (options.pformat == .default) limits.binomial_tests = try binomialHypotheses(a, out, request, events, trials, c) else try binomialHypothesesApart(a, out, request, events, trials, c);
+                }
             },
             .interval => |ci| {
                 limits.odds_ratio = ci;
@@ -759,6 +803,43 @@ pub fn placeRiskLimits(a: A, d: *diag.Diagnostics, report: @import("freq_risk_re
     return result;
 }
 
+/// Listing of the stratified exact results inside the summary statistics
+/// (SAS 9.4 M9): Zelen's test joins the Breslow-Day test in one table
+/// (EqualOddsRatios, `homogeneity`), and the common odds ratio has a limits
+/// table and a test table (CommonOddsRatioCL, CommonOddsRatioTest, `common`).
+/// A text is empty when the summary cannot hold it; `renderStrataApart`
+/// then lists the result in the older separate form.
+pub const StrataListing = struct { homogeneity: []const u8 = "", common: []const u8 = "" };
+pub fn strataListing(a: A, results: @import("ods_freq_exact_strata.zig").Results, report: @import("freq_stratified_execute.zig").Report, req: anytype) diag.Error!StrataListing {
+    var listing: StrataListing = .{};
+    const ods_marks = @import("../ods_listing.zig");
+    if (req.stratified.cmh == 0 or report.matrices.len == 0 or report.negative_weights) return listing;
+    if (results.zelen) |z| if (report.breslow_day) |bd| if (!req.stratified.bdt) {
+        var out: Out = .empty;
+        try out.appendSlice(a, "\nTests for Homogeneity\nof Odds Ratios\n------------------------------\n");
+        const t = bd.unadjusted;
+        try out.appendSlice(a, try std.fmt.allocPrint(a, "{s:<27}{s:>10}\n{s:<27}{d:>10}\n{s:<27}{s:>10}\n", .{ "Breslow-Day Chi-Square", try std.fmt.allocPrint(a, "{d:.4}", .{t.statistic}), "DF", t.df, "Pr > ChiSq", try renderers.probability(a, t.p, .default) }));
+        var rows: Out = .empty;
+        try renderers.zelenRows(a, &rows, z, req.exact);
+        try out.appendSlice(a, rows.items);
+        try ods_marks.object(a, &out, "EqualOddsRatios");
+        listing.homogeneity = out.items;
+    };
+    if (results.common) |c| if (report.ratios.len > 0) if (report.ratios[0].mh) |mh| {
+        var out: Out = .empty;
+        try renderers.commonOddsLimits(a, &out, c, mh.value, mh.lower, mh.upper, req.statistics.alpha);
+        try ods_marks.object(a, &out, "CommonOddsRatioCL");
+        try renderers.commonOddsTest(a, &out, c, req.exact);
+        try ods_marks.object(a, &out, "CommonOddsRatioTest");
+        listing.common = out.items;
+    };
+    return listing;
+}
+/// The separate listing of the results `strataListing` could not place.
+pub fn renderStrataApart(a: A, out: *Out, results: @import("ods_freq_exact_strata.zig").Results, listing: StrataListing, req: anytype) diag.Error!void {
+    if (listing.common.len == 0) if (results.common) |r| try renderers.commonOdds(a, out, r, req.statistics.alpha, req.exact);
+    if (listing.homogeneity.len == 0) if (results.zelen) |r| try renderers.zelen(a, out, r, req.exact);
+}
 pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64, warnings: *StepWarnings) diag.Error!@import("ods_freq_exact_strata.zig").Results {
     var tables: @import("ods_freq_exact_strata.zig").Results = .{};
     if (!req.exact.families.contains(.comor) and !req.exact.families.contains(.eqor)) return tables;
@@ -800,13 +881,11 @@ pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, re
         switch (result) {
             .common_odds => |r| {
                 tables.common = r;
-                try renderers.commonOdds(a, out, r, req.statistics.alpha, req.exact);
             },
             // SAS families.sas: with a fixed extreme sum the conditioned
             // reference set has only one outcome; Zelen is not displayed.
             .zelen => |r| if (r.tables > 1) {
                 tables.zelen = r;
-                try renderers.zelen(a, out, r, req.exact);
             },
             .exhausted => {
                 try d.report(.warning, 0, "PROC FREQ EXACT: stratified resource limit reached", .{});
@@ -1055,7 +1134,7 @@ test "binomial hypothesis tail calculations respect the deadline after computing
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         var out: Out = .empty;
-        try binomialHypotheses(arena.allocator(), &out, request, 8, 8, config_with_clock);
+        try std.testing.expect((try binomialHypotheses(arena.allocator(), &out, request, 8, 8, config_with_clock)) == null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, "resource limit") != null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, " Analysis") == null);
     }
@@ -1375,7 +1454,9 @@ test "public EXACT zero margins retain agreement and fractional frequencies reta
     try std.testing.expect(std.mem.indexOf(u8, out, "Fisher's Exact Test") == null);
     try std.testing.expect(std.mem.indexOf(u8, out, "McNemar's Test") != null);
     const weighted = try h.run("proc freq data=d; weight w / zeros; tables r*c / noprint; exact wtkappa; run;", &d);
-    try std.testing.expect(std.mem.indexOf(u8, weighted, "Simple Kappa Coefficient") != null);
+    // SAS 9.4 M9 lists no exact test for EXACT WTKAPPA alone on a 2x2 table.
+    try std.testing.expect(std.mem.indexOf(u8, weighted, "Kappa Statistics") != null);
+    try std.testing.expect(std.mem.indexOf(u8, weighted, "Pr >= Statistic") == null);
     try std.testing.expect(std.mem.indexOf(u8, weighted, "Weighted Kappa Coefficient") == null);
     var fractional = try Harness.init(a, &.{ 1.4, 2, 3, 1.6 }, 2);
     var warnings = diag.Diagnostics.init(a);
