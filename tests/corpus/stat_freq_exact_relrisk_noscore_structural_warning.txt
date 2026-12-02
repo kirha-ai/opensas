@@ -1,0 +1,5 @@
+# corpus assertions
+stderr-count 0 ERROR:
+stderr-count 1 WARNING: PROC FREQ EXACT RELRISK: the exact confidence limits for the relative risk may differ from SAS 9.4.
+row XL_RRC1 0
+row XU_RRC1 .

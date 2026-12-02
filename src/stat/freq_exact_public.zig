@@ -267,6 +267,19 @@ fn warnRelRiskLimits(d: *diag.Diagnostics, warnings: *StepWarnings) diag.Error!v
 fn computedLimit(ci: anytype) bool {
     return computedEndpoint(ci.lower) or computedEndpoint(ci.upper);
 }
+/// NOSCORE reports 0 (or no upper limit) when the table with no events in
+/// either row is in the ordered tail: its probability tends to one as the
+/// nuisance risk tends to zero, whatever the ratio. SAS 9.4 M9 keeps the
+/// nuisance risk above about 1e-6 and then sometimes finds a root: on 90
+/// held-out tables at six alpha levels it printed a lower limit near 3e-6 in
+/// 127 of 456 such places and an upper limit between 1.0e5 and 4.6e5 in 45
+/// of 456. When the event count itself is zero both agree. Which of the
+/// places M9 fills is not reproduced (D-034), so all of them warn.
+fn noscoreStructuralDiffers(ci: anytype, row1_events: f64, row2_events: f64) bool {
+    const lower_structural = if (ci.lower) |v| v == 0 else true;
+    const upper_structural = if (ci.upper) |v| !std.math.isFinite(v) else true;
+    return (lower_structural and row1_events > 0) or (upper_structural and row2_events > 0);
+}
 fn computedEndpoint(endpoint: ?f64) bool {
     const value = endpoint orelse return false;
     return std.math.isFinite(value) and value != 0;
@@ -527,7 +540,9 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                         noted = true;
                     };
                     if (column) |ci| {
-                        if (f == .relrisk and computedLimit(ci)) try warnRelRiskLimits(d, warnings);
+                        if (f == .relrisk and (computedLimit(ci) or
+                            (req.exact.relrisk.method == .noscore and noscoreStructuralDiffers(ci, m.counts[i], m.counts[2 + i]))))
+                            try warnRelRiskLimits(d, warnings);
                         try interval(a, out, try std.fmt.allocPrint(a, "{s} (Column {d})", .{ title(f), i + 1 }), ci, c.alpha);
                     }
                 }

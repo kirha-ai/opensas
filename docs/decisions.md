@@ -672,6 +672,17 @@ these caused real regressions (see D-001).
   Check: tests/corpus/stat_freq_exact_relrisk_score_outermost.sas,
   stat_freq_exact_relrisk_score2_outermost.sas and
   stat_freq_exact_riskdiff_outermost.sas.
+  NOSCORE limits of 0 or infinity also warn when the event count they
+  belong to is positive (2026-12-02; before, a request whose limits were both
+  structural was silent). opensas reports them when the table with no events
+  in either row is in the ordered tail, as the supremum requires. M9 keeps
+  the nuisance risk above about 1e-6 and then sometimes finds a root: on the
+  90 held-out tables at six alpha levels it printed a lower limit near 3e-6
+  in 127 of 456 such places and an upper limit between 1.0e5 and 4.6e5 in 45
+  of 456 (the "6 places" above, measured properly); in the rest it is
+  structural too. Which places M9 fills depends on its search path and is
+  not reproduced, so the values stay and every such place warns.
+  Check: tests/corpus/stat_freq_exact_relrisk_noscore_structural_warning.sas.
   (b) Exact odds ratio limits (EXACT OR, also through EXACT MEASURES) and
   exact common odds ratio limits (EXACT COMOR) also differ from M9 and carry
   NO warning: the user accepts these differences. M9 stops its root search
