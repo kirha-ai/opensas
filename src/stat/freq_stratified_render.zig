@@ -302,7 +302,7 @@ test "stratified rendering keeps SAS values missing markers and selection" {
     out.clearRetainingCapacity();
     try common(a, &out, &.{.{ .method = .mantel_haenszel, .result = result }}, .{ .limits = .{} }, 0.1, "Column 1");
     try std.testing.expectEqual(@as(usize, 0), out.items.len);
-    try ordered(a, &out, .{ .statistic = 1720.5, .z = 6.443, .p_one = 0.0000001, .p_two = 0.0000002 }, true);
+    try ordered(a, &out, .{ .statistic = 1720.5, .z = 6.443, .p_one = 0.0000001, .p_two = 0.0000002 }, true, null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "1720.5000") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "<.0001") != null);
     out.clearRetainingCapacity();
