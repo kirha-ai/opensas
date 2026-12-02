@@ -213,6 +213,24 @@ pub fn statement(a: std.mem.Allocator, tokens: []const lex.Token, cursor: *usize
             } else return r.fail("unknown computation option");
         }
     }
+    // POINT and MIDP with nothing but confidence limit requests stop the
+    // step in SAS 9.4 M9 (five probes; next to a test they only get a note).
+    if ((out.point or out.midp) and out.families.count() != 0 and out.families.differenceWith(Families.initMany(&.{ .oddsratio, .relrisk, .riskdiff })).count() == 0) {
+        var names: [3][]const u8 = undefined;
+        var n: usize = 0;
+        inline for (.{ Family.oddsratio, Family.relrisk, Family.riskdiff }, .{ "OR", "RELRISK", "RISKDIFF" }) |f, name| if (out.families.contains(f)) {
+            names[n] = name;
+            n += 1;
+        };
+        inline for (.{ out.point, out.midp }, .{ "POINT", "MIDP" }) |given, option| if (given) {
+            switch (n) {
+                1 => try d.report(.err, 0, "The " ++ option ++ " option is not available with the {s} option in the EXACT statement.", .{names[0]}),
+                2 => try d.report(.err, 0, "The " ++ option ++ " option is not available with the {s} or {s} option in the EXACT statement.", .{ names[0], names[1] }),
+                else => try d.report(.err, 0, "The " ++ option ++ " option is not available with the {s}, {s} or {s} option in the EXACT statement.", .{ names[0], names[1], names[2] }),
+            }
+        };
+        return error.ParseError;
+    }
     if (out.mc and out.point) return r.fail("POINT is not available with MC");
     if (out.mc and out.midp) return r.fail("MIDP is not available with MC");
     try r.expect(.semicolon);
@@ -253,4 +271,29 @@ test "exact parser rejects MC conflicts and invalid controls through diagnostics
         try std.testing.expectError(error.ParseError, statement(a, tokens, &i, &d));
         try std.testing.expect(d.hasErrors());
     }
+}
+
+test "POINT and MIDP with only confidence limit requests are errors (SAS 9.4 M9)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Messages of real SAS 9.4 M9 for these five statements.
+    for ([_][2][]const u8{
+        .{ "or / midp;", "The MIDP option is not available with the OR option in the EXACT statement." },
+        .{ "or / point;", "The POINT option is not available with the OR option in the EXACT statement." },
+        .{ "or relrisk / midp;", "The MIDP option is not available with the OR or RELRISK option in the EXACT statement." },
+        .{ "relrisk / midp;", "The MIDP option is not available with the RELRISK option in the EXACT statement." },
+        .{ "riskdiff / point;", "The POINT option is not available with the RISKDIFF option in the EXACT statement." },
+    }) |case| {
+        var d = diag.Diagnostics.init(a);
+        const tokens = try lex.tokenize(a, case[0], &d);
+        var i: usize = 0;
+        try std.testing.expectError(error.ParseError, statement(a, tokens, &i, &d));
+        try std.testing.expectEqualStrings(case[1], d.list.items[0].message);
+    }
+    // Next to a test the step continues.
+    var d = diag.Diagnostics.init(a);
+    var i: usize = 0;
+    _ = try statement(a, try lex.tokenize(a, "fisher or / midp;", &d), &i, &d);
+    try std.testing.expect(!d.hasErrors());
 }
