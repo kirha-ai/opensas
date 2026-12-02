@@ -4,4 +4,4 @@ stderr-count 2 WARNING
 stderr-count 2 WARNING: PROC FREQ EXACT RELRISK: the exact confidence limits for the relative risk may differ from SAS 9.4.
 stderr-count 0 odds ratio may differ
 stdout-count 0 may differ from SAS
-stdout-count 5 Exact Conf Limits
+stdout-count 9 Exact Conf Limits

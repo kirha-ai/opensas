@@ -65,16 +65,6 @@ Total Sample Size = 32
 
 Statistics for Table of a by b
 
-Risk Difference (Column 1)
-Exact Confidence Limits
-95% Lower Conf Limit  -0.1132
-95% Upper Conf Limit  0.5686
-
-Risk Difference (Column 2)
-Exact Confidence Limits
-95% Lower Conf Limit  -0.5686
-95% Upper Conf Limit  0.1132
-
 Column 1 Risk Estimates
 
 Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
@@ -91,6 +81,9 @@ Statistic / Method            95% Lower CL  95% Upper CL
 Row 1                               0.2988        0.8025
 Row 2                               0.1102        0.5866
 Total                               0.2636        0.6234
+Difference                         -0.1132        0.5686
+
+Exact confidence limits for the risk difference are based on a score statistic.
 
 Column 2 Risk Estimates
 
@@ -108,22 +101,15 @@ Statistic / Method            95% Lower CL  95% Upper CL
 Row 1                               0.1975        0.7012
 Row 2                               0.4134        0.8898
 Total                               0.3766        0.7364
+Difference                         -0.5686        0.1132
+
+Exact confidence limits for the risk difference are based on a score statistic.
 
 Sample Size = 32
                         The FREQ Procedure
 
 Statistics for Table of a by b
 
-Risk Difference (Column 1)
-Exact Confidence Limits
-95% Lower Conf Limit  -0.1132
-95% Upper Conf Limit  0.5686
-
-Risk Difference (Column 2)
-Exact Confidence Limits
-95% Lower Conf Limit  -0.5686
-95% Upper Conf Limit  0.1132
-
 Column 1 Risk Estimates
 
 Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
@@ -140,6 +126,9 @@ Statistic / Method            95% Lower CL  95% Upper CL
 Row 1                               0.2988        0.8025
 Row 2                               0.1102        0.5866
 Total                               0.2636        0.6234
+Difference                         -0.1132        0.5686
+
+Exact confidence limits for the risk difference are based on a score statistic.
 
 Column 2 Risk Estimates
 
@@ -157,6 +146,9 @@ Statistic / Method            95% Lower CL  95% Upper CL
 Row 1                               0.1975        0.7012
 Row 2                               0.4134        0.8898
 Total                               0.3766        0.7364
+Difference                         -0.5686        0.1132
+
+Exact confidence limits for the risk difference are based on a score statistic.
 
 Sample Size = 32
                                       The FREQ Procedure

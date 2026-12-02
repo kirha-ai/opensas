@@ -24,16 +24,6 @@
 
 Statistics for Table of r by c
 
-Risk Difference (Column 1)
-Exact Confidence Limits
-95% Lower Conf Limit  0.1145
-95% Upper Conf Limit  0.6675
-
-Risk Difference (Column 2)
-Exact Confidence Limits
-95% Lower Conf Limit  -0.6675
-95% Upper Conf Limit  -0.1145
-
 Column 1 Risk Estimates
 
 Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
@@ -50,6 +40,15 @@ Statistic / Method            95% Lower CL  95% Upper CL
 Row 1                               0.3605        0.8088
 Row 2                               0.0564        0.3472
 Total                               0.2121        0.4877
+Difference                          0.1145        0.6675
+
+Exact confidence limits for the risk difference are based on a score statistic.
+
+Confidence Limits for the Risk Difference
+Risk Difference = 0.4333; Column 1 (c = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Exact (Score)                       0.1145        0.6675
 
 Column 2 Risk Estimates
 
@@ -67,5 +66,8 @@ Statistic / Method            95% Lower CL  95% Upper CL
 Row 1                               0.1912        0.6395
 Row 2                               0.6528        0.9436
 Total                               0.5123        0.7879
+Difference                         -0.6675       -0.1145
+
+Exact confidence limits for the risk difference are based on a score statistic.
 
 Sample Size = 50
