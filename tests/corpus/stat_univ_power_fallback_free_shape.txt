@@ -1,3 +1,5 @@
 # corpus assertions
-stderr-count 1 WARNING: UNIVARIATE: power fit did not converge (initialization_failed); no fitted curve is available
+# SAS 9.4 M9 log for this program: no curve, the WARNING and the NOTE below.
+stderr-count 1 WARNING: One or more parameters for the power function distribution cannot be estimated.
+stderr-count 1 NOTE: The power function curve was not drawn because estimates could not be computed for all parameters.
 stdout-count 0 Fitted
