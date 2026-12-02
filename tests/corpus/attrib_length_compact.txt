@@ -10,6 +10,6 @@ Variables      3
 2  c         Char    8
 3  d         Char    8
 1  n         Num     8
-Obs   n   c          d
+Obs   n   c   d
 
-  1   5          5          5
+  1   5   5   5
