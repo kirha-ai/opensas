@@ -10,6 +10,6 @@ grade_55 =Fail
 grade_65 =Pass
 grade_75 =Pass
 grade_85 =Distinction
-noother_9=  9
+noother_9=9
 noother_1=one
 vis_miss=Unscheduled

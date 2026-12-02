@@ -8,7 +8,7 @@ tag=enot2 x=23
 tag=negative x=-23
 comma2341=2341  paren23=-23  hexC4A2=50338
 implied=12.34  explicit=12.5
-charw=[  ab ] plainw=[ab ]
+charw=[ab ] plainw=[ab ]
       Patient
 Obs   ID        Week1   Week8   Week16   loss
 

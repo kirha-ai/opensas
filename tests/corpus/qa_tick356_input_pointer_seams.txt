@@ -7,11 +7,11 @@ S3 a=r3cccc  end=0
 S4 HEADER name=smith
 S4 DETAIL amt=12.5
 S4 DETAIL amt=100
-S5 a=[AB ] b=[ ]
+S5 a=[AB ] b=[  ]
 S5 a=[AB ] b=[CDEF ]
-S6 T a=[ ]
+S6 T a=[  ]
 S6 T a=[EFGH ]
-S6 M a=[ ]
+S6 M a=[  ]
 S6 M a=[EFGH ]
 S7 x=aa  y=r1
 S7 a=AA  b=BB

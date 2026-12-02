@@ -1,4 +1,4 @@
 a=ABC
 b=ABC
 c=abc
-[ABC      ]
+[ABC ]
