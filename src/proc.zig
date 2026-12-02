@@ -7318,7 +7318,8 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
         if (e < toks.len and !(isOpt(toks[e]) and atTag(toks, e + 1, .eq))) e += 1; // include the last value token
         const val = toks[k + 2 .. @min(e, toks.len)];
         if (eqi(opt, "format")) {
-            const spec: ?[]const u8 = if (val.len == 0) null else try joinFmt(arena, val);
+            // (namedWd: SAS 9.4 stores ATTRIB FORMAT=6.1 / INFORMAT=8.2 as F6.1 / F8.2 here too)
+            const spec: ?[]const u8 = if (val.len == 0) null else try namedWd(arena, try joinFmt(arena, val));
             if (all) {
                 for (ds.columns.items) |*c| c.format = spec;
             } else for (targets) |tk| if (tk.tag == .name) {
@@ -7350,7 +7351,7 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
             // NOTE-fmtnumoncharcoerce guard) — a stored informat is descriptor
             // metadata, it never re-renders a stored value, so a mismatched one
             // cannot silently coerce a later print to '.'.
-            const spec: ?[]const u8 = if (val.len == 0) null else try joinFmt(arena, val);
+            const spec: ?[]const u8 = if (val.len == 0) null else try namedWd(arena, try joinFmt(arena, val));
             if (all) {
                 for (ds.columns.items) |*c| c.informat = spec;
             } else for (targets) |tk| if (tk.tag == .name) {
@@ -11888,7 +11889,7 @@ test "PROC DATASETS MODIFY: ATTRIB _all_ INFORMAT= strips informats; LENGTH= is 
         const toks = try lex.tokenize(a, "proc datasets lib=work nolist; modify m; attrib b informat=8.2 label='Bee'; quit;", &diags);
         try runDatasets(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         const ds = lib.find("m").?;
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("b").?].informat.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("b").?].informat.?); // SAS 9.4 run: ATTRIB stores w.d as Fw.d
         try t.expectEqualStrings("Bee", ds.columns.items[ds.indexOf("b").?].label.?);
     }
     // (4) LENGTH= is not one of the three options ATTRIB takes inside DATASETS
