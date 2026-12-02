@@ -1107,6 +1107,13 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
         try flush(a, out, b);
     }
 }
+/// ODS routing of the listing (SELECT/EXCLUDE of object names, TRACE). Every
+/// table is routed the same way, with paths `Freq.TableN`, `Freq.TableMofN`
+/// and `Freq.ByGroupG.*`. The listing order of the FREQ statistics is the SAS
+/// 9.4 M9 object order (limits and tests of a risk difference follow their
+/// column's estimates; the common risk difference precedes the CMH
+/// statistics): keep it when adding a table.
+///
 /// Requests whose every listing block carries an ODS object mark, in the
 /// order SAS 9.4 M9 reports the objects. The exceptions are not identified
 /// yet: routing them would attribute their text to a neighbouring object.

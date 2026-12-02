@@ -111,14 +111,6 @@ header or function comment), with its guard and its check.
   ODS LISTING can be closed and reopened. Overall and LISTING-specific SELECT
   and EXCLUDE lists route implemented, named procedure objects. TRACE ON/OFF
   reports producer-supplied identities and BY paths for CORR and UNIVARIATE.
-  PROC FREQ routes all its tables the same way, with paths `Freq.TableN`,
-  `Freq.TableMofN`, `Freq.ByGroupG.*`: frequency, chi-square with its exact and
-  Monte Carlo rows, Fisher, measures, TEST statement, binomial, risk, trend,
-  JT, agreement, across-strata, the odds ratio, relative risk and risk
-  difference limits, COMOR/EQOR. A combination not routed yet stops with a gap
-  diagnostic under a named SELECT/EXCLUDE list or TRACE; the list is the
-  comment of `routable()` in src/stat/freq.zig. The listing order of the FREQ
-  statistics is the SAS 9.4 M9 object order: keep it when adding a table.
   The ODS OUTPUT registry in `src/ods.zig` defines which typed datasets a
   procedure can produce. An unmatched output name gives a warning and leaves
   the target dataset uncreated. A documented statistical object that still
@@ -132,11 +124,7 @@ header or function comment), with its guard and its check.
   listing selection and emit their own TRACE identities, including BY and table
   paths. Numerical ODS OUTPUT capture stays independent of graph selection.
   Embedded interpreters supply their own plot consumer. Destination rendering
-  is a separate facility. With ODS Graphics off, PROC UNIVARIATE GOUT= is the
-  explicit request for a traditional histogram: the native SVG stands in for
-  the device output and the graph is recorded as a GRSEG entry (name, type,
-  description) that DICTIONARY.CATALOGS reports. Entry contents, PROC GREPLAY
-  and GOPTIONS devices are not modelled; without GOUT= nothing is drawn.
+  is a separate facility.
   (b) **BUT INERT MUST NOT MEAN SILENT.** `isInertGlobalKw`'s doc-comment
   justifies the whole set as *"Real SAS global statements a batch interpreter
   cannot observe"*. That justification is TRUE for RUN/QUIT, GOPTIONS, SASFILE,

@@ -2,6 +2,12 @@
 //! Procedures pp.302, 423-424). A traditional graph is saved as a GRSEG entry;
 //! this build keeps the entry's identity so DICTIONARY.CATALOGS reports it.
 //!
+//! With ODS Graphics off, PROC UNIVARIATE GOUT= is the explicit request for a
+//! traditional histogram: the native SVG stands in for the device output and
+//! the graph is recorded as a GRSEG entry (name, type, description). Entry
+//! contents, PROC GREPLAY and GOPTIONS devices are not modelled; without
+//! GOUT= nothing is drawn.
+//!
 //! Entry naming follows SAS 9.4M9 (FEAT-base-stat-graphics probes): the default
 //! name is UNIVAR; a NAME= value is upper-cased, a character that is not valid
 //! in a SAS name becomes an underscore and a leading digit gains one; a name
