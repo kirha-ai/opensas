@@ -130,7 +130,8 @@ const Reader = struct {
                 if (!self.at(.name)) return self.fail("expected exact interval method");
                 const method = self.t[self.i];
                 self.i += 1;
-                opts.method = if (kw(method, "noscore")) .noscore else if (kw(method, "score")) .score else if (kw(method, "score2")) .score2 else return self.fail("unknown exact interval method");
+                // FMSCORE is accepted by SAS 9.4 M9 as SCORE (same limits and footnote).
+                opts.method = if (kw(method, "noscore")) .noscore else if (kw(method, "score") or kw(method, "fmscore")) .score else if (kw(method, "score2")) .score2 else return self.fail("unknown exact interval method");
             } else return self.fail("unknown exact risk option");
         }
         self.i += 1;

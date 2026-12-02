@@ -36,6 +36,8 @@ pub const Request = struct {
     null_raw: ?f64 = null,
     variance: ?infer.Variance = null,
     method: Method = .wald,
+    /// The correction of the test comes from CL=WALD(CORRECT) alone.
+    correct_from_cl: bool = false,
     pub fn tests(self: Request) bool {
         return self.equal or self.noninf or self.sup or self.equiv;
     }
@@ -257,6 +259,19 @@ const Reader = struct {
         var cls: std.ArrayList(CL) = .empty;
         try cls.appendSlice(self.a, req.cls);
         while (true) {
+            // BINOMIAL(CL=ALL): Agresti-Coull, Clopper-Pearson, Jeffreys, Wald
+            // and Wilson limits (SAS 9.4 M9 listing).
+            if (req.family == .binomial and self.is("all")) {
+                self.i += 1;
+                for ([_]Method{ .ac, .exact, .jeffreys, .wald, .wilson }) |method| {
+                    var pos: usize = 0;
+                    while (pos < cls.items.len and @intFromEnum(cls.items[pos].method) < @intFromEnum(method)) pos += 1;
+                    if (pos == cls.items.len or cls.items[pos].method != method) try cls.insert(self.a, pos, .{ .method = method });
+                }
+                if (!list or self.at(.rparen)) break;
+                if (self.at(.comma)) self.i += 1;
+                continue;
+            }
             var cl = CL{ .method = try self.confidenceMethod(req.family) };
             if (self.at(.lparen)) {
                 self.i += 1;

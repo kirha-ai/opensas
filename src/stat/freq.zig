@@ -121,6 +121,8 @@ pub const Request = struct {
     norow: bool = false,
     nocol: bool = false,
     list: bool = false,
+    /// LIST as written; statistics requests turn `list` off.
+    list_written: bool = false,
     line_numbers: bool = false,
     table: bool = false, // SAS legacy marker: no effect with grid or LIST (controls2 oracle).
     crosslist: bool = false,
@@ -531,7 +533,10 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 req.stratified.common.risk_newcombe = true;
             };
         };
+        req.list_written = req.list;
         req.list = stat_parse.usesList(req.list, req.statistics);
+        // BDT alone was not observed in SAS.
+        if (req.stratified.bdt and req.stratified.cmh == 0) return failGap(cx.diags, 0, "PROC FREQ: TABLES option BDT without CMH is not implemented", .{});
         if (req.risk.any() or hasStratified(req.stratified) or req.exact.families.count() > 0) req.list = false;
         req.statistics.score_type = switch (req.scores) {
             .table => .table,
@@ -2146,7 +2151,11 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
     const a = cx.arena;
     const requested_tests = exact_public.asymptoticTests(req, opts.tests.requests);
     if (tab.negative) {
-        if (!opts.noprint and !req.noprint) try renderTable(a, out, tab, req, opts, analysis.request_number);
+        // No statistics are computed, and SAS 9.4 M9 lists the table in the
+        // LIST format it had set aside for them (ODS object List).
+        var listed = req;
+        listed.list = req.list_written and tab.dimensions.len > 1;
+        if (!opts.noprint and !req.noprint) try renderTable(a, out, tab, listed, opts, analysis.request_number);
         return; // The existing BY/table path already reported the negative-weight note.
     }
     if (tab.dimensions.len == 1) {

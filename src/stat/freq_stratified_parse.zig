@@ -174,6 +174,9 @@ pub fn consumeTableOption(tokens: []const lex.Token, index: *usize, opts: *Optio
             }
             r.i += 1;
         }
+    } else if (kw(t, "bdt")) {
+        // SAS 9.4 M9 accepts BDT next to CMH like CMH(BDT).
+        next.bdt = true;
     } else if (kw(t, "printkwts") or kw(t, "printkwt")) {
         next.agreement.print_weights = true;
     } else if (kw(t, "agree")) {

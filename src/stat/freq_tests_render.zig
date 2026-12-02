@@ -68,12 +68,14 @@ pub fn goodnessOfFit(a: A, out: *Out, result: k.GoodnessOfFit, opts: parse.Optio
     };
     try text(a, out, try std.fmt.allocPrint(a, "\nChi-Square Test\nfor {s}\n\n", .{hypothesis}));
     try oneWayTest(a, out, result.pearson, exact_pearson);
+    // The warning is a footnote of the Pearson table; it says "(Asymptotic)"
+    // when that table carries the exact p-value (SAS 9.4 M9, six steps).
+    if (result.sparse and opts.warn.display) try warningFootnote(a, out, result.small_percent, if (opts.lrchi) exact_pearson != null else exact_comparison);
     if (opts.lrchi) {
         try ods_marks.object(a, out, "OneWayChiSq");
         try text(a, out, try std.fmt.allocPrint(a, "\nLikelihood Ratio Chi-Square Test\nfor {s}\n\n", .{hypothesis}));
         try oneWayTest(a, out, result.likelihood_ratio, exact_lr);
     }
-    if (result.sparse and opts.warn.display) try warningFootnote(a, out, result.small_percent, exact_comparison);
     try ods_marks.object(a, out, if (opts.lrchi) "OneWayLRChiSq" else "OneWayChiSq");
 }
 fn chiRow(a: A, out: *Out, label: []const u8, result: k.Test) Error!void {

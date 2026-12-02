@@ -71,7 +71,17 @@ const Builder = struct {
             try rows.append(self.a, .{ .label = try std.fmt.allocPrint(self.a, "{d}% Lower Conf Limit", .{100 - 200 * self.alpha}), .values = .{ result.limits.lower, null, null, null, null } });
             try rows.append(self.a, .{ .label = try std.fmt.allocPrint(self.a, "{d}% Upper Conf Limit", .{100 - 200 * self.alpha}), .values = .{ result.limits.upper, null, null, null, null } });
         }
-        const note = if (req.correct) "Continuity correction included." else "";
+        // Footnotes of SAS 9.4 M9 (24 steps). The test of H0: p = p0 names
+        // the limits it shares a table with; CL=WALD(CORRECT) alone corrects
+        // that test without a footnote; the Farrington-Manning analysis has
+        // no correction.
+        const limits_and_test = "The confidence limits and test include a continuity correction.";
+        const test_only = "The test includes a continuity correction.";
+        const note: []const u8 = if (!req.correct) "" else switch (req.family) {
+            .binomial => if (hypothesis != .equality) limits_and_test else if (req.correct_from_cl) "" else if (req.cls.len == 0) "The asymptotic confidence limits and test include a continuity correction." else "The asymptotic test includes a continuity correction.",
+            .difference => if (req.method == .fm) "" else if (hypothesis == .equality) test_only else limits_and_test,
+            else => "",
+        };
         if (req.family == .binomial) return self.add(title, subtitle, &.{"Value"}, rows.items, note);
         const stem = if (req.family == .difference) "Pdiff" else "Relrisk";
         const late = req.family != .difference;
@@ -90,10 +100,10 @@ const Builder = struct {
             const is_test = std.mem.indexOf(u8, row.label, "Margin Z") != null or std.mem.indexOf(u8, row.label, "Margin Pr") != null or std.mem.eql(u8, row.label, "Overall P-Value");
             try (if (is_test) &tests else &analysis).append(self.a, row);
         }
-        try self.add(title, subtitle, &.{"Value"}, analysis.items, note);
+        try self.add(title, subtitle, &.{"Value"}, analysis.items, if (note.len > 0) "The confidence limits include a continuity correction." else "");
         self.last().object = try std.fmt.allocPrint(self.a, "{s}Equiv", .{stem});
         self.last().late = late;
-        try self.add("Two One-Sided Tests (TOST)", "", &.{"Value"}, tests.items, "");
+        try self.add("Two One-Sided Tests (TOST)", "", &.{"Value"}, tests.items, if (note.len > 0) test_only else "");
         self.last().object = try std.fmt.allocPrint(self.a, "{s}EquivTest", .{stem});
         self.last().late = late;
     }
@@ -324,6 +334,7 @@ pub fn executeResolved(a: A, d: *diag.Diagnostics, table: Table, options: *p.Opt
             if (rows.items.len > 0) try b.intervals("Confidence Limits for the Binomial Proportion", "", rows.items);
             var test_req = req.*;
             for (req.cls) |cl| if (cl.method == .wald and cl.correct) {
+                test_req.correct_from_cl = !req.correct;
                 test_req.correct = true;
             };
             try hypotheses(&b, test_req, null, s);
