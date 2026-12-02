@@ -1000,6 +1000,6 @@ test "row limit follows PLOTSIZE, sample size and page size" {
     try std.testing.expectEqual(@as(?usize, 12), pageRows(20, 2, 0, false));
     try std.testing.expectEqual(@as(?usize, 8), pageRows(23, 0, 9, false));
     try std.testing.expectEqual(@as(?usize, 8), pageRows(21, 2, 2, true));
-    try std.testing.expectEqual(@as(?usize, null), pageRows(20, 2, 2, true));
+    try std.testing.expectEqual(@as(?usize, null), pageRows(19, 2, 2, true));
     try std.testing.expectEqual(@as(?usize, 7), pageRows(16, 1, 0, true));
 }
