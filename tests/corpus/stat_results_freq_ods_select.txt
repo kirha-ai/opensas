@@ -1,0 +1,343 @@
+select FishersExact
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Fisher's Exact Test
+----------------------------------
+Cell (1,1) Frequency (F)         9
+Left-sided Pr <= F          0.9634
+Right-sided Pr >= F         0.1426
+Table Probability (P)       0.1060
+Two-sided Pr <= P           0.2852
+exclude ChiSq
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      7 |     16
+                       |  28.13 |  21.88 |  50.00
+                       |  56.25 |  43.75 |
+                       |  64.29 |  38.89 |
+              ---------+--------+--------+
+              2        |      5 |     11 |     16
+                       |  15.63 |  34.38 |  50.00
+                       |  31.25 |  68.75 |
+                       |  35.71 |  61.11 |
+              ---------+--------+--------+
+              Total          14       18       32
+                          43.75    56.25   100.00
+
+Statistics for Table of a by b
+
+Fisher's Exact Test
+----------------------------------
+Cell (1,1) Frequency (F)         9
+Left-sided Pr <= F          0.9634
+Right-sided Pr >= F         0.1426
+Table Probability (P)       0.1060
+Two-sided Pr <= P           0.2852
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.4776    0.2849
+Kendall's Tau-b                         0.2520    0.1708
+Stuart's Tau-c                          0.2500    0.1697
+Somers' D C|R                           0.2500    0.1697
+Somers' D R|C                           0.2540    0.1721
+Pearson Correlation                     0.2520    0.1708
+Spearman Correlation                    0.2520    0.1708
+Lambda Asymmetric C|R                   0.1429    0.2645
+Lambda Asymmetric R|C                   0.2500    0.2296
+Lambda Symmetric                        0.2000    0.2150
+Uncertainty Coefficient C|R             0.0469    0.0642
+Uncertainty Coefficient R|C             0.0463    0.0635
+Uncertainty Coefficient Symmetric       0.0466    0.0639
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      2.8286        0.6656       12.0196
+Relative Risk (Column 1)        1.8000        0.7728        4.1926
+Relative Risk (Column 2)        0.6364        0.3334        1.2146
+
+Sample Size = 32
+select Measures
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.4776    0.2849
+Kendall's Tau-b                         0.2520    0.1708
+Stuart's Tau-c                          0.2500    0.1697
+Somers' D C|R                           0.2500    0.1697
+Somers' D R|C                           0.2540    0.1721
+Pearson Correlation                     0.2520    0.1708
+Spearman Correlation                    0.2520    0.1708
+Lambda Asymmetric C|R                   0.1429    0.2645
+Lambda Asymmetric R|C                   0.2500    0.2296
+Lambda Symmetric                        0.2000    0.2150
+Uncertainty Coefficient C|R             0.0469    0.0642
+Uncertainty Coefficient R|C             0.0463    0.0635
+Uncertainty Coefficient Symmetric       0.0466    0.0639
+select OneWayChiSq
+                                      The FREQ Procedure
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.0000
+DF                               1
+Pr > ChiSq                  1.0000
+                                      The FREQ Procedure
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.5000
+DF                               1
+Pr > ChiSq                  0.4795
+select CMH
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Cochran-Mantel-Haenszel Statistics (Based on Table Scores)
+Statistic    Alternative Hypothesis    DF       Value      Prob
+---------------------------------------------------------------
+        1    Nonzero Correlation       1      1.9048    0.1675
+        2    Row Mean Scores Differ    1      1.9048    0.1675
+        3    General Association       1      1.9048    0.1675
+select BreslowDayTest
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Breslow-Day Test for
+Homogeneity of Odds Ratios
+--------------------------
+Chi-Square                     0.5442
+DF                                  1
+Pr > ChiSq                     0.4607
+select Table2of1.ChiSq
+                        The FREQ Procedure
+
+Statistics for Table 2 of a by b
+Controlling for s=2
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       1      0.2540    0.6143
+Likelihood Ratio Chi-Square      1      0.2547    0.6138
+Continuity Adj. Chi-Square       1      0.0000    1.0000
+Mantel-Haenszel Chi-Square       1      0.2381    0.6256
+Phi Coefficient                         0.1260
+Contingency Coefficient                 0.1250
+Cramer's V                              0.1260
+
+WARNING: 100% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
+exclude OneWayFreqs
+                                      The FREQ Procedure
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.0000
+DF                               1
+Pr > ChiSq                  1.0000
+
+Sample Size = 32
+                                      The FREQ Procedure
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.5000
+DF                               1
+Pr > ChiSq                  0.4795
+
+Sample Size = 32
+by select ChiSq
+
+                                       s=1
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       1      2.2857    0.1306
+Likelihood Ratio Chi-Square      1      2.3477    0.1255
+Continuity Adj. Chi-Square       1      1.0159    0.3135
+Mantel-Haenszel Chi-Square       1      2.1429    0.1432
+Phi Coefficient                         0.3780
+Contingency Coefficient                 0.3536
+Cramer's V                              0.3780
+
+WARNING: 100% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
+by select ChiSq
+
+                                       s=2
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       1      0.2540    0.6143
+Likelihood Ratio Chi-Square      1      0.2547    0.6138
+Continuity Adj. Chi-Square       1      0.0000    1.0000
+Mantel-Haenszel Chi-Square       1      0.2381    0.6256
+Phi Coefficient                         0.1260
+Contingency Coefficient                 0.1250
+Cramer's V                              0.1260
+
+WARNING: 100% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
+listing exclude CrossTabFreqs
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       1      2.0317    0.1540
+Likelihood Ratio Chi-Square      1      2.0553    0.1517
+Continuity Adj. Chi-Square       1      1.1429    0.2850
+Mantel-Haenszel Chi-Square       1      1.9683    0.1606
+Phi Coefficient                         0.2520
+Contingency Coefficient                 0.2443
+Cramer's V                              0.2520
+
+Fisher's Exact Test
+----------------------------------
+Cell (1,1) Frequency (F)         9
+Left-sided Pr <= F          0.9634
+Right-sided Pr >= F         0.1426
+Table Probability (P)       0.1060
+Two-sided Pr <= P           0.2852
+
+Sample Size = 32
+select NLevels
+                     The FREQ Procedure
+
+                Number of Variable Levels
+
+           Variable    Levels
+           a                2
+           b                2
+noprint table, select KappaStatistics
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+exclude every statistics object
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      7 |     16
+                       |  28.13 |  21.88 |  50.00
+                       |  56.25 |  43.75 |
+                       |  64.29 |  38.89 |
+              ---------+--------+--------+
+              2        |      5 |     11 |     16
+                       |  15.63 |  34.38 |  50.00
+                       |  31.25 |  68.75 |
+                       |  35.71 |  61.11 |
+              ---------+--------+--------+
+              Total          14       18       32
+                          43.75    56.25   100.00
+select Freq.Table2.CrossTabFreqs
+
+                        The FREQ Procedure
+
+                        Table of a by s
+
+              a         s
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      8 |      8 |     16
+                       |  25.00 |  25.00 |  50.00
+                       |  50.00 |  50.00 |
+                       |  50.00 |  50.00 |
+              ---------+--------+--------+
+              2        |      8 |      8 |     16
+                       |  25.00 |  25.00 |  50.00
+                       |  50.00 |  50.00 |
+                       |  50.00 |  50.00 |
+              ---------+--------+--------+
+              Total          16       16       32
+                          50.00    50.00   100.00
+select RelativeRisks KappaStatistics
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Odds Ratio and Relative Risks
+
+Statistic                          Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                        2.8286        0.6656       12.0196
+Relative Risk (Column 1)          1.8000        0.7728        4.1926
+Relative Risk (Column 2)          0.6364        0.3334        1.2146
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+select RiskDiffCol2
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Column 2 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.4375      0.1240        0.1944        0.6806
+Row 2                             0.6875      0.1159        0.4604        0.9146
+Total                             0.5625      0.0877        0.3906        0.7344
+Difference                       -0.2500      0.1697       -0.5827        0.0827
+
+Difference is (Row 1 - Row 2)
+
+Column 2 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.1975        0.7012
+Row 2                               0.4134        0.8898
+Total                               0.3766        0.7364
+next step is unfiltered
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00

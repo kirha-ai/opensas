@@ -1,0 +1,11 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC FREQ listing, run.
+# Separated tables. opensas used to stop here with 'polychoric boundary information is unresolved';
+# it now publishes the value its iteration produced (rule in the src/stat/corr_polychoric.zig header). On these two tables
+# M9 PROC FREQ prints the same value. M9 PROC CORR prints -0.99999 on the first.
+row Polychoric Correlation -0.9990~5.1e-05 0.0000~5.1e-05
+row LR Chi-Square 1529.0155~5.1e-05
+row Polychoric Correlation 0.9999~5.1e-05 0.0000~5.1e-05
+row LR Chi-Square 1689.1977~5.1e-05
+row-count 2 LR Chi-Square {any}
+stderr-count 0 unresolved

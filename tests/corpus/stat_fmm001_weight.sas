@@ -1,6 +1,6 @@
 /* expect-rc: 0
  * STAT-FMM-001: WEIGHT in the binomial mixture estimation and the input
- * rules settled on SAS 9.4 (batched probes, 2026-11-29). A weight multiplies
+ * rules settled on SAS 9.4. A weight multiplies
  * each component log likelihood inside the mixture (p.3008) and the Pearson
  * term; starting values and Number of Events/Trials stay unweighted; AIC
  * counts use the frequencies. Steps: K=2 with WEIGHT; WEIGHT with an integer

@@ -4,10 +4,10 @@
  * table) and PATH parameter names (pp.1728-1729: named, `root__` ->
  * root1.., `__` and unnamed -> _Parm1.., a name equal to a variable name,
  * a list shorter than the paths), also with CORR and BY. Expected listing
- * = SAS 9.4 / SAS/STAT 15.4 run of this program (2026-11-29), except the
+ * = SAS 9.4 / SAS/STAT 15.4 run of this program, except the
  * Optimization Start gradients and Max Abs Gradient Element, where SAS
  * prints floating-point residue (~1e-15) and the exact value of the
- * saturated model is 0 (user decision 2026-11-29). Invented data.
+ * saturated model is 0 (user decision). Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 data sample;

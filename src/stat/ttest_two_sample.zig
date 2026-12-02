@@ -357,7 +357,7 @@ test "TWO_SAMPLE degenerate variance and invalid summary inputs" {
 test "TWO_SAMPLE very unequal n3 n300 independent formulas and live SAS reference" {
     // A=(1,2,3), B=(3,4,5) repeated 100 times: means 2 and 4,
     // CSS=2 and 200. Reference values independently obtained with SAS 9.4
-    // ODS TTests/Equality/ConfLimits BEST32. on 2026-11-25.
+    // ODS TTests/Equality/ConfLimits BEST32.
     const a = try fit.fromSummary(3, 2, 1, .{});
     const b = try fit.fromSummary(300, 4, @sqrt(@as(f64, 200.0 / 299.0)), .{});
     const r = try compute(a, b, .{ .cochran = true });

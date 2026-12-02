@@ -29,6 +29,7 @@ const lex = @import("lexer.zig"); // bindVars re-resolves &vars inside string to
 const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step table
 const eval = @import("eval.zig");
 const format = @import("format.zig"); // %sysfunc output-format apply + error suppression
+const sysfunc_args = @import("sysfunc_args.zig"); // %sysfunc argument types and expression evaluation
 const Pdv = @import("pdv.zig").Pdv;
 const Value = @import("value.zig").Value;
 
@@ -318,12 +319,17 @@ const State = struct {
     /// to stderr only in a real run (GAP-macroputnote); everywhere else it
     /// stays on the captured-diagnostics channel.
     plain_put: bool = false,
+    /// GAP-sysfuncmore: while a %PUT resolves its text, an ERROR that stops
+    /// the macro takes effect after the line is written (SAS writes `27 []`
+    /// in full, then stops the macro).
+    defer_stop: bool = false,
+    stop_pending: bool = false,
     mprint: bool = false,
     symbolgen: bool = false,
     mlogic: bool = false,
     /// MREPLACE | NOMREPLACE (Macro Ref ch.20 p.478, default MREPLACE):
     /// NOMREPLACE refuses to REDEFINE an already-compiled macro — the original
-    /// definition stays in effect (oracle probe 2026-10-31: the second `%macro`
+    /// definition stays in effect (oracle: the second `%macro`
     /// ERRORs, a following invocation runs the FIRST body).
     mreplace: bool = true,
     /// MCOMPILENOTE= NONE | NOAUTOCALL | ALL (ch.20 p.454, default NONE): NOTE
@@ -649,9 +655,12 @@ fn seedAutomatics(st: *State) Error!void {
     try st.setVar("sysdate9", try computeSysfunc(st.a, "putn", &.{ dtxt, "date9." }, st.diags));
     try st.setVar("sysdate", try computeSysfunc(st.a, "putn", &.{ dtxt, "date7." }, st.diags));
     const downtxt = try computeSysfunc(st.a, "putn", &.{ dtxt, "downame." }, st.diags);
-    try st.setVar("sysday", std.mem.trimEnd(u8, downtxt, " "));
-    const ttxt = try std.fmt.allocPrint(st.a, "{d}", .{functions.currentSecondOfDay()});
-    try st.setVar("systime", try computeSysfunc(st.a, "putn", &.{ ttxt, "time5." }, st.diags));
+    try st.setVar("sysday", std.mem.trim(u8, downtxt, " "));
+    // Real SAS 9.4 writes &SYSTIME as hh:mm with a leading zero (03:17), where
+    // TIME5. blank-pads the hour. The blank made %length(&systime) 4 before
+    // 10:00 and broke every `%length(&systime)=5` check for ten hours a day.
+    const second: u64 = @intCast(functions.currentSecondOfDay());
+    try st.setVar("systime", try std.fmt.allocPrint(st.a, "{d:0>2}:{d:0>2}", .{ second / 3600, second % 3600 / 60 }));
     // F12: the remaining documented automatics the macro layer can source
     // HONESTLY — CPU count and the OS env's user/host names. When the host
     // can't supply one it stays UNSEEDED so a reference warns loudly: a
@@ -2434,9 +2443,25 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     // recorded by THIS resolution, so a %put after an earlier statement's
     // error still prints.
     const diags_before = st.diags.list.items.len;
+    const outer_defer = st.defer_stop;
+    st.defer_stop = true;
     const text = try resolveText(st, try rewritePutAmpEq(st, raw));
+    st.defer_stop = outer_defer;
+    defer if (!outer_defer and st.stop_pending) {
+        st.stop_pending = false;
+        st.returning = true;
+    };
+    // GAP-sysfuncmore: SAS writes the line all the same, after the ERROR,
+    // with the failed call resolved to its error value
+    // (`%put A=[%eval(3.5)];` logs the ERROR then `A=[]`). So the line joins
+    // the diagnostics here, where it renders in order after its ERROR.
+    var own_error = false;
     for (st.diags.list.items[diags_before..]) |d| {
-        if (d.severity == .err) return if (k < src.len) k + 1 else k; // past ';'
+        if (d.severity == .err) own_error = true;
+    }
+    if (own_error) {
+        try st.diags.plainLine(try unmaskTriggers(st.a, text));
+        return if (k < src.len) k + 1 else k; // past ';'
     }
     // NOTE-putunresolvedwarn — %PUT is a CONSUMPTION POINT, and the last one:
     // whatever `&name` is still standing in the resolved text goes to the log
@@ -2730,7 +2755,7 @@ fn handleMacro(st: *State, src: []const u8, from: usize) Error!usize {
     //
     // NOMREPLACE (ch.20 p.478, GAP-macrooptfamily): redefining an
     // already-compiled macro is REFUSED — SAS's own wording, oracle probe
-    // 2026-10-31 ("ERROR: The macro M1 will not be compiled because the
+    // ("ERROR: The macro M1 will not be compiled because the
     // NOMREPLACE option is set.  Source code will be discarded until a
     // corresponding %MEND statement is encountered.") — the ORIGINAL definition
     // stays in effect and execution continues (macroErr = recoverable, so a
@@ -3609,12 +3634,29 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     // A masked &/%/',' (from %nrstr/%superq/%str) survived the split as its
     // sentinel; hand the function layer the LITERAL character (F2 — SAS unmasks
     // every quoted trigger before the call, so the real function sees true chars).
-    for (fargs.items) |*arg| arg.* = try unmaskTriggers(st.a, arg.*);
     // Whitespace-significant functions get args VERBATIM (BUG-sysfunctrim);
     // every other function gets blanks stripped per arg (SAS strips unquoted
     // argument blanks — and keyword args like attrn's attr-name need it).
+    // GAP-sysfuncmore: stripped BEFORE unmasking, so a blank quoted by %str
+    // stays: SAS 9.4 `%sysfunc(scan(a+b c+d,2,%str( )))` is c+d,
+    // `%sysfunc(upcase(%str( ab )))` is ` AB `, `%sysfunc(length(%str( ab )))`
+    // is 4 while `%sysfunc(length( ab ))` is 2.
     if (!wsSignificant(fname)) for (fargs.items) |*arg| {
         arg.* = std.mem.trim(u8, arg.*, " \t");
+    };
+    for (fargs.items) |*arg| arg.* = try unmaskTriggers(st.a, arg.*);
+    // Functions SAS does not allow through %SYSFUNC.
+    if (sysfuncForbidden(fname)) |yield| {
+        try st.diags.macroErr(0, "The function {s} referenced by %SYSFUNC, %QSYSFUNC, or %SYSCALL cannot be used within the MACRO function/call-routine interfaces.", .{try upperDup(st.a, fname)});
+        try out.appendSlice(st.a, yield);
+        return pa.end;
+    }
+    // PUT, INPUT and SYMPUT do not exist for %SYSFUNC (PUTN/PUTC, INPUTN/
+    // INPUTC and %LET stand in): SAS 9.4 reports them as not
+    // found and the call yields nothing.
+    inline for (.{ "put", "input", "symput" }) |f| if (eqi(fname, f)) {
+        try st.diags.macroErr(0, "The {s} function referenced in the %SYSFUNC or %QSYSFUNC macro function is not found.", .{try upperDup(st.a, fname)});
+        return pa.end;
     };
     // Optional %sysfunc output format after the call: `%sysfunc(fn(...), fmt.)`
     // (BUG-sysfuncfmt). Apply it to the result via putn/putc.
@@ -3622,6 +3664,25 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     var t = mrp + 1;
     while (t < inner.len and (inner[t] == ' ' or inner[t] == '\t')) t += 1;
     if (t < inner.len and inner[t] == ',') fmt = std.mem.trim(u8, inner[t + 1 ..], " \t");
+    // BUG-sysfuncifc: an argument the function declares NUMERIC is a %SYSEVALF
+    // expression (`ifc(2=2,yes,no)` is yes, `abs(1-3)` is 2); see
+    // sysfunc_args.zig for the SAS runs. A numeric argument that does not
+    // evaluate to a number is the two-line SAS ERROR and the call yields `.`
+    // (nothing for a character function).
+    for (fargs.items, 0..) |*arg, i| {
+        const kind = sysfunc_args.kindOf(fname, i);
+        if (kind == .char) continue;
+        const tr = std.mem.trim(u8, arg.*, " \t");
+        if (plainNumber(tr)) continue;
+        if (sysfunc_args.evalNumeric(tr)) |x| {
+            arg.* = if (std.math.isNan(x)) "." else try std.fmt.allocPrint(st.a, "{d}", .{x});
+        } else if (kind == .num) {
+            try st.diags.macroErr(0, "Argument {d} to function {s} referenced by the %SYSFUNC or %QSYSFUNC macro function is not a number.", .{ i + 1, try upperDup(st.a, fname) });
+            try st.diags.macroErr(0, "Invalid arguments detected in %SYSCALL, %SYSFUNC, or %QSYSFUNC argument list.  Execution of %SYSCALL statement or %SYSFUNC or %QSYSFUNC function reference is terminated.", .{});
+            if (!sysfunc_args.returnsChar(fname)) try out.append(st.a, '.');
+            return pa.end;
+        }
+    }
     var result = try computeSysfunc(st.a, fname, fargs.items, st.diags);
     if (fmt.len > 0) {
         const put_fn: []const u8 = if (fmt[0] == '$') "putc" else "putn";
@@ -3640,14 +3701,17 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         // owns, so it has to be given back exactly as it was found.
         const prev_nofmterr = format.nofmterr();
         format.setNoFmtErr(true);
-        result = try computeSysfunc(st.a, put_fn, &.{ raw, fmt }, st.diags);
+        result = try computeSysfunc(st.a, put_fn, &.{ raw, try sysfuncDefaultWidth(st.a, fmt) }, st.diags);
         format.setNoFmtErr(prev_nofmterr);
         // A NAMED format that left the value unchanged fell back = unsupported.
         // ponytail: may also fire for a supported named numeric format (best8.)
         // whose output matches the raw digits; exact support-detection belongs to
         // part (b) in format.zig — this is a non-fatal log line, not behavior.
+        // $CHAR, $ and $F return the value itself: unchanged text is not a
+        // sign of an unsupported format there.
         const spec = format.parseSpec(fmt);
-        if (spec.name.len > 0 and
+        const identity = spec.is_char and (eqi(spec.name, "char") or eqi(spec.name, "f"));
+        if (spec.name.len > 0 and !identity and
             std.mem.eql(u8, std.mem.trim(u8, result, " "), std.mem.trim(u8, raw, " ")))
         {
             try st.diags.warn(0, "%sysfunc: format {s} not supported — using unformatted value", .{fmt});
@@ -3658,6 +3722,44 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     // Plain %sysfunc returns the result unmasked (SAS does not quote it).
     try out.appendSlice(st.a, if (quote) try maskTriggers(st.a, result) else result);
     return pa.end;
+}
+
+/// What a function SAS rejects inside %SYSFUNC yields (`.` or nothing), or
+/// null for an allowed function. SAS 9.4: MISSING, DIF and DIM give `.`;
+/// LAG, VNAME, RESOLVE and SYMGET give nothing.
+/// ponytail: only the functions run against SAS are listed.
+fn sysfuncForbidden(fname: []const u8) ?[]const u8 {
+    inline for (.{ "missing", "dif", "dim" }) |f| if (eqi(fname, f)) return ".";
+    inline for (.{ "lag", "vname", "resolve", "symget" }) |f| if (eqi(fname, f)) return "";
+    return null;
+}
+
+/// %SYSFUNC applies an output format at the format's DEFAULT width when none
+/// is written, not at the value's length: SAS 9.4
+/// `%sysfunc(ifc(1,yes,no),$upcase.)` is `YES     `, a 12-character value
+/// under `$upcase.` is cut to 8, `$quote.` gives `"abc"   `, and `$.`,
+/// `$revers.`, `$reverj.` give one character; `$char.` keeps the value.
+/// ponytail: only these character formats were run; others are unchanged.
+fn sysfuncDefaultWidth(a: std.mem.Allocator, fmt: []const u8) Error![]const u8 {
+    if (fmt.len < 2 or fmt[0] != '$' or fmt[fmt.len - 1] != '.') return fmt;
+    const name = fmt[1 .. fmt.len - 1];
+    const w: usize = if (eqi(name, "upcase") or eqi(name, "quote")) 8 else if (name.len == 0 or eqi(name, "revers") or eqi(name, "reverj")) 1 else return fmt;
+    return std.fmt.allocPrint(a, "${s}{d}.", .{ name, w });
+}
+
+/// An argument sysfuncDispatch already reads as a number without evaluation:
+/// a numeric constant, a missing value, or a date/time literal.
+fn plainNumber(tr: []const u8) bool {
+    if (std.mem.eql(u8, tr, ".") or Value.parseSpecialMissing(tr) != null) return true;
+    if (macroDateLiteral(tr) != null) return true;
+    // Zig's parseFloat also reads `0x10`, `inf`, `nan` and `1_0`, which SAS
+    // rejects as numbers; those go to the evaluator, which rejects them too.
+    for (tr) |c| switch (c) {
+        '0'...'9', '.', '+', '-', 'e', 'E' => {},
+        else => return false,
+    };
+    _ = std.fmt.parseFloat(f64, tr) catch return false;
+    return true;
 }
 
 /// Index of the ')' that matches the '(' at `lp` (balanced); s.len if unbalanced.
@@ -3696,6 +3798,10 @@ fn splitTopArgs(a: std.mem.Allocator, s: []const u8, list: *std.ArrayList([]cons
     var start: usize = 0;
     var k: usize = 0;
     while (k < s.len) : (k += 1) {
+        // ponytail: a comma inside a quoted string still splits (SAS:
+        // `%sysfunc(ifn("a,b"="a,b",1,2))` is 1). Pairing quotes here would
+        // break `%sysfunc(tranwrd(&s,%str(%'),%str(%'%')))`, whose quotes
+        // reach this point unmasked; it needs %STR to mask quotes first.
         if (s[k] == '(') {
             depth += 1;
         } else if (s[k] == ')') {
@@ -3721,9 +3827,17 @@ fn computeSysfunc(a: std.mem.Allocator, fname: []const u8, args: []const []const
     if (eqi(fname, "substr")) return computeMacroFn(a, .substr, args);
     if (eqi(fname, "index")) return computeMacroFn(a, .index, args);
     if (eqi(fname, "scan")) return computeMacroFn(a, .scan, args);
-    if (eqi(fname, "length")) return std.fmt.allocPrint(a, "{d}", .{std.mem.trimEnd(u8, s, " ").len});
+    // The argument arrives without its unquoted blanks; a %str-quoted blank
+    // counts (SAS: length(%str( ab )) is 4, length(%str( )) of a blank is 1).
+    if (eqi(fname, "length")) return std.fmt.allocPrint(a, "{d}", .{@max(s.len, 1)});
     if (eqi(fname, "strip")) return std.mem.trim(u8, s, " \t");
-    if (eqi(fname, "left")) return std.mem.trimStart(u8, s, " \t");
+    if (eqi(fname, "left")) { // SAS: left(%str( ab )) is `ab  ` — the blanks move to the end
+        const body = std.mem.trimStart(u8, s, " \t");
+        const o = try a.alloc(u8, s.len);
+        @memcpy(o[0..body.len], body);
+        @memset(o[body.len..], ' ');
+        return o;
+    }
     if (eqi(fname, "trim")) return std.mem.trimEnd(u8, s, " \t");
     if (eqi(fname, "compress")) {
         if (args.len >= 3) return sysfuncDispatch(a, fname, args, diags); // modifier form (kd/s/…) → real COMPRESS
@@ -3768,7 +3882,11 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     const vals = try a.alloc(Value, args.len);
     for (args, 0..) |arg, i| {
         const trimmed = std.mem.trim(u8, arg, " \t");
-        if (macroDateLiteral(trimmed)) |dnum| {
+        // A CHARACTER argument is literal text even when it looks like a
+        // number: SAS `%sysfunc(reverse(010))` is 010 (BUG-sysfuncifc).
+        if (sysfunc_args.kindOf(fname, i) == .char) {
+            vals[i] = .{ .str = arg };
+        } else if (macroDateLiteral(trimmed)) |dnum| {
             vals[i] = .{ .num = dnum };
         } else vals[i] = if (std.mem.eql(u8, trimmed, "."))
             Value.missing // bare `.` is a numeric missing (BUG-sysfuncmissingdot)
@@ -3802,7 +3920,7 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     }
     // BUG-badaritywrongtype: dispatch now aborts the DATA step on a wrong-arity
     // call, but the %SYSFUNC boundary must keep real SAS's macro semantics —
-    // SAS 9.4 reference (2026-10-31): `%put x=%sysfunc(abs(1,2));` logs "ERROR: The
+    // SAS 9.4 reference: `%put x=%sysfunc(abs(1,2));` logs "ERROR: The
     // function ABS referenced by the %SYSFUNC or %QSYSFUNC macro function has
     // too many arguments." and STILL runs later steps (`data _null_; put
     // 'stepran';` printed, rc 2). So the swallow stays, but the hard step error
@@ -3810,10 +3928,16 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     // steps would be syntax-check-skipped) and the yield is missing — the old
     // soft path's render (bestNum(NaN) = "."), which the oracle prints too.
     // OutOfMemory records no .err diagnostic; leave the list untouched for it.
+    const errs_before = diags.list.items.len;
     const r = functions.dispatch(&ev, fname, vals) catch |derr| {
         if (derr != error.OutOfMemory) diags.recoverLastErr();
         return ".";
     };
+    // A function opensas does not have yields nothing, as an unknown function
+    // does in SAS (`%put y=[%sysfunc(nosuchfn(1))];` is `y=[]`), not `.`.
+    for (diags.list.items[errs_before..]) |d| {
+        if (d.severity == .err and std.mem.endsWith(u8, d.message, "() is not supported yet")) return "";
+    }
     return switch (r) {
         .str => |s| s,
         // SAS default: a numeric %sysfunc result renders through BEST12. (its
@@ -3854,201 +3978,50 @@ fn handleSysevalf(st: *State, src: []const u8, from: usize, out: *std.ArrayList(
         try st.diags.macroErr(0, "%SYSEVALF function has no expression to evaluate.", .{});
         return pa.end;
     }
-    var fp = FloatParser{ .s = resolved };
-    const v = fp.cmpr();
-    // QA tick377 F3: anything the float grammar left unconsumed used to be
-    // SILENTLY DROPPED — `%sysevalf(1.5 ^= 2.5)` returned 1.5, the left
-    // operand, exit 0 (D-002's worst class: `%if %sysevalf(&x > &lim)` was
-    // true whenever &x was non-zero). Loud now, in two D-009 classes: a
-    // LOGICAL operator SAS supports in %SYSEVALF but the float grammar lacks
-    // (and/or/not words, & | and bare ^ ~ \xC2\xAC) is an opensas GAP → rc 2;
-    // anything else — including `in`, which SAS ITSELF rejects in %SYSEVALF
-    // (Restriction, printed p.353) — is the user's own invalid expression →
-    // rc 1. The value is still emitted (as %EVAL does on its parse errors),
-    // with the same stop-the-macro pair (p.162, BUG-macroerrnostop).
-    fp.ws();
-    if (fp.i < resolved.len) {
-        const rest = std.mem.trim(u8, resolved[fp.i..], " \t\r\n");
-        const gap = switch (rest[0]) {
-            '&', '|', '^', '~' => true,
-            0xC2 => rest.len > 1 and rest[1] == 0xAC,
-            else => blk: {
-                var j: usize = 0;
-                while (j < rest.len and std.ascii.isAlphabetic(rest[j])) j += 1;
-                const op = wordOp(rest[0..j]) orelse break :blk false;
-                break :blk op == .and_ or op == .or_ or op == .not_;
-            },
-        };
-        try st.diags.macroErr(0, "%SYSEVALF: invalid or unsupported operator in '{s}'", .{try unmaskTriggers(st.a, rest)});
-        if (gap) diag.markGap();
-        try stopMacro(st);
+    // GAP-sysfuncmore: one evaluator for %SYSEVALF and %SYSFUNC numeric
+    // arguments (sysfunc_args.zig). SAS 9.4 runs for everything
+    // below. An operand that stands alone comes back as written
+    // (`%sysevalf(1e-7)` is 1e-7, `%sysevalf(005.50)` is 005.50).
+    const expr = std.mem.trim(u8, try unmaskTriggers(st.a, resolved), " \t\r\n");
+    if (type_text.len == 0 and sysfunc_args.isPlainLiteral(expr)) {
+        try out.appendSlice(st.a, expr);
+        return pa.end;
     }
-    // BUG-sysevalfmissingzero: a missing operand is NaN inside FloatParser and
-    // PROPAGATES through arithmetic (Macro Language Reference printed pp.353-354:
-    // `%sysevalf(10+.)` returns `.`; CEIL/FLOOR/INTEGER "an expression with a
-    // missing value produces a missing value") — never coerced to 0. BOOLEAN is
-    // the one conversion that maps missing to 0 (p.353: "0 if the result of the
-    // expression is 0 or missing", `%sysevalf(10+.,boolean)` returns 0). SAS's
-    // float model has no NaN distinct from missing, so any NaN — missing operand
-    // or invalid op like (-1)**0.5 — renders as `.`. p.353 says CEIL also emits
-    // "a message noting that fact" but never quotes it — DOC-SILENT, not invented.
-    const r: f64 = if (eqi(type_text, "integer") or eqi(type_text, "int")) @trunc(v) else if (eqi(type_text, "ceil")) @ceil(v) else if (eqi(type_text, "floor")) @floor(v) else if (eqi(type_text, "boolean")) (if (v != 0 and !std.math.isNan(v)) 1 else 0) else v;
-    if (std.math.isNan(r))
-        try out.append(st.a, '.')
-    else if (r == @trunc(r) and @abs(r) < 1e15)
-        try out.print(st.a, "{d}", .{@as(i64, @intFromFloat(r))})
-    else
-        try out.print(st.a, "{d}", .{r});
+    const res = sysfunc_args.evaluate(expr);
+    const v = res.value orelse {
+        // A character operand outside a comparison, or no operator between
+        // two operands. Nothing is emitted and a running macro stops.
+        try st.diags.macroErr(0, "A character operand was found in the %EVAL function or %IF condition where a numeric operand is required. The condition was: {s} ", .{expr});
+        try stopMacro(st);
+        return pa.end;
+    };
+    if (res.divzero) try st.diags.note(0, "Division by zero in %SYSEVALF is invalid.", .{});
+    if (res.missing_op) try st.diags.note(0, "Missing values were generated as a result of performing an operation on missing values during %SYSEVALF expression evaluation.", .{});
+    if (res.overflow) try st.diags.note(0, "A number has become too large in %SYSEVALF evaluation.", .{});
+    // Conversion types. INTEGER/CEIL/FLOOR carry the 1e-12 fuzz of the INT,
+    // CEIL and FLOOR functions (`%sysevalf(3-1e-12,integer)` is 3, 3-1e-11
+    // gives 2) and reject a missing value; BOOLEAN maps missing to 0.
+    const Conv = enum { none, integer, ceil, floor, boolean };
+    var conv: Conv = .none;
+    if (type_text.len > 0) {
+        if (eqi(type_text, "integer") or eqi(type_text, "int")) conv = .integer else if (eqi(type_text, "ceil")) conv = .ceil else if (eqi(type_text, "floor")) conv = .floor else if (eqi(type_text, "boolean")) conv = .boolean else try st.diags.macroErr(0, "Unknown %SYSEVALF conversion operand '{s}' specified; conversion is terminated.", .{try upperDup(st.a, type_text)});
+    }
+    const miss = std.math.isNan(v);
+    if (miss and (conv == .integer or conv == .ceil or conv == .floor))
+        try st.diags.macroErr(0, "%SYSEVALF detected a missing value during the conversion operation requested; conversion is terminated.", .{});
+    const r: f64 = if (miss) (if (conv == .boolean) 0 else v) else switch (conv) {
+        .none => v,
+        .integer => if (v >= 0) @floor(v + 1e-12) else @ceil(v - 1e-12),
+        .ceil => @ceil(v - 1e-12),
+        .floor => @floor(v + 1e-12),
+        .boolean => if (v != 0) 1 else 0,
+    };
+    // The result is written as BEST32. writes it: 1/3 is 0.33333333333333,
+    // 1e20/3 is 33333333333333331968, 1/3e5 is 3.3333333333333E-6.
+    try out.appendSlice(st.a, if (std.math.isNan(r)) "." else try format.bestNumW(st.a, r + 0.0, 32));
     return pa.end;
 }
 
-/// A tiny recursive-descent float evaluator for `%sysevalf`.
-const FloatParser = struct {
-    s: []const u8,
-    i: usize = 0,
-
-    fn ws(self: *FloatParser) void {
-        while (self.i < self.s.len and (self.s[self.i] == ' ' or self.s[self.i] == '\t' or self.s[self.i] == '\r' or self.s[self.i] == '\n')) self.i += 1;
-    }
-    /// QA tick377 F3: ONE optional comparison above the additive level (the
-    /// same single-comparison level %EVAL's cmp() has), yielding 1/0. The
-    /// layer was ABSENT, so every comparison operator was silently dropped
-    /// and the left operand came back — while the dictionary entry's own
-    /// summary says %SYSEVALF "Evaluates arithmetic AND LOGICAL expressions
-    /// using floating-point arithmetic" (Macro Language Reference printed
-    /// p.352), and printed p.91: "You must use the %SYSEVALF function to
-    /// evaluate logical expressions containing floating-point or missing
-    /// values" — comparisons are this function's documented reason to exist.
-    /// Shares %EVAL's Cmp enum and Table 6.3 spelling set (matchCmpOp); the
-    /// compare ACTION is f64 here, deliberately — cmpVals' int-exact /
-    /// text-fallback semantics are %EVAL's, not floating-point.
-    fn cmpr(self: *FloatParser) f64 {
-        const l = self.expr();
-        self.ws();
-        const m = matchCmpOp(self.s, self.i) orelse return l;
-        self.i += m.n;
-        const r = self.expr();
-        // Missing in a COMPARISON does not propagate: printed pp.91-92 (the
-        // COMPFLT macro) pin it as the SMALLEST value — "-.1 is greater than .",
-        // "0 is greater than ." — so compare as -inf and yield 1/0, never `.`.
-        // `. = .` itself is DOC-SILENT; -inf = -inf holds, matching SAS's
-        // missing-equals-missing DATA-step semantics.
-        const lm = if (std.math.isNan(l)) -std.math.inf(f64) else l;
-        const rm = if (std.math.isNan(r)) -std.math.inf(f64) else r;
-        const b = switch (m.c) {
-            .eq => lm == rm,
-            .ne => lm != rm,
-            .lt => lm < rm,
-            .le => lm <= rm,
-            .gt => lm > rm,
-            .ge => lm >= rm,
-        };
-        return if (b) 1 else 0;
-    }
-    fn expr(self: *FloatParser) f64 {
-        var v = self.term();
-        while (true) {
-            self.ws();
-            if (self.i >= self.s.len) break;
-            const c = self.s[self.i];
-            if (c == '+') {
-                self.i += 1;
-                v += self.term();
-            } else if (c == '-') {
-                self.i += 1;
-                v -= self.term();
-            } else break;
-        }
-        return v;
-    }
-    fn term(self: *FloatParser) f64 {
-        var v = self.factor();
-        while (true) {
-            self.ws();
-            if (self.i >= self.s.len) break;
-            const c = self.s[self.i];
-            if (c == '*') {
-                self.i += 1;
-                v *= self.factor();
-            } else if (c == '/') {
-                self.i += 1;
-                const d = self.factor();
-                // The div-by-zero guard's silent 0 is pre-existing (doc-silent),
-                // but it must not EAT a missing: `./0` stays missing like any op.
-                v = if (d != 0) v / d else if (std.math.isNan(v)) v else 0;
-            } else break;
-        }
-        return v;
-    }
-    fn factor(self: *FloatParser) f64 {
-        self.ws();
-        if (self.i >= self.s.len) return 0;
-        const c = self.s[self.i];
-        if (c == '-') {
-            self.i += 1;
-            return -self.factor(); // binds LOOSER than `**`: -2**2 = -(2**2) = -4
-        }
-        if (c == '+') {
-            self.i += 1;
-            return self.factor();
-        }
-        return self.powP();
-    }
-    /// `**` exponentiation (BUG-macropow — used to parse as `* <garbage>` → 0).
-    /// Right-associative; the exponent may itself be signed (2**-1 = 0.5).
-    fn powP(self: *FloatParser) f64 {
-        var v = self.primary();
-        self.ws();
-        if (self.i + 1 < self.s.len and self.s[self.i] == '*' and self.s[self.i + 1] == '*') {
-            self.i += 2;
-            v = std.math.pow(f64, v, self.factor());
-        }
-        return v;
-    }
-    fn primary(self: *FloatParser) f64 {
-        self.ws();
-        if (self.i >= self.s.len) return 0;
-        const c = self.s[self.i];
-        if (c == '(') {
-            self.i += 1;
-            const v = self.cmpr(); // parens carry a FULL expression, comparison included (%EVAL parity)
-            self.ws();
-            if (self.i < self.s.len and self.s[self.i] == ')') self.i += 1;
-            return v;
-        }
-        // A quoted date/time literal, e.g. %sysevalf('15JAN2020'd) — convert to its
-        // SAS numeric before the digit scan (BUG-macrodateliteral).
-        if (c == '\'' or c == '"') {
-            if (std.mem.indexOfScalarPos(u8, self.s, self.i + 1, c)) |close| {
-                var j = close + 1;
-                while (j < self.s.len and std.ascii.isAlphabetic(self.s[j])) j += 1;
-                if (macroDateLiteral(self.s[self.i..j])) |v| {
-                    self.i = j;
-                    return v;
-                }
-            }
-        }
-        const start = self.i;
-        while (self.i < self.s.len and (std.ascii.isDigit(self.s[self.i]) or self.s[self.i] == '.')) self.i += 1;
-        // scientific notation `e`/`E`[+/-]digits — consumed only when a valid
-        // exponent actually follows, so a trailing identifier isn't swallowed
-        // (BUG-sysevalfsci: the scan used to stop at `e`, reading 1e10 as 1).
-        if (self.i < self.s.len and (self.s[self.i] == 'e' or self.s[self.i] == 'E')) {
-            var j = self.i + 1;
-            if (j < self.s.len and (self.s[j] == '+' or self.s[j] == '-')) j += 1;
-            if (j < self.s.len and std.ascii.isDigit(self.s[j])) {
-                while (j < self.s.len and std.ascii.isDigit(self.s[j])) j += 1;
-                self.i = j;
-            }
-        }
-        const tok = self.s[start..self.i];
-        // A bare `.` is a SAS MISSING value (printed pp.353-354), NOT 0 — carried
-        // as NaN so IEEE propagates it through every arithmetic op. `.5`/`1.`
-        // still parse as numbers (the token isn't exactly ".").
-        if (std.mem.eql(u8, tok, ".")) return std.math.nan(f64);
-        return std.fmt.parseFloat(f64, tok) catch 0;
-    }
-};
 
 /// `%if cond %then A; [%else B;]` — expand the taken branch only.
 fn handleIf(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) Error!usize {
@@ -4467,7 +4440,8 @@ fn evalCond(st: *State, text: []const u8) Error!bool {
 fn stopMacro(st: *State) Error!void {
     if (st.macro_call_depth == 0) return; // open code: nothing to unwind (GH#4)
     try st.diags.macroErr(0, "The macro will stop executing.", .{});
-    st.returning = true;
+    // A %PUT finishes resolving its own line first (handlePut).
+    if (st.defer_stop) st.stop_pending = true else st.returning = true;
 }
 
 /// The loud parse-error checks %EVAL and %IF share (BUG-minoperatoropt): a
@@ -4540,7 +4514,15 @@ fn handleEval(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8))
         if (depth == 0) break;
     }
     const resolved = try resolveText(st, src[cs..i]);
-    try out.print(st.a, "{d}", .{try evalResolvedInt(st, resolved)});
+    // GAP-sysfuncmore: a %EVAL that raises an ERROR resolves to nothing, not
+    // 0 (SAS 9.4: `%put A=[%eval(3.5)];` is `A=[]`, likewise
+    // `%eval(abc+1)` and `%eval(1/0)`).
+    const errs_before = st.diags.list.items.len;
+    const value = try evalResolvedInt(st, resolved);
+    for (st.diags.list.items[errs_before..]) |d| {
+        if (d.severity == .err) return if (i < src.len) i + 1 else i;
+    }
+    try out.print(st.a, "{d}", .{value});
     return if (i < src.len) i + 1 else i; // past ')'
 }
 
@@ -4733,40 +4715,6 @@ fn wordOp(w: []const u8) ?EOp {
     if (eqi(w, "gt")) return .gt;
     if (eqi(w, "ge")) return .ge;
     return null;
-}
-
-/// One comparison operator of Table 6.3 at `s[i]`, the same spelling set
-/// %EVAL's tokenizeEval munches: `=` `<` `>` `<=` `>=` `^=` `~=` `\xC2\xAC=`
-/// and the word forms EQ/NE/LT/LE/GT/GE (the word scan is alphanumeric, so a
-/// glued `ne2` is an operand, never an operator — tokenizeEval agrees). Bare
-/// `^`/`~`/`\xC2\xAC` are prefix NOT, not comparisons: null. %SYSEVALF's
-/// FloatParser is the caller; tokenizeEval keeps its own switch because it
-/// also owns `in`/MINOPERATOR and the int-vs-text token split, which the
-/// float grammar deliberately lacks — the SHARE LINE is spellings + the Cmp
-/// enum, not the tokenizer and not the compare action.
-fn matchCmpOp(s: []const u8, i: usize) ?struct { c: Cmp, n: usize } {
-    if (i >= s.len) return null;
-    switch (s[i]) {
-        '=' => return .{ .c = .eq, .n = 1 },
-        '<' => return if (i + 1 < s.len and s[i + 1] == '=') .{ .c = .le, .n = 2 } else .{ .c = .lt, .n = 1 },
-        '>' => return if (i + 1 < s.len and s[i + 1] == '=') .{ .c = .ge, .n = 2 } else .{ .c = .gt, .n = 1 },
-        '^', '~' => return if (i + 1 < s.len and s[i + 1] == '=') .{ .c = .ne, .n = 2 } else null,
-        0xC2 => return if (i + 2 < s.len and s[i + 1] == 0xAC and s[i + 2] == '=') .{ .c = .ne, .n = 3 } else null,
-        else => {},
-    }
-    var j = i;
-    while (j < s.len and std.ascii.isAlphanumeric(s[j])) j += 1;
-    const op = wordOp(s[i..j]) orelse return null;
-    const c: Cmp = switch (op) {
-        .eq => .eq,
-        .ne => .ne,
-        .lt => .lt,
-        .le => .le,
-        .gt => .gt,
-        .ge => .ge,
-        else => return null, // and/or/not are logicals, not comparisons
-    };
-    return .{ .c = c, .n = j - i };
 }
 
 /// A macro expression value: an exact integer, or (str != null) the raw operand
@@ -5668,8 +5616,8 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // MCOMPILENOTE=&mode — the ticket's repro. Oracle (real SAS 9.4, probe
-    // 2026-11-01): `%let mode=all; options mcompilenote=&mode; %macro q; %put
+    // MCOMPILENOTE=&mode — the ticket's repro. Oracle (real SAS 9.4):
+    // `%let mode=all; options mcompilenote=&mode; %macro q; %put
     // hello; %mend q; %q` logs "NOTE: The macro Q completed compilation without
     // errors." BEFORE `hello`. Before the fix the value only reached main.zig's
     // flush-time handleGlobal, i.e. AFTER %macro Q had already compiled, so the
@@ -5706,7 +5654,7 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
         );
     }
     // BUG-macrooptescapedquotealias: a word after a SAS doubled-quote escape
-    // is still option VALUE text, not a new option. Oracle probe 2026-11-01:
+    // is still option VALUE text, not a new option. Oracle probe:
     // `options sysparm="a""nomreplace";` does not set NOMREPLACE.
     {
         var d = diag.Diagnostics.init(a);
@@ -5731,7 +5679,7 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
     }
     // NOMREPLACE through `options &rep;` — the SAME timing, on another family
     // member: the refusal must fire for the NEXT %macro in the chunk, and the
-    // ORIGINAL body must still answer the call. Oracle probe 2026-11-01 logs the
+    // ORIGINAL body must still answer the call. Oracle probe logs the
     // ERROR between the two definitions and runs the first body.
     {
         var d = diag.Diagnostics.init(a);
@@ -6230,7 +6178,7 @@ test "%eval saturates on i64 overflow (BUG-evaloverflow), never crashes" {
     try expectExpand("[%eval(-2**2)][%eval(2**3**2)][%eval(2*3**2)]", "[-4][512][18]");
     try expectExpand("[%eval(2**-1)][%eval(0**0)][%eval((-1)**-3)]", "[0][1][-1]");
     try expectExpand("[%eval(10**20)]", "[9223372036854775807]"); // saturate, no crash
-    try expectExpand("[%sysevalf(2**0.5)]", "[1.4142135623730951]");
+    try expectExpand("[%sysevalf(2**0.5)]", "[1.41421356237309]");
     try expectExpand("[%sysevalf(-2**2)][%sysevalf(2**-1)]", "[-4][0.5]");
 }
 
@@ -6343,8 +6291,11 @@ test "BUG-sysfuncbest: numeric %sysfunc result uses BEST12., not raw f64 precisi
 
 test "BUG-sysevalfsci: %sysevalf reads scientific-notation exponents" {
     // The float scan used to stop at `e`, reading 1e10 as 1.
-    try expectExpand("%sysevalf(1e10)|%sysevalf(1E3)|%sysevalf(1.5e3)", "10000000000|1000|1500");
-    try expectExpand("%sysevalf(1e-2)|%sysevalf(2 + 1e3)|%sysevalf(2.5e2 + 1)", "0.01|1002|251");
+    // GAP-sysfuncmore: an operand that stands alone comes back as written
+    // (SAS 9.4: %sysevalf(1e3) is 1e3); in an operation it is the number.
+    try expectExpand("%sysevalf(1e10)|%sysevalf(1E3)|%sysevalf(1.5e3)", "1e10|1E3|1.5e3");
+    try expectExpand("%sysevalf(1e10*1)|%sysevalf(1E3+0)|%sysevalf(1.5e3*1)", "10000000000|1000|1500");
+    try expectExpand("%sysevalf(1e-2*1)|%sysevalf(2 + 1e3)|%sysevalf(2.5e2 + 1)", "0.01|1002|251");
 }
 
 test "QA-tick377-F3: %sysevalf evaluates comparisons — its documented reason to exist" {
@@ -6367,31 +6318,72 @@ test "QA-tick377-F3: %sysevalf evaluates comparisons — its documented reason t
     // a glued `ne2` is an OPERAND, not the NE operator (tokenizeEval agrees) —
     // here simply a leftover, kept out of the silent-drop class by the F3 loud
     // check below; arithmetic is byte-identical to before (regression guard)
-    try expectExpand("%sysevalf(1.5 + 2.5)|%sysevalf(7 / 2)|%sysevalf(2**0.5)", "4|3.5|1.4142135623730951");
+    try expectExpand("%sysevalf(1.5 + 2.5)|%sysevalf(7 / 2)|%sysevalf(2**0.5)", "4|3.5|1.41421356237309");
 }
 
 test "QA-tick377-F3: an operator %sysevalf cannot evaluate is LOUD, never silently dropped" {
     // The F3 root class: unconsumed input came back as the left operand with
-    // exit 0. Now: a documented logical operator the float grammar lacks
-    // (and/or/not) is an opensas GAP (D-009 rc 2); garbage — and `in`, which
-    // SAS itself rejects in %SYSEVALF (Restriction, printed p.353) — is the
-    // user's own error (rc 1). Captured reporter (D-003), no aborting child.
+    // exit 0. `in` (which SAS itself rejects in %SYSEVALF, Restriction,
+    // printed p.353) and garbage are the user's own error (rc 1). Captured
+    // reporter (D-003), no aborting child.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     diag.resetGap();
     defer diag.resetGap(); // leave the process-global flag clean for other tests
-    var d = diag.Diagnostics.init(a);
-    _ = try expand(a, "%put %sysevalf(1.5 and 2.5);", &d);
-    try std.testing.expect(d.hasErrors());
-    try std.testing.expect(diag.gapHit()); // documented in SAS, missing here → our gap
-    diag.resetGap();
     for ([_][]const u8{ "%put %sysevalf(1.5 @@ 2.5);", "%put %sysevalf(1.5 in 1.5 2.5);" }) |prog| {
         var d2 = diag.Diagnostics.init(a);
         _ = try expand(a, prog, &d2);
         try std.testing.expect(d2.hasErrors());
         try std.testing.expect(!diag.gapHit()); // the user's own error, not our gap
     }
+}
+
+test "GAP-sysfuncmore: %sysevalf shares the %sysfunc evaluator" {
+    // Every expected value is from SAS 9.4 runs.
+    try expectExpand("%sysevalf(1.5 and 2.5)|%sysevalf(2>1 and 3>4)|%sysevalf(not 0)|%sysevalf(a=a)|%sysevalf(a<b)", "1|0|1|1|1");
+    try expectExpand("%sysevalf(1/3)|%sysevalf(2/3)|%sysevalf(-1/3)|%sysevalf(1000/3)", "0.33333333333333|0.66666666666666|-0.33333333333333|333.333333333333");
+    try expectExpand("%sysevalf(1e15/3)|%sysevalf(1e16/3)|%sysevalf(1e20/3)|%sysevalf(2**70)", "333333333333333|3333333333333334|33333333333333331968|1180591620717411303424");
+    try expectExpand("%sysevalf(0.001/3)|%sysevalf(1e-5/3)|%sysevalf(1e300*10)", "0.00033333333333|3.3333333333333E-6|1E301");
+    try expectExpand("%sysevalf(0.7+0.1)|%sysevalf(4.35*100)|%sysevalf(1+8e-15)|%sysevalf(1+1e-14)|%sysevalf(3*(1/3))", "0.8|435|1|1.00000000000001|0.99999999999999");
+    try expectExpand("%sysevalf(1e-7)|%sysevalf(005.50)|%sysevalf(5.)|%sysevalf(.a)|%sysevalf( 5 )|%sysevalf(+5)|%sysevalf(10x)", "1e-7|005.50|5.|.a|5|5|16");
+    try expectExpand("%sysevalf(3-1e-12,integer)|%sysevalf(3-1e-11,integer)|%sysevalf(2.9999999999999,ceil)|%sysevalf(3.0000000000001,floor)|%sysevalf(-0.5,ceil)", "3|2|3|3|0");
+    try expectExpand("%sysevalf(-10/3,integer)|%sysevalf(-10/3,ceil)|%sysevalf(-10/3,floor)|%sysevalf(.,boolean)", "-3|-3|-4|0");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { src: []const u8, out: []const u8, log: []const u8 };
+    const cases = [_]Case{
+        .{ .src = "%sysevalf(1/0)", .out = ".", .log = "NOTE: Division by zero in %SYSEVALF is invalid.\n" },
+        .{ .src = "%sysevalf(1+.)", .out = ".", .log = "NOTE: Missing values were generated as a result of performing an operation on missing values during %SYSEVALF expression evaluation.\n" },
+        .{ .src = "%sysevalf(1e308*10)", .out = ".", .log = "NOTE: A number has become too large in %SYSEVALF evaluation.\n" },
+        .{ .src = "%sysevalf(.,ceil)", .out = ".", .log = "ERROR: %SYSEVALF detected a missing value during the conversion operation requested; conversion is terminated.\n" },
+        .{ .src = "%sysevalf(1+2,bogus)", .out = "3", .log = "ERROR: Unknown %SYSEVALF conversion operand 'BOGUS' specified; conversion is terminated.\n" },
+        .{ .src = "%sysevalf(a+1)", .out = "", .log = "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required. The condition was: a+1 \n" },
+        .{ .src = "%sysevalf(2 3)", .out = "", .log = "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required. The condition was: 2 3 \n" },
+    };
+    for (cases) |c| {
+        var d = diag.Diagnostics.init(a);
+        try std.testing.expectEqualStrings(c.out, try expand(a, c.src, &d));
+        try std.testing.expectEqualStrings(c.log, try d.render());
+    }
+    // A %PUT writes its line after the ERROR its own resolution raised, with
+    // the failed call resolved to nothing; inside a macro the line is
+    // completed before the macro stops.
+    var d = diag.Diagnostics.init(a);
+    _ = try expand(a, "%macro t;%put 27 [%sysevalf(abc*2)];%put 28 after;%mend;%t", &d);
+    try std.testing.expectEqualStrings(
+        "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required. The condition was: abc*2 \n" ++
+            "ERROR: The macro will stop executing.\n27 []\n",
+        try d.render(),
+    );
+    // %SYSFUNC: quoted blanks stay, output formats use their default width,
+    // MISSING is not allowed.
+    try expectExpand("[%sysfunc(scan(a+b c+d,2,%str( )))][%sysfunc(upcase(%str( ab )))][%sysfunc(length(%str( ab )))][%sysfunc(length( ab ))][%sysfunc(left(%str( ab )))]", "[c+d][ AB ][4][2][ab  ]");
+    try expectExpand("[%sysfunc(ifc(2=2,yes,no),$upcase.)][%sysfunc(ifc(1,abcdefghijkl,no),$upcase.)][%sysfunc(ifc(1,abc,no),$upcase5.)][%sysfunc(ifc(1,abc,no),$quote.)][%sysfunc(ifc(1,abc,no),$char.)][%sysfunc(ifc(1,abc,no),$.)]", "[YES     ][ABCDEFGH][ABC  ][\"abc\"   ][abc][a]");
+    var dm = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings(".", try expand(a, "%sysfunc(missing(.))", &dm));
+    try std.testing.expectEqualStrings("ERROR: The function MISSING referenced by %SYSFUNC, %QSYSFUNC, or %SYSCALL cannot be used within the MACRO function/call-routine interfaces.\n", try dm.render());
 }
 
 test "NOTE-sysevalfempty: an empty %sysevalf() is the verbatim p.354 ERROR, not a silent 0" {
@@ -6665,7 +6657,7 @@ test "BUG-macroerrnostop: a %EVAL/%IF expression error STOPS the enclosing macro
     // OPEN CODE must NOT unwind: SAS's sentence is about "the macro", and setting
     // `returning` at depth 0 would silently drop the rest of the program (GH#4,
     // the %RETURN open-code guard). The error still stands; the text keeps coming.
-    try expectExpand("%eval(3.5)|tail", "0|tail");
+    try expectExpand("%eval(3.5)|tail", "|tail"); // the failed %EVAL resolves to nothing (GAP-sysfuncmore)
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
@@ -6677,7 +6669,7 @@ test "BUG-macroerrnostop: a %EVAL/%IF expression error STOPS the enclosing macro
     }
     // Division by zero is NOT a documented stop (printed p.506 carries only Cause
     // and Solution) — it reports and the macro continues. Doc-supported sites only.
-    try expectExpand("%macro m;BEFORE %eval(1/0) AFTER%mend;%m", "BEFORE 0 AFTER");
+    try expectExpand("%macro m;BEFORE %eval(1/0) AFTER%mend;%m", "BEFORE  AFTER");
     // printed p.509: an index left non-integer by the body is a loud STOP, which
     // replaces the internal-counter fallback the %DO re-read shipped with.
     try expectExpand("%macro m;%do i=1 %to 3;x&i.%let i=abc;%end;TAIL%mend;%m", "x1");
@@ -7007,16 +6999,17 @@ test "NOTE-macroevalnonint: bare non-integer %eval leaf takes the SAME error pat
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Bare leaf: was a lowercase NOTE; must now be the arithmetic ERROR, value 0.
+    // Bare leaf: was a lowercase NOTE; must now be the arithmetic ERROR. The
+    // call resolves to nothing (GAP-sysfuncmore; SAS 9.4: `A=[%eval(3.5)]` is `A=[]`).
     var d1 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("0", try expand(a, "%eval(3.5)", &d1));
+    try std.testing.expectEqualStrings("", try expand(a, "%eval(3.5)", &d1));
     try std.testing.expectEqualStrings(
         "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: '3.5'\n",
         try d1.render(),
     );
-    // Arithmetic: identical message, same substituted 0.
+    // Arithmetic: identical message, same empty result.
     var d2 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("0", try expand(a, "%eval(3.5 + 1.2)", &d2));
+    try std.testing.expectEqualStrings("", try expand(a, "%eval(3.5 + 1.2)", &d2));
     try std.testing.expectEqualStrings(
         "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: '3.5'\n",
         try d2.render(),
@@ -7028,37 +7021,45 @@ test "NOTE-macroevalnonint: bare non-integer %eval leaf takes the SAME error pat
     try std.testing.expectEqualStrings("", try d3.render());
 }
 
-test "NOTE-puttevalpartial: a %put whose own resolution ERRORs does not print the partial line" {
-    // Diagnostics render once at end-of-run, so `%put A=%eval(3.5);` printed
-    // `A=0` AHEAD of the non-integer ERROR its own resolution recorded. The
-    // 0-substitution is pinned above and stays; the LINE is suppressed — the
-    // ERROR stands alone. Captured reporter (D-003): in this channel the line
-    // would render as a trailing `NOTE: A=0`, so its absence pins the fix.
+test "GAP-sysfuncmore: %sysfunc leftovers — PUT/INPUT not found, unknown function yields nothing, no false $char. warning" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    // SAS 9.4: [%sysfunc(put(1,8.))] is [] with this ERROR.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(put(1,8.))]", &d1));
+    try std.testing.expectEqualStrings("ERROR: The PUT function referenced in the %SYSFUNC or %QSYSFUNC macro function is not found.\n", try d1.render());
+    var d2 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(input(1,8.))]", &d2));
+    try std.testing.expect(d2.hasErrors());
+    // y=[%sysfunc(nosuchfn(1))] is y=[] in SAS.
+    var d3 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("y=[]", try expand(a, "y=[%sysfunc(nosuchfn(1))]", &d3));
+    try std.testing.expect(d3.hasErrors());
+    // $char. returns the value itself and is supported: no warning.
+    var d4 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[abc]", try expand(a, "[%sysfunc(ifc(1,abc,no),$char.)]", &d4));
+    try std.testing.expectEqualStrings("", try d4.render());
+}
+
+test "GAP-sysfuncmore: a %put whose own resolution ERRORs prints its line after the ERROR" {
+    // Was NOTE-puttevalpartial (line suppressed because it rendered AHEAD of
+    // the ERROR with a substituted 0). SAS 9.4 writes the ERROR,
+    // then the line with the failed %EVAL resolved to nothing: `A=`.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const err = "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: '3.5'\n";
     var d1 = diag.Diagnostics.init(a);
     _ = try expand(a, "%put A=%eval(3.5);", &d1);
-    try std.testing.expectEqualStrings(
-        "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: '3.5'\n",
-        try d1.render(),
-    );
-    // Same on the pre-existing arithmetic path.
+    try std.testing.expectEqualStrings(err ++ "A=\n", try d1.render());
     var d2 = diag.Diagnostics.init(a);
-    _ = try expand(a, "%put A=%eval(3.5+1.2);", &d2);
-    try std.testing.expectEqualStrings(
-        "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: '3.5'\n",
-        try d2.render(),
-    );
-    // Controls: a clean %put still prints, and a %put AFTER an errored one is
-    // unaffected (suppression is keyed on THIS resolution's diagnostics).
+    _ = try expand(a, "%put A=%eval(3.5+1.2) tail;", &d2);
+    try std.testing.expectEqualStrings(err ++ "A= tail\n", try d2.render());
+    // A %put AFTER an errored one is unaffected.
     var d3 = diag.Diagnostics.init(a);
     _ = try expand(a, "%put A=%eval(3.5);%put B=1;", &d3);
-    try std.testing.expectEqualStrings(
-        "ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: '3.5'\n" ++
-            "NOTE: B=1\n",
-        try d3.render(),
-    );
+    try std.testing.expectEqualStrings(err ++ "A=\nNOTE: B=1\n", try d3.render());
 }
 
 test "BUG-yearcutoffscanwindow: OPTIONS YEARCUTOFF literal applies at macro read time only when bounded" {
@@ -7252,6 +7253,17 @@ test "GAP-macroautovars: automatic macro variables are seeded" {
     // date/time stamps: the shape is fixed whatever today's date is (date9.=9
     // chars, date7.=7, time5.=5, &SYSDAY is a non-blank weekday name)
     try expectExpand("%length(&sysdate9)|%length(&sysdate)|%length(&systime)", "9|7|5");
+    // Real SAS 9.4: &SYSTIME is hh:mm with a leading zero (03:17) and
+    // &SYSDAY carries no blank pad, at any hour and on any day.
+    {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var diags = diag.Diagnostics.init(arena.allocator());
+        const stamps = try expand(arena.allocator(), "&systime|&sysday", &diags);
+        try std.testing.expect(std.ascii.isDigit(stamps[0]) and std.ascii.isDigit(stamps[1]) and stamps[2] == ':');
+        try std.testing.expect(std.ascii.isDigit(stamps[3]) and std.ascii.isDigit(stamps[4]) and stamps[5] == '|');
+        try std.testing.expect(std.ascii.isUpper(stamps[6]) and stamps[stamps.len - 1] == 'y');
+    }
     try expectExpand("%if &sysday ne %then D;%else N;", "D");
     // %length form: &SYSSCP is multi-word ("LIN X64"), so a bare `%if &sysscp ne`
     // is not a valid macro condition (errors, like %eval — BUG-minoperatoropt).
@@ -7920,15 +7932,16 @@ test "BUG-sysfuncmissingdot: %sysfunc maps bare `.`/`.A`–`.Z` to numeric missi
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // `.` is a numeric missing → missing(.) = 1 (was 0: kept as char ".").
+    // `.` is a numeric missing → nmiss(.) = 1 (was 0: kept as char ".").
+    // (MISSING itself is not allowed through %SYSFUNC — GAP-sysfuncmore.)
     var d1 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("1", try expand(a, "%sysfunc(missing(.))", &d1));
+    try std.testing.expectEqualStrings("1", try expand(a, "%sysfunc(nmiss(.))", &d1));
     // Special missing .a → 1.
     var d2 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("1", try expand(a, "%sysfunc(missing(.a))", &d2));
+    try std.testing.expectEqualStrings("1", try expand(a, "%sysfunc(nmiss(.a))", &d2));
     // Non-missing control: 5 → 0.
     var d3 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("0", try expand(a, "%sysfunc(missing(5))", &d3));
+    try std.testing.expectEqualStrings("0", try expand(a, "%sysfunc(nmiss(5))", &d3));
     // n()/nmiss()/sum() over a `.` arg: counts/skips the missing, NO bogus
     // "Invalid numeric data" NOTE (was emitted for the char ".").
     var d4 = diag.Diagnostics.init(a);

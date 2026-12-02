@@ -147,7 +147,7 @@ test "STAT-DATASET-006 TYPE=QUAD/MIXED/LOGISMOD input to DISCRIM and CANDISC/STE
 }
 
 test "STAT-DISCRIM-001 duplicate declarations, TYPE=CSSCP input by hand, typed gaps" {
-    // Duplicate-statement rules: SAS 9.4 runs (2026-11-29), see
+    // Duplicate-statement rules: SAS 9.4 runs, see
     // tests/corpus/stat_discrim_close.sas. Typed arithmetic: the tiny data
     // as a TYPE=CSSCP set (N 3/4, MEAN 2/7, CSSCP 2/14) gives the raw rule.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -196,7 +196,7 @@ test "STAT-DISCRIM-001 duplicate declarations, TYPE=CSSCP input by hand, typed g
     try std.testing.expectApproxEqAbs(@as(f64, @log(3.2)), r.log_det, 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 7.8125), r.dist[1], 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, -7.65625), r.constant[1], 1e-12);
-    // SAS 9.4 run (2026-11-29): without VAR the numeric variables are used;
+    // SAS 9.4 run: without VAR the numeric variables are used;
     // FREQ is ignored with a WARNING. Without VAR together with FREQ: gap.
     diag.resetGap();
     const nv = try discrim.parse(cx, try lex.tokenize(a, "proc discrim data=cs; class g; run;", &d));

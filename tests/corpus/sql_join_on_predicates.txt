@@ -40,9 +40,6 @@ x  nm
 1  xyz
 5  xyz
 9  xyz
-isnull
-x  nm
------
 isnotnull
 x  nm
 ------
@@ -52,9 +49,6 @@ x  nm
 5  xyz
 9  abc
 9  xyz
-ismissing
-x  nm
------
 isnotmissing
 x  nm
 ------

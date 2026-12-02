@@ -1,7 +1,7 @@
 /* STAT-MI-001: PROC MI listing column widths for analysis variable names of
  * 1 to 32 characters (SIMPLE, EM ITPRINT). Data: the Fitness1 sample
  * published in the SAS/STAT 15.4 guide, chapter 82, with renamed variables.
- * Expected listing: SAS 9.4 output of these steps (batched runs 2026-11-29).
+ * Expected listing: SAS 9.4 output of these steps.
  */
 data Fitness1;
 input Oxygen RunTime RunPulse @@;

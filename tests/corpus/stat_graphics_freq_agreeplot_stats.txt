@@ -1,0 +1,16 @@
+# corpus assertions
+svg-count 4
+svg-has 1 class="stats" data-bn="0.4139784946236
+svg-has 1 >B_N</text>
+svg-has 1 >0.4140</text>
+svg-has 1 >Kappa</text>
+svg-has 1 >0.4462</text>
+svg-has 1 >Wt Kappa</text>
+svg-has 1 >0.4686</text>
+svg-has 1 >24</text>
+svg-has 2 class="stats" data-bn="0.569444444444
+svg-has 2 >0.5694</text>
+svg-has 2 >0.5000</text>
+svg-count-text 2 0 Wt Kappa
+svg-has 3 >0.4140</text>
+svg-count-text 4 0 class="stats"

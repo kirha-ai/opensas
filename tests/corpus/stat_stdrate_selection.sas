@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-STDRATE-001: PROC STDRATE observation selection. Expected text is the
- * SAS 9.4 (SAS/STAT 15.4) listing of this program (reference run
- * 2026-11-28, no titles). D2: a missing EVENT= value adds no events while
+ * SAS 9.4 (SAS/STAT 15.4) listing of this program
+ * (no titles). D2: a missing EVENT= value adds no events while
  * its TOTAL= still counts; D5: DATA=(WHERE=) selects study observations only
  * (the unmatched reference stratum draws a WARNING, so SAS exits 1); D7: two
  * STRATA variables, a reference-only combination is counted but not used.

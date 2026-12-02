@@ -19,7 +19,7 @@
    Report 3 is the minimal repro shape from the ticket.
 
    REPORT 4 is the converse: with the sum statement BEFORE the INPUT, the
-   accumulator comes first, `Cnt Runner Pts` (real SAS 9.4 run, 2026-11-29,
+   accumulator comes first, `Cnt Runner Pts` (real SAS 9.4 run,
    STAT-PDVORDER-001: INPUT defines its variables at its own position). */
 data race_points (drop=Club);
    input Club $ Runner $ Leg1 Leg2 Leg3;

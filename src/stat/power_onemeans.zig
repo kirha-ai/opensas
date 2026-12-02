@@ -5,7 +5,7 @@
 //! and inverse NTOTAL (smallest whole N). Listing layout and fixed-element
 //! order (supplied options first in the internal order SIDES, NULLMEAN,
 //! ALPHA, MEAN, CV, NTOTAL, POWER, then defaults) follow a batched SAS 9.4
-//! run (2026-11-29).
+//! run.
 //! ponytail: TEST=EQUIV (Owen's Q), CI=T, lists, NFRACTIONAL, OUTPUTORDER=
 //! and the default NULLMEAN= stay loud gaps.
 const std = @import("std");
@@ -170,7 +170,7 @@ fn field(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8, value
 
 test "STAT-POWER-013 lognormal one-sample t equals the normal t on the log scale" {
     const t = std.testing;
-    // SAS 9.4 (2026-11-29, M01): GM 12 vs 10, CV 0.5, N 30 -> 0.533.
+    // SAS 9.4 (M01): GM 12 vs 10, CV 0.5, N 30 -> 0.533.
     const d: means.Design = .{ .kind = .one_sample, .difference = @log(12.0) - @log(10.0), .sigma = @sqrt(@log(1.25)) };
     try t.expect(@abs(d.power(30) - 0.533) < 0.0005);
     // Reversing the geometric means mirrors the effect: the same two-sided power.

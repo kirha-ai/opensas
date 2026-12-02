@@ -5,7 +5,7 @@
 //! Selection Summary listing and the OUT= sample. Every other method, option
 //! and statement is a loud D-009 gap owned by a later SURVEYSELECT ticket.
 //!
-//! Random streams (established by SAS 9.4 runs, 2026-11-28):
+//! Random streams (established by SAS 9.4 runs):
 //!   * default generator = the RAND MT19937 stream seeded like CALL STREAMINIT
 //!     (functions.zig mtSeed/mtNext), one word per uniform; RANUNI = the classic
 //!     Lehmer stream started at SEED=.

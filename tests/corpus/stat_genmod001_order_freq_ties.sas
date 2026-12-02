@@ -1,5 +1,5 @@
 /* STAT-GENMOD-001: ORDER=FREQ with tied CLASS level frequencies.
-   SAS 9.4 (SAS/STAT 15.4), 2026-11-29 runs: tied levels start in
+   SAS 9.4 (SAS/STAT 15.4), runs: tied levels start in
    ORDER=FORMATTED order and are then sorted by descending frequency with
    Shell's original gap sequence (n/2, n/4, ..., 1), an unstable sort. The
    rule was fitted on 3- and 5-level probes and predicted all 15 held-out

@@ -1,8 +1,8 @@
 /* STAT-LIFETEST-001: observations dropped for missing time, censoring, weight, frequency (below 1) or strata values
  * give a listing NOTE after the censoring summary naming the roles present ("time or censoring", "time values",
  * singular "1 observation ... was deleted"); FREQ / NOTRUNCATE with integer values keeps the integer layout.
- * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (reference run, 2026-11-29), not opensas output.
+ * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program,
+ * not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

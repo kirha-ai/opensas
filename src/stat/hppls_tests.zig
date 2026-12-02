@@ -1,8 +1,8 @@
 //! STAT-HPPLS-001 permanent checks: PROC HPPLS declarations, defaults, loud
 //! boundaries, BY/ID and missing-value rules (S154 ch.64, physical
 //! pp.4916-4920, 4931). Data are invented; expected numbers are hand-derived
-//! in the comment beside them or are SAS 9.4 / STAT 15.4 listing values
-//! (batched run 2026-11-28), never copied from an opensas run.
+//! in the comment beside them or are SAS 9.4 / STAT 15.4 listing values,
+//! never copied from an opensas run.
 const std = @import("std");
 const t = std.testing;
 const proc = @import("../proc.zig");

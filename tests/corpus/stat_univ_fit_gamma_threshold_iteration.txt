@@ -1,0 +1,15 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 listing and log for this program.
+row Threshold Theta 97.64057
+row Scale Sigma 0.998581
+row Shape Alpha 6.313491
+row Std Dev 2.5091
+row Threshold Theta 98.68794
+row Scale Sigma 1.281875
+row Shape Alpha 4.10115
+row Std Dev 2.595962
+row-count 2 Mean 103.9451
+row-count 2 Fitted Gamma Distribution for x
+stderr-count 1 WARNING: Estimate of ALPHA may not be valid.
+stderr-count 1 NOTE: The gamma curve was not drawn because estimates could not be computed for all parameters.
+stdout-count 1 after the histograms

@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * (rc 1: SAS writes "WARNING: n of m observations in data set WORK.S
  * omitted due to missing values." for the incomplete records; a reference
- * run of that warning exits 1, 2026-11-29.)
+ * run of that warning exits 1.)
  * STAT-CALIS-001: PROC CALIS observation selection and variable roles,
  * each compared with a SAS 9.4 / SAS/STAT 15.4 listing of the same
  * invented data: listwise deletion of missing model values (N Records

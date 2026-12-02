@@ -1,5 +1,5 @@
 /* ISS-sqlintomod (GH#64): a misplaced INTO modifier is a SYNTAX ERROR, never a
-   silently dropped keyword. Real SAS 9.4 (2026-11-30) for
+   silently dropped keyword. Real SAS 9.4 for
      select id into :a1-:a2 trimmed from sample;
    logs
      ERROR 22-322: Syntax error, expecting one of the following: ',', FROM, NOTRIM.

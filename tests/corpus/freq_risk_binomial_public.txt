@@ -71,6 +71,6 @@ Z                              27.6422
 One-sided Pr >  Z               <.0001
 Two-sided Pr > |Z|              <.0001
 
-Continuity correction included.
+The asymptotic test includes a continuity correction.
 
 Sample Size = 20

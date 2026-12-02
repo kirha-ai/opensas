@@ -1,7 +1,7 @@
 /* STAT-CAUSALMED-003: CLASS ORDER=FREQ with tied frequencies (with and
  * without DESCENDING) and titled BY-group pages of PROC CAUSALMED on
- * invented data. Expected listing: SAS 9.4 run of this exact program
- * (2026-11-29).
+ * invented data. Expected listing: SAS 9.4 run of this exact
+ * program.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote; ods graphics off;

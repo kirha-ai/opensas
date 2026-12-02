@@ -3,7 +3,7 @@
 //! boundaries and the execution boundary.
 //!
 //! Expected wording and counts come from a batched SAS 9.4 run of the
-//! invented data set `d` below (2026-11-28): x y g = (1,2,A) (.,3,A) (2,.,A)
+//! invented data set `d` below: x y g = (1,2,A) (.,3,A) (2,.,A)
 //! (3,4,A) (4,5,B) (5,.,B) (6,7,B) with `parms b 0; prior b ~
 //! normal(0,var=100); model y ~ normal(b*x,var=1);`:
 //!   default (CCMODELY): read 7, used 6, "1 observation is deleted ...",

@@ -26,7 +26,7 @@ run;
 /* 3. pure relative pointer off a LIST-input token: st reads "NY"; list input
       leaves the pointer one column PAST the blank delimiter (col 4), +3 -> col 7,
       rest reads 5 cols from col 7 = "45". STAT-INPUT-001 corrected this case:
-      real SAS 9.4 (2026-11-29, COLUMN= probe) prints rest=45, pointer 12; the
+      real SAS 9.4 (COLUMN= probe) prints rest=45, pointer 12; the
       earlier expected "345" assumed the pointer rested ON the delimiter. */
 data _null_;
   input st $ +3 rest $5.;

@@ -1,7 +1,7 @@
 /* STAT-SURVEYFREQ-001: ORDER=FREQ with tied frequencies: ties keep the order of
    first appearance in the data.
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

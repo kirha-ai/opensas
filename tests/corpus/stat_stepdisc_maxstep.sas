@@ -1,7 +1,7 @@
 /* STAT-STEPDISC-001 close-out: MAXSTEP= reached as the last variable enters
  * (C1) and on a removal step (C2), and MAXMACRO=0 (C3, a normal listing; SAS
- * still sets &_StdVar). Expected listing from a SAS 9.4 run of this program
- * (2026-11-29), minus the blank line SAS writes before each procedure's first
+ * still sets &_StdVar). Expected listing from a SAS 9.4 run of this program,
+ * minus the blank line SAS writes before each procedure's first
  * page (opensas convention). Invented data (the C2 rows are those of
  * stat_stepdisc_removal.sas).
  */

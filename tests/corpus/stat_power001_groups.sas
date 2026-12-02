@@ -1,6 +1,6 @@
 /* STAT-POWER-001: grouped means and weights, repeated options and option order.
    Shapes beyond the Getting Started program; every listing below is the SAS 9.4
-   listing of the same statements (batched runs of 2026-11-29, titles removed).
+   listing of the same statements (titles removed).
    Matched (a b) groups tabulate both members; a | b crossing keeps a single
    member fixed; a repeated option extends its scenario list; option order in the
    statement does not change the internal column and row order. */

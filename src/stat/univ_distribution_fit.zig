@@ -1,7 +1,10 @@
 //! Parameter estimation, independent of graph and table rendering.
 const std = @import("std");
+const gamma_threshold = @import("univ_gamma_threshold.zig");
+const weibull_threshold = @import("univ_weibull_threshold.zig");
 const dist = @import("univ_distributions.zig");
 const diag = @import("../diag.zig");
+const format = @import("../format.zig");
 const functions = @import("../functions.zig");
 const johnson = @import("univ_johnson_fit.zig");
 const endpoint = @import("univ_endpoint_fit.zig");
@@ -62,7 +65,7 @@ test "UNIVARIATE Weibull trace records real fits without changing optimization" 
     try std.testing.expectEqual(@as(usize, 2), failed_trace.weibull.items.len);
 }
 
-test "UNIVARIATE Weibull threshold trace records profile and selected parameters" {
+test "UNIVARIATE Weibull threshold trace records the selected parameters" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -74,7 +77,8 @@ test "UNIVARIATE Weibull threshold trace records profile and selected parameters
     var trace: Trace = .{ .allocator = a };
     const traced = try fit(&d, &x, .{ .family = .weibull, .theta = null, .itprint = true, .trace = &trace });
     try std.testing.expectEqualDeep(plain, traced);
-    try std.testing.expect(trace.weibull.items.len > 100);
+    // The profile search (univ_weibull_threshold.zig) is not traced.
+    try std.testing.expectEqual(@as(usize, 1), trace.weibull.items.len);
     const last = trace.weibull.items[trace.weibull.items.len - 1];
     try std.testing.expectEqual(@FieldType(WeibullIteration, "phase").selected, last.phase);
     try std.testing.expectEqualDeep(traced.p, last.parameters);
@@ -95,22 +99,22 @@ test "UNIVARIATE endpoint adapter reports finite power candidates and warns on f
     try std.testing.expect(!report.converged and !report.no_fit);
     try std.testing.expectEqualStrings("nonstationary_candidate", report.reason.?);
     try std.testing.expectApproxEqAbs(@as(f64, 0.9716969696969697), curve.p.sigma, 1e-12);
+    // The scale rests on its lower bound: M9 prints the curve without comment.
     try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
-    try std.testing.expect(d.list.items[0].severity == .note);
-    try std.testing.expect(std.mem.indexOf(u8, d.list.items[0].message, "retained the finite fallback curve") != null);
+    try std.testing.expectEqualStrings("POWER(SIGMA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
 
     var beta_diag = diagnostics.Diagnostics.init(arena.allocator());
     _ = try adapter.fit(&beta_diag, &x, .{ .family = .beta, .theta = 0, .sigma = null, .beta = 0.9, .report = &report });
     try std.testing.expect(!report.converged and !report.no_fit);
-    try std.testing.expectEqual(diagnostics.Severity.note, beta_diag.list.items[0].severity);
+    try std.testing.expectEqual(@as(usize, 0), beta_diag.list.items.len);
 
     var failed = diagnostics.Diagnostics.init(arena.allocator());
     try std.testing.expectError(error.ParseError, adapter.fit(&failed, &.{ 0.1, 0.2, 0.8 }, .{ .family = .power, .theta = 0, .sigma = null, .report = &report }));
     try std.testing.expect(!report.converged and report.no_fit);
     try std.testing.expectEqualStrings("initialization_failed", report.reason.?);
-    try std.testing.expectEqual(@as(usize, 1), failed.list.items.len);
-    try std.testing.expect(failed.list.items[0].severity == .warning);
-    try std.testing.expect(std.mem.indexOf(u8, failed.list.items[0].message, "no fitted curve is available") != null);
+    try std.testing.expectEqual(@as(usize, 3), failed.list.items.len);
+    try std.testing.expectEqualStrings("One or more parameters for the power function distribution cannot be estimated.", failed.list.items[1].message);
+    try std.testing.expectEqualStrings("The power function curve was not drawn because estimates could not be computed for all parameters.", failed.list.items[2].message);
 }
 
 pub const Request = struct {
@@ -129,6 +133,9 @@ pub const Request = struct {
     maxiter: usize = 20,
     alphainitial: ?f64 = null,
     alphadelta: f64 = 1e-5,
+    /// The threshold iterations use other defaults than the shape iterations.
+    maxiter_given: bool = false,
+    alphadelta_given: bool = false,
     fitmethod: JohnsonMethod = .percentiles,
     fitinterval: f64 = 0.524,
     fittolerance: f64 = 0.01,
@@ -170,6 +177,7 @@ pub fn fit(d: *diag.Diagnostics, x: []const f64, request: Request) diag.Error!di
     }
     if (r.maxiter == 0 or (r.family == .gamma and (r.maxiter < 5 or r.maxiter > 100)) or !(r.alphadelta > 0)) return d.fail(error.ParseError, 0, "UNIVARIATE: invalid iteration controls", .{});
     if (r.family == .sb or r.family == .su) return fitJohnson(d, x, r);
+    if (r.family == .beta or r.family == .power) try endpointSupport(d, x, r);
     if (r.family == .pareto or (r.family == .beta and (r.theta == null or r.sigma == null))) return fitEndpoint(d, x, r);
     if (r.family == .power and r.theta != null and r.sigma == null) return fitEndpoint(d, x, r);
     // Verified endpoint helper slice; other power masks keep their guards.
@@ -443,12 +451,96 @@ fn thresholdLikelihood(d: *diag.Diagnostics, x: []const f64, r: Request, distanc
     // its n-1 shape estimate. The unadjusted MLE gives theta=.398939 on the
     // retained gamma-score sample; SAS returns .896031.
     const likelihood = logLikelihood(x, candidate) + (if (r.family == .lognormal and r.sigma == null) @log(candidate.p.sigma) else @as(f64, 0));
-    if (r.family == .weibull) if (r.trace) |trace| try traceWeibull(r, candidate.p, likelihood, .threshold_profile, trace.weibull.items.len);
     return likelihood;
+}
+
+/// Derivative, with respect to the distance below the minimum, of the M9
+/// lognormal threshold objective: the profile likelihood with n-1 log(sigma).
+fn lognormalProfileSlope(x: []const f64, theta: f64) f64 {
+    const n: f64 = @floatFromInt(x.len);
+    var mean: f64 = 0;
+    for (x) |v| mean += @log(v - theta) / n;
+    var ss: f64 = 0;
+    var reciprocal: f64 = 0;
+    var cross: f64 = 0;
+    for (x) |v| {
+        const y = v - theta;
+        const centered = @log(y) - mean;
+        ss += centered * centered;
+        reciprocal += 1 / y;
+        cross += centered / y;
+    }
+    return -(reciprocal + (n - 1) * cross / ss);
+}
+
+fn fitGammaThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
+    const n: f64 = @floatFromInt(x.len);
+    const start = x[0] - 0.1;
+    var mean: f64 = 0;
+    var logmean: f64 = 0;
+    for (x) |v| {
+        mean += (v - start) / n;
+        logmean += @log(v - start) / n;
+    }
+    const gap = @log(mean) - logmean;
+    // ponytail: without ALPHAINITIAL= M9 starts 0.2-0.9% above the
+    // conditional shape estimate, from a formula not yet identified. Thom's
+    // value starts slightly below it; see the univ_gamma_threshold.zig header
+    // for the measured divergence. Upgrade when the M9 default start is known.
+    const alpha = r.alphainitial orelse (3 - gap + @sqrt((gap - 3) * (gap - 3) + 24 * gap)) / (12 * gap);
+    const outcome = if (alpha > 0 and std.math.isFinite(alpha))
+        gamma_threshold.fit(x, alpha, .{ .tolerance = if (r.alphadelta_given) r.alphadelta else 1e-8, .maxiter = if (r.maxiter_given) r.maxiter else 50 })
+    else
+        gamma_threshold.Outcome{ .status = .failed };
+    if (r.report) |report| report.iterations = outcome.iterations;
+    if (outcome.status == .failed) {
+        try d.warn(0, "Estimate of ALPHA may not be valid.", .{});
+        try d.note(0, "The gamma curve was not drawn because estimates could not be computed for all parameters.", .{});
+        if (r.report) |report| {
+            report.converged = false;
+            report.no_fit = true;
+            report.reason = "iteration_limit";
+        }
+        return error.ParseError;
+    }
+    const result: dist.Distribution = .{ .family = .gamma, .p = .{ .theta = outcome.theta, .sigma = outcome.sigma, .alpha = outcome.alpha } };
+    try result.validate(d);
+    return result;
+}
+
+fn fitWeibullThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
+    const outcome = weibull_threshold.fit(x, .{ .sigma = r.sigma, .c = r.c });
+    if (outcome.status == .no_maximum or outcome.status == .failed) {
+        // No stationary point and no bound fit. Never print the last point of
+        // a search (univ_weibull_threshold.zig header); omit this curve and
+        // continue.
+        try d.warn(0, "The maximum likelihood estimates for the Weibull curve with THETA=EST could not be computed.", .{});
+        try d.note(0, "The Weibull curve was not drawn because estimates could not be computed for all parameters.", .{});
+        if (r.report) |report| {
+            report.converged = false;
+            report.no_fit = true;
+            report.reason = if (outcome.status == .failed) "conditional_fit_failed" else "no_interior_maximum";
+        }
+        return error.ParseError;
+    }
+    const result: dist.Distribution = .{ .family = .weibull, .p = .{ .theta = outcome.theta, .sigma = outcome.sigma, .c = outcome.c } };
+    try result.validate(d);
+    if (r.trace != null) try traceWeibull(r, result.p, logLikelihood(x, result), .selected, 0);
+    return result;
 }
 
 fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
     if (x[0] == x[x.len - 1]) return support(d);
+    // User decision (univ_gamma_threshold.zig header): the M9 default starting
+    // shape is not identified, so every gamma threshold request says its
+    // estimates are not confirmed.
+    if (r.family == .gamma) try d.warn(0, "GAMMA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
+    if (r.family == .gamma and r.sigma == null and r.alpha == null) return fitGammaThreshold(d, x, r);
+    // User decision (univ_weibull_threshold.zig header): M9 often prints an
+    // unconverged iterate here, and its path between two local maxima is not
+    // reproduced.
+    if (r.family == .weibull) try d.warn(0, "WEIBULL(THETA=EST): the estimates may differ from SAS 9.4.", .{});
+    if (r.family == .weibull) return fitWeibullThreshold(d, x, r);
     var best: ?dist.Distribution = null;
     var best_ll = -std.math.inf(f64);
     var left: f64 = -16;
@@ -499,11 +591,57 @@ fn fitThreshold(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dis
         if (r.report) |report| {
             report.converged = false;
             report.reason = "no_interior_maximum";
+            // M9 keeps running and omits only this curve.
+            if (r.family == .lognormal) {
+                report.no_fit = true;
+                try d.note(0, "One or more parameters for the lognormal curve cannot be estimated.", .{});
+                try d.note(0, "The lognormal curve was not drawn because estimates could not be computed for all parameters.", .{});
+                return error.ParseError;
+            }
         }
         return convergence(d);
     };
-    if (r.family == .weibull) if (r.trace) |trace| try traceWeibull(r, result.p, best_ll, .selected, trace.weibull.items.len);
+    if (r.family == .lognormal and r.zeta == null and r.sigma == null) {
+        // M9 bisects the distance from the minimum on an absolute binary
+        // grid and reports the midpoint of the 2^-16 cell holding the root
+        // (Example 4.27, p. 400: minimum - 35/2^17). Zeta and sigma are the
+        // conditional estimates at that threshold.
+        const cell = 65536.0;
+        var index = @floor((x[0] - result.p.theta) * cell);
+        // The likelihood search locates the root to about 1e-8 relative;
+        // settle its cell with the sign of the profile score.
+        for (0..4096) |_| {
+            if (index > 0 and lognormalProfileSlope(x, x[0] - index / cell) < 0) {
+                index -= 1;
+            } else if (lognormalProfileSlope(x, x[0] - (index + 1) / cell) > 0) {
+                index += 1;
+            } else break;
+        }
+        var fixed = r;
+        fixed.theta = ((x[0] - index / cell) + (x[0] - (index + 1) / cell)) / 2;
+        fixed.trace = null;
+        fixed.report = null;
+        fixed.itprint = false;
+        if (fixed.theta.? < x[0]) {
+            var local = diag.Diagnostics.init(d.arena);
+            if (fit(&local, x, fixed)) |snapped| return snapped else |err| if (err == error.OutOfMemory) return err;
+        }
+    }
     return result;
+}
+
+test "UNIVARIATE lognormal threshold is the midpoint of the SAS bisection cell" {
+    // Base SAS 9.4 Procedures Guide: Statistical Procedures, Example 4.27
+    // (p. 400). M9 ParameterEstimates in binary64.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d = diag.Diagnostics.init(arena.allocator());
+    var x = [_]f64{ -0.00653, 0.00141, -0.00702, -0.00734, -0.00649, -0.00601, -0.00631, -0.00148, -0.00731, -0.00764, -0.00275, -0.00497, -0.00741, -0.00673, -0.00573, -0.00629, -0.00671, -0.00246, -0.00222, -0.00807, -0.00621, -0.00785, -0.00544, -0.00511, -0.00138, -0.00609, 0.00038, -0.00758, -0.00731, -0.00455 };
+    std.mem.sort(f64, &x, {}, std.sort.asc(f64));
+    const ln = try fit(&d, &x, .{ .family = .lognormal, .theta = null });
+    try std.testing.expectEqual(@as(f64, @bitCast(@as(u64, 0xBF81130110A137F4))), ln.p.theta);
+    try std.testing.expectApproxEqRel(@as(f64, -6.14381976418364), ln.p.zeta, 1e-12);
+    try std.testing.expectApproxEqRel(@as(f64, 0.8822245367303), ln.p.sigma, 1e-12);
 }
 
 test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
@@ -520,12 +658,48 @@ test "UNIVARIATE estimated thresholds SAS M9 lognormal gamma Weibull" {
     const gamma = try fit(&d, &x, .{ .family = .gamma, .theta = null });
     try std.testing.expectApproxEqAbs(@as(f64, 2.37173), gamma.p.theta, 5e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 2.659039), gamma.p.alpha, 5e-5);
+    // One warning per gamma threshold request, with or without ALPHAINITIAL=
+    // (univ_gamma_threshold.zig header); none for lognormal.
+    try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
+    try std.testing.expect(d.list.items[0].severity == .warning);
+    try std.testing.expectEqualStrings("GAMMA(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
+    _ = try fit(&d, &x, .{ .family = .gamma, .theta = null, .alphainitial = 2.5 });
+    try std.testing.expectEqual(@as(usize, 2), d.list.items.len);
+    try std.testing.expectEqualStrings(d.list.items[0].message, d.list.items[1].message);
     const weibull = try fit(&d, &x, .{ .family = .weibull, .theta = null });
+    // The same warning for every Weibull threshold request
+    // (univ_weibull_threshold.zig header).
+    try std.testing.expectEqual(@as(usize, 3), d.list.items.len);
+    try std.testing.expect(d.list.items[2].severity == .warning);
+    try std.testing.expectEqualStrings("WEIBULL(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[2].message);
     try std.testing.expectApproxEqAbs(@as(f64, 2.76106), weibull.p.theta, 2e-5);
     try std.testing.expectApproxEqAbs(@as(f64, 1.592397), weibull.p.c, 2e-5);
     // Pareto on this sample is not covered by this threshold-fit assertion:
     // M9 suppresses its curve while the profile helper finds an interior fit.
     // Tracked as PARETO-PRESENCE in the dev4 acceptance inventory, not accepted.
+}
+
+test "UNIVARIATE beta estimated threshold warns on every request" {
+    // Rule: univ_beta_threshold.zig header. SAS 9.4 M9: theta 12.52862, alpha
+    // 4.103618 for the first request; no curve for the second (invented samples).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d = diag.Diagnostics.init(arena.allocator());
+    const a = [_]f64{ 12.53955, 12.55238, 12.55554, 12.56982, 12.57123, 12.57394, 12.57855, 12.57897, 12.58195 };
+    const fitted = try fit(&d, &a, .{ .family = .beta, .theta = null, .sigma = 0.0636, .beta = 3 });
+    try std.testing.expectApproxEqAbs(@as(f64, 12.52862135055024), fitted.p.theta, 1e-8);
+    try std.testing.expectApproxEqAbs(@as(f64, 4.103618498130202), fitted.p.alpha, 1e-6);
+    try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
+    try std.testing.expect(d.list.items[0].severity == .warning);
+    try std.testing.expectEqualStrings("BETA(THETA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
+    const b = [_]f64{ 0.0008721789, 0.00087781, 0.001105222, 0.001232557, 0.001450471, 0.002035329, 0.002265727, 0.004345178, 0.004560767 };
+    var report: Report = .{};
+    try std.testing.expectError(error.ParseError, fit(&d, &b, .{ .family = .beta, .theta = null, .sigma = 0.005532882, .alpha = 1.2, .report = &report }));
+    try std.testing.expect(report.no_fit);
+    try std.testing.expectEqual(@as(usize, 4), d.list.items.len);
+    try std.testing.expectEqualStrings(d.list.items[0].message, d.list.items[1].message);
+    try std.testing.expectEqualStrings("One or more parameters for the beta distribution cannot be estimated.", d.list.items[2].message);
+    try std.testing.expect(d.list.items[3].severity == .note);
 }
 
 fn samplePercentile(x: []const f64, probability: f64) f64 {
@@ -664,6 +838,27 @@ pub fn resolveSeed(d: *diag.Diagnostics, seed: ?f64) diag.Error!u64 {
     return @max(1, @as(u64, @truncate(bits)));
 }
 
+/// SAS 9.4 M9, beta and power function curves: an observation on or outside
+/// a supplied endpoint is an ERROR line and two NOTEs; only that curve is
+/// omitted and the step goes on (measured on eight requests: both families,
+/// each endpoint, the other parameters supplied or estimated, observation on
+/// and beyond the endpoint). The lower endpoint is reported first.
+fn endpointSupport(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!void {
+    const theta = r.theta orelse return;
+    const name = if (r.family == .beta) "beta" else "power function";
+    const maximum = x[x.len - 1];
+    if (x[0] <= theta) {
+        try d.recoverableErr(0, "The smallest value of {s} is less than or equal to the threshold parameter (THETA) for the {s} fit.", .{ r.variable, name });
+        try d.note(0, "The {s} threshold parameter (THETA) must be less than {s}.", .{ name, try format.bestNum(d.arena, x[0]) });
+    } else if (r.sigma != null and maximum >= theta + r.sigma.?) {
+        try d.recoverableErr(0, "The largest value of {s} is greater than or equal to the upper threshold (THETA + SIGMA) for the {s} fit.", .{ r.variable, name });
+        try d.note(0, "The {s} scale parameter (SIGMA) must be greater than {s}.", .{ name, try format.bestNum(d.arena, maximum - theta) });
+    } else return;
+    try d.note(0, "The {s} curve was not drawn because estimates could not be computed for all parameters.", .{name});
+    if (r.report) |report| report.* = .{ .converged = false, .no_fit = true, .reason = "outside_support" };
+    return error.ParseError;
+}
+
 fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist.Distribution {
     const family: endpoint.Family = switch (r.family) {
         .beta => .beta,
@@ -671,6 +866,23 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
         .pareto => .pareto,
         else => unreachable,
     };
+    // SAS 9.4 M9: a supplied scale that cannot cover the sample when the
+    // threshold is estimated omits the curve with two NOTEs; the step goes on.
+    if (r.family == .beta and r.theta == null and r.sigma != null and x.len > 0 and r.sigma.? > 0 and r.sigma.? <= x[x.len - 1] - x[0]) {
+        try d.note(0, "The beta scale parameter (SIGMA) must be greater than {s}.", .{try format.bestNum(d.arena, x[x.len - 1] - x[0])});
+        try d.note(0, "The beta curve was not drawn because estimates could not be computed for all parameters.", .{});
+        if (r.report) |report| report.* = .{ .converged = false, .no_fit = true, .reason = "scale_not_above_range" };
+        return error.ParseError;
+    }
+    // User decision (univ_beta_threshold.zig header): the M9 iteration is
+    // reproduced only in part.
+    if (r.family == .beta and r.theta == null) try d.warn(0, "BETA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
+    // The same iteration with the threshold held, scale and second shape free.
+    if (r.family == .beta and r.theta != null and r.sigma == null and r.beta == null) try d.warn(0, "BETA(SIGMA=EST BETA=EST): the estimates may differ from SAS 9.4.", .{});
+    // The same iteration with the second shape held at one
+    // (univ_beta_threshold.zig header, "Power function").
+    if (r.theta != null and r.sigma == null and (r.family == .power or (r.family == .beta and r.beta != null and r.beta.? == 1)))
+        try d.warn(0, "{s}(SIGMA=EST): the estimates may differ from SAS 9.4.", .{if (r.family == .power) "POWER" else "BETA"});
     const result = endpoint.fit(family, x, .{ .theta = r.theta, .sigma = r.sigma, .alpha = r.alpha, .beta = r.beta }, .{});
     const success = switch (result) {
         .converged => |success| success,
@@ -680,12 +892,18 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
                 else => {},
             }
             if (r.report) |report| report.* = .{ .converged = false, .no_fit = failure.best == null, .reason = @tagName(failure.reason) };
-            if ((r.family == .power or r.family == .beta) and failure.best != null and failure.reason == .nonstationary_candidate) {
+            if (((r.family == .beta and r.theta == null) or r.sigma == null) and failure.best != null and failure.reason == .nonstationary_candidate) {
+                // A parameter on its bound: M9 prints the curve without comment.
+            } else if ((r.family == .power or r.family == .beta) and failure.best != null and failure.reason == .nonstationary_candidate) {
                 try d.note(0, "UNIVARIATE: {s} fit retained the finite fallback curve ({s}).", .{ @tagName(r.family), @tagName(failure.reason) });
             } else if (r.family == .pareto and failure.best == null and (failure.reason == .initialization_failed or failure.reason == .no_local_maximum)) {
                 try d.warn(0, "Unable to obtain maximum likelihood estimates.", .{});
             } else if (r.family == .beta and failure.best == null) {
                 try d.warn(0, "One or more parameters for the beta distribution cannot be estimated.", .{});
+                try d.note(0, "The beta curve was not drawn because estimates could not be computed for all parameters.", .{});
+            } else if (r.family == .power and failure.best == null and r.theta != null and r.sigma == null) {
+                try d.warn(0, "One or more parameters for the power function distribution cannot be estimated.", .{});
+                try d.note(0, "The power function curve was not drawn because estimates could not be computed for all parameters.", .{});
             } else try d.warn(0, "UNIVARIATE: {s} fit did not converge ({s}); {s}", .{ @tagName(r.family), @tagName(failure.reason), if (failure.best != null) "retaining the finite fallback curve" else "no fitted curve is available" });
             break :blk failure.best orelse return error.ParseError;
         },
@@ -694,7 +912,19 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
     const p = success.parameters;
     const fitted: dist.Distribution = .{ .family = r.family, .closed_upper = (r.family == .pareto and p.alpha == 1) or (r.family != .pareto and r.sigma == null and p.beta == 1), .p = .{ .theta = p.theta, .sigma = p.sigma, .alpha = p.alpha, .beta = p.beta } };
     try fitted.validate(d);
-    for (x) |v| if (!std.math.isFinite(fitted.logPdf(v))) return support(d);
+    for (x) |v| if (!std.math.isFinite(fitted.logPdf(v))) {
+        // An endpoint of the iterated fit on an observation to rounding is
+        // the likelihood pole, not an estimate: no curve, as M9
+        // (univ_beta_threshold.zig header).
+        if ((r.family == .beta or r.family == .power) and (r.theta == null or r.sigma == null)) {
+            const name = if (r.family == .beta) "beta" else "power function";
+            try d.warn(0, "One or more parameters for the {s} distribution cannot be estimated.", .{name});
+            try d.note(0, "The {s} curve was not drawn because estimates could not be computed for all parameters.", .{name});
+            if (r.report) |report| report.* = .{ .converged = false, .no_fit = true, .reason = "endpoint_on_observation" };
+            return error.ParseError;
+        }
+        return support(d);
+    };
     return fitted;
 }
 

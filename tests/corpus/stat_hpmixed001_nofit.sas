@@ -2,7 +2,7 @@
  * response, missing CLASS value, zero and missing WEIGHT, BY groups, ID,
  * NOINT, NOCLPRINT, no RANDOM statement, NOFIT NOINFO (prints nothing) and
  * an empty WHERE selection (WARNING, no listing). Expected words: SAS 9.4
- * listing of this exact program (run 2026-11-28).
+ * listing of this exact program.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;

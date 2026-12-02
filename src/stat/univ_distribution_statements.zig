@@ -19,6 +19,7 @@ const Value = @import("../value.zig").Value;
 const h = proc.UnivariateHelpers;
 const eq = std.ascii.eqlIgnoreCase;
 const drawing = @import("univ_histogram_svg.zig");
+const hist_options = @import("univ_histogram_options.zig");
 const ann = @import("univ_graph_annotations.zig");
 pub const Statement = struct {
     variables: [][]const u8,
@@ -26,6 +27,13 @@ pub const Statement = struct {
     noplot: bool = false,
     midpercents: bool = false,
     title: ann.Title = .default,
+    /// NAME= and DESCRIPTION= of the traditional graph's catalog entry.
+    name: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    /// Traditional-only appearance options named on the statement.
+    traditional_only: []const []const u8 = &.{},
+    /// ANNOTATE= data set of the statement.
+    annotate: ?[]const u8 = null,
     barlabel: ?kernel.VScale = null,
     layout: drawing.Layout = .{},
     inset: ann.Inset = .{},
@@ -86,6 +94,10 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
     if (t[i.*].tag == .slash) i.* += 1 else if (t[i.*].tag != .semicolon and t[i.*].tag != .eof)
         return d.fail(error.ParseError, 0, "UNIVARIATE: expected histogram variables or slash", .{});
     var title: ann.Title = .default;
+    var entry_name: ?[]const u8 = null;
+    var entry_description: ?[]const u8 = null;
+    var traditional_only: std.ArrayList([]const u8) = .empty;
+    var annotate: ?[]const u8 = null;
     var barlabel: ?kernel.VScale = null;
     var layout = drawing.Layout{};
     var curve_families = std.EnumArray(@import("univ_distributions.zig").Family, ?parse.FamilyOptions).initFill(null);
@@ -121,6 +133,14 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             continue;
         }
         i.* += 1;
+        if ((eq(key, "annotate") or eq(key, "anno")) and t[i.*].tag == .eq and t[i.* + 1].tag == .name) {
+            i.* += 1;
+            annotate = try univ.datasetName(a, t, i);
+            try traditional_only.append(a, "annotate");
+            continue;
+        }
+        if (try @import("univ_traditional_options.zig").consume(a, d, t, i, key, &traditional_only)) continue;
+        if (layout.flag(key)) continue;
         if (eq(key, "noplot") or eq(key, "nochart")) {
             noplot = true;
             continue;
@@ -129,8 +149,17 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             midpercents = true;
             continue;
         }
-        if (eq(key, "cprop") and t[i.*].tag != .eq) {
+        if (eq(key, "cprop")) {
+            // CPROP, CPROP=EMPTY and CPROP=color all draw the proportion
+            // bars n(cell)/N (SAS 9.4M9 ODS OUTPUT Histogram= column Cprop);
+            // EMPTY leaves them unfilled, and a color belongs to the
+            // traditional graph only (pp.340, 423).
             layout.proportions = true;
+            if (t[i.*].tag == .eq) {
+                if (t[i.* + 1].tag != .name) return d.fail(error.ParseError, t[i.*].line, "UNIVARIATE: CPROP= requires a color or EMPTY", .{});
+                if (eq(t[i.* + 1].text, "empty")) layout.proportions_empty = true else try traditional_only.append(a, "cprop");
+                i.* += 2;
+            }
             continue;
         }
         if (eq(key, "rtinclude")) {
@@ -141,12 +170,18 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             endpoint_labels = true;
             if (t[i.*].tag != .eq) continue;
         }
+        if (try hist_options.consume(a, d, t, i, key, &layout)) continue;
         if (t[i.*].tag != .eq) return d.fail(error.ParseError, 0, "UNIVARIATE: unsupported HISTOGRAM option {s}", .{key});
         i.* += 1;
+        if (try layout.text(d, t, i, key)) continue;
         if (eq(key, "outhistogram") or eq(key, "outhist")) {
             output = try outputName(a, d, t, i, &output_options);
         } else if (eq(key, "outkernel")) {
             outkernel = try outputName(a, d, t, i, &kernel_output_options);
+        } else if (eq(key, "name") or eq(key, "description") or eq(key, "des")) {
+            if (t[i.*].tag != .string) return d.fail(error.ParseError, 0, "UNIVARIATE: {s}= requires a quoted string", .{key});
+            if (eq(key, "name")) entry_name = t[i.*].text else entry_description = t[i.*].text;
+            i.* += 1;
         } else if (eq(key, "odstitle")) {
             title = try ann.Title.parse(d, t[i.*]);
             i.* += 1;
@@ -220,8 +255,6 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             if (!(max_sigmas.? > 0)) return d.fail(error.ParseError, 0, "UNIVARIATE: MAXSIGMAS must be positive", .{});
         } else return d.fail(error.ParseError, 0, "UNIVARIATE: unsupported HISTOGRAM option {s}", .{key});
     }
-    for ([_]drawing.References{ layout.href, layout.vref }) |refs| if (refs.labels.len > 0 and refs.labels.len != refs.values.len)
-        return d.fail(error.ParseError, 0, "UNIVARIATE: histogram reference labels must match reference lines", .{});
     if (endpoints.items.len == 1 or midpoints.items.len == 1) return d.fail(error.ParseError, 0, "UNIVARIATE: explicit bin lists need at least two values", .{});
     if (endpoint_labels and midpoints.items.len > 0) try d.warn(0, "UNIVARIATE: ENDPOINTS takes precedence over MIDPOINTS", .{});
     if (!endpoint_labels and midpoints.items.len > 0) {
@@ -235,7 +268,7 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
     if (endpoints.items.len > 0) _ = try binning.cover(a, d, &.{}, endpoints.items, right);
     var curves: std.ArrayList(parse.Curves) = .empty;
     for (&curve_families.values) |*entry| if (entry.*) |*options| try curves.append(a, try options.expand(a, d));
-    return .{ .order = start, .noplot = noplot, .midpercents = midpercents, .title = title, .barlabel = barlabel, .layout = layout, .variables = vars, .curves = curves.items, .kernels = kernels, .kernel_output = outkernel, .vscale = vscale, .endpoints = endpoints.items, .endpoint_labels = endpoint_labels, .right = right, .output = output, .output_options = output_options, .kernel_output_options = kernel_output_options, .tokens = t[start..i.*], .mode = if (endpoint_labels) mode else midpoint_mode, .target_count = target_count, .max_nbin = max_nbin, .max_sigmas = max_sigmas };
+    return .{ .order = start, .noplot = noplot, .midpercents = midpercents, .title = title, .name = entry_name, .description = entry_description, .traditional_only = traditional_only.items, .annotate = annotate, .barlabel = barlabel, .layout = layout, .variables = vars, .curves = curves.items, .kernels = kernels, .kernel_output = outkernel, .vscale = vscale, .endpoints = endpoints.items, .endpoint_labels = endpoint_labels, .right = right, .output = output, .output_options = output_options, .kernel_output_options = kernel_output_options, .tokens = t[start..i.*], .mode = if (endpoint_labels) mode else midpoint_mode, .target_count = target_count, .max_nbin = max_nbin, .max_sigmas = max_sigmas };
 }
 
 // UNIVARIATE accumulates frequency-weighted moments in input order. It
@@ -291,6 +324,14 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
             return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: comparative histogram layout options require CLASS", .{});
         if (ccols.len == 0 and (statement.max_nbin != null or statement.max_sigmas != null)) return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: histogram window controls require CLASS", .{});
         const cols = try plot_variables.resolve(a, cx.diags, opt.source orelse ds, acols, statement.variables, has_var);
+        var curve_count: usize = 0;
+        var other_tables = statement.midpercents;
+        for (statement.curves) |curves| {
+            curve_count += curves.requests.len;
+            other_tables = other_tables or (!curves.noprint and curves.midpercents);
+            for (curves.requests) |request| other_tables = other_tables or request.itprint or request.optprint;
+        }
+        const layout = try hist_options.resolve(cx.diags, statement.layout, curve_count, statement.kernels.len, other_tables);
         var keys: std.ArrayList(usize) = .empty;
         try keys.appendSlice(a, bcols);
         try keys.appendSlice(a, ccols);
@@ -330,7 +371,10 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
             }
             // Output order is BY, variable, then class cell; each variable's
             // cells share one bin plan, including empty-key resolution.
-            for (cols) |ci| {
+            for (cols, 0..) |ci, variable_index| {
+                // ODS TRACE position of this variable's first table.
+                const trace_log = if (cx.listing) |selection| selection.trace else null;
+                const trace_mark = if (trace_log) |log| log.list.items.len else 0;
                 const cells = try a.alloc(binning.Cell, groups.len);
                 const can_fit = try a.alloc(bool, groups.len);
                 var pooled: std.ArrayList(f64) = .empty;
@@ -368,7 +412,10 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                 var output_options = schema;
                 output_options.bin_width = plan.width;
                 output_options.clipped = plan.clipped;
-                const graphics = if (!statement.noplot and cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled) cx.graphics else null;
+                // With ODS Graphics off, GOUT= asks for the traditional graph:
+                // it is drawn the same way and saved as a GRSEG catalog entry.
+                const traditional = !statement.noplot and opt.gout != null and cx.univariate_plot_sink != null and !cx.univariate_plot_sink.?.enabled;
+                const graphics = if (!statement.noplot and cx.univariate_plot_sink != null and (cx.univariate_plot_sink.?.enabled or traditional)) cx.graphics else null;
                 var panels: std.ArrayList(drawing.Panel) = .empty;
                 const wants_kernel = statement.kernels.len > 0 or statement.kernel_output != null;
                 var kernel_cells: []kernel_output.Prepared = &.{};
@@ -414,6 +461,8 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                         try histogram_output.append(cx.diags, output, ds, keys.items, rep, ci, x, plan.endpoints, output_options, null);
                     } else for (statement.curves) |curves| for (curves.requests, 1..) |request, curve_number| {
                         output_options.curve_number = curve_number;
+                        var shown_curves = curves;
+                        shown_curves.ungrouped = if (layout.contents) |text| text.len == 0 else false;
                         var report: fitting.Report = .{};
                         var trace: fitting.Trace = .{ .allocator = a };
                         var actual_request = request;
@@ -443,7 +492,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                         }
                         if (!curves.noprint) {
                             const bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, curve);
-                            try rendering.render(cx, out, analyses[gi].ds, ci, bcols, ccols, histogram, x, def, curve, request, curves, bins, statement.right, !statement.endpoint_labels, by_number, tests);
+                            try rendering.render(cx, out, analyses[gi].ds, ci, bcols, ccols, histogram, x, def, curve, request, shown_curves, bins, statement.right, !statement.endpoint_labels, by_number, tests);
                         }
                     };
                     if (graphics != null) {
@@ -452,19 +501,65 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, acols: [
                             const display = if (rep[idx] == .str) rep[idx].str else try @import("../format.zig").apply(a, rep[idx], descriptors.columns.items[idx].format orelse "BEST12.");
                             key.* = .{ .column = descriptors.columns.items[idx], .value = rep[idx], .display = std.mem.trim(u8, display, " "), .class = j >= bcols.len };
                         }
-                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len });
+                        var fill_value: ?[]const u8 = null;
+                        if (variable_index < layout.barfill.len) if (descriptors.indexOf(layout.barfill[variable_index])) |fill_column| {
+                            const first = rep[fill_column];
+                            fill_value = std.mem.trim(u8, if (first == .str) first.str else try @import("../format.zig").apply(a, first, descriptors.columns.items[fill_column].format orelse "BEST12."), " ");
+                        };
+                        try panels.append(a, .{ .keys = graph_keys, .bins = try histogram_output.bins(a, cx.diags, x, plan.endpoints, output_options, null), .curves = graph_curves.items, .kernel_rows = if (statement.kernels.len == 0) &.{} else try a.dupe([]const Value, kd.rows.items[kernel_start..]), .inset = try statement.inset.box(a, cx.diags, x, inset_fits.items), .n = x.len, .statref = try hist_options.references(a, cx.diags, layout, x, def, opt.vardef_n) , .fill_value = fill_value });
                     }
                 }
                 if (graphics) |session| if (panels.items.len > 0) {
                     const column = descriptors.columns.items[ci];
                     const title = try statement.title.value(a, cx.graph_title, "Distribution", column);
-                    const pages = try drawing.paginate(a, panels.items, ccols.len, statement.layout);
-                    const drawing_options: drawing.Options = .{ .variable = column, .title = title, .scale = statement.vscale, .barlabel = statement.barlabel, .endpoint_labels = statement.endpoint_labels, .endpoints = plan.endpoints, .bin_width = plan.width, .layout = statement.layout };
-                    const axes = drawing.measure(panels.items, drawing_options);
+                    // OVERLAY and BARFILL= are for ODS Graphics output only (pp.330, 405).
+                    if (traditional and ccols.len > 0 and (layout.overlay or layout.barfill.len > 0 or (layout.contents != null and layout.contents.?.len == 0)))
+                        return proc.failGap(cx.diags, 0, "UNIVARIATE: OVERLAY, BARFILL= and CONTENTS='' are not supported for a traditional histogram", .{});
+                    const drawn = try hist_options.arrange(a, cx.diags, layout, panels.items, ccols.len, variable_index);
+                    const pages = try drawing.paginate(a, drawn, ccols.len - @intFromBool(layout.overlay and ccols.len > 0), layout);
+                    const drawing_options: drawing.Options = .{ .variable = column, .title = title, .scale = statement.vscale, .barlabel = statement.barlabel, .endpoint_labels = statement.endpoint_labels, .endpoints = plan.endpoints, .bin_width = plan.width, .layout = layout };
+                    const axes = drawing.measure(drawn, drawing_options);
+                    // SAS names entries variable by variable; with several
+                    // of both, statement-major order would number them differently.
+                    if (traditional and statement.traditional_only.len > 0)
+                        return proc.failGap(cx.diags, 0, "UNIVARIATE: the traditional histogram option {s} is not supported", .{statement.traditional_only[0]});
+                    if (traditional and (pages.len > 1 or (cols.len > 1 and statements.len > 1)))
+                        return proc.failGap(cx.diags, 0, "UNIVARIATE: GOUT= with several pages, or with several variables and several HISTOGRAM statements, is not supported", .{});
                     for (pages, 1..) |page, number_| {
-                        const bytes = try drawing.render(a, panels.items, page, drawing_options, axes);
-                        const object = try @import("graph_ods.zig").univariate(a, .Histogram, if (bcols.len > 0) by_number else null, column.name, number_);
+                        const bytes = try drawing.render(a, drawn, page, drawing_options, axes);
+                        var object = try @import("graph_ods.zig").univariate(a, .Histogram, if (bcols.len > 0) by_number else null, column.name, number_);
+                        // CONTENTS='' drops the grouping level (SAS 9.4M9 ODS
+                        // TRACE: Univariate.x.Histogram).
+                        if (layout.contents) |text| if (text.len == 0 and !traditional) {
+                            object.path = object.path[0 .. object.path.len - ".Histogram".len];
+                        };
+                        if (traditional) {
+                            const graph_catalog = @import("graph_catalog.zig");
+                            // SAS 9.4M9 PROC CATALOG: "Histogram for x for BY group g=a h=00".
+                            var by_suffix: std.ArrayList(u8) = .empty;
+                            for (panels.items[0].keys) |key| if (!key.class) {
+                                try by_suffix.print(a, "{s} {s}={s}", .{ if (by_suffix.items.len == 0) " for BY group" else "", key.column.name, key.display });
+                            };
+                            const saved = try graph_catalog.save(a, cx.diags, cx.lib, opt.gout.?, statement.name, statement.description orelse try std.fmt.allocPrint(a, "Histogram for {s}{s}", .{ column.name, by_suffix.items }));
+                            // SAS 9.4M9 ODS TRACE of a traditional histogram.
+                            object.grseg = saved;
+                            object.template = null;
+                            object.label = statement.description orelse try std.fmt.allocPrint(a, "Histogram {d}", .{histogram});
+                            object.path = try std.fmt.allocPrint(a, "{s}.{s}.Histogram.{s}", .{ if (bcols.len > 0) try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{by_number}) else "Univariate", try @import("../ods_listing.zig").pathPart(a, column.name), saved });
+                        }
+                        const before = if (trace_log) |log| log.list.items.len else 0;
                         try session.queue(statement.order, "histogram", bytes, object);
+                        // SAS 9.4M9 ODS TRACE lists the graph before the
+                        // tables of its curves; the graph is drawn after
+                        // the fits here, so its record moves up past theirs.
+                        if (trace_log) |log| {
+                            const entries = log.list.items[trace_mark..];
+                            const added = log.list.items.len - before;
+                            const only_tables = for (entries[0 .. entries.len - added]) |entry| {
+                                if (!entry.plain) break false;
+                            } else true;
+                            if (only_tables and added > 0) std.mem.rotate(@TypeOf(entries[0]), entries, entries.len - added);
+                        }
                     }
                 };
             }

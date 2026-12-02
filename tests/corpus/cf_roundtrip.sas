@@ -10,5 +10,5 @@ data _null_;
   ns = put(n, comma16.2);
   n2 = input(ns, comma16.2);
   nmatch = (n = n2);
-  put "comma_roundtrip=" ns " match=" nmatch;
+  put "comma_roundtrip=" ns $char16. " match=" nmatch;
 run;

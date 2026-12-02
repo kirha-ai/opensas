@@ -3,8 +3,7 @@
 //! execution boundary. Data are invented, except the published yeast counts
 //! of the Chapter 58 Getting Started, whose tables are checked against the SAS
 //! 9.4 reference listing of this ticket. Expected counts, layouts and messages
-//! for the invented `probe` data come from a batched SAS 9.4 run of PROC HPFMM
-//! (2026-11-28).
+//! for the invented `probe` data come from a batched SAS 9.4 run of PROC HPFMM.
 const std = @import("std");
 const diag = @import("../diag.zig");
 const lex = @import("../lexer.zig");
@@ -193,7 +192,7 @@ test "STAT-HPFMM-001 invalid declarations stop the step (rc 1)" {
     var fx = newFixture();
     defer fx.arena.deinit();
     try fx.init(&.{probe});
-    // Messages from the batched SAS 9.4 run of PROC HPFMM, 2026-11-28.
+    // Messages from the batched SAS 9.4 run of PROC HPFMM.
     try fx.expectFailure("proc hpfmm data=a seed=1; run;", 1, "Invalid or missing MODEL statement.");
     try fx.expectFailure("proc hpfmm data=a seed=1 namelen=10; model y = / k=2; run;", 1, "The parameter value 10 is not within the required range of 20 and 200.");
     try fx.expectFailure("proc hpfmm data=a seed=1 namelen=300; model y = ; run;", 1, "The parameter value 300 is not within the required range of 20 and 200.");

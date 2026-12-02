@@ -1,0 +1,76 @@
+# corpus assertions
+# SAS 9.4M9 ODS TRACE records of this program, in order (O1 unweighted, O2 WEIGHT).
+log-row Name: Moments
+log-row Label: Moments
+log-row Name: BasicMeasures
+log-row Label: Basic Measures of Location and Variability
+log-row Name: Modes
+log-row Label: Modes
+log-row Name: BasicIntervals
+log-row Label: Basic Confidence Limits
+log-row Name: TestsForLocation
+log-row Label: Tests For Location
+log-row Name: LocationCounts
+log-row Label: Location Counts
+log-row Name: TestsForNormality
+log-row Label: Tests For Normality
+log-row Name: TrimmedMeans
+log-row Label: Trimmed Means
+log-row Name: WinsorizedMeans
+log-row Label: Winsorized Means
+log-row Name: RobustScale
+log-row Label: Robust Measures of Scale
+log-row Name: Quantiles
+log-row Label: Quantiles
+log-row Name: ExtremeObs
+log-row Label: Extreme Observations
+log-row Name: ExtremeValues
+log-row Label: Extreme Values
+log-row Name: MissingValues
+log-row Label: Missing Values
+log-row Name: Frequencies
+log-row Label: Frequencies
+log-row Name: Moments
+log-row Label: Weighted Moments
+log-row Name: BasicMeasures
+log-row Label: Weighted Basic Measures of Location and Variability
+log-row Name: Modes
+log-row Label: Modes
+log-row Name: BasicIntervals
+log-row Label: Weighted Basic Confidence Limits
+log-row Name: TestsForLocation
+log-row Label: Weighted Tests For Location
+log-row Name: Quantiles
+log-row Label: Weighted Quantiles
+log-row Name: ExtremeObs
+log-row Label: Extreme Observations
+log-row Name: ExtremeValues
+log-row Label: Extreme Values
+log-row Name: MissingValues
+log-row Label: Missing Values
+log-row Name: Frequencies
+log-row Label: Weighted Frequencies
+# Listing titles in the same order (titles SAS and opensas word alike).
+row Moments
+row Basic Statistical Measures
+row Modes
+row Basic Confidence Limits Assuming Normality
+row Tests for Location: Mu0=3
+row Tests for Normality
+row Trimmed Means
+row Winsorized Means
+row Robust Measures of Scale
+row Extreme Observations
+row Extreme Values
+row Missing Values
+row Frequency Counts
+row Weighted Moments
+row Weighted Basic Statistical Measures
+row Modes
+row Weighted Basic Confidence Limits Assuming Normality
+row Weighted Tests for Location: Mu0=3
+row Weighted Quantiles
+row Extreme Observations
+row Extreme Values
+row Missing Values
+row Weighted Frequency Counts

@@ -1673,7 +1673,7 @@ test "STAT-SURVEYMEANS-001 Mean and Std Error cells follow SAS D12.3" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // SAS 9.4 `put(x, d12.3)` and reference listings (2026-11-29).
+    // SAS 9.4 `put(x, d12.3)` and reference listings.
     const cases = [_]struct { f64, []const u8 }{
         .{ 4.5, "4.500000" },          .{ 0.645497, "0.645497" },     .{ 213425.25, "213425" },
         .{ 50045.8, "50046" },         .{ 99999.5, "100000" },        .{ 99999.4, "99999" },

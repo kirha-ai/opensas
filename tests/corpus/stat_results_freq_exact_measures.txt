@@ -1,0 +1,414 @@
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Kendall's Tau-b
+----------------------------------
+Tau-b (t)                   0.3900
+ASE                         0.1440
+95% Lower Conf Limit        0.1078
+95% Upper Conf Limit        0.6722
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Point     Pr  =  t          0.0008
+Mid p-Value                 0.0060
+Two-sided Pr >= |t|         0.0130
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Kendall's Tau-b
+----------------------------------
+Tau-b (t)                   0.3900
+ASE                         0.1440
+95% Lower Conf Limit        0.1078
+95% Upper Conf Limit        0.6722
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Two-sided Pr >= |t|         0.0130
+
+Stuart's Tau-c
+----------------------------------
+Tau-c (t)                   0.3857
+ASE                         0.1438
+95% Lower Conf Limit        0.1039
+95% Upper Conf Limit        0.6675
+
+Test of H0: Tau-c = 0
+
+ASE under H0                0.1438
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Two-sided Pr >= |t|         0.0130
+
+Somers' D C|R
+----------------------------------
+Somers' D C|R               0.3867
+ASE                         0.1435
+95% Lower Conf Limit        0.1055
+95% Upper Conf Limit        0.6680
+
+Test of H0: Somers' D C|R = 0
+
+ASE under H0                0.1442
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  D          0.0064
+Two-sided Pr >= |D|         0.0130
+
+Somers' D R|C
+----------------------------------
+Somers' D R|C               0.3933
+ASE                         0.1447
+95% Lower Conf Limit        0.1096
+95% Upper Conf Limit        0.6769
+
+Test of H0: Somers' D R|C = 0
+
+ASE under H0                0.1466
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  D          0.0064
+Two-sided Pr >= |D|         0.0130
+
+Pearson Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4295
+ASE                         0.1548
+95% Lower Conf Limit        0.1262
+95% Upper Conf Limit        0.7328
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1704
+Z                           2.5207
+One-sided Pr > Z            0.0059
+Two-sided Pr > |Z|          0.0117
+
+Exact Test
+One-sided Pr >=  r          0.0099
+Two-sided Pr >= |r|         0.0176
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4260
+ASE                         0.1553
+95% Lower Conf Limit        0.1216
+95% Upper Conf Limit        0.7304
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1564
+Z                           2.7235
+One-sided Pr > Z            0.0032
+Two-sided Pr > |Z|          0.0065
+
+Exact Test
+One-sided Pr >=  r          0.0078
+Two-sided Pr >= |r|         0.0155
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Gamma
+----------------------------------
+Gamma                       0.5600
+ASE                         0.1857
+95% Lower Conf Limit        0.1960
+95% Upper Conf Limit        0.9240
+
+Test of H0: Gamma = 0
+
+ASE under H0                0.2088
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Stuart's Tau-c
+----------------------------------
+Tau-c                       0.3857
+ASE                         0.1438
+95% Lower Conf Limit        0.1039
+95% Upper Conf Limit        0.6675
+
+Test of H0: Tau-c = 0
+
+ASE under H0                0.1438
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Somers' D C|R
+----------------------------------
+Somers' D C|R               0.3867
+ASE                         0.1435
+95% Lower Conf Limit        0.1055
+95% Upper Conf Limit        0.6680
+
+Test of H0: Somers' D C|R = 0
+
+ASE under H0                0.1442
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Somers' D R|C
+----------------------------------
+Somers' D R|C               0.3933
+ASE                         0.1447
+95% Lower Conf Limit        0.1096
+95% Upper Conf Limit        0.6769
+
+Test of H0: Somers' D R|C = 0
+
+ASE under H0                0.1466
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Pearson Correlation Coefficient
+----------------------------------
+Correlation                 0.4295
+ASE                         0.1548
+95% Lower Conf Limit        0.1262
+95% Upper Conf Limit        0.7328
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1704
+Z                           2.5207
+One-sided Pr > Z            0.0059
+Two-sided Pr > |Z|          0.0117
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation                 0.4260
+ASE                         0.1553
+95% Lower Conf Limit        0.1216
+95% Upper Conf Limit        0.7304
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1564
+Z                           2.7235
+One-sided Pr > Z            0.0032
+Two-sided Pr > |Z|          0.0065
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation (Rank Scores)       0.4260    0.1550
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Pearson Correlation Coefficient
+(Rank Scores)
+----------------------------------
+Correlation                 0.4260
+ASE                         0.1550
+95% Lower Conf Limit        0.1223
+95% Upper Conf Limit        0.7298
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1693
+Z                           2.5158
+One-sided Pr > Z            0.0059
+Two-sided Pr > |Z|          0.0119
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation                 0.4260
+ASE                         0.1553
+95% Lower Conf Limit        0.1216
+95% Upper Conf Limit        0.7304
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1564
+Z                           2.7235
+One-sided Pr > Z            0.0032
+Two-sided Pr > |Z|          0.0065
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation (Mod. Ridits)       0.4260    0.1550
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Pearson Correlation Coefficient
+(Modified Ridit Scores)
+----------------------------------
+Correlation                 0.4260
+ASE                         0.1550
+95% Lower Conf Limit        0.1223
+95% Upper Conf Limit        0.7298
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1693
+Z                           2.5158
+One-sided Pr > Z            0.0059
+Two-sided Pr > |Z|          0.0119
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Kendall's Tau-b
+----------------------------------
+Tau-b (t)                   0.3900
+ASE                         0.1440
+95% Lower Conf Limit        0.1078
+95% Upper Conf Limit        0.6722
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Two-sided Pr >= |t|         0.0130
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Two-sided Pr >= |t|         0.0130

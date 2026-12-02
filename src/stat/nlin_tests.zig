@@ -149,7 +149,7 @@ test "STAT-NLIN-001 missing values are excluded per BY group and BY groups fit s
     const s = try e.parse("proc nlin data=sample method=marquardt; parms b=1; model y = b*x; by g; run;");
     const rows = s.input.ds.rows.items;
     // A missing MODEL variable (row 1): the row is left out and the listing
-    // NOTE reports it once at the root `*` (SAS 9.4 runs, 2026-11-29).
+    // NOTE reports it once at the root `*` (SAS 9.4 runs).
     const f0 = try nlin.fit(e.cx(), s, rows[0..5]);
     try expectEqual(@as(usize, 5), f0.read);
     try expectEqual(@as(usize, 3), f0.used);

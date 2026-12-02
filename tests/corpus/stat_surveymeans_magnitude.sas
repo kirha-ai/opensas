@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: Mean and Std Error magnitudes (the D12.3 cell
  * rule) and wide confidence limits. Invented data. Expected listing: SAS
- * 9.4 output of this exact program (2026-11-29; blank lines at step
+ * 9.4 output of this exact program (blank lines at step
  * boundaries dropped). Below 1e4 six decimals (more to keep three
  * significant digits), from 1e4 integers rounded half away from zero; the
  * limit columns keep one decimal count per column that fits 10 places.

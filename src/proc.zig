@@ -51,7 +51,7 @@ pub const OdsListing = @import("ods_listing.zig").Listing;
 pub const native_graphics = @import("stat/graphics_svg.zig");
 pub const univariate_plot = @import("stat/univ_plot_data.zig");
 pub const univariate_edf = @import("stat/univ_edf_inference.zig");
-pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
+pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, page_titles: ?*const @import("sql.zig").Titles = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
 
 const SortKey = struct { idx: usize, desc: bool };
 
@@ -548,6 +548,15 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
             // dupout=X(keep=/drop=/rename=) — same option path as out= (F4).
             try applyOutOptions(arena, d, toks, diags, "dupout");
         }
+    }
+
+    // CONTENTS OUT= reports the sort (SORTED, SORTEDBY, NODUPKEY, NODUPREC).
+    {
+        const sk = try arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
+        for (keys.items, sk) |k, *d| d.* = .{ .name = target.columns.items[k.idx].name, .desc = k.desc };
+        target.sorted_by = sk;
+        target.sorted_nodupkey = nodupkey;
+        target.sorted_noduprec = noduprec;
     }
 
     // OUT=X(keep=/drop=/rename=) applied AFTER the sort, so a BY variable that
@@ -2392,7 +2401,7 @@ pub fn appendByLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     }
     try out.append(arena, '\n');
     // STAT-CENTER-001: SAS 9.4 prints the NOCENTER BY line flush left
-    // (PRINT, CANCORR runs, 2026-11-29). ponytail: the CENTER form (a dashed
+    // (PRINT, CANCORR runs). ponytail: the CENTER form (a dashed
     // rule across LINESIZE) is not modelled; it keeps the old centring.
     if (!io.global_center) {
         try out.appendSlice(arena, label.items);
@@ -2409,7 +2418,7 @@ test "STAT-CENTER-001 the NOCENTER BY line is flush left" {
     _ = try ds.addColumn("g", .num);
     const saved = io.global_center;
     defer io.global_center = saved;
-    // SAS 9.4 NOCENTER listings (oracle references, 2026-11-29 runs): `g=1`
+    // SAS 9.4 NOCENTER listings (oracle references, runs): `g=1`
     // at column 1 after one blank line.
     io.global_center = false;
     var out: std.ArrayList(u8) = .empty;
@@ -2868,7 +2877,12 @@ pub fn valStr(v: Value) []const u8 {
 fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, wcol: ?usize, icols: []const usize, out_stats: []const OutStat, nway: bool, emit_meta: bool, vardef: VarDef, order: GroupOrder, descending: bool, alpha: f64, fmt_levels: []const FmtLevels) !void {
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
-    for (bycols) |ci| try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+    // GAP-sysinfometa (SAS 9.4 runs): BY, CLASS and ID variables keep their
+    // length, label, format and informat in the OUTPUT data set.
+    for (bycols) |ci| {
+        try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+        copyColAttrs(&o.columns.items[o.columns.items.len - 1], ds.columns.items[ci]);
+    }
     // NOTE-freqfmtoutraw: a FORMAT-grouped class col arrives REWRITTEN to label
     // strings (groupFormats). SAS stores the RAW value with the format ATTACHED
     // (the proc must not change the column's TYPE because it carries a format —
@@ -2882,9 +2896,14 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         cty[k] = if (fl) |f| f.ty else src.type;
         try meansOutCol(diags, o, oname, src.name, cty[k]);
         const spec = if (fl) |f| f.spec else src.format;
-        if (spec) |s| o.columns.items[o.columns.items.len - 1].format = s;
+        const oc = &o.columns.items[o.columns.items.len - 1];
+        copyColAttrs(oc, src);
+        oc.format = spec;
     }
-    for (icols) |ci| try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+    for (icols) |ci| {
+        try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+        copyColAttrs(&o.columns.items[o.columns.items.len - 1], ds.columns.items[ci]);
+    }
     const has_class = ccols.len > 0;
     // MEANS/SUMMARY ALWAYS add _TYPE_/_FREQ_ (0 / obs-per-group with no CLASS) so a
     // downstream _FREQ_/merge finds them (BUG-meansbytypefreq); UNIVARIATE does not.
@@ -2892,7 +2911,19 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         try meansOutCol(diags, o, oname, "_TYPE_", .num);
         try meansOutCol(diags, o, oname, "_FREQ_", .num);
     }
-    for (out_stats) |os| try meansOutCol(diags, o, oname, os.name, .num);
+    // GAP-sysinfometa (SAS 9.4 runs, all 31 OUTPUT statistics): every
+    // statistic column takes the analysis variable's label; those expressed
+    // in the variable's own units also take its format and informat.
+    for (out_stats) |os| {
+        try meansOutCol(diags, o, oname, os.name, .num);
+        const src = ds.columns.items[os.acol];
+        const oc = &o.columns.items[o.columns.items.len - 1];
+        oc.label = src.label;
+        if (statKeepsFormat(os.stat)) {
+            oc.format = src.format;
+            oc.informat = src.informat;
+        }
+    }
     const meta: usize = if (emit_meta) 2 else 0;
     const nid = icols.len;
     const ncol = bycols.len + ccols.len + nid + meta + out_stats.len;
@@ -2963,6 +2994,36 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     try lib.put(oname, o);
 }
 
+/// Copy `src`'s length, label, format and informat onto `dst`.
+/// Output data set attributes follow SAS 9.4 M9 runs, not the stored values
+/// (GAP-sysinfometa, GAP-charlenunknown): PROC COMPARE reads label, type,
+/// format, informat and length (&SYSINFO bits), so a producer that drops one
+/// makes a comparison read lower than SAS. Pinned against SAS PROC CONTENTS
+/// OUT= for MEANS/SUMMARY OUTPUT, TRANSPOSE, RANK, APPEND, DATASETS MODIFY,
+/// the DATA step, ARRAY `$[w]` and CONTENTS OUT= itself; a step without OUT=
+/// writes WORK.DATAn. PROC SQL computed columns: `sqlExprLen` (src/sql.zig).
+/// Never guess a length from the stored values: a recorded length truncates.
+/// Unpinned producer shapes stay fail-loud.
+/// Check: tests/corpus/procout_attrs_*.sas, sql_computed_lengths.sas,
+/// array_char_lengths.sas, datan_no_out.sas, contents_out_columns.sas.
+fn copyColAttrs(dst: *Column, src: Column) void {
+    dst.len = src.len;
+    dst.label = src.label;
+    dst.format = src.format;
+    dst.informat = src.informat;
+}
+
+/// MEANS OUTPUT statistics that carry the analysis variable's format and
+/// informat (SAS 9.4 M9 run over every OUTPUT keyword): the ones in the
+/// variable's units. N, NMISS, SUMWGT, VAR, CV, CSS, USS, SKEW, KURT, T and
+/// PROBT carry the label only.
+fn statKeepsFormat(k: StatKind) bool {
+    return switch (k) {
+        .n, .nmiss, .sumwgt, .var_, .cv, .css, .uss, .skewness, .kurtosis, .t, .probt => false,
+        else => true,
+    };
+}
+
 /// Add one OUTPUT column, failing LOUD on a duplicate name — a second same-named
 /// column builds a structurally broken dataset (BUG-meansoutdupname; mirrors the
 /// PROC SQL CREATE TABLE dup guard).
@@ -2998,9 +3059,9 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     o.* = Dataset.init(arena, oname);
     for (bycols) |ci| {
         const oi = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
-        // GH#68: a BY/CLASS variable keeps its length in the OUTPUT data set
-        // (SAS 9.4: class var $7 → $7), and _STAT_ is $8.
-        o.columns.items[oi].len = ds.columns.items[ci].len;
+        // GH#68, GAP-sysinfometa: a BY variable keeps its length, label,
+        // format and informat in the OUTPUT data set, and _STAT_ is $8.
+        copyColAttrs(&o.columns.items[oi], ds.columns.items[ci]);
     }
     _ = try o.addColumn("_TYPE_", .num);
     _ = try o.addColumn("_FREQ_", .num);
@@ -3011,7 +3072,15 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     // COMPARE reads both (SYSINFO 1 + 2 against a DATA-step or SQL copy).
     o.ds_type = "SUMMARY";
     o.label = "SUMMARY STATISTICS";
-    for (acols) |ci| _ = try o.addColumn(ds.columns.items[ci].name, .num);
+    // GAP-sysinfometa (SAS 9.4 run): the analysis variables keep their label,
+    // format and informat in the _STAT_ form.
+    for (acols) |ci| {
+        const src = ds.columns.items[ci];
+        const oi = try o.addColumn(src.name, .num);
+        o.columns.items[oi].label = src.label;
+        o.columns.items[oi].format = src.format;
+        o.columns.items[oi].informat = src.informat;
+    }
     const ncol = bycols.len + 3 + acols.len;
 
     const bygroups = if (bycols.len > 0) try collectGroups(arena, ds, bycols) else blk: {
@@ -3204,8 +3273,8 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
                 if (toks[i].tag == .name) try ids.append(arena, toks[i].text);
             }
         } else if (tkKw(toks[i], "copy")) {
-            // COPY <vars>: carried straight through to OUT=, value from the FIRST
-            // obs of each BY group (SAS 9.4). Formerly fell through the trailing
+            // COPY <vars>: carried straight through to OUT=, observation by
+            // observation (see the fill loop). Formerly fell through the trailing
             // `else i += 1` and the variable vanished silently (BUG-transposecopy).
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
@@ -3256,10 +3325,8 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
         return;
     };
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-transposeinputopts)
-    const oname = out_name orelse {
-        unsupported("PROC TRANSPOSE: OUT= required");
-        return;
-    };
+    // No OUT=: SAS 9.4 writes DATAn (DATA3 after a RANK and a STANDARD).
+    const oname = out_name orelse try lib.nextDataN();
 
     var byIdx: std.ArrayList(usize) = .empty;
     const pb = try decodeProcBy(arena, bys.items); // GAP-procbydescending: clean names + directions
@@ -3386,21 +3453,56 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
     out.* = Dataset.init(arena, oname);
     for (byIdx.items) |bx| {
         const oi = try out.addColumn(ds.columns.items[bx].name, ds.columns.items[bx].type);
-        out.columns.items[oi].len = ds.columns.items[bx].len; // GH#68: BY variables keep their length
+        copyColAttrs(&out.columns.items[oi], ds.columns.items[bx]); // GH#68, GAP-sysinfometa: BY variables keep their attributes
+    }
+    // COPY variables follow the BY variables (SAS 9.4 run: grp d sub _NAME_
+    // _LABEL_ COL1 ...), with their attributes.
+    for (copyIdx.items) |cix| {
+        const oi = try out.addColumn(ds.columns.items[cix].name, ds.columns.items[cix].type);
+        copyColAttrs(&out.columns.items[oi], ds.columns.items[cix]);
     }
     {
         // GH#68: the name column is $8, or as long as the longest transposed
         // variable name (SAS 9.4: `var n id` → 8; a 25-character name → 25).
         var name_len: usize = 8;
         for (varIdx.items) |vx| name_len = @max(name_len, ds.columns.items[vx].name.len);
-        out.columns.items[try out.addColumn(name_col, .char)].len = name_len;
+        const nc = &out.columns.items[try out.addColumn(name_col, .char)];
+        nc.len = name_len;
+        nc.label = "NAME OF FORMER VARIABLE";
     }
-    if (any_label) _ = try out.addColumn(label_col, .char);
+    if (any_label) {
+        // GAP-sysinfometa (SAS 9.4 runs): $40, or as long as the longest label.
+        var label_len: usize = 40;
+        for (varIdx.items) |vx| if (ds.columns.items[vx].label) |l| {
+            label_len = @max(label_len, l.len);
+        };
+        const lc = &out.columns.items[try out.addColumn(label_col, .char)];
+        lc.len = label_len;
+        lc.label = "LABEL OF FORMER VARIABLE";
+    }
+    // GAP-sysinfometa (SAS 9.4 runs): the transposed columns carry the VAR
+    // variables' format when all of them have the same one (x 8.2 + y 8.2 ->
+    // 8.2; x 8.2 + y none -> none; never the informat or label), and a
+    // character column is as long as the longest VAR variable.
+    var val_fmt: ?[]const u8 = ds.columns.items[varIdx.items[0]].format;
+    var val_len: ?usize = 0;
+    for (varIdx.items) |vx| {
+        const vc = ds.columns.items[vx];
+        if (!compFmtEql(val_fmt, vc.format)) val_fmt = null;
+        if (val_type == .char) {
+            val_len = if (val_len != null and vc.len != null) @max(val_len.?, vc.len.?) else null;
+        } else {
+            // numeric: the longest storage length (`length n4 4 n5 5` -> 5), 8 by default
+            val_len = @max(val_len.?, vc.len orelse 8);
+        }
+    }
+    if (val_type == .num and val_len.? >= 8) val_len = null;
     for (val_names.items, 0..) |vn, k| {
         const ci = try out.addColumn(vn, val_type);
         if (k < val_labels.items.len) out.columns.items[ci].label = val_labels.items[k];
+        out.columns.items[ci].format = val_fmt;
+        out.columns.items[ci].len = val_len;
     }
-    for (copyIdx.items) |cix| _ = try out.addColumn(ds.columns.items[cix].name, ds.columns.items[cix].type);
 
     const nby = byIdx.items.len;
     const ncopy = copyIdx.items.len;
@@ -3424,19 +3526,33 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
                     return diags.fail(error.ParseError, 0, "PROC TRANSPOSE: The ID value \"{s}\" occurs twice in the same BY group.", .{txt});
             }
         }
-        for (varIdx.items) |vi| {
-            const cells = try arena.alloc(Value, nby + 1 + nlabel + ncol + ncopy);
+        // COPY (SAS 9.4 runs): the k-th output row of a BY group carries the
+        // COPY values of the group's k-th observation, so the group has as
+        // many rows as the longer of the VAR list and its observations; rows
+        // past the VAR list have a blank _NAME_ and missing values, rows past
+        // the observations missing COPY values.
+        const off = nby + ncopy;
+        const nobs_g = g[1] - g[0];
+        const nrows = if (ncopy > 0) @max(varIdx.items.len, nobs_g) else varIdx.items.len;
+        for (0..nrows) |j| {
+            const cells = try arena.alloc(Value, off + 1 + nlabel + ncol);
             // A 0-row input (e.g. a where= that matched nothing) is one empty
-            // group [0,0): there is no first obs to source BY/COPY values from.
-            // Emit missings — the same row the no-COPY empty case already emits —
-            // never index row 0 of an empty table (BUG-transposecopyempty).
+            // group [0,0): there is no first obs to source BY values from.
+            // Emit missings, never index row 0 of an empty table
+            // (BUG-transposecopyempty).
             const first: ?usize = if (g[0] < g[1]) g[0] else null;
             for (byIdx.items, 0..) |bx, bi| cells[bi] = if (first) |f| rows[f][bx] else missingOf(ds.columns.items[bx].type);
-            cells[nby] = .{ .str = ds.columns.items[vi].name }; // _NAME_
-            if (any_label) cells[nby + 1] = if (ds.columns.items[vi].label) |l| .{ .str = l } else missingOf(.char); // _LABEL_ (blank when that var has none)
-            for (0..ncol) |k| cells[nby + 1 + nlabel + k] = missingOf(val_type);
-            // COPY value: first obs of the BY group, same on every output row.
-            for (copyIdx.items, 0..) |cix, ci| cells[nby + 1 + nlabel + ncol + ci] = if (first) |f| rows[f][cix] else missingOf(ds.columns.items[cix].type);
+            for (copyIdx.items, 0..) |cix, ci| cells[nby + ci] = if (j < nobs_g) rows[g[0] + j][cix] else missingOf(ds.columns.items[cix].type);
+            for (0..ncol) |k| cells[off + 1 + nlabel + k] = missingOf(val_type);
+            if (j >= varIdx.items.len) {
+                cells[off] = missingOf(.char);
+                if (any_label) cells[off + 1] = missingOf(.char);
+                try out.appendRow(cells);
+                continue;
+            }
+            const vi = varIdx.items[j];
+            cells[off] = .{ .str = ds.columns.items[vi].name }; // _NAME_
+            if (any_label) cells[off + 1] = if (ds.columns.items[vi].label) |l| .{ .str = l } else missingOf(.char); // _LABEL_ (blank when that var has none)
             var r = g[0];
             while (r < g[1]) : (r += 1) {
                 // The lookup name must be decorated EXACTLY as in val_names above —
@@ -3448,7 +3564,7 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
                     name_index.get(try std.ascii.allocLowerString(arena, try transIdName(arena, prefix, prefix_set, suffix, delimiter, ds.columns.items, rows[r], idIdx.items))) orelse (r - g[0])
                 else
                     (r - g[0]);
-                cells[nby + 1 + nlabel + pos] = rows[r][vi];
+                cells[off + 1 + nlabel + pos] = rows[r][vi];
             }
             try out.appendRow(cells);
         }
@@ -4617,18 +4733,6 @@ fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []co
 // omitted SILENTLY — the report stopped after Quantiles.
 // ponytail: no plots or BY; values match SAS, column widths are house-clean.
 
-/// Documented SAS 9.4 PROC UNIVARIATE statement options opensas does NOT
-/// implement — the catch-all's gap arm (rc 2); anything else is the user's
-/// typo (rc 1). The set is CLOSED by the PROC UNIVARIATE Statement dictionary
-/// (Base SAS 9.4 Procedures Guide: Statistical Procedures, printed
-/// pp. 300-306, === pdf 303…309 ===); DATA=/VARDEF=/PCTLDEF=/MU0=/NOPRINT are
-/// handled upstream (their aliases LOCATION=/DEF= are not → gap).
-fn isUnivGapOption(kw: []const u8) bool {
-    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "gout", "loccount", "location", "nobyplot", "normal", "normaltest", "notabcontents", "novarcontents", "plots", "plot", "plotsize", "robustscale", "summarycontents", "trimmed", "trim", "winsorized", "winsor" }) |opt|
-        if (eqi(kw, opt)) return true;
-    return false;
-}
-
 /// Documented PROC UNIVARIATE OUTPUT keywords opensas doesn't implement,
 /// two doc-closed sets (Statistical Procedures): the percentile-options
 /// (printed pp. 356-358, === pdf 359…361 ===) and the Table 4.14 statistical
@@ -4679,6 +4783,9 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
                 return diags.fail(error.ParseError, v.line, "PROC UNIVARIATE: PCTLDEF={s} is not valid — expected an integer 1-5", .{v.text});
             pctldef = pd;
             i += 3;
+        } else if (i + 2 < toks.len and (tkKw(toks[i], "annotate") or tkKw(toks[i], "anno")) and toks[i + 1].tag == .eq and toks[i + 2].tag == .name) {
+            i += 2;
+            extra.annotate = try univ.datasetName(arena, toks, &i);
         } else if (i + 2 < toks.len and tkKw(toks[i], "mu0") and toks[i + 1].tag == .eq) {
             // MU0= reference value for all three Tests for Location (F1). It is a
             // numeric literal (optionally negative → a leading `.minus` token).
@@ -4694,6 +4801,16 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         } else if (tkKw(toks[i], "noprint")) {
             noprint = true;
             i += 1;
+        } else if (tkKw(toks[i], "notabcontents") or tkKw(toks[i], "novarcontents")) {
+            // These options and SUMMARYCONTENTS= shape only the table of
+            // contents of destinations that have one (HTML, PDF, RTF). The
+            // listing has none: real SAS 9.4 prints the identical listing with
+            // or without them (Statistical Procedures pp. 304-306), so
+            // accepting them here is the complete listing behaviour.
+            i += 1;
+        } else if (i + 2 < toks.len and tkKw(toks[i], "summarycontents") and toks[i + 1].tag == .eq) {
+            if (toks[i + 2].tag != .string) return diags.fail(error.ParseError, toks[i].line, "PROC UNIVARIATE: SUMMARYCONTENTS= requires a quoted string", .{});
+            i += 3;
         } else if (toks[i].tag == .lparen) {
             // data=d(keep=/where=…) dataset options — applied via procInput.
             // Skip as a group (MEANS' arm verbatim): the fall-through errored
@@ -4701,13 +4818,9 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             // valid SAS.
             i = skipParen(toks, i);
         } else {
-            // ROOT-CAUSE: silently dropping an unrecognized option (NORMAL,
-            // ROBUSTSCALE, TRIMMED=, WINSORIZED=, CIBASIC, ALPHA=, ROUND=, …)
-            // no-op'd a requested computation. Fail loud, as VAR/ID/HISTOGRAM do.
-            // SPLIT: the doc's closed option dictionary names every valid one
-            // (rc 2); any other name is the user's typo (rc 1).
-            if (isUnivGapOption(toks[i].text))
-                return failGap(diags, toks[i].line, "PROC UNIVARIATE: option {s} is not supported", .{toks[i].text});
+            // Every option of the PROC UNIVARIATE statement dictionary
+            // (Statistical Procedures pp.300-306) is handled above, so any
+            // other name is the user's typo (rc 1). Fail loud.
             return diags.fail(error.ParseError, toks[i].line, "PROC UNIVARIATE: option {s} is not supported", .{toks[i].text});
         }
     }
@@ -4723,6 +4836,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     const Role = struct { name: Token, weight: bool };
     var roles: std.ArrayList(Role) = .empty;
     var fmt_specs: std.ArrayList(VarSpec) = .empty; // `format v spec;` — CLASS groups by formatted value (NOTE-freqtablesfmt)
+    var label_specs: std.ArrayList(VarSpec) = .empty; // `label v='text';`
     while (i < toks.len and toks[i].tag != .eof) {
         if (toks[i].tag == .semicolon) {
             i += 1;
@@ -4745,6 +4859,14 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             try outputs.append(arena, try univ.parseOutput(arena, diags, toks, &i));
         } else if (tkKw(toks[i], "format")) {
             try parseProcFormat(arena, toks, &i, &fmt_specs); // leaves i at the `;` (as MEANS)
+        } else if (tkKw(toks[i], "label")) {
+            // LABEL variable='text' ...; the labels apply to this step only.
+            i += 1;
+            while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) : (i += 3) {
+                if (toks[i].tag != .name or !atTag(toks, i + 1, .eq) or i + 2 >= toks.len or toks[i + 2].tag != .string)
+                    return diags.fail(error.ParseError, toks[i].line, "PROC UNIVARIATE: LABEL statement supports only variable='label' pairs", .{});
+                try label_specs.append(arena, .{ .name = toks[i].text, .spec = toks[i + 2].text });
+            }
         } else if (tkKw(toks[i], "class")) {
             // per-level analysis (BUG-univclass) — swallowing CLASS pooled the stats.
             i += 1;
@@ -4808,7 +4930,12 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         return;
     };
     const input_view = try procInputObs(arena, raw, toks, diags);
-    const formatted_input = try by_groups.withFormats(arena, input_view.ds, fmt_specs.items);
+    for (label_specs.items) |spec| if (input_view.ds.indexOf(spec.name) == null) {
+        // SAS 9.4 M9 warns and goes on.
+        const qualified = if (std.mem.indexOfScalar(u8, raw.name, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{raw.name}) else raw.name;
+        try diags.warn(0, "Variable {s} not found in data set {s}.", .{ try std.ascii.allocUpperString(arena, spec.name), try std.ascii.allocUpperString(arena, qualified) });
+    };
+    const formatted_input = try by_groups.withLabels(arena, try by_groups.withFormats(arena, input_view.ds, fmt_specs.items), label_specs.items);
     var ds = try extra.identify(arena, formatted_input, input_view.srcobs); // WHERE stmt / data= options (BUG-procwhere)
     var frequencies: var_list.NumericRole = .{};
     var weights: var_list.NumericRole = .{};
@@ -4817,6 +4944,13 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         try role.add(arena, input_view.ds, entry.name, diags);
     }
     const wcol = weights.first();
+    {
+        // SAS 9.4M9 names the FREQ and WEIGHT variables under the Variable: line.
+        var lines: std.ArrayList(u8) = .empty;
+        if (frequencies.first()) |ci| try lines.print(arena, "Freq:  {s}\n", .{input_view.ds.columns.items[ci].name});
+        if (wcol) |ci| try lines.print(arena, "Weight:  {s}\n", .{input_view.ds.columns.items[ci].name});
+        extra.role_lines = lines.items;
+    }
     // Repeated VAR and ID selections keep their original order.
     // The input descriptor supplies the order for name ranges and prefixes.
     for (var_lists.items) |tokens| try var_list.append(arena, input_view.ds, tokens, &vars, diags);
@@ -4887,16 +5021,45 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     try extra.configureRounding(arena, diags, cds, acols.items, vars.items.len > 0);
     if (wcol != null and (histograms.items.len > 0 or distribution_plots.items.len > 0)) return diags.fail(error.ParseError, 0, "A WEIGHT variable cannot be used together with a CDFPLOT, HISTOGRAM, PPPLOT, PROBPLOT, or QQPLOT statement.", .{});
     try extra.applyAll(arena, wcol != null);
-    try extra.inference.validate(diags, wcol != null, vardef == .df, acols.items.len);
+    extra.vardef_n = vardef == .n or vardef == .wgt;
+    // SAS 9.4 notes, in this order, ahead of the option diagnostics.
+    if (wcol == null and (vardef == .wdf or vardef == .wgt)) try diags.note(0, "VARDEF=WEIGHT or VARDEF=WDF specified but no WEIGHT variable given; WEIGHT of 1 assumed for each observation.", .{});
+    if (vardef == .wdf or vardef == .wgt) try diags.note(0, "The skewness and kurtosis are set to missing for VARDEF=WGT or WDF.", .{});
+    try extra.inference.validate(diags, wcol != null, vardef == .df, acols.items.len, pctldef != 5);
 
-    // SAS computes weighted percentiles with definition 5 only — say so rather
-    // than silently honoring PCTLDEF= on the weighted path (BUG-univpctldef).
-    if (wcol != null and pctldef != 5)
-        diags.warn(toks[0].line, "PROC UNIVARIATE: PCTLDEF= is ignored with a WEIGHT statement — weighted percentiles use Definition 5", .{}) catch {};
+    // SAS computes weighted percentiles with definition 5 only; validate()
+    // above says so in SAS's words rather than silently honoring PCTLDEF=
+    // on the weighted path (BUG-univpctldef).
 
 
     var overflow = try univ.calculationFailure(cx, cds, acols.items, ccols.items, obcols.items, wcol, vardef, if (wcol == null) pctldef else 5, &extra, outputs.items, noprint);
     if (overflow) |failure| cds.rows.items = cds.rows.items[0 .. failure.completed_rows + failure.failing_rows];
+    // ANNOTATE= adds features to traditional graphs only (pp.302, 459). SAS
+    // 9.4M9 requires the data set to exist and otherwise leaves it unused
+    // with ODS Graphics or without a plot statement (a missing data set is
+    // rc 1). With a traditional graph (ODS Graphics off, GOUT=) the step is a
+    // loud gap (rc 2). Do NOT draw the annotation: no reference for the
+    // annotate functions is in the tree and no SAS result could be checked.
+    // Check: tests/corpus/stat_graphics_univ_annotate*.sas.
+    {
+        var annotate_given = extra.annotate != null;
+        if (extra.annotate) |name| if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
+        for (histograms.items) |statement| if (statement.annotate) |name| {
+            annotate_given = true;
+            if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
+        };
+        for (distribution_plots.items) |statement| if (statement.annotate) |name| {
+            annotate_given = true;
+            if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
+        };
+        if (annotate_given and extra.gout != null and histograms.items.len + distribution_plots.items.len > 0) if (cx.univariate_plot_sink) |sink| if (!sink.enabled)
+            return failGap(diags, 0, "PROC UNIVARIATE: ANNOTATE= on a traditional graph is not supported", .{});
+    }
+    // SAS names the traditional graphs of a step variable by variable, the
+    // histograms of a variable before its other plots; the two kinds are
+    // drawn apart here, so their entry names would come out in another order.
+    if (extra.gout != null and histograms.items.len > 0 and distribution_plots.items.len > 0) if (cx.univariate_plot_sink) |sink| if (!sink.enabled)
+        return failGap(diags, 0, "PROC UNIVARIATE: GOUT= with both HISTOGRAM and CDFPLOT, PPPLOT, PROBPLOT or QQPLOT statements in one step is not supported; use one step for the histograms", .{});
     try univ_plots.execute(cx, out, cds, acols.items, ccols.items, obcols.items, wcol, extra, fmt_levels.items, distribution_plots.items, vars.items.len > 0);
     try univ.buildOutputs(cx, cds, acols.items, ccols.items, obcols.items, icols.items,
         wcol, vardef, pctldef, mu0, extra, outputs.items, fmt_levels.items, toks, noprint,
@@ -4910,6 +5073,13 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         return; // PROC NOPRINT suppresses summaries, not fitted-curve tables.
     }
     const filtered = if (cx.listing) |listing| listing.filtered() else false;
+    // Side-by-side box plots follow the last BY group unless NOBYPLOT (p.422).
+    const summary_plots = @import("stat/univ_summary_plots.zig");
+    const side_by_side = extra.plots.requested and obcols.items.len > 0 and !extra.plots.nobyplot and
+        (if (cx.listing) |listing| listing.accepts("Univariate.SSPlots") else true);
+    if (side_by_side) {
+        if (ccols.items.len > 0) return failGap(diags, 0, "PROC UNIVARIATE: side-by-side box plots with a CLASS statement are not supported; specify NOBYPLOT", .{});
+    }
     const header_start = out.items.len;
     try out.appendSlice(arena, (" " ** 33) ++ "The UNIVARIATE Procedure\n");
     const header_end = out.items.len;
@@ -4918,11 +5088,27 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     // number formatted exactly like the per-group answer asked for). bySlices
     // yields one null-rep slice without BY, so the pooled path is byte-identical.
     var input_offset: usize = 0;
+    var by_values: std.ArrayList([]const []const u8) = .empty;
+    var plot_boxes: std.ArrayList(summary_plots.BoxRecord) = .empty;
+    if (side_by_side) extra.plot_boxes = &plot_boxes;
     for (try univ.bySlices(arena, cds.rows.items, obcols.items, extra), 1..) |bs, by_number| {
         const partial = if (overflow) |failure| failure.partialAt(input_offset) else null;
         if (partial != null and partial.? == 0) break;
         input_offset += bs.rows.len;
+        extra.plots.by_number = if (bs.rep != null) by_number else null;
+        if (bs.rep) |r| {
+            const values = try arena.alloc([]const u8, obcols.items.len);
+            for (values, obcols.items) |*value, ci| {
+                const column = formatted_input.columns.items[ci];
+                value.* = std.mem.trim(u8, if (column.format) |spec| try format.apply(arena, r[ci], spec) else try classCell(arena, r[ci]), " ");
+            }
+            try by_values.append(arena, values);
+        }
         extra.listing = .{ .selection = cx.listing, .prefix = if (bs.rep != null and cx.listing != null and (filtered or cx.listing.?.trace != null)) try std.fmt.allocPrint(arena, "Univariate.ByGroup{d}", .{by_number}) else "Univariate" };
+        if (cx.listing) |traced| if (traced.trace_label) {
+            const ods_names = @import("ods_listing.zig");
+            extra.listing.labels = if (bs.rep) |r| try std.fmt.allocPrint(arena, "'The Univariate Procedure'.{s}", .{try ods_names.labelPart(arena, try by_groups.labelText(arena, formatted_input, r, obcols.items))}) else "'The Univariate Procedure'";
+        };
         const by_start = out.items.len;
         if (bs.rep) |r| try by_groups.appendLine(arena, out, formatted_input, r, obcols.items);
         const by_end = out.items.len;
@@ -4945,32 +5131,48 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             // A procedure stopped partway retains a variable-major prefix of the
             // CLASS summaries, including those in previously completed BY groups.
             const stopped_at_summary = overflow != null and overflow.?.reason == .floating_point;
-            const count = if (stopped_at_summary) partial orelse groups.len * acols.items.len else groups.len;
+            // SAS 9.4M9 lists variable by variable and, within a variable, CLASS
+            // level by level; each block names its level on one `g = 0` line per
+            // CLASS variable under the `Variable:` line.
+            const total = groups.len * acols.items.len;
+            const count = if (stopped_at_summary) partial orelse total else total;
+            const views = try arena.alloc(?univ.Analysis, groups.len);
+            @memset(views, null);
+            const group_extra = try arena.alloc(univ.Options, groups.len);
             for (0..count) |block| {
-                const g = groups[if (stopped_at_summary) block % groups.len else block];
-                const first_var = if (stopped_at_summary) block / groups.len else 0;
-                const end_var = if (stopped_at_summary) first_var + 1 else acols.items.len;
-                var hdr: std.ArrayList(u8) = .empty;
-                for (ccols.items, 0..) |ci, k| {
-                    if (k > 0) try hdr.appendSlice(arena, " ");
-                    const col = bd.columns.items[ci];
-                    const lv = if (col.format) |spec| try format.apply(arena, g.rep[ci], spec) else try classCell(arena, g.rep[ci]);
-                    try hdr.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}={s}", .{ col.name, lv }));
+                const gi = block % groups.len;
+                const vi = block / groups.len;
+                const g = groups[gi];
+                if (views[gi] == null) {
+                    var lines: std.ArrayList(u8) = .empty;
+                    var class_extra = extra;
+                    for (ccols.items) |ci| {
+                        const col = bd.columns.items[ci];
+                        const lv = if (col.format) |spec| try format.apply(arena, g.rep[ci], spec) else try classCell(arena, g.rep[ci]);
+                        const ods_names = @import("ods_listing.zig");
+                        const level = std.mem.trim(u8, lv, " ");
+                        try lines.appendSlice(arena, try std.fmt.allocPrint(arena, "{s} = {s}\n", .{ col.name, level }));
+                        class_extra.class_path = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_path, try ods_names.pathPart(arena, level) });
+                        class_extra.class_labels = try std.fmt.allocPrint(arena, "{s}.{s}", .{ class_extra.class_labels, try ods_names.labelPart(arena, try std.fmt.allocPrint(arena, "{s} = {s}", .{ col.name, level })) });
+                    }
+                    class_extra.class_lines = lines.items;
+                    group_extra[gi] = class_extra;
+                    // shallow per-level view (columns shared, rows = the group's)
+                    const gd = try arena.create(Dataset);
+                    gd.* = Dataset.init(arena, bd.name);
+                    for (bd.columns.items) |c| try gd.columns.append(arena, c);
+                    for (g.rows) |r| try gd.rows.append(arena, r);
+                    views[gi] = try univ.analysisView(arena, gd, acols.items, wcol, extra);
                 }
-                const class_start = out.items.len;
-                try out.append(arena, '\n');
-                try out.appendSlice(arena, hdr.items);
-                const class_end = out.items.len;
-                defer if (filtered and out.items.len == class_end) out.shrinkRetainingCapacity(class_start);
-                // shallow per-level view (columns shared, rows = the group's)
-                const gd = try arena.create(Dataset);
-                gd.* = Dataset.init(arena, bd.name);
-                for (bd.columns.items) |c| try gd.columns.append(arena, c);
-                for (g.rows) |r| try gd.rows.append(arena, r);
-                const analysis = try univ.analysisView(arena, gd, acols.items, wcol, extra);
-                for (acols.items[first_var..end_var], first_var..) |ix, vi| try emitUnivariate(arena, out, analysis.ds, ix, analysis.weight, vardef, pctldef, extra.inference.mu(vi, mu0), extra, icols.items, cx, obcols.items, ccols.items);
+                const analysis = views[gi].?;
+                try emitUnivariate(arena, out, analysis.ds, acols.items[vi], analysis.weight, vardef, pctldef, extra.inference.mu(vi, mu0), group_extra[gi], icols.items, cx, obcols.items, ccols.items);
             }
         }
+    }
+    if (side_by_side) {
+        const by_columns = try arena.alloc(Column, obcols.items.len);
+        for (by_columns, obcols.items) |*column, ci| column.* = formatted_input.columns.items[ci];
+        try summary_plots.emitSideBySide(cx, out, extra.plots, cds.columns.items, acols.items, by_columns, by_values.items, plot_boxes.items);
     }
     if (filtered and out.items.len == header_end) out.shrinkRetainingCapacity(header_start);
     try univ_distributions.execute(cx, out, cds, acols.items, ccols.items, obcols.items, wcol, pctldef, extra, fmt_levels.items, histograms.items, vars.items.len > 0);
@@ -5052,13 +5254,27 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     const vname = ds.columns.items[col].name;
     const vlabel = std.mem.trimEnd(u8, ds.columns.items[col].label orelse "", " ");
     try out.appendSlice(arena, if (vlabel.len > 0)
-        try std.fmt.allocPrint(arena, "Variable:  {s} ({s})\n\n", .{ vname, vlabel })
+        try std.fmt.allocPrint(arena, "Variable:  {s} ({s})\n", .{ vname, vlabel })
     else
-        try std.fmt.allocPrint(arena, "Variable:  {s}\n\n", .{vname}));
+        try std.fmt.allocPrint(arena, "Variable:  {s}\n", .{vname}));
+    // SAS 9.4M9 header: Variable:, the ROUND= line, a blank line before Freq: and
+    // Weight:, then one line per CLASS variable.
     if (col < extra.round_units.len and extra.round_units[col] > 0)
-        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Values Rounded to the Nearest Multiple of {d}\n\n", .{extra.round_units[col]}));
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Values Rounded to the Nearest Multiple of {d}\n", .{extra.round_units[col]}));
+    if (extra.role_lines.len > 0) try out.append(arena, '\n');
+    try out.appendSlice(arena, extra.role_lines);
+    try out.appendSlice(arena, extra.class_lines);
+    try out.append(arena, '\n');
+    // Under WEIGHT SAS 9.4M9 titles these tables "Weighted ...", and the
+    // quantiles lose their "(Definition n)".
+    const weighted_title: []const u8 = if (wcol != null) "Weighted " else "";
     var opts = extra;
-    if (opts.listing.selection) |_| opts.listing.prefix = try std.fmt.allocPrint(arena, "{s}.{s}", .{ extra.listing.prefix, vname });
+    opts.listing.weighted = wcol != null;
+    if (opts.listing.selection) |_| {
+        // SAS 9.4: Univariate[.ByGroupN].<variable>[.<class level>...].<table>
+        opts.listing.prefix = try std.fmt.allocPrint(arena, "{s}.{s}{s}", .{ extra.listing.prefix, vname, extra.class_path });
+        if (extra.listing.labels.len > 0) opts.listing.labels = try std.fmt.allocPrint(arena, "{s}.{s}{s}", .{ extra.listing.labels, try @import("ods_listing.zig").labelPart(arena, vname), extra.class_labels });
+    }
     const vals = try arena.alloc(f64, k);
     for (pairs, 0..) |q, j| vals[j] = q.x;
     if (cx.capture) |capture| if (capture.requests.items.len != 0) {
@@ -5072,7 +5288,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         return;
     }
     var table_start = first;
-    try out.appendSlice(arena, (" " ** 27) ++ "Moments\n\n");
+    try out.appendSlice(arena, if (wcol != null) (" " ** 22) ++ "Weighted Moments\n\n" else (" " ** 27) ++ "Moments\n\n");
     try momentLine(arena, out, "N", nf, "Sum Weights", s.sumw);
     try momentLine(arena, out, "Mean", s.mean, "Sum Observations", s.sum);
     try momentLine(arena, out, "Std Deviation", s.std, "Variance", variance);
@@ -5086,7 +5302,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     // Location: Mean/Median/Mode; Variability: Std Dev/Variance/Range/IQR. Mode
     // reuses the MEANS modeOf over the sorted values (most frequent, ties →
     // smallest, all-unique → missing).
-    try out.appendSlice(arena, "\n" ++ (" " ** 20) ++ "Basic Statistical Measures\n\n");
+    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "{s}Basic Statistical Measures\n\n", .{weighted_title}));
     try out.appendSlice(arena, (" " ** 6) ++ "Location" ++ (" " ** 20) ++ "Variability\n\n");
     try momentLine(arena, out, "Mean", s.mean, "Std Deviation", s.std);
     try momentLine(arena, out, "Median", med, "Variance", variance);
@@ -5118,6 +5334,12 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         ));
 
     try opts.listing.finish(arena, out, table_start, "BasicMeasures");
+    // SAS 9.4M9 table order (ODS TRACE): Moments, BasicMeasures, Modes,
+    // BasicIntervals, TestsForLocation, LocationCounts, TestsForNormality,
+    // TrimmedMeans, WinsorizedMeans, RobustScale, Quantiles, ExtremeObs,
+    // ExtremeValues, MissingValues, Frequencies.
+    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids, .modes);
+    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts, .basic);
     table_start = out.items.len;
     // ── Tests for Location: Mu0=0 (BUG-univreport) ───────────────────────────
     // Student's t = mean/(std/√Σw), df = n−1 — the MEANS T/PROBT convention.
@@ -5129,12 +5351,20 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         tstat = (s.mean - mu0) / (s.std / @sqrt(s.sumw)); // F1: test against MU0=
         tp = @import("stat/univ_inference.zig").tProbability(tstat, nf - 1);
     }
-    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Tests for Location: Mu0={d}\n\n", .{mu0}));
-    try out.appendSlice(arena, "Test           -Statistic-    -----p Value------\n\n");
-    try testLine(arena, out, "Student's t", "t", tstat, "Pr > |t|", tp);
+    // Student's t needs VARDEF=DF: under any other divisor real SAS 9.4 leaves
+    // the row out, and with a WEIGHT statement (no sign or signed-rank test)
+    // it then prints no Tests for Location table at all.
+    const student = vardef == .df;
     const univ_ods = @import("stat/ods_univariate.zig");
-    var location = try univ_ods.locationTable(opts.ods);
-    if (location) |*tbl| try univ_ods.locationRow(tbl, "Student's t", "t", tstat, "Pr > |t|", tp, mu0);
+    var location = if (student or wcol == null) try univ_ods.locationTable(opts.ods) else null;
+    if (student or wcol == null) {
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "{s}Tests for Location: Mu0={d}\n\n", .{ weighted_title, mu0 }));
+        try out.appendSlice(arena, "Test           -Statistic-    -----p Value------\n\n");
+    }
+    if (student) {
+        try testLine(arena, out, "Student's t", "t", tstat, "Pr > |t|", tp);
+        if (location) |*tbl| try univ_ods.locationRow(tbl, "Student's t", "t", tstat, "Pr > |t|", tp, mu0);
+    }
     if (wcol == null) {
         // Observations equal to Mu0 are dropped (SAS); the sign of (x−Mu0) feeds
         // the sign test, average ranks of |x−Mu0| the signed-rank test (F1).
@@ -5201,8 +5431,9 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
 
     if (location) |*tbl| try tbl.finish();
     try opts.listing.finish(arena, out, table_start, "TestsForLocation");
+    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts, .location);
     table_start = out.items.len;
-    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Quantiles (Definition {d})\n\n", .{edef}));
+    try out.appendSlice(arena, if (wcol != null) "\n" ++ (" " ** 20) ++ "Weighted Quantiles\n\n" else try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Quantiles (Definition {d})\n\n", .{edef}));
     try quantLine(arena, out, "100% Max", s.max);
     try quantLine(arena, out, "99%", p99);
     try quantLine(arena, out, "95%", p95);
@@ -5215,10 +5446,26 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     try quantLine(arena, out, "1%", p1);
     try quantLine(arena, out, "0% Min", s.min);
     try opts.listing.finish(arena, out, table_start, "Quantiles");
-    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts);
-
-    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids);
+    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts, .quantile_ci);
+    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids, .extremes);
     try missing.emit(arena, out, opts.ods, opts.listing);
+    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids, .frequencies);
+    if (extra.plots.requested) {
+        // The Plots table follows every other table of the variable (SAS 9.4M9).
+        var class_path: std.ArrayList(u8) = .empty;
+        if (ds.rows.items.len > 0) for (classcols) |ci| {
+            const column = ds.columns.items[ci];
+            const level = if (column.format) |spec| try format.apply(arena, ds.rows.items[0][ci], spec) else try classCell(arena, ds.rows.items[0][ci]);
+            try class_path.append(arena, '.');
+            try class_path.appendSlice(arena, try @import("ods_listing.zig").pathPart(arena, std.mem.trim(u8, level, " ")));
+        };
+        var plot_weights: ?[]f64 = null;
+        if (wcol != null) {
+            plot_weights = try arena.alloc(f64, pairs.len);
+            for (pairs, plot_weights.?) |pair, *weight| weight.* = pair.w;
+        }
+        try @import("stat/univ_summary_plots.zig").emit(cx, out, opts.listing, extra.plots, ds.columns.items[col], col, .{ .sorted = vals, .mean = s.mean, .std_dev = s.std, .q1 = q1, .median = med, .q3 = q3, .weights = plot_weights, .slope = if (wcol != null and (vardef == .df or vardef == .n)) s.std / @sqrt(s.sumw / nf) else null }, class_path.items, classcols.len, extra.plot_boxes);
+    }
     if (out.items.len == first) out.shrinkRetainingCapacity(head);
 }
 
@@ -5332,13 +5579,16 @@ fn weightedPercentile(pairs: []const XW, p: f64) f64 {
     for (pairs) |q| total += q.w;
     if (!(total > 0)) return univMidpoint(pairs[0].x, pairs[pairs.len - 1].x);
     const thr = p / 100.0 * total;
+    // "Equals t" carries a tolerance: SAS 9.4M9 averages when the cumulative
+    // weight is within min(c W, 1E-6) of t, with 1.100E-13 <= c < 1.125E-13
+    // (two-value samples of weights s and s(1 + d), s from 1E-12 to 1E9, and
+    // 4- to 2000-value samples); c is taken as 500 machine epsilons.
+    const tolerance = @min(500 * std.math.floatEps(f64) * total, 1e-6);
     var cum: f64 = 0;
     for (pairs, 0..) |q, idx| {
         cum += q.w;
-        if (cum >= thr) {
-            if (cum == thr and idx + 1 < pairs.len) return univMidpoint(q.x, pairs[idx + 1].x);
-            return pairs[idx].x;
-        }
+        if (@abs(cum - thr) <= tolerance and idx + 1 < pairs.len) return univMidpoint(q.x, pairs[idx + 1].x);
+        if (cum >= thr) return pairs[idx].x;
     }
     return pairs[pairs.len - 1].x;
 }
@@ -5435,8 +5685,10 @@ fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
     if (x == @trunc(x) and @abs(x) < 1e15)
         return std.fmt.allocPrint(arena, "{d}", .{@as(i64, @intFromFloat(x))});
     const s = try std.fmt.allocPrint(arena, "{d:.8}", .{x});
-    const trimmed = std.mem.trimEnd(u8, s, "0");
-    return std.mem.trimEnd(u8, trimmed, ".");
+    const trimmed = std.mem.trimEnd(u8, std.mem.trimEnd(u8, s, "0"), ".");
+    // A negative value that rounds to zero prints 0 (SAS 9.4M9: the skewness
+    // of 1, 2, ..., 12 is 0, not -0).
+    return if (std.mem.eql(u8, trimmed, "-0")) "0" else trimmed;
 }
 
 // ── PROC RANK ────────────────────────────────────────────────────────────────
@@ -5444,8 +5696,8 @@ fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
 // `proc rank data=IN out=OUT [descending] [groups=k] [ties=mean|low|high|dense];
 //    [by b…;] var v1 v2 …; [ranks r1 r2 …;] run;`
 // Ranks each VAR variable across observations (within BY groups), writing the
-// rank to the matching RANKS variable — or replacing the VAR value in-place when
-// no RANKS statement is given. GROUPS=k buckets into quantile groups 0..k-1
+// rank to the matching RANKS variable — or replacing the VAR value when
+// no RANKS statement is given. No OUT= writes WORK.DATAn. GROUPS=k buckets into quantile groups 0..k-1
 // (deciles/quartiles). ponytail: no PARTIAL, no per-var DESCENDING — the common
 // quantile-grouping shape. The unimplemented score options (FRACTION/PERCENT/
 // NPLUS1/NORMAL=/SAVAGE) and an unrecognized TIES= ParseError instead of silently
@@ -5564,14 +5816,34 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     // output = a copy of the input, plus a RANKS column per ranks name (else the
     // rank replaces the VAR value in place).
     const use_ranks = ranks.items.len > 0;
-    const oname = out_name orelse ds.name;
+    // GAP-sysinfometa: no OUT= writes DATAn and leaves the input as it was
+    // (SAS 9.4 run); it used to replace the input with its ranks.
+    const oname = out_name orelse try lib.nextDataN();
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
     const ncin = ds.columns.items.len;
-    for (ds.columns.items) |c| _ = try o.addColumn(c.name, c.type);
-    if (use_ranks) {
-        for (ranks.items) |rn| _ = try o.addColumn(rn, .num);
+    // GAP-sysinfometa (SAS 9.4 runs): the copied variables keep their length,
+    // label, format and informat. A RANKS variable is labelled "Rank for
+    // Variable x"; without RANKS the ranked variable loses its format and
+    // informat and is labelled "Values of x Were Replaced by Ranks" (x as the
+    // data set spells it).
+    for (ds.columns.items) |c| _ = try o.addColumnLike(c.name, c);
+    for (vars.items, 0..) |vn, k| {
+        const vidx = ds.indexOf(vn) orelse continue;
+        const dn = ds.columns.items[vidx].name;
+        if (use_ranks) {
+            if (k >= ranks.items.len) break;
+            const ri = try o.addColumn(ranks.items[k], .num);
+            o.columns.items[ri].label = try std.fmt.allocPrint(arena, "Rank for Variable {s}", .{dn});
+        } else {
+            o.columns.items[vidx].format = null;
+            o.columns.items[vidx].informat = null;
+            o.columns.items[vidx].label = try std.fmt.allocPrint(arena, "Values of {s} Were Replaced by Ranks", .{dn});
+        }
     }
+    if (use_ranks) for (ranks.items[@min(vars.items.len, ranks.items.len)..]) |rn| {
+        _ = try o.addColumn(rn, .num);
+    };
     const ncout = ncin + (if (use_ranks) ranks.items.len else 0);
 
     const cells = try arena.alloc([]Value, ds.rows.items.len);
@@ -5651,8 +5923,7 @@ fn rankRange(arena: std.mem.Allocator, ds: *Dataset, start: usize, end: usize, v
 // imputes the sample mean (the clinical mean-imputation idiom, BUG-stdnodefault).
 // Explicit MEAN=0 STD=1 → z-scores (GAP-procstandard). REPLACE
 // fills a missing cell with the target mean; without it missing stays missing
-// (special missings preserved). No OUT= → replace the input dataset (the RANK
-// convention). A BY group whose sample std is 0 or undefined (constant column /
+// (special missings preserved). No OUT= → WORK.DATAn (SAS 9.4 run). A BY group whose sample std is 0 or undefined (constant column /
 // n<2) maps every non-missing value to the target mean — (x−μ)=0 for all of them.
 // ponytail: VARDEF=/FREQ/WEIGHT/PRINT and unknown options/statements fail LOUD
 // at parse rather than being silently swallowed.
@@ -5796,7 +6067,9 @@ pub fn runStandard(cx: ProcCtx, toks: []const Token) diag.Error!void {
         return;
     }
 
-    const oname = out_name orelse ds.name;
+    // GAP-sysinfometa: no OUT= writes DATAn and leaves the input as it was
+    // (SAS 9.4 run); it used to replace the input.
+    const oname = out_name orelse try lib.nextDataN();
     const o = try dupDataset(arena, ds);
     o.name = oname;
     // mutable row copies — the dup shares ds's const row slices
@@ -5995,26 +6268,127 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         const dot = std.mem.indexOfScalar(u8, full, '.');
         const libref = try std.ascii.allocUpperString(arena, if (dot) |d| full[0..d] else "work");
         const member = try std.ascii.allocUpperString(arena, if (dot) |d| full[d + 1 ..] else full);
-        _ = try o.addColumn("LIBNAME", .char);
-        _ = try o.addColumn("MEMNAME", .char);
-        _ = try o.addColumn("MEMLABEL", .char);
-        _ = try o.addColumn("TYPEMEM", .char);
-        _ = try o.addColumn("NAME", .char);
-        _ = try o.addColumn("TYPE", .num); // 1 = numeric, 2 = character (SAS codes)
-        _ = try o.addColumn("LENGTH", .num);
-        _ = try o.addColumn("VARNUM", .num);
-        _ = try o.addColumn("LABEL", .char);
-        // FORMAT holds the uppercase format NAME only ($ kept for char formats),
-        // with the width/decimals split out into FORMATL/FORMATD, as SAS emits
-        // (BUG-contentsfmtcol). INFORMAT/INFORML/INFORMD are the read-side twins,
-        // built the same way from the column's informat (NOTE-contentsinformat).
-        _ = try o.addColumn("FORMAT", .char);
-        _ = try o.addColumn("FORMATL", .num);
-        _ = try o.addColumn("FORMATD", .num);
-        _ = try o.addColumn("INFORMAT", .char);
-        _ = try o.addColumn("INFORML", .num);
-        _ = try o.addColumn("INFORMD", .num);
-        for (ds.columns.items, 0..) |c, ci| {
+        // GAP-charlenunknown: lengths and labels as SAS 9.4 M9 writes them.
+        const ContCol = struct { n: []const u8, len: ?usize, l: []const u8 };
+        const cont_cols = [_]ContCol{
+            .{ .n = "LIBNAME", .len = 8, .l = "Library Name" },
+            .{ .n = "MEMNAME", .len = 32, .l = "Library Member Name" },
+            .{ .n = "MEMLABEL", .len = 256, .l = "Data Set Label" },
+            .{ .n = "TYPEMEM", .len = 8, .l = "Special Data Set Type (From TYPE=)" },
+            .{ .n = "NAME", .len = 32, .l = "Variable Name" },
+            .{ .n = "TYPE", .len = null, .l = "Variable Type" }, // 1 = numeric, 2 = character (SAS codes)
+            .{ .n = "LENGTH", .len = null, .l = "Variable Length" },
+            .{ .n = "VARNUM", .len = null, .l = "Variable Number" },
+            .{ .n = "LABEL", .len = 256, .l = "Variable Label" },
+            // FORMAT holds the uppercase format NAME only ($ kept for char formats),
+            // with the width/decimals split out into FORMATL/FORMATD, as SAS emits
+            // (BUG-contentsfmtcol). INFORMAT/INFORML/INFORMD are the read-side twins,
+            // built the same way from the column's informat (NOTE-contentsinformat).
+            .{ .n = "FORMAT", .len = 32, .l = "Variable Format" },
+            .{ .n = "FORMATL", .len = null, .l = "Format Length" },
+            .{ .n = "FORMATD", .len = null, .l = "Number of Format Decimals" },
+            .{ .n = "INFORMAT", .len = 32, .l = "Variable Informat" },
+            .{ .n = "INFORML", .len = null, .l = "Informat Length" },
+            .{ .n = "INFORMD", .len = null, .l = "Number of Informat Decimals" },
+            // The rest of SAS 9.4's 41 columns (names, types, lengths and labels
+            // from a SAS 9.4 M9 run); a DATA step reading NOBS or JUST used to
+            // get a missing value.
+            .{ .n = "JUST", .len = null, .l = "Justification" },
+            .{ .n = "NPOS", .len = null, .l = "Position in Buffer" },
+            .{ .n = "NOBS", .len = null, .l = "Observations in Data Set" },
+            .{ .n = "ENGINE", .len = 8, .l = "Engine Name" },
+            .{ .n = "CRDATE", .len = null, .l = "Create Date" },
+            .{ .n = "MODATE", .len = null, .l = "Last Modified Date" },
+            .{ .n = "DELOBS", .len = null, .l = "Deleted Observations in Data Set" },
+            .{ .n = "IDXUSAGE", .len = 9, .l = "Use of Variable in Indexes" },
+            .{ .n = "MEMTYPE", .len = 8, .l = "Library Member Type" },
+            .{ .n = "IDXCOUNT", .len = null, .l = "Number of Indexes for Data Set" },
+            .{ .n = "PROTECT", .len = 3, .l = "Password Protection (Read Write Alter)" },
+            .{ .n = "FLAGS", .len = 3, .l = "Update Flags (Protect Contribute Add)" },
+            .{ .n = "COMPRESS", .len = 8, .l = "Compression Routine" },
+            .{ .n = "REUSE", .len = 3, .l = "Reuse Space" },
+            .{ .n = "SORTED", .len = null, .l = "Sorted and/or Validated" },
+            .{ .n = "SORTEDBY", .len = null, .l = "Position of Variable in Sortedby Clause" },
+            .{ .n = "CHARSET", .len = 8, .l = "Host Character Set" },
+            .{ .n = "COLLATE", .len = 8, .l = "Collating Sequence" },
+            .{ .n = "NODUPKEY", .len = 3, .l = "Sort Option: No Duplicate Keys" },
+            .{ .n = "NODUPREC", .len = 3, .l = "Sort Option: No Duplicate Records" },
+            .{ .n = "ENCRYPT", .len = 8, .l = "Encryption Routine" },
+            .{ .n = "POINTOBS", .len = 3, .l = "Point to Observations" },
+            .{ .n = "GENMAX", .len = null, .l = "Maximum Number of Generations" },
+            .{ .n = "GENNUM", .len = null, .l = "Generation Number" },
+            .{ .n = "GENNEXT", .len = null, .l = "Next Generation Number" },
+            .{ .n = "TRANSCOD", .len = 3, .l = "Character Variables Transcoded" },
+        };
+        for (cont_cols) |cc| {
+            const oi = try o.addColumn(cc.n, if (cc.len != null) .char else .num);
+            o.columns.items[oi].len = cc.len;
+            o.columns.items[oi].label = cc.l;
+            if (eqi(cc.n, "CRDATE") or eqi(cc.n, "MODATE")) o.columns.items[oi].format = "DATETIME16.";
+        }
+        const ncolv = ds.columns.items.len;
+        // NPOS (SAS 9.4 runs): the 8-byte numerics first, then the 4-byte
+        // ones, then the other numerics, then the character variables, each
+        // group in variable order. ponytail: lengths 2 and 6 were not measured
+        // and ride with "other".
+        const npos = try arena.alloc(usize, ncolv);
+        {
+            var off: usize = 0;
+            for (0..4) |grp| for (ds.columns.items, 0..) |c, ci| {
+                const L = contentsLen(ds, ci, c.type == .num);
+                const g: usize = if (c.type != .num) 3 else if (L == 8) 0 else if (L == 4) 1 else 2;
+                if (g != grp) continue;
+                npos[ci] = off;
+                off += L;
+            };
+        }
+        // Sort record left by PROC SORT, honoured only while the rows are
+        // still in that order (an in-place change may have broken it).
+        const sorted_pos = try arena.alloc(f64, ncolv);
+        @memset(sorted_pos, std.math.nan(f64));
+        var is_sorted = false;
+        if (ds.sorted_by) |sk| sorted: {
+            const kc = try arena.alloc(usize, sk.len);
+            const kd = try arena.alloc(bool, sk.len);
+            for (sk, 0..) |k, j| {
+                kc[j] = ds.indexOf(k.name) orelse break :sorted;
+                kd[j] = k.desc;
+            }
+            const ling = ds.sortseq_linguistic orelse io.global_sortseq_linguistic;
+            for (1..@max(ds.rows.items.len, 1)) |r|
+                if (byOrderViolation(ds.rows.items[r], ds.rows.items[r - 1], kc, kd, ling) != null) break :sorted;
+            is_sorted = true;
+            for (kc, 0..) |ci, j| sorted_pos[ci] = if (kd[j]) -@as(f64, @floatFromInt(j + 1)) else @as(f64, @floatFromInt(j + 1));
+        }
+        const now_dt: f64 = @floatFromInt(@import("functions.zig").currentSasDate() * 86400 + @import("functions.zig").currentSecondOfDay());
+        const yn = struct {
+            fn f(b: bool) Value {
+                return .{ .str = if (b) "YES" else "NO" };
+            }
+        }.f;
+        // Rows are in name order: by bytes, a trailing number compared as a
+        // number (SAS 9.4 run: B C Zz _x a x1 x2 x10 zA), whatever VARNUM or
+        // ORDER= says.
+        const row_order = try arena.alloc(usize, ncolv);
+        for (row_order, 0..) |*ro, k| ro.* = k;
+        std.mem.sort(usize, row_order, ds.columns.items, struct {
+            fn split(n: []const u8) struct { []const u8, u64 } {
+                var e = n.len;
+                while (e > 0 and std.ascii.isDigit(n[e - 1])) e -= 1;
+                return .{ n[0..e], if (e < n.len) (std.fmt.parseInt(u64, n[e..], 10) catch 0) else 0 };
+            }
+            fn less(cs: []const Column, l: usize, r: usize) bool {
+                const a = split(cs[l].name);
+                const b = split(cs[r].name);
+                return switch (std.mem.order(u8, a[0], b[0])) {
+                    .lt => true,
+                    .gt => false,
+                    .eq => a[1] < b[1],
+                };
+            }
+        }.less);
+        for (row_order) |ci| {
+            const c = ds.columns.items[ci];
             const is_num = c.type == .num;
             const spec = if (c.format) |f| format.parseSpec(f) else format.Spec{};
             const fmt_name = if (c.format == null) "" else try std.fmt.allocPrint(arena, "{s}{s}", .{
@@ -6042,6 +6416,32 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 .{ .str = inf_name },
                 .{ .num = @floatFromInt(inspec.w) },
                 .{ .num = @floatFromInt(inspec.d) },
+                .{ .num = if (is_num) 1 else 0 }, // JUST
+                .{ .num = @floatFromInt(npos[ci]) },
+                .{ .num = @floatFromInt(ds.rows.items.len) }, // NOBS
+                .{ .str = "V9" },
+                .{ .num = now_dt }, // ponytail: no creation time is kept; both are "now"
+                .{ .num = now_dt },
+                .{ .num = 0 }, // DELOBS
+                .{ .str = "NONE" },
+                .{ .str = "DATA" },
+                .{ .num = 0 }, // IDXCOUNT
+                .{ .str = "---" },
+                .{ .str = "---" },
+                .{ .str = "NO" }, // COMPRESS
+                .{ .str = "NO" }, // REUSE
+                if (is_sorted) Value{ .num = 1 } else Value.missing,
+                .{ .num = sorted_pos[ci] },
+                .{ .str = if (is_sorted) "ASCII" else "" },
+                .{ .str = "" }, // COLLATE
+                yn(is_sorted and ds.sorted_nodupkey),
+                yn(is_sorted and ds.sorted_noduprec),
+                .{ .str = "NO" }, // ENCRYPT
+                .{ .str = "YES" }, // POINTOBS
+                .{ .num = 0 }, // GENMAX
+                Value.missing,
+                Value.missing,
+                .{ .str = "YES" }, // TRANSCOD
             });
         }
         try applyOutOptions(arena, o, toks, diags, "out"); // out=X(keep=/drop=) — BUG-procoutkeep
@@ -6064,7 +6464,7 @@ fn contentsRouted(cx: ProcCtx, out: *std.ArrayList(u8), members: []const *Datase
     for (pos.other_paths) |p| if (sel.accepts(p))
         return failGap(cx.diags, 0, "ODS: listing the PROC CONTENTS object {s} is not implemented (only Position is)", .{p});
     if (!sel.accepts(pos.path)) return true; // e.g. SELECT NONE: nothing listed
-    // SAS 9.4M9 (dev3 probe, 2026-11-29): the POSITION option, with or
+    // SAS 9.4M9: the POSITION option, with or
     // without VARNUM, creates the same Position table as VARNUM.
     _ = position_opt;
     if (noprint or short or !varnum) {
@@ -6426,6 +6826,8 @@ fn appendTarget(cx: ProcCtx, bn: []const u8, data: *const Dataset) diag.Error!*D
     const fresh = try cx.arena.create(Dataset);
     fresh.* = Dataset.init(cx.arena, bn);
     for (data.columns.items) |c| _ = try fresh.addColumnLike(c.name, c);
+    fresh.label = data.label; // GAP-sysinfometa: SAS 9.4 copies the data set label and type to a new BASE=
+    fresh.ds_type = data.ds_type;
     return fresh;
 }
 
@@ -6529,6 +6931,9 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
     // pointer would silently drop the appended rows on reload.
     const saved = try arena.create(Dataset);
     saved.* = base.*;
+    saved.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
+    saved.sorted_nodupkey = false;
+    saved.sorted_noduprec = false;
     try lib.put(bn, saved);
 }
 
@@ -6596,6 +7001,15 @@ pub fn runAppend(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const base = try appendTarget(cx, bn, data);
 
     try appendRows(cx, "PROC APPEND", bn, base, data, force, toks[1].line);
+}
+
+/// GAP-sysinfometa: PROC DATASETS MODIFY stores a nameless numeric `w.d`
+/// format or informat under its name F (SAS 9.4 run: `format y 6.1; informat
+/// y 6.1;` -> CONTENTS F6.1 / F6.1), where the DATA step FORMAT statement
+/// keeps the name blank. PROC COMPARE tells the two apart (&SYSINFO bit 8).
+fn namedWd(arena: std.mem.Allocator, spec: []const u8) ![]const u8 {
+    if (spec.len == 0 or !std.ascii.isDigit(spec[0])) return spec;
+    return std.fmt.allocPrint(arena, "F{s}", .{spec});
 }
 
 /// Join a format-spec token run (`8` `.` → "8.", `date9` `.` → "date9.") into one
@@ -6871,7 +7285,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     } else continue;
                     break;
                 }
-                const spec: ?[]const u8 = if (fs < stmt.len) try joinFmt(arena, stmt[fs..]) else null;
+                const spec: ?[]const u8 = if (fs < stmt.len) try namedWd(arena, try joinFmt(arena, stmt[fs..])) else null;
                 var k: usize = 1;
                 while (k < fs) : (k += 1) {
                     if (stmt[k].tag != .name) continue;
@@ -6919,7 +7333,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     } else continue;
                     break;
                 }
-                const spec: ?[]const u8 = if (fs < stmt.len) try joinFmt(arena, stmt[fs..]) else null;
+                const spec: ?[]const u8 = if (fs < stmt.len) try namedWd(arena, try joinFmt(arena, stmt[fs..])) else null;
                 var k: usize = 1;
                 while (k < fs) : (k += 1) {
                     if (stmt[k].tag != .name) continue;
@@ -7048,7 +7462,8 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
         if (e < toks.len and !(isOpt(toks[e]) and atTag(toks, e + 1, .eq))) e += 1; // include the last value token
         const val = toks[k + 2 .. @min(e, toks.len)];
         if (eqi(opt, "format")) {
-            const spec: ?[]const u8 = if (val.len == 0) null else try joinFmt(arena, val);
+            // (namedWd: SAS 9.4 stores ATTRIB FORMAT=6.1 / INFORMAT=8.2 as F6.1 / F8.2 here too)
+            const spec: ?[]const u8 = if (val.len == 0) null else try namedWd(arena, try joinFmt(arena, val));
             if (all) {
                 for (ds.columns.items) |*c| c.format = spec;
             } else for (targets) |tk| if (tk.tag == .name) {
@@ -7080,7 +7495,7 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
             // NOTE-fmtnumoncharcoerce guard) — a stored informat is descriptor
             // metadata, it never re-renders a stored value, so a mismatched one
             // cannot silently coerce a later print to '.'.
-            const spec: ?[]const u8 = if (val.len == 0) null else try joinFmt(arena, val);
+            const spec: ?[]const u8 = if (val.len == 0) null else try namedWd(arena, try joinFmt(arena, val));
             if (all) {
                 for (ds.columns.items) |*c| c.informat = spec;
             } else for (targets) |tk| if (tk.tag == .name) {
@@ -7106,6 +7521,7 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
 const CompCol = struct { bi: usize, ci: usize, name: []const u8, cname: []const u8 };
 const CompPair = struct { br: usize, cr: usize };
 const CompDiff = struct { p: CompPair, col: CompCol };
+const CompEvent = struct { kind: enum { pair, base, comp }, br: usize = 0, cr: usize = 0, pi: usize = 0, seq: usize = 0 };
 
 /// BUG-comparetypemismatch: pair the columns only when the TYPES match — SAS
 /// requires matching variables be the same type and never cross-compares a
@@ -7133,7 +7549,7 @@ const CompMethod = enum { exact, absolute, relative, percent };
 /// 100·|c-b|/|b|<=γ against the BASE value, never equal when the base is 0.
 /// The bounds are inclusive. Chars, a one-side-missing pair and two different
 /// missing kinds never fuzz away.
-fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
+fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64, delta: f64) bool {
     if (cmpValue(x, y) == .eq) return true;
     if (method == .exact) return false;
     if (x != .num or y != .num) return false;
@@ -7144,7 +7560,10 @@ fn compEqual(x: Value, y: Value, method: CompMethod, crit: f64) bool {
     return switch (method) {
         .exact => false,
         .absolute => d <= crit,
-        .relative => d / ((@abs(a) + @abs(bv)) / 2) <= crit,
+        // METHOD=RELATIVE(δ) adds δ to the denominator (SAS 9.4 runs: 2.5 vs
+        // 2.6 with δ=0.5 is unequal at γ=0.02 and equal at γ=0.039, where
+        // plain RELATIVE, 0.0392, is unequal).
+        .relative => d / ((@abs(a) + @abs(bv)) / 2 + delta) <= crit,
         .percent => a != 0 and 100 * d / @abs(a) <= crit,
     };
 }
@@ -7197,22 +7616,42 @@ fn compLenDiffers(bc: Column, cc: Column) ?bool {
     return bl != cl;
 }
 
-/// Order of base row `br` against compare row `cr` on the ID variables, in
-/// PROC SORT's default collation (missing lowest, chars blank-padded).
-fn compIdOrder(b: *const Dataset, bcols: []const usize, br: usize, c: *const Dataset, ccols: []const usize, cr: usize) std.math.Order {
-    for (bcols, ccols) |bi, ci| {
+/// Order of base row `br` against compare row `cr` on the key variables, in
+/// PROC SORT's default collation (missing lowest, chars blank-padded);
+/// `desc[k]` reverses variable k (ID / BY DESCENDING).
+fn compIdOrder(b: *const Dataset, bcols: []const usize, br: usize, c: *const Dataset, ccols: []const usize, cr: usize, desc: []const bool) std.math.Order {
+    for (bcols, ccols, 0..) |bi, ci, k| {
         const o = cmpValue(b.row(br)[bi], c.row(cr)[ci]);
-        if (o != .eq) return o;
+        if (o != .eq) return if (k < desc.len and desc[k]) o.invert() else o;
     }
     return .eq;
 }
 
-/// True when `ds` is in non-descending order of the ID variables.
-fn compIdSorted(ds: *const Dataset, idcols: []const usize) bool {
-    var r: usize = 1;
-    while (r < ds.rowCount()) : (r += 1)
-        if (compIdOrder(ds, idcols, r - 1, ds, idcols, r) == .gt) return false;
+/// True when rows [from, to) of `ds` are in key order (see compIdOrder).
+fn compIdSorted(ds: *const Dataset, idcols: []const usize, desc: []const bool, from: usize, to: usize) bool {
+    var r: usize = from + 1;
+    while (r < to) : (r += 1)
+        if (compIdOrder(ds, idcols, r - 1, ds, idcols, r, desc) == .gt) return false;
     return true;
+}
+
+/// Contiguous runs of equal BY values in `ds` as [start, end) pairs; one run
+/// over all rows (even none) without BY variables.
+fn compByRuns(arena: std.mem.Allocator, ds: *const Dataset, bycols: []const usize) ![]const [2]usize {
+    var runs: std.ArrayList([2]usize) = .empty;
+    const n = ds.rowCount();
+    if (bycols.len == 0) {
+        try runs.append(arena, .{ 0, n });
+        return runs.items;
+    }
+    var s: usize = 0;
+    while (s < n) {
+        var e = s + 1;
+        while (e < n and compIdOrder(ds, bycols, s, ds, bycols, e, &.{}) == .eq) e += 1;
+        try runs.append(arena, .{ s, e });
+        s = e;
+    }
+    return runs.items;
 }
 
 /// `proc compare base=B compare=C [var …];` — the clinical double-programming QC
@@ -7231,10 +7670,19 @@ fn compIdSorted(ds: *const Dataset, idcols: []const usize) bool {
 /// statement SAS reports no attribute bits (4/8/16/32) and no 2048, and 1024
 /// means a VAR variable is missing from the compare data set. When nothing is
 /// left to compare SAS skips the observation pass, so 64/128 stay clear.
-/// BY groups (256, 512, 16384) are not implemented: BY fails loud.
+/// BY groups (GAP-comparemore, SAS 9.4 runs): groups found in both data sets
+/// are compared; a group only in the base sets 256 (and 64), one only in the
+/// comparison 512 (and 128); BY variables of conflicting types end the step
+/// with 16384 + 8192.
 /// A situation whose bits cannot be evaluated never publishes a smaller
 /// mask: either the step fails loud and &SYSINFO reads 32768, or (an
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
+/// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
+/// NOTSORTED, BY NOTSORTED, a BY variable missing from the comparison data
+/// set, OUT= with a character variable of unrecorded length. NOT changed: SAS
+/// resets &SYSINFO when the next step is read, opensas later; an unsorted BY
+/// leaves &SYSINFO 0 in SAS and 32768 here (never lower).
+/// Check: tests/corpus/compare_out_layout.sas, compare_by_id_order.sas.
 /// ponytail: the report is a compact summary, not SAS's full multi-panel
 /// listing — the QC signal (exactly-equal vs how many values differ) is complete.
 pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
@@ -7254,6 +7702,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // METHOD=EXACT ignores CRITERION= (SAS warns and ignores it too).
     var criterion_opt: ?f64 = null;
     var method_opt: ?CompMethod = null;
+    var rel_delta: f64 = 0; // METHOD=RELATIVE(δ)
     var out_name: ?[]const u8 = null; // BUG-compareout
     var out_base = false;
     var out_comp = false;
@@ -7275,10 +7724,15 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             method_opt = if (eqi(v, "exact")) .exact else if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use EXACT|ABSOLUTE|RELATIVE|PERCENT)", .{v});
             i += 3;
             if (atTag(toks, i, .lparen)) {
-                // METHOD=RELATIVE(δ) changes the denominator; silently dropping
-                // δ would move the verdict, so it is a named gap.
-                unsupported("PROC COMPARE: METHOD=RELATIVE(delta) is not supported");
-                return;
+                // METHOD=RELATIVE(δ): δ joins the denominator (compEqual).
+                if (method_opt.? != .relative or !atTag(toks, i + 1, .number) or !atTag(toks, i + 2, .rparen))
+                    return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: METHOD={s}(...) is not valid; only RELATIVE takes a parameter, a number", .{v});
+                rel_delta = std.fmt.parseFloat(f64, toks[i + 1].text) catch
+                    return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD=RELATIVE({s}) is not a number", .{toks[i + 1].text});
+                // SAS 9.4: "ERROR: The parameter value 100 is not within the required range of 0 and 1."
+                if (!(rel_delta >= 0 and rel_delta <= 1))
+                    return diags.fail(error.ParseError, toks[i].line, "The parameter value {s} is not within the required range of 0 and 1.", .{toks[i + 1].text});
+                i += 3;
             }
         } else if (tkKw(toks[i], "criterion") and i + 2 < toks.len and
             toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
@@ -7289,6 +7743,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         } else if (optAt(toks, i, "out")) |v| {
             out_name = v;
             i += 3;
+            if (atTag(toks, i, .lparen)) i = skipParen(toks, i); // out=o(label=… keep=…), applied by applyOutOptions
         } else if (tkKw(toks[i], "outbase")) {
             out_base = true;
             i += 1;
@@ -7298,7 +7753,14 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         } else if (tkKw(toks[i], "outdif")) {
             out_dif = true;
             i += 1;
-        } else if (tkKw(toks[i], "outpct")) {
+        } else if (tkKw(toks[i], "outpercent")) {
+            // (SAS 9.4 rejects the spelling OUTPCT: it falls to the unknown-option arm)
+            out_pct = true;
+            i += 1;
+        } else if (tkKw(toks[i], "outall")) {
+            out_base = true;
+            out_comp = true;
+            out_dif = true;
             out_pct = true;
             i += 1;
         } else if (tkKw(toks[i], "outnoequal")) {
@@ -7360,7 +7822,11 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var with_line: usize = 0;
     var var_line: usize = 0;
     var idlist: std.ArrayList([]const u8) = .empty;
+    var id_desc: std.ArrayList(bool) = .empty; // ID DESCENDING, per variable
+    var id_notsorted = false; // ID … NOTSORTED: one-to-one matching
     var id_line: usize = 0;
+    var bys: std.ArrayList([]const u8) = .empty;
+    var by_line: usize = 0;
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
         if (tkKw(toks[i], "var")) {
@@ -7376,17 +7842,24 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         } else if (tkKw(toks[i], "id")) {
             id_line = toks[i].line;
             i += 1;
+            // `id [descending] v … [notsorted];` (GAP-comparemore): DESCENDING
+            // applies to the variable that follows it, NOTSORTED to the statement.
+            var next_desc = false;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (toks[i].tag != .name) continue;
-                if (tkKw(toks[i], "descending") or tkKw(toks[i], "notsorted")) {
-                    // GH#68: both change how observations are matched; taking
-                    // the keyword for a variable name used to drop the whole ID
-                    // statement and match by position.
-                    unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: ID statement option {s} is not supported", .{toks[i].text}));
-                    return;
+                if (tkKw(toks[i], "descending")) {
+                    next_desc = true;
+                } else if (tkKw(toks[i], "notsorted")) {
+                    id_notsorted = true;
+                } else {
+                    try idlist.append(arena, toks[i].text);
+                    try id_desc.append(arena, next_desc);
+                    next_desc = false;
                 }
-                try idlist.append(arena, toks[i].text);
             }
+        } else if (tkKw(toks[i], "by")) {
+            by_line = toks[i].line;
+            try parseProcBy(arena, diags, toks, &i, &bys);
         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
             // Mid-step global statement the top level actually handles here:
             // hoisted (TITLE/FOOTNOTE/OPTIONS, applied via the global segment)
@@ -7406,6 +7879,14 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         if (atTag(toks, i, .semicolon)) i += 1;
     }
 
+    const pb = try decodeProcBy(arena, bys.items);
+    if (pb.notsorted) {
+        // SAS 9.4: with BY … NOTSORTED every BY group must match exactly, in
+        // order, or the step ends in ERROR; not modelled.
+        unsupported("PROC COMPARE: BY statement option NOTSORTED is not supported");
+        return;
+    }
+    const use_by = pb.names.len > 0;
     // BUG-procmissingrc2: a NAMED but absent BASE=/COMPARE= member is the
     // user's error (D-009 rc 1) — real SAS errors "ERROR: File WORK.X.DATA
     // does not exist." — so it takes the runSort (GH#8) .err arm (step-halt
@@ -7452,7 +7933,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             return diags.fail(error.ParseError, with_line, "PROC COMPARE: WITH lists {d} variables but VAR lists only {d}", .{ withlist.items.len, varlist.items.len });
         const vn_list = if (varlist.items.len > 0) varlist.items else withlist.items;
         for (vn_list, 0..) |vn, k| {
-            if (nameIn(idlist.items, vn)) continue;
+            if (nameIn(idlist.items, vn) or nameIn(pb.names, vn)) continue;
             const wn = if (k < withlist.items.len) withlist.items[k] else vn;
             const bi = b.indexOf(vn) orelse return diags.fail(error.ParseError, with_line, "PROC COMPARE: variable {s} not found in base dataset {s}", .{ vn, b.name });
             const ci = c.indexOf(wn) orelse return diags.fail(error.ParseError, with_line, "PROC COMPARE: WITH variable {s} not found in compare dataset {s}", .{ wn, c.name });
@@ -7460,7 +7941,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         }
     } else if (varlist.items.len > 0) {
         for (varlist.items) |vn| {
-            if (nameIn(idlist.items, vn)) continue;
+            if (nameIn(idlist.items, vn) or nameIn(pb.names, vn)) continue;
             // GH#68: a VAR variable missing from the base is SAS's "ERROR:
             // Variable W not found."; missing only from the compare data set
             // it is a warning and SYSINFO bit 1024. Both used to be dropped
@@ -7473,7 +7954,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         }
     } else {
         for (b.columns.items, 0..) |bc, bi| {
-            if (nameIn(idlist.items, bc.name)) continue;
+            if (nameIn(idlist.items, bc.name) or nameIn(pb.names, bc.name)) continue;
             if (c.indexOf(bc.name)) |ci|
                 try compPairCol(arena, b, c, bi, ci, &cols, &type_mism);
         }
@@ -7520,10 +8001,51 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try id_bi.append(arena, bi);
         try id_ci.append(arena, ci);
     }
-    if (use_id) {
-        inline for (.{ .{ b, &id_bi }, .{ c, &id_ci } }) |side| {
-            if (!compIdSorted(side[0], side[1].items)) {
-                unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: data set {s} is not sorted by the ID variables (NOTSORTED matching is not supported; sort it first)", .{side[0].name}));
+    // BY variables (GAP-comparemore, SAS 9.4 runs).
+    var by_bi: std.ArrayList(usize) = .empty;
+    var by_ci: std.ArrayList(usize) = .empty;
+    for (pb.names) |bn| {
+        // SAS: "ERROR: Variable G not found."
+        const bi = b.indexOf(bn) orelse return diags.fail(error.ParseError, by_line, "Variable {s} not found", .{bn});
+        const ci = c.indexOf(bn) orelse {
+            // SAS goes on and pairs the observations in a way that is not modelled.
+            unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: BY variable {s} is not in the comparison data set {s}", .{ bn, c.name }));
+            return;
+        };
+        if (b.columns.items[bi].type != c.columns.items[ci].type) {
+            // SAS 9.4: two ERRORs and &SYSINFO 24576 (16384 BY variables do
+            // not match + 8192 conflicting types).
+            try lib.setMacroVar("sysinfo", "24576");
+            const tn = struct {
+                fn f(vt: VarType) []const u8 {
+                    return if (vt == .num) "numeric" else "character";
+                }
+            }.f;
+            diags.report(.err, by_line, "The BY variable {s} in data set {s} is {s}, but in data set {s} it is {s}.", .{ bn, b.name, tn(b.columns.items[bi].type), c.name, tn(c.columns.items[ci].type) }) catch {};
+            diags.report(.err, by_line, "Unable to establish BY group processing for the comparison data set {s}. One or more of the BY variables are not in the comparison data set or have mismatched types.", .{c.name}) catch {};
+            return;
+        }
+        try by_bi.append(arena, bi);
+        try by_ci.append(arena, ci);
+    }
+    if (use_by) {
+        // SAS 9.4: "ERROR: Data set WORK.G1 is not sorted in descending sequence. …"
+        inline for (.{ .{ b, &by_bi }, .{ c, &by_ci } }) |side| {
+            if (!compIdSorted(side[0], side[1].items, pb.desc, 0, side[0].rowCount())) {
+                var first_bad: usize = 0;
+                var r: usize = 1;
+                while (r < side[0].rowCount()) : (r += 1) {
+                    if (compIdOrder(side[0], side[1].items, r - 1, side[0], side[1].items, r, pb.desc) == .gt) {
+                        for (side[1].items, 0..) |col, k| {
+                            if (cmpValue(side[0].row(r - 1)[col], side[0].row(r)[col]) != .eq) {
+                                first_bad = k;
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+                diags.report(.err, by_line, "Data set {s} is not sorted in {s} sequence.", .{ side[0].name, if (pb.desc[first_bad]) "descending" else "ascending" }) catch {};
                 return;
             }
         }
@@ -7531,35 +8053,101 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
 
     // matched (base,comp) observation pairs + the per-side unmatched counts
     var pairs: std.ArrayList(CompPair) = .empty;
+    // every observation in report order, for OUT=: a matched pair (pi = its
+    // index in `pairs`, seq = its number inside the BY group), or one found
+    // on a single side. Observations of a BY group found on one side only
+    // are counted but give no event (SAS writes no OUT= row for them).
+    var events: std.ArrayList(CompEvent) = .empty;
     var obs_common: usize = 0;
     var obs_base_only: usize = 0;
     var obs_comp_only: usize = 0;
-    if (use_id) {
-        var br: usize = 0;
-        var cr: usize = 0;
-        while (br < nb and cr < nc) switch (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr)) {
-            .eq => {
+    var by_common: usize = 0;
+    var by_base_only: usize = 0;
+    var by_comp_only: usize = 0;
+    // ID … NOTSORTED: the first pair whose ID values differ ends the step
+    var id_mismatch: ?CompPair = null;
+    const bruns = try compByRuns(arena, b, by_bi.items);
+    const cruns = try compByRuns(arena, c, by_ci.items);
+    var gb: usize = 0;
+    var gc: usize = 0;
+    groups: while (gb < bruns.len or gc < cruns.len) {
+        const ord: std.math.Order = if (gb >= bruns.len) .gt else if (gc >= cruns.len) .lt else if (!use_by) .eq else compIdOrder(b, by_bi.items, bruns[gb][0], c, by_ci.items, cruns[gc][0], pb.desc);
+        if (ord == .lt) {
+            obs_base_only += bruns[gb][1] - bruns[gb][0];
+            by_base_only += 1;
+            gb += 1;
+            continue;
+        }
+        if (ord == .gt) {
+            obs_comp_only += cruns[gc][1] - cruns[gc][0];
+            by_comp_only += 1;
+            gc += 1;
+            continue;
+        }
+        by_common += 1;
+        const b0 = bruns[gb][0];
+        const b1 = bruns[gb][1];
+        const c0 = cruns[gc][0];
+        const c1 = cruns[gc][1];
+        gb += 1;
+        gc += 1;
+        var br: usize = b0;
+        var cr: usize = c0;
+        var seq: usize = 0;
+        if (use_id and !id_notsorted) {
+            // SAS merges the two data sets in ID order (DESCENDING reverses a
+            // variable), pairing duplicate keys one-to-one in sequence.
+            // Unsorted input: SAS warns and switches to a matching that
+            // nearly always ends in ERROR and is not modelled, so it fails loud.
+            if (!compIdSorted(b, id_bi.items, id_desc.items, b0, b1) or !compIdSorted(c, id_ci.items, id_desc.items, c0, c1)) {
+                const which = if (!compIdSorted(b, id_bi.items, id_desc.items, b0, b1)) b.name else c.name;
+                unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: data set {s} is not sorted by the ID variables (sort it first, or state ID … NOTSORTED for one-to-one matching)", .{which}));
+                return;
+            }
+            while (br < b1 and cr < c1) switch (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr, id_desc.items)) {
+                .eq => {
+                    seq += 1;
+                    try events.append(arena, .{ .kind = .pair, .br = br, .cr = cr, .pi = pairs.items.len, .seq = seq });
+                    try pairs.append(arena, .{ .br = br, .cr = cr });
+                    obs_common += 1;
+                    br += 1;
+                    cr += 1;
+                },
+                .lt => {
+                    try events.append(arena, .{ .kind = .base, .br = br });
+                    obs_base_only += 1;
+                    br += 1;
+                },
+                .gt => {
+                    try events.append(arena, .{ .kind = .comp, .cr = cr });
+                    obs_comp_only += 1;
+                    cr += 1;
+                },
+            };
+        } else {
+            // By position; with ID … NOTSORTED the ID values of each pair must
+            // also agree (SAS 9.4: "The ID variable values do not match …").
+            while (br < b1 and cr < c1) {
+                if (use_id and compIdOrder(b, id_bi.items, br, c, id_ci.items, cr, &.{}) != .eq) {
+                    id_mismatch = .{ .br = br, .cr = cr };
+                    break :groups;
+                }
+                seq += 1;
+                try events.append(arena, .{ .kind = .pair, .br = br, .cr = cr, .pi = pairs.items.len, .seq = seq });
                 try pairs.append(arena, .{ .br = br, .cr = cr });
                 obs_common += 1;
                 br += 1;
                 cr += 1;
-            },
-            .lt => {
-                obs_base_only += 1;
-                br += 1;
-            },
-            .gt => {
-                obs_comp_only += 1;
-                cr += 1;
-            },
-        };
-        obs_base_only += nb - br;
-        obs_comp_only += nc - cr;
-    } else {
-        obs_common = @min(nb, nc);
-        obs_base_only = nb - obs_common;
-        obs_comp_only = nc - obs_common;
-        for (0..obs_common) |ri| try pairs.append(arena, .{ .br = ri, .cr = ri });
+            }
+        }
+        while (br < b1) : (br += 1) {
+            try events.append(arena, .{ .kind = .base, .br = br });
+            obs_base_only += 1;
+        }
+        while (cr < c1) : (cr += 1) {
+            try events.append(arena, .{ .kind = .comp, .cr = cr });
+            obs_comp_only += 1;
+        }
     }
 
     // compare the VAR cells within matched pairs only, recording each difference.
@@ -7576,7 +8164,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         assert(col.ci < c.columns.items.len);
         var any = false;
         for (pairs.items, 0..) |p, pi| {
-            if (!compEqual(b.row(p.br)[col.bi], c.row(p.cr)[col.ci], method, criterion)) {
+            if (!compEqual(b.row(p.br)[col.bi], c.row(p.cr)[col.ci], method, criterion, rel_delta)) {
                 total_unequal += 1;
                 any = true;
                 pair_unequal[pi] = true;
@@ -7586,15 +8174,22 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         if (any) vars_unequal += 1;
     }
 
+    if (id_mismatch) |m| {
+        // SAS 9.4: the step ends in ERROR; &SYSINFO is 32768 plus 4096 when a
+        // value differed in the pairs matched before (32768, 36864).
+        try lib.setMacroVar("sysinfo", if (total_unequal > 0) "36864" else "32768");
+        diags.report(.err, id_line, "The ID variable values do not match at observation {d} in the base data set {s} and observation {d} in the comparison data set {s}.", .{ m.br + 1, b.name, m.cr + 1, c.name }) catch {};
+        return;
+    }
     // GH#68: the &SYSINFO mask (bit table on runCompare's doc comment).
     const has_var = varlist.items.len > 0 or withlist.items.len > 0;
     const dslabel_diff = !compLabelEql(b.label, c.label);
     const dstype_diff = !eqi(b.ds_type orelse "", c.ds_type orelse "");
-    if (cols.items.len == 0 and (use_id or dslabel_diff or dstype_diff)) {
+    if (cols.items.len == 0 and (use_id or use_by or dslabel_diff or dstype_diff)) {
         // With nothing to compare SAS skips the observation pass; what it
         // reports for the ID variables' attributes and the data set
         // label/type in that case was not pinned, so no mask is published.
-        unsupported("PROC COMPARE: no variables are left to compare and an ID statement or a data set label/type difference is present");
+        unsupported("PROC COMPARE: no variables are left to compare and an ID or BY statement or a data set label/type difference is present");
         return;
     }
     var info: u32 = 0;
@@ -7624,6 +8219,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     if (cols.items.len > 0) {
         if (obs_base_only > 0) info |= 64;
         if (obs_comp_only > 0) info |= 128;
+        if (by_base_only > 0) info |= 256;
+        if (by_comp_only > 0) info |= 512;
     }
     if (total_unequal > 0) info |= 4096;
     if (type_mism.items.len > 0) info |= 8192;
@@ -7639,60 +8236,116 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         return;
     }
 
-    // BUG-compareout: OUT= materializes the comparison as a dataset for
-    // downstream QC steps — per matched pair one row per requested _TYPE_
-    // (BASE by default when no OUTxxx option is given; COMP/DIF/PCT on
-    // demand), keyed by the ID vars + _OBS_. DIF = compare−base (SAS: Diff =
-    // comparison − base — BUG-comparedifsign), PCT = dif/base×100 (char
-    // columns and a zero base → missing).
-    // ponytail: observations in one side only are not written.
+    // BUG-compareout, reworked for GAP-comparemore against SAS 9.4 M9 runs:
+    // OUT= holds, per observation, one row per requested _TYPE_ — BASE,
+    // COMPARE, DIF, PERCENT; DIF alone when no OUTxxx option is given.
+    // Variables: _TYPE_ ($8), _OBS_, the BY and ID variables, then the compared
+    // variables with the base attributes (a character one as long as the
+    // longer side). _OBS_ is the observation number in the base data set for a
+    // BASE row, in the comparison data set for a COMPARE row, and the number
+    // of the matched pair inside its BY group for DIF and PERCENT. An observation
+    // on one side only gives its BASE or COMPARE row. DIF = comparison − base
+    // and PERCENT = 100 × DIF / base, missing when either value is missing
+    // (PERCENT also when the base is 0); a character DIF / PERCENT marks each
+    // position `.` equal or `X` different. OUTNOEQUAL drops the matched
+    // observations judged all equal and writes the special missing .E in DIF /
+    // PERCENT for the values judged equal. The option is OUTPERCENT, not
+    // OUTPCT; writing BASE rows by default was a silent difference.
     if (out_name) |on| {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, on);
+        {
+            const ti = try o.addColumn("_TYPE_", .char);
+            o.columns.items[ti].len = 8;
+            o.columns.items[ti].label = "Type of Observation";
+            const oi = try o.addColumn("_OBS_", .num);
+            o.columns.items[oi].label = "Observation Number";
+        }
+        for (by_bi.items) |bi| _ = try o.addColumnLike(b.columns.items[bi].name, b.columns.items[bi]);
         for (id_bi.items) |bi| _ = try o.addColumnLike(b.columns.items[bi].name, b.columns.items[bi]);
-        for (cols.items) |col| _ = try o.addColumnLike(col.name, b.columns.items[col.bi]);
-        _ = try o.addColumn("_TYPE_", .char);
-        _ = try o.addColumn("_OBS_", .num);
-        const want_base = out_base or !(out_comp or out_dif or out_pct);
-        const nid = id_bi.items.len;
-        const w = nid + cols.items.len + 2;
-        for (pairs.items, 0..) |p, pi| {
-            if (out_noequal and !pair_unequal[pi]) continue;
-            const brow = b.row(p.br);
-            const crow = c.row(p.cr);
-            const obs: f64 = @floatFromInt(p.br + 1);
-            var kind: usize = 0; // 0=BASE 1=COMP 2=DIF 3=PCT
+        const char_w = try arena.alloc(usize, cols.items.len); // DIF pattern width
+        for (cols.items, 0..) |col, k| {
+            const bc = b.columns.items[col.bi];
+            const cc = c.columns.items[col.ci];
+            const oi = try o.addColumnLike(col.name, bc);
+            char_w[k] = 0;
+            if (bc.type == .char) {
+                if (bc.len != null and cc.len != null) {
+                    o.columns.items[oi].len = @max(bc.len.?, cc.len.?);
+                    char_w[k] = o.columns.items[oi].len.?;
+                } else {
+                    // A length opensas has not recorded: the pattern would be
+                    // too short or too long, so the step fails loud.
+                    unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: OUT= needs the length of character variable {s}, which is not recorded on both data sets (declare it with LENGTH)", .{col.name}));
+                    return;
+                }
+            }
+        }
+        const want_dif = out_dif or !(out_base or out_comp or out_pct);
+        const nby = by_bi.items.len;
+        const nid = nby + id_bi.items.len;
+        const w = 2 + nid + cols.items.len;
+        for (events.items) |ev| {
+            if (ev.kind == .pair and out_noequal and !pair_unequal[ev.pi]) continue;
+            var kind: usize = 0; // 0=BASE 1=COMPARE 2=DIF 3=PERCENT
             while (kind < 4) : (kind += 1) {
-                if (kind == 0 and !want_base) continue;
-                if (kind == 1 and !out_comp) continue;
-                if (kind == 2 and !out_dif) continue;
-                if (kind == 3 and !out_pct) continue;
+                const want = switch (kind) {
+                    0 => out_base and ev.kind != .comp,
+                    1 => out_comp and ev.kind != .base,
+                    2 => want_dif and ev.kind == .pair,
+                    else => out_pct and ev.kind == .pair,
+                };
+                if (!want) continue;
                 const r = try arena.alloc(Value, w);
-                for (id_bi.items, 0..) |bi, k| r[k] = brow[bi];
+                r[0] = .{ .str = switch (kind) {
+                    0 => "BASE",
+                    1 => "COMPARE",
+                    2 => "DIF",
+                    else => "PERCENT",
+                } };
+                r[1] = .{ .num = @floatFromInt(switch (kind) {
+                    0 => ev.br + 1,
+                    1 => ev.cr + 1,
+                    else => ev.seq,
+                }) };
+                for (by_bi.items, by_ci.items, 0..) |bi, ci, k|
+                    r[2 + k] = if (ev.kind == .comp) c.row(ev.cr)[ci] else b.row(ev.br)[bi];
+                // an ID value comes from the row's own side (they differ only
+                // for a COMPARE row of a pair with equal keys of unequal padding)
+                for (id_bi.items, id_ci.items, 0..) |bi, ci, k|
+                    r[2 + nby + k] = if (ev.kind == .comp or kind == 1) c.row(ev.cr)[ci] else b.row(ev.br)[bi];
                 for (cols.items, 0..) |col, k| {
-                    r[nid + k] = switch (kind) {
-                        0 => brow[col.bi],
-                        1 => crow[col.ci],
+                    r[2 + nid + k] = switch (kind) {
+                        0 => b.row(ev.br)[col.bi],
+                        1 => c.row(ev.cr)[col.ci],
                         else => blk: {
-                            if (b.columns.items[col.bi].type == .char) break :blk Value.missing;
-                            const d = toNum(crow[col.ci]) - toNum(brow[col.bi]); // BUG-comparedifsign: Diff = comparison − base
-                            if (kind == 2) break :blk .{ .num = d };
-                            const bv = toNum(brow[col.bi]);
-                            if (bv == 0) break :blk if (d == 0) .{ .num = 0 } else Value.missing;
-                            break :blk .{ .num = d / bv * 100 };
+                            const bv = b.row(ev.br)[col.bi];
+                            const cv = c.row(ev.cr)[col.ci];
+                            if (b.columns.items[col.bi].type == .char) {
+                                const pat = try arena.alloc(u8, char_w[k]);
+                                const bs = valStr(bv);
+                                const cs = valStr(cv);
+                                for (pat, 0..) |*ch, j| {
+                                    const x: u8 = if (j < bs.len) bs[j] else ' ';
+                                    const y: u8 = if (j < cs.len) cs[j] else ' ';
+                                    ch.* = if (x == y) '.' else 'X';
+                                }
+                                break :blk Value{ .str = pat };
+                            }
+                            if (out_noequal and compEqual(bv, cv, method, criterion, rel_delta)) break :blk Value.specialMissing('E');
+                            if (bv.isMissing() or cv.isMissing()) break :blk Value.missing;
+                            const d = toNum(cv) - toNum(bv); // BUG-comparedifsign: Diff = comparison − base
+                            if (kind == 2) break :blk Value{ .num = d };
+                            const base_v = toNum(bv);
+                            if (base_v == 0) break :blk Value.missing;
+                            break :blk Value{ .num = d / base_v * 100 };
                         },
                     };
                 }
-                r[w - 2] = .{ .str = switch (kind) {
-                    0 => "BASE",
-                    1 => "COMP",
-                    2 => "DIF",
-                    else => "PCT",
-                } };
-                r[w - 1] = .{ .num = obs };
                 try o.appendRow(r);
             }
         }
+        try applyOutOptions(arena, o, toks, diags, "out");
         try lib.put(on, o);
     }
 
@@ -7710,6 +8363,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             try out.appendSlice(arena, try std.fmt.allocPrint(arena, "    Conflicting types (not compared): {d}\n", .{type_mism.items.len}));
         try out.appendSlice(arena, "\n");
         try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  Observation Summary\n    Observations in common: {d}\n    In {s} only: {d}\n    In {s} only: {d}\n\n", .{ obs_common, b.name, obs_base_only, c.name, obs_comp_only }));
+        if (use_by)
+            try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  BY Group Summary\n    BY groups in common: {d}\n    In {s} only: {d}\n    In {s} only: {d}\n\n", .{ by_common, b.name, by_base_only, c.name, by_comp_only }));
         try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  Values Comparison Summary\n    Variables compared: {d}\n    Variables all equal: {d}\n    Variables with unequal values: {d}\n    Total unequal values: {d}\n", .{ cols.items.len, cols.items.len - vars_unequal, vars_unequal, total_unequal }));
         if (type_mism.items.len > 0) {
             var names: std.ArrayList(u8) = .empty;
@@ -10113,7 +10768,7 @@ fn isContentsGapOption(kw: []const u8) bool {
 /// OUTPERCENT is the documented name opensas only accepts under its OUTPCT
 /// alias — valid SAS, so a gap here; C= is the documented COMPARE= alias.
 fn isCompareGapOption(kw: []const u8) bool {
-    inline for (.{ "allobs", "allstats", "allvars", "briefsummary", "c", "error", "fuzz", "list", "listbase", "listbaseobs", "listbasevar", "listcomp", "listcompobs", "listcompvar", "listequalvar", "listobs", "listvar", "nodate", "nomissbase", "nomisscomp", "nomissing", "nomiss", "note", "outall", "outpercent", "outstats", "stats", "warning" }) |opt|
+    inline for (.{ "allobs", "allstats", "allvars", "briefsummary", "c", "error", "fuzz", "list", "listbase", "listbaseobs", "listbasevar", "listcomp", "listcompobs", "listcompvar", "listequalvar", "listobs", "listvar", "nodate", "nomissbase", "nomisscomp", "nomissing", "nomiss", "note", "outstats", "stats", "warning" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -11306,8 +11961,8 @@ test "PROC DATASETS MODIFY: RENAME-to-existing fails loud; multi-var FORMAT appl
         const toks = try lex.tokenize(a, "proc datasets lib=work nolist; modify m; format a b 8.2; quit;", &diags);
         try runDatasets(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         const ds = lib.find("m").?;
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("a").?].format.?);
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("b").?].format.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("a").?].format.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("b").?].format.?);
     }
     // (2) bare `format a b;` (no spec) still STRIPS both.
     {
@@ -11385,7 +12040,7 @@ test "PROC DATASETS MODIFY: ATTRIB _all_ INFORMAT= strips informats; LENGTH= is 
         const toks = try lex.tokenize(a, "proc datasets lib=work nolist; modify m; attrib b informat=8.2 label='Bee'; quit;", &diags);
         try runDatasets(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         const ds = lib.find("m").?;
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("b").?].informat.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("b").?].informat.?); // SAS 9.4 run: ATTRIB stores w.d as Fw.d
         try t.expectEqualStrings("Bee", ds.columns.items[ds.indexOf("b").?].label.?);
     }
     // (4) LENGTH= is not one of the three options ATTRIB takes inside DATASETS
@@ -11483,8 +12138,8 @@ test "PROC DATASETS MODIFY: the INFORMAT statement sets/strips informats (GAP-da
         const toks = try lex.tokenize(a, "proc datasets lib=work nolist; modify m; informat a b 8.2; informat c $2.; quit;", &diags);
         try runDatasets(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         const ds = lib.find("m").?;
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("a").?].informat.?);
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("b").?].informat.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("a").?].informat.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("b").?].informat.?);
         try t.expectEqualStrings("$2.", ds.columns.items[ds.indexOf("c").?].informat.?);
         try t.expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), diags.hasErrors()));
     }
@@ -12168,7 +12823,7 @@ test "GAP-freqlow-tick276: unknown FREQ option fails loud; zero-weight stratum p
         try t.expect(std.mem.indexOf(u8, try diags.render(), "odrer") != null);
     }
     // Positive control: NLEVELS/ORDER= and FORMCHAR are supported.
-    // PAGE/COMPRESS destination gaps and their invalid combination are tested in stat/freq.zig.
+    // PAGE, the COMPRESS destination gap and their invalid combination are tested in stat/freq.zig.
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
@@ -14633,27 +15288,29 @@ test "proc contents: metadata listing + OUT= variable table" {
     try t.expect(std.mem.indexOf(u8, o, "age").? < std.mem.indexOf(u8, o, "city").?);
     try t.expect(std.mem.indexOf(u8, o, "city").? < std.mem.indexOf(u8, o, "name").?);
 
-    // OUT= dataset: one row per variable in VARNUM order, with the metadata columns
+    // OUT= dataset: one row per variable in NAME order (SAS 9.4 run), with the metadata columns
     const meta = lib.find("meta").?;
     try t.expectEqual(@as(usize, 3), meta.rowCount());
     const nm = meta.indexOf("NAME").?;
     const ty = meta.indexOf("TYPE").?;
     const ln = meta.indexOf("LENGTH").?;
     const vn = meta.indexOf("VARNUM").?;
-    // row 0 = name (char, len 5 = "Alice", varnum 1)
-    try t.expectEqualStrings("name", meta.row(0)[nm].str);
-    try t.expectEqual(@as(f64, 2), meta.row(0)[ty].num); // 2 = character
-    try t.expectEqual(@as(f64, 5), meta.row(0)[ln].num); // widest value "Alice"
-    try t.expectEqual(@as(f64, 1), meta.row(0)[vn].num);
-    // row 1 = age (numeric, len 8, varnum 2)
-    try t.expectEqual(@as(f64, 1), meta.row(1)[ty].num); // 1 = numeric
-    try t.expectEqual(@as(f64, 8), meta.row(1)[ln].num);
-    try t.expectEqual(@as(f64, 2), meta.row(1)[vn].num);
+    // row 2 = name (char, len 5 = "Alice", varnum 1)
+    try t.expectEqualStrings("name", meta.row(2)[nm].str);
+    try t.expectEqual(@as(f64, 2), meta.row(2)[ty].num); // 2 = character
+    try t.expectEqual(@as(f64, 5), meta.row(2)[ln].num); // widest value "Alice"
+    try t.expectEqual(@as(f64, 1), meta.row(2)[vn].num);
+    // row 0 = age (numeric, len 8, varnum 2)
+    try t.expectEqual(@as(f64, 1), meta.row(0)[ty].num); // 1 = numeric
+    try t.expectEqual(@as(f64, 8), meta.row(0)[ln].num);
+    try t.expectEqual(@as(f64, 2), meta.row(0)[meta.indexOf("NOBS").?].num);
+    try t.expectEqual(@as(f64, 1), meta.row(0)[meta.indexOf("JUST").?].num);
+    try t.expectEqual(@as(f64, 2), meta.row(0)[vn].num);
     // BUG-contentsfmtcol: the plain numeric `3.` format has no NAME, so FORMAT is
     // blank and the width/decimals land in FORMATL/FORMATD (SAS semantics).
-    try t.expectEqualStrings("", meta.row(1)[meta.indexOf("FORMAT").?].str);
-    try t.expectEqual(@as(f64, 3), meta.row(1)[meta.indexOf("FORMATL").?].num);
-    try t.expectEqual(@as(f64, 0), meta.row(1)[meta.indexOf("FORMATD").?].num);
+    try t.expectEqualStrings("", meta.row(0)[meta.indexOf("FORMAT").?].str);
+    try t.expectEqual(@as(f64, 3), meta.row(0)[meta.indexOf("FORMATL").?].num);
+    try t.expectEqual(@as(f64, 0), meta.row(0)[meta.indexOf("FORMATD").?].num);
 }
 
 test "proc contents: char declared length from a $w. format (BUG-contentsmeta)" {
@@ -15394,7 +16051,7 @@ test "proc transpose: BY groups, ragged group padded with missing" {
     try t.expect(w.row(1)[3].isMissing()); // v2 padded missing
 }
 
-test "BUG-transposecopy: COPY var carried through from first obs of each BY group" {
+test "BUG-transposecopy: COPY vars follow BY and are copied observation by observation" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -15408,7 +16065,7 @@ test "BUG-transposecopy: COPY var carried through from first obs of each BY grou
     _ = try ds.addColumn("keepme", .num);
     _ = try ds.addColumn("site", .char);
     try ds.appendRow(&.{ numV(1), numV(10), numV(999), strV("A") });
-    try ds.appendRow(&.{ numV(1), numV(20), numV(888), strV("A") }); // later-obs COPY values ignored
+    try ds.appendRow(&.{ numV(1), numV(20), numV(888), strV("A") });
     try ds.appendRow(&.{ numV(2), numV(30), numV(777), strV("B") });
     try lib.put("have", ds);
 
@@ -15416,14 +16073,23 @@ test "BUG-transposecopy: COPY var carried through from first obs of each BY grou
     try runTranspose(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
 
     const w = lib.find("w").?;
-    // columns: g, _NAME_, v1, v2, keepme, site (COPY after the transposed values)
+    // SAS 9.4 (tests/corpus/transpose_copy.sas, procout_attrs_transpose.sas):
+    // columns g, keepme, site, _NAME_, v1, v2; g=1 has two observations and
+    // one VAR variable, so it gets a second row carrying the second
+    // observation's COPY values with a blank _NAME_ and missing values.
     try t.expectEqual(@as(usize, 6), w.columns.items.len);
-    try t.expectEqualStrings("keepme", w.columns.items[4].name);
-    try t.expectEqualStrings("site", w.columns.items[5].name);
-    try t.expectEqual(@as(f64, 999), w.row(0)[4].num); // first obs of g=1
-    try t.expectEqualStrings("A", w.row(0)[5].str);
-    try t.expectEqual(@as(f64, 777), w.row(1)[4].num); // first obs of g=2
-    try t.expectEqualStrings("B", w.row(1)[5].str);
+    try t.expectEqualStrings("keepme", w.columns.items[1].name);
+    try t.expectEqualStrings("site", w.columns.items[2].name);
+    try t.expectEqualStrings("_NAME_", w.columns.items[3].name);
+    try t.expectEqual(@as(usize, 3), w.rowCount());
+    try t.expectEqual(@as(f64, 999), w.row(0)[1].num);
+    try t.expectEqualStrings("x", w.row(0)[3].str);
+    try t.expectEqual(@as(f64, 20), w.row(0)[5].num);
+    try t.expectEqual(@as(f64, 888), w.row(1)[1].num);
+    try t.expectEqualStrings("", w.row(1)[3].str);
+    try t.expect(w.row(1)[4].isMissing());
+    try t.expectEqual(@as(f64, 777), w.row(2)[1].num);
+    try t.expectEqualStrings("B", w.row(2)[2].str);
 
     // Unknown COPY variable fails loud, never silently dropped.
     var diags2 = diag.Diagnostics.init(a);
@@ -16426,7 +17092,6 @@ test "BUG-univmu0freq: MU0= + FREQ + fail-loud unrecognized option/statement (ca
     // ROOT-CAUSE: an unrecognized option / unmodeled statement now fails loud.
     const Case = struct { src: []const u8, needle: []const u8 };
     const bad = [_]Case{
-        .{ .src = "proc univariate data=d plots; var x; run;", .needle = "plots" },
         .{ .src = "proc univariate data=d; inset x; var x; run;", .needle = "inset" },
     };
     for (bad) |c| {
@@ -17004,14 +17669,16 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    { // FREQ TABLES: ODS CONTENTS remains an explicit destination gap (rc 2); `chisqq` is a typo (rc 1)
+    { // FREQ TABLES: CONTENTS= labels a table-of-contents entry the listing does not have, so the
+        // listing is unchanged (as in real SAS 9.4); PLOTS is a documented gap (rc 2); `chisqq` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc freq data=have; tables age / contents='label'; run;", &d);
-        try t.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-        try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FREQ: TABLES option contents is not yet supported") != null);
+        var plain: std.ArrayList(u8) = .empty;
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc freq data=have; tables age / contents='label'; run;", &d));
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &plain, try lex.tokenize(a, "proc freq data=have; tables age; run;", &d));
+        try t.expect(!d.hasErrors() and !diag.gapHit());
+        try t.expectEqualStrings(plain.items, out.items);
     }
     {
         diag.resetGap();
@@ -17022,14 +17689,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FREQ: TABLES option chisqq is not supported") != null);
     }
-    { // UNIVARIATE header: PLOTS is documented (rc 2); `nromal` is a typo (rc 1)
-        diag.resetGap();
-        var d = diag.Diagnostics.init(a);
-        var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc univariate data=have plots; var age; run;", &d);
-        try t.expectError(error.ParseError, runUnivariate(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-    }
+    // UNIVARIATE header: `nromal` is a typo (rc 1); ANNOTATE= is accepted.
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
@@ -17800,7 +18460,7 @@ test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= form
         .{ .b = 1, .c = 1.0001, .m = .absolute, .g = 0.00001, .eq = false },
     };
     for (cases) |cs| {
-        t.expectEqual(cs.eq, compEqual(n(cs.b), n(cs.c), cs.m, cs.g)) catch |e| {
+        t.expectEqual(cs.eq, compEqual(n(cs.b), n(cs.c), cs.m, cs.g, 0)) catch |e| {
             std.debug.print("compEqual({d}, {d}, {s}, {d}) expected {}\n", .{ cs.b, cs.c, @tagName(cs.m), cs.g, cs.eq });
             return e;
         };
@@ -17808,11 +18468,17 @@ test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= form
     // Missing values never fuzz away: `.` vs 0 and `.` vs `.A` stay unequal
     // under any criterion; `.` vs `.` is equal.
     const miss = Value.missing;
-    try t.expect(!compEqual(miss, n(0), .absolute, 5));
-    try t.expect(compEqual(miss, miss, .exact, 0));
-    try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01));
-    try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5));
-    try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0));
+    try t.expect(!compEqual(miss, n(0), .absolute, 5, 0));
+    try t.expect(compEqual(miss, miss, .exact, 0, 0));
+    try t.expect(!compEqual(miss, Value.specialMissing('A'), .relative, 0.01, 0));
+    try t.expect(!compEqual(strV("a"), strV("b"), .absolute, 5, 0));
+    try t.expect(compEqual(strV("ab"), strV("ab   "), .exact, 0, 0));
+    // METHOD=RELATIVE(δ) adds δ to the denominator (SAS 9.4 runs: 2.5 vs 2.6,
+    // δ=0.5, is unequal at γ=0.02 and equal at γ=0.039; without δ, 0.0392,
+    // it is unequal at 0.039).
+    try t.expect(!compEqual(n(2.5), n(2.6), .relative, 0.02, 0.5));
+    try t.expect(compEqual(n(2.5), n(2.6), .relative, 0.039, 0.5));
+    try t.expect(!compEqual(n(2.5), n(2.6), .relative, 0.039, 0));
 }
 
 test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unsorted input is a gap" {
@@ -17841,6 +18507,10 @@ test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unso
         .{ .prog = "proc compare base=uniq compare=dup; id id; run;", .common = "Observations in common: 4", .bonly = "In uniq only: 0", .conly = "In dup only: 1" },
         .{ .prog = "proc compare base=dup compare=uniq; id id; run;", .common = "Observations in common: 4", .bonly = "In dup only: 1", .conly = "In uniq only: 0" },
         .{ .prog = "proc compare base=dup compare=dup; id id; run;", .common = "Observations in common: 5", .bonly = "In dup only: 0", .conly = "In dup only: 0" },
+        // GAP-comparemore: DESCENDING merges in descending order, NOTSORTED
+        // pairs one to one (SAS 9.4 runs: both &SYSINFO 0).
+        .{ .prog = "proc compare base=rev compare=rev; id descending id; run;", .common = "Observations in common: 4", .bonly = "In rev only: 0", .conly = "In rev only: 0" },
+        .{ .prog = "proc compare base=rev compare=rev; id id notsorted; run;", .common = "Observations in common: 4", .bonly = "In rev only: 0", .conly = "In rev only: 0" },
     }) |cs| {
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
@@ -17851,13 +18521,11 @@ test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unso
         try t.expect(std.mem.indexOf(u8, obs, cs.conly) != null);
         try t.expect(std.mem.indexOf(u8, out.items, "No unequal values") != null);
     }
-    // Unsorted ID input, the DESCENDING/NOTSORTED keywords and an ID variable
-    // absent from the compare data set are gaps (rc 2), never a positional or
-    // order-blind match.
+    // Unsorted ID input (also against the stated direction) is a gap (rc 2),
+    // never a positional or order-blind match.
     for ([_][2][]const u8{
-        .{ "proc compare base=uniq compare=rev; id id; run;", "PROC COMPARE: data set rev is not sorted by the ID variables (NOTSORTED matching is not supported; sort it first)" },
-        .{ "proc compare base=rev compare=rev; id descending id; run;", "PROC COMPARE: ID statement option descending is not supported" },
-        .{ "proc compare base=uniq compare=uniq; id id notsorted; run;", "PROC COMPARE: ID statement option notsorted is not supported" },
+        .{ "proc compare base=uniq compare=rev; id id; run;", "PROC COMPARE: data set rev is not sorted by the ID variables (sort it first, or state ID … NOTSORTED for one-to-one matching)" },
+        .{ "proc compare base=uniq compare=rev; id descending id; run;", "PROC COMPARE: data set uniq is not sorted by the ID variables (sort it first, or state ID … NOTSORTED for one-to-one matching)" },
     }) |cs| {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
@@ -17868,6 +18536,16 @@ test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unso
         try t.expectEqual(@as(usize, 0), out.items.len);
     }
     diag.resetGap();
+    {
+        // ID … NOTSORTED with ID values that do not line up: SAS 9.4 ends the
+        // step with this ERROR and &SYSINFO 32768.
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, "proc compare base=uniq compare=rev; id id notsorted; run;", &d));
+        try t.expectEqualStrings("32768", lib.macroVar("sysinfo").?);
+        try t.expect(std.mem.indexOf(u8, try d.render(), "The ID variable values do not match at observation 1 in the base data set uniq and observation 1 in the comparison data set rev.") != null);
+        try t.expectEqual(@as(usize, 0), out.items.len);
+    }
     // An ID variable in neither data set is the user's error, as in SAS.
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
@@ -17928,9 +18606,20 @@ test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the e
         // opensas gaps: rc 2 and the error bit, never a partial mask.
         // an unrecorded character length: the step runs, bit 16 is set.
         .{ .prog = "proc compare base=c1 compare=c2 noprint; run;", .sysinfo = "16", .outcome = .ok },
-        .{ .prog = "proc compare base=v1 compare=v2 noprint; by x; run;", .sysinfo = "32768", .outcome = .gap },
+        // BY (GAP-comparemore): one common group; conflicting BY types are
+        // SAS's two ERRORs with 16384 + 8192.
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by x; run;", .sysinfo = "7168", .outcome = .ok },
+        .{ .prog = "proc compare base=v1 compare=v4 noprint; by x; run;", .sysinfo = "24576", .outcome = .user_error },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by x notsorted; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by z; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by nosuch; run;", .sysinfo = "32768", .outcome = .raised },
         .{ .prog = "proc compare base=v1 compare=v2 noprint outstats=s; run;", .sysinfo = "32768", .outcome = .gap },
-        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(1) criterion=0.1; run;", .sysinfo = "32768", .outcome = .gap },
+        // METHOD=RELATIVE(δ): δ in [0, 1]; SAS rejects 100 ("The parameter
+        // value 100 is not within the required range of 0 and 1.").
+        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(1) criterion=0.1; run;", .sysinfo = "7168", .outcome = .ok },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint method=relative(100) criterion=0.1; run;", .sysinfo = "32768", .outcome = .raised },
+        // SAS has no OUTPCT option (OUTPERCENT is the spelling).
+        .{ .prog = "proc compare base=v1 compare=v2 noprint out=o outpct; run;", .sysinfo = "32768", .outcome = .raised },
         .{ .prog = "proc compare base=v1 compare=v4 noprint; id y; var x; run;", .sysinfo = "32768", .outcome = .gap },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; id z; run;", .sysinfo = "32768", .outcome = .gap },
         // with VAR the unrecorded character length is not needed (no bit 16).

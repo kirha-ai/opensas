@@ -154,7 +154,7 @@ pub fn consumeTableOption(a: std.mem.Allocator, t: []const lex.Token, i: *usize,
                 if (r.i >= t.len) return r.fail("unterminated CHISQ options");
                 const sub = t[r.i];
                 r.i += 1;
-                if (kw(sub, "lrchi")) opts.lrchi = true else if (kw(sub, "df")) {
+                if (kw(sub, "lrchi") or kw(sub, "lrchisq")) opts.lrchi = true else if (kw(sub, "df")) {
                     try r.expect(.eq);
                     opts.df = try r.number();
                     if (opts.df.? == 0) return r.fail("DF must not be zero");

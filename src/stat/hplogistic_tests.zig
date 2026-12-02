@@ -59,7 +59,7 @@ test "STAT-HPLOGISTIC-001 display of large statistics follows the SAS 9.4 listin
     defer arena.deinit();
     const a = arena.allocator();
     const eq = std.testing.expectEqualStrings;
-    // Strings printed by a batched SAS 9.4 run (2026-11-29, invented data).
+    // Strings printed by a batched SAS 9.4 run (invented data).
     try eq("-280.39", (try hp.estimateText(a, -280.3912)).?);
     try eq("1625.62", (try hp.estimateText(a, 1625.6204)).?);
     try eq("-33189", (try hp.estimateText(a, -33189.41)).?);

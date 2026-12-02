@@ -313,7 +313,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 
 const LabelSet = struct { col: usize, text: []const u8 };
 
-/// LABEL var='text' ... (SAS 9.4 batched run, 2026-11-29): the labels replace
+/// LABEL var='text' ... (SAS 9.4 batched run): the labels replace
 /// data set labels for this step (the last of several LABEL statements wins)
 /// and show where labels show: VARHEADER=LABEL/NAMELABEL headers and table
 /// titles, and the BY line. An unknown variable is a WARNING. ponytail:
@@ -1279,7 +1279,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
 /// BY line flush left. ponytail: as in PROC STDIZE, the shared helper centers
 /// the BY line; the NOCENTER reference listing has it at column 1.
-/// SAS 9.4 batched run (2026-11-29): a BY variable with a label (data set
+/// SAS 9.4 batched run: a BY variable with a label (data set
 /// or LABEL statement) shows the label, `State Code=1`.
 fn byLine(a: A, out: *Out, ds: *Dataset, row: []const Value, cols: []const usize) !void {
     var view = ds.*;

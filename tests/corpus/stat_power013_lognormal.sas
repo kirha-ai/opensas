@@ -1,7 +1,7 @@
 /* STAT-POWER-013: PROC POWER ONESAMPLEMEANS TEST=T DIST=LOGNORMAL (S154
    pp.7887-7888): geometric means and CV, forward power and inverse NTOTAL,
    SIDES=1/2/U, ALPHA=. Expected listings are the SAS 9.4 output of a batched
-   run (2026-11-29), invented inputs only.
+   run, invented inputs only.
    expect-rc: 0 */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 proc power; onesamplemeans dist=lognormal nullmean=10 mean=12 cv=0.5 ntotal=30 power=.; run;

@@ -1,6 +1,7 @@
 //! Typed stratified FREQ listings. All estimates/tests/weights are supplied by
 //! kernels; this module never rebuilds a table or substitutes another method.
 const std = @import("std");
+const ods_marks = @import("../ods_listing.zig");
 const k = @import("freq_stratified.zig");
 const risk = @import("freq_stratified_risk.zig");
 const parse = @import("freq_stratified_parse.zig");
@@ -34,6 +35,76 @@ fn pair(a: A, out: *Out, label: []const u8, value: ?f64, p: bool) Error!void {
     if (p) try prob(a, out, value, 10) else if (std.mem.eql(u8, label, "DF") and value != null) try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{value.?}), 10, true) else try num(a, out, value, 10);
     try text(a, out, "\n");
 }
+/// Formatted exact p-values that SAS 9.4 M9 lists as extra columns of an
+/// agreement test table, under an "Exact" heading (McNemarsTest,
+/// SymmetryTest, KappaTest, WtKappaTest).
+pub const ExactCols = struct {
+    /// One-sided p-value of a kappa test; null for a chi-square test.
+    one_sided: ?[]const u8 = null,
+    right: bool = true,
+    point: ?[]const u8 = null,
+    midp: ?[]const u8 = null,
+    two_sided: []const u8,
+};
+const ExactCol = struct { head: []const u8, value: []const u8 };
+/// Heading line over the exact columns, the header cells and the values.
+/// Every column is its header after a gap of four blanks.
+fn exactColumns(a: A, out: *Out, lead: []const u8, header: []const u8, values: []const u8, cols: []const ExactCol) Error!void {
+    var span: usize = 0;
+    for (cols) |c| span += c.head.len + 4;
+    span -= 4;
+    try text(a, out, lead);
+    try out.appendNTimes(a, ' ', header.len + 4);
+    if (cols.len == 1) {
+        try pad(a, out, "Exact", span, true);
+    } else {
+        const left = (span - 5 + 1) / 2;
+        try out.appendNTimes(a, '-', left);
+        try text(a, out, "Exact");
+        try out.appendNTimes(a, '-', span - 5 - left);
+    }
+    try text(a, out, "\n");
+    try text(a, out, header);
+    for (cols) |c| {
+        try text(a, out, "    ");
+        try text(a, out, c.head);
+    }
+    try text(a, out, "\n");
+    try text(a, out, values);
+    for (cols) |c| try pad(a, out, c.value, c.head.len + 4, true);
+    try text(a, out, "\n");
+}
+/// A chi-square agreement test with its exact p-value columns.
+pub fn chiSquareExact(a: A, out: *Out, title: []const u8, result: ?k.Chi, exact: ExactCols) Error!void {
+    try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{title}));
+    var values: Out = .empty;
+    try num(a, &values, if (result) |r| r.statistic else null, 10);
+    try pad(a, &values, if (result) |r| try std.fmt.allocPrint(a, "{d}", .{r.df}) else ".", 10, true);
+    try prob(a, &values, if (result) |r| r.p else null, 14);
+    var cols: std.ArrayList(ExactCol) = .empty;
+    try cols.append(a, .{ .head = "Pr >= ChiSq", .value = exact.two_sided });
+    if (exact.point) |v| try cols.append(a, .{ .head = "Pr = ChiSq", .value = v });
+    if (exact.midp) |v| try cols.append(a, .{ .head = "Mid p-Value", .value = v });
+    try exactColumns(a, out, "", "Chi-Square        DF    Pr > ChiSq", values.items, cols.items);
+}
+/// The test of H0: kappa = 0 with its exact p-value columns.
+pub fn kappaTestExact(a: A, out: *Out, name: []const u8, result: ?k.Kappa, exact: ExactCols) Error!void {
+    try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = 0\n", .{name}));
+    const test_result = if (result) |r| r.test_result else null;
+    const header = try std.fmt.allocPrint(a, "Estimate (K)    H0 Std Err           Z{s}    Pr > |Z|", .{if (test_result != null and test_result.?.z > 0) "    Pr > Z" else "    Pr < Z"});
+    var values: Out = .empty;
+    try num(a, &values, if (result) |r| r.coefficient.value else null, 12);
+    try num(a, &values, if (result) |r| @sqrt(r.null_variance) else null, 14);
+    try num(a, &values, if (test_result) |t| t.z else null, 12);
+    try prob(a, &values, if (test_result) |t| t.p_one else null, 10);
+    try prob(a, &values, if (test_result) |t| t.p_two else null, 12);
+    var cols: std.ArrayList(ExactCol) = .empty;
+    if (exact.one_sided) |v| try cols.append(a, .{ .head = if (exact.right) "Pr >= K" else "Pr <= K", .value = v });
+    if (exact.point) |v| try cols.append(a, .{ .head = "Pr = K", .value = v });
+    if (exact.midp) |v| try cols.append(a, .{ .head = "Mid p-Value", .value = v });
+    try cols.append(a, .{ .head = "Pr >= |K|", .value = exact.two_sided });
+    try exactColumns(a, out, "", header, values.items, cols.items);
+}
 pub fn chiSquare(a: A, out: *Out, title: []const u8, result: ?k.Chi, restore: bool) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{title}));
     if (restore) {
@@ -48,12 +119,20 @@ pub fn chiSquare(a: A, out: *Out, title: []const u8, result: ?k.Chi, restore: bo
         try text(a, out, "\n");
     }
 }
-pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool) Error!void {
+/// `exact` holds the rows of the exact test: SAS 9.4 M9 lists them in this
+/// table, the asymptotic p-values under "Asymptotic Test".
+/// `simulated`: Monte Carlo estimates of the exact test follow the table,
+/// which then names its statistic as with an exact test.
+pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool, exact: ?[]const u8, simulated: bool) Error!void {
     try text(a, out, if (is_jt) "\nJonckheere-Terpstra Test\n" else "\nCochran-Armitage Trend Test\n");
-    if (is_jt) try pair(a, out, "Statistic", if (result) |r| r.statistic else null, false);
+    // SAS 9.4 M9 rules the title of both tables.
+    try text(a, out, "-------------------------------------\n");
+    if (is_jt) try pair(a, out, if (exact != null or simulated) "Statistic (JT)" else "Statistic", if (result) |r| r.statistic else null, false);
     try pair(a, out, if (is_jt) "Z" else "Statistic (Z)", if (result) |r| r.z else null, false);
+    if (exact != null) try text(a, out, "\nAsymptotic Test\n");
     try pair(a, out, if (result != null and result.?.z > 0) "One-sided Pr > Z" else "One-sided Pr < Z", if (result) |r| r.p_one else null, true);
     try pair(a, out, "Two-sided Pr > |Z|", if (result) |r| r.p_two else null, true);
+    if (exact) |rows| try text(a, out, rows);
 }
 pub fn cmh(a: A, out: *Out, results: [3]?k.Chi, limit: u2, score_label: []const u8) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\nCochran-Mantel-Haenszel Statistics (Based on {s})\n", .{score_label}));
@@ -127,7 +206,10 @@ pub fn common(a: A, out: *Out, rows: []const CommonRow, options: parse.Common, a
         try num(a, out, if (row.result) |r| r.limits.upper else null, 12);
         try text(a, out, "\n");
     };
-    if (heading) try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+    if (heading) {
+        try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+        try ods_marks.object(a, out, "CommonPdiff");
+    }
     heading = false;
     for (rows) |row| if (selected(row.method, tests)) {
         if (!heading) {
@@ -140,7 +222,10 @@ pub fn common(a: A, out: *Out, rows: []const CommonRow, options: parse.Common, a
         try prob(a, out, if (row.result) |r| r.p_two else null, 12);
         try text(a, out, "\n");
     };
-    if (heading) try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+    if (heading) {
+        try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{column_label}));
+        try ods_marks.object(a, out, "CommonPdiffTests");
+    }
 }
 pub const WeightRow = struct { controls: []const []const u8 = &.{}, stratum: []const u8, difference: ?f64, frequency: f64, fraction: f64, mh: ?f64 = null, mr: ?f64 = null, score_midpoint: ?f64 = null, score: ?f64 = null };
 pub fn commonWeights(a: A, out: *Out, rows: []const WeightRow, selected_weights: parse.Methods) Error!void {
@@ -212,13 +297,15 @@ pub fn kappaStatistics(a: A, out: *Out, simple: ?k.Kappa, weighted: ?k.Kappa, in
         try text(a, out, "\n");
     }
 }
-pub fn kappaTest(a: A, out: *Out, name: []const u8, result: ?k.Kappa, null_value: f64) Error!void {
+/// `simulated`: Monte Carlo estimates of the exact test follow the table,
+/// which then names its statistic "Estimate (K)" as with an exact test.
+pub fn kappaTest(a: A, out: *Out, name: []const u8, result: ?k.Kappa, null_value: f64, simulated: bool) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = {s}\n", .{ name, try format.bestNumW(a, null_value, 12) }));
     const test_result = if (result) |r| r.test_result else null;
-    try text(a, out, if (null_value == 0) "Estimate    H0 Std Err           Z" else "Estimate     Std Err            Z");
+    try text(a, out, if (simulated) "Estimate (K)    H0 Std Err           Z" else if (null_value == 0) "Estimate    H0 Std Err           Z" else "Estimate     Std Err            Z");
     try text(a, out, if (test_result != null and test_result.?.z > 0) "    Pr > Z" else "    Pr < Z");
     try text(a, out, "    Pr > |Z|\n");
-    try num(a, out, if (result) |r| r.coefficient.value else null, 8);
+    try num(a, out, if (result) |r| r.coefficient.value else null, if (simulated) 12 else 8);
     try num(a, out, if (result) |r| @sqrt(if (null_value == 0) r.null_variance else r.coefficient.variance) else null, 14);
     try num(a, out, if (test_result) |t| t.z else null, 12);
     try prob(a, out, if (test_result) |t| t.p_one else null, 10);
@@ -253,7 +340,7 @@ test "STAT-FREQ-001 complete Kappa fields match SkinCondition oracle" {
     const weighted = try k.kappa(a, matrix, .cicchetti_allison, 0.05, 0);
     var out: Out = .empty;
     try kappaStatistics(a, &out, simple, weighted, true, 0.05);
-    try kappaTest(a, &out, "Kappa", simple, 0);
+    try kappaTest(a, &out, "Kappa", simple, 0, false);
     const expected =
         "Kappa Statistics Standard Statistic Estimate Error 95% Confidence Limits " ++
         "Simple Kappa 0.3449 0.0724 0.2030 0.4868 " ++
@@ -291,7 +378,7 @@ test "stratified rendering keeps SAS values missing markers and selection" {
     out.clearRetainingCapacity();
     try common(a, &out, &.{.{ .method = .mantel_haenszel, .result = result }}, .{ .limits = .{} }, 0.1, "Column 1");
     try std.testing.expectEqual(@as(usize, 0), out.items.len);
-    try ordered(a, &out, .{ .statistic = 1720.5, .z = 6.443, .p_one = 0.0000001, .p_two = 0.0000002 }, true);
+    try ordered(a, &out, .{ .statistic = 1720.5, .z = 6.443, .p_one = 0.0000001, .p_two = 0.0000002 }, true, null, false);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "1720.5000") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "<.0001") != null);
     out.clearRetainingCapacity();
@@ -321,8 +408,11 @@ pub fn heterogeneity(a: A, out: *Out, value: ?k.Heterogeneity, df: ?f64, alpha: 
         if (df != null and df.? > 0) try text(a, out, "I-square is not computed because Q is 0.\n");
     }
 }
+pub fn nullRatio(a: A, out: *Out, null_ratio: f64) Error!void {
+    try pair(a, out, "Null Ratio", null_ratio, false);
+}
 pub fn mcnemar(a: A, out: *Out, result: ?k.Chi, null_ratio: f64, restore: bool) Error!void {
-    if (null_ratio != 1) try pair(a, out, "Null Ratio", null_ratio, false);
+    if (null_ratio != 1) try nullRatio(a, out, null_ratio);
     try chiSquare(a, out, "McNemar's Test", result, restore);
     if (result == null) try text(a, out, "NOTE: There are no discordant pairs.\n");
 }
@@ -348,7 +438,7 @@ test "stratified renderer exercises typed summaries weights and agreement detail
     const m: k.Matrix = .{ .rows = 3, .cols = 3, .counts = &.{ 18, 3, 1, 7, 12, 4, 2, 9, 24 } };
     const kap = (try k.kappa(a, m, .simple, 0.05, 0)).?;
     const weighted = (try k.kappa(a, m, .cicchetti_allison, 0.05, 0)).?;
-    try kappaTest(a, &out, "Kappa", kap, 0);
+    try kappaTest(a, &out, "Kappa", kap, 0, false);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "6.4731") != null);
     try agreementDetails(a, &out, (try k.agreementDetails(a, m, 0.05)).?, weighted, true, true);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "0.8868") != null);

@@ -1,5 +1,4 @@
 # corpus assertions
-row One-sided Pr >= Statistic 0.0459
-row Two-sided Pr >= | Statistic | 0.0576
-row-count 1 One-sided Pr >= Statistic {any}
-row-count 1 Two-sided Pr >= | Statistic | {any}
+row Estimate (K) H0 Std Err Z Pr > Z Pr > |Z| Pr >= K Pr >= |K|
+next 0.4500 0.2113 2.1294 0.0166 0.0332 0.0459 0.0576
+stdout-count 1 Pr >= |K|

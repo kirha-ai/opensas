@@ -1,5 +1,5 @@
 /* S154 physical pp.8593–8595. RESTRICT equations involving INTERCEPT.
-   Real SAS 9.4 (2026-11-28) prints "NOTE: Restrictions on intercept.
+   Real SAS 9.4 prints "NOTE: Restrictions on intercept.
    R-Square is redefined." and the NOINT-form ANOVA: Uncorrected Total DF n,
    Model DF = p - q, R-Square = 1-SSE/USS, Adj R-Sq = 1-(SSE/USS)*n/DF_E;
    a negative model SS (SSE > USS) prints `.` for SS, MS, F, R-Square.

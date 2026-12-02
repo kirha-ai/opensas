@@ -2,7 +2,7 @@
 //! SAS/STAT 15.4 Chapter 58 physical pp.4532-4544 (PROC HPFMM statement),
 //! pp.4553-4555 (BY, FREQ, ID) and p.4570 (WEIGHT). STAT-HPFMM-001.
 //!
-//! HPFMM shares PROC FMM's data rules: a batched SAS 9.4 run (2026-11-28)
+//! HPFMM shares PROC FMM's data rules: a batched SAS 9.4 run
 //! of the invented `probe` data of STAT-FMM-001 gave identical counts for
 //! FREQ truncation, WEIGHT <= 0, missing responses and the EXCLUSION=ALL
 //! support rule, so the parsed specification is `fmm.Spec` and the selection
@@ -41,8 +41,8 @@ pub const Spec = struct {
     perf: hp.Performance = .{},
 };
 
-/// The SAS 9.4 ERROR 22-322 text for an unknown PROC HPFMM option (batched
-/// run, 2026-11-28, `order=data`).
+/// The SAS 9.4 ERROR 22-322 text for an unknown PROC HPFMM option
+/// (`order=data`).
 const proc_options_expected = "Syntax error, expecting one of the following: ;, (, ABSCONV, ABSFCONV, ABSFTOL, ABSGCONV, ABSGTOL, ABSTOL, CINFO, COMPINFO, COMPONENTINFO, CORR, " ++
     "COV, COVB, COVI, CRIT, CRITERION, DATA, EXCLUDE, EXCLUSION, FCONV, FCONV2, FITDETAILS, FMTLIBXML, GCONV, GLOBALIZE, HESSIAN, INVALIDLOGL, " ++
     "ITDETAIL, ITDETAILS, MAXFU, MAXFUNC, MAXIT, MAXITER, MAXTIME, MEMBER, MEMBERSHIP, MINIT, MINITER, NAMELEN, NOCENTER, NOCLPRINT, NOITPRINT, " ++
@@ -73,7 +73,7 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize) 
 }
 fn numericColumn(cx: proc.ProcCtx, data_name: []const u8, ds: *const Dataset, t: []const lex.Token, i: usize, role: []const u8) diag.Error!usize {
     const c = try column(cx, ds, t, i);
-    // SAS 9.4 (batched run, 2026-11-28).
+    // SAS 9.4 message.
     if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "The variable '{s}' from data source {s}.DATA has been specified in the {s} statement but is not a numeric variable.", .{ t[i].text, data_name, role });
     return c;
 }

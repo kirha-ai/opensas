@@ -11,6 +11,6 @@ data _null_;
   miss = put(9, g.);   /* unmatched, no width -> raw 9 in default width  */
   ex   = put(9, g5.);  /* explicit width 5 -> raw 9 right-justified in 5 */
   put "hit=[" hit "]";
-  put "miss=[" miss "]";
-  put "ex=[" ex "]";
+  put "miss=[" miss $char3. "]";
+  put "ex=[" ex $char5. "]";
 run;

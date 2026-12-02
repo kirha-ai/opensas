@@ -98,13 +98,17 @@ const Context = struct {
     classes: []const usize,
     histogram: usize,
     distribution: ?dist.Family,
+    /// CONTENTS='': the tables lose the Histogram grouping level (SAS 9.4M9
+    /// ODS TRACE: Univariate.x.Normal.ParameterEstimates, and
+    /// Univariate.x.a.Normal.ParameterEstimates with CLASS).
+    ungrouped: bool = false,
     fn listingTables(self: Context, by_number: usize) !listing.Tables {
         const a = self.cx.arena;
         const variable = try listing.pathPart(a, self.source.columns.items[self.col].name);
         var path: std.ArrayList(u8) = .empty;
         try path.appendSlice(a, "Univariate.");
         if (self.by.len != 0) try path.print(a, "ByGroup{d}.", .{by_number});
-        try path.print(a, "{s}.Histogram", .{variable});
+        try path.print(a, "{s}{s}", .{ variable, if (self.ungrouped) "" else ".Histogram" });
         for (self.classes) |ci| try path.print(a, ".{s}", .{try listing.pathPart(a, try self.classValue(ci))});
         if (self.distribution) |family| try path.print(a, ".{s}", .{odsFamilyName(family)});
         return .{ .selection = self.cx.listing, .prefix = path.items };
@@ -145,13 +149,17 @@ pub fn render(cx: proc.ProcCtx, out: *std.ArrayList(u8), source: *Dataset, col: 
     const a = cx.arena;
     const name = familyName(curve.family);
     if (options.invalid_percents) try cx.diags.warn(0, "The list of percents specified for the {s} density must be greater than 0 and less than 100.", .{name});
-    const context: Context = .{ .cx = cx, .source = source, .col = col, .by = by, .classes = classes, .histogram = histogram, .distribution = curve.family };
+    const context: Context = .{ .cx = cx, .source = source, .col = col, .by = by, .classes = classes, .histogram = histogram, .distribution = curve.family, .ungrouped = options.ungrouped };
     const variable = source.columns.items[col].name;
     const tables = try context.listingTables(by_number);
     const head = out.items.len;
     try out.appendSlice(a, "\nThe UNIVARIATE Procedure\n");
     try context.classHeading(out);
-    try out.print(a, "Fitted {s} Distribution for {s}\n", .{ name, variable });
+    // SAS 9.4 M9 appends the variable label in parentheses.
+    const label = source.columns.items[col].label orelse "";
+    if (label.len > 0) {
+        try out.print(a, "Fitted {s} Distribution for {s} ({s})\n", .{ name, variable, label });
+    } else try out.print(a, "Fitted {s} Distribution for {s}\n", .{ name, variable });
     const first = out.items.len;
     var start = first;
     const prefix = if (curve.family == .sb or curve.family == .su) "Johnson " else "";

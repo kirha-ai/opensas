@@ -1,6 +1,6 @@
 /* expect-rc: 1
- * STAT-DISCRIM-001 close-out 2, combinations settled by SAS 9.4 runs
- * (2026-11-29). Expected listing: SAS output of these statements (two
+ * STAT-DISCRIM-001 close-out 2, combinations settled by SAS 9.4 runs.
+ * Expected listing: SAS output of these statements (two
  * batched runs: O1-O4, then W1), minus the blank line SAS writes at the top
  * of each page (opensas page convention).
  * O1 a one-observation level in one BY group; O2 with WEIGHT; O5 with a

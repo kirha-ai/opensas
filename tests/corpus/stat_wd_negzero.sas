@@ -1,7 +1,7 @@
 /* STAT-SQL-001 part 2 (slice) — w.d / F / COMMA keep the minus sign of a
    negative value that rounds to zero, and round values one or more ulps away
    from a decimal tie by their exact stored value. Expected output: a real SAS
-   9.4 run of this program (2026-11-28). The 17-significant-digit literals are
+   9.4 run of this program. The 17-significant-digit literals are
    exact doubles (round-trip), chosen from a 624-value hex16. probe of SAS.
    NOT pinned here (open gap, see stat-jira.md STAT-SQL-001): values within a
    few ulps BELOW a tie, which SAS often rounds UP (put(2.675, 8.2) is 2.68 in

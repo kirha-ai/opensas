@@ -28,8 +28,6 @@ TABLE scores with numeric missing
               Total          38       56       66      160
                           23.75    35.00    41.25   100.00
 
-Statistics for Table of x by y
-
 Scores for Table of x by y
 Score Type = TABLE
 
@@ -48,6 +46,8 @@ Column Scores
 10          10
 20          20
 30          30
+
+Statistics for Table of x by y
 
 Statistic                     DF       Value      Prob
 ------------------------------------------------------
@@ -76,7 +76,7 @@ Uncertainty Coefficient Symmetric       0.1793    0.0438
 
 Gamma
 ----------------------------------
-Estimate                    0.6874
+Gamma                       0.6874
 ASE                         0.0713
 95% Lower Conf Limit        0.5477
 95% Upper Conf Limit        0.8272
@@ -88,14 +88,14 @@ Z                           7.8220
 One-sided Pr > Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Spearman Correlation
+Spearman Correlation Coefficient
 ----------------------------------
-Estimate                    0.5358
+Correlation                 0.5358
 ASE                         0.0662
 95% Lower Conf Limit        0.4061
 95% Upper Conf Limit        0.6656
 
-Test of H0: Spearman Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.0669
 Z                           8.0104
@@ -133,8 +133,6 @@ RANK scores with numeric missing
               Total          38       56       66      160
                           23.75    35.00    41.25   100.00
 
-Statistics for Table of x by y
-
 Scores for Table of x by y
 Score Type = RANK
 
@@ -153,6 +151,8 @@ Column Scores
 10        19.5
 20        66.5
 30       127.5
+
+Statistics for Table of x by y
 
 Statistic                     DF       Value      Prob
 ------------------------------------------------------
@@ -181,7 +181,7 @@ Uncertainty Coefficient Symmetric       0.1793    0.0438
 
 Gamma
 ----------------------------------
-Estimate                    0.6874
+Gamma                       0.6874
 ASE                         0.0713
 95% Lower Conf Limit        0.5477
 95% Upper Conf Limit        0.8272
@@ -193,28 +193,29 @@ Z                           7.8220
 One-sided Pr > Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Pearson Correlation (Rank Scores)
+Pearson Correlation Coefficient
+(Rank Scores)
 ----------------------------------
-Estimate                    0.5358
+Correlation                 0.5358
 ASE                         0.0661
 95% Lower Conf Limit        0.4062
 95% Upper Conf Limit        0.6654
 
-Test of H0: Pearson Correlation (Rank Scores) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.0750
 Z                           7.1478
 One-sided Pr > Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Spearman Correlation
+Spearman Correlation Coefficient
 ----------------------------------
-Estimate                    0.5358
+Correlation                 0.5358
 ASE                         0.0662
 95% Lower Conf Limit        0.4061
 95% Upper Conf Limit        0.6656
 
-Test of H0: Spearman Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.0669
 Z                           8.0104

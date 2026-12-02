@@ -4,7 +4,7 @@
 //! (BY), 4988-4989 (ID), 4995 (WEIGHT). Table layouts (Performance
 //! Information, Data Access Information, Model Information, Number of
 //! Observations, Class Level Information, Dimensions) were verified against
-//! the SAS 9.4 reference listing and a batched SAS 9.4 probe (2026-11-28).
+//! the SAS 9.4 reference listing and a batched SAS 9.4 probe.
 //!
 //! The quantile-regression fit itself (Fit Statistics, Parameter Estimates,
 //! selected-effect macro variables) is owned by STAT-HPQUANTSELECT-002:

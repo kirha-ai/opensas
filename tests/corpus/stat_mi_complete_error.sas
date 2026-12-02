@@ -2,7 +2,7 @@
  * STAT-MI-001: PROC MI stops with an ERROR and prints nothing when no
  * observation is partially observed (every one complete, or complete plus
  * all-missing ones). Invented data. Expected
- * behaviour: SAS 9.4 run 2026-11-29 (ERROR "Each observation has analysis
+ * behaviour: SAS 9.4 run (ERROR "Each observation has analysis
  * variables either all missing or all observed in the data set.", no
  * listing).
  */

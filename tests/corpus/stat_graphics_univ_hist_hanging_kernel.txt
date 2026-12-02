@@ -1,0 +1,4 @@
+# corpus assertions
+words
+svg-count 0
+log-words ERROR: The HANGING option cannot be used with the KERNEL option.

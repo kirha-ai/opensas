@@ -107,6 +107,9 @@ pub const ArrayDecl = struct {
     inits: []const *const Expr,
     temporary: bool = false,
     type: VarType = .num, // `array a{n} $ …;` → .char members
+    /// `array a{n} $w …;` — the declared element length, 0 when `$` carries none.
+    /// It applies only to members the statement creates (GAP-charlenunknown).
+    char_len: usize = 0,
     special: ?SpecialArr = null, // `array v{*} _numeric_;` — members from the PDV (GH#48)
     /// STAT-NAMERANGE-001: `array v{*} a--b;` — `first\x00last\x00kind`; `special`
     /// is set too, so every reference treats the members as walk-frozen.
@@ -184,9 +187,12 @@ pub const InputItem = struct {
 };
 
 /// one item of a `put` list.
-/// ponytail: `@n` and `@(expr)` column pointers supported; a trailing `@`/`@@`
-/// output-line hold is not (parser fails loud on it).
+/// ponytail: `@n` and `@(expr)` column pointers supported; `@variable` is not
+/// (parser fails loud on it).
 pub const PutItem = union(enum) {
+    // GAP-puttrailingat: a trailing `@` or `@@` — always the last item. The
+    // output line stays open for the next PUT.
+    hold,
     variable: struct { name: []const u8, fmt: ?[]const u8 = null }, // a value, optional format (`put x 8.2`)
     literal: []const u8, // put a quoted string
     rel: isize, // `+n` / `+(-n)` — move the output column pointer relatively
@@ -203,7 +209,8 @@ pub const PutItem = union(enum) {
     // `put a[i]` / `put a[*]` — an array element (runtime index) or the whole array
     // (index null → every element) (BUG-putarrayref). `named` = `put a[i]=;` —
     // named output, prints "<element-name>=<value>" (FEAT-putarraynamed).
-    array_elem: struct { name: []const u8, elements: []const []const u8, index: ?*const Expr, special: ?SpecialArr = null, named: bool = false },
+    // `fmt` = `put a[i] 8.2;` / `put a[i]= 8.2;` (GAP-putlistblank rider).
+    array_elem: struct { name: []const u8, elements: []const []const u8, index: ?*const Expr, special: ?SpecialArr = null, named: bool = false, fmt: ?[]const u8 = null },
 };
 
 /// one `var → format` pairing from a `format`/`informat` statement.

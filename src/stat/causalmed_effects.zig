@@ -63,8 +63,8 @@ fn expit(x: f64) f64 {
 /// summary then has seven rows: TE, CDE, NDE, NIE and the three percentages).
 pub const Scale = enum { ratio, difference };
 
-/// Summary of Effects rows on the difference scale (SAS 9.4 probe
-/// 2026-11-29, continuous outcome).
+/// Summary of Effects rows on the difference scale (SAS 9.4 probe,
+/// continuous outcome).
 pub const difference_labels = [_][]const u8{
     "Total Effect",
     "Controlled Direct Effect (CDE)",

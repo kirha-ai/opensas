@@ -1,0 +1,18 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 listing and log for this program. opensas adds its
+# "may differ from SAS 9.4" warning to every such request (src/stat/univ_beta_threshold.zig header).
+row Threshold Theta -1822.33
+row Scale Sigma 10036.44
+row Shape Alpha 0.7
+row Mean 2310.318
+row Std Dev 3006.061
+row Threshold Theta 0.155802
+row Scale Sigma 2.703099
+row Shape Alpha 0.438498
+row Mean 0.979789
+row Std Dev 0.796848
+row-count 2 Fitted Power Function Distribution for x
+stderr-count 1 WARNING: One or more parameters for the power function distribution cannot be estimated.
+stderr-count 1 NOTE: The power function curve was not drawn because estimates could not be computed for all parameters.
+stderr-count 3 WARNING: POWER(SIGMA=EST): the estimates may differ from SAS 9.4.
+stdout-count 1 step after the omitted curve

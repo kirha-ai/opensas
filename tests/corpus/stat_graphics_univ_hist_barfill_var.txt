@@ -1,0 +1,8 @@
+# corpus assertions
+svg-count 3
+svg-has 1 data-barfill="1"
+svg-count-text 1 0 data-barfill="0"
+svg-has 2 data-barfill="1"
+svg-has 2 data-barfill="0"
+svg-has 3 data-barfill="1"
+svg-has 3 data-barfill="11"

@@ -1,0 +1,144 @@
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 1
+
+Proportion (P)                  0.5000
+ASE                             0.0884
+95% Lower Conf Limit            0.3268
+95% Upper Conf Limit            0.6732
+
+Exact Conf Limits
+95% Lower Conf Limit            0.3189
+95% Upper Conf Limit            0.6811
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+
+Exact Test
+One-sided Pr >=  P              0.5700
+Two-sided = 2 * One-sided       1.0000
+
+Sample Size = 32
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 1
+
+Proportion (P)                  0.5000
+ASE                             0.0884
+95% Lower Conf Limit            0.3268
+95% Upper Conf Limit            0.6732
+
+Exact Conf Limits
+95% Lower Conf Limit            0.3189
+95% Upper Conf Limit            0.6811
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+
+Exact Test
+One-sided Pr >=  P              0.5700
+Point     Pr  =  P              0.1399
+Mid p-Value                     0.5000
+Two-sided = 2 * One-sided       1.0000
+
+Sample Size = 32
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 2
+
+Proportion (P)                  0.5000
+ASE                             0.0884
+95% Lower Conf Limit            0.3268
+95% Upper Conf Limit            0.6732
+
+Exact Conf Limits
+95% Lower Conf Limit            0.3189
+95% Upper Conf Limit            0.6811
+
+Test of H0: Proportion = 0.4
+
+ASE under H0                    0.0866
+Z                               1.1547
+One-sided Pr >  Z               0.1241
+Two-sided Pr > |Z|              0.2482
+
+Exact Test
+One-sided Pr >=  P              0.1648
+Two-sided = 2 * One-sided       0.3296
+
+Sample Size = 32
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 1
+
+Proportion (P)                  0.5000
+ASE                             0.0884
+95% Lower Conf Limit            0.3111
+95% Upper Conf Limit            0.6889
+
+Exact Conf Limits
+95% Lower Conf Limit            0.3189
+95% Upper Conf Limit            0.6811
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.1768
+One-sided Pr >  Z               0.4298
+Two-sided Pr > |Z|              0.8597
+
+Exact Test
+One-sided Pr >=  P              0.5700
+Two-sided = 2 * One-sided       1.0000
+
+The asymptotic confidence limits and test include a continuity correction.
+
+Sample Size = 32
+                                      The FREQ Procedure
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+
+Exact Test
+One-sided Pr >=  P              0.5700
+Two-sided = 2 * One-sided       1.0000

@@ -1,6 +1,6 @@
 /* STAT-CAUSALGRAPH-008 (Time Requirements, PDF pp.2330-2331): the NOSORT
  * and MAXLIST= requests the section names. Expected listing: six batched SAS
- * 9.4 reference runs of these steps (2026-11-28), page-start blank lines
+ * 9.4 reference runs of these steps, page-start blank lines
  * dropped as in other titled fixtures; one TESTID step (pre-existing title
  * centering difference, STAT-CAUSALGRAPH-005) left out. Invented graphs;
  * the first steps use the Getting Started graph of p.2297.

@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-DISCRIM-001 close-out (PDF pp.2652-2664, Input Data Sets pp.2675-2676).
- * Expected listing: the SAS 9.4 output of this program (batched run
- * 2026-11-29), minus the blank line SAS writes at the top of each page
+ * Expected listing: the SAS 9.4 output of this program,
+ * minus the blank line SAS writes at the top of each page
  * (opensas page convention).
  * D1: an empty input data set gives a NOTE and no listing.
  * D2-D7: duplicate declarations. Two CLASS, FREQ, WEIGHT or ID statements:

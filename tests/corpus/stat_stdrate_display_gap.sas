@@ -1,7 +1,7 @@
 /* expect-rc: 2
  * STAT-STDRATE-001: observed events of 7E8 and a study population-time of
- * 4.5E11 are printed by SAS 9.4 in E notation (reference run 2026-11-29:
- * "7E8", "4.5E11"); that display is not implemented, so the step must fail
+ * 4.5E11 are printed by SAS 9.4 in E notation
+ * ("7E8", "4.5E11"); that display is not implemented, so the step must fail
  * visibly (D-009 gap) without printing a partial listing. Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

@@ -3,7 +3,7 @@
    factor.", scores with the unrotated coefficients, and still writes the
    UNROTATE, TRANSFOR (1) and PATTERN rows to OUTSTAT=. Invented data.
    Expected: token-identical to a SAS 9.4 / SAS/STAT 15.4 run of this
-   program (2026-11-29). */
+   program. */
 options nodate nonumber nocenter linesize=120 pagesize=max;
 data scores;
 input a b c;

@@ -1,0 +1,370 @@
+COMOR and EQOR without CMH
+
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Cochran-Mantel-Haenszel Statistics (Based on Table Scores)
+Statistic    Alternative Hypothesis    DF       Value      Prob
+---------------------------------------------------------------
+        1    Nonzero Correlation       1      1.9048    0.1675
+        2    Row Mean Scores Differ    1      1.9048    0.1675
+        3    General Association       1      1.9048    0.1675
+
+Common Odds Ratio and Relative Risks
+Statistic                 Method               Value    95% Confidence Limits
+-------------------------------------------------------------------------------------
+Odds Ratio                Mantel-Haenszel      2.7778      0.6617     11.6602
+                          Logit                2.7708      0.6432     11.9362
+Relative Risk (Column 1)  Mantel-Haenszel      1.8000      0.7679      4.2191
+                          Logit                1.7422      0.7390      4.1076
+Relative Risk (Column 2)  Mantel-Haenszel      0.6364      0.3318      1.2204
+                          Logit                0.6492      0.3378      1.2477
+
+Tests for Homogeneity
+of Odds Ratios
+------------------------------
+Breslow-Day Chi-Square         0.5442
+DF                                  1
+Pr > ChiSq                     0.4607
+Zelen's Exact Test (P)            0.4367
+Exact Pr <= P                     1.0000
+
+Common Odds Ratio
+------------------------------------
+Mantel-Haenszel Estimate          2.7778
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.6617
+95% Upper Conf Limit              11.6602
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5407
+95% Upper Conf Limit              14.3565
+
+Exact Test of H0: Common Odds Ratio = 1
+
+Cell (1,1) Sum (S)                9.0000
+Mean of S under H0                7.0000
+One-sided Pr >= S                 0.1467
+Point Pr = S                      0.1075
+
+Two-sided P-values
+2 * One-sided                     0.2934
+Sum <= Point                      0.2934
+Pr >= |S - Mean|                  0.2934
+
+Total Sample Size = 32
+COMOR alone: the Breslow-Day table stays
+
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Cochran-Mantel-Haenszel Statistics (Based on Table Scores)
+Statistic    Alternative Hypothesis    DF       Value      Prob
+---------------------------------------------------------------
+        1    Nonzero Correlation       1      1.9048    0.1675
+        2    Row Mean Scores Differ    1      1.9048    0.1675
+        3    General Association       1      1.9048    0.1675
+
+Common Odds Ratio and Relative Risks
+Statistic                 Method               Value    95% Confidence Limits
+-------------------------------------------------------------------------------------
+Odds Ratio                Mantel-Haenszel      2.7778      0.6617     11.6602
+                          Logit                2.7708      0.6432     11.9362
+Relative Risk (Column 1)  Mantel-Haenszel      1.8000      0.7679      4.2191
+                          Logit                1.7422      0.7390      4.1076
+Relative Risk (Column 2)  Mantel-Haenszel      0.6364      0.3318      1.2204
+                          Logit                0.6492      0.3378      1.2477
+
+Breslow-Day Test for
+Homogeneity of Odds Ratios
+--------------------------
+Chi-Square                     0.5442
+DF                                  1
+Pr > ChiSq                     0.4607
+
+Common Odds Ratio
+------------------------------------
+Mantel-Haenszel Estimate          2.7778
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.6617
+95% Upper Conf Limit              11.6602
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5407
+95% Upper Conf Limit              14.3565
+
+Exact Test of H0: Common Odds Ratio = 1
+
+Cell (1,1) Sum (S)                9.0000
+Mean of S under H0                7.0000
+One-sided Pr >= S                 0.1467
+Point Pr = S                      0.1075
+Mid p-Value                       0.0929
+
+Two-sided P-values
+2 * One-sided                     0.2934
+Sum <= Point                      0.2934
+Pr >= |S - Mean|                  0.2934
+
+Total Sample Size = 32
+EQOR alone
+
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Cochran-Mantel-Haenszel Statistics (Based on Table Scores)
+Statistic    Alternative Hypothesis    DF       Value      Prob
+---------------------------------------------------------------
+        1    Nonzero Correlation       1      1.9048    0.1675
+        2    Row Mean Scores Differ    1      1.9048    0.1675
+        3    General Association       1      1.9048    0.1675
+
+Common Odds Ratio and Relative Risks
+Statistic                 Method               Value    95% Confidence Limits
+-------------------------------------------------------------------------------------
+Odds Ratio                Mantel-Haenszel      2.7778      0.6617     11.6602
+                          Logit                2.7708      0.6432     11.9362
+Relative Risk (Column 1)  Mantel-Haenszel      1.8000      0.7679      4.2191
+                          Logit                1.7422      0.7390      4.1076
+Relative Risk (Column 2)  Mantel-Haenszel      0.6364      0.3318      1.2204
+                          Logit                0.6492      0.3378      1.2477
+
+Tests for Homogeneity
+of Odds Ratios
+------------------------------
+Breslow-Day Chi-Square         0.5442
+DF                                  1
+Pr > ChiSq                     0.4607
+Zelen's Exact Test (P)            0.4367
+Exact Pr <= P                     1.0000
+
+Total Sample Size = 32
+Exact noninferiority, superiority and equivalence tests
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 1
+
+Proportion (P)                  0.5000
+ASE                             0.0884
+95% Lower Conf Limit            0.3268
+95% Upper Conf Limit            0.6732
+
+Exact Conf Limits
+95% Lower Conf Limit            0.3189
+95% Upper Conf Limit            0.6811
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+
+Exact Test
+One-sided Pr >=  P              0.5700
+Two-sided = 2 * One-sided       1.0000
+
+Noninferiority Analysis for the Binomial Proportion
+Limit = 0.3; Method = Wald
+
+Proportion (P)                    0.5000
+Z                                 2.2627
+Standard Error                    0.0884
+Pr > Z                            0.0118
+Exact Pr >= P                     0.0138
+90% Lower Conf Limit              0.3546
+90% Upper Conf Limit              0.6454
+Exact 90% Lower Conf Limit        0.3441
+Exact 90% Upper Conf Limit        0.6559
+
+Superiority Analysis for the Binomial Proportion
+Limit = 0.7; Method = Wald
+
+Proportion (P)                    0.5000
+Z                                -2.2627
+Standard Error                    0.0884
+Pr > Z                            0.9882
+Exact Pr >= P                     0.9948
+90% Lower Conf Limit              0.3546
+90% Upper Conf Limit              0.6454
+Exact 90% Lower Conf Limit        0.3441
+Exact 90% Upper Conf Limit        0.6559
+
+Equivalence Analysis
+
+H0: P - p0 <= Lower Margin or >= Upper Margin
+Ha: Lower Margin < P - p0 < Upper Margin
+
+p0 = 0.5   Lower Margin = -0.2   Upper Margin = 0.2
+
+Proportion (P)    ASE (Sample)
+
+0.5000  0.0884
+
+Two One-Sided Tests (TOST)
+
+Test                   Z        P-Value         Exact P-Value
+
+Lower Margin 2.2627 Pr > Z 0.0118 Pr >= P 0.0138
+Upper Margin -2.2627 Pr < Z 0.0118 Pr <= P 0.0138
+Overall 0.0118 0.0138
+
+Equivalence Limits    Asymptotic 90% Confidence Limits    Exact 90% Confidence Limits
+
+0.3000 0.7000 0.3546 0.6454 0.3441 0.6559
+
+Sample Size = 32
+Unequal margins, ALPHA=, POINT and MIDP
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             16       50.00             16        50.00
+              2             16       50.00             32       100.00
+
+Binomial Proportion
+a = 1
+
+Proportion (P)                  0.5000
+ASE                             0.0884
+
+Confidence Limits for the Binomial Proportion
+Proportion = 0.5000
+
+Type                       90% Confidence Limits
+Clopper-Pearson (Exact)          0.3441        0.6559
+
+Test of H0: Proportion = 0.5
+
+ASE under H0                    0.0884
+Z                               0.0000
+One-sided Pr <  Z               0.5000
+Two-sided Pr > |Z|              1.0000
+
+Exact Test
+One-sided Pr >=  P              0.5700
+Point     Pr  =  P              0.1399
+Mid p-Value                     0.5000
+Two-sided = 2 * One-sided       1.0000
+
+Equivalence Analysis
+
+H0: P - p0 <= Lower Margin or >= Upper Margin
+Ha: Lower Margin < P - p0 < Upper Margin
+
+p0 = 0.5   Lower Margin = -0.15   Upper Margin = 0.25
+
+Proportion (P)    ASE (Sample)
+
+0.5000  0.0884
+
+Two One-Sided Tests (TOST)
+
+Test                   Z        P-Value         Exact P-Value
+
+Lower Margin 1.6971 Pr > Z 0.0448 Pr >= P 0.0578
+Upper Margin -2.8284 Pr < Z 0.0023 Pr <= P 0.0020
+Overall 0.0448 0.0578
+
+Equivalence Limits    Asymptotic 80% Confidence Limits    Exact 80% Confidence Limits
+
+0.3500 0.7500 0.3867 0.6133 0.3741 0.6259
+
+Sample Size = 32
+McNemar test with a null ratio
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+Null Ratio                     2.0000
+
+McNemar's Test
+                                            Exact
+Chi-Square        DF    Pr > ChiSq    Pr >= ChiSq
+    0.3750         1        0.5403         0.7616
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+
+Sample Size = 32
+EXACT WTKAPPA alone on a 2x2 table
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+McNemar's Test
+Chi-Square        DF    Pr > ChiSq
+    0.3333         1        0.5637
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+
+Sample Size = 32
+ODS SELECT
+                        The FREQ Procedure
+
+Summary Statistics for a by b
+Controlling for s
+
+Tests for Homogeneity
+of Odds Ratios
+------------------------------
+Breslow-Day Chi-Square         0.5442
+DF                                  1
+Pr > ChiSq                     0.4607
+Zelen's Exact Test (P)            0.4367
+Exact Pr <= P                     1.0000
+
+Common Odds Ratio
+------------------------------------
+Mantel-Haenszel Estimate          2.7778
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.6617
+95% Upper Conf Limit              11.6602
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5407
+95% Upper Conf Limit              14.3565
+ODS SELECT
+                                      The FREQ Procedure
+
+Noninferiority Analysis for the Binomial Proportion
+Limit = 0.3; Method = Wald
+
+Proportion (P)                    0.5000
+Z                                 2.2627
+Standard Error                    0.0884
+Pr > Z                            0.0118
+Exact Pr >= P                     0.0138
+90% Lower Conf Limit              0.3546
+90% Upper Conf Limit              0.6454
+Exact 90% Lower Conf Limit        0.3441
+Exact 90% Upper Conf Limit        0.6559
+
+Two One-Sided Tests (TOST)
+
+Test                   Z        P-Value         Exact P-Value
+
+Lower Margin 2.2627 Pr > Z 0.0118 Pr >= P 0.0138
+Upper Margin -2.2627 Pr < Z 0.0118 Pr <= P 0.0138
+Overall 0.0118 0.0138

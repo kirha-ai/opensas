@@ -610,7 +610,7 @@ test "STAT-GENMOD-003 decimal design values print as SAS 9.4 does" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // SAS 9.4 listings (2026-11-29): POLY powers and ORTHPOLY values, e.g.
+    // SAS 9.4 listings: POLY powers and ORTHPOLY values, e.g.
     // sqrt(2) = 1.414 for levels 1..5 (centred index scaled to a sum of squares 5).
     const Case = struct { v: f64, text: ?[]const u8 };
     for ([_]Case{

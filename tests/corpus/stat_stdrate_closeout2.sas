@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STDRATE-001 close-out 3: PROC STDRATE rules settled by SAS 9.4
- * (SAS/STAT 15.4) reference runs (2026-11-29). Expected text is the SAS
+ * (SAS/STAT 15.4) reference runs. Expected text is the SAS
  * listing of this program (form-feed blank before each title removed per
  * corpus convention); the log WARNINGs and the final ERROR make SAS exit 1.
  * Invented data. Steps that stop with an ERROR are asserted in

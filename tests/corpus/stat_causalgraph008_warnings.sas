@@ -1,7 +1,7 @@
 /* STAT-CAUSALGRAPH-008 (Time Requirements, p.2331): NOSORT is ignored with
  * one warning under MAXSIZE=MIN (checked first, also with NOLIST, NOPRINT or
  * MAXLIST=1), else under METHOD=IV (also with NOLIST). Warning texts and
- * their presence are those of SAS 9.4 reference runs (2026-11-28); the
+ * their presence are those of SAS 9.4 reference runs; the
  * listings of these steps are compared in stat_causalgraph008_nosort.
  * Invented graphs.
  */

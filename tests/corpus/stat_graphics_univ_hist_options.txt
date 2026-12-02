@@ -1,0 +1,21 @@
+# corpus assertions
+svg-count 5
+svg-has 1 class="grid"
+svg-has 1 >Share of sample</text>
+svg-count-text 1 0 >Percent</text>
+svg-has 1 class="title2" 
+svg-has 1 >Second line</text>
+svg-has 1 >First note</text>
+svg-has 1 >Second note</text>
+svg-has 1 class="density"
+svg-count-text 1 0 class="legend"
+svg-count-text 2 0 class="bar"
+svg-count-text 2 0 class="axis-x"
+svg-count-text 2 0 class="axis-y"
+svg-has 2 class="density"
+svg-has 2 class="legend"
+svg-count-text 3 0 class="grid"
+svg-has 3 class="bar"
+svg-has 3 >Percent</text>
+svg-has 4 data-kind="qq"
+svg-has 5 data-kind="cdf"

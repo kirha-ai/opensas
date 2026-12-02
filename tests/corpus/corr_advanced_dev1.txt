@@ -8,6 +8,14 @@ x 8 4.50000 2.44949 4.50000 1.00000 8.00000
 y 8 8.87500 4.94072 8.50000 2.00000 17.00000
 z 8 3.50000 1.60357 3.50000 1.00000 6.00000
 
+Cronbach Coefficient Alpha
+Raw 0.869050
+Standardized 0.976693
+Deleted Variable RawCorrelation RawAlpha StandardizedCorrelation StandardizedAlpha
+x 0.946398 0.723278 0.925669 0.982017
+y 0.993763 0.888889 0.995514 0.932121
+z 0.942201 0.867310 0.927615 0.980653
+
 Pearson Correlation Coefficients
 Prob > |r| under H0: Rho=0
 Number of Observations
@@ -45,14 +53,6 @@ y z 0.94356 0.0016 8
 z x 0.74125 0.0120 8
 z y 0.94356 0.0016 8
 z z 1.00000 . 8
-
-Cronbach Coefficient Alpha
-Raw 0.869050
-Standardized 0.976693
-Deleted Variable RawCorrelation RawAlpha StandardizedCorrelation StandardizedAlpha
-x 0.946398 0.723278 0.925669 0.982017
-y 0.993763 0.888889 0.995514 0.932121
-z 0.942201 0.867310 0.927615 0.980653
 
 Pearson Fisher Correlation Statistics
 Variable WithVariable N Correlation Z Bias Estimate Lower Upper P

@@ -1,0 +1,12 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT), run.
+# Rare-cell tables of this family at CONVERGE=1e-10. No trial step improves the likelihood near the
+# estimate; M9 keeps the twelfth trial (2^-11 of the scoring step) and converges.
+# Both programs stop on a rounding floor of the rare cell probability, so Corr is compared at 5e-07
+# and LRChiSq at 1e-04; M9's own CONVERGE=1e-8 and 1e-10 estimates differ by up to 3e-06 here.
+row CORRFIT occupied-03-c1e-10-m200 37211~0 -0.90456274282782~5e-07 0.00217700980892~2.177009809e-07 172646.039621883~34.55337837 25539.8769805511~1e-04
+row CORRFIT occupied-06-c1e-10-m200 5842~0 -0.89443887085496~5e-07 0.00588601937574~5.886019376e-07 23091.8088905747~4.621594631 3919.15896215978~1e-04
+row CORRFIT occupied-10-c1e-10-m200 23725~0 -0.92334950457041~5e-07 0.00222577317574~2.225773176e-07 172095.863888275~34.4432662 19500.6438045854~1e-04
+row CORRFIT occupied-11-c1e-10-m200 3729~0 -0.93186702872411~5e-07 0.00500585736586~5.005857366e-07 34653.80680181~6.935612893 3257.08643767673~1e-04
+stdout-count 4 CORRFIT
+stderr-count 0 did not converge

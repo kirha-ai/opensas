@@ -3,7 +3,7 @@
 //! sample data SAS ships in SASHELP (SAS/STAT 15.4 "Sashelp Data Sets",
 //! physical PDF pp.10918–10923).
 //!
-//! Provenance and verification: exported 2026-11-28 from SAS 9.4 (release
+//! Provenance and verification: exported from SAS 9.4 (release
 //! 9.0401M9, Linux) by a DATA _NULL_ PUT of every observation of the SASHELP
 //! member (numerics as HEX16., missing values as their PUT 1. letter,
 //! characters as $CHAR.), converted to the shortest decimal that parses back to
@@ -95,7 +95,7 @@ pub fn springs(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
 
 /// SASHELP.BWEIGHT and SASHELP.COMET (STAT-SASHELP-003; SAS/STAT 15.4
 /// Figures B.7 and B.9, physical PDF pp.10906–10909). Same export method and
-/// session as the header above (SAS 9.4 9.0401M9, 2026-11-28): every field
+/// session as the header above (SAS 9.4 9.0401M9): every field
 /// HEX16., shortest round-trip decimal checked per field; neither member has
 /// missing values, formats, a Data Set Type or a sort indicator. Variable
 /// labels and member labels from PROC CONTENTS of that session (they match
@@ -122,7 +122,7 @@ pub fn comet(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
     }, @embedFile("sashelp_data/comet.tsv"));
 }
 
-// STAT-SASHELP-007: THICK and VOTE1980, exported 2026-11-28 the same way as
+// STAT-SASHELP-007: THICK and VOTE1980, exported the same way as
 // the members above (SAS 9.4M9 SASHELP, HEX16. -> shortest round-trip decimal,
 // every field checked; no missing values in either member). Descriptors from
 // PROC CONTENTS OUT= of that session: all numeric length 8, no formats; these
@@ -149,7 +149,7 @@ pub fn vote1980(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
 
 // STAT-SASHELP-005: JUNKMAIL, LEUTRAIN and LEUTEST (SAS/STAT 15.4 "Sashelp
 // Data Sets", physical PDF pp.10914–10918). Same export and conversion as
-// above (SAS 9.4M9, 2026-11-28; no special missings, formats or informats in
+// above (SAS 9.4M9; no special missings, formats or informats in
 // any of the three; no Data Set Type; not sorted). The two leukemia members
 // (y, x1–x7129, 38 and 34 rows: 2.2 MB and 2.0 MB of text) are embedded as
 // `gzip -9 -n` of the TSV and inflated on load; JUNKMAIL is plain TSV with its
@@ -220,7 +220,7 @@ pub fn leutest(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
 }
 
 /// SASHELP.BIRTHWGT (STAT-CAUSALMED-001; PROC CAUSALMED Getting Started data).
-/// Provenance: exported 2026-11-28 from SAS 9.4 (release 9.0401M9, Linux) by a
+/// Provenance: exported from SAS 9.4 (release 9.0401M9, Linux) by a
 /// DATA _NULL_ PUT of every observation with '|' delimiters (characters
 /// TRIMmed, AgeGroup as BEST32.), converted to tabs and gzipped. Descriptor
 /// from PROC CONTENTS VARNUM of the same session: 8 variables, no variable
@@ -234,7 +234,7 @@ pub fn birthwgt(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
 }
 
 // STAT-SASHELP-002: BMIMEN, BURROWS and BMT (SAS/STAT 15.4 Figures B.4-B.6,
-// physical PDF pp.10902-10906). Exported 2026-11-28 from SAS 9.4 (release
+// physical PDF pp.10902-10906). Exported from SAS 9.4 (release
 // 9.0401M9) SASHELP the same way as the header above (every numeric HEX16.,
 // shortest round-trip decimal checked bit-equal per field; BMT.Group $CHAR.
 // with trailing blanks dropped). Only plain `.` missing values occur (BURROWS:
@@ -265,7 +265,7 @@ pub fn bmt(a: std.mem.Allocator) error{OutOfMemory}!*Dataset {
 
 // STAT-SPP-001: BEI (SAS/STAT 15.4 ch.114 Getting Started, physical PDF
 // p.9384: 3,604 tree locations and 20,301 covariate grid locations; public
-// sample data). Exported 2026-11-28 from SAS 9.4 (release 9.0401M9, Linux)
+// sample data). Exported from SAS 9.4 (release 9.0401M9, Linux)
 // SASHELP by a DATA _NULL_ PUT of every observation with each numeric as
 // BEST12.; SAS checked in the same session that INPUT of that text returns
 // the identical value for every non-missing field (0 mismatches), and that

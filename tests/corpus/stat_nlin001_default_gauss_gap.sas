@@ -1,6 +1,6 @@
 /* STAT-NLIN-001: the default METHOD=GAUSS on a one-parameter model through
    the origin (formerly a loud gap). Expected: the listing of this program's
-   PROC NLIN step from a SAS 9.4 (SAS/STAT 15.4) run on 2026-11-29 (one
+   PROC NLIN step from a SAS 9.4 (SAS/STAT 15.4) run (one
    Gauss-Newton step to the least-squares point). Data: invented. */
 options nocenter;
 title;

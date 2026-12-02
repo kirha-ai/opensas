@@ -1,4 +1,4 @@
-/* S154 physical pp.8593–8595. Real SAS 9.4 (2026-11-28): an interactive
+/* S154 physical pp.8593–8595. Real SAS 9.4: an interactive
    RESTRICT after RUN replaces the earlier group's restrictions and is listed
    by the next PRINT (x=0 then z=0: second listing has x=2.2, z=0). DELETE of
    an unrestricted variable keeps the remaining restriction (delete x with

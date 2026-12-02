@@ -1,0 +1,25 @@
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              g      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              0              4       50.00              4        50.00
+              1              4       50.00              8       100.00
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.0000
+DF                               1
+Pr > ChiSq                  1.0000
+
+WARNING: The table cells have expected counts less than 5. Chi-Square may not be a valid test.
+
+Likelihood Ratio Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.0000
+DF                               1
+Pr > ChiSq                  1.0000
+
+Sample Size = 8

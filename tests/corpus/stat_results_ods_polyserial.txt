@@ -1,0 +1,16 @@
+# corpus assertions
+row 1 x g 8 0.99995~5e-06 0 . . 11.0904~5e-05 0.0009~5e-05
+next 2 y g 8 0.92243~5e-06 0.10376~5e-06 79.0320~5e-05 <.0001 7.1710~5e-05 0.0074~5e-05
+next 3 x h 8 0.27266~5e-06 0.41491~5e-06 0.4319~5e-05 0.5111~5e-05 0.3897~5e-05 0.5325~5e-05
+next 4 y h 8 0.56609~5e-06 0.32071~5e-06 3.1156~5e-05 0.0775~5e-05 1.8773~5e-05 0.1706~5e-05
+row ContVar 2 8 Continuous Variable
+next OrdVar 2 8 Ordinal Variable
+next NObs 1 8 N
+next Corr 1 8 D Polyserial Correlation
+next StdErr 1 8 D Standard Error
+next WaldChiSq 1 8 Chi-Square
+next ProbWaldChiSq 1 8 PVALUE Pr > ChiSq
+next LRChiSq 1 8 Chi-Square
+next ProbLRChiSq 1 8 PVALUE Pr > ChiSq
+row 1 x h 8 0.27266~5e-06 0.41491~5e-06 0.4319~5e-05 0.5111~5e-05 0.3897~5e-05 0.5325~5e-05
+end-listing

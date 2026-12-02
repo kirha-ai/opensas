@@ -1,5 +1,5 @@
 /* STAT-POWER-011: valid SAS 9.4 that opensas does not implement yet, and
-   two user errors whose SAS 9.4 text was seen in the 2026-11-29 run.
+   two user errors whose SAS 9.4 text was seen in the run.
    Every step must fail visibly and print no listing.
    expect-rc: 2 (recognized, unimplemented features) */
 options nosyntaxcheck;

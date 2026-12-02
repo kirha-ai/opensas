@@ -1,5 +1,5 @@
 /* STAT-INPUT-001: the DATA step input pointer after list input, settled by
-   real SAS 9.4 runs (2026-11-29; each probe also printed COLUMN=, dropped here
+   real SAS 9.4 runs (each probe also printed COLUMN=, dropped here
    because opensas does not support COLUMN=). Invented data. Rules:
    - a list read leaves the pointer one column PAST its delimiter (A1, A3, C1,
      C2), at most one past the record end (B2); a following formatted read, +n,

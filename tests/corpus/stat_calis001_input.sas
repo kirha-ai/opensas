@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-CALIS-001 close-out: data input and observation rules, each
  * compared with a SAS 9.4 / SAS/STAT 15.4 listing of the same invented
- * data (one batched reference run, 2026-11-29): FREQ with WEIGHT, a
+ * data: FREQ with WEIGHT, a
  * fractional FREQ (integer part used, p.1565), FREQ missing / 0 / -2 / 0.5
  * and WEIGHT missing / 0 / -2 omitted (WARNING counts), an empty data set
  * (NOTE only), all records missing (ERROR), duplicate VAR / FREQ / WEIGHT /
@@ -9,7 +9,7 @@
  * first (sort error on the second BY variable), TYPE=COV and TYPE=CORR
  * input (no record counts). Where the true gradient is exactly zero SAS
  * prints residue (-3.944E-31, 4.9982E-17, 4.998199E-17); the exact 0 is
- * accepted (user decision 2026-11-29). Expected = SAS listing with those
+ * accepted (user decision). Expected = SAS listing with those
  * four tokens set to 0.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;

@@ -1,0 +1,10 @@
+# corpus assertions
+stderr-count 0 ERROR:
+stderr-count 1 WARNING: PROC FREQ EXACT binomial: resource limit reached; no partial p-value is reported
+row One-sided Pr >= P <.0001
+row Two-sided = 2 * One-sided <.0001
+stdout-count 2 Exact Conf Limits
+stdout-count 2 95% Lower Conf Limit            1.0000
+stdout-count 1 Sample Size = 5000000009
+stdout-count 1 NOTE: Exact computation did not complete within the resource limit.
+stdout-count 1 Sample Size = 6E15

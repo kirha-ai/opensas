@@ -1,0 +1,16 @@
+# corpus assertions
+svg-count 6
+svg-has 1 class="statref" data-value="9.40099245871
+svg-has 1 class="statref" data-value="5.35632195246
+svg-has 2 class="statref" data-value="9.40099245871
+svg-has 2 class="statref" data-value="5.35632195246
+svg-has 3 class="statref" data-value="9.46444695225
+svg-has 3 class="statref" data-value="5.32459470569
+svg-has 4 class="statref" data-value="9.22448899346
+svg-has 4 class="statref" data-value="5.43434641235
+svg-has 5 class="statref" data-value="9.25370108209
+svg-has 5 class="statref" data-value="5.41974036804
+svg-has 6 class="statref" data-value="7.24383758494
+svg-has 6 class="statref" data-value="4.79171757116
+svg-has 6 class="statref" data-value="9.30635019470
+svg-has 6 class="statref" data-value="7.04682490264

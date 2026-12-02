@@ -19,6 +19,11 @@ fn rounded(p: f64, decimals: usize) f64 {
 }
 
 pub fn probability(a: A, value: ?f64, style: parse.ProbabilityFormat) Error![]const u8 {
+    return std.mem.trim(u8, try probabilityCell(a, value, style), " ");
+}
+/// As `probability`, in the full width of a named PFORMAT= (the cValue text
+/// of an ODS OUTPUT row keeps the leading blanks).
+pub fn probabilityCell(a: A, value: ?f64, style: parse.ProbabilityFormat) Error![]const u8 {
     const p = value orelse return ".";
     if (!std.math.isFinite(p)) return ".";
     return switch (style) {
@@ -27,7 +32,7 @@ pub fn probability(a: A, value: ?f64, style: parse.ProbabilityFormat) Error![]co
         .named => |name| blk: {
             const spec = fmt.parseSpec(name);
             const displayed = if (spec.name.len == 0 or std.ascii.eqlIgnoreCase(spec.name, "f")) rounded(p, spec.d) else p;
-            break :blk std.mem.trim(u8, try fmt.apply(a, .{ .num = displayed }, name), " ");
+            break :blk try fmt.apply(a, .{ .num = displayed }, name);
         },
     };
 }
@@ -55,21 +60,31 @@ fn nLine(a: A, out: *Out, label: []const u8, value: f64) Error!void {
     try line(a, out, label, if (std.math.isFinite(value)) try std.fmt.allocPrint(a, "{d:.4}", .{value}) else if (value == std.math.inf(f64)) "Infinity" else ".");
 }
 
-pub fn chiSquare(a: A, out: *Out, title: []const u8, asymptotic: @import("freq_tests.zig").Test, exact: dist.Probabilities, options: parse.Options) Error!void {
+/// `exact_p` is null for a Monte Carlo test: the table then ends with the
+/// asymptotic p-value and the estimates follow as a table of their own
+/// (SAS 9.4 M9 objects PearsonChiSq and PearsonChiSqMC).
+pub fn chiSquare(a: A, out: *Out, title: []const u8, asymptotic: @import("freq_tests.zig").Test, exact_p: ?dist.Probabilities, options: parse.Options) Error!void {
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n----------------------------------\n", .{title}));
     try nLine(a, out, "Chi-Square", asymptotic.statistic);
     try line(a, out, "DF", try std.fmt.allocPrint(a, "{d}", .{asymptotic.df}));
     // PFORMAT controls exact probabilities, not the asymptotic comparison.
     try line(a, out, "Asymptotic Pr >  ChiSq", try probability(a, asymptotic.p, .default));
+    const exact = exact_p orelse return;
     try pLine(a, out, "Exact      Pr >= ChiSq", exact.two_sided, options);
-    if (options.point) try pLine(a, out, "Point Pr = ChiSq", exact.point, options);
-    if (options.midp) try pLine(a, out, "Mid p-Value", @max(0, exact.two_sided - exact.point / 2), options);
+    // Row labels of SAS 9.4 M9 (Fisher's table says "Mid p-Value").
+    if (options.point) try pLine(a, out, "Exact      Pr  = ChiSq", exact.point, options);
+    if (options.midp) try pLine(a, out, "Exact Mid p-Value", @max(0, exact.two_sided - exact.point / 2), options);
 }
 
 pub fn oddsRatio(a: A, out: *Out, estimate: @import("freq_risk.zig").Ratio, exact: @import("freq_exact.zig").Interval, alpha: f64) Error!void {
+    return ratioLimits(a, out, "Odds Ratio", "Odds Ratio", estimate, exact, alpha);
+}
+/// The estimate of an odds ratio or relative risk with its asymptotic and
+/// exact limits (SAS 9.4 M9 OddsRatioExactCL, RelRisk1ExactCL).
+pub fn ratioLimits(a: A, out: *Out, title: []const u8, name: []const u8, estimate: @import("freq_risk.zig").Ratio, exact: @import("freq_exact.zig").Interval, alpha: f64) Error!void {
     const level = try @import("freq_risk_render.zig").confidence(a, alpha);
-    try out.appendSlice(a, "\nOdds Ratio\n-----------------------------------\n");
-    try nLine(a, out, "Odds Ratio", estimate.estimate orelse std.math.nan(f64));
+    try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n-----------------------------------\n", .{title}));
+    try nLine(a, out, name, estimate.estimate orelse std.math.nan(f64));
     try out.appendSlice(a, "\nAsymptotic Conf Limits\n");
     try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), estimate.limits.lower orelse std.math.nan(f64));
     try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), estimate.limits.upper orelse std.math.nan(f64));
@@ -78,6 +93,28 @@ pub fn oddsRatio(a: A, out: *Out, estimate: @import("freq_risk.zig").Ratio, exac
     try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), exact.upper);
 }
 
+/// Rows of a directional exact test listed inside the table of its
+/// asymptotic test, under "Exact Test" (SAS 9.4 M9 objects TrendTest and
+/// JTTest). `symbol` names the statistic and `two_sided` is the label of the
+/// two-sided p-value.
+pub fn inlineRows(a: A, p: dist.Probabilities, symbol: []const u8, two_sided: []const u8, options: parse.Options, label_width: usize, value_width: usize) Error![]const u8 {
+    var out: Out = .empty;
+    try out.appendSlice(a, "\nExact Test\n");
+    const Row = struct { show: bool, label: []const u8, value: f64 };
+    for ([_]Row{
+        .{ .show = true, .label = try std.fmt.allocPrint(a, "One-sided Pr {s}  {s}", .{ if (p.right_sided) ">=" else "<=", symbol }), .value = p.one_sided },
+        .{ .show = options.point, .label = try std.fmt.allocPrint(a, "Point     Pr  =  {s}", .{symbol}), .value = p.point },
+        .{ .show = options.midp, .label = "Mid p-Value", .value = @max(0, p.one_sided - p.point / 2) },
+        .{ .show = true, .label = two_sided, .value = p.two_sided },
+    }) |row| if (row.show) {
+        const value = try probability(a, row.value, options.pformat);
+        try out.appendSlice(a, row.label);
+        try out.appendNTimes(a, ' ', (label_width -| row.label.len) + (value_width -| value.len));
+        try out.appendSlice(a, value);
+        try out.append(a, '\n');
+    };
+    return out.items;
+}
 pub const Test = struct { statistic: ?f64 = null, probabilities: dist.Probabilities, directional: bool = false, right_sided: bool = false, two_doubled: bool = false };
 pub const Result = union(enum) { complete: Test, exhausted, not_defined: ?bool };
 pub fn testResult(a: A, out: *Out, title: []const u8, result: Result, options: parse.Options) Error!void {
@@ -156,6 +193,20 @@ fn agreementSimulation(a: A, out: *Out, family: parse.Family, sample: Sample, se
     }
 }
 
+/// The opening of the Fisher table of a Monte Carlo test: the estimates
+/// follow as a table of their own (SAS 9.4 M9 FishersExact, FishersExactMC).
+pub fn fisherSimulated(a: A, out: *Out, table_probability: ?f64, opt: parse.Options) Error!void {
+    try out.appendSlice(a, "\nFisher's Exact Test\n----------------------------------\n");
+    if (table_probability) |p| try pLine(a, out, "Table Probability (P)", p, opt);
+}
+/// The Monte Carlo estimates alone, as SAS 9.4 M9 lists them after the table
+/// of the asymptotic test (objects `<name>MC`).
+pub fn monteCarloTable(a: A, out: *Out, family: parse.Family, sample: Sample, seed: u64, opt: parse.Options, restore: bool) Error!void {
+    if (!restore and (family == .kappa or family == .wtkappa or family == .symmetry))
+        return agreementSimulation(a, out, family, sample, seed, try @import("freq_risk_render.zig").confidence(a, opt.alpha), opt);
+    try out.append(a, '\n');
+    try simulationRows(a, out, family, sample, seed, opt);
+}
 pub fn monteCarlo(a: A, out: *Out, family: parse.Family, title: []const u8, table_probability: ?f64, sample: ?Sample, seed: u64, opt: parse.Options, restore: bool) Error!void {
     const level = try @import("freq_risk_render.zig").confidence(a, opt.alpha);
     if (sample) |s| {
@@ -164,6 +215,10 @@ pub fn monteCarlo(a: A, out: *Out, family: parse.Family, title: []const u8, tabl
     }
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n", .{title}));
     if (table_probability) |p| try pLine(a, out, "Table Probability (P)", p, opt);
+    try simulationRows(a, out, family, sample, seed, opt);
+}
+fn simulationRows(a: A, out: *Out, family: parse.Family, sample: ?Sample, seed: u64, opt: parse.Options) Error!void {
+    const level = try @import("freq_risk_render.zig").confidence(a, opt.alpha);
     const symbol_for_sample = if (sample != null) parse.directionalSymbol(family) else null;
     if (symbol_for_sample) |symbol| {
         const completed = sample.?;
@@ -183,10 +238,27 @@ pub fn monteCarlo(a: A, out: *Out, family: parse.Family, title: []const u8, tabl
     if (sample == null) try out.appendSlice(a, "NOTE: Monte Carlo computation did not complete within the resource limit.\n");
 }
 
+/// The Mantel-Haenszel estimate of the common odds ratio with its
+/// asymptotic and exact limits (SAS 9.4 M9 CommonOddsRatioCL).
+pub fn commonOddsLimits(a: A, out: *Out, r: strata.Common, estimate: f64, lower: ?f64, upper: ?f64, alpha: f64) Error!void {
+    const level = try @import("freq_risk_render.zig").confidence(a, alpha);
+    try out.appendSlice(a, "\nCommon Odds Ratio\n------------------------------------\n");
+    try nLine(a, out, "Mantel-Haenszel Estimate", estimate);
+    try out.appendSlice(a, "\nAsymptotic Conf Limits\n");
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), lower orelse std.math.nan(f64));
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), upper orelse std.math.nan(f64));
+    try out.appendSlice(a, "\nExact Conf Limits\n");
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Lower Conf Limit", .{level}), r.limits.lower);
+    try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), r.limits.upper);
+}
 pub fn commonOdds(a: A, out: *Out, r: strata.Common, alpha: f64, options: parse.Options) Error!void {
     try out.appendSlice(a, "\nCommon Odds Ratio\n\nExact Confidence Limits\n");
     try nLine(a, out, try std.fmt.allocPrint(a, "{d}% Lower Conf Limit", .{100 * (1 - alpha)}), r.limits.lower);
     try nLine(a, out, try std.fmt.allocPrint(a, "{d}% Upper Conf Limit", .{100 * (1 - alpha)}), r.limits.upper);
+    try commonOddsTest(a, out, r, options);
+}
+/// The exact test of the common odds ratio (SAS 9.4 M9 CommonOddsRatioTest).
+pub fn commonOddsTest(a: A, out: *Out, r: strata.Common, options: parse.Options) Error!void {
     try out.appendSlice(a, "\nExact Test of H0: Common Odds Ratio = 1\n\n");
     try nLine(a, out, "Cell (1,1) Sum (S)", @floatFromInt(r.observed));
     try nLine(a, out, "Mean of S under H0", r.expected);
@@ -217,6 +289,12 @@ test "Fisher rendering distinguishes observed mass from tied POINT and missing r
     try std.testing.expectEqualStrings("0.289063", try probability(a, 37.0 / 128.0, .{ .named = "8.6" }));
 }
 
+/// The rows Zelen's test adds to the homogeneity tests of the odds ratios
+/// (SAS 9.4 M9 EqualOddsRatios).
+pub fn zelenRows(a: A, out: *Out, r: strata.Zelen, options: parse.Options) Error!void {
+    try pLine(a, out, "Zelen's Exact Test (P)", r.point, options);
+    try pLine(a, out, "Exact Pr <= P", r.p, options);
+}
 pub fn zelen(a: A, out: *Out, r: strata.Zelen, options: parse.Options) Error!void {
     try out.appendSlice(a, "\nZelen's Exact Test for Equal Odds Ratios\n\n");
     try pLine(a, out, "Zelen's Exact Test (P)", r.point, options);

@@ -77,6 +77,20 @@ pub fn withFormats(a: A, ds: *Dataset, specs: []const proc.VarSpec) !*Dataset {
     return view;
 }
 
+/// A view with the labels of a procedure's LABEL statement (`spec` is the
+/// label text; a blank one removes the label). The input stays unchanged.
+pub fn withLabels(a: A, ds: *Dataset, specs: []const proc.VarSpec) !*Dataset {
+    if (specs.len == 0) return ds;
+    const view = try a.create(Dataset);
+    view.* = ds.*;
+    view.columns = .empty;
+    try view.columns.appendSlice(a, ds.columns.items);
+    for (specs) |spec| if (view.indexOf(spec.name)) |ci| {
+        view.columns.items[ci].label = if (std.mem.trim(u8, spec.spec, " ").len == 0) null else spec.spec;
+    };
+    return view;
+}
+
 fn formatted(ds: *const Dataset, cols: []const usize) bool {
     for (cols) |ci| if (ds.columns.items[ci].format != null) return true;
     return false;
@@ -136,6 +150,20 @@ pub fn reportNote(a: A, d: *diag.Diagnostics, ds: *const Dataset, row: []const V
         try keys.print(a, "{s}={s}", .{ info.name, std.mem.trim(u8, text, " ") });
     }
     try d.report(.note, 0, "The above message was for the following BY group:\n      {s}", .{keys.items});
+}
+
+/// The BY group's segment of an ODS label path: `g=00 Aitch=a`, each
+/// variable shown by its label when it has one and each value formatted.
+pub fn labelText(a: A, ds: *const Dataset, row: []const Value, by: []const usize) ![]const u8 {
+    var keys: std.ArrayList(u8) = .empty;
+    for (by, 0..) |ci, j| {
+        const info = ds.columns.items[ci];
+        const text = if (info.format) |fmt| try format.apply(a, row[ci], fmt) else try proc.cellText(a, row[ci]);
+        const shown = std.mem.trimEnd(u8, info.label orelse "", " ");
+        if (j > 0) try keys.append(a, ' ');
+        try keys.print(a, "{s}={s}", .{ if (shown.len > 0) shown else info.name, std.mem.trim(u8, text, " ") });
+    }
+    return keys.items;
 }
 
 pub fn appendLine(a: A, out: *std.ArrayList(u8), ds: *Dataset, row: []const Value, cols: []const usize) !void {

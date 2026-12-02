@@ -733,209 +733,101 @@ test "FEAT-freq-tests SAS nominal coefficients ASE and implied risks" {
 }
 
 pub const PolychoricOptions = struct { adjust: bool = false, converge: f64 = 0.0001, maxiter: usize = 50, alpha: f64 = 0.05 };
-pub const Polychoric = struct { coefficient: Measure, likelihood_ratio: ?Test, converged: bool, iterations: usize };
-fn normalCdf(x: f64) f64 {
-    return fns.distCdf(.normal, x, &.{}).?;
-}
-fn normalPdf(x: f64) f64 {
-    return @exp(-x * x / 2) / @sqrt(2 * std.math.pi);
-}
-/// Plackett integral with rho=sin(theta), avoiding the endpoint square-root.
-fn bivariateCdf(x: f64, y: f64, rho: f64) f64 {
-    if (x <= -9 or y <= -9) return 0;
-    if (x >= 9) return normalCdf(y);
-    if (y >= 9) return normalCdf(x);
-    if (rho == 0) return normalCdf(x) * normalCdf(y);
-    const angle = std.math.asin(rho);
-    const segments = 128;
-    const h = angle / segments;
-    var integral: f64 = 0;
-    for (0..segments + 1) |i| {
-        const t = h * @as(f64, @floatFromInt(i));
-        const s = @sin(t);
-        const c = @cos(t);
-        const v = @exp(-(x * x - 2 * s * x * y + y * y) / (2 * c * c));
-        integral += v * @as(f64, if (i == 0 or i == segments) 1 else if (i % 2 == 0) 2 else 4);
-    }
-    return normalCdf(x) * normalCdf(y) + h * integral / (6 * std.math.pi);
-}
-fn cellProbability(m: CountMatrix, params: []const f64, i: usize, j: usize) f64 {
-    const rho = params[params.len - 1];
-    const xl = if (i == 0) -10 else params[i - 1];
-    const xu = if (i + 1 == m.rows) 10 else params[i];
-    const yl = if (j == 0) -10 else params[m.rows + j - 2];
-    const yu = if (j + 1 == m.cols) 10 else params[m.rows + j - 1];
-    return @max(0, bivariateCdf(xu, yu, rho) - bivariateCdf(xl, yu, rho) - bivariateCdf(xu, yl, rho) + bivariateCdf(xl, yl, rho));
-}
-fn negativeLogLikelihood(m: CountMatrix, params: []const f64) f64 {
-    if (@abs(params[params.len - 1]) >= 0.999999) return std.math.inf(f64);
-    for (1..m.rows - 1) |i| if (params[i] <= params[i - 1]) return std.math.inf(f64);
-    for (m.rows..params.len - 1) |j| if (params[j] <= params[j - 1]) return std.math.inf(f64);
-    var result: f64 = 0;
-    for (m.counts, 0..) |n, k| {
-        if (n == 0) continue;
-        const p = cellProbability(m, params, k / m.cols, k % m.cols);
-        if (p <= 0) return std.math.inf(f64);
-        result -= n * @log(p);
-    }
-    return result;
-}
-/// Pivoted solve; callers retain the original matrix when they need its inverse.
-fn linearSolve(matrix: []f64, rhs: []f64) bool {
-    const n = rhs.len;
-    for (0..n) |i| {
-        var pivot = i;
-        for (i + 1..n) |j| if (@abs(matrix[j * n + i]) > @abs(matrix[pivot * n + i])) {
-            pivot = j;
-        };
-        if (@abs(matrix[pivot * n + i]) < 1e-12) return false;
-        for (0..n) |k| std.mem.swap(f64, &matrix[i * n + k], &matrix[pivot * n + k]);
-        std.mem.swap(f64, &rhs[i], &rhs[pivot]);
-        const scale = matrix[i * n + i];
-        for (i..n) |k| matrix[i * n + k] /= scale;
-        rhs[i] /= scale;
-        for (0..n) |j| {
-            if (j == i) continue;
-            const factor = matrix[j * n + i];
-            for (i..n) |k| matrix[j * n + k] -= factor * matrix[i * n + k];
-            rhs[j] -= factor * rhs[i];
-        }
-    }
-    return true;
-}
+pub const Polychoric = struct { coefficient: Measure, likelihood_ratio: ?Test, converged: bool, iterations: usize, unresolved_boundary: bool = false };
+/// PLCORR runs the CORR scoring iteration. SAS 9.4 M9 CONVERGE= sweeps give
+/// the same FREQ and CORR iterate, standard error and LR chi-square at every
+/// iteration (to 1e-15 on regular 2x2, 2x3, 3x3 and 3x4 tables), from a
+/// Pearson start on the active table scores (SCORES=RANK changes the first
+/// iterate; character levels score 1..R). The two procedures part only where
+/// rounding decides a step: sparse rare cells and separated tables.
 pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOptions) Error!Polychoric {
-    if (!(opts.alpha > 0 and opts.alpha < 1) or !std.math.isFinite(opts.converge) or opts.converge <= 0 or opts.maxiter == 0) return error.ExecError;
-    var m = input;
-    const counts = try a.dupe(f64, input.counts);
-    defer a.free(counts);
-    m.counts = counts;
-    if (m.rows == 2 and m.cols == 2 and counts.len == 4) {
-        var zeros: usize = 0;
-        var zero: usize = 0;
-        for (counts, 0..) |v, k| if (v == 0) {
-            zeros += 1;
-            zero = k;
-        };
-        if (zeros == 1) {
-            if (!opts.adjust) {
-                const fit = try @import("corr_polychoric.zig").polychoric(a, m, .{ .alpha = opts.alpha, .converge = opts.converge, .maxiter = opts.maxiter });
-                const se = fit.coefficient.ase orelse std.math.nan(f64);
-                const coefficient = if (fit.coefficient.estimate) |rho| measure(rho, se * se, se * se, opts.alpha) else Measure{};
-                return .{ .coefficient = coefficient, .likelihood_ratio = fit.likelihood_ratio, .converged = fit.converged, .iterations = fit.iterations };
-            }
-            counts[zero] += 0.5;
-            counts[3 - zero] += 0.5;
-            counts[zero ^ 1] -= 0.5;
-            counts[zero ^ 2] -= 0.5;
-        }
+    if (!(opts.converge > 0)) return error.ExecError;
+    const fit = try @import("corr_polychoric.zig").polychoric(a, input, .{
+        .adjust = opts.adjust,
+        .alpha = opts.alpha,
+        .converge = opts.converge,
+        .maxiter = opts.maxiter,
+        // corr_polychoric.zig header: like CORR, publish the converged value on a separated table.
+        .publish_rounded_boundary = true,
+    });
+    const se = fit.coefficient.ase orelse std.math.nan(f64);
+    const coefficient = if (fit.coefficient.estimate) |rho| measure(rho, se * se, se * se, opts.alpha) else Measure{};
+    return .{ .coefficient = coefficient, .likelihood_ratio = fit.likelihood_ratio, .converged = fit.converged, .iterations = fit.iterations, .unresolved_boundary = fit.information_unresolved };
+}
+
+test "PLCORR reproduces SAS 9.4 M9 PROC FREQ iterates through the CORR scoring kernel" {
+    // Expected values: OUTPUT OUT= PLCORR (_PLCORR_, E_PLCORR, LR_PLCORR) from
+    // SAS 9.4 M9 PROC FREQ on invented tables. CONVERGE=0.5 stops after the
+    // first scoring step, which pins the Pearson start on the table scores.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { m: CountMatrix, converge: f64, rho: f64, se: f64, lr: f64 };
+    const t33: CountMatrix = .{ .rows = 3, .cols = 3, .counts = &.{ 12, 5, 3, 4, 17, 6, 2, 8, 13 }, .row_scores = &.{ 1, 2, 3 }, .col_scores = &.{ 1, 2, 3 } };
+    const t22: CountMatrix = .{ .rows = 2, .cols = 2, .counts = &.{ 1, 9, 11, 3 }, .row_scores = &.{ 0, 1 }, .col_scores = &.{ 0, 1 } };
+    const t34: CountMatrix = .{ .rows = 3, .cols = 4, .counts = &.{ 55, 102, 193, 20, 41, 61, 8, 33, 71, 97, 67, 90 }, .row_scores = &.{ 0, 7, 9 }, .col_scores = &.{ -5, 3, 5, 8 } };
+    const cases = [_]Case{
+        .{ .m = t33, .converge = 0.5, .rho = 0.59250883143024435, .se = 0.12001092671469507, .lr = 18.2955556113331 },
+        .{ .m = t33, .converge = 0.0001, .rho = 0.59060691572086654, .se = 0.10494308069361105, .lr = 18.297839706737193 },
+        .{ .m = t33, .converge = 1e-7, .rho = 0.59060733493026063, .se = 0.10494393631468882, .lr = 18.297839706774198 },
+        .{ .m = t22, .converge = 0.5, .rho = -0.92534884479760082, .se = 0.2104953862674821, .lr = 12.03935367466719 },
+        .{ .m = t22, .converge = 0.0001, .rho = -0.88591699556770154, .se = 0.10947080490871956, .lr = 12.221169703393983 },
+        .{ .m = t34, .converge = 0.5, .rho = 0.043198329794392795, .se = 0.042955911169977337, .lr = 1.0599155336594777 },
+        .{ .m = t34, .converge = 0.0001, .rho = 0.043785006694786945, .se = 0.042963149821249942, .lr = 1.0601362928509843 },
+    };
+    for (cases) |c| {
+        const fit = try polychoric(a, c.m, .{ .converge = c.converge });
+        try std.testing.expect(fit.converged and !fit.unresolved_boundary);
+        try std.testing.expectApproxEqAbs(c.rho, fit.coefficient.estimate.?, 1e-12);
+        try std.testing.expectApproxEqAbs(c.se, fit.coefficient.ase.?, 1e-11);
+        try std.testing.expectApproxEqAbs(c.lr, fit.likelihood_ratio.?.statistic, 1e-9);
     }
-    const t = try margins(a, m);
-    defer a.free(t.row);
-    defer a.free(t.col);
-    if (t.nr < 2 or t.nc < 2 or t.nr != m.rows or t.nc != m.cols) return error.ExecError;
-    const dim = m.rows + m.cols - 1;
-    const params = try a.alloc(f64, dim);
-    defer a.free(params);
-    var cum: f64 = 0;
-    for (t.row[0 .. m.rows - 1], 0..) |v, i| {
-        cum += v / t.n;
-        params[i] = fns.distQuantile(.normal, cum, &.{}).?;
-    }
-    cum = 0;
-    for (t.col[0 .. m.cols - 1], 0..) |v, j| {
-        cum += v / t.n;
-        params[m.rows + j - 1] = fns.distQuantile(.normal, cum, &.{}).?;
-    }
-    params[dim - 1] = 0;
-    const null_ll = negativeLogLikelihood(m, params);
-    if (m.rows == 2 and m.cols == 2 and ((counts[1] == 0 and counts[2] == 0) or (counts[0] == 0 and counts[3] == 0))) {
-        const r: f64 = if (counts[1] == 0) 1 else -1;
-        return .{ .coefficient = measure(r, 0, 0, opts.alpha), .likelihood_ratio = null, .converged = true, .iterations = 0 };
-    }
-    const hessian = try a.alloc(f64, dim * dim);
-    defer a.free(hessian);
-    const gradient = try a.alloc(f64, dim);
-    defer a.free(gradient);
-    const candidate = try a.alloc(f64, dim);
-    defer a.free(candidate);
-    const delta: f64 = 0.0001;
-    var converged = false;
-    var iterations: usize = 0;
-    while (iterations < opts.maxiter) {
-        iterations += 1;
-        const base = negativeLogLikelihood(m, params);
-        for (0..dim) |i| {
-            const old = params[i];
-            params[i] = old + delta;
-            const plus = negativeLogLikelihood(m, params);
-            params[i] = old - delta;
-            const minus = negativeLogLikelihood(m, params);
-            params[i] = old;
-            gradient[i] = (plus - minus) / (2 * delta);
-            hessian[i * dim + i] = (plus - 2 * base + minus) / sq(delta);
-            for (0..i) |j| {
-                const other = params[j];
-                params[i] = old + delta;
-                params[j] = other + delta;
-                const pp = negativeLogLikelihood(m, params);
-                params[j] = other - delta;
-                const pm = negativeLogLikelihood(m, params);
-                params[i] = old - delta;
-                const mm = negativeLogLikelihood(m, params);
-                params[j] = other + delta;
-                const mp = negativeLogLikelihood(m, params);
-                params[i] = old;
-                params[j] = other;
-                const value = (pp - pm - mp + mm) / (4 * sq(delta));
-                hessian[i * dim + j] = value;
-                hessian[j * dim + i] = value;
-            }
-        }
-        if (!linearSolve(hessian, gradient)) break;
-        var scale: f64 = 1;
-        var accepted = false;
-        for (0..30) |_| {
-            for (params, 0..) |p, i| candidate[i] = p - scale * gradient[i];
-            if (negativeLogLikelihood(m, candidate) <= base + 1e-10) {
-                accepted = true;
-                break;
-            }
-            scale /= 2;
-        }
-        if (!accepted) break;
-        var change: f64 = 0;
-        for (params, candidate) |p, c| change = @max(change, @abs(c - p) / (if (@abs(p) < 0.01) 1 else @abs(p)));
-        @memcpy(params, candidate);
-        if (change < opts.converge) {
-            converged = true;
-            break;
-        }
-    }
-    if (!converged) return .{ .coefficient = .{}, .likelihood_ratio = null, .converged = false, .iterations = iterations };
-    // Expected multinomial information for simultaneous thresholds and rho.
-    @memset(hessian, 0);
-    for (m.counts, 0..) |_, k| {
-        const i = k / m.cols;
-        const j = k % m.cols;
-        const p = cellProbability(m, params, i, j);
-        if (p <= 0) continue;
-        for (0..dim) |l| {
-            const old = params[l];
-            params[l] = old + delta;
-            const plus = cellProbability(m, params, i, j);
-            params[l] = old - delta;
-            const minus = cellProbability(m, params, i, j);
-            params[l] = old;
-            gradient[l] = (plus - minus) / (2 * delta);
-        }
-        for (0..dim) |r| for (0..dim) |c| {
-            hessian[r * dim + c] += t.n * gradient[r] * gradient[c] / p;
-        };
-    }
-    @memset(gradient, 0);
-    gradient[dim - 1] = 1;
-    const variance = if (linearSolve(hessian, gradient)) gradient[dim - 1] else std.math.nan(f64);
-    return .{ .coefficient = measure(params[dim - 1], variance, variance, opts.alpha), .likelihood_ratio = chi(2 * (null_ll - negativeLogLikelihood(m, params)), 1), .converged = converged, .iterations = iterations };
+    // Character levels score 1..R, so the same counts start elsewhere.
+    var t34_levels = t34;
+    t34_levels.row_scores = &.{ 1, 2, 3 };
+    t34_levels.col_scores = &.{ 1, 2, 3, 4 };
+    const levels = try polychoric(a, t34_levels, .{ .converge = 0.89 });
+    try std.testing.expectApproxEqAbs(@as(f64, 0.04405933675802), levels.coefficient.estimate.?, 1e-13);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.04300811177298), levels.coefficient.ase.?, 1e-13);
+    // One rare occupied corner. A finite-difference Newton from rho = 0
+    // converged to -0.9978 (ASE 0.0057) here. M9 FREQ at the default
+    // tolerance: -0.85327795077183, 0.01243120774343. Rounding of the rare
+    // cell probability decides M9's own last steps (FREQ and CORR differ by
+    // 2e-5 on this table), hence the 1e-4 comparison.
+    const sparse: CountMatrix = .{ .rows = 4, .cols = 4, .counts = &.{ 182, 434, 392, 49, 476, 0, 0, 0, 273, 0, 0, 0, 133, 0, 0, 7 }, .row_scores = &.{ -59, -16, 31, 41 }, .col_scores = &.{ -105, -75, 30, 106 } };
+    const rare = try polychoric(a, sparse, .{});
+    try std.testing.expect(rare.converged);
+    try std.testing.expectApproxEqAbs(@as(f64, -0.85327795077183), rare.coefficient.estimate.?, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.01243120774343), rare.coefficient.ase.?, 1e-5);
+    // ADJUST on a single zero cell starts from the observed counts. M9 first
+    // iterate (CONVERGE=0.5) and default result:
+    const zero: CountMatrix = .{ .rows = 2, .cols = 2, .counts = &.{ 0, 9, 11, 3 } };
+    const first = try polychoric(a, zero, .{ .adjust = true, .converge = 0.5 });
+    try std.testing.expectApproxEqAbs(@as(f64, -0.92584589910095), first.coefficient.estimate.?, 1e-13);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.17935867662773), first.coefficient.ase.?, 1e-13);
+    const adjusted = try polychoric(a, zero, .{ .adjust = true });
+    try std.testing.expectApproxEqAbs(@as(f64, -0.90831504713551), adjusted.coefficient.estimate.?, 1e-13);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.10005101204), adjusted.coefficient.ase.?, 1e-11);
+}
+
+test "PLCORR publishes the boundary value when rounding decides the last projection" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Separated staircase: rows 0, 11, 12, 23 by columns 0, 19, 23, 27.
+    // SAS 9.4 M9 PROC FREQ (CONVERGE=1e-6 MAXITER=200): 0.99999, ASE 0,
+    // LR chi-square 15356.3430903964; M9 PROC CORR prints 0.999999 on the
+    // same table. The iteration here ends at 0.9999 (user ruling: publish it).
+    // The kernel without the option keeps its stop.
+    const m: CountMatrix = .{ .rows = 4, .cols = 4, .counts = &.{ 3500, 0, 0, 0, 2500, 0, 0, 0, 1800, 0, 0, 0, 1500, 3300, 3100, 1400 }, .row_scores = &.{ 0, 11, 12, 23 }, .col_scores = &.{ 0, 19, 23, 27 } };
+    const freq = try polychoric(a, m, .{ .converge = 1e-6, .maxiter = 200 });
+    try std.testing.expect(freq.converged and !freq.unresolved_boundary);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9999), freq.coefficient.estimate.?, 1e-14);
+    try std.testing.expectEqual(@as(f64, 0), freq.coefficient.ase.?);
+    try std.testing.expect(freq.coefficient.z == null);
+    try std.testing.expectApproxEqAbs(@as(f64, 15356.3430903964), freq.likelihood_ratio.?.statistic, 1e-7);
+    const stopped = try @import("corr_polychoric.zig").polychoric(a, m, .{ .converge = 1e-6 });
+    try std.testing.expect(!stopped.converged and stopped.information_unresolved and stopped.coefficient.estimate == null);
 }
 
 test "FEAT-freq-tests SAS joint polychoric MLE not two-step approximation" {

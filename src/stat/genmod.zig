@@ -46,11 +46,11 @@ pub const Stratum = struct { column: usize, missing: bool = false };
 /// STAT-GENMOD-003 CLASS options (pp.3514–3516) in effect for one CLASS
 /// variable, after the variable options have overridden the global ones.
 /// GLM: REF= puts the level last. REFERENCE/EFFECT (full rank, SAS 9.4
-/// verified 2026-11-29): the level order is kept and the reference level
+/// verified): the level order is kept and the reference level
 /// codes 0 (REFERENCE) or -1 (EFFECT) in every design column.
 pub const Param = enum { glm, reference, effect, ordinal, poly, orthpoly, orthref, ortheffect, orthordinal };
 /// STAT-GENMOD-003 decimal codings (ORDINAL/THERMOMETER, POLYNOMIAL,
-/// ORTHPOLY; SAS 9.4 verified 2026-11-29): `x` is levels*m row-major, one
+/// ORTHPOLY; SAS 9.4 verified): `x` is levels*m row-major, one
 /// row per level; `labels` name the m parameters.
 pub const Coding = struct { m: usize, x: []const f64, labels: []const []const u8 };
 pub const ClassOption = struct {
@@ -153,7 +153,7 @@ pub const Selection = struct {
     codings: []const ?Coding = &.{},
 };
 
-/// The decimal coding of one CLASS variable (SAS 9.4 verified 2026-11-29):
+/// The decimal coding of one CLASS variable (SAS 9.4 verified):
 /// ORDINAL/THERMOMETER: level l has 1 in columns 0..l-1 (the first level is
 /// all zeros; parameters named by levels 2..n). POLY: column j holds v^(j+1),
 /// v the numeric value of a numeric CLASS variable, else the level index
@@ -212,7 +212,7 @@ fn decimalCoding(a: A, l: classes.Levels, param: Param, numeric: bool) !Coding {
             for (labels, 1..) |*lab, k| lab.* = try std.fmt.allocPrint(a, "OPOLY{d}", .{k});
         },
         .orthref, .ortheffect, .orthordinal => {
-            // SAS 9.4 (verified 2026-11-29, 5 levels): the REFERENCE (last
+            // SAS 9.4 (verified, 5 levels): the REFERENCE (last
             // level), EFFECT (last level -1) or ORDINAL coding, Gram-Schmidt
             // orthogonalized over the levels after the intercept, each column
             // scaled to a sum of squares n. ORTHOTHERM equals ORTHORDINAL.
@@ -303,7 +303,7 @@ fn classOption(cx: proc.ProcCtx, t: []const lex.Token, i: usize, item: *ClassOpt
             if (global) return invalid(cx, t, i + 2);
             item.ref = .{ .label = std.mem.trimEnd(u8, t[i + 2].text, " ") };
         } else if (kw(t, i + 2, "first")) item.ref = .first else if (kw(t, i + 2, "last")) item.ref = .last else {
-            // SAS 9.4 (verified 2026-11-29, `drug(ref=C)`): a syntax error.
+            // SAS 9.4 (verified, `drug(ref=C)`): a syntax error.
             try cx.diags.numberedError("22-322", "Syntax error, expecting one of the following: a quoted string, FIRST, LAST.");
             try cx.diags.numberedError("202-322", "The option or parameter is not recognized and will be ignored.");
             return error.ParseError;
@@ -569,8 +569,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 j += 2;
             }
             // p.3544: MODEL response <(variable-options)> = ...
-            // SAS 9.4 (verified, STAT-GENMOD-004 and STAT-GENMOD-003 runs of
-            // 2026-11-29): DESCENDING, ORDER=, EVENT= and REF= with a quoted
+            // SAS 9.4 (verified, STAT-GENMOD-004 and STAT-GENMOD-003 runs):
+            // DESCENDING, ORDER=, EVENT= and REF= with a quoted
             // level or FIRST/LAST, several together. A repeated option and
             // EVENT= with REF= stay gaps.
             s.response_descending = false;
@@ -964,7 +964,7 @@ const ClassFit = struct {
     lm: ?f64 = null,
 };
 
-/// SAS 9.4 (verified 2026-11-29, six NOINT fits with 1 or 2 covariates: 19.48,
+/// SAS 9.4 (verified, six NOINT fits with 1 or 2 covariates: 19.48,
 /// 4.0593, 1.1792 and three "."): the score statistic for the intercept,
 /// U' J^-1 U, with U = (sum e / s2, 0, ..., 0) and J the OBSERVED information
 /// of (intercept, coefficients, sigma) at the NOINT ML fit, whose
@@ -1230,7 +1230,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.dist) |d| if (!eq(d, "normal") and !eq(d, "nor") and !eq(d, "n"))
         return proc.failGap(cx.diags, l0, "PROC GENMOD: DIST={s} estimation is not implemented (only DIST=NORMAL; STAT-GENMOD-005)", .{d});
     const link: fit.Link = if (s.link) |v| (if (eq(v, "log")) .log else if (eq(v, "identity") or eq(v, "id")) .identity else return proc.failGap(cx.diags, l0, "PROC GENMOD: LINK={s} is not implemented for DIST=NORMAL (STAT-GENMOD-005)", .{v})) else .identity;
-    // STAT-GENMOD-003 (SAS 9.4 verified 2026-11-29): NOINT with a GLM CLASS
+    // STAT-GENMOD-003 (SAS 9.4 verified): NOINT with a GLM CLASS
     // main effect (the intercept lies in its span; Lagrange row "."). NOINT
     // with covariates only prints a statistic whose rule is not established.
     for (s.model_options) |name| {
@@ -1240,13 +1240,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (!glm_class and (s.by_cols.len > 0 or s.frequency != null or s.weight != null or s.output != null or link != .identity or s.effectplots.len > 0))
             return proc.failGap(cx.diags, l0, "PROC GENMOD: NOINT in a Normal model with BY, FREQ, WEIGHT, OUTPUT, EFFECTPLOT or LINK=LOG is not verified (STAT-GENMOD-003)", .{});
     }
-    // STAT-GENMOD-003 (SAS 9.4 verified 2026-11-29): CLASS main effects in
+    // STAT-GENMOD-003 (SAS 9.4 verified): CLASS main effects in
     // the GLM parameterization with the identity link; other combinations
     // have no replayed listing and stay loud.
     if (s.class.len > 0) {
         for (s.class_options) |o| if ((o.param orelse .glm) != .glm)
             return proc.failGap(cx.diags, l0, "PROC GENMOD: a full-rank CLASS PARAM= with DIST=NORMAL is not verified (STAT-GENMOD-003)", .{});
-        // SAS 9.4 (2026-11-29): ORDER=FREQ with DESCENDING orders tied
+        // SAS 9.4: ORDER=FREQ with DESCENDING orders tied
         // frequencies by a rule not reproduced (A D C B E for 3,4,4,3,4).
         for (s.class_options) |o| if (o.descending and (o.order orelse s.order) == .freq)
             return proc.failGap(cx.diags, l0, "PROC GENMOD: CLASS ORDER=FREQ with DESCENDING in the Normal model is not verified (STAT-GENMOD-003)", .{});

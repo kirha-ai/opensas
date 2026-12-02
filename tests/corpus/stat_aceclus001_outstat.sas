@@ -1,7 +1,7 @@
 /* STAT-ACECLUS-001: OUTSTAT= structure on SASHELP.IRIS (public data):
  * TYPE=ACE, _TYPE_ $8 and _NAME_ $16 then the analysis variables; rows MEAN,
  * STD, N, COV x4, ACE x4, EIGENVAL, RAWSCORE x4, SCORE x4. Expected values
- * are the BEST16. values printed by a batched SAS 9.4 run (2026-11-28),
+ * are the BEST16. values printed by a batched SAS 9.4 run,
  * rounded to 16.9 (well above the 1e-13 floating differences of the sums).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

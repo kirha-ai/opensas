@@ -4,7 +4,7 @@
    rotated scoring coefficients in OUTSTAT= (UNROTATE, TRANSFOR, PATTERN,
    SCORE rows) and PROC SCORE with ID. ROTATE=V is the documented alias.
    Expected: token-identical to a SAS 9.4 / SAS/STAT 15.4 run of this
-   program (2026-11-29). */
+   program. */
 options nodate nonumber nocenter linesize=120 pagesize=max;
 data Fitness;
    input Age Weight Oxygen RunTime RestPulse RunPulse @@;

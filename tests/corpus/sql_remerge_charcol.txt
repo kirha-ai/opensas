@@ -12,9 +12,9 @@ Variables      2
 
 #  Variable  Type  Len  Format  Informat  Label
 2  mv        Num     8
-1  ub        Char    2
-REMERGE set ub=[AB ] lengthc=2
-REMERGE set ub=[CD ] lengthc=2
+1  ub        Char    4
+REMERGE set ub=[AB ] lengthc=4
+REMERGE set ub=[CD ] lengthc=4
 b   ub  mv
 ----------
 AB  AB   1
@@ -30,9 +30,9 @@ Variables      3
 #  Variable  Type  Len  Format  Informat  Label
 1  b         Char    4
 3  mv        Num     8
-2  ub        Char    2
-GROUPED set ub=[AB ] lengthc=2
-GROUPED set ub=[CD ] lengthc=2
+2  ub        Char    4
+GROUPED set ub=[AB ] lengthc=4
+GROUPED set ub=[CD ] lengthc=4
                           The CONTENTS Procedure
 
 Data Set Name  r_plain
@@ -42,11 +42,11 @@ Variables      1
               Alphabetic List of Variables and Attributes
 
 #  Variable  Type  Len  Format  Informat  Label
-1  ub        Char    2
+1  ub        Char    4
 l
 -
-2
-2
+4
+4
 having char alias, remerge — one row
 ub  mv
 ------

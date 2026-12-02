@@ -1,8 +1,8 @@
 /* STAT-SURVEYFREQ-001: RATE= stratum-level data set (_RATE_ per STRATA
    level, finite population correction 1 - f_h) and PAGE (the table on its
    own page).
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

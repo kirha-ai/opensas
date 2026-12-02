@@ -1,5 +1,5 @@
-/* FEAT-freq-exact CL=EXACT integration. SAS 9.4 M9 cl-regression.sas,
-   2026-11-13: RD columns [.1145,.6675] and [-.6675,-.1145].
+/* FEAT-freq-exact CL=EXACT integration. SAS 9.4 M9 cl-regression.sas:
+   RD columns [.1145,.6675] and [-.6675,-.1145].
    Full exact numerical acceptance remains pending; this fixture is now supported. */
 options nodate nonumber; ods graphics off;
 data t; input r c w; datalines;

@@ -3,7 +3,7 @@
  * PROC DESCENDING (reverses the outcome and mediator levels only),
  * ORDER=DATA, ORDER=FREQ with RORDER=FREQ, and VARDEF=N SINGULAR= NAMELEN=
  * (no effect on the binary-logit listing). Expected listing: SAS 9.4 run of
- * this exact program (2026-11-29).
+ * this exact program.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

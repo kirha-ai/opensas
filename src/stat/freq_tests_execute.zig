@@ -7,8 +7,36 @@ const Dataset = @import("../dataset.zig").Dataset;
 const k = @import("freq_tests.zig");
 const p = @import("freq_tests_parse.zig");
 const render = @import("freq_tests_render.zig");
-pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = false, exact_chisq: bool = false, numeric_table_scores_valid: bool = true, name: ?[]const u8 = null, warning_location: []const u8 = "", matrix: k.CountMatrix, one_way: bool = false, negative_weights: bool = false, score_display: ?render.ScoreDisplay = null };
-pub const Report = struct { goodness_of_fit: ?k.GoodnessOfFit = null, chi_square: ?k.ChiSquare = null, warning: ?bool = null };
+pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = false, exact_chisq: bool = false, numeric_table_scores_valid: bool = true, name: ?[]const u8 = null, warning_location: []const u8 = "", matrix: k.CountMatrix, one_way: bool = false, negative_weights: bool = false, score_display: ?render.ScoreDisplay = null,
+    /// RISKDIFF tables precede the odds ratio and relative risks of MEASURES
+    /// in SAS 9.4 M9 (ODS order Measures, RiskDiffCol1, RiskDiffCol2,
+    /// RelativeRisks); the caller lists the latter after its risk tables.
+    defer_relative_risks: bool = false,
+    /// The caller lists the one-way chi-square table itself, with the exact
+    /// p-values of an EXACT statement.
+    defer_goodness_of_fit: bool = false,
+    /// Listing offsets where the test tables of gamma, tau-b, tau-c, the two
+    /// Somers' D and the two correlations end: the caller adds the rows of
+    /// an exact test there (SAS lists them inside the test table).
+    measure_test_ends: ?*[7]?usize = null,
+    /// Listing offsets after the ODS objects of those test tables: the
+    /// caller lists the Monte Carlo estimates of an exact test there.
+    measure_object_ends: ?*[7]?usize = null,
+    /// Listing offset where the chi-square table (with its Fisher test)
+    /// ends: the caller lists the exact chi-square tables there.
+    chisq_end: ?*?usize = null,
+    /// Measures with an exact test: SAS names the statistic in the estimate
+    /// row ("Tau-b (t)").
+    exact_measures: [7]bool = @splat(false) };
+pub const Report = struct {
+    goodness_of_fit: ?k.GoodnessOfFit = null,
+    chi_square: ?k.ChiSquare = null,
+    warning: ?bool = null,
+    // Measures of association, kept for the OUTPUT statement data set.
+    association: ?k.Association = null,
+    nominal: ?k.Nominal = null,
+    polychoric: ?k.Polychoric = null,
+};
 fn canonicalName(name: []const u8) []const u8 {
     return if (name.len > 5 and std.ascii.eqlIgnoreCase(name[0..5], "work.")) name[5..] else name;
 }
@@ -58,6 +86,10 @@ pub fn resolveExpected(a: std.mem.Allocator, source: p.ExpectedSource, secondary
 fn warn(a: std.mem.Allocator, d: *diag.Diagnostics, table: Table, sparse: bool, percent: ?u8, options: p.Options, noprint: bool) diag.Error!void {
     if (!sparse or !noprint or !options.warn.log) return;
     const location = if (table.one_way and table.name != null) try std.fmt.allocPrint(a, " for the table of {s}", .{table.name.?}) else table.warning_location;
+    // With an exact chi-square test of a crosstabulation SAS 9.4 M9 words
+    // the log warning as the listing footnote does.
+    if (table.exact_chisq and !table.one_way and percent != null and location.len > 0)
+        return d.report(.warning, 0, "{d}% of the cells have expected counts less than 5,{s}. (Asymptotic) Chi-Square may not be a valid test.", .{ percent.?, location });
     try d.report(.warning, 0, "{s}", .{try render.sparseWarning(a, percent, location)});
 }
 /// Called once per one-way table or two-way stratum, AFTER table construction.
@@ -92,7 +124,9 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         report.goodness_of_fit = gof;
         if (options.warn.output) report.warning = gof.sparse;
         try warn(a, d, table, gof.sparse, gof.small_percent, options, proc_noprint);
-        if (!proc_noprint) try render.goodnessOfFit(a, out, gof, options, table.exact_chisq);
+        // With an exact one-way test the caller lists the table once the
+        // exact p-value is known.
+        if (!proc_noprint and !table.defer_goodness_of_fit) try render.goodnessOfFit(a, out, gof, options, table.exact_chisq, null, null);
         return report;
     }
     if (m.rows == 0 or m.cols == 0 or m.rows > std.math.maxInt(usize) / m.cols or m.counts.len != m.rows * m.cols) return d.fail(error.ExecError, 0, "PROC FREQ: invalid count matrix", .{});
@@ -112,7 +146,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         return report;
     }
     if (!table.numeric_table_scores_valid) try d.report(.warning, 0, "Some statistics are not computed because there is no valid numeric table score for the missing values.", .{});
-    if (!proc_noprint) if (table.score_display) |display| try render.scores(a, out, m, display, options.score_type);
+    if (!proc_noprint) if (table.score_display) |display| try render.scores(a, out, m, display, options.score_type, try std.fmt.allocPrint(a, "Table of {s} by {s}", .{ display.row_name, display.col_name }));
     if (options.chisq) {
         var chisq = k.contingencyWithFisher(a, m, options.df, !table.suppress_fisher) catch |err| {
             if (err == error.OutOfMemory) return err;
@@ -127,6 +161,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
             var displayed = chisq;
             if (table.defer_fisher) displayed.fisher = null;
             try render.contingency(a, out, displayed, options, m.counts[0], table.exact_chisq);
+            if (table.chisq_end) |end| end.* = out.items.len;
         }
     }
     if (options.measures or options.plcorr) {
@@ -138,12 +173,23 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
         }
         const nominal = try k.nominal(a, m, options.alpha);
         const poly = if (options.plcorr) try k.polychoric(a, m, options.polychoric) else null;
+        if (poly) |result| if (result.unresolved_boundary) {
+            // Same stop as PROC CORR: the iteration produced no estimate
+            // (projection reached +/-1, or no trial step had a likelihood).
+            diag.markGap();
+            return d.fail(error.ExecError, 0, "PROC FREQ: polychoric boundary information is unresolved at the requested tolerance.", .{});
+        };
+        if (options.measures) {
+            report.association = ordinal;
+            report.nominal = nominal;
+        }
+        report.polychoric = poly;
         if (poly) |result| if (!result.converged) {
             try d.report(.note, 0, "{s}", .{render.correlationNonconvergence(m.rows == 2 and m.cols == 2)});
         };
         if (!proc_noprint) {
-            try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests);
-            if (m.rows == 2 and m.cols == 2 and !options.measures_only_implied) try render.risks(a, out, try k.risks(m.counts, options.alpha), options.alpha);
+            try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests, table.measure_test_ends, table.measure_object_ends, table.exact_measures);
+            if (m.rows == 2 and m.cols == 2 and !options.measures_only_implied and !table.defer_relative_risks) try render.risks(a, out, try k.risks(m.counts, options.alpha), options.alpha);
         }
     }
     return report;

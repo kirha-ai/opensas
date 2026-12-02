@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-HP-001: "Working with Formats" (SAS/STAT 15.4 Chapter 21, physical
  * pp.556-557) in PROC HPPRINCOMP: a FORMAT statement on the VAR and WEIGHT
- * variables does not change the listing. SAS 9.4 (sasrun probe, 2026-11-29)
+ * variables does not change the listing. SAS 9.4
  * printed byte-identical listings for this program with and without the
  * FORMAT statement, so the expected words are the SAS-verified
  * stat_hp001_perf_hpprincomp.txt unchanged.

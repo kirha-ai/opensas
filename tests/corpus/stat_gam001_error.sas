@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-GAM-001: SAS 9.4 / STAT 15.4 (verified 2026-11-28 with these invented
+ * STAT-GAM-001: SAS 9.4 / STAT 15.4 (verified with these invented
  * rows): a CLASS statement after MODEL is a user error ("CLASS statement must
  * precede the MODEL statement."). SAS then deletes the statement and fits
  * anyway; opensas fails loud instead and stops the step with no output.

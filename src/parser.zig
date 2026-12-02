@@ -864,6 +864,13 @@ pub const Parser = struct {
             _ = try self.p.expect(.semicolon, "';'");
             return .{ .substr_assign = .{ .target = v, .pos = pos, .len = len, .value = value } };
         }
+        // BUG-arraynameassign: an array name without a subscript is not a
+        // variable. SAS 9.4: `array r[3] r1-r3; r = 1;` is
+        // "ERROR: Illegal reference to the array r." and the step does not
+        // run; opensas used to create a variable `r` silently. (`do over r;`
+        // bodies were already rewritten to subscripted references.)
+        if (!self.p.check(.lbrace) and !self.p.check(.lparen) and self.p.lookupArray(target) != null)
+            return self.p.diags.fail(error.ParseError, self.p.peek().line, "Illegal reference to the array {s}.", .{target});
         // Sum statement `var + expr;` — an accumulator. Desugar to
         // `var = sum(var, expr)` (sum() treats a missing addend as 0) and record
         // `var` so parseProgram prepends `retain var 0;`.
@@ -945,8 +952,13 @@ pub const Parser = struct {
             _ = try self.p.expect(.semicolon, "';' after _new_ hash()/hiter()");
             return .{ .hash_decl = .{ .name = target, .args = args } };
         }
+        const value_line = self.p.peek().line;
         var value = try self.p.parseExpr();
         _ = try self.p.expect(.semicolon, "';'");
+        // The same rule on the right-hand side: `x = r;` and `x = r + 1;` are
+        // the SAS ERROR too (BUG-arraynameassign).
+        if (self.bareArrayName(value)) |an|
+            return self.p.diags.fail(error.ParseError, value_line, "Illegal reference to the array {s}.", .{an});
         // A `length v $ n;` variable truncates every char assignment to n bytes.
         // Desugar to `__assignc(rhs, n)` (functions.zig) — char truncates like
         // substr(rhs,1,n) did, but a NUMERIC rhs renders BESTn. right-justified
@@ -1491,7 +1503,9 @@ pub const Parser = struct {
                 while (!self.p.check(.rparen) and !self.p.check(.eof)) {
                     if (self.p.eat(.comma)) continue;
                     const val_line = self.p.peek().line;
-                    const v = try self.p.parseExpr();
+                    const v = try self.p.parseInitValue();
+                    if (self.initValueContinues())
+                        return self.p.diags.fail(error.ParseError, val_line, "An expression is not a valid initial value in the RETAIN statement; RETAIN initial values must be constants.", .{});
                     // CONSTANTS ONLY, same hole and same rule as the ARRAY list
                     // (GH#81): `retain x (a);` with `a=5` used to give `x=.` at rc 0.
                     // The BARE form below never had the hole — its `is_val` gate
@@ -1877,7 +1891,9 @@ pub const Parser = struct {
                     _ = self.p.advance(); // the '*'
                 }
                 const val_line = self.p.peek().line;
-                var val = try self.p.parseExpr();
+                const val = try self.p.parseInitValue();
+                if (self.initValueContinues())
+                    return self.p.diags.fail(error.ParseError, val_line, "An expression is not a valid initial value for the array {s}; ARRAY initial values must be constants.", .{name});
                 // CONSTANTS ONLY (GH#81) — checked BEFORE the `$len` desugar below,
                 // which would otherwise wrap the node in a call and hide what it was.
                 // This also gives `array v[2] (1+1 2*3);` an honest diagnostic: the
@@ -1885,12 +1901,9 @@ pub const Parser = struct {
                 // arity error the `n*value` repeat rule produced downstream.
                 if (try self.badInitValue(val)) |what|
                     return self.p.diags.fail(error.ParseError, val_line, "{s} is not a valid initial value for the array {s}; ARRAY initial values must be constants.", .{ what, name });
-                // An explicit `$len` is authoritative: an init constant longer than
-                // it is TRUNCATED (and a shorter one padded) to the declared length,
-                // exactly like an assignment through the array (BUG-arraycharinitlen).
-                // Without a `$len` the length is inferred from the constants — leave
-                // them raw. Reuses the assignment desugar so init and assignment agree.
-                if (is_char and char_len > 0) val = try self.truncate(val, char_len);
+                // The element's length (ARRAY `$w`, or the member's own when it
+                // already exists) truncates or pads the constant when the retained
+                // initial value is stored (exec applyRetainInits, GAP-charlenunknown).
                 var c: usize = 0;
                 while (c < count) : (c += 1) try inits.append(self.p.arena, val);
             }
@@ -1909,10 +1922,6 @@ pub const Parser = struct {
         }
         const elements = try elems.toOwnedSlice(self.p.arena);
 
-        // a declared `$ len` truncates assignments to each member, like `length`.
-        if (is_char and char_len > 0)
-            for (elements) |e| try self.char_lens.append(self.p.arena, .{ .name = e, .len = char_len });
-
         _ = try self.p.expect(.semicolon, "';' after array");
 
         // an inferred (`*`) 1-D size is the resolved member count (dim/hbound = it).
@@ -1924,7 +1933,7 @@ pub const Parser = struct {
             if (k >= elements.len) break;
             try self.explicit_init_vars.append(self.p.arena, elements[k]);
         }
-        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .special = special, .range = range_spec } };
+        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .char_len = char_len, .special = special, .range = range_spec } };
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {
@@ -2148,10 +2157,12 @@ pub const Parser = struct {
                     // search is INPUT-only (Table 2.3), not PUT syntax → user
                     // error, rc 1 — same decision GAP-atexpression-put made for
                     // `@(character-expression)`. Same message either way (D-009).
+                    // GAP-puttrailingat: a trailing `@` holds the output line.
+                    if (self.p.check(.semicolon)) break :blk .hold;
                     if (!self.p.check(.number)) {
-                        if (self.p.check(.name) or self.p.check(.semicolon))
-                            return failGap(self.p.diags, t.line, "put: only an integer @n or @(expression) column pointer is supported — no trailing-@ line hold or @'string' search", .{});
-                        return self.p.diags.fail(error.ParseError, t.line, "put: only an integer @n or @(expression) column pointer is supported — no trailing-@ line hold or @'string' search", .{});
+                        if (self.p.check(.name))
+                            return failGap(self.p.diags, t.line, "put: only an integer @n or @(expression) column pointer is supported — no @variable or @'string' search", .{});
+                        return self.p.diags.fail(error.ParseError, t.line, "put: only an integer @n or @(expression) column pointer is supported — no @variable or @'string' search", .{});
                     }
                     const n = std.fmt.parseInt(usize, self.p.advance().text, 10) catch 0;
                     if (n > max_put_ptr)
@@ -2181,7 +2192,11 @@ pub const Parser = struct {
                         // as a plain `x=` item (FEAT-putarraynamed). `a[*]=` is not
                         // consumed → stays fail-loud like any stray `=`.
                         const named = self.p.eat(.eq);
-                        break :blk .{ .array_elem = .{ .name = t.text, .elements = r.def.elements, .index = r.index, .special = r.def.special, .named = named } };
+                        // An element takes a format like a variable does. It
+                        // used to be read as a separate numeric item, so
+                        // `put r[i] 8.;` printed `2 8` (SAS: `       2`).
+                        const efmt = try self.tryFormatSpec();
+                        break :blk .{ .array_elem = .{ .name = t.text, .elements = r.def.elements, .index = r.index, .special = r.def.special, .named = named, .fmt = efmt } };
                     };
                     // NAMED output (`put x= fmt.`) takes NO modifier: the "PUT
                     // Statement: Named" entry's syntax is `variable=<format.>`
@@ -2208,8 +2223,15 @@ pub const Parser = struct {
                         try format.bestNum(self.p.arena, x);
                     break :blk .{ .literal = s };
                 },
-                // GAP-puthold: trailing `@@` line hold named explicitly.
-                .atat => return failGap(self.p.diags, t.line, "put: trailing @@ (output line hold across iterations) is not supported", .{}),
+                // GAP-puttrailingat: `@@` holds the output line exactly as `@`
+                // does (SAS 9.4: `set a; put n @;` and `put n @@;`
+                // both write the two observations on one line).
+                .atat => blk: {
+                    _ = self.p.advance();
+                    if (!self.p.check(.semicolon))
+                        return self.p.diags.fail(error.ParseError, t.line, "put: @@ must be the last item of the statement", .{});
+                    break :blk .hold;
+                },
                 else => return self.p.diags.fail(error.ParseError, t.line, "unexpected item in put statement", .{}),
             };
             try items.append(self.p.arena, item);
@@ -2386,6 +2408,36 @@ pub const Parser = struct {
     /// empty, rc 0 (GH#81). Same hole in `retain x (a);`. Returns null when `e` is
     /// a legal constant, else the phrase naming what it actually is, for the
     /// diagnostic. A signed literal (`-1`) folds to a constant, so `.neg` rides.
+    /// The first array name `e` uses as if it were a variable, or null. A bare
+    /// name that is itself a function argument is not reported: `dim(r)`,
+    /// `hbound(r)` and friends take the array.
+    fn bareArrayName(self: *Parser, e: *const ast.Expr) ?[]const u8 {
+        return switch (e.*) {
+            .num, .str, .missing => null,
+            .variable => |v| if (self.p.lookupArray(v) != null) v else null,
+            .unary => |u| self.bareArrayName(u.operand),
+            .binary => |b| self.bareArrayName(b.lhs) orelse self.bareArrayName(b.rhs),
+            .array_ref => |r| self.bareArrayName(r.index),
+            .call => |c| blk: {
+                for (c.args) |*arg| {
+                    if (arg.* == .variable) continue;
+                    if (self.bareArrayName(arg)) |n| break :blk n;
+                }
+                break :blk null;
+            },
+        };
+    }
+
+    /// True when an operator other than a sign follows an initial value: the
+    /// value was the start of an expression, which SAS does not accept there.
+    /// `+`/`-` are not operators in the list — they sign the NEXT value.
+    fn initValueContinues(self: *Parser) bool {
+        return switch (self.p.peek().tag) {
+            .star, .slash, .star2, .eq, .ne, .lt, .le, .gt, .ge, .min_op, .max_op, .concat, .amp, .pipe => true,
+            else => false,
+        };
+    }
+
     fn badInitValue(self: *Parser, e: *const ast.Expr) Error!?[]const u8 {
         return switch (e.*) {
             .num, .str, .missing => null,
@@ -3795,6 +3847,45 @@ test "array: multi-dimensional {lo1:hi1, lo2:hi2} folds m{i,j} to a row-major fl
     try testing.expectError(error.ParseError, prog(a, &diags, "array s{2,*} s1-s6;"));
 }
 
+test "BUG-arraynameassign: an array name without a subscript is an illegal reference" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4: each of these is "ERROR: Illegal reference to the
+    // array r." and the step does not run.
+    const bad = [_][]const u8{
+        "array r[3] r1-r3; r = 1;",
+        "array r[3] r1-r3; x = r;",
+        "array r[3] r1-r3; x = r + 1;",
+        "array r[3] r1-r3; r + 1;",
+        "array r[3] r1-r3; x = r1 * (2 - r);",
+    };
+    for (bad) |src| {
+        var d = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &d, src));
+        try testing.expectEqualStrings("Illegal reference to the array r.", d.list.items[0].message);
+    }
+    // the array itself as a function argument, and subscripted uses, stay legal
+    var d = diag.Diagnostics.init(a);
+    _ = try prog(a, &d, "array r[3] r1-r3; n = dim(r); r[1] = 2; r(2) = r{1} + 1; x = r1;");
+    try testing.expect(!d.hasErrors());
+}
+
+test "GAP-arrayinitneg: a sign starts the next initial value" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    // SAS 9.4: (1 -2 +3 -.5) is the four values 1 -2 3 -0.5.
+    const p = try prog(a, &d, "array v[4] (1 -2 +3 -.5);");
+    const inits = p[0].array.inits;
+    try testing.expectEqual(@as(usize, 4), inits.len);
+    try testing.expectEqual(@as(f64, 1), inits[0].num);
+    try testing.expectEqual(@as(f64, 2), inits[1].unary.operand.num);
+    try testing.expectEqual(@as(f64, 3), inits[2].num);
+    try testing.expectEqual(@as(f64, 0.5), inits[3].unary.operand.num);
+}
+
 test "array/retain initial values are CONSTANTS ONLY — a variable or expression fails LOUD (GH#81 ISS-arrayinitnonconst)" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -3811,10 +3902,11 @@ test "array/retain initial values are CONSTANTS ONLY — a variable or expressio
         .{ .src = "array v[2](a1 a2);", .needle = "The variable a1 is not a valid initial value for the array v" },
         .{ .src = "array v[2] $ ('x' b);", .needle = "The variable b is not a valid initial value for the array v" },
         .{ .src = "array v[2] (put(1,8.) 2);", .needle = "The function call put() is not a valid initial value" },
-        // rider (i): the `n*value` repeat rule used to swallow `2*3` and report a
-        // confusing "3 initial values exceeds 2 elements"; `1+1` is now named for
-        // what it is, at the init site.
-        .{ .src = "array v[2] (1+1 2*3);", .needle = "An expression is not a valid initial value for the array v" },
+        // rider (i): an operator after a value names the expression at the init
+        // site. `+`/`-` are signs of the next value, not operators
+        // (GAP-arrayinitneg), so `(1+1 2*3)` is the four values 1 1 3 3.
+        .{ .src = "array v[2] (1/2 3);", .needle = "An expression is not a valid initial value for the array v" },
+        .{ .src = "retain x (1*2);", .needle = "An expression is not a valid initial value in the RETAIN statement" },
         // rider (ii): the RETAIN paren list, same rule, same file.
         .{ .src = "retain x (a);", .needle = "The variable a is not a valid initial value in the RETAIN statement" },
         .{ .src = "retain x y (1 z);", .needle = "The variable z is not a valid initial value in the RETAIN statement" },
@@ -4649,17 +4741,19 @@ test "input &/~/x= and put trailing @/@@ fail loud, naming the modifier (GAP-inp
     try testing.expectEqualStrings("input: the ~ modifier (list input of quoted values) is not supported", diags.list.items[diags.list.items.len - 1].message);
     try testing.expectError(error.ParseError, prog(a, &diags, "input x=;"));
     try testing.expectEqualStrings("input: named input (x=) is not supported", diags.list.items[diags.list.items.len - 1].message);
-    try testing.expectError(error.ParseError, prog(a, &diags, "put x @;"));
-    try testing.expectEqualStrings("put: only an integer @n or @(expression) column pointer is supported — no trailing-@ line hold or @'string' search", diags.list.items[diags.list.items.len - 1].message);
+    try testing.expectError(error.ParseError, prog(a, &diags, "put @v x;"));
+    try testing.expectEqualStrings("put: only an integer @n or @(expression) column pointer is supported — no @variable or @'string' search", diags.list.items[diags.list.items.len - 1].message);
     // GAP-atexpression-put landed `@(expression)` (Statements printed p.269) but
     // NOT its `@numeric-variable` neighbour one entry above (`a=15; put @a name
     // $10.;`) — that stays a LOUD gap, pinned here so it can never start silently
     // meaning something else. `@(a)` is the supported spelling of the same thing.
     try testing.expectError(error.ParseError, prog(a, &diags, "put @a x;"));
-    try testing.expectEqualStrings("put: only an integer @n or @(expression) column pointer is supported — no trailing-@ line hold or @'string' search", diags.list.items[diags.list.items.len - 1].message);
+    try testing.expectEqualStrings("put: only an integer @n or @(expression) column pointer is supported — no @variable or @'string' search", diags.list.items[diags.list.items.len - 1].message);
     _ = try prog(a, &diags, "put @(a) x; put @(a*3+1) x; put @(1+2) 'lit';"); // the parenthesised form parses
-    try testing.expectError(error.ParseError, prog(a, &diags, "put x @@;"));
-    try testing.expectEqualStrings("put: trailing @@ (output line hold across iterations) is not supported", diags.list.items[diags.list.items.len - 1].message);
+    // GAP-puttrailingat: trailing @ and @@ parse to a final hold item.
+    const h = try prog(a, &diags, "put x @; put x @@;");
+    try testing.expect(h[0].put[1] == .hold and h[1].put[1] == .hold);
+    try testing.expectError(error.ParseError, prog(a, &diags, "put x @@ y;"));
 
     // `?`/`??` stay accepted: opensas INPUT is already silent-missing on bad
     // data, so the suppression markers change nothing (GAP-inputstmtqq).
@@ -4696,7 +4790,6 @@ test "D-009: a recognized-but-unsupported syntax gap exits 2, a real syntax erro
         "input x ~ $;", // ~ list-input modifier
         "input x=;", // named input
         "put overprint \"x\";", // PUT OVERPRINT directive
-        "put x @@;", // trailing @@ output-line hold
         "by groupformat age;", // BY GROUPFORMAT
         "modify master key=id;", // MODIFY KEY= indexed access
         "remove a;", // named REMOVE (multi-dataset MODIFY form)
@@ -4722,7 +4815,6 @@ test "D-009: a recognized-but-unsupported syntax gap exits 2, a real syntax erro
         "put (a b)(@x 4. 5.);", // group format-list @numeric-variable
         "put (a b)(@(x) 4. 5.);", // group format-list @(expression)
         "put @x a;", // @numeric-variable
-        "put a @;", // trailing @ output line hold
         // GAP-inputpointerguard: INPUT's `+`/`#` pointer guards — same split as
         // the PUT family above, against Statements Table 2.3 (INPUT pointer
         // controls, printed p.174). These used to fall THROUGH the guard to

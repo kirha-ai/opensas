@@ -3,10 +3,10 @@
 # Odds Ratio has distinct Asymptotic Conf Limits and Exact Conf Limits sections.
 stdout-count 1 Pearson Correlation Coefficient
 stdout-count 1 Spearman Correlation Coefficient
-row One-sided Pr <= Statistic 0.2619~5.1e-05
-row Two-sided Pr >= |Statistic| 0.5238~5.1e-05
-row One-sided Pr <= Statistic 0.2619~5.1e-05
-row Two-sided Pr >= |Statistic| 0.5238~5.1e-05
+row One-sided Pr <= r 0.2619~5.1e-05
+row Two-sided Pr >= |r| 0.5238~5.1e-05
+row One-sided Pr <= r 0.2619~5.1e-05
+row Two-sided Pr >= |r| 0.5238~5.1e-05
 rewind
 row Odds Ratio
 next Odds Ratio 0.1667
@@ -19,26 +19,32 @@ next 95% Upper Conf Limit 4.5861~5.1e-05
 next Sample Size = 10
 end-listing
 log-words
-row-count 2 One-sided Pr <= Statistic {any}
-row-count 2 Two-sided Pr >= | Statistic | {any}
+row-count 2 One-sided Pr <= r {any}
+row-count 2 Two-sided Pr >= | r | {any}
 rewind
-row Pearson Correlation
-next Estimate -0.4082
+row Pearson Correlation Coefficient
+next Correlation (r) -0.4082
 next ASE 0.2850
 next 95% Lower Conf Limit -0.9669
 next 95% Upper Conf Limit 0.1504
-next Test of H0: Pearson Correlation = 0
+next Test of H0: Correlation = 0
 next ASE under H0 0.2887
 next Z -1.4142
 next One-sided Pr < Z 0.0786
 next Two-sided Pr > |Z| 0.1573
-next Spearman Correlation
-next Estimate -0.4082
+next Exact Test
+next One-sided Pr <= r 0.2619~5.1e-05
+next Two-sided Pr >= |r| 0.5238~5.1e-05
+next Spearman Correlation Coefficient
+next Correlation (r) -0.4082
 next ASE 0.2850
 next 95% Lower Conf Limit -0.9669
 next 95% Upper Conf Limit 0.1504
-next Test of H0: Spearman Correlation = 0
+next Test of H0: Correlation = 0
 next ASE under H0 0.2887
 next Z -1.4142
 next One-sided Pr < Z 0.0786
 next Two-sided Pr > |Z| 0.1573
+next Exact Test
+next One-sided Pr <= r 0.2619~5.1e-05
+next Two-sided Pr >= |r| 0.5238~5.1e-05

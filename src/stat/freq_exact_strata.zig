@@ -189,6 +189,85 @@ pub fn commonOddsSas(a: std.mem.Allocator, strata: []const [4]u32, alpha: f64, b
     }
     return commonOdds(a, strata, alpha, budget);
 }
+/// Exact comparison of the observed sum with sum(row*column/total). Null when
+/// the common denominator does not fit in 128 bits.
+fn observedAgainstMean(strata: []const [4]u32, observed: u64) ?std.math.Order {
+    var numerator: u128 = 0;
+    var denominator: u128 = 1;
+    for (strata) |cells| {
+        const row = @as(u128, cells[0]) + cells[1];
+        const column = @as(u128, cells[0]) + cells[2];
+        const total = row + cells[2] + cells[3];
+        if (total == 0) continue;
+        const scale = total / std.math.gcd(denominator, total);
+        numerator = std.math.mul(u128, numerator, scale) catch return null;
+        denominator = std.math.mul(u128, denominator, scale) catch return null;
+        const term = std.math.mul(u128, row * column, denominator / total) catch return null;
+        numerator = std.math.add(u128, numerator, term) catch return null;
+    }
+    const left = std.math.mul(u128, observed, denominator) catch return null;
+    return std.math.order(left, numerator);
+}
+fn chooseExact(n: u64, k_in: u64) ?u128 {
+    const k = @min(k_in, n - k_in);
+    var value: u128 = 1;
+    var j: u64 = 1;
+    while (j <= k) : (j += 1) {
+        value = std.math.mul(u128, value, n - k + j) catch return null;
+        value /= j;
+    }
+    return value;
+}
+/// Mean of the sum of the (1,1) cells from unscaled hypergeometric weights
+/// convolved in binary64, strata in input order. Null when a weight does not
+/// fit in 128 bits or the support is too wide for this tie-break.
+fn rawWeightMean(a: std.mem.Allocator, strata: []const [4]u32) Error!?f64 {
+    var weights = try a.alloc(f64, 1);
+    defer a.free(weights);
+    weights[0] = 1;
+    var lower: u64 = 0;
+    for (strata) |cells| {
+        const row = @as(u64, cells[0]) + cells[1];
+        const column = @as(u64, cells[0]) + cells[2];
+        const total = row + cells[2] + cells[3];
+        if (total == 0) continue;
+        const lo = if (row + column > total) row + column - total else 0;
+        const hi = @min(row, column);
+        const width = hi - lo + 1;
+        if (width > 4096 or weights.len > 65536) return null;
+        const next = try a.alloc(f64, weights.len + @as(usize, @intCast(width)) - 1);
+        @memset(next, 0);
+        errdefer a.free(next);
+        var x = lo;
+        while (x <= hi) : (x += 1) {
+            const first = chooseExact(column, x) orelse {
+                a.free(next);
+                return null;
+            };
+            const second = chooseExact(total - column, row - x) orelse {
+                a.free(next);
+                return null;
+            };
+            const product = std.math.mul(u128, first, second) catch {
+                a.free(next);
+                return null;
+            };
+            const w: f64 = @floatFromInt(product);
+            for (weights, 0..) |v, i| next[i + @as(usize, @intCast(x - lo))] += v * w;
+        }
+        a.free(weights);
+        weights = next;
+        lower += lo;
+    }
+    var sum: f64 = 0;
+    var moment: f64 = 0;
+    for (weights, 0..) |w, i| {
+        sum += w;
+        moment += w * @as(f64, @floatFromInt(lower + i));
+    }
+    if (!std.math.isFinite(sum) or sum == 0) return null;
+    return moment / sum;
+}
 pub fn commonOdds(a: std.mem.Allocator, strata: []const [4]u32, alpha: f64, budget: Budget) Error!CommonResult {
     return commonOddsMode(a, strata, alpha, budget, false);
 }
@@ -216,6 +295,16 @@ fn commonOddsMode(a: std.mem.Allocator, strata: []const [4]u32, alpha: f64, budg
         expected = @as(f64, @floatFromInt(moment.weighted_sum)) / denominator;
         mean = @as(f64, @floatFromInt(moment.weighted_sum - p.lower * moment.weight)) / denominator;
         right = @as(u128, p.observed) * moment.weight > moment.weighted_sum;
+    }
+    // When the observed sum EQUALS the rational null mean, the side M9 reports
+    // is decided by the roundoff of its own mean. Accumulating the raw integer
+    // weights in binary64 reproduces M9 on 16 tied tables: 15 left (two strata
+    // of 10 10 10 10 among them) and one right (599998 1 1 0 / 1 599998 0 1 /
+    // 1 3 2 6). The log-scaled mean above got the 10 10 10 10 case wrong.
+    if (observedAgainstMean(strata, p.observed)) |order| {
+        if (order == .eq) {
+            if (try rawWeightMean(a, strata)) |raw| right = @as(f64, @floatFromInt(p.observed)) > raw;
+        }
     }
     const control = exact.Control{ .context = budget.context, .expired = budget.expired };
     const t = (try p.tailsControlled(0, budget.max_tables, control)) orelse return .exhausted;
@@ -387,6 +476,22 @@ test "COMOR chooses the inclusive left tail at an exactly representable conditio
     const right = (try commonOdds(t.allocator, &.{ .{ 8, 11, 0, 2 }, b }, 0.05, .{})).complete;
     try t.expect(right.right_sided);
     try t.expectApproxEqAbs(@as(f64, 208.0 / 735.0), right.one_sided, 1e-14);
+}
+
+test "COMOR tail at a tied mean follows the M9 roundoff" {
+    const t = std.testing;
+    // M9 CommonOddsRatioTest: S_COMOR=20, M0_COMOR=20, XPL_COMOR=0.58781664068203.
+    const tables = [_][4]u32{ .{ 10, 10, 10, 10 }, .{ 10, 10, 10, 10 } };
+    const r = (try commonOdds(t.allocator, &tables, 0.05, .{})).complete;
+    try t.expect(!r.right_sided);
+    try t.expectApproxEqAbs(@as(f64, 0.58781664068203), r.one_sided, 1e-13);
+    // M9, same tie with wide strata: XPR_COMOR=0.74545412121282.
+    const wide = (try commonOdds(t.allocator, &.{ .{ 599_998, 1, 1, 0 }, .{ 1, 599_998, 0, 1 }, .{ 1, 3, 2, 6 } }, 0.05, .{})).complete;
+    try t.expect(wide.right_sided);
+    try t.expectApproxEqAbs(@as(f64, 0.74545412121282), wide.one_sided, 1e-13);
+    try t.expectEqual(std.math.Order.eq, observedAgainstMean(&tables, 20).?);
+    try t.expectEqual(std.math.Order.gt, observedAgainstMean(&tables, 21).?);
+    try t.expectEqual(std.math.Order.lt, observedAgainstMean(&.{.{ 1, 2, 2, 1 }}, 1).?);
 }
 
 test "COMOR keeps the selected tail when a wide conditional mean rounds to the observed count" {

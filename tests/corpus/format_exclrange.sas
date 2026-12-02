@@ -13,5 +13,5 @@ data _null_;
   a = put(0, ex.);
   b = put(5, ex.);
   c = put(10, ex.);
-  put "ex 0=" a " 5=" b " 10=" c;
+  put "ex 0=" a $char7. " 5=" b " 10=" c;
 run;

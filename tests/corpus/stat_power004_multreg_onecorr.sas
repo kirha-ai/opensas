@@ -6,7 +6,7 @@
    program with only its `plot x=n min=50 max=150;` statement removed, ODS
    lines dropped); their expected words are the SAS 9.4 reference listing.
    The other steps and their expected words are SAS 9.4 listings from the
-   batched run of 2026-11-29 (titles removed). Fixed elements list supplied
+   batched run (titles removed). Fixed elements list supplied
    parameters before defaults in the documented internal order.
    Left out: the same run's `multreg nfullpredictors=7 ntestpredictors=1
    partialcorr=0.5 ntotal=10` (SAS 0.095); the exact value is 0.09449987

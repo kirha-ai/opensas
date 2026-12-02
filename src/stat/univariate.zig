@@ -85,9 +85,22 @@ pub const Options = struct {
     precision_reported: bool = false,
     ods: ?@import("ods_univariate.zig").Context = null,
     listing: @import("../ods_listing.zig").Tables = .{},
+    /// CLASS levels of the block being listed, as ODS path segments after the
+    /// variable (`.a` in Univariate.x.a.Moments) and as label-path segments
+    /// (`.'h = a'`).
+    class_path: []const u8 = "",
+    class_labels: []const u8 = "",
+    /// The same levels as listing lines under `Variable:` (`g = 0\n`).
+    class_lines: []const u8 = "",
+    /// `Freq:  f\n` and `Weight:  w\n` for the FREQ and WEIGHT statements.
+    role_lines: []const u8 = "",
     key_levels: []const []const u8 = &.{},
     key_move: bool = true,
     inference: inference_parse.Options = .{},
+    plots: @import("univ_summary_plots.zig").Request = .{},
+    /// GOUT=: the catalog that receives traditional graphs (p.302).
+    gout: ?@import("graph_catalog.zig").Catalog = null,
+    plot_boxes: ?*std.ArrayList(@import("univ_summary_plots.zig").BoxRecord) = null,
     source: ?*Dataset = null,
     nobs_source: ?*Dataset = null,
     source_rows: std.AutoHashMapUnmanaged(usize, []const Value) = .empty,
@@ -102,6 +115,11 @@ pub const Options = struct {
     modes: bool = false,
     idout: bool = false,
     exclnpwgt: bool = false,
+    /// ANNOTATE= data set of the PROC statement (traditional graphs only).
+    annotate: ?[]const u8 = null,
+    /// VARDEF=N or WGT: variances divide by the number of observations
+    /// where no WEIGHT statement applies (the plot statements).
+    vardef_n: bool = false,
     all: bool = false,
     explicit_nextrval: bool = false,
     nextrobs: usize = 5,
@@ -240,6 +258,7 @@ pub const Options = struct {
     /// and the WEIGHT statement are known, regardless of their source order.
     pub fn applyAll(self: *Options, a: Allocator, weighted: bool) !void {
         if (!self.all) return;
+        self.plots.requested = true; // ALL includes PLOT (p.300)
         self.freq = true;
         self.modes = true;
         if (!self.explicit_nextrval) self.nextrval = 5;
@@ -256,6 +275,7 @@ pub const Options = struct {
     }
     pub fn parse(self: *Options, a: Allocator, d: *diag.Diagnostics, t: []const Token, i: *usize) diag.Error!bool {
         if (try self.inference.parse(a, d, t, i)) return true;
+        if (try self.plots.parse(d, t, i)) return true;
         const key = t[i.*].text;
         inline for (.{ "freq", "modes", "idout", "exclnpwgt", "all" }) |f| {
             if (eq(key, f)) {
@@ -275,6 +295,11 @@ pub const Options = struct {
             return true;
         }
         if (!option(t, i.*)) return false;
+        if (eq(key, "gout")) {
+            i.* += 2;
+            self.gout = try @import("graph_catalog.zig").Catalog.parse(a, d, t, i);
+            return true;
+        }
         if (eq(key, "round")) {
             i.* += 2;
             self.round = try numbers(a, d, t, i);
@@ -335,7 +360,9 @@ pub fn parseOutput(a: Allocator, d: *diag.Diagnostics, t: []const Token, i: *usi
     i.* += 1;
     while (!end(t, i.*)) {
         if (!option(t, i.*)) return d.fail(error.ParseError, t[i.*].line, "UNIVARIATE: expected OUTPUT option", .{});
-        const key = t[i.*].text;
+        // NORMAL= is the documented alias of NORMALTEST= (real SAS 9.4 M9
+        // accepts it and labels the variable the same way).
+        const key = if (eq(t[i.*].text, "normal")) "normaltest" else t[i.*].text;
         i.* += 2;
         if (eq(key, "out")) {
             o.name = try datasetName(a, t, i);
@@ -739,6 +766,7 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
                 od.setLabel(n, l);
             }
             od.label = "Summary Statistics";
+            od.ds_type = "OUTTABLE"; // data set type SAS 9.4 M9 records (PROC CONTENTS)
         } else {
             std.mem.sort(Request, spec.req.items, {}, struct {
                 fn less(_: void, l: Request, r: Request) bool {
@@ -755,7 +783,7 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
             };
             // SAS orders normal limits before distribution-free limits, each
             // lower group before upper, independently of source option order.
-            if (wc != null and spec.cis.items.len > 0) try cx.diags.warn(0, "UNIVARIATE: confidence intervals for percentiles are not computed with WEIGHT", .{});
+            if (wc != null and spec.cis.items.len > 0) try cx.diags.warn(0, "Confidence intervals for percentiles are not computed when a WEIGHT statement is used.", .{});
             for ([_]bool{ false, true }) |dfci| for (spec.cis.items) |ci| {
                 if (wc != null) continue;
                 if (ci.df != dfci) continue;
@@ -791,10 +819,14 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
                 if (od.indexOf(r.name) != null) return cx.diags.fail(error.ParseError, 0, "UNIVARIATE: duplicate output variable {s}", .{r.name});
                 _ = try od.addColumn(r.name, .num);
                 const vn = ds.columns.items[acols[r.var_index]].name;
-                const l = if (r.pct) |p| try std.fmt.allocPrint(a, "the  {d:.4} percentile, {s}", .{ p, vn }) else try std.fmt.allocPrint(a, "{s}, {s}", .{ label(r.key), vn });
+                // SAS writes the PCTLPTS= value with D8. (`the   2.5000 percentile`,
+                // `the    100.0 percentile`, `the        0 percentile`).
+                const l = if (r.pct) |p| try std.fmt.allocPrint(a, "the {s} percentile, {s}", .{ try @import("../format.zig").apply(a, .{ .num = p }, "D8."), vn }) else try std.fmt.allocPrint(a, "{s}, {s}", .{ label(r.key), vn });
                 od.setLabel(r.name, l);
-                has_pct = has_pct or r.pct != null or percentile(r.key) != null or eq(r.key, "qrange");
+                // QRANGE alone does not make SAS name the percentile definition.
+                has_pct = has_pct or r.pct != null or percentile(r.key) != null;
             }
+            od.ds_type = "OUT";
             od.label = if (has_pct and wc != null) "Selected Summary Statistics (Percentile Definition=Weighted)" else if (has_pct) try std.fmt.allocPrint(a, "Selected Summary Statistics (Percentile Definition={d})", .{def}) else "Selected Summary Statistics";
         }
         var input_offset: usize = 0;
@@ -912,8 +944,11 @@ fn displayObservation(a: Allocator, out: *std.ArrayList(u8), side: ext.Side, ids
     if (fc) |ci| try out.appendSlice(a, try std.fmt.allocPrint(a, "  {d}", .{@floor(h.toNum(side.source[ci]))}));
     try out.appendSlice(a, try std.fmt.allocPrint(a, "  {d}", .{side.obs}));
 }
-pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, pairs: []const h.XW, opt: Options, ids: []const usize) !void {
-    if (opt.nextrobs > 0) {
+/// SAS 9.4M9 table order: Modes follows BasicMeasures; ExtremeObs and
+/// ExtremeValues follow Quantiles; Frequencies is last, after MissingValues.
+pub const ExtrasPart = enum { modes, extremes, frequencies };
+pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, pairs: []const h.XW, opt: Options, ids: []const usize, part: ExtrasPart) !void {
+    if (part == .extremes and opt.nextrobs > 0) {
         const start = out.items.len;
         // Deduplicate FREQ copies by physical identity in expected O(N), then
         // retain the SAS low/high tie orders with O(U log U) sorting.
@@ -989,7 +1024,7 @@ pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: us
         } else try runs.append(a, .{ .x = p.x, .count = 1, .w = p.w });
         best = @max(best, runs.items[runs.items.len - 1].count);
     }
-    if (opt.modes) {
+    if (part == .modes and opt.modes) {
         const start = out.items.len;
         try out.appendSlice(a, "\nModes\nMode    Count\n");
         var table = try ext.modes(opt.ods);
@@ -1005,22 +1040,29 @@ pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: us
         if (table) |*t| try t.finish();
         try opt.listing.finish(a, out, start, "Modes");
     }
-    if (opt.nextrval > 0) {
+    if (part == .extremes and opt.nextrval > 0) {
         const start = out.items.len;
-        try out.appendSlice(a, "\nExtreme Values\nLowest                 Highest\nOrder Value Freq    Order Value Freq\n");
+        // SAS 9.4 prints the Freq columns when a FREQ statement is in
+        // effect, or when some value of the variable occurs more than once
+        // in this group, even if no displayed extreme does.
+        const show_freq = opt.freqcol != null or best > 1;
+        try out.appendSlice(a, if (show_freq) "\nExtreme Values\nLowest                 Highest\nOrder Value Freq    Order Value Freq\n" else "\nExtreme Values\nLowest          Highest\nOrder Value    Order Value\n");
         var table = try ext.values(opt.ods);
         const n = @min(opt.nextrval, runs.items.len);
         for (0..n) |j| {
             const hi = runs.items.len - n + j;
             const low = runs.items[j];
             const high = runs.items[hi];
-            try out.appendSlice(a, try std.fmt.allocPrint(a, "{d} {s} {d}    {d} {s} {d}\n", .{ j + 1, try h.uNum(a, low.x), low.count, hi + 1, try h.uNum(a, high.x), high.count }));
+            try out.appendSlice(a, if (show_freq)
+                try std.fmt.allocPrint(a, "{d} {s} {d}    {d} {s} {d}\n", .{ j + 1, try h.uNum(a, low.x), low.count, hi + 1, try h.uNum(a, high.x), high.count })
+            else
+                try std.fmt.allocPrint(a, "{d} {s}    {d} {s}\n", .{ j + 1, try h.uNum(a, low.x), hi + 1, try h.uNum(a, high.x) }));
             if (table) |*t| try t.row(&.{ ods_cells.n(@floatFromInt(j + 1)), ods_cells.n(low.x), ods_cells.n(@floatFromInt(low.count)), ods_cells.n(@floatFromInt(hi + 1)), ods_cells.n(high.x), ods_cells.n(@floatFromInt(high.count)) });
         }
         if (table) |*t| try t.finish();
         try opt.listing.finish(a, out, start, "ExtremeValues");
     }
-    if (opt.freq) {
+    if (part == .frequencies and opt.freq) {
         const start = out.items.len;
         try out.appendSlice(a, if (wc == null) "\nFrequency Counts\nValue Count Cell Cum\n" else "\nWeighted Frequency Counts\nValue Count Weighted Count Cell Cum\n");
         var table = try ext.frequencies(opt.ods, wc != null);
@@ -2359,11 +2401,16 @@ fn confidenceValue(a: Allocator, z: Summary, p: f64, ci: inference_parse.OutputC
     const interval = if (ci.df) inference.distributionFree(x, p / 100, ci.ci, alpha) else inference.normalQuantileCI(z.s.mean, z.s.std, z.s.n, p / 100, ci.ci, alpha);
     return if (upper) interval.upper else interval.lower;
 }
-pub fn renderInference(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, vd: h.VarDef, def: u8, mu0: f64, opt: Options) !void {
+pub fn renderInference(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, vd: h.VarDef, def: u8, mu0: f64, opt: Options, part: inference_render.Part) !void {
     const inf = opt.inference;
-    if (!inf.normal and !inf.robustscale and !inf.loccount and inf.basic == null and inf.df == null and inf.normal_ci == null and inf.trim.len == 0 and inf.winsor.len == 0) return;
-    const z = try summarize(a, ds, col, wc, vd, mu0, opt.inference.robustscale, opt);
-    try inference_render.render(a, out, z, vd == .df, def, mu0, opt.inference, opt.listing, opt.ods);
+    const wanted = switch (part) {
+        .basic => inf.basic != null,
+        .location => inf.normal or inf.robustscale or inf.loccount or inf.trim.len != 0 or inf.winsor.len != 0,
+        .quantile_ci => inf.df != null or inf.normal_ci != null,
+    };
+    if (!wanted) return;
+    const z = try summarize(a, ds, col, wc, vd, mu0, part == .location and inf.robustscale, opt);
+    try inference_render.render(a, out, z, vd == .df, def, mu0, opt.inference, opt.listing, opt.ods, wc != null, part);
 }
 
 // Numerical distribution tests stay independent of rendering/ODS integration.

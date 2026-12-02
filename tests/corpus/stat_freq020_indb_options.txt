@@ -1,5 +1,5 @@
 # corpus assertions
-# Complete listing tokens from a SAS 9.4M9 run of this program (2026-11-28).
+# Complete listing tokens from a SAS 9.4M9 run of this program.
 # {any}: the one-way table rule (SAS 26/54 dashes; base PROC FREQ prints a
 # different width, pre-existing layout difference outside this ticket).
 words  The FREQ Procedure Table of x by y x y Frequency|v | Total ---------+--------+ p | 1 | 1 ---------+--------+ q | 2 | 2 ---------+--------+ Total 3 3 g=b The FREQ Procedure x Frequency Percent {any} p 1 50.00 q 1 50.00 g=a The FREQ Procedure x Frequency Percent {any} p 1 50.00 q 1 50.00 g=b The FREQ Procedure x Frequency Percent {any} r 1 100.00 The FREQ Procedure Cumulative Cumulative x Frequency Percent Frequency Percent {any} p 2 40.00 2 40.00 q 2 40.00 4 80.00 r 1 20.00 5 100.00

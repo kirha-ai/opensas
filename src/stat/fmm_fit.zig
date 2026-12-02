@@ -6,7 +6,7 @@
 //! the "Parameter Estimates" (inverse of the observed information).
 //!
 //! Starting values (undocumented "data-dependent algorithm", p.2997) were
-//! settled on batched SAS 9.4 runs (2026-11-29, invented data plus the yeast
+//! settled on batched SAS 9.4 runs (invented data plus the yeast
 //! counts): they do not depend on SEED= (SYSRANEND equals SYSRANDOM) and are
 //! the pooled logit b = logit(events/trials) shifted by fixed offsets,
 //! component 1 at b + 0.38386586448174 and component 2 at
@@ -19,7 +19,7 @@ const A = std.mem.Allocator;
 
 /// `w` is the WEIGHT value: it multiplies each component log likelihood
 /// (p.3008, l(mu; y, w) = w l(mu; y)) inside the mixture, and the Pearson
-/// term (SAS 9.4 probes W2/W3, 2026-11-29).
+/// term (SAS 9.4 probes W2/W3).
 pub const Obs = struct { y: f64, n: f64, f: f64, w: f64 = 1, lc: f64 };
 pub const max_k = 2;
 pub const P = max_k * 2 - 1;
@@ -301,7 +301,7 @@ test "STAT-FMM-001 binomial mixture estimates match the SAS 9.4 yeast listing" {
 }
 
 test "STAT-FMM-001 held-out invented data reach the SAS 9.4 optimum" {
-    // Data H of the 2026-11-29 probe (n=6, FREQ) and G (varying trials).
+    // Data H of the probe (n=6, FREQ) and G (varying trials).
     const hy = [_]f64{ 0, 1, 2, 3, 4, 5, 6 };
     const hf = [_]f64{ 30, 40, 25, 10, 12, 15, 9 };
     var h: [7]Obs = undefined;

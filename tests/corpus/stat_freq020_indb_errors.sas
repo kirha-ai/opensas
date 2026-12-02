@@ -3,7 +3,7 @@
  * engine; opensas has none, so the LIBNAME statement is rejected (rc 1, the
  * class an unlicensed SAS gives, docs/decisions.md engine split) instead of
  * being skipped while PROC FREQ runs on. Invalid SQLGENERATION= values carry
- * the SAS 9.4M9 wording (ERROR 14-12, ERROR 23-7; 2026-11-28 run).
+ * the SAS 9.4M9 wording (ERROR 14-12, ERROR 23-7).
  */
 options nosyntaxcheck;
 libname td teradata server=dbhost user=u password=p;

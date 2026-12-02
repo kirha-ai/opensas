@@ -6,7 +6,7 @@ const Token = @import("../lexer.zig").Token;
 const fitting = @import("univ_distribution_fit.zig");
 const dist = @import("univ_distributions.zig");
 const eq = std.ascii.eqlIgnoreCase;
-pub const Curves = struct { requests: []fitting.Request, percents: []const f64, noprint: bool, midpercents: bool, invalid_percents: bool = false, noline: bool = false, fill: bool = false };
+pub const Curves = struct { ungrouped: bool = false, requests: []fitting.Request, percents: []const f64, noprint: bool, midpercents: bool, invalid_percents: bool = false, noline: bool = false, fill: bool = false };
 
 pub fn family(name: []const u8) ?dist.Family {
     inline for (std.meta.tags(dist.Family)) |tag| if (eq(name, @tagName(tag))) return tag;
@@ -230,12 +230,16 @@ pub const FamilyOptions = struct {
                 const value = try numeric(d, t, i);
                 if (value < 5 or value > 100) return d.fail(error.ParseError, 0, "The parameter value {s} is not within the required range of 5 and 100.", .{try @import("../format.zig").bestNum(a, value)});
                 self.common.maxiter = @intFromFloat(value);
+                self.common.maxiter_given = true;
                 continue;
             }
             if (kind == .gamma and (eq(key, "alphadelta") or eq(key, "alphainitial"))) {
                 const value = try numeric(d, t, i);
                 if (value <= 0) return d.fail(error.ParseError, 0, "UNIVARIATE: gamma iteration controls must be positive", .{});
-                if (eq(key, "alphadelta")) self.common.alphadelta = value else self.common.alphainitial = value;
+                if (eq(key, "alphadelta")) {
+                    self.common.alphadelta = value;
+                    self.common.alphadelta_given = true;
+                } else self.common.alphainitial = value;
                 continue;
             }
             if (eq(key, "percents") or eq(key, "percent")) {

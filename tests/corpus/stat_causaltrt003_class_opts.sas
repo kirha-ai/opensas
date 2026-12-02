@@ -2,8 +2,8 @@
  * STAT-CAUSALTRT-003: CLASS DESC (variable and global) with REF='level' and
  * REF=FIRST (DESC reverses, then REF= moves its level to the end), REF='c' /
  * REF='p', DIST=IG (Inverse Gaussian), MISSING for a numeric CLASS variable
- * ('.' level). Invented data. Expected listing: SAS 9.4 (batched real-SAS run
- * 2026-11-28, title lines removed as with TITLE;).
+ * ('.' level). Invented data. Expected listing: SAS 9.4
+ * (title lines removed as with TITLE;).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

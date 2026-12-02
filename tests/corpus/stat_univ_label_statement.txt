@@ -1,0 +1,11 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 listing and log for this program (SAS repeats the
+# "Variable:" line on each listing page; opensas prints it once per variable).
+stdout-count 1 Variable:  x (Width)
+stdout-count 1 Variable:  y (It's tall)
+stdout-count 1 Variable:  x (Gap width (mm))
+stdout-count 1 Fitted Exponential Distribution for x
+stdout-count 0 Fitted Exponential Distribution for x (
+stdout-count 1 Fitted Normal Distribution for y (It's tall)
+stdout-count 1 Fitted Normal Distribution for x (Gap width (mm))
+stderr-count 1 WARNING: Variable ZZ not found in data set WORK.S.

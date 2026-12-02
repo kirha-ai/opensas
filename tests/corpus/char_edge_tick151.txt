@@ -1,6 +1,6 @@
 substrn_0_3=[ab ]
 substrn_neg=[a ]
-subpad=[bc   ]
+subpad=[bc ]
 anyalpha=4
 anyalpha_start=3
 anyalpha_back=3

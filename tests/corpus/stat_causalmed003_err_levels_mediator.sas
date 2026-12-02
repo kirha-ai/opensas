@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CAUSALMED-003: a CLASS mediator with more than two levels is a SAS user
- * error (SAS 9.4 probe 2026-11-29: "PROC CAUSALMED does not support
+ * error (SAS 9.4 probe: "PROC CAUSALMED does not support
  * categorical mediator variable (c3) with more than 2 class levels."; SAS also
  * prints Model and Class Level tables first, only the error is kept).
  * Invented data.

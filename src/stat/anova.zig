@@ -924,7 +924,7 @@ fn fTest(cx: proc.ProcCtx, ms: f64, df: f64, t: Table) diag.Error!FTest {
     return .{ .value = value, .p = p, .f_text = try fText(a, value), .p_text = try probability(a, p) };
 }
 
-/// SAS 9.4 reference runs (2026-11-28): the F column is the 7.2 format with
+/// SAS 9.4 reference runs: the F column is the 7.2 format with
 /// its usual overflow (63920.2, 639747, 6399200, 6.4E7, 6.36E13; PUT of
 /// 9999.996 with 7.2 gives 10000.0 and the listings agree token for token).
 fn fText(a: A, value: f64) ![]const u8 {
@@ -937,7 +937,7 @@ test "STAT-ANOVA-003 F column is 7.2 with overflow (SAS 9.4 PUT and listings)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Expected texts: SAS 9.4 PUT(x, 7.2) and ANOVA listings, 2026-11-28.
+    // Expected texts: SAS 9.4 PUT(x, 7.2) and ANOVA listings.
     const cases = [_]struct { f64, []const u8 }{
         .{ 6374.94, "6374.94" },  .{ 9999.994, "9999.99" },   .{ 9999.996, "10000.0" },
         .{ 63920.24, "63920.2" }, .{ 639747.3, "639747" },   .{ 6399200.23, "6399200" },

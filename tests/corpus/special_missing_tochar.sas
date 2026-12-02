@@ -12,10 +12,10 @@ data _null_;
   nf  = put(3.5, best12.);
   ac  = compress(x);       /* function-arg num->char coercion */
   cc  = "[" || x || "]";   /* concat auto num->char coercion */
-  put "put_fn=[" pf "]";
-  put "underscore=[" uf "]";
-  put "plain=[" plf "]";
-  put "normal=[" nf "]";
+  put "put_fn=[" pf $char12. "]";
+  put "underscore=[" uf $char12. "]";
+  put "plain=[" plf $char12. "]";
+  put "normal=[" nf $char12. "]";
   put "autoconv=[" ac "]";
   put "concat=" cc;
 run;

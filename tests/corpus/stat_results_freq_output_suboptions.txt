@@ -1,0 +1,546 @@
+A _PLCORR_=Polychoric Correlation
+A E_PLCORR=ASE of Polychoric Correlation
+A L_PLCORR=Lower CL, Polychoric Correlation
+A U_PLCORR=Upper CL, Polychoric Correlation
+A Z_PLCORR=Standardized (Z) Polychoric Correlation
+A PL_PLCORR=P-value, Polychoric Corr (Left-sided)
+A PR_PLCORR=P-value, Polychoric Corr (Right-sided)
+A P2_PLCORR=P-value, Polychoric Corr (Two-sided)
+A LR_PLCORR=LR Chi-Square, Polychoric Corr
+A PLR_PLCORR=P-value, LR Chi-Square, Polychoric Corr
+A  0.6570098998 0.1113589082 0.4387504504 0.8752693491 5.8999312282            . 17.191868696 0.000000001818 0.000000003637
+A  0.0000337879
+B _PLCORR_=Polychoric Correlation
+B E_PLCORR=ASE of Polychoric Correlation
+B L_PLCORR=Lower CL, Polychoric Correlation
+B U_PLCORR=Upper CL, Polychoric Correlation
+B Z_PLCORR=Standardized (Z) Polychoric Correlation
+B PL_PLCORR=P-value, Polychoric Corr (Left-sided)
+B PR_PLCORR=P-value, Polychoric Corr (Right-sided)
+B P2_PLCORR=P-value, Polychoric Corr (Two-sided)
+B LR_PLCORR=LR Chi-Square, Polychoric Corr
+B PLR_PLCORR=P-value, LR Chi-Square, Polychoric Corr
+B  0.5875655049 0.1854873729 0.2240169344 0.9511140754 3.1676846553            . 6.4874650235 0.000768290467 0.001536580933
+B  0.0108637786
+C N=Number of Subjects in the Stratum
+C _GAMMA_=Gamma
+C E_GAMMA=ASE of Gamma
+C L_GAMMA=Lower CL, Gamma
+C U_GAMMA=Upper CL, Gamma
+C E0_GAMMA=H0 ASE of Gamma
+C Z_GAMMA=Standardized (Z) Gamma
+C PL_GAMMA=P-value, Gamma (Left-sided)
+C PR_GAMMA=P-value, Gamma (Right-sided)
+C P2_GAMMA=P-value, Gamma (Two-sided)
+C _KENTB_=Kendall's Tau-b
+C E_KENTB=ASE of Kendall's Tau-b
+C L_KENTB=Lower CL, Kendall's Tau-b
+C U_KENTB=Upper CL, Kendall's Tau-b
+C _STUTC_=Stuart's Tau-c
+C E_STUTC=ASE of Stuart's Tau-c
+C L_STUTC=Lower CL, Stuart's Tau-c
+C U_STUTC=Upper CL, Stuart's Tau-c
+C _SMDCR_=Somers' D C|R
+C E_SMDCR=ASE of Somers' D C|R
+C L_SMDCR=Lower CL, Somers' D C|R
+C U_SMDCR=Upper CL, Somers' D C|R
+C _SMDRC_=Somers' D R|C
+C E_SMDRC=ASE of Somers' D R|C
+C L_SMDRC=Lower CL, Somers' D R|C
+C U_SMDRC=Upper CL, Somers' D R|C
+C _PCORR_=Pearson Correlation
+C E_PCORR=ASE of Pearson Correlation
+C L_PCORR=Lower CL, Pearson Correlation
+C U_PCORR=Upper CL, Pearson Correlation
+C _SCORR_=Spearman Correlation
+C E_SCORR=ASE of Spearman Correlation
+C L_SCORR=Lower CL, Spearman Correlation
+C U_SCORR=Upper CL, Spearman Correlation
+C _PLCORR_=Polychoric Correlation
+C E_PLCORR=ASE of Polychoric Correlation
+C L_PLCORR=Lower CL, Polychoric Correlation
+C U_PLCORR=Upper CL, Polychoric Correlation
+C Z_PLCORR=Standardized (Z) Polychoric Correlation
+C PL_PLCORR=P-value, Polychoric Corr (Left-sided)
+C PR_PLCORR=P-value, Polychoric Corr (Right-sided)
+C P2_PLCORR=P-value, Polychoric Corr (Two-sided)
+C LR_PLCORR=LR Chi-Square, Polychoric Corr
+C PLR_PLCORR=P-value, LR Chi-Square, Polychoric Corr
+C _LAMCR_=Lambda Asymmetric C|R
+C E_LAMCR=ASE of Lambda Asymmetric C|R
+C L_LAMCR=Lower CL, Lambda Asymmetric C|R
+C U_LAMCR=Upper CL, Lambda Asymmetric C|R
+C _LAMRC_=Lambda Asymmetric R|C
+C E_LAMRC=ASE of Lambda Asymmetric R|C
+C L_LAMRC=Lower CL, Lambda Asymmetric R|C
+C U_LAMRC=Upper CL, Lambda Asymmetric R|C
+C _LAMDAS_=Lambda Symmetric
+C E_LAMDAS=ASE of Lambda Symmetric
+C L_LAMDAS=Lower CL, Lambda Symmetric
+C U_LAMDAS=Upper CL, Lambda Symmetric
+C _UCR_=Uncertainty Coefficient C|R
+C E_UCR=ASE of Uncertainty Coefficient C|R
+C L_UCR=Lower CL, Uncertainty Coefficient C|R
+C U_UCR=Upper CL, Uncertainty Coefficient C|R
+C _URC_=Uncertainty Coefficient R|C
+C E_URC=ASE of Uncertainty Coefficient R|C
+C L_URC=Lower CL, Uncertainty Coefficient R|C
+C U_URC=Upper CL, Uncertainty Coefficient R|C
+C _U_=Uncertainty Coefficient Symmetric
+C E_U=ASE of Uncertainty Coeff. Symmetric
+C L_U=Lower CL, Uncertainty Coeff Symmetric
+C U_U=Upper CL, Uncertainty Coeff Symmetric
+C            51 0.6848874598  0.120386725 0.4489338147 0.9208411049  0.146033358 4.6899384432            . 1.3664363E-6
+C  2.7328725E-6 0.4936298656 0.1038587964 0.2900703652  0.697189366  0.491349481 0.1047667228 0.2860104774 0.6966884845
+C  0.4919168591 0.1046180201 0.2868693076 0.6969644107 0.4953488372 0.1032183877 0.2930445148 0.6976531596 0.5442490286
+C    0.10893945 0.3307316302  0.757766427  0.539431403 0.1104045289 0.3230425027 0.7558203033 0.6570098998 0.1113589082
+C  0.4387504504 0.8752693491 5.8999312282            . 17.191868696 0.0000337879      0.34375 0.000000001818 0.000000003637
+C  0.1409501449 0.0674927923 0.6200072077 0.3636363636 0.1232609219 0.1220493961 0.6052233312 0.3538461538 0.1223281731
+C  0.1140873403 0.5936049674  0.166446618 0.0706462882 0.0279824376 0.3049107985 0.1653608805 0.0707158272 0.0267604061
+C   0.303961355 0.1659019729 0.0706724133 0.0273865881 0.3044173577
+D _PLCORR_=Polychoric Correlation
+D E_PLCORR=ASE of Polychoric Correlation
+D L_PLCORR=Lower CL, Polychoric Correlation
+D U_PLCORR=Upper CL, Polychoric Correlation
+D  0.5875655049 0.1854873729 0.2240169344 0.9511140754
+E _GAMMA_=Gamma
+E E_GAMMA=ASE of Gamma
+E L_GAMMA=Lower CL, Gamma
+E U_GAMMA=Upper CL, Gamma
+E E0_GAMMA=H0 ASE of Gamma
+E Z_GAMMA=Standardized (Z) Gamma
+E PL_GAMMA=P-value, Gamma (Left-sided)
+E PR_GAMMA=P-value, Gamma (Right-sided)
+E P2_GAMMA=P-value, Gamma (Two-sided)
+E  0.6848874598  0.120386725 0.4489338147 0.9208411049  0.146033358 4.6899384432            . 1.3664363E-6 2.7328725E-6
+F N=Number of Subjects in the Stratum
+F _GAMMA_=Gamma
+F E_GAMMA=ASE of Gamma
+F _KENTB_=Kendall's Tau-b
+F E_KENTB=ASE of Kendall's Tau-b
+F L_KENTB=Lower CL, Kendall's Tau-b
+F U_KENTB=Upper CL, Kendall's Tau-b
+F E0_KENTB=H0 ASE of Kendall's Tau-b
+F Z_KENTB=Standardized (Z) Kendall's Tau-b
+F PL_KENTB=P-value, Kendall's Tau-b (Left-sided)
+F PR_KENTB=P-value, Kendall's Tau-b (Right-sided)
+F P2_KENTB=P-value, Kendall's Tau-b (Two-sided)
+F _STUTC_=Stuart's Tau-c
+F E_STUTC=ASE of Stuart's Tau-c
+F _SMDCR_=Somers' D C|R
+F E_SMDCR=ASE of Somers' D C|R
+F _SMDRC_=Somers' D R|C
+F E_SMDRC=ASE of Somers' D R|C
+F _PCORR_=Pearson Correlation
+F E_PCORR=ASE of Pearson Correlation
+F _SCORR_=Spearman Correlation
+F E_SCORR=ASE of Spearman Correlation
+F L_SCORR=Lower CL, Spearman Correlation
+F U_SCORR=Upper CL, Spearman Correlation
+F E0_SCORR=H0 ASE of Spearman Correlation
+F Z_SCORR=Standardized (Z) Spearman Correlation
+F PL_SCORR=P-value, Spearman Corr (Left-sided)
+F PR_SCORR=P-value, Spearman Corr (Right-sided)
+F P2_SCORR=P-value, Spearman Corr (Two-sided)
+F _LAMCR_=Lambda Asymmetric C|R
+F E_LAMCR=ASE of Lambda Asymmetric C|R
+F _LAMRC_=Lambda Asymmetric R|C
+F E_LAMRC=ASE of Lambda Asymmetric R|C
+F _LAMDAS_=Lambda Symmetric
+F E_LAMDAS=ASE of Lambda Symmetric
+F _UCR_=Uncertainty Coefficient C|R
+F E_UCR=ASE of Uncertainty Coefficient C|R
+F _URC_=Uncertainty Coefficient R|C
+F E_URC=ASE of Uncertainty Coefficient R|C
+F _U_=Uncertainty Coefficient Symmetric
+F E_U=ASE of Uncertainty Coeff. Symmetric
+F            51 0.6848874598  0.120386725 0.4936298656 0.1038587964 0.2900703652  0.697189366 0.1052529519 4.6899384432
+F             . 1.3664363E-6 2.7328725E-6  0.491349481 0.1047667228 0.4919168591 0.1046180201 0.4953488372 0.1032183877
+F  0.5442490286   0.10893945  0.539431403 0.1104045289 0.3230425027 0.7558203033 0.1115729695 4.8347857494            .
+F  6.6644557E-7 1.3328911E-6      0.34375 0.1409501449 0.3636363636 0.1232609219 0.3538461538 0.1223281731  0.166446618
+F  0.0706462882 0.1653608805 0.0707158272 0.1659019729 0.0706724133
+G _KENTB_=Kendall's Tau-b
+G E_KENTB=ASE of Kendall's Tau-b
+G  0.4936298656 0.1038587964
+H N=Number of Subjects in the Stratum
+H _GAMMA_=Gamma
+H E_GAMMA=ASE of Gamma
+H L_GAMMA=Lower CL, Gamma
+H U_GAMMA=Upper CL, Gamma
+H E0_GAMMA=H0 ASE of Gamma
+H Z_GAMMA=Standardized (Z) Gamma
+H PL_GAMMA=P-value, Gamma (Left-sided)
+H PR_GAMMA=P-value, Gamma (Right-sided)
+H P2_GAMMA=P-value, Gamma (Two-sided)
+H _KENTB_=Kendall's Tau-b
+H E_KENTB=ASE of Kendall's Tau-b
+H _STUTC_=Stuart's Tau-c
+H E_STUTC=ASE of Stuart's Tau-c
+H _SMDCR_=Somers' D C|R
+H E_SMDCR=ASE of Somers' D C|R
+H _SMDRC_=Somers' D R|C
+H E_SMDRC=ASE of Somers' D R|C
+H _PCORR_=Pearson Correlation
+H E_PCORR=ASE of Pearson Correlation
+H _SCORR_=Spearman Correlation
+H E_SCORR=ASE of Spearman Correlation
+H _LAMCR_=Lambda Asymmetric C|R
+H E_LAMCR=ASE of Lambda Asymmetric C|R
+H _LAMRC_=Lambda Asymmetric R|C
+H E_LAMRC=ASE of Lambda Asymmetric R|C
+H _LAMDAS_=Lambda Symmetric
+H E_LAMDAS=ASE of Lambda Symmetric
+H _UCR_=Uncertainty Coefficient C|R
+H E_UCR=ASE of Uncertainty Coefficient C|R
+H _URC_=Uncertainty Coefficient R|C
+H E_URC=ASE of Uncertainty Coefficient R|C
+H _U_=Uncertainty Coefficient Symmetric
+H E_U=ASE of Uncertainty Coeff. Symmetric
+H            40 0.6916299559 0.1823326702 0.3342644892            1 0.2542541077  2.720231198            . 0.0032618143
+H  0.0065236287 0.3974887357 0.1451666877       0.3925 0.1442892061 0.4015345269 0.1463479577 0.3934837093 0.1445166398
+H  0.3974887357 0.1451666877 0.3974887357 0.1451666877 0.3684210526 0.1724585309 0.2941176471 0.2154239781 0.3333333333
+H  0.1814436847 0.1172043711 0.0881535118 0.1189305048 0.0892951357 0.1180611289 0.0887007898
+I N=Number of Subjects in the Stratum
+I _RSK11_=Column 1 Risk, for Row 1
+I E_RSK11=ASE of Column 1 Risk, for Row 1
+I L_RSK11=Lower CL, Column 1 Risk, for Row 1
+I U_RSK11=Upper CL, Column 1 Risk, for Row 1
+I XL_RSK11=Exact Lower CL, Column 1 Risk, for Row 1
+I XU_RSK11=Exact Upper CL, Column 1 Risk, for Row 1
+I _RSK21_=Column 1 Risk, for Row 2
+I E_RSK21=ASE of Column 1 Risk, for Row 2
+I L_RSK21=Lower CL, Column 1 Risk, for Row 2
+I U_RSK21=Upper CL, Column 1 Risk, for Row 2
+I XL_RSK21=Exact Lower CL, Column 1 Risk, for Row 2
+I XU_RSK21=Exact Upper CL, Column 1 Risk, for Row 2
+I _RSK1_=Column 1 Risk
+I E_RSK1=ASE of Column 1 Risk
+I L_RSK1=Lower CL, Column 1 Risk
+I U_RSK1=Upper CL, Column 1 Risk
+I XL_RSK1=Exact Lower CL, Column 1 Risk
+I XU_RSK1=Exact Upper CL, Column 1 Risk
+I _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+I E_RDIF1=ASE of Column 1 Risk Difference
+I L_RDIF1=Lower CL, Column 1 Risk Difference
+I U_RDIF1=Upper CL, Column 1 Risk Difference
+I _RSK12_=Column 2 Risk, for Row 1
+I E_RSK12=ASE of Column 2 Risk, for Row 1
+I L_RSK12=Lower CL, Column 2 Risk, for Row 1
+I U_RSK12=Upper CL, Column 2 Risk, for Row 1
+I XL_RSK12=Exact Lower CL, Column 2 Risk, for Row 1
+I XU_RSK12=Exact Upper CL, Column 2 Risk, for Row 1
+I _RSK22_=Column 2 Risk, for Row 2
+I E_RSK22=ASE of Column 2 Risk, for Row 2
+I L_RSK22=Lower CL, Column 2 Risk, for Row 2
+I U_RSK22=Upper CL, Column 2 Risk, for Row 2
+I XL_RSK22=Exact Lower CL, Column 2 Risk, for Row 2
+I XU_RSK22=Exact Upper CL, Column 2 Risk, for Row 2
+I _RSK2_=Column 2 Risk
+I E_RSK2=ASE of Column 2 Risk
+I L_RSK2=Lower CL, Column 2 Risk
+I U_RSK2=Upper CL, Column 2 Risk
+I XL_RSK2=Exact Lower CL, Column 2 Risk
+I XU_RSK2=Exact Upper CL, Column 2 Risk
+I _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+I E_RDIF2=ASE of Column 2 Risk Difference
+I L_RDIF2=Lower CL, Column 2 Risk Difference
+I U_RDIF2=Upper CL, Column 2 Risk Difference
+I            40 0.7058823529  0.110510169 0.4892864017 0.9224783041 0.4404172812 0.8968644856 0.3043478261 0.0959438755
+I  0.1163012855 0.4923943667 0.1321028797  0.529191666        0.475 0.0789580585 0.3202450491 0.6297549509 0.3151197066
+I  0.6387198647 0.4015345269 0.1463479577 0.1146978006 0.6883712531 0.2941176471  0.110510169 0.0775216959 0.5107135983
+I  0.1031355144 0.5595827188 0.6956521739 0.0959438755 0.5076056333 0.8836987145  0.470808334 0.8678971203        0.525
+I  0.0789580585 0.3702450491 0.6797549509 0.3612801353 0.6848802934 -0.401534527 0.1463479577 -0.688371253 -0.114697801
+J N=Number of Subjects in the Stratum
+J _RSK11_=Column 1 Risk, for Row 1
+J E_RSK11=ASE of Column 1 Risk, for Row 1
+J L_RSK11=Lower CL, Column 1 Risk, for Row 1
+J U_RSK11=Upper CL, Column 1 Risk, for Row 1
+J XL_RSK11=Exact Lower CL, Column 1 Risk, for Row 1
+J XU_RSK11=Exact Upper CL, Column 1 Risk, for Row 1
+J _RSK21_=Column 1 Risk, for Row 2
+J E_RSK21=ASE of Column 1 Risk, for Row 2
+J L_RSK21=Lower CL, Column 1 Risk, for Row 2
+J U_RSK21=Upper CL, Column 1 Risk, for Row 2
+J XL_RSK21=Exact Lower CL, Column 1 Risk, for Row 2
+J XU_RSK21=Exact Upper CL, Column 1 Risk, for Row 2
+J _RSK1_=Column 1 Risk
+J E_RSK1=ASE of Column 1 Risk
+J L_RSK1=Lower CL, Column 1 Risk
+J U_RSK1=Upper CL, Column 1 Risk
+J XL_RSK1=Exact Lower CL, Column 1 Risk
+J XU_RSK1=Exact Upper CL, Column 1 Risk
+J _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+J E_RDIF1=ASE of Column 1 Risk Difference
+J L_RDIF1=Lower CL, Column 1 Risk Difference
+J U_RDIF1=Upper CL, Column 1 Risk Difference
+J _RSK12_=Column 2 Risk, for Row 1
+J E_RSK12=ASE of Column 2 Risk, for Row 1
+J L_RSK12=Lower CL, Column 2 Risk, for Row 1
+J U_RSK12=Upper CL, Column 2 Risk, for Row 1
+J XL_RSK12=Exact Lower CL, Column 2 Risk, for Row 1
+J XU_RSK12=Exact Upper CL, Column 2 Risk, for Row 1
+J _RSK22_=Column 2 Risk, for Row 2
+J E_RSK22=ASE of Column 2 Risk, for Row 2
+J L_RSK22=Lower CL, Column 2 Risk, for Row 2
+J U_RSK22=Upper CL, Column 2 Risk, for Row 2
+J XL_RSK22=Exact Lower CL, Column 2 Risk, for Row 2
+J XU_RSK22=Exact Upper CL, Column 2 Risk, for Row 2
+J _RSK2_=Column 2 Risk
+J E_RSK2=ASE of Column 2 Risk
+J L_RSK2=Lower CL, Column 2 Risk
+J U_RSK2=Upper CL, Column 2 Risk
+J XL_RSK2=Exact Lower CL, Column 2 Risk
+J XU_RSK2=Exact Upper CL, Column 2 Risk
+J _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+J E_RDIF2=ASE of Column 2 Risk Difference
+J L_RDIF2=Lower CL, Column 2 Risk Difference
+J U_RDIF2=Upper CL, Column 2 Risk Difference
+J            40 0.7058823529  0.110510169  0.459874637 0.9518900688 0.4404172812 0.8968644856 0.3043478261 0.0959438755
+J  0.0945621551 0.5141334971 0.1321028797  0.529191666        0.475 0.0789580585 0.3077450491 0.6422549509 0.3151197066
+J  0.6387198647 0.4015345269 0.1463479577 0.0635469055 0.7395221482 0.2941176471  0.110510169 0.0481099312  0.540125363
+J  0.1031355144 0.5595827188 0.6956521739 0.0959438755 0.4858665029 0.9054378449  0.470808334 0.8678971203        0.525
+J  0.0789580585 0.3577450491 0.6922549509 0.3612801353 0.6848802934 -0.401534527 0.1463479577 -0.739522148 -0.063546905
+K N=Number of Subjects in the Stratum
+K _RSK11_=Column 1 Risk, for Row 1
+K E_RSK11=ASE of Column 1 Risk, for Row 1
+K L_RSK11=Lower CL, Column 1 Risk, for Row 1
+K U_RSK11=Upper CL, Column 1 Risk, for Row 1
+K XL_RSK11=Exact Lower CL, Column 1 Risk, for Row 1
+K XU_RSK11=Exact Upper CL, Column 1 Risk, for Row 1
+K _RSK21_=Column 1 Risk, for Row 2
+K E_RSK21=ASE of Column 1 Risk, for Row 2
+K L_RSK21=Lower CL, Column 1 Risk, for Row 2
+K U_RSK21=Upper CL, Column 1 Risk, for Row 2
+K XL_RSK21=Exact Lower CL, Column 1 Risk, for Row 2
+K XU_RSK21=Exact Upper CL, Column 1 Risk, for Row 2
+K _RSK1_=Column 1 Risk
+K E_RSK1=ASE of Column 1 Risk
+K L_RSK1=Lower CL, Column 1 Risk
+K U_RSK1=Upper CL, Column 1 Risk
+K XL_RSK1=Exact Lower CL, Column 1 Risk
+K XU_RSK1=Exact Upper CL, Column 1 Risk
+K _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+K E_RDIF1=ASE of Column 1 Risk Difference
+K L_RDIF1=Lower CL, Column 1 Risk Difference
+K U_RDIF1=Upper CL, Column 1 Risk Difference
+K _RSK12_=Column 2 Risk, for Row 1
+K E_RSK12=ASE of Column 2 Risk, for Row 1
+K L_RSK12=Lower CL, Column 2 Risk, for Row 1
+K U_RSK12=Upper CL, Column 2 Risk, for Row 1
+K XL_RSK12=Exact Lower CL, Column 2 Risk, for Row 1
+K XU_RSK12=Exact Upper CL, Column 2 Risk, for Row 1
+K _RSK22_=Column 2 Risk, for Row 2
+K E_RSK22=ASE of Column 2 Risk, for Row 2
+K L_RSK22=Lower CL, Column 2 Risk, for Row 2
+K U_RSK22=Upper CL, Column 2 Risk, for Row 2
+K XL_RSK22=Exact Lower CL, Column 2 Risk, for Row 2
+K XU_RSK22=Exact Upper CL, Column 2 Risk, for Row 2
+K _RSK2_=Column 2 Risk
+K E_RSK2=ASE of Column 2 Risk
+K L_RSK2=Lower CL, Column 2 Risk
+K U_RSK2=Upper CL, Column 2 Risk
+K XL_RSK2=Exact Lower CL, Column 2 Risk
+K XU_RSK2=Exact Upper CL, Column 2 Risk
+K _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+K E_RDIF2=ASE of Column 2 Risk Difference
+K L_RDIF2=Lower CL, Column 2 Risk Difference
+K U_RDIF2=Upper CL, Column 2 Risk Difference
+K            40 0.7058823529  0.110510169 0.4892864017 0.9224783041 0.4404172812 0.8968644856 0.3043478261 0.0959438755
+K  0.1163012855 0.4923943667 0.1321028797  0.529191666        0.475 0.0789580585 0.3202450491 0.6297549509 0.3151197066
+K  0.6387198647 0.4015345269 0.1463479577 0.1146978006 0.6883712531 0.2941176471  0.110510169 0.0775216959 0.5107135983
+K  0.1031355144 0.5595827188 0.6956521739 0.0959438755 0.5076056333 0.8836987145  0.470808334 0.8678971203        0.525
+K  0.0789580585 0.3702450491 0.6797549509 0.3612801353 0.6848802934 -0.401534527 0.1463479577 -0.688371253 -0.114697801
+L N=Number of Subjects in the Stratum
+L _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+L E_RDIF2=ASE of Column 2 Risk Difference
+L L_RDIF2=Lower CL, Column 2 Risk Difference
+L U_RDIF2=Upper CL, Column 2 Risk Difference
+L            40 -0.401534527 0.1463479577 -0.688371253 -0.114697801
+M N=Number of Subjects in the Stratum
+M _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+M E_RDIF1=ASE of Column 1 Risk Difference
+M L_RDIF1=Lower CL, Column 1 Risk Difference
+M U_RDIF1=Upper CL, Column 1 Risk Difference
+M _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+M E_RDIF2=ASE of Column 2 Risk Difference
+M L_RDIF2=Lower CL, Column 2 Risk Difference
+M U_RDIF2=Upper CL, Column 2 Risk Difference
+M            40 0.4015345269 0.1463479577 0.1146978006 0.6883712531 -0.401534527 0.1463479577 -0.688371253 -0.114697801
+N N=Number of Subjects in the Stratum
+N _RSK11_=Column 1 Risk, for Row 1
+N E_RSK11=ASE of Column 1 Risk, for Row 1
+N L_RSK11=Lower CL, Column 1 Risk, for Row 1
+N U_RSK11=Upper CL, Column 1 Risk, for Row 1
+N XL_RSK11=Exact Lower CL, Column 1 Risk, for Row 1
+N XU_RSK11=Exact Upper CL, Column 1 Risk, for Row 1
+N _RSK21_=Column 1 Risk, for Row 2
+N E_RSK21=ASE of Column 1 Risk, for Row 2
+N L_RSK21=Lower CL, Column 1 Risk, for Row 2
+N U_RSK21=Upper CL, Column 1 Risk, for Row 2
+N XL_RSK21=Exact Lower CL, Column 1 Risk, for Row 2
+N XU_RSK21=Exact Upper CL, Column 1 Risk, for Row 2
+N _RSK1_=Column 1 Risk
+N E_RSK1=ASE of Column 1 Risk
+N L_RSK1=Lower CL, Column 1 Risk
+N U_RSK1=Upper CL, Column 1 Risk
+N XL_RSK1=Exact Lower CL, Column 1 Risk
+N XU_RSK1=Exact Upper CL, Column 1 Risk
+N _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+N E_RDIF1=ASE of Column 1 Risk Difference
+N L_RDIF1=Lower CL, Column 1 Risk Difference
+N U_RDIF1=Upper CL, Column 1 Risk Difference
+N _RSK12_=Column 2 Risk, for Row 1
+N E_RSK12=ASE of Column 2 Risk, for Row 1
+N L_RSK12=Lower CL, Column 2 Risk, for Row 1
+N U_RSK12=Upper CL, Column 2 Risk, for Row 1
+N XL_RSK12=Exact Lower CL, Column 2 Risk, for Row 1
+N XU_RSK12=Exact Upper CL, Column 2 Risk, for Row 1
+N _RSK22_=Column 2 Risk, for Row 2
+N E_RSK22=ASE of Column 2 Risk, for Row 2
+N L_RSK22=Lower CL, Column 2 Risk, for Row 2
+N U_RSK22=Upper CL, Column 2 Risk, for Row 2
+N XL_RSK22=Exact Lower CL, Column 2 Risk, for Row 2
+N XU_RSK22=Exact Upper CL, Column 2 Risk, for Row 2
+N _RSK2_=Column 2 Risk
+N E_RSK2=ASE of Column 2 Risk
+N L_RSK2=Lower CL, Column 2 Risk
+N U_RSK2=Upper CL, Column 2 Risk
+N XL_RSK2=Exact Lower CL, Column 2 Risk
+N XU_RSK2=Exact Upper CL, Column 2 Risk
+N _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+N E_RDIF2=ASE of Column 2 Risk Difference
+N L_RDIF2=Lower CL, Column 2 Risk Difference
+N U_RDIF2=Upper CL, Column 2 Risk Difference
+N            40 0.7058823529  0.110510169  0.459874637 0.9518900688 0.4404172812 0.8968644856 0.3043478261 0.0959438755
+N  0.0945621551 0.5141334971 0.1321028797  0.529191666        0.475 0.0789580585 0.3077450491 0.6422549509 0.3151197066
+N  0.6387198647 0.4015345269 0.1463479577 0.0635469055 0.7395221482 0.2941176471  0.110510169 0.0481099312  0.540125363
+N  0.1031355144 0.5595827188 0.6956521739 0.0959438755 0.4858665029 0.9054378449  0.470808334 0.8678971203        0.525
+N  0.0789580585 0.3577450491 0.6922549509 0.3612801353 0.6848802934 -0.401534527 0.1463479577 -0.739522148 -0.063546905
+O N=Number of Subjects
+O _BIN_=Binomial Proportion P
+O E_BIN=ASE of Binomial Proportion
+O L_BIN=Lower CL, Binomial Proportion
+O U_BIN=Upper CL, Binomial Proportion
+O XL_BIN=Exact Lower CL, Binomial Proportion
+O XU_BIN=Exact Upper CL, Binomial Proportion
+O E0_BIN=H0 ASE of Binomial Proportion
+O Z_BIN=Standardized (Z) Binomial Proportion
+O PL_BIN=P-value, Binomial P (Left-sided)
+O PR_BIN=P-value, Binomial P (Right-sided)
+O P2_BIN=P-value, Binomial P (Two-sided)
+O            40        0.575  0.078162491 0.4218043327 0.7281956673 0.4089005804 0.7295709687 0.0790569415 0.9486832981
+O             . 0.1713908556 0.3427817111
+P N=Number of Subjects
+P _BIN_=Binomial Proportion P
+P E_BIN=ASE of Binomial Proportion
+P L_BIN=Lower CL, Binomial Proportion
+P U_BIN=Upper CL, Binomial Proportion
+P XL_BIN=Exact Lower CL, Binomial Proportion
+P XU_BIN=Exact Upper CL, Binomial Proportion
+P E0_BIN=H0 ASE of Binomial Proportion
+P Z_BIN=Standardized (Z) Binomial Proportion
+P PL_BIN=P-value, Binomial P (Left-sided)
+P PR_BIN=P-value, Binomial P (Right-sided)
+P P2_BIN=P-value, Binomial P (Two-sided)
+P            40        0.425  0.078162491 0.2718043327 0.5781956673 0.2704290313 0.5910994196 0.0724568837 1.7251638984
+P             . 0.0422489699 0.0844979397
+Q N=Number of Subjects
+Q _BIN_=Binomial Proportion P
+Q E_BIN=ASE of Binomial Proportion
+Q L_BIN=Lower CL, Binomial Proportion
+Q U_BIN=Upper CL, Binomial Proportion
+Q XL_BIN=Exact Lower CL, Binomial Proportion
+Q XU_BIN=Exact Upper CL, Binomial Proportion
+Q E0_BIN=H0 ASE of Binomial Proportion
+Q Z_BIN=Standardized (Z) Binomial Proportion
+Q PL_BIN=P-value, Binomial P (Left-sided)
+Q PR_BIN=P-value, Binomial P (Right-sided)
+Q P2_BIN=P-value, Binomial P (Two-sided)
+Q            40        0.425  0.078162491 0.2593043327 0.5906956673 0.2704290313 0.5910994196 0.0790569415 -0.790569415
+Q  0.2145976502            . 0.4291953004
+R N=Number of Subjects
+R _BIN_=Binomial Proportion P
+R E_BIN=ASE of Binomial Proportion
+R L_BIN=Lower CL, Binomial Proportion
+R U_BIN=Upper CL, Binomial Proportion
+R XL_BIN=Exact Lower CL, Binomial Proportion
+R XU_BIN=Exact Upper CL, Binomial Proportion
+R E0_BIN=H0 ASE of Binomial Proportion
+R Z_BIN=Standardized (Z) Binomial Proportion
+R PL_BIN=P-value, Binomial P (Left-sided)
+R PR_BIN=P-value, Binomial P (Right-sided)
+R P2_BIN=P-value, Binomial P (Two-sided)
+R            40        0.425  0.078162491 0.2718043327 0.5781956673 0.2704290313 0.5910994196  0.078162491 -0.959539532
+R  0.1686435074            . 0.3372870147
+S N=Number of Subjects
+S _BIN_=Binomial Proportion P
+S E_BIN=ASE of Binomial Proportion
+S L_W_BIN=Lower CL (Wilson), Binomial Proportion
+S U_W_BIN=Upper CL (Wilson), Binomial Proportion
+S E0_BIN=H0 ASE of Binomial Proportion
+S Z_BIN=Standardized (Z) Binomial Proportion
+S PL_BIN=P-value, Binomial P (Left-sided)
+S PR_BIN=P-value, Binomial P (Right-sided)
+S P2_BIN=P-value, Binomial P (Two-sided)
+S            40        0.575  0.078162491 0.4100776774 0.7257554475 0.0774596669 2.2592402853            . 0.0119342211
+S  0.0238684422
+T N=Number of Subjects
+T _BIN_=Binomial Proportion P
+T E_BIN=ASE of Binomial Proportion
+T L_BIN=Lower CL, Binomial Proportion
+T U_BIN=Upper CL, Binomial Proportion
+T XL_BIN=Exact Lower CL, Binomial Proportion
+T XU_BIN=Exact Upper CL, Binomial Proportion
+T L_AC_BIN=Lower CL (Agresti-Coull), Binomial Proportion
+T U_AC_BIN=Upper CL (Agresti-Coull), Binomial Proportion
+T L_BK_BIN=Lower CL (Blaker), Binomial Proportion
+T U_BK_BIN=Upper CL (Blaker), Binomial Proportion
+T L_J_BIN=Lower CL (Jeffreys), Binomial Proportion
+T U_J_BIN=Upper CL (Jeffreys), Binomial Proportion
+T L_LR_BIN=Lower CL (Likelihood Ratio), Binomial Proportion
+T U_LR_BIN=Upper CL (Likelihood Ratio), Binomial Proportion
+T L_LG_BIN=Lower CL (Logit), Binomial Proportion
+T U_LG_BIN=Upper CL (Logit), Binomial Proportion
+T L_MP_BIN=Lower CL (Mid-p), Binomial Proportion
+T U_MP_BIN=Upper CL (Mid-p), Binomial Proportion
+T L_W_BIN=Lower CL (Wilson), Binomial Proportion
+T U_W_BIN=Upper CL (Wilson), Binomial Proportion
+T E0_BIN=H0 ASE of Binomial Proportion
+T Z_BIN=Standardized (Z) Binomial Proportion
+T PL_BIN=P-value, Binomial P (Left-sided)
+T PR_BIN=P-value, Binomial P (Right-sided)
+T P2_BIN=P-value, Binomial P (Two-sided)
+T            40        0.425  0.078162491 0.2718043327 0.5781956673 0.2704290313 0.5910994196 0.2849594885 0.5781837517
+T  0.2814617434 0.5789632301 0.2830934356  0.580446545   0.276870   0.589598   0.280038   0.579293   0.279686
+T  0.2850939256 0.5780493146 0.0790569415 -0.948683298 0.1713908556            . 0.3427817111   0.580827
+U N=Number of Subjects
+U _BIN_=Binomial Proportion P
+U E_BIN=ASE of Binomial Proportion
+U L_BIN=Lower CL, Binomial Proportion
+U U_BIN=Upper CL, Binomial Proportion
+U XL_BIN=Exact Lower CL, Binomial Proportion
+U XU_BIN=Exact Upper CL, Binomial Proportion
+U E0_BIN=H0 ASE of Binomial Proportion
+U Z_BIN=Standardized (Z) Binomial Proportion
+U PL_BIN=P-value, Binomial P (Left-sided)
+U PR_BIN=P-value, Binomial P (Right-sided)
+U P2_BIN=P-value, Binomial P (Two-sided)
+U            30 0.2333333333 0.0772202238 0.0819844758 0.3846821908  0.099337865  0.422836523 0.0836660027 -0.796819073
+U  0.2127780582            . 0.4255561164
+V s=
+V N=Number of Subjects
+V _BIN_=Binomial Proportion P
+V E_BIN=ASE of Binomial Proportion
+V L_BIN=Lower CL, Binomial Proportion
+V U_BIN=Upper CL, Binomial Proportion
+V XL_BIN=Exact Lower CL, Binomial Proportion
+V XU_BIN=Exact Upper CL, Binomial Proportion
+V E0_BIN=H0 ASE of Binomial Proportion
+V Z_BIN=Standardized (Z) Binomial Proportion
+V PL_BIN=P-value, Binomial P (Left-sided)
+V PR_BIN=P-value, Binomial P (Right-sided)
+V P2_BIN=P-value, Binomial P (Two-sided)
+V             1           40        0.575  0.078162491 0.4218043327 0.7281956673 0.4089005804 0.7295709687 0.0790569415
+V  0.9486832981            . 0.1713908556 0.3427817111
+V             2           34          0.5 0.0857492926 0.3319344749 0.6680655251   0.32426927   0.67573073 0.0857492926
+V             0          0.5            .            1

@@ -1,5 +1,5 @@
 /* BUG-macrooptescapedquotealias — a SAS doubled quote inside an OPTIONS value
-   does not close the value. Oracle probe (real SAS 9.4, 2026-11-01):
+   does not close the value. Oracle probe (real SAS 9.4):
    `options sysparm="a""nomreplace";` is valid and does not set NOMREPLACE.
    Both %MACRO definitions compile, the second replaces the first, and the call
    prints TWO. Before the fix the raw OPTIONS scan stopped at the escaped quote,

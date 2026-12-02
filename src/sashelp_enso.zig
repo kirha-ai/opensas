@@ -1,6 +1,6 @@
 //! SASHELP.ENSO input observations (SAS/STAT 15.4 Appendix B, "El Nino-Southern Oscillation Data",
 //! physical PDF pp.10909-10910). Public sample data SAS ships as SASHELP.ENSO.
-//! Provenance: exported 2026-11-28 from SASHELP.ENSO of SAS 9.4 (release
+//! Provenance: exported from SASHELP.ENSO of SAS 9.4 (release
 //! 9.0401M9, Linux) with a DATA _NULL_ PUT of every numeric field in HEX16.
 //! (bit-exact) and every character field; 168 observations in SASHELP order.
 //! Each literal below is the shortest decimal that round-trips to the exported

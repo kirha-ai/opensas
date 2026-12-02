@@ -11,6 +11,7 @@ Obs      g   _TYPE_   _FREQ_   n    m
 
 Data Set Name  u
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   2
 Variables      3
 
@@ -26,8 +27,8 @@ Obs      g   n    m    y
   2   High   2   35   30
                                  The UNIVARIATE Procedure
 
-g=Low
 Variable:  x
+g = Low
 
                            Moments
 
@@ -78,8 +79,8 @@ Signed Rank    S       1.5    Pr >= |S| 0.5000
                   10    1               10    1
                   20    2               20    2
 
-g=High
 Variable:  x
+g = High
 
                            Moments
 
@@ -139,6 +140,7 @@ Obs   b      g   n    m
 
 Data Set Name  cu
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   2
 Variables      3
 

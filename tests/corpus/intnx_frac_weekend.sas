@@ -1,9 +1,9 @@
 data _null_;
   d = mdy(1, 15, 2020);
-  * BUG-intnxfracincr: SAS truncates the increment toward zero;
-  a = intnx("month", d, -0.5);  * trunc 0  → stays Jan: 21915;
-  b = intnx("month", d, -1.9);  * trunc -1 → 01DEC2019: 21884;
-  p = intnx("month", d, 0.7);   * positive unchanged: 21915;
+  * BUG-intnxfracincr: the increment counts as FLOOR(increment) (SAS 9.4 M9);
+  a = intnx("month", d, -0.5);  * floor -1 → 01DEC2019: 21884;
+  b = intnx("month", d, -1.9);  * floor -2 → 01NOV2019: 21854;
+  p = intnx("month", d, 0.7);   * floor 0  → stays Jan: 21915;
   q = intnx("month", d, 1);     * 01FEB2020: 21946;
   put "a=" a a date9. " b=" b b date9.;
   put "p=" p p date9. " q=" q q date9.;

@@ -3,7 +3,7 @@
    pp.7842-7847): normal (default/10/4 bins, N total solve), uniform,
    exponential, logistic, Laplace, lognormal, gamma, beta, ordinal vs normal,
    binomial vs Poisson, and SIDES=U/L. Expected listing tokens from a SAS 9.4
-   batched run of 2026-11-29 (invented parameters, no data). */
+   batched run (invented parameters, no data). */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;
 proc power; twosamplewilcoxon vardist("a")=normal(0,1) vardist("b")=normal(0.5,1) variables="a"|"b" ntotal=100 power=.; run;

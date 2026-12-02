@@ -1,6 +1,6 @@
 /* STAT-ODSSEL-001: ODS SELECT/EXCLUDE of PROC GENMOD objects (events/trials,
    CLASS, NOINT) and of whole-listing Base procedures. Invented data. Expected
-   listing: a real SAS 9.4 run of these steps (2026-11-29), each page's leading
+   listing: a real SAS 9.4 run of these steps, each page's leading
    blank line dropped (opensas prints none). Steps whose selection SAS does not
    produce print nothing at all, title included. Q4 uses a two-dimensional
    TABLE (opensas lacks one-dimensional tables); the run used `table c;`. */

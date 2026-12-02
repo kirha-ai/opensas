@@ -2,7 +2,7 @@
  * STAT-GLMMOD-003: covariates of a crossed-and-nesting effect follow their
  * model-wide first appearance, not the written order (x z*x*h(h g) ->
  * x*z*h(g*h); z*x*h(h g) x*z -> z*x*h(g*h), z*x; z x*z*h(h) -> z*x*h(h)).
- * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of this program, 2026-11-28,
+ * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of this program,
  * compared token by token (whitespace-normalised). Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

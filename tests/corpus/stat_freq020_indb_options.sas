@@ -5,7 +5,7 @@
  * the results equal a run without it. The three options the chapter says
  * change in-database behaviour (FIRSTOBS=/OBS=, BY NOTSORTED, ORDER=DATA)
  * keep their ordinary SAS data set meaning. Invented data; listing tokens
- * checked against a SAS 9.4M9 run of this program (2026-11-28).
+ * checked against a SAS 9.4M9 run of this program.
  */
 options sqlgeneration=none;
 options sqlgeneration=dbms;

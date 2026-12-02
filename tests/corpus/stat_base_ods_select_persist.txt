@@ -1,0 +1,257 @@
+steps 1-3
+                                 The UNIVARIATE Procedure
+
+Variable:  x
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                         4.5  Sum Observations              36
+Std Deviation         2.44948974  Variance                       6
+Skewness                       0  Kurtosis                    -1.2
+Uncorrected SS               204  Corrected SS                  42
+Coeff Variation       54.4331054  Std Error Mean         0.8660254
+steps 1-3
+                                 The UNIVARIATE Procedure
+
+Variable:  y
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                       8.875  Sum Observations              71
+Std Deviation         4.94072002  Variance             24.41071429
+Skewness              0.30811534  Kurtosis             -0.62580001
+Uncorrected SS               801  Corrected SS             170.875
+Coeff Variation       55.6700847  Std Error Mean        1.74680831
+steps 1-3
+                                 The UNIVARIATE Procedure
+
+Variable:  z
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                         6.5  Sum Observations              52
+Std Deviation         2.44948974  Variance                       6
+Skewness                       0  Kurtosis                    -1.2
+Uncorrected SS               380  Corrected SS                  42
+Coeff Variation      37.68445758  Std Error Mean         0.8660254
+
+                    Basic Statistical Measures
+
+      Location                    Variability
+
+Mean                         6.5  Std Deviation         2.44948974
+Median                       6.5  Variance                       6
+Mode                           .  Range                          7
+                                  Interquartile Range            4
+
+                    Tests for Location: Mu0=0
+
+Test           -Statistic-    -----p Value------
+
+Student's t    t 7.5055535    Pr > |t|  0.0001
+Sign           M         4    Pr >= |M| 0.0078
+Signed Rank    S        18    Pr >= |S| 0.0078
+
+                    Quantiles (Definition 5)
+
+              100% Max              10
+              99%                   10
+              95%                   10
+              90%                   10
+              75% Q3               8.5
+              50% Median           6.5
+              25% Q1               4.5
+              10%                    3
+              5%                     3
+              1%                     3
+              0% Min                 3
+
+                       Extreme Observations
+
+           ----Lowest----        ---Highest---
+
+           Value      Obs        Value      Obs
+
+                   3    2                6    3
+                   4    1                7    5
+                   5    4                8    7
+                   6    3                9    6
+                   7    5               10    8
+steps 4-5
+                                 The UNIVARIATE Procedure
+
+Variable:  x
+
+
+                    Basic Statistical Measures
+
+      Location                    Variability
+
+Mean                         4.5  Std Deviation         2.44948974
+Median                       4.5  Variance                       6
+Mode                           .  Range                          7
+                                  Interquartile Range            4
+
+                    Tests for Location: Mu0=0
+
+Test           -Statistic-    -----p Value------
+
+Student's t    t 5.19615242    Pr > |t|  0.0013
+Sign           M         4    Pr >= |M| 0.0078
+Signed Rank    S        18    Pr >= |S| 0.0078
+
+                       Extreme Observations
+
+           ----Lowest----        ---Highest---
+
+           Value      Obs        Value      Obs
+
+                   1    1                4    4
+                   2    2                5    5
+                   3    3                6    6
+                   4    4                7    7
+                   5    5                8    8
+steps 4-5
+                                 The UNIVARIATE Procedure
+
+Variable:  y
+
+
+                    Basic Statistical Measures
+
+      Location                    Variability
+
+Mean                       8.875  Std Deviation         4.94072002
+Median                       8.5  Variance             24.41071429
+Mode                           5  Range                         15
+                                  Interquartile Range          7.5
+
+                    Tests for Location: Mu0=0
+
+Test           -Statistic-    -----p Value------
+
+Student's t    t 5.08069485    Pr > |t|  0.0014
+Sign           M         4    Pr >= |M| 0.0078
+Signed Rank    S        18    Pr >= |S| 0.0078
+
+                    Quantiles (Definition 5)
+
+              100% Max              17
+              99%                   17
+              95%                   17
+              90%                   17
+              75% Q3              12.5
+              50% Median           8.5
+              25% Q1                 5
+              10%                    2
+              5%                     2
+              1%                     2
+              0% Min                 2
+
+                       Extreme Observations
+
+           ----Lowest----        ---Highest---
+
+           Value      Obs        Value      Obs
+
+                   2    1                8    5
+                   5    3                9    4
+                   5    2               12    7
+                   8    5               13    6
+                   9    4               17    8
+steps 6-7
+                                 The UNIVARIATE Procedure
+
+Variable:  x
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                         4.5  Sum Observations              36
+Std Deviation         2.44948974  Variance                       6
+Skewness                       0  Kurtosis                    -1.2
+Uncorrected SS               204  Corrected SS                  42
+Coeff Variation       54.4331054  Std Error Mean         0.8660254
+
+                    Quantiles (Definition 5)
+
+              100% Max               8
+              99%                    8
+              95%                    8
+              90%                    8
+              75% Q3               6.5
+              50% Median           4.5
+              25% Q1               2.5
+              10%                    1
+              5%                     1
+              1%                     1
+              0% Min                 1
+steps 6-7
+                                 The UNIVARIATE Procedure
+
+Variable:  y
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                       8.875  Sum Observations              71
+Std Deviation         4.94072002  Variance             24.41071429
+Skewness              0.30811534  Kurtosis             -0.62580001
+Uncorrected SS               801  Corrected SS             170.875
+Coeff Variation       55.6700847  Std Error Mean        1.74680831
+steps 8-10
+                                 The UNIVARIATE Procedure
+
+Variable:  x
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                         4.5  Sum Observations              36
+Std Deviation         2.44948974  Variance                       6
+Skewness                       0  Kurtosis                    -1.2
+Uncorrected SS               204  Corrected SS                  42
+Coeff Variation       54.4331054  Std Error Mean         0.8660254
+steps 8-10
+                                 The UNIVARIATE Procedure
+
+Variable:  y
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                       8.875  Sum Observations              71
+Std Deviation         4.94072002  Variance             24.41071429
+Skewness              0.30811534  Kurtosis             -0.62580001
+Uncorrected SS               801  Corrected SS             170.875
+Coeff Variation       55.6700847  Std Error Mean        1.74680831
+
+                    Quantiles (Definition 5)
+
+              100% Max              17
+              99%                   17
+              95%                   17
+              90%                   17
+              75% Q3              12.5
+              50% Median           8.5
+              25% Q1                 5
+              10%                    2
+              5%                     2
+              1%                     2
+              0% Min                 2
+steps 8-10
+                                 The UNIVARIATE Procedure
+
+Variable:  z
+
+                           Moments
+
+N                              8  Sum Weights                    8
+Mean                         6.5  Sum Observations              52
+Std Deviation         2.44948974  Variance                       6
+Skewness                       0  Kurtosis                    -1.2
+Uncorrected SS               380  Corrected SS                  42
+Coeff Variation      37.68445758  Std Error Mean         0.8660254

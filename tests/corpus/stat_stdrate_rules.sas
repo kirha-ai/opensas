@@ -1,8 +1,8 @@
 /* expect-rc: 1
  * STAT-STDRATE-001: PROC STDRATE BY groups, observation selection and
  * declaration rules for direct rate standardization. Expected text is the
- * SAS 9.4 (SAS/STAT 15.4) listing of this program (reference run
- * 2026-11-28, no titles); the log WARNINGs for reference strata absent from the study
+ * SAS 9.4 (SAS/STAT 15.4) listing of this program
+ * (no titles); the log WARNINGs for reference strata absent from the study
  * (C6, C9) are not part of the listing; they make SAS exit 1. Invented data.
  * C1 BY (reference shared by every group), C2 several observations per
  * stratum add up, C3 no STRATA statement = one stratum, C4 DATA= omitted

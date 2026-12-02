@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-CAUSALMED-003: SAS 9.4 (verified 2026-11-29): a CLASS REF='level'
+ * STAT-CAUSALMED-003: SAS 9.4 (verified): a CLASS REF='level'
  * that is not a level of the variable is a user error ("Invalid reference
  * value for g.") with no output. Invented data.
  */

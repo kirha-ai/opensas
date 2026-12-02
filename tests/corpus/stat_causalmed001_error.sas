@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-CAUSALMED-001: SAS 9.4 (verified 2026-11-28): a second FREQ statement
+ * STAT-CAUSALMED-001: SAS 9.4 (verified): a second FREQ statement
  * is a user error ("Only one FREQ statement is allowed.") with no output.
  * Invented data.
  */

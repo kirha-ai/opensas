@@ -1,0 +1,52 @@
+
+The UNIVARIATE Procedure
+Fitted Weibull Distribution for x
+
+Parameters for Weibull Distribution
+Parameter Symbol Estimate
+Threshold Theta 5.134689
+Scale Sigma 0.923802
+Shape C 1.981758
+Mean  5.953533
+Std Dev  0.431574
+
+The UNIVARIATE Procedure
+Fitted Weibull Distribution for x
+
+Parameters for Weibull Distribution
+Parameter Symbol Estimate
+Threshold Theta -0.26988
+Scale Sigma 0.049183
+Shape C 1.053523
+Mean  -0.2217
+Std Dev  0.045748
+
+The UNIVARIATE Procedure
+Fitted Weibull Distribution for x
+
+Parameters for Weibull Distribution
+Parameter Symbol Estimate
+Threshold Theta 5.43869
+Scale Sigma 0.518353
+Shape C 1.5
+Mean  5.906631
+Std Dev  0.317717
+
+The UNIVARIATE Procedure
+Fitted Weibull Distribution for x
+
+Parameters for Weibull Distribution
+Parameter Symbol Estimate
+Threshold Theta -1.93485
+Scale Sigma 1
+Shape C 3.185495
+Mean  -1.03939
+Std Dev  0.308399
+
+The UNIVARIATE Procedure
+Fitted Normal Distribution for x
+
+Parameters for Normal Distribution
+Parameter Symbol Estimate
+Mean Mu -0.00224
+Std Dev Sigma 0.000276

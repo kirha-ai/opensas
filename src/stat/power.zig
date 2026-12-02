@@ -81,7 +81,7 @@ pub const Result = struct { sample_size: f64, power: f64, fractional: ?f64 = nul
 /// statements, and never implicitly consume the latest WORK dataset.
 /// PLOTONLY controls presentation, not computation. SAS 9.4 also accepts
 /// the graph-catalog options ANNOTATE=, GOUT=, COMPRESS and IMAGEMAP
-/// (its own syntax-error list, 2026-11-29 run); they stay loud gaps.
+/// (its own syntax-error list); they stay loud gaps.
 pub fn declaration(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error!Options {
     var options: Options = .{};
     while (i.* < t.len and !at(t, i.*, .semicolon) and !at(t, i.*, .eof)) {
@@ -129,15 +129,15 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
             if (@floor(s.weight1) != s.weight1 or @floor(s.weight2) != s.weight2) return invalid(cx, s.line, "Group weights must be integers, unless the NFRACTIONAL option is used");
             // Group sizes are multiples of their own weights, so totals are
             // multiples of the unreduced weight sum (S154 physical p.7853;
-            // SAS 9.4 runs of 2026-11-29: weights (2 6) solve to N=88 and
+            // SAS 9.4 runs: weights (2 6) solve to N=88 and
             // round NTOTAL=20 down to 16, (2 2) solve to 64 and 30 -> 28).
             d.multiple = s.weight1 + s.weight2;
         }
         d.weight1 = s.weight1 / (s.weight1 + s.weight2);
     }
     // Degenerate scenarios are not errors in SAS 9.4: it prints the row with
-    // Error = `Invalid input` (or >.999 for STDDEV=0) and a log WARNING
-    // (2026-11-29 runs). That table belongs to STAT-POWER-016; until then
+    // Error = `Invalid input` (or >.999 for STDDEV=0) and a log WARNING.
+    // That table belongs to STAT-POWER-016; until then
     // the scenario fails visibly as an unimplemented feature.
     if (s.sigma.? == 0) return proc.failGap(cx.diags, s.line, "PROC POWER: a zero standard deviation scenario (SAS prints a degenerate row with a WARNING) is not implemented", .{});
     if (!d.valid()) return invalid(cx, s.line, "STDDEV must be positive and ALPHA must lie strictly between zero and one");
@@ -164,7 +164,7 @@ pub fn compute(cx: proc.ProcCtx, s: Scenario) diag.Error!Result {
         const result = d.sampleSize(s.power.?);
         // Below the range the smallest design already meets the target: SAS
         // reports its lower search bound, rounded up to an executable total
-        // (N=2 one sample, 4 balanced, 3 for weights 1:2; 2026-11-29 runs).
+        // (N=2 one sample, 4 balanced, 3 for weights 1:2).
         if (result.status == .target_below_range and s.sides != 2) return proc.failGap(cx.diags, s.line, "PROC POWER: a one-sided sample size at the search bound is not implemented", .{});
         if (result.status != .converged and result.status != .target_below_range) return proc.failGap(cx.diags, s.line, "PROC POWER: sample-size inversion did not converge ({s})", .{@tagName(result.status)});
         if (s.nfractional) {
@@ -216,7 +216,7 @@ fn group(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, line: usize, grid: *
     const a = @intFromEnum(first);
     const b = @intFromEnum(second);
     if (seen) {
-        // SAS 9.4 (2026-11-29 runs): repeated matched groups extend the list;
+        // SAS 9.4: repeated matched groups extend the list;
         // a repeated crossing or a mixture of the two forms is an error.
         if (g.matched != (grid.link[a] != null)) return invalid(cx, line, "The two varieties of the " ++ option ++ " option cannot be used simultaneously");
         if (!g.matched) return invalid(cx, line, "The " ++ option ++ " option must contain exactly 2 groups");
@@ -236,7 +236,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
     var i: usize = 2;
     const options = try declaration(cx, t, &i);
     // SAS 9.4 accepts a step without analysis statements silently (no
-    // listing, no message; 2026-11-29 run of `proc power; run;`).
+    // listing, no message; run of `proc power; run;`).
     while (i < t.len and !at(t, i, .eof)) {
         if (at(t, i, .semicolon)) {
             i += 1;
@@ -430,14 +430,14 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         // columns (SAS 9.4 run): not implemented yet.
         if (s.group_ns and count > 1) for (results) |result| if (result.nominal != null) return proc.failGap(cx.diags, s.line, "PROC POWER: GROUPNS scenario tables with adjusted group sample sizes are not implemented", .{});
         // SAS 9.4 log WARNING for a one-sided two-sample effect against the
-        // alternative (2026-11-29 runs; one-scenario text only verified).
+        // alternative (one-scenario text only verified).
         if (s.kind == .two_sample) {
             var opposite: usize = 0;
             for (scenarios) |sc| opposite += @intFromBool(oppositeDirection(sc));
             if (opposite > 1) return proc.failGap(cx.diags, s.line, "PROC POWER: several one-sided scenarios against the alternative are not implemented", .{});
             if (opposite == 1) try cx.diags.warnStatus(s.line, "The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.", .{});
         }
-        // SAS 9.4 log NOTE (2026-11-29 runs).
+        // SAS 9.4 log NOTE.
         var adjusted: usize = 0;
         for (results) |result| adjusted += @intFromBool(result.nominal != null);
         if (adjusted == 1) try cx.diags.note(s.line, "The input sample size is adjusted in one scenario in the output table.", .{});
@@ -468,7 +468,7 @@ test "STAT-COMMON-018 unsupported options and invalid inputs remain captured dia
         try std.testing.expectError(error.ParseError, result);
         try std.testing.expect(diagnostics.list.items.len > 0);
         // Index 0 (STDDEV=0) and 5 (zero effect) are degenerate scenarios that
-        // SAS 9.4 tabulates with a WARNING (2026-11-29 runs): unimplemented, not user errors.
+        // SAS 9.4 tabulates with a WARNING: unimplemented, not user errors.
         // (NTOTAL=100 with weights 1:2 is implemented by STAT-POWER-010: SAS 9.4 99, 0.872;
         // two-sample SIDES=1 by STAT-POWER-006: SAS 9.4 0.952, stat_power006_twosample_onesided.)
         try std.testing.expectEqual(@as(u8, if (index == 0 or index == 5) 2 else 1), diag.exitCode(diag.gapHit(), diagnostics.hasErrors()));
@@ -654,7 +654,7 @@ test "STAT-POWER-001 empty step, repeated options and undocumented procedure opt
     defer arena.deinit();
     const a = arena.allocator();
     var lib = @import("../exec.zig").Library.init(a);
-    // SAS 9.4 (2026-11-29 runs): a step without analysis statements, with or
+    // SAS 9.4: a step without analysis statements, with or
     // without PLOTONLY, is silent and successful.
     for ([_][]const u8{ "proc power; run;", "proc power plotonly; run;", "proc power plotonly plotonly;" }) |source| {
         var diagnostics = diag.Diagnostics.init(a);
@@ -806,7 +806,7 @@ test "STAT-POWER-010 input totals round down to executable designs and report No
     var diagnostics = diag.Diagnostics.init(a);
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &diagnostics };
     const Case = struct { s: Scenario, actual: f64, nominal: ?f64, printed: f64 };
-    // SAS 9.4 listings of 2026-11-29 (difference 1, sigma 1.2 unless noted).
+    // SAS 9.4 listings (difference 1, sigma 1.2 unless noted).
     for ([_]Case{
         .{ .s = .{ .difference = 1, .sigma = 1.2, .weight2 = 2, .power_seen = true, .n_seen = true, .n = 31 }, .actual = 30, .nominal = 31, .printed = 0.547 },
         .{ .s = .{ .difference = 1, .sigma = 1.2, .power_seen = true, .n_seen = true, .n = 30.5 }, .actual = 30, .nominal = 30.5, .printed = 0.596 },

@@ -124,11 +124,22 @@ pub fn validateClRequests(req: anytype, d: *diag.Diagnostics) diag.Error!void {
         };
         if (!wants_exact) continue;
         if (!req.exact.families.contains(family)) {
-            try d.report(.warning, 0, "To display exact confidence limits for {s}, specify the corresponding option in the EXACT statement.", .{@tagName(family)});
+            // SAS 9.4 M9 wording for OR and RELRISK; RISKDIFF not observed.
+            switch (family) {
+                .oddsratio => try d.report(.warning, 0, "To display exact confidence limits for the odds ratio, you must also specify the OR option in the EXACT statement.", .{}),
+                .relrisk => try d.report(.warning, 0, "To display exact confidence limits for the relative risk, you must also specify the RELRISK option in the EXACT statement.", .{}),
+                else => try d.report(.warning, 0, "To display exact confidence limits for {s}, specify the corresponding option in the EXACT statement.", .{@tagName(family)}),
+            }
             continue;
         }
         const column: parse.Column = if (family == .riskdiff) req.exact.riskdiff.column orelse (if (r.norisks) parse.Column.first else .both) else req.exact.relrisk.column orelse .first;
-        if (family != .oddsratio and column != .both and ((r.column == 1) != (column == .second))) try d.report(.warning, 0, "To display exact confidence limits for column {d} {s}, request that column in the EXACT statement.", .{ r.column + 1, @tagName(family) });
+        if (family != .oddsratio and column != .both and ((r.column == 1) != (column == .second))) {
+            // SAS 9.4 M9 wording for RELRISK; RISKDIFF not observed.
+            if (family == .relrisk)
+                try d.report(.warning, 0, "To display exact confidence limits for the column {d} relative risk, you must also request the column {d} relative risk in the EXACT statement.", .{ r.column + 1, r.column + 1 })
+            else
+                try d.report(.warning, 0, "To display exact confidence limits for column {d} {s}, request that column in the EXACT statement.", .{ r.column + 1, @tagName(family) });
+        }
     };
 }
 
@@ -192,7 +203,44 @@ fn interval(a: A, out: *Out, name: []const u8, ci: anytype, alpha: f64) diag.Err
     const level = try @import("freq_risk_render.zig").confidence(a, alpha);
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\nExact Confidence Limits\n{s}% Lower Conf Limit  {s}\n{s}% Upper Conf Limit  {s}\n", .{ name, level, try boundText(a, ci.lower), level, try boundText(a, ci.upper) }));
 }
-fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u32, n: u32, c: exec.Config) diag.Error!void {
+/// Exact noninferiority, superiority and equivalence tests of a binomial
+/// proportion; null when none is requested. An exhausted computation is
+/// listed in `out`.
+fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u64, n: u64, c: exec.Config) diag.Error!?@import("freq_risk_render.zig").BinomialExact {
+    if (!request.noninf and !request.sup and !request.equiv) return null;
+    const exact = @import("freq_exact.zig");
+    const control = exact.Control{ .context = c.budget.context, .expired = c.budget.expired };
+    const limits = try exact.binomialOneSidedLimits(k, n, c.alpha, control);
+    if (limits == .exhausted) {
+        try renderers.testResult(a, out, "Exact Binomial Hypothesis Tests", .exhausted, c.options);
+        return null;
+    }
+    var result: @import("freq_risk_render.zig").BinomialExact = .{ .limits = .{ .lower = limits.complete.lower, .upper = limits.complete.upper } };
+    const margin = request.margin orelse [2]f64{ 0.2, 0.2 };
+    for ([_]bool{ false, true }) |superiority| {
+        if (if (superiority) !request.sup else !request.noninf) continue;
+        const p0 = request.p + (if (superiority) margin[0] else -margin[0]);
+        const tails = (try exact.binomialTailsControlled(k, n, p0, control)) orelse {
+            try renderers.testResult(a, out, "Exact Binomial Hypothesis Tests", .exhausted, c.options);
+            return null;
+        };
+        if (superiority) result.superiority = tails.right else result.noninferiority = tails.right;
+    }
+    if (request.equiv) {
+        const lower = request.p + (if (request.paired_margin) margin[0] else -margin[0]);
+        const upper = request.p + margin[1];
+        const lower_tails = try exact.binomialTailsControlled(k, n, lower, control);
+        const upper_tails = try exact.binomialTailsControlled(k, n, upper, control);
+        if (lower_tails == null or upper_tails == null) {
+            try renderers.testResult(a, out, "Exact Binomial Hypothesis Tests", .exhausted, c.options);
+            return null;
+        }
+        result.equivalence = .{ lower_tails.?.right, upper_tails.?.left };
+    }
+    return result;
+}
+/// The separate listing, kept for a PFORMAT= other than the default.
+fn binomialHypothesesApart(a: A, out: *Out, request: @import("freq_risk_parse.zig").Request, k: u64, n: u64, c: exec.Config) diag.Error!void {
     if (!request.noninf and !request.sup and !request.equiv) return;
     const exact = @import("freq_exact.zig");
     const control = exact.Control{ .context = c.budget.context, .expired = c.budget.expired };
@@ -226,18 +274,87 @@ fn binomialHypotheses(a: A, out: *Out, request: @import("freq_risk_parse.zig").R
 // An exact reference set uses integer cell frequencies. A fractional table is
 // still valid for the frequency listing and its asymptotic statistics.
 fn fractionalCounts(counts: []const f64) bool {
+    // M9 gives the same warning whatever the table total: a 2x2 table with a
+    // cell of 5000000000.5 is reported as noninteger, not as too large.
     var fractional = false;
-    var total: f64 = 0;
     for (counts) |count| {
         if (!std.math.isFinite(count) or count < 0) return false;
-        total += count;
         if (count != @floor(count)) fractional = true;
     }
-    return fractional and total <= std.math.maxInt(u32);
+    return fractional;
 }
-fn warnFractional(d: *diag.Diagnostics, f: parse.Family) diag.Error!void {
-    if (f == .fisher) return d.report(.warning, 0, "Fisher's exact test cannot be computed when there are noninteger frequencies.", .{});
-    try d.report(.warning, 0, "PROC FREQ EXACT {s} cannot be computed when there are noninteger frequencies.", .{@tagName(f)});
+// M9: "To compute exact confidence limits for the odds ratio, the row/column
+// sums cannot exceed 2147483647." The table and its other statistics print.
+fn oddsRatioMarginTooLarge(m: anytype) bool {
+    if (m.rows != 2 or m.cols != 2 or m.counts.len != 4) return false;
+    const c = m.counts;
+    const limit: f64 = 2147483647;
+    return c[0] + c[1] > limit or c[2] + c[3] > limit or c[0] + c[2] > limit or c[1] + c[3] > limit;
+}
+/// Warnings a PROC FREQ step writes at most once, whatever the number of
+/// tables, strata and BY groups.
+pub const StepWarnings = struct {
+    fractional: bool = false,
+    relrisk_sas: bool = false,
+};
+/// Exact relative risk limits are known to differ from SAS 9.4 (user
+/// decisions; policy: docs/decisions.md D-033). Values, listing and rc are
+/// unchanged; the log says so ONCE PER STEP, for EXACT RELRISK with a limit
+/// other than the structural 0 or infinity, or a NOSCORE structural limit
+/// whose event count is positive. Do NOT silence the warning by tuning a
+/// tolerance to one table, and do NOT widen it to requests without measured
+/// differences; remove it only when the M9 search is reproduced
+/// (tests/corpus/pending/stat_freq_rr_antidiagonal_*). Exact odds ratio and
+/// common odds ratio limits also differ (at most 2.2e-7 relative): accepted
+/// by the user, do not add a warning. Exact requests on counts beyond the
+/// supported range keep the ERROR where M9 warns.
+/// Check: tests/corpus/stat_freq_exact_sas_divergence_warning.sas,
+/// stat_freq_exact_relrisk_noscore_structural_warning.sas.
+/// Cause: M9 inverts with a bisection that stops within 1e-6 in probability
+/// and maximises the nuisance parameter with an undocumented search that
+/// falls back to a 0.001 grid value on parts of the range; this code
+/// maximises as the manual defines (pp. 189-194, 205). On 38 ordinary 2x2
+/// tables at alpha=.05 every finite SCORE and SCORE2 limit differed beyond
+/// 1e-12, 47 of 262 at four decimals (largest 5.6e-4 relative).
+fn warnRelRiskLimits(d: *diag.Diagnostics, warnings: *StepWarnings) diag.Error!void {
+    if (warnings.relrisk_sas) return;
+    warnings.relrisk_sas = true;
+    try d.report(.warning, 0, "PROC FREQ EXACT RELRISK: the exact confidence limits for the relative risk may differ from SAS 9.4.", .{});
+}
+/// A limit of 0 or infinity is structural and agrees with SAS.
+fn computedLimit(ci: anytype) bool {
+    return computedEndpoint(ci.lower) or computedEndpoint(ci.upper);
+}
+/// NOSCORE reports 0 (or no upper limit) when the table with no events in
+/// either row is in the ordered tail: its probability tends to one as the
+/// nuisance risk tends to zero, whatever the ratio. SAS 9.4 M9 keeps the
+/// nuisance risk above about 1e-6 and then sometimes finds a root: on 90
+/// held-out tables at six alpha levels it printed a lower limit near 3e-6 in
+/// 127 of 456 such places and an upper limit between 1.0e5 and 4.6e5 in 45
+/// of 456. When the event count itself is zero both agree. Which of the
+/// places M9 fills is not reproduced, so all of them warn.
+fn noscoreStructuralDiffers(ci: anytype, row1_events: f64, row2_events: f64) bool {
+    const lower_structural = if (ci.lower) |v| v == 0 else true;
+    const upper_structural = if (ci.upper) |v| !std.math.isFinite(v) else true;
+    return (lower_structural and row1_events > 0) or (upper_structural and row2_events > 0);
+}
+fn computedEndpoint(endpoint: ?f64) bool {
+    const value = endpoint orelse return false;
+    return std.math.isFinite(value) and value != 0;
+}
+// M9 writes one warning for the whole step, whatever the number of tables,
+// strata or BY groups with noninteger frequencies; integer tables in the same
+// step keep their exact results. The wording depends on the requested
+// statistics (29 M9 steps): Fisher alone has its own text, any statistic
+// with exact confidence limits adds "and confidence limits".
+fn warnFractional(d: *diag.Diagnostics, families: parse.Families, warned: *bool) diag.Error!void {
+    if (warned.*) return;
+    warned.* = true;
+    if (families.count() == 1 and families.contains(.fisher))
+        return d.report(.warning, 0, "Fisher's exact test cannot be computed when there are noninteger frequencies.", .{});
+    const limits = families.contains(.oddsratio) or families.contains(.relrisk) or families.contains(.riskdiff) or
+        families.contains(.comor) or families.contains(.binomial) or families.contains(.measures);
+    try d.report(.warning, 0, "Exact p-values{s} cannot be computed when there are noninteger frequencies.", .{if (limits) " and confidence limits" else ""});
 }
 
 pub const Tables = struct {
@@ -251,26 +368,85 @@ pub const Tables = struct {
     barnard: ?exec.Barnard = null,
     relative_risk: [2]?@import("freq_risk.zig").Interval = @splat(null),
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
+    /// Exact noninferiority, superiority and equivalence tests of a binomial
+    /// proportion: the caller lists them in the tables of those analyses.
+    binomial_tests: ?@import("freq_risk_render.zig").BinomialExact = null,
+    /// Exact binomial test of a one-way table.
+    binomial: ?@import("freq_exact_distribution.zig").Probabilities = null,
+    /// Exact rows that belong inside the table of the asymptotic test
+    /// (trend, Jonckheere-Terpstra); the caller hands them to that table.
+    inline_rows: std.EnumArray(parse.Family, ?[]const u8) = .initFill(null),
+    /// Exact p-values of the agreement tests (McNemar or symmetry, kappa,
+    /// weighted kappa) as columns of their test tables, with the separate
+    /// listing kept for a test whose table is not listed.
+    inline_cols: std.EnumArray(parse.Family, ?@import("freq_stratified_render.zig").ExactCols) = .initFill(null),
+    apart: std.EnumArray(parse.Family, []const u8) = .initFill(""),
+    /// Monte Carlo estimates of a test whose table the caller lists (the
+    /// measures, trend, Jonckheere-Terpstra, agreement and one-way
+    /// chi-square tests): SAS lists them after that table, as `<name>MC`.
+    /// `apart` holds the titled listing for a test without its table.
+    mc: std.EnumArray(parse.Family, ?[]const u8) = .initFill(null),
+    /// Length of the exact chi-square tables (Pearson, likelihood ratio,
+    /// Mantel-Haenszel, Fisher), which open the text `render` appends: SAS
+    /// lists them after the chi-square table, before the measures.
+    chi_len: usize = 0,
 };
-pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
+/// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
+/// null when the exact computation produced none.
+pub fn oneWayRows(a: A, tables: Tables, family: parse.Family, options: parse.Options) diag.Error!?@import("freq_tests_render.zig").ExactRows {
+    const p = tables.exact_tests.get(family) orelse {
+        // A Monte Carlo test: the estimates follow the table.
+        return if (tables.mc.get(family)) |estimates| .{ .p = null, .estimates = estimates } else null;
+    };
+    return .{
+        .p = try renderers.probability(a, p.two_sided, options.pformat),
+        .point = if (options.point) try renderers.probability(a, p.point, options.pformat) else null,
+        .midp = if (options.midp) try renderers.probability(a, @max(0, p.two_sided - p.point / 2), options.pformat) else null,
+    };
+}
+/// Position of a measure with an exact test among the TEST statement
+/// measures (gamma, tau-b, tau-c, Somers' D C|R and R|C, Pearson, Spearman).
+pub fn measureIndex(f: parse.Family) ?usize {
+    return switch (f) {
+        .kentb => 1,
+        .stutc => 2,
+        .smdcr => 3,
+        .smdrc => 4,
+        .pcorr => 5,
+        .scorr => 6,
+        else => null,
+    };
+}
+pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, warnings: *StepWarnings, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
     var limits: Tables = .{};
     if (req.exact.families.count() == 0) return limits;
     var total: f64 = 0;
     for (scored.matrix.counts) |v| total += v;
     if (total == 0) return limits;
     const m = matrix(scored, one);
-    // M9 advances a single stream between distinct simulated tests. The four
-    // concordance coefficients have the same conditional ordering at fixed
-    // margins and reuse one sample. PCORR and SCORR follow it. A combined
-    // MHCHI/PCORR/TREND request visits the correlation before the trend test.
+    // M9 advances a single stream between distinct simulated tests, in the
+    // order of its listing: the chi-square tests, Fisher, the measures, the
+    // trend and Jonckheere-Terpstra tests, then the agreement tests (displayed
+    // seeds of ten combined SAS 9.4 M9 requests). The four concordance
+    // coefficients have the same conditional ordering at fixed margins and
+    // reuse one sample.
     const mc_order = [_]parse.Family{
-        .pchi,    .lrchi, .mhchi, .fisher, .jt,    .mcnem,    .symmetry, .kappa,    .wtkappa,   .kentb,
-        .stutc,   .smdcr, .smdrc, .pcorr,  .scorr, .trend,    .barnard,  .binomial, .oddsratio, .riskdiff,
-        .relrisk, .comor, .eqor,  .agree,  .chisq, .measures,
+        .pchi,    .lrchi, .mhchi, .fisher,   .kentb, .stutc,    .smdcr,   .smdrc,    .pcorr,     .scorr,
+        .trend,   .jt,    .mcnem, .symmetry, .kappa, .wtkappa,  .barnard, .binomial, .oddsratio, .riskdiff,
+        .relrisk, .comor, .eqor,  .agree,    .chisq, .measures,
     };
     const order = &mc_order;
     var concordance_seed: ?u64 = null;
+    const out_start = out.items.len;
+    var chi_listed = false;
     for (order) |requested_family| {
+        switch (requested_family) {
+            .pchi, .lrchi, .mhchi, .fisher => {},
+            else => if (!chi_listed) {
+                chi_listed = true;
+                limits.chi_len = out.items.len - out_start;
+            },
+        }
         if (!req.exact.families.contains(requested_family)) continue;
         const concordance = switch (requested_family) {
             .kentb, .stutc, .smdcr, .smdrc => true,
@@ -300,10 +476,14 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
         if (req.risk.difference) |rd| {
             c.norisks = rd.norisks;
         }
+        if (f == .oddsratio and !fractionalCounts(m.counts) and oddsRatioMarginTooLarge(m)) {
+            try d.report(.warning, 0, "To compute exact confidence limits for the odds ratio, the row/column sums cannot exceed 2147483647.", .{});
+            continue;
+        }
         const result = runFamily(a, m, f, c) catch |err| {
             if (err == error.OutOfMemory) return err;
             if (fractionalCounts(m.counts)) {
-                try warnFractional(d, f);
+                try warnFractional(d, req.exact.families, &warnings.fractional);
                 continue;
             }
             return d.fail(error.ExecError, 0, "PROC FREQ EXACT {s}: invalid counts, scores, or reference distribution", .{@tagName(f)});
@@ -344,13 +524,43 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     else => null,
                 } else null;
                 if (comparison) |test_value| {
-                    try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                    // The caller lists a one-way exact p-value in the table
+                    // of the asymptotic test (`oneWayRows`).
+                    if (!one) try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                } else if ((f == .mcnem or f == .symmetry or f == .kappa or f == .wtkappa) and !one) {
+                    const directional = f == .kappa or f == .wtkappa;
+                    const tail = if (directional) p.one_sided else p.two_sided;
+                    limits.inline_cols.set(f, .{
+                        .one_sided = if (directional) try renderers.probability(a, p.one_sided, options.pformat) else null,
+                        .right = p.right_sided,
+                        .point = if (options.point) try renderers.probability(a, p.point, options.pformat) else null,
+                        .midp = if (options.midp) try renderers.probability(a, @max(0, tail - p.point / 2), options.pformat) else null,
+                        .two_sided = try renderers.probability(a, p.two_sided, options.pformat),
+                    });
+                    var apart: Out = .empty;
+                    try renderers.testResult(a, &apart, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
+                    limits.apart.set(f, apart.items);
+                } else if (measureIndex(f) != null and !one) {
+                    const symbol = parse.directionalSymbol(f).?;
+                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, symbol, try std.fmt.allocPrint(a, "Two-sided Pr >= |{s}|", .{symbol}), options, 25, 9));
+                } else if (f == .trend or f == .jt) {
+                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, if (f == .jt) "JT" else "Z", if (f == .jt) "Two-sided Pr >= |JT - Mean|" else "Two-sided Pr >= |Z|", options, 27, 10));
                 } else try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
+                // ODS objects of the exact chi-square tests (SAS 9.4 M9). A
+                // one-way exact test continues the table of its asymptotic test.
+                const ods_marks = @import("../ods_listing.zig");
+                if (!one or comparison == null) switch (f) {
+                    .pchi => try ods_marks.object(a, out, if (one) "OneWayChiSq" else "PearsonChiSq"),
+                    .lrchi => try ods_marks.object(a, out, if (one) "OneWayLRChiSq" else "LRChiSq"),
+                    .mhchi => try ods_marks.object(a, out, "MHChiSq"),
+                    else => {},
+                };
             },
             .fisher => |r| {
                 const fisher = renderers.Fisher{ .first_cell = r.first_cell, .table_probability = r.table_probability, .left = if (r.cell_tails) |t| t.left else null, .right = if (r.cell_tails) |t| t.right else null, .p = r.probabilities.two_sided, .point = r.probabilities.point };
                 limits.fisher = fisher;
                 try renderers.fisher(a, out, fisher, options);
+                try @import("../ods_listing.zig").object(a, out, "FishersExact");
             },
             .monte_carlo => |simulation| {
                 if (simulation.table_probability) |p| limits.fisher_table_probability = p;
@@ -388,11 +598,63 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     simulation_seed.* = final_seed;
                     if (concordance) concordance_seed = family_seed;
                 }
-                try renderers.monteCarlo(a, out, f, title(f), simulation.table_probability, report, displayed_seed, options, req.stratified.agreement.restore);
+                // SAS 9.4 M9 lists the estimates after the table of the
+                // asymptotic test, as an object of their own (`<name>MC`).
+                const restore = req.stratified.agreement.restore;
+                const ods_marks = @import("../ods_listing.zig");
+                var estimates: Out = .empty;
+                try renderers.monteCarloTable(a, &estimates, f, report, displayed_seed, options, restore);
+                const comparison: ?@import("freq_tests.zig").Test = if (one) null else if (asymptotic.chi_square) |g| switch (f) {
+                    .pchi => g.pearson,
+                    .lrchi => g.likelihood_ratio,
+                    .mhchi => g.mantel_haenszel,
+                    else => null,
+                } else null;
+                const hosted = switch (f) {
+                    .pchi, .lrchi => one and asymptotic.goodness_of_fit != null,
+                    .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .trend, .jt => !one,
+                    .kappa, .wtkappa, .symmetry => !one and !restore,
+                    else => false,
+                };
+                if (comparison) |test_value| {
+                    try renderers.chiSquare(a, out, title(f), test_value, null, options);
+                    try ods_marks.object(a, out, switch (f) {
+                        .pchi => "PearsonChiSq",
+                        .lrchi => "LRChiSq",
+                        else => "MHChiSq",
+                    });
+                    try out.appendSlice(a, estimates.items);
+                    try ods_marks.object(a, out, switch (f) {
+                        .pchi => "PearsonChiSqMC",
+                        .lrchi => "LRChiSqMC",
+                        else => "MHChiSqMC",
+                    });
+                } else if (f == .fisher and !one) {
+                    try renderers.fisherSimulated(a, out, simulation.table_probability, options);
+                    try ods_marks.object(a, out, "FishersExact");
+                    try out.appendSlice(a, estimates.items);
+                    try ods_marks.object(a, out, "FishersExactMC");
+                } else if (hosted) {
+                    limits.mc.set(f, estimates.items);
+                    var apart: Out = .empty;
+                    try renderers.monteCarlo(a, &apart, f, title(f), simulation.table_probability, report, displayed_seed, options, restore);
+                    limits.apart.set(f, apart.items);
+                } else try renderers.monteCarlo(a, out, f, title(f), simulation.table_probability, report, displayed_seed, options, restore);
             },
             .binomial => |b| {
-                try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
-                if (req.risk.binomial) |request| try binomialHypotheses(a, out, request, try @import("freq_exact.zig").integerCount(m.counts[c.event_index]), try @import("freq_exact.zig").integerCount(total), c);
+                limits.binomial = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .right_sided = b.one_sided == b.tails.right, .tables = 0 };
+                // The exact p-values are rows of the test of H0: p = p0
+                // (SAS 9.4 M9 BinomialTest); the caller lists the separate
+                // block when that table is not there.
+                limits.inline_rows.set(.binomial, try renderers.inlineRows(a, limits.binomial.?, "P", "Two-sided = 2 * One-sided", options, 26, 12));
+                var apart: Out = .empty;
+                defer limits.apart.set(.binomial, apart.items);
+                try renderers.testResult(a, &apart, title(f), .{ .complete = .{ .probabilities = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .tables = 0 }, .directional = true, .two_doubled = true, .right_sided = b.one_sided == b.tails.right } }, options);
+                if (req.risk.binomial) |request| {
+                    const events = try @import("freq_exact.zig").wideCount(m.counts[c.event_index]);
+                    const trials = try @import("freq_exact.zig").wideCount(total);
+                    if (options.pformat == .default) limits.binomial_tests = try binomialHypotheses(a, out, request, events, trials, c) else try binomialHypothesesApart(a, out, request, events, trials, c);
+                }
             },
             .interval => |ci| {
                 limits.odds_ratio = ci;
@@ -400,6 +662,7 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                 const estimate = try risk.ratio(.{ .cells = m.counts[0..4].* }, .first, .odds_ratio, c.alpha, .wald, true);
                 var listing: Out = .empty;
                 try renderers.oddsRatio(a, &listing, estimate, ci, c.alpha);
+                try @import("../ods_listing.zig").object(a, &listing, "OddsRatioExactCL");
                 limits.odds_listing = listing.items;
             },
             .risk_intervals => |r| {
@@ -411,7 +674,11 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                         try d.report(.note, 0, "Exact {s} computations were terminated when time exceeded MAXTIME={d}.", .{ if (f == .riskdiff) "risk difference" else "relative risk", limit });
                         noted = true;
                     };
-                    if (column) |ci| try interval(a, out, try std.fmt.allocPrint(a, "{s} (Column {d})", .{ title(f), i + 1 }), ci, c.alpha);
+                    if (column) |ci| {
+                        if (f == .relrisk and (computedLimit(ci) or
+                            (req.exact.relrisk.method == .noscore and noscoreStructuralDiffers(ci, m.counts[i], m.counts[2 + i]))))
+                            try warnRelRiskLimits(d, warnings);
+                    }
                 }
             },
             .barnard => |b| {
@@ -426,7 +693,169 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
     return limits;
 }
 
-pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64) diag.Error!@import("ods_freq_exact_strata.zig").Results {
+/// The risk report with the exact limits of the EXACT statement in their
+/// SAS 9.4 M9 places:
+/// - the exact limits of the risk difference are the "Difference" row of the
+///   exact limits in the column's risk table (RiskDiffCol1, RiskDiffCol2);
+/// - a CL=EXACT row of the limits tables (PdiffCLs, RelativeRiskCLs,
+///   OddsRatioCLs) is named after the method ("Exact", "Exact (Score)",
+///   "Exact (Score2)"), and dropped when the limits were not computed;
+/// - without CL=EXACT the odds ratio and the relative risk have tables of
+///   their own (OddsRatioExactCL, RelRisk1ExactCL, RelRisk2ExactCL), listed
+///   after the plain odds ratio and relative risks, each before the limits
+///   table and tests of its statistic.
+pub fn placeRiskLimits(a: A, d: *diag.Diagnostics, report: @import("freq_risk_render.zig").Report, limits: Tables, req: anytype, counts: []const f64) diag.Error!@import("freq_risk_render.zig").Report {
+    const rr = @import("freq_risk_render.zig");
+    const risk = @import("freq_risk.zig");
+    if (report.binomial != null) return report;
+    var difference_listed = [2]bool{ false, false };
+    const methodLabel = struct {
+        fn of(method: parse.Method) []const u8 {
+            return switch (method) {
+                .noscore => "Exact",
+                .score => "Exact (Score)",
+                .score2 => "Exact (Score2)",
+            };
+        }
+    }.of;
+    var sections: std.ArrayList(rr.Section) = .empty;
+    var cl_exact = [2]bool{ false, false }; // odds ratio, relative risk
+    for (report.sections) |original| {
+        var section = original;
+        inline for (.{ "Column 1 Exact Risk Confidence Limits", "Column 2 Exact Risk Confidence Limits" }, 0..) |name, col| {
+            if (std.mem.eql(u8, section.title, name)) if (limits.difference[col]) |ci| {
+                const rows = try a.alloc(rr.Row, section.rows.len + 1);
+                @memcpy(rows[0..section.rows.len], section.rows);
+                rows[section.rows.len] = .{ .label = "Difference", .values = .{ ci.lower, ci.upper, null, null, null } };
+                section.rows = rows;
+                difference_listed[col] = true;
+                section.note = switch (req.exact.riskdiff.method) {
+                    .score => "Exact confidence limits for the risk difference are based on a score statistic.",
+                    .score2 => "Exact confidence limits for the risk difference are based on a two-sided score test.",
+                    .noscore => "",
+                };
+            };
+        }
+        const kind: ?usize = for ([_][]const u8{ "PdiffCLs", "OddsRatioCLs", "RelativeRiskCLs" }, 0..) |object, i| {
+            if (std.mem.eql(u8, section.object, object)) break i;
+        } else null;
+        if (kind) |which| {
+            var rows: std.ArrayList(rr.Row) = .empty;
+            for (section.rows) |row| {
+                if (!std.mem.eql(u8, row.label, rr.exact_row)) {
+                    try rows.append(a, row);
+                    continue;
+                }
+                const second = switch (which) {
+                    0 => std.mem.indexOf(u8, section.subtitle, "Column 2") != null,
+                    2 => if (req.risk.relative_risk) |r| r.column == 1 else false,
+                    else => false,
+                };
+                const found: ?risk.Interval = switch (which) {
+                    0 => limits.difference[@intFromBool(second)],
+                    1 => if (limits.odds_ratio) |ci| risk.Interval{ .lower = ci.lower, .upper = ci.upper } else null,
+                    else => limits.relative_risk[@intFromBool(second)],
+                };
+                const ci = found orelse continue;
+                if (which == 0) difference_listed[@intFromBool(second)] = true else cl_exact[which - 1] = true;
+                try rows.append(a, .{ .label = switch (which) {
+                    0 => methodLabel(req.exact.riskdiff.method),
+                    1 => "Exact",
+                    else => methodLabel(req.exact.relrisk.method),
+                }, .values = .{ ci.lower, ci.upper, null, null, null } });
+            }
+            if (rows.items.len == 0) {
+                // No limits are left: the table goes, with the estimate
+                // listed for it.
+                if (sections.items.len > 0 and sections.items[sections.items.len - 1].object.len == 0 and std.mem.eql(u8, sections.items[sections.items.len - 1].title, "Risk Estimates")) _ = sections.pop();
+                continue;
+            }
+            section.rows = rows.items;
+        }
+        try sections.append(a, section);
+    }
+    for (limits.difference, difference_listed) |ci, listed| if (ci != null and !listed)
+        return d.fail(error.ExecError, 0, "PROC FREQ: exact risk difference limits have no table to be listed in", .{});
+    // The tables of the exact limits. A statistic's tables start with the
+    // "Risk Estimates" section listed for its limits table.
+    var relrisk_tables: Out = .empty;
+    if (!cl_exact[1] and counts.len == 4) for (limits.relative_risk, 0..) |maybe, col| if (maybe) |ci| {
+        const estimate = try risk.ratio(.{ .cells = counts[0..4].* }, if (col == 0) .first else .second, .relative_risk, req.statistics.alpha, .wald, true);
+        try renderers.ratioLimits(a, &relrisk_tables, try std.fmt.allocPrint(a, "Relative Risk (Column {d})", .{col + 1}), "Relative Risk", estimate, .{ .lower = ci.lower orelse std.math.nan(f64), .upper = ci.upper orelse std.math.nan(f64) }, req.statistics.alpha);
+        // The column 2 table names the score statistic under METHOD=SCORE2
+        // as well (SAS 9.4 M9, eight tables).
+        switch (req.exact.relrisk.method) {
+            .score => try relrisk_tables.appendSlice(a, "\nExact confidence limits are based on a score statistic.\n"),
+            .score2 => try relrisk_tables.appendSlice(a, if (col == 0) "\nExact confidence limits are based on a two-sided score test.\n" else "\nExact confidence limits are based on a score statistic.\n"),
+            .noscore => {},
+        }
+        try @import("../ods_listing.zig").object(a, &relrisk_tables, if (col == 0) "RelRisk1ExactCL" else "RelRisk2ExactCL");
+    };
+    const odds_tables: []const u8 = if (cl_exact[0]) "" else limits.odds_listing;
+    var placed: std.ArrayList(rr.Section) = .empty;
+    var odds_placed = odds_tables.len == 0;
+    var relrisk_placed = relrisk_tables.items.len == 0;
+    for (sections.items, 0..) |section, i| {
+        if (section.late and !std.mem.eql(u8, section.object, "RelativeRisks")) {
+            // The object this section belongs to.
+            var owner = section.object;
+            if (owner.len == 0 and i + 1 < sections.items.len) owner = sections.items[i + 1].object;
+            if (!odds_placed) {
+                try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = odds_tables });
+                odds_placed = true;
+            }
+            if (!relrisk_placed and !std.mem.eql(u8, owner, "OddsRatioCLs")) {
+                try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = relrisk_tables.items });
+                relrisk_placed = true;
+            }
+        }
+        try placed.append(a, section);
+    }
+    if (!odds_placed) try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = odds_tables });
+    if (!relrisk_placed) try placed.append(a, .{ .title = "", .columns = &.{}, .rows = &.{}, .late = true, .raw = relrisk_tables.items });
+    var result = report;
+    result.sections = placed.items;
+    return result;
+}
+
+/// Listing of the stratified exact results inside the summary statistics
+/// (SAS 9.4 M9): Zelen's test joins the Breslow-Day test in one table
+/// (EqualOddsRatios, `homogeneity`), and the common odds ratio has a limits
+/// table and a test table (CommonOddsRatioCL, CommonOddsRatioTest, `common`).
+/// A text is empty when the summary cannot hold it; `renderStrataApart`
+/// then lists the result in the older separate form.
+pub const StrataListing = struct { homogeneity: []const u8 = "", common: []const u8 = "" };
+pub fn strataListing(a: A, results: @import("ods_freq_exact_strata.zig").Results, report: @import("freq_stratified_execute.zig").Report, req: anytype) diag.Error!StrataListing {
+    var listing: StrataListing = .{};
+    const ods_marks = @import("../ods_listing.zig");
+    if (req.stratified.cmh == 0 or report.matrices.len == 0 or report.negative_weights) return listing;
+    if (results.zelen) |z| if (report.breslow_day) |bd| if (!req.stratified.bdt) {
+        var out: Out = .empty;
+        try out.appendSlice(a, "\nTests for Homogeneity\nof Odds Ratios\n------------------------------\n");
+        const t = bd.unadjusted;
+        try out.appendSlice(a, try std.fmt.allocPrint(a, "{s:<27}{s:>10}\n{s:<27}{d:>10}\n{s:<27}{s:>10}\n", .{ "Breslow-Day Chi-Square", try std.fmt.allocPrint(a, "{d:.4}", .{t.statistic}), "DF", t.df, "Pr > ChiSq", try renderers.probability(a, t.p, .default) }));
+        var rows: Out = .empty;
+        try renderers.zelenRows(a, &rows, z, req.exact);
+        try out.appendSlice(a, rows.items);
+        try ods_marks.object(a, &out, "EqualOddsRatios");
+        listing.homogeneity = out.items;
+    };
+    if (results.common) |c| if (report.ratios.len > 0) if (report.ratios[0].mh) |mh| {
+        var out: Out = .empty;
+        try renderers.commonOddsLimits(a, &out, c, mh.value, mh.lower, mh.upper, req.statistics.alpha);
+        try ods_marks.object(a, &out, "CommonOddsRatioCL");
+        try renderers.commonOddsTest(a, &out, c, req.exact);
+        try ods_marks.object(a, &out, "CommonOddsRatioTest");
+        listing.common = out.items;
+    };
+    return listing;
+}
+/// The separate listing of the results `strataListing` could not place.
+pub fn renderStrataApart(a: A, out: *Out, results: @import("ods_freq_exact_strata.zig").Results, listing: StrataListing, req: anytype) diag.Error!void {
+    if (listing.common.len == 0) if (results.common) |r| try renderers.commonOdds(a, out, r, req.statistics.alpha, req.exact);
+    if (listing.homogeneity.len == 0) if (results.zelen) |r| try renderers.zelen(a, out, r, req.exact);
+}
+pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, req: anytype, seed: u64, warnings: *StepWarnings) diag.Error!@import("ods_freq_exact_strata.zig").Results {
     var tables: @import("ods_freq_exact_strata.zig").Results = .{};
     if (!req.exact.families.contains(.comor) and !req.exact.families.contains(.eqor)) return tables;
     const n = tab.dimensions.len;
@@ -461,19 +890,17 @@ pub fn renderStrata(a: A, d: *diag.Diagnostics, out: *Out, tab: *model.Table, re
                 if (fractionalCounts(m.counts)) break true;
             } else false;
             if (!fractional) return d.fail(error.ExecError, 0, "PROC FREQ EXACT: invalid stratified reference distribution", .{});
-            try warnFractional(d, f);
+            try warnFractional(d, req.exact.families, &warnings.fractional);
             continue;
         };
         switch (result) {
             .common_odds => |r| {
                 tables.common = r;
-                try renderers.commonOdds(a, out, r, req.statistics.alpha, req.exact);
             },
             // SAS families.sas: with a fixed extreme sum the conditioned
             // reference set has only one outcome; Zelen is not displayed.
             .zelen => |r| if (r.tables > 1) {
                 tables.zelen = r;
-                try renderers.zelen(a, out, r, req.exact);
             },
             .exhausted => {
                 try d.report(.warning, 0, "PROC FREQ EXACT: stratified resource limit reached", .{});
@@ -534,11 +961,11 @@ test "STAT-FREQ-013 public JT ordering scores tails and captured inapplicability
             try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
             const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
             const expected = if (std.mem.eql(u8, order, "data"))
-                "Jonckheere-Terpstra Test One-sided Pr >= Statistic 0.0500 Point Pr = Statistic 0.0500 Two-sided Pr >= |Statistic| 0.0667 " ++
-                    "Jonckheere-Terpstra Test Statistic 10.0000 Z 2.0074 One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 Sample Size = 6"
+                "Jonckheere-Terpstra Test ------------------------------------- Statistic (JT) 10.0000 Z 2.0074 Asymptotic Test One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
+                    "Exact Test One-sided Pr >= JT 0.0500 Point Pr = JT 0.0500 Two-sided Pr >= |JT - Mean| 0.0667 Sample Size = 6"
             else
-                "Jonckheere-Terpstra Test One-sided Pr <= Statistic 0.0500 Point Pr = Statistic 0.0500 Two-sided Pr >= |Statistic| 0.0667 " ++
-                    "Jonckheere-Terpstra Test Statistic 1.0000 Z -2.0074 One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 Sample Size = 6";
+                "Jonckheere-Terpstra Test ------------------------------------- Statistic (JT) 1.0000 Z -2.0074 Asymptotic Test One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
+                    "Exact Test One-sided Pr <= JT 0.0500 Point Pr = JT 0.0500 Two-sided Pr >= |JT - Mean| 0.0667 Sample Size = 6";
             try check(expected, out[start..]);
         }
     }
@@ -546,7 +973,7 @@ test "STAT-FREQ-013 public JT ordering scores tails and captured inapplicability
     var d = diag.Diagnostics.init(a);
     const out = try central.run("proc freq data=d; weight w; tables r*c / jt noprint; run;", &d);
     const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
-    try check("Jonckheere-Terpstra Test Statistic 2.0000 Z 0.0000 One-sided Pr < Z 0.5000 Two-sided Pr > |Z| 1.0000 Sample Size = 4", out[start..]);
+    try check("Jonckheere-Terpstra Test ------------------------------------- Statistic 2.0000 Z 0.0000 One-sided Pr < Z 0.5000 Two-sided Pr > |Z| 1.0000 Sample Size = 4", out[start..]);
     try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
 
     // Negative WEIGHT counts exclude inference (S154 physical pp.3157-3158).
@@ -722,7 +1149,7 @@ test "binomial hypothesis tail calculations respect the deadline after computing
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         var out: Out = .empty;
-        try binomialHypotheses(arena.allocator(), &out, request, 8, 8, config_with_clock);
+        try std.testing.expect((try binomialHypotheses(arena.allocator(), &out, request, 8, 8, config_with_clock)) == null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, "resource limit") != null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, " Analysis") == null);
     }
@@ -767,9 +1194,11 @@ test "directional exact tests retain the sign of the statistic when inclusive ta
         var d = diag.Diagnostics.init(a);
         const out = try h.run("proc freq data=d; weight w / zeros; tables r*c / scores=table noprint; exact pcorr trend / point; run;", &d);
         try std.testing.expect(!d.hasErrors());
-        for ([_][]const u8{ "Cochran-Armitage Trend Test", "Pearson Correlation Coefficient" }, [_]bool{ above, !above }) |title_text, right| {
-            const label = try std.fmt.allocPrint(a, "{s}\n\nOne-sided Pr {s}= Statistic", .{ title_text, if (right) ">" else "<" });
-            const offset = std.mem.indexOf(u8, out, label) orelse return error.TestExpectedEqual;
+        // The exact rows are inside the test tables, named by the statistic.
+        for ([_][]const u8{ "Cochran-Armitage Trend Test", "Pearson Correlation Coefficient" }, [_][]const u8{ "Z", "r" }, [_]bool{ above, !above }) |title_text, symbol, right| {
+            const table = std.mem.indexOf(u8, out, title_text) orelse return error.TestExpectedEqual;
+            const label = try std.fmt.allocPrint(a, "One-sided Pr {s}=  {s}", .{ if (right) ">" else "<", symbol });
+            const offset = std.mem.indexOfPos(u8, out, table, label) orelse return error.TestExpectedEqual;
             const value = std.mem.sliceTo(out[offset + label.len ..], '\n');
             try std.testing.expectEqualStrings("0.6667", std.mem.trim(u8, value, " "));
         }
@@ -1040,7 +1469,9 @@ test "public EXACT zero margins retain agreement and fractional frequencies reta
     try std.testing.expect(std.mem.indexOf(u8, out, "Fisher's Exact Test") == null);
     try std.testing.expect(std.mem.indexOf(u8, out, "McNemar's Test") != null);
     const weighted = try h.run("proc freq data=d; weight w / zeros; tables r*c / noprint; exact wtkappa; run;", &d);
-    try std.testing.expect(std.mem.indexOf(u8, weighted, "Simple Kappa Coefficient") != null);
+    // SAS 9.4 M9 lists no exact test for EXACT WTKAPPA alone on a 2x2 table.
+    try std.testing.expect(std.mem.indexOf(u8, weighted, "Kappa Statistics") != null);
+    try std.testing.expect(std.mem.indexOf(u8, weighted, "Pr >= Statistic") == null);
     try std.testing.expect(std.mem.indexOf(u8, weighted, "Weighted Kappa Coefficient") == null);
     var fractional = try Harness.init(a, &.{ 1.4, 2, 3, 1.6 }, 2);
     var warnings = diag.Diagnostics.init(a);
@@ -1160,11 +1591,12 @@ test "public CL EXACT requires the statement and does not override its column de
     try std.testing.expect(std.mem.indexOf(u8, alone, "4.7229") == null);
     var d = diag.Diagnostics.init(a);
     const out = try h.run("proc freq data=d; weight w; tables r*c / riskdiff(column=2 cl=exact) relrisk(column=2 cl=exact) oddsratio(cl=exact) noprint; exact riskdiff relrisk oddsratio; run;", &d);
-    for ([_][]const u8{ "Risk Difference (Column 1)", "Risk Difference (Column 2)", "Relative Risk (Column 1)", "-0.9363", "-0.3017", "0.0118", "1.7874", "4.7229" }) |value| try std.testing.expect(std.mem.indexOf(u8, out, value) != null);
-    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "column 2 relrisk") != null);
+    for ([_][]const u8{ "Column 1 Exact Risk Confidence Limits", "Column 2 Exact Risk Confidence Limits", "Exact (Score)", "Relative Risk (Column 1)", "-0.9363", "-0.3017", "0.0118", "1.7874", "4.7229" }) |value| try std.testing.expect(std.mem.indexOf(u8, out, value) != null);
+    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "column 2 relative risk") != null);
     const norisks = try h.run("proc freq data=d; weight w; tables r*c / riskdiff(norisks cl=exact) noprint; exact riskdiff; run;", &d);
-    try std.testing.expect(std.mem.indexOf(u8, norisks, "Risk Difference (Column 1)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, norisks, "Risk Difference (Column 2)") == null);
+    try std.testing.expect(std.mem.indexOf(u8, norisks, "Exact (Score)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, norisks, "Column 1 (") != null);
+    try std.testing.expect(std.mem.indexOf(u8, norisks, "Column 2 (") == null);
 }
 
 test "public BINOMIAL Blaker limits match SAS interior boundaries and fractional omission" {

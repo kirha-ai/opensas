@@ -1,0 +1,10 @@
+# corpus assertions
+svg-count 4
+svg-has 1 data-kind="riskdiffplot"
+svg-has 2 data-kind="oddsratioplot"
+svg-has 3 data-kind="relriskplot"
+svg-has 4 data-kind="kappaplot"
+log-row Path: Freq.Table1.RiskDiffPlot
+log-row Path: Freq.Table1.ORPlot
+log-row Path: Freq.Table1.RelRiskPlot
+log-row Path: Freq.Table1.KappaPlot

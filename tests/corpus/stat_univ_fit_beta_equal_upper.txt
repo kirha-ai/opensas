@@ -1,2 +1,8 @@
 # corpus assertions
-stderr-count 1 UNIVARIATE: sample is outside the distribution support or fit is degenerate
+# SAS 9.4 M9 log for this request shape: the ERROR line and two NOTEs, the
+# curve is omitted and the step goes on (the tables are still printed).
+stderr-count 1 ERROR: The largest value of x is greater than or equal to the upper threshold (THETA + SIGMA) for the beta fit.
+stderr-count 1 NOTE: The beta scale parameter (SIGMA) must be greater than 1.
+stderr-count 1 NOTE: The beta curve was not drawn because estimates could not be computed for all parameters.
+stdout-count 1 Extreme Observations
+stdout-count 0 Fitted Beta Distribution

@@ -57,7 +57,7 @@ Uncertainty Coefficient Symmetric       0.1490    0.0608     0.0299     0.2681
 
 Gamma
 ----------------------------------
-Estimate                    0.6210
+Gamma                       0.6210
 ASE                         0.1234
 95% Lower Conf Limit        0.3790
 95% Upper Conf Limit        0.8629
@@ -71,12 +71,12 @@ Two-sided Pr > |Z|          <.0001
 
 Kendall's Tau-b
 ----------------------------------
-Estimate                    0.4420
+Tau-b                       0.4420
 ASE                         0.1002
 95% Lower Conf Limit        0.2457
 95% Upper Conf Limit        0.6384
 
-Test of H0: Kendall's Tau-b = 0
+Test of H0: Tau-b = 0
 
 ASE under H0                0.1020
 Z                           4.3327
@@ -85,12 +85,12 @@ Two-sided Pr > |Z|          <.0001
 
 Stuart's Tau-c
 ----------------------------------
-Estimate                    0.4353
+Tau-c                       0.4353
 ASE                         0.1005
 95% Lower Conf Limit        0.2384
 95% Upper Conf Limit        0.6322
 
-Test of H0: Stuart's Tau-c = 0
+Test of H0: Tau-c = 0
 
 ASE under H0                0.1005
 Z                           4.3327
@@ -99,7 +99,7 @@ Two-sided Pr > |Z|          <.0001
 
 Somers' D C|R
 ----------------------------------
-Estimate                    0.4386
+Somers' D C|R               0.4386
 ASE                         0.1002
 95% Lower Conf Limit        0.2422
 95% Upper Conf Limit        0.6350
@@ -113,7 +113,7 @@ Two-sided Pr > |Z|          <.0001
 
 Somers' D R|C
 ----------------------------------
-Estimate                    0.4455
+Somers' D R|C               0.4455
 ASE                         0.1004
 95% Lower Conf Limit        0.2487
 95% Upper Conf Limit        0.6423
@@ -125,28 +125,28 @@ Z                           4.3327
 One-sided Pr > Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Pearson Correlation
+Pearson Correlation Coefficient
 ----------------------------------
-Estimate                    0.4802
+Correlation                 0.4802
 ASE                         0.1057
 95% Lower Conf Limit        0.2730
 95% Upper Conf Limit        0.6874
 
-Test of H0: Pearson Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1200
 Z                           4.0008
 One-sided Pr > Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Spearman Correlation
+Spearman Correlation Coefficient
 ----------------------------------
-Estimate                    0.4769
+Correlation                 0.4769
 ASE                         0.1063
 95% Lower Conf Limit        0.2685
 95% Upper Conf Limit        0.6853
 
-Test of H0: Spearman Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1079
 Z                           4.4188
@@ -155,12 +155,12 @@ Two-sided Pr > |Z|          <.0001
 
 Polychoric Correlation
 ----------------------------------
-Estimate                    0.5906
+Correlation                 0.5906
 ASE                         0.1049
 95% Lower Conf Limit        0.3849
 95% Upper Conf Limit        0.7963
 
-Test of H0: Polychoric Correlation = 0
+Test of H0: Correlation = 0
 
 Z                           5.6278
 One-sided Pr > Z            <.0001
@@ -232,7 +232,7 @@ Uncertainty Coefficient Symmetric       0.3711    0.1763     0.0256     0.7165
 
 Gamma
 ----------------------------------
-Estimate                   -0.9412
+Gamma                      -0.9412
 ASE                         0.0707
 95% Lower Conf Limit       -1.0000
 95% Upper Conf Limit       -0.8025
@@ -246,12 +246,12 @@ Two-sided Pr > |Z|          <.0001
 
 Kendall's Tau-b
 ----------------------------------
-Estimate                   -0.6761
+Tau-b                      -0.6761
 ASE                         0.1449
 95% Lower Conf Limit       -0.9601
 95% Upper Conf Limit       -0.3922
 
-Test of H0: Kendall's Tau-b = 0
+Test of H0: Tau-b = 0
 
 ASE under H0                0.1504
 Z                          -4.4956
@@ -260,12 +260,12 @@ Two-sided Pr > |Z|          <.0001
 
 Stuart's Tau-c
 ----------------------------------
-Estimate                   -0.6667
+Tau-c                      -0.6667
 ASE                         0.1483
 95% Lower Conf Limit       -0.9573
 95% Upper Conf Limit       -0.3760
 
-Test of H0: Stuart's Tau-c = 0
+Test of H0: Tau-c = 0
 
 ASE under H0                0.1483
 Z                          -4.4956
@@ -274,7 +274,7 @@ Two-sided Pr > |Z|          <.0001
 
 Somers' D C|R
 ----------------------------------
-Estimate                   -0.6857
+Somers' D C|R              -0.6857
 ASE                         0.1450
 95% Lower Conf Limit       -0.9699
 95% Upper Conf Limit       -0.4015
@@ -288,7 +288,7 @@ Two-sided Pr > |Z|          <.0001
 
 Somers' D R|C
 ----------------------------------
-Estimate                   -0.6667
+Somers' D R|C              -0.6667
 ASE                         0.1483
 95% Lower Conf Limit       -0.9573
 95% Upper Conf Limit       -0.3760
@@ -300,28 +300,28 @@ Z                          -4.4956
 One-sided Pr < Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Pearson Correlation
+Pearson Correlation Coefficient
 ----------------------------------
-Estimate                   -0.6761
+Correlation                -0.6761
 ASE                         0.1449
 95% Lower Conf Limit       -0.9601
 95% Upper Conf Limit       -0.3922
 
-Test of H0: Pearson Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1504
 Z                          -4.4956
 One-sided Pr < Z            <.0001
 Two-sided Pr > |Z|          <.0001
 
-Spearman Correlation
+Spearman Correlation Coefficient
 ----------------------------------
-Estimate                   -0.6761
+Correlation                -0.6761
 ASE                         0.1449
 95% Lower Conf Limit       -0.9601
 95% Upper Conf Limit       -0.3922
 
-Test of H0: Spearman Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1504
 Z                          -4.4956
@@ -330,12 +330,12 @@ Two-sided Pr > |Z|          <.0001
 
 Tetrachoric Correlation
 ----------------------------------
-Estimate                   -0.8859
+Correlation                -0.8859
 ASE                         0.1095
 95% Lower Conf Limit       -1.0000
 95% Upper Conf Limit       -0.6713
 
-Test of H0: Tetrachoric Correlation = 0
+Test of H0: Correlation = 0
 
 Z                          -8.0920
 One-sided Pr < Z            <.0001

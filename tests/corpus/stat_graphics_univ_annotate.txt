@@ -1,0 +1,5 @@
+# corpus assertions
+svg-count 3
+stdout-count 1 Moments
+stderr-count 0 ERROR
+stderr-count 0 WARNING

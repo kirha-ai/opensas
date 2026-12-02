@@ -4,7 +4,7 @@
  * error DF), DFE 4 and 3 (Low MSE "."), tiny effect, zero error SS (Infty),
  * one-level effect, BY groups, per-BY-group unbalanced WARNING, and F up to
  * 6375. Invented data; tokens checked in order against SAS 9.4 runs of this
- * program (2026-11-28). */
+ * program. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;
 data n; input A B C y x @@; z=y*1000+x*37; w=y/1000; datalines;

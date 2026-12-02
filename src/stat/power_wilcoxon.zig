@@ -14,7 +14,7 @@
 //! pooled breakpoints form right-closed bins (b_{j-1}, b_j] plus a top bin,
 //! bins with no mass in either group are dropped, and each distribution's
 //! bin probabilities come from its CDF. Pooled counts 1999/1200/19/13/9/6/5
-//! and SIDES=U/L match SAS 9.4 batched runs of 2026-11-29.
+//! and SIDES=U/L match SAS 9.4 batched runs.
 //! ponytail: zero-probability ordinal values, NBINS= lists, GROUPNS=,
 //! NFRACTIONAL, forward NPERGROUP=, sample-size adjustment, identical
 //! distributions ("No solution computed") and scenario lists stay loud gaps.
@@ -397,7 +397,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
     const e = try effect(cx.arena, p1, p2, w1 / multiple, w2 / multiple);
     if (!std.math.isFinite(e.delta) or e.delta == 0) return gap(cx, line, "identical or degenerate distributions");
     // Fixed elements: supplied options in internal order, the pooled bin
-    // count, then defaults (SAS 9.4 runs of 2026-11-29).
+    // count, then defaults (SAS 9.4 runs).
     const al = cx.arena;
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(al, "The POWER Procedure\nWilcoxon-Mann-Whitney Test\n\nFixed Scenario Elements\n\nMethod O'Brien-Castelloe approximation\n");
@@ -449,7 +449,7 @@ fn weights(a: std.mem.Allocator, out: *std.ArrayList(u8), w1: f64, w2: f64) !voi
 
 test "STAT-POWER-007 WMW ordinal O'Brien-Castelloe power" {
     // Independent Python transcription of p.7915-7917 (scratch, not
-    // opensas output); SAS 9.4 batched run of 2026-11-29 lists 0.670,
+    // opensas output); SAS 9.4 batched run lists 0.670,
     // 93 per group (0.903) and 0.576 for weights 1:2 at N=90.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -469,8 +469,8 @@ test "STAT-POWER-007 WMW ordinal O'Brien-Castelloe power" {
 }
 
 test "STAT-POWER-015 WMW parametric binning and SIDES=U/L" {
-    // Expected bin counts and powers from a SAS 9.4 batched run of
-    // 2026-11-29 (NBINS=4/10 normals, binomial vs Poisson, ordinal vs
+    // Expected bin counts and powers from a SAS 9.4 batched run
+    // (NBINS=4/10 normals, binomial vs Poisson, ordinal vs
     // normal); the discrete binning is also hand-checked: binomial(.3,3)
     // quantiles at .2/.4/.6/.8 are 0 1 1 2, Poisson(2) 1 1 2 3, pooled
     // breakpoints {0,1,2,3} give 5 bins.

@@ -1,7 +1,7 @@
 /* STAT-ANOVA-003: EFFECTSIZE over 40 random BY groups (seeded RAND normal;
  * scales 1E-4..1E4, including E-notation sums of squares below 1E-5) - the
  * evidence for the column decimal rule. Tokens checked in order against the
- * SAS 9.4 listing of this program (2026-11-28). */
+ * SAS 9.4 listing of this program. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;
 data r; call streaminit(11);

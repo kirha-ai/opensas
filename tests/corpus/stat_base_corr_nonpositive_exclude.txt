@@ -1,6 +1,6 @@
 # corpus assertions
 # Listing re-pinned line by line from a SAS 9.4 run of this exact program
-# (STAT-CORRPRINT-001, 2026-11-29). Pair values SAS does not print are
+# (STAT-CORRPRINT-001). Pair values SAS does not print are
 # pinned in src/stat/corr.zig "STAT-CORRPRINT-001 pair values ...".
 next The CORR Procedure
 next 2 Variables: x y

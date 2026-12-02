@@ -1,0 +1,220 @@
+S y1 5056
+R y1 BASE 1 g=a id=1 x=10
+R y1 COMPARE 1 g=a id=1 x=10
+R y1 DIF 1 g=a id=0 x=0
+R y1 PERCENT 1 g=a id=0 x=0
+R y1 BASE 2 g=a id=2 x=20
+R y1 COMPARE 2 g=a id=2 x=21
+R y1 DIF 2 g=a id=0 x=1
+R y1 PERCENT 2 g=a id=0 x=5
+R y1 BASE 4 g=c id=1 x=40
+R y1 COMPARE 3 g=c id=1 x=40
+R y1 DIF 1 g=c id=0 x=0
+R y1 PERCENT 1 g=c id=0 x=0
+R y1 BASE 5 g=c id=2 x=50
+R y1 COMPARE 4 g=c id=3 x=50
+R y1 DIF 2 g=c id=1 x=0
+R y1 PERCENT 2 g=c id=50 x=0
+S y2 5056
+R y2 BASE 1 g=a id=1 x=10
+R y2 COMPARE 1 g=a id=1 x=10
+R y2 DIF 1 g=a id=1 x=0
+R y2 PERCENT 1 g=a id=1 x=0
+R y2 BASE 2 g=a id=2 x=20
+R y2 COMPARE 2 g=a id=2 x=21
+R y2 DIF 2 g=a id=2 x=1
+R y2 PERCENT 2 g=a id=2 x=5
+R y2 BASE 4 g=c id=1 x=40
+R y2 COMPARE 3 g=c id=1 x=40
+R y2 DIF 1 g=c id=1 x=0
+R y2 PERCENT 1 g=c id=1 x=0
+R y2 BASE 5 g=c id=2 x=50
+R y2 COMPARE 4 g=c id=3 x=50
+S y3 4416
+R y3 BASE 1 g=a id=1 x=10
+R y3 COMPARE 1 g=a id=1 x=10
+R y3 DIF 1 g=a id=0 x=0
+R y3 PERCENT 1 g=a id=0 x=0
+R y3 BASE 2 g=a id=2 x=20
+R y3 COMPARE 2 g=a id=2 x=21
+R y3 DIF 2 g=a id=0 x=1
+R y3 PERCENT 2 g=a id=0 x=5
+S y4 4736
+R y4 BASE 1 g=a id=1 x=10
+R y4 COMPARE 1 g=a id=1 x=10
+R y4 DIF 1 g=a id=0 x=0
+R y4 PERCENT 1 g=a id=0 x=0
+R y4 BASE 2 g=a id=2 x=21
+R y4 COMPARE 2 g=a id=2 x=20
+R y4 DIF 2 g=a id=0 x=-1
+R y4 PERCENT 2 g=a id=0 x=-4.761904762
+S y5 0
+R y5 BASE 1 g=a id=1 x=10
+R y5 COMPARE 1 g=a id=1 x=10
+R y5 DIF 1 g=a id=0 x=0
+R y5 PERCENT 1 g=a id=0 x=0
+R y5 BASE 2 g=a id=2 x=20
+R y5 COMPARE 2 g=a id=2 x=20
+R y5 DIF 2 g=a id=0 x=0
+R y5 PERCENT 2 g=a id=0 x=0
+R y5 BASE 3 g=b id=1 x=30
+R y5 COMPARE 3 g=b id=1 x=30
+R y5 DIF 1 g=b id=0 x=0
+R y5 PERCENT 1 g=b id=0 x=0
+R y5 BASE 4 g=c id=1 x=40
+R y5 COMPARE 4 g=c id=1 x=40
+R y5 DIF 1 g=c id=0 x=0
+R y5 PERCENT 1 g=c id=0 x=0
+R y5 BASE 5 g=c id=2 x=50
+R y5 COMPARE 5 g=c id=2 x=50
+R y5 DIF 2 g=c id=0 x=0
+R y5 PERCENT 2 g=c id=0 x=0
+S y6 40
+R y6 BASE 1 g=a id=1 x=10
+R y6 COMPARE 1 g=a id=1 x=10
+R y6 DIF 1 g=a id=0 x=0
+R y6 PERCENT 1 g=a id=0 x=0
+R y6 BASE 2 g=a id=2 x=20
+R y6 COMPARE 2 g=a id=2 x=20
+R y6 DIF 2 g=a id=0 x=0
+R y6 PERCENT 2 g=a id=0 x=0
+R y6 BASE 3 g=b id=1 x=30
+R y6 COMPARE 3 g=b id=1 x=30
+R y6 DIF 1 g=b id=0 x=0
+R y6 PERCENT 1 g=b id=0 x=0
+R y6 BASE 4 g=c id=1 x=40
+R y6 COMPARE 4 g=c id=1 x=40
+R y6 DIF 1 g=c id=0 x=0
+R y6 PERCENT 1 g=c id=0 x=0
+R y6 BASE 5 g=c id=2 x=50
+R y6 COMPARE 5 g=c id=2 x=50
+R y6 DIF 2 g=c id=0 x=0
+R y6 PERCENT 2 g=c id=0 x=0
+S m7 320
+S m8 5056
+R m8 BASE 1 g=a id=. x=10
+R m8 COMPARE 1 g=a id=. x=10
+R m8 DIF 1 g=a id=. x=0
+R m8 PERCENT 1 g=a id=. x=0
+R m8 BASE 2 g=a id=. x=20
+R m8 COMPARE 2 g=a id=. x=21
+R m8 DIF 2 g=a id=. x=1
+R m8 PERCENT 2 g=a id=. x=5
+R m8 BASE 4 g=c id=. x=40
+R m8 COMPARE 3 g=c id=. x=40
+R m8 DIF 1 g=c id=. x=0
+R m8 PERCENT 1 g=c id=. x=0
+R m8 BASE 5 g=c id=. x=50
+R m8 COMPARE 4 g=c id=. x=50
+R m8 DIF 2 g=c id=. x=0
+R m8 PERCENT 2 g=c id=. x=0
+S m3 4288
+R m3 BASE 1 g=a id=2 x=20
+R m3 COMPARE 1 g=a id=2 x=20
+R m3 DIF 1 g=a id=2 x=0
+R m3 PERCENT 1 g=a id=2 x=0
+R m3 BASE 2 g=a id=1 x=10
+R m3 COMPARE 2 g=a id=1 x=11
+R m3 DIF 2 g=a id=1 x=1
+R m3 PERCENT 2 g=a id=1 x=10
+R m3 BASE 3 g=b id=3 x=30
+R m3 COMPARE 3 g=b id=2 x=30
+R m3 BASE 4 g=b id=1 x=40
+R m3 COMPARE 4 g=b id=1 x=40
+R m3 DIF 1 g=b id=1 x=0
+R m3 PERCENT 1 g=b id=1 x=0
+S m5 0
+R m5 BASE 1 g=b id=1 x=40
+R m5 COMPARE 1 g=b id=1 x=40
+R m5 DIF 1 g=b id=0 x=0
+R m5 PERCENT 1 g=b id=0 x=0
+R m5 BASE 2 g=a id=1 x=10
+R m5 COMPARE 2 g=a id=1 x=10
+R m5 DIF 1 g=a id=0 x=0
+R m5 PERCENT 1 g=a id=0 x=0
+S d1 4288
+R d1 COMPARE 1 id=5 x=50
+R d1 BASE 1 id=4 x=40
+R d1 BASE 2 id=3 x=30
+R d1 COMPARE 2 id=3 x=30
+R d1 DIF 1 id=3 x=0
+R d1 PERCENT 1 id=3 x=0
+R d1 BASE 3 id=2 x=20
+R d1 COMPARE 3 id=2 x=21
+R d1 DIF 2 id=2 x=1
+R d1 PERCENT 2 id=2 x=5
+R d1 BASE 4 id=1 x=10
+R d1 COMPARE 4 id=1 x=10
+R d1 DIF 3 id=1 x=0
+R d1 PERCENT 3 id=1 x=0
+S n4 0
+R n4 BASE 1 id=3 x=30
+R n4 COMPARE 1 id=3 x=30
+R n4 DIF 1 id=3 x=0
+R n4 PERCENT 1 id=3 x=0
+R n4 BASE 2 id=1 x=10
+R n4 COMPARE 2 id=1 x=10
+R n4 DIF 2 id=1 x=0
+R n4 PERCENT 2 id=1 x=0
+R n4 BASE 3 id=2 x=20
+R n4 COMPARE 3 id=2 x=20
+R n4 DIF 3 id=2 x=0
+R n4 PERCENT 3 id=2 x=0
+R n4 BASE 4 id=4 x=40
+R n4 COMPARE 4 id=4 x=40
+R n4 DIF 4 id=4 x=0
+R n4 PERCENT 4 id=4 x=0
+S m1 4224
+R m1 BASE 1 id=3 x=30
+R m1 COMPARE 1 id=3 x=30
+R m1 DIF 1 id=3 x=0
+R m1 PERCENT 1 id=3 x=0
+R m1 BASE 2 id=1 x=10
+R m1 COMPARE 2 id=1 x=10
+R m1 DIF 2 id=1 x=0
+R m1 PERCENT 2 id=1 x=0
+R m1 BASE 3 id=2 x=20
+R m1 COMPARE 3 id=2 x=21
+R m1 DIF 3 id=2 x=1
+R m1 PERCENT 3 id=2 x=5
+R m1 COMPARE 4 id=4 x=40
+S m2 4160
+R m2 BASE 1 id=3 x=30
+R m2 COMPARE 1 id=3 x=30
+R m2 DIF 1 id=3 x=0
+R m2 PERCENT 1 id=3 x=0
+R m2 BASE 2 id=1 x=10
+R m2 COMPARE 2 id=1 x=10
+R m2 DIF 2 id=1 x=0
+R m2 PERCENT 2 id=1 x=0
+R m2 BASE 3 id=2 x=21
+R m2 COMPARE 3 id=2 x=20
+R m2 DIF 3 id=2 x=-1
+R m2 PERCENT 3 id=2 x=-4.761904762
+R m2 BASE 4 id=4 x=40
+S m9 4288
+R m9 BASE 1 a=1 b=2 x=10
+R m9 COMPARE 1 a=1 b=2 x=10
+R m9 DIF 1 a=1 b=2 x=0
+R m9 PERCENT 1 a=1 b=2 x=0
+R m9 BASE 2 a=1 b=1 x=20
+R m9 COMPARE 2 a=1 b=1 x=21
+R m9 DIF 2 a=1 b=1 x=1
+R m9 PERCENT 2 a=1 b=1 x=5
+R m9 BASE 3 a=2 b=5 x=30
+R m9 COMPARE 3 a=2 b=4 x=30
+S k1 192
+R k1 BASE 1 id=1 x=10
+R k1 COMPARE 1 id=1 x=10
+R k1 DIF 1 id=1 x=0
+R k1 PERCENT 1 id=1 x=0
+R k1 BASE 2 id=1 x=11
+R k1 BASE 3 id=2 x=20
+R k1 COMPARE 2 id=2 x=20
+R k1 DIF 2 id=2 x=0
+R k1 PERCENT 2 id=2 x=0
+R k1 COMPARE 3 id=2 x=22
+R k1 BASE 4 id=3 x=30
+R k1 COMPARE 4 id=3 x=30
+R k1 DIF 3 id=3 x=0
+R k1 PERCENT 3 id=3 x=0

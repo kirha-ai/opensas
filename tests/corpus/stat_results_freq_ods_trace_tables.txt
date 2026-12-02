@@ -1,0 +1,774 @@
+# corpus assertions
+stderr-count 193 Path:
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.Table1.OneWayFreqs
+log-row Name: OneWayChiSq
+log-row Label: One-Way Chi-Square Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.OneWayChiSq
+log-row Name: Binomial
+log-row Label: Binomial Proportion
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.Table1.Binomial
+log-row Name: BinomialTest
+log-row Label: Binomial Proportion Test
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.Table1.BinomialTest
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.Table1.OneWayFreqs
+log-row Name: Binomial
+log-row Label: Binomial Proportion
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.Table1.Binomial
+log-row Name: BinomialCLs
+log-row Label: Binomial Confidence Limits
+log-row Template: Base.Freq.BinomialCLs
+log-row Path: Freq.Table1.BinomialCLs
+log-row Name: BinomialTest
+log-row Label: Binomial Proportion Test
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.Table1.BinomialTest
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.Table1.OneWayFreqs
+log-row Name: Binomial
+log-row Label: Binomial Proportion
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.Table1.Binomial
+log-row Name: BinomialCLs
+log-row Label: Binomial Confidence Limits
+log-row Template: Base.Freq.BinomialCLs
+log-row Path: Freq.Table1.BinomialCLs
+log-row Name: BinomialTest
+log-row Label: Binomial Proportion Test
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.Table1.BinomialTest
+log-row Name: BinomialNoninf
+log-row Label: Binomial Noninferiority Analysis
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.BinomialNoninf
+log-row Name: BinomialSup
+log-row Label: Binomial Superiority Analysis
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.BinomialSup
+log-row Name: BinomialEquiv
+log-row Label: Binomial Equivalence Analysis
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.BinomialEquiv
+log-row Name: BinomialEquivTest
+log-row Label: Binomial Equivalence Test (TOST)
+log-row Template: Base.Freq.EquivTest
+log-row Path: Freq.Table1.BinomialEquivTest
+log-row Name: BinomialEquivLimits
+log-row Label: Binomial Equivalence Limits
+log-row Template: Base.Freq.EquivLimits
+log-row Path: Freq.Table1.BinomialEquivLimits
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.ByGroup1.Table1.OneWayFreqs
+log-row Name: Binomial
+log-row Label: Binomial Proportion
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.ByGroup1.Table1.Binomial
+log-row Name: BinomialTest
+log-row Label: Binomial Proportion Test
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.ByGroup1.Table1.BinomialTest
+log-row Name: OneWayFreqs
+log-row Label: One-Way Frequencies
+log-row Template: Base.Freq.OneWayFreqs
+log-row Path: Freq.ByGroup2.Table1.OneWayFreqs
+log-row Name: Binomial
+log-row Label: Binomial Proportion
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.ByGroup2.Table1.Binomial
+log-row Name: BinomialTest
+log-row Label: Binomial Proportion Test
+log-row Template: Base.Freq.BinomialStatFactoid
+log-row Path: Freq.ByGroup2.Table1.BinomialTest
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1.Measures
+log-row Name: Gamma
+log-row Label: Gamma
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.Gamma
+log-row Name: GammaTest
+log-row Label: Gamma Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.GammaTest
+log-row Name: TauB
+log-row Label: Kendall's Tau-b
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.TauB
+log-row Name: TauBTest
+log-row Label: Kendall's Tau-b Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.TauBTest
+log-row Name: TauC
+log-row Label: Stuart's Tau-c
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.TauC
+log-row Name: TauCTest
+log-row Label: Stuart's Tau-c Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.TauCTest
+log-row Name: SomersDCR
+log-row Label: Somers' D C|R
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.SomersDCR
+log-row Name: SomersDCRTest
+log-row Label: Somers' D C|R Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.SomersDCRTest
+log-row Name: SomersDRC
+log-row Label: Somers' D R|C
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.SomersDRC
+log-row Name: SomersDRCTest
+log-row Label: Somers' D R|C Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.SomersDRCTest
+log-row Name: PearsonCorr
+log-row Label: Pearson Correlation Coefficient
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.PearsonCorr
+log-row Name: PearsonCorrTest
+log-row Label: Pearson Correlation Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.PearsonCorrTest
+log-row Name: SpearmanCorr
+log-row Label: Spearman Correlation Coefficient
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.SpearmanCorr
+log-row Name: SpearmanCorrTest
+log-row Label: Spearman Correlation Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.SpearmanCorrTest
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.KappaStatistics
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1.KappaTest
+log-row Name: WtKappaTest
+log-row Label: Weighted Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1.WtKappaTest
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1.Measures
+log-row Name: PlCorr
+log-row Label: Tetrachoric Correlation
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.PlCorr
+log-row Name: PlCorrTest
+log-row Label: Tetrachoric Correlation Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.PlCorrTest
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1of1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1of1.Measures
+log-row Name: Gamma
+log-row Label: Gamma
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1of1.Gamma
+log-row Name: GammaTest
+log-row Label: Gamma Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1of1.GammaTest
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1of1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1of1.KappaStatistics
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1of1.KappaTest
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2of1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table2of1.Measures
+log-row Name: Gamma
+log-row Label: Gamma
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table2of1.Gamma
+log-row Name: GammaTest
+log-row Label: Gamma Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table2of1.GammaTest
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table2of1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table2of1.KappaStatistics
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table2of1.KappaTest
+log-row Name: OverallKappas
+log-row Label: Overall Kappa Coefficients
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.OverallKappas
+log-row Name: EqualKappaTests
+log-row Label: Tests for Equal Kappas
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.EqualKappaTests
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: PdiffTest
+log-row Label: Risk Difference Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.PdiffTest
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: PdiffTest
+log-row Label: Risk Difference Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.PdiffTest
+log-row Name: PdiffNoninf
+log-row Label: Noninferiority Analysis for the Risk Difference
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.PdiffNoninf
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: PdiffTest
+log-row Label: Risk Difference Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.PdiffTest
+log-row Name: PdiffNoninf
+log-row Label: Noninferiority Analysis for the Risk Difference
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.PdiffNoninf
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1.Measures
+log-row Name: SenSpec
+log-row Label: Sensitivity and Specificity
+log-row Template: Base.Freq.SenSpec
+log-row Path: Freq.Table1.SenSpec
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: OddsRatioCLs
+log-row Label: Odds Ratio Confidence Limits
+log-row Template: Base.Freq.ORCLs
+log-row Path: Freq.Table1.OddsRatioCLs
+log-row Name: RelativeRiskCLs
+log-row Label: Relative Risk Confidence Limits
+log-row Template: Base.Freq.RelativeRiskCLs
+log-row Path: Freq.Table1.RelativeRiskCLs
+log-row Name: RelriskTest
+log-row Label: Relative Risk Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.RelriskTest
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: RelativeRiskCLs
+log-row Label: Relative Risk Confidence Limits
+log-row Template: Base.Freq.RelativeRiskCLs
+log-row Path: Freq.Table1.RelativeRiskCLs
+log-row Name: RelriskTest
+log-row Label: Relative Risk Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.RelriskTest
+log-row Name: RelriskNoninf
+log-row Label: Noninferiority Analysis for the Relative Risk
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.RelriskNoninf
+log-row Name: RelriskSup
+log-row Label: Superiority Analysis for the Relative Risk
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.RelriskSup
+log-row Name: RelriskEquiv
+log-row Label: Equivalence Analysis for the Relative Risk
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.RelriskEquiv
+log-row Name: RelriskEquivTest
+log-row Label: Equivalence Test (TOST) for the Relative Risk
+log-row Template: Base.Freq.EquivTest
+log-row Path: Freq.Table1.RelriskEquivTest
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: PdiffTest
+log-row Label: Risk Difference Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.PdiffTest
+log-row Name: PdiffNoninf
+log-row Label: Noninferiority Analysis for the Risk Difference
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.PdiffNoninf
+log-row Name: PdiffSup
+log-row Label: Superiority Analysis for the Risk Difference
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.PdiffSup
+log-row Name: PdiffEquiv
+log-row Label: Equivalence Analysis for the Risk Difference
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.PdiffEquiv
+log-row Name: PdiffEquivTest
+log-row Label: Equivalence Test (TOST) for the Risk Difference
+log-row Template: Base.Freq.EquivTest
+log-row Path: Freq.Table1.PdiffEquivTest
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: PdiffTest
+log-row Label: Risk Difference Test
+log-row Template: Base.Freq.EqualTestFactoid
+log-row Path: Freq.Table1.PdiffTest
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.KappaStatistics
+log-row Name: KappaDetails
+log-row Label: Kappa Details
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.KappaDetails
+log-row Name: WtKappaDetails
+log-row Label: Weighted Kappa Details
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.WtKappaDetails
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1.KappaTest
+log-row Name: WtKappaTest
+log-row Label: Weighted Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1.WtKappaTest
+log-row Name: KappaWeights
+log-row Label: Kappa Weights
+log-row Template: Base.Freq.KappaWeights
+log-row Path: Freq.Table1.KappaWeights
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1of1.CrossTabFreqs
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1of1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1of1.KappaStatistics
+log-row Name: KappaDetails
+log-row Label: Kappa Details
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1of1.KappaDetails
+log-row Name: WtKappaDetails
+log-row Label: Weighted Kappa Details
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1of1.WtKappaDetails
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1of1.KappaTest
+log-row Name: WtKappaTest
+log-row Label: Weighted Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1of1.WtKappaTest
+log-row Name: KappaWeights
+log-row Label: Kappa Weights
+log-row Template: Base.Freq.KappaWeights
+log-row Path: Freq.Table1of1.KappaWeights
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2of1.CrossTabFreqs
+log-row Name: SymmetryTest
+log-row Label: Symmetry Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table2of1.SymmetryTest
+log-row Name: KappaStatistics
+log-row Label: Kappa Statistics
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table2of1.KappaStatistics
+log-row Name: KappaDetails
+log-row Label: Kappa Details
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table2of1.KappaDetails
+log-row Name: WtKappaDetails
+log-row Label: Weighted Kappa Details
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table2of1.WtKappaDetails
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table2of1.KappaTest
+log-row Name: WtKappaTest
+log-row Label: Weighted Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table2of1.WtKappaTest
+log-row Name: CMH
+log-row Label: Cochran-Mantel-Haenszel Statistics
+log-row Template: Base.Freq.CMH
+log-row Path: Freq.Table1.CMH
+log-row Name: OverallKappas
+log-row Label: Overall Kappa Coefficients
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.OverallKappas
+log-row Name: EqualKappaTests
+log-row Label: Tests for Equal Kappas
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.EqualKappaTests
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1of1.CrossTabFreqs
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1of1.RiskDiffCol1
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1of1.RiskDiffCol2
+log-row Name: McNemarsTest
+log-row Label: McNemar's Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1of1.McNemarsTest
+log-row Name: KappaStatistics
+log-row Label: Simple Kappa Coefficient
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1of1.KappaStatistics
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2of1.CrossTabFreqs
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table2of1.RiskDiffCol1
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table2of1.RiskDiffCol2
+log-row Name: McNemarsTest
+log-row Label: McNemar's Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table2of1.McNemarsTest
+log-row Name: KappaStatistics
+log-row Label: Simple Kappa Coefficient
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table2of1.KappaStatistics
+log-row Name: CommonPdiff
+log-row Label: Common Risk Difference Confidence Limits
+log-row Template: Base.Freq.CommonPdiff
+log-row Path: Freq.Table1.CommonPdiff
+log-row Name: CommonPdiffTests
+log-row Label: Common Risk Difference Tests
+log-row Template: Base.Freq.CommonPdiffTests
+log-row Path: Freq.Table1.CommonPdiffTests
+log-row Name: StratumWeights
+log-row Label: Stratum Weights
+log-row Template: Base.Freq.StratumWeights
+log-row Path: Freq.Table1.StratumWeights
+log-row Name: CMH
+log-row Label: Cochran-Mantel-Haenszel Statistics
+log-row Template: Base.Freq.CMH
+log-row Path: Freq.Table1.CMH
+log-row Name: MantelFleiss
+log-row Label: Mantel-Fleiss Criterion
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.MantelFleiss
+log-row Name: CommonRelRisks
+log-row Label: Common Relative Risk Estimates
+log-row Template: Base.Freq.CommonRelRisks
+log-row Path: Freq.Table1.CommonRelRisks
+log-row Name: BreslowDayTest
+log-row Label: Breslow-Day Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.BreslowDayTest
+log-row Name: QOR
+log-row Label: Q Test
+log-row Template: Base.Freq.QOR
+log-row Path: Freq.Table1.QOR
+log-row Name: I2
+log-row Label: I-Square
+log-row Template: Base.Freq.I2
+log-row Path: Freq.Table1.I2
+log-row Name: GailSimonTest
+log-row Label: Gail-Simon Test
+log-row Template: Base.Freq.GailSimon
+log-row Path: Freq.Table1.GailSimonTest
+log-row Name: OverallKappa
+log-row Label: Overall Kappa Coefficient
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.OverallKappa
+log-row Name: EqualKappaTest
+log-row Label: Test for Equal Kappas
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.EqualKappaTest
+log-row Name: CochransQ
+log-row Label: Cochran's Q
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.CochransQ
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1of1.CrossTabFreqs
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2of1.CrossTabFreqs
+log-row Name: CommonPdiff
+log-row Label: Common Risk Difference Confidence Limits
+log-row Template: Base.Freq.CommonPdiff
+log-row Path: Freq.Table1.CommonPdiff
+log-row Name: CommonPdiffTests
+log-row Label: Common Risk Difference Tests
+log-row Template: Base.Freq.CommonPdiffTests
+log-row Path: Freq.Table1.CommonPdiffTests
+log-row Name: StratumWeights
+log-row Label: Stratum Weights
+log-row Template: Base.Freq.StratumWeights
+log-row Path: Freq.Table1.StratumWeights
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1of1.CrossTabFreqs
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table2of1.CrossTabFreqs
+log-row Name: CMH
+log-row Label: Cochran-Mantel-Haenszel Statistics
+log-row Template: Base.Freq.CMH
+log-row Path: Freq.Table1.CMH
+log-row Name: CommonRelRisks
+log-row Label: Common Relative Risk Estimates
+log-row Template: Base.Freq.CommonRelRisks
+log-row Path: Freq.Table1.CommonRelRisks
+log-row Name: BreslowDayTest
+log-row Label: Breslow-Day Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.BreslowDayTest
+log-row Name: QOR
+log-row Label: Q Test
+log-row Template: Base.Freq.QOR
+log-row Path: Freq.Table1.QOR
+log-row Name: I2
+log-row Label: I-Square
+log-row Template: Base.Freq.I2
+log-row Path: Freq.Table1.I2
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: ChiSq
+log-row Label: Chi-Square Tests
+log-row Template: Base.Freq.ChiSq
+log-row Path: Freq.Table1.ChiSq
+log-row Name: FishersExact
+log-row Label: Fisher's Exact Test
+log-row Template: Base.Freq.ChisqExactFactoid
+log-row Path: Freq.Table1.FishersExact
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1.Measures
+log-row Name: Gamma
+log-row Label: Gamma
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.Gamma
+log-row Name: GammaTest
+log-row Label: Gamma Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.GammaTest
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: TrendTest
+log-row Label: Trend Test
+log-row Template: Base.Freq.StatFactoid
+log-row Path: Freq.Table1.TrendTest
+log-row Name: McNemarsTest
+log-row Label: McNemar's Test
+log-row Template: Base.Freq.AgreeTests
+log-row Path: Freq.Table1.McNemarsTest
+log-row Name: KappaStatistics
+log-row Label: Simple Kappa Coefficient
+log-row Template: Base.Freq.Agree
+log-row Path: Freq.Table1.KappaStatistics
+log-row Name: KappaTest
+log-row Label: Simple Kappa Test
+log-row Template: Base.Freq.KappaTest
+log-row Path: Freq.Table1.KappaTest
+log-row Name: CMH
+log-row Label: Cochran-Mantel-Haenszel Statistics
+log-row Template: Base.Freq.CMH
+log-row Path: Freq.Table1.CMH
+log-row Name: CommonRelRisks
+log-row Label: Common Relative Risk Estimates
+log-row Template: Base.Freq.CommonRelRisks
+log-row Path: Freq.Table1.CommonRelRisks
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: Measures
+log-row Label: Measures of Association
+log-row Template: Base.Freq.Measures
+log-row Path: Freq.Table1.Measures
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: RelativeRisks
+log-row Label: Relative Risk Estimates
+log-row Template: Base.Freq.RelativeRisks
+log-row Path: Freq.Table1.RelativeRisks
+log-row Name: CrossTabFreqs
+log-row Label: Cross-Tabular Freq Table
+log-row Template: Base.Freq.CrossTabFreqs
+log-row Path: Freq.Table1.CrossTabFreqs
+log-row Name: RiskDiffCol1
+log-row Label: Column 1 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol1
+log-row Name: PdiffCLs
+log-row Label: Risk Difference Confidence Limits
+log-row Template: Base.Freq.PdiffCLs
+log-row Path: Freq.Table1.PdiffCLs
+log-row Name: PdiffNoninf
+log-row Label: Noninferiority Analysis for the Risk Difference
+log-row Template: Base.Freq.NoninfTest
+log-row Path: Freq.Table1.PdiffNoninf
+log-row Name: RiskDiffCol2
+log-row Label: Column 2 Risk Estimates
+log-row Template: Base.Freq.RiskDiff
+log-row Path: Freq.Table1.RiskDiffCol2

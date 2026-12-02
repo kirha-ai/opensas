@@ -284,7 +284,7 @@ test "STAT-GENMOD-001 invalid declarations are user errors and valid unimplement
         // STAT-GENMOD-001 dev5 close-out: repeated NAMELEN=/ORDER=/RORDER= (last
         // wins), OBS=/FIRSTOBS= emptying and step FORMAT on CLASS levels are now
         // SAS-verified (corpus stat_genmod001_*); their neighbours stay gaps.
-        // STAT-GENMOD-004 (SAS 9.4, verified 2026-11-29): RORDER= alone with DIST=NORMAL is a NOTE (corpus stat_genmod004_rorder_levels); with DESCENDING the NOTE order is not verified.
+        // STAT-GENMOD-004 (SAS 9.4, verified): RORDER= alone with DIST=NORMAL is a NOTE (corpus stat_genmod004_rorder_levels); with DESCENDING the NOTE order is not verified.
         .{ .source = "proc genmod rorder=data descending; model y = x; run;", .rc = 2 },
         .{ .source = "proc genmod data=sample(obs=0); where y > 0; model y = x; run;", .rc = 2 }, // WHERE with OBS=
         .{ .source = "proc genmod data=sample; by g; format x 5.2; model y = x; run;", .rc = 2 },
@@ -369,7 +369,7 @@ fn logHas(d: *const diag.Diagnostics, severity: anytype, text: []const u8) bool 
     return false;
 }
 
-// Every rule below was observed in SAS 9.4 (SAS/STAT 15.4) on 2026-11-28 for
+// Every rule below was observed in SAS 9.4 (SAS/STAT 15.4) for
 // the STAT-GENMOD-001 close-out; tests/corpus/stat_genmod001_freq_weight_missing
 // holds the matching SAS listings.
 test "STAT-GENMOD-001 verified repeated declarations, STRATA without EXACT, empty and no-valid inputs" {

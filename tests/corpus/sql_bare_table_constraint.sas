@@ -4,7 +4,7 @@
    exited 0 and printed `id`. Real SAS 9.4 REJECTS it — the `constraint <name>`
    prefix is MANDATORY on a table-level clause (SQL Procedure User's Guide ch.4
    p.143 spells one `constraint prim_key primary key(state)`).
-   Oracle, real SAS 9.4, 2026-11-01 (/tmp probes p1/p5/p8/p10/p12/p18): each of
+   Oracle, real SAS 9.4 (/tmp probes p1/p5/p8/p10/p12/p18): each of
    `primary key(id)` / `check (…)` / `unique(k)` / `distinct(k)` /
    `foreign key(…) references …` written WITHOUT a name logs
      ERROR 22-322: Syntax error, expecting one of the following: CHAR, CHARACTER,

@@ -1,4 +1,4 @@
-/* STAT-MI-001: input policies settled by SAS 9.4 runs (2026-11-29): the
+/* STAT-MI-001: input policies settled by SAS 9.4 runs: the
  * Model Information value column widens to the data set name (up to 32
  * characters); VAR statements accumulate; an empty data set (NOTE: No
  * observations in data set) and a WHERE that selects nothing (NOTE: No

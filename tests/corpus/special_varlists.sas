@@ -6,7 +6,7 @@
    dropping nothing. */
 
 /* retain _numeric_ 0 as the FIRST statement covers no variable (SAS 9.4,
-   sasrun 2026-11-29, STAT-ARRAYLIST-001: the list holds only variables defined
+   sasrun, STAT-ARRAYLIST-001: the list holds only variables defined
    before it), so t stays missing; no `_numeric_` column may appear. */
 data a;
   retain _numeric_ 0;

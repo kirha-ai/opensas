@@ -1,0 +1,4 @@
+Obs   Lot    i   Length   Attrib
+
+  1   Lot1   1      1.9      3.8
+  2   Lot2   2      2.9      5.8

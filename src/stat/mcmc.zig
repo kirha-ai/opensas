@@ -9,8 +9,8 @@
 //! program references are split into MODEL responses (left of `~`) and
 //! covariates; observations are selected per BY group by the MISSING= rule.
 //!
-//! Verified against a batched SAS 9.4 run of invented data (2026-11-28,
-//! recorded in mcmc_tests.zig): the ERROR 22-322 option lists of the PROC
+//! Verified against a batched SAS 9.4 run of invented data
+//! (recorded in mcmc_tests.zig): the ERROR 22-322 option lists of the PROC
 //! statement and of MISSING=, the NMC=0 range message, "The MODEL statement
 //! is invalid or missing.", "The PRIOR statement is missing.", the BY
 //! ordering error, the "observations are deleted due to missing values" note
@@ -40,7 +40,7 @@ const Out = std.ArrayList(u8);
 pub const Missing = enum { ccmodely, completecase, allcase, acmodely };
 
 /// SAS 9.4 ERROR 22-322 text for an unknown PROC MCMC option (batched run,
-/// 2026-11-28, `bogus=3`).
+/// `bogus=3`).
 pub const proc_options_expected = "Syntax error, expecting one of the following: ;, ACCEPTTOL, AUTOCORLAG, BINARYJOINT, DATA, DIAGNOSTICS, DIC, DISCRETE, INF, INIT, IWISHRWM, " ++
     "JOINTMODEL, LIST, LISTCODE, MAXINDEXPRINT, MAXSUBVALUEPRINT, MAXTUNE, MCHISTORY, MINTUNE, MISSING, MONITOR, NBI, NMC, NOLOGDIST, NTU, OPTIMIZE, " ++
     "OUTPOST, PLOTS, PROPCOV, PROPDIST, REOBSINFO, SCALE, SEED, SIMREPORT, SINGDEN, STATS, TARGACCEPT, TARGACCEPTI, THIN, TRACE, TRUNCMAXSD, TUNEWT.";

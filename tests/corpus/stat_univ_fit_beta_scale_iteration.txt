@@ -1,0 +1,33 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 listing for this program (ParameterEstimates).
+row Threshold Theta 0
+row Scale Sigma 0.015036
+row Shape Alpha 1.5
+row Shape Beta 1.03
+row Mean 0.008915
+row Std Dev 0.003932
+row Threshold Theta 0.002033
+row Scale Sigma 0.002184
+row Shape Alpha 0.9
+row Shape Beta 1.1
+row Mean 0.003016
+row Threshold Theta 3125
+row Scale Sigma 265.2711
+row Shape Alpha 1.5
+row Shape Beta 1.30013
+row Mean 3267.103
+row Std Dev 67.86589
+row Threshold Theta 0.001683
+row Scale Sigma 0.01189
+row Shape Alpha 0.8634
+row Shape Beta 3.2
+row Mean 0.00421
+row Std Dev 0.002161
+row Threshold Theta -3
+row Scale Sigma 0.008604
+row Shape Alpha 0.668288
+row Shape Beta 0.5
+row Mean -2.99508
+row Std Dev 0.002891
+row-count 5 Scale Sigma {any}
+stderr-count 1 WARNING: One or more parameters for the beta distribution cannot be estimated.

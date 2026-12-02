@@ -728,7 +728,7 @@ fn parseLibnames(a: std.mem.Allocator, diags: ?*sas.diag.Diagnostics, toks: []co
             } else if (toks[j].tag == .name and eqi(toks[j].text, "sqlgeneration")) {
                 // STAT-FREQ-020: the chapter names LIBNAME as a place for
                 // SQLGENERATION=; SAS 9.4M9 assigns `libname bx base "…"
-                // sqlgeneration=dbms;` clean (2026-11-28 probe). Inert for the
+                // sqlgeneration=dbms;` clean. Inert for the
                 // same reason as the OPTIONS arm: no DBMS tables exist here.
                 // An invalid value is SAS's `ERROR 23-7: Invalid value for the
                 // SQLGENERATION option.` + `Error in the LIBNAME statement.`
@@ -1937,7 +1937,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // default) is opensas's existing redefine-allows behavior;
                 // NOMREPLACE makes a REdefinition ERROR in SAS's own wording and
                 // keeps the original definition (macro.zig handleMacro; oracle
-                // probe 2026-10-31: the second %macro errors, a following
+                // probe: the second %macro errors, a following
                 // invocation runs the FIRST body, execution continues). Same
                 // read-time + flush-time pair as MAUTOSOURCE.
                 session.setMreplace(eqi(t.text, "mreplace"));
@@ -2027,7 +2027,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // MACRO is valid only at startup of the SAS System or startup of
                 // a SAS process. The SAS option is ignored.` (BLOTKEYWORDS draws
                 // the same shape, WARNING 30-12) and the run continues with the
-                // macro facility still on (oracle probes 2026-10-31). opensas
+                // macro facility still on. opensas
                 // honours that exact shape: warn, ignore, keep expanding. NOT a
                 // D-018 rc-2 gap — real SAS ignores the runtime form too, so
                 // there is no unimplemented behavior to gap.
@@ -2085,7 +2085,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // procedure reads is a SAS data set, where the option has no
                 // effect in SAS either: INERT, results equivalent. The value
                 // grammar is validated (sqlgenerationValue); what it accepts
-                // and rejects was read off a SAS 9.4M9 run (2026-11-28).
+                // and rejects was read off a SAS 9.4M9 run.
                 switch (sqlgenerationValue(toks, i + 1)) {
                     .ok => |n| i += 1 + n,
                     .missing => {
@@ -2356,7 +2356,7 @@ const SqlGenValue = union(enum) { ok: usize, missing, invalid: struct { start: u
 /// STAT-FREQ-020: the `= value` of SQLGENERATION, `j` pointing just past the
 /// option name. `.ok` carries the token count consumed (the `=` included);
 /// `.invalid` the value's token range [start, end).
-/// Observed on SAS 9.4M9 (two 2026-11-28 runs, OPTIONS statement): NONE,
+/// Observed on SAS 9.4M9 (OPTIONS statement): NONE,
 /// DBMS, `''` (reset to the default), `(NONE DBMS='TERADATA')`,
 /// `(DBMS EXCLUDEDB='ORACLE' EXCLUDEPROC="teradata='freq'")` are accepted;
 /// `bogus`, `'bogus'`, `(bogus)`, `(dbms foo='x')` are each
@@ -2560,9 +2560,12 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     if (eqi(toks[0].text, "data")) {
         // header: `data [name] ;`  — a name, else an anonymous output dataset.
         var pos: usize = 1;
-        var name: []const u8 = "_data_";
+        var name: []const u8 = "";
         if (pos < toks.len and toks[pos].tag == .name) {
             name = try dataName(a, toks, &pos); // handles a two-level `libref.member`
+        } else {
+            // `data;` — SAS 9.4 names the data set DATA1, DATA2, ... (DATAn)
+            name = try lib.nextDataN();
         }
         // dataset options on the primary: `data out(keep=x rename=(a=b)); …` — the
         // option tokens (between the parens) are applied to the result after the
@@ -2903,11 +2906,16 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
         if (boundary and body[i].tag == .name and (eqi(body[i].text, "set") or
             eqi(body[i].text, "merge") or eqi(body[i].text, "update") or eqi(body[i].text, "modify")))
             saw_input = true;
-        if (boundary and body[i].tag == .name and eqi(body[i].text, "length")) {
+        // `Length = expr;` is an assignment to a variable NAMED Length (the
+        // parser's statement-position `IDENT =` rule), not a LENGTH statement:
+        // scanning it as one never consumed the `=` and spun forever.
+        const kw_is_target = i + 1 < body.len and body[i + 1].tag == .eq;
+        if (boundary and !kw_is_target and body[i].tag == .name and eqi(body[i].text, "length")) {
             i += 1; // past `length`
             const stmt_start = list.items.len; // BUG-varorder: this statement's vars
             const late = saw_declaring;
             while (i < body.len and body[i].tag != .semicolon) {
+                const group_at = i;
                 const group_start = list.items.len;
                 while (i < body.len and body[i].tag == .name) {
                     const first = body[i].text;
@@ -2956,6 +2964,9 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
                 } else {
                     for (list.items[group_start..]) |*dv| dv.len = declared_len; // numeric byte-length → truncate-on-store (GH#46)
                 }
+                // A token no LENGTH group can start with: leave it to the
+                // parser, which reports it; never spin on it here.
+                if (i == group_at) break;
             }
             for (list.items[stmt_start..]) |*dv| {
                 dv.late = late; // BUG-varorder
@@ -2967,7 +2978,7 @@ fn lengthVars(a: std.mem.Allocator, body: []const Token, diags: *sas.diag.Diagno
         // seed the PDV var's type/length exactly like a LENGTH statement, so a char
         // var declared only via ATTRIB (ISS-attriblength: e.g. an `if 0;` shell
         // dataset) is Char n, not Char 1, and its assignments don't truncate to 1.
-        if (boundary and body[i].tag == .name and eqi(body[i].text, "attrib")) {
+        if (boundary and !kw_is_target and body[i].tag == .name and eqi(body[i].text, "attrib")) {
             i += 1; // past `attrib`
             const stmt_start = list.items.len; // BUG-varorder
             const late = saw_declaring;
@@ -3199,7 +3210,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     var discard: std.ArrayList(u8) = .empty;
     // STAT-CALIS-003: CALIS tests its tables itself (calis_groups.zig) and
     // fails loud on any selection it cannot honour.
-    const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents") or eqi(proc, "genmod") or eqi(proc, "calis");
+    const routed = eqi(proc, "univariate") or eqi(proc, "corr") or eqi(proc, "ttest") or eqi(proc, "npar1way") or eqi(proc, "mixed") or eqi(proc, "contents") or eqi(proc, "genmod") or eqi(proc, "calis") or eqi(proc, "freq");
     // STAT-CONTENTS-001: DATASETS' CONTENTS statement produces the same ODS
     // tables but does not route them — a filtered listing would drop it silently.
     if (eqi(proc, "datasets") and ods_listing.open and ods_listing.filtered() and ods_listing.overall != .none and ods_listing.destination != .none and procHasStmt(toks, "contents"))
@@ -3231,15 +3242,18 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const visible = if (routed) ods_listing.open else !unrouted_named and ods_listing.accepts(proc);
     const out = if (visible) listing_out else &discard;
     const graph_sink = if (native_graphics_session) |graphics| graphics.sink() else null;
-    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0] };
+    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0], .page_titles = g };
     if (native_graphics_session) |graphics| graphics.clear();
     // TITLE/FOOTNOTE print with the report procs (a listing), not with SORT or
     // TRANSPOSE (which produce a dataset, no page). Titles atop, footnotes below.
     // SUMMARY inverts MEANS: it lists (and so prints titles) only when PRINT is
     // given (BUG-summarydefaultprint).
-    const listing = eqi(proc, "print") or eqi(proc, "means") or
+    // NOPRINT leaves no page: real SAS 9.4 writes nothing to the listing for
+    // `title 'T'; proc univariate noprint; ...` or `proc means noprint; ...`,
+    // with or without an OUTPUT data set or ODS graphs.
+    const listing = eqi(proc, "print") or (eqi(proc, "means") and !procHasKw(toks, "noprint")) or
         eqi(proc, "report") or eqi(proc, "tabulate") or (eqi(proc, "compare") and !procHasKw(toks, "noprint")) or
-        eqi(proc, "univariate") or eqi(proc, "contents") or (eqi(proc, "reg") and !procHasKw(toks, "noprint")) or (eqi(proc, "corr") and !procHasKw(toks, "noprint")) or
+        (eqi(proc, "univariate") and !procHasKw(toks, "noprint")) or eqi(proc, "contents") or (eqi(proc, "reg") and !procHasKw(toks, "noprint")) or (eqi(proc, "corr") and !procHasKw(toks, "noprint")) or
         (eqi(proc, "summary") and procHasKw(toks, "print"));
     // BUG-byvaltitle: a TITLE/FOOTNOTE carrying #BYVAL/#BYVAR is re-resolved
     // per BY group, so PROC PRINT then owns its title/footnote emission
@@ -4242,12 +4256,29 @@ const PrintOpts = struct {
     // STAT-PRINT-001: the Obs heading is stacked one letter per line.
     obs_vertical: bool = false,
 
+    // BUG-leadingblanks: per dataset column, the leading blanks every
+    // nonblank character value of the listing shares; they are not printed.
+    lead_strip: ?[]const usize = null,
+
     /// The rendered text of cell `v` in dataset column `cj`: the column's
     /// format, else its column-wide decimal format, else BEST12.
     fn cellFor(self: PrintOpts, a: std.mem.Allocator, v: sas.Value, cols: []const Column, cj: usize) ![]const u8 {
         const fmt = self.fmtFor(cols[cj]);
+        if (v == .str) if (self.lead_strip) |ls| if (ls[cj] > 0) {
+            const t = try fmtCell(a, v, fmt);
+            return if (t.len >= ls[cj]) t[ls[cj]..] else "";
+        };
         if (fmt == null) if (self.auto_dec) |ad| if (ad[cj]) |d| switch (v) {
-            .num => |x| if (!std.math.isNan(x)) {
+            // GAP-missingalign: in a column printed with decimals the missing
+            // value sits under the decimal point (SAS 9.4: x =
+            // 1.5, ., 2.25 lists as `1.50`, ` .  `, `2.25`).
+            .num => |x| if (std.math.isNan(x) and d > 0) {
+                const m = try fmtValue(a, v);
+                const t = try a.alloc(u8, m.len + d);
+                @memcpy(t[0..m.len], m);
+                @memset(t[m.len..], ' ');
+                return t;
+            } else if (!std.math.isNan(x)) {
                 const spec = try std.fmt.allocPrint(a, "32.{d}", .{d});
                 const t = std.mem.trimStart(u8, try sas.format.apply(a, v, spec), " ");
                 const lim = if (self.auto_w) |aw| aw[cj] else 0;
@@ -4523,10 +4554,15 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
     // printTable re-resolves the lines per BY group; otherwise PRINT stamps
     // them exactly where runProc would (atop the listing / below the table).
     const per_group = g != null and opts.by != null;
-    if (g != null and !per_group) try g.?.emitTitles(a, out);
     const pin = try sas.proc.procInputObs(a, ds.?, toks, diags);
+    // A data set with no observations prints nothing, not even titles or the
+    // column header (real SAS 9.4 M9: `NOTE: No observations in data set
+    // WORK.E.`, empty listing, with and without NOOBS). printTable still
+    // resolves the VAR/ID/SUM lists first so a misspelled name stays an ERROR.
+    const empty = pin.ds.rowCount() == 0;
+    if (g != null and !per_group and !empty) try g.?.emitTitles(a, out);
     try printTable(a, out, pin.ds, pin.srcobs, opts, diags, if (per_group) g.? else null);
-    if (g != null and !per_group) try g.?.emitFootnotes(a, out);
+    if (g != null and !per_group and !empty) try g.?.emitFootnotes(a, out);
 }
 
 /// Collect the `.name` tokens of a `var`/`sum`/`id` list, leaving `i` on its
@@ -4695,8 +4731,15 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
         if (!containsIdx(sel.items, j)) try sel.append(a, j);
     };
     const sidx = sel.items;
+    if (nrows == 0) {
+        const member = try std.ascii.allocUpperString(a, ds.name);
+        const lib: []const u8 = if (std.mem.indexOfScalar(u8, member, '.') == null) "WORK." else "";
+        try diags.report(.note, 0, "No observations in data set {s}{s}.", .{ lib, member });
+        return;
+    }
     opts.auto_dec = try printAutoDecimals(a, ds, sidx, opts);
     opts.auto_w = try printAutoWidths(a, ds, opts.auto_dec.?);
+    opts.lead_strip = try printLeadStrip(a, ds, sidx, opts, 0, nrows);
 
     // column widths = max(header, every rendered cell); plus the Obs width.
     var colw = try a.alloc(usize, sidx.len);
@@ -4817,6 +4860,9 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
             }
             try printByLine(a, out, ds, start, cols, bcols.items, opts);
             try printHeader(a, out, cols, sidx, colw, w_obs, opts);
+            // BUG-leadingblanks: the shared leading blanks are per BY group
+            // (column widths stay those of the whole table).
+            opts.lead_strip = try printLeadStrip(a, ds, sidx, opts, start, end);
             var rr = start;
             while (rr < end) : (rr += 1) try printDataRow(a, out, ds, rr, srcobs, cols, sidx, colw, w_obs, opts);
             if (opts.sums != null)
@@ -4972,6 +5018,39 @@ fn printIgnoredValue(x: f64, cap: usize) bool {
 /// `.0099`/`.0010`); the field is sign + [0] + 1 + d wide and a cell that does
 /// not fit loses its leading zero (`-.002` above `0.001`). Fitted to batched
 /// SAS 9.4 probes on invented data; 0 = no limit (the cell prints whole).
+/// BUG-leadingblanks: PROC PRINT does not print the leading blanks that ALL
+/// nonblank values of a character column share. SAS 9.4: a $10
+/// column holding '       2' and '      10' lists as ` 2` and `10` under a
+/// left-aligned heading, and a single '       2' as `2`; a column holding
+/// '   lead' and 'x' keeps the three blanks (nothing is shared). A blank
+/// value shares nothing, the count is taken per BY group, and a column
+/// printed with a $CHARw. format keeps every blank. opensas printed every
+/// leading blank.
+/// ponytail: other explicit character formats ($w., $UPCASE, user formats)
+/// are treated like the default; only $CHAR was run against SAS.
+fn printLeadStrip(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []const usize, opts: PrintOpts, start: usize, end: usize) ![]const usize {
+    const cols = ds.columns.items;
+    const out = try a.alloc(usize, cols.len);
+    @memset(out, 0);
+    for (sidx) |cj| {
+        if (cols[cj].type != .char) continue;
+        if (opts.fmtFor(cols[cj])) |f| if (std.ascii.startsWithIgnoreCase(f, "$char")) continue;
+        var shared: ?usize = null;
+        var r: usize = start;
+        while (r < end) : (r += 1) {
+            const v = ds.row(r)[cj];
+            if (v != .str) continue;
+            const t = try fmtCell(a, v, opts.fmtFor(cols[cj]));
+            const lead = t.len - std.mem.trimStart(u8, t, " ").len;
+            if (lead == t.len) continue; // a blank value shares nothing
+            shared = @min(shared orelse lead, lead);
+            if (shared.? == 0) break;
+        }
+        out[cj] = shared orelse 0;
+    }
+    return out;
+}
+
 fn printAutoWidths(a: std.mem.Allocator, ds: *sas.dataset.Dataset, auto_dec: []const ?u8) ![]const usize {
     const out = try a.alloc(usize, auto_dec.len);
     @memset(out, 0);
@@ -6011,7 +6090,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     const a = arena.allocator();
 
     // DATA step: the reproducer shape — `x=abs(1,2)` then two PUTs. Real SAS
-    // rejects the call at COMPILE time (oracle 2026-10-31: "ERROR 72-185: The
+    // rejects the call at COMPILE time (oracle: "ERROR 72-185: The
     // ABS function call has too many arguments.", step never runs). opensas
     // checks at runtime dispatch, so the settled shape is the BUG-arrayoorerror
     // one: ERROR on the FIRST bad call, step output withheld (the aborting
@@ -6026,7 +6105,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     try std.testing.expect(std.mem.indexOf(u8, out.items, "skipped") == null); // BUG-errhalt: post-error step skipped
 
     // %SYSFUNC boundary: the SAME abort must not poison later steps — oracle
-    // (SAS 9.4 reference, 2026-10-31): `%put x=%sysfunc(abs(1,2));` then a DATA step → the
+    // (SAS 9.4 reference): `%put x=%sysfunc(abs(1,2));` then a DATA step → the
     // step RAN ("stepran y=1"), rc 2. The hard step error dispatch recorded is
     // downgraded to recoverable at the boundary, so the syntax-check gate stays
     // open. The %PUT line itself is suppressed by NOTE-puttevalpartial (its own
@@ -6187,7 +6266,7 @@ test "GAP-gapsexitingone §5d: main.zig's gaps exit 2 — and every split's typo
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "ods output Summary=s;\n", &log));
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "ods select MyTable;\n", &log));
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "ods exclude MyTable;\n", &log));
-    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "ods trace on / listing;\n", &log));
+    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "ods trace on / excluded;\n", &log));
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "data a; input x; list; datalines;\n1\n;\nrun;\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, log, "The LIST statement is not supported") != null); // message unchanged
 
@@ -7248,7 +7327,7 @@ test "ODS destination wrappers preserve output and unsupported object or trace o
         .{ "ods select MyTable;\n", "ODS: unsupported selection object" },
         .{ "ods exclude MyTable;\n", "ODS: unsupported selection object" },
         .{ "ods output Summary=s;\n", "ODS OUTPUT: unsupported table" },
-        .{ "ods trace on / listing;\n", "ODS TRACE: unsupported option" },
+        .{ "ods trace on / excluded;\n", "ODS TRACE: unsupported option" },
     }) |case| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
@@ -7496,7 +7575,7 @@ test "BUG-optionsstmtswallow: OPTIONS fails LOUD on typos/unsupported; the inert
             "data _null_; mv = \"&sysparm\"; put \"MACRO=[\" mv \"]\"; run;\n",
         "FUNCTION=[PROBE123 ]\nMACRO=[PROBE123 ]\n",
     );
-    try expectRun("data _null_; sp=sysparm(); put \"DEFAULT=[\" sp \"]\"; run;\n", "DEFAULT=[ ]\n");
+    try expectRun("data _null_; sp=sysparm(); put \"DEFAULT=[\" sp \"]\"; run;\n", "DEFAULT=[  ]\n"); // a blank value is one blank, then the list blank (GAP-putlistblank)
 
     const Case = struct { src: []const u8, msg: []const u8 };
     const cases = [_]Case{
@@ -8390,7 +8469,7 @@ test "GAP-macrooptfamily: documented-but-absent macro options are rc-2 gaps that
     try std.testing.expectEqual(@as(u8, 2), testRc(&d));
 
     // MACRO/NOMACRO/BLOTKEYWORDS: Valid-in EXCLUDES the OPTIONS statement and
-    // real SAS warns + ignores (oracle probes 2026-10-31) — warn, keep the
+    // real SAS warns + ignores — warn, keep the
     // macro facility on, rc 0.
     resetRcSignals();
     out.clearRetainingCapacity();
@@ -9288,7 +9367,7 @@ test "GH#65 NOCARDIMAGE is inert; CARDIMAGE and ERRORABEND are loud gaps" {
 }
 
 // STAT-FREQ-020: SQLGENERATION= (OPTIONS and LIBNAME). Accepted forms and the
-// two rejection messages are those of a SAS 9.4M9 run (2026-11-28); the option
+// two rejection messages are those of a SAS 9.4M9 run; the option
 // is inert because no DBMS table can exist in opensas (test above).
 test "STAT-FREQ-020 SQLGENERATION option forms, user errors and unverified gaps" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

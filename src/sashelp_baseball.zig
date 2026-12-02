@@ -6,7 +6,7 @@
 //! glsdt.html), public SAS documentation example data. That copy spells six
 //! team names without blanks (KansasCity, LosAngeles, StLouis, SanDiego,
 //! SanFrancisco, NewYork); SASHELP.BASEBALL (9.4M9) has the blank, as restored
-//! here. Verified 2026-11-28 against a field-by-field dump of SASHELP.BASEBALL
+//! here. Verified against a field-by-field dump of SASHELP.BASEBALL
 //! from SAS 9.4M9: all 322 rows and every stored field equal, logSalary equal
 //! to log(Salary) bit-for-bit. Data are input observations, not fitted results.
 //! Row: Name, Team, League, Division, Position,

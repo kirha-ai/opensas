@@ -1,0 +1,11 @@
+# corpus assertions
+log-row Path: Univariate.x.Histogram.Histogram
+log-row Path: Univariate.x.Histogram.Normal.ParameterEstimates
+log-row Path: Univariate.x.Histogram.Normal.GoodnessOfFit
+log-row Path: Univariate.x.Histogram.Normal.FitQuantiles
+log-row Path: Univariate.x.Histogram.Histogram
+log-row Path: Univariate.x.Histogram.a.Normal.ParameterEstimates
+log-row Path: Univariate.x.Histogram.a.Lognormal.ParameterEstimates
+log-row Path: Univariate.x.Histogram.b.Normal.ParameterEstimates
+log-row Path: Univariate.x.Histogram.b.Lognormal.ParameterEstimates
+stderr-count 9 Path:

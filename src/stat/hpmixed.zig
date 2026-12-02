@@ -9,7 +9,7 @@
 //! path; the step prints the verified tables and then reports a loud gap
 //! (rc 2). Never an approximate estimate.
 //!
-//! Rules settled by SAS 9.4 runs of invented data (2026-11-28, recorded in
+//! Rules settled by SAS 9.4 runs of invented data (recorded in
 //! tests/corpus/stat_hpmixed001_*.sas):
 //! - an observation is used when the response, every CLASS variable and every
 //!   MODEL/RANDOM variable is nonmissing and the WEIGHT is positive (p.4842);

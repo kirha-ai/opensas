@@ -95,9 +95,16 @@ pub fn distributionFree(x: []const f64, p: f64, ci: CI, alpha: f64) Interval {
         }
         return .{ .upper = x[n - 1], .upper_rank = n, .coverage = binomial(n - 1, n, p) };
     }
-    // SAS centers the binomial rank search at round(n*p), tests the
-    // nearly symmetric interval before the symmetric one, and reflects the
-    // upper half. intervals.sas pins even/odd n and attainable coverage.
+    // Two-sided ranks, pinned on real SAS 9.4 for 3,496 (n, p, alpha, TYPE=)
+    // cells (the grids in the two tests below). In binomial-count space the
+    // interval (l, u) covers the counts l..u-1, and the mean is n*p. SAS
+    // keeps a lower pivot a = ceil(np - 1/2) and an upper pivot
+    // b = floor(np + 1/2); they differ only when np is a half-integer.
+    // Widths are tried in increasing order: an odd width is centered on a or
+    // b, an even width on a + 1/2 or b - 1/2. The first width with a candidate
+    // meeting the coverage requirement wins; between two such candidates SAS
+    // keeps the smaller coverage, and the upper one on an exact tie. The
+    // upper half reflects the lower half.
     if (p > 0.5) {
         const reflected = distributionFree(x, 1 - p, ci, alpha);
         if (reflected.lower_rank == 0) return .{};
@@ -105,24 +112,28 @@ pub fn distributionFree(x: []const f64, p: f64, ci: CI, alpha: f64) Interval {
         const u = n + 1 - reflected.lower_rank;
         return .{ .lower = x[l - 1], .upper = x[u - 1], .lower_rank = l, .upper_rank = u, .coverage = reflected.coverage };
     }
-    const center: usize = if (n == 2 and p >= 0.25) 2 else @intFromFloat(@ceil(@as(f64, @floatFromInt(n)) * p + 0.5 - 1e-13));
+    const mean = @as(f64, @floatFromInt(n)) * p;
+    const pivot_a: isize = @intFromFloat(@ceil(mean - 0.5 - 1e-13));
+    const pivot_b: isize = @intFromFloat(@floor(mean + 0.5 + 1e-13));
     var r: Interval = .{};
-    var radius: usize = 1;
-    while (radius < center) : (radius += 1) {
-        const l = center - radius;
-        for ([_]usize{ center + radius - 1, center + radius }) |u| {
-            if (u > n) continue;
+    var width: isize = 1;
+    while (true) : (width += 1) {
+        const j = @divTrunc(width, 2);
+        const candidates: [2][2]isize = if (@rem(width, 2) == 1)
+            .{ .{ pivot_a - j, pivot_a + j + 1 }, .{ pivot_b - j, pivot_b + j + 1 } }
+        else
+            .{ .{ pivot_b - j, pivot_b + j }, .{ pivot_a - j + 1, pivot_a + j + 1 } };
+        if (candidates[0][0] < 1 and candidates[1][0] < 1) break;
+        var best: ?Interval = null;
+        for (candidates) |candidate| {
+            if (candidate[0] < 1 or candidate[1] > n) continue;
+            const l: usize = @intCast(candidate[0]);
+            const u: usize = @intCast(candidate[1]);
             const c = binomial(u - 1, n, p) - binomial(l - 1, n, p);
             r = .{ .lower = x[l - 1], .upper = x[u - 1], .lower_rank = l, .upper_rank = u, .coverage = c };
-            if (l > 1 and p < 0.5 and u == center + radius) {
-                const shifted = binomial(u - 2, n, p) - binomial(l - 2, n, p);
-                if (shifted >= target and (c < target or shifted < c - 1e-13)) return .{ .lower = x[l - 2], .upper = x[u - 2], .lower_rank = l - 1, .upper_rank = u - 1, .coverage = shifted };
-            }
-            if (c >= target) {
-                if (p == 0.5 and n % 2 == 1 and u == center + radius - 1 and u < n) return .{ .lower = x[l], .upper = x[u], .lower_rank = l + 1, .upper_rank = u + 1, .coverage = c };
-                return r;
-            }
+            if (c >= target and (best == null or c <= best.?.coverage + 1e-13)) best = r;
         }
+        if (best) |found| return found;
     }
     // When nominal coverage cannot be attained, retain the widest nearly
     // symmetric interval. Half-integer np permits an extra upper rank.
@@ -834,6 +845,191 @@ test "UNIVARIATE distribution-free SAS rank grid all sides" {
         .{ .n = 101, .p = 0.99, .side = .asymmetric, .l = 1, .u = 101, .alpha = 0.2 },
     };
     var x: [101]f64 = undefined;
+    for (&x, 0..) |*v, i| v.* = @floatFromInt(i + 1);
+    var failures: usize = 0;
+    for (cases) |c| {
+        const got = distributionFree(x[0..c.n], c.p, .{ .side = c.side }, c.alpha);
+        if (got.lower_rank != c.l or got.upper_rank != c.u) {
+            std.debug.print("rank n={d} p={d} alpha={d} side={s}: got {d},{d}, expected {d},{d}\n", .{ c.n, c.p, c.alpha, @tagName(c.side), got.lower_rank, got.upper_rank, c.l, c.u });
+            failures += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), failures);
+}
+
+test "UNIVARIATE distribution-free SAS ranks at half-integer n*p" {
+    // Real SAS 9.4 CIPCTLDF ranks (x = 1..n, so limits equal ranks) for the
+    // cells where n*p is a half-integer and the lower and upper pivots differ.
+    // Base SAS 9.4 Procedures Guide: Statistical Procedures p.414, and
+    // Output 4.10.2 on p.488 (n=75: the 10% and 90% rows).
+    const Case = struct { n: usize, p: f64, side: Side, l: usize, u: usize, alpha: f64 };
+    const cases = [_]Case{
+        .{ .n = 15, .p = 0.3, .side = .symmetric, .l = 3, .u = 8, .alpha = 0.2 },
+        .{ .n = 15, .p = 0.7, .side = .symmetric, .l = 8, .u = 13, .alpha = 0.2 },
+        .{ .n = 15, .p = 0.3, .side = .asymmetric, .l = 3, .u = 8, .alpha = 0.2 },
+        .{ .n = 15, .p = 0.7, .side = .asymmetric, .l = 8, .u = 13, .alpha = 0.2 },
+        .{ .n = 25, .p = 0.3, .side = .symmetric, .l = 3, .u = 13, .alpha = 0.05 },
+        .{ .n = 25, .p = 0.7, .side = .symmetric, .l = 13, .u = 23, .alpha = 0.05 },
+        .{ .n = 25, .p = 0.3, .side = .asymmetric, .l = 3, .u = 13, .alpha = 0.05 },
+        .{ .n = 25, .p = 0.7, .side = .asymmetric, .l = 13, .u = 23, .alpha = 0.05 },
+        .{ .n = 30, .p = 0.25, .side = .symmetric, .l = 5, .u = 12, .alpha = 0.2 },
+        .{ .n = 30, .p = 0.75, .side = .symmetric, .l = 19, .u = 26, .alpha = 0.2 },
+        .{ .n = 30, .p = 0.25, .side = .asymmetric, .l = 5, .u = 12, .alpha = 0.2 },
+        .{ .n = 30, .p = 0.75, .side = .asymmetric, .l = 19, .u = 26, .alpha = 0.2 },
+        .{ .n = 50, .p = 0.33, .side = .symmetric, .l = 10, .u = 24, .alpha = 0.05 },
+        .{ .n = 50, .p = 0.33, .side = .asymmetric, .l = 10, .u = 24, .alpha = 0.05 },
+        .{ .n = 50, .p = 0.33, .side = .symmetric, .l = 11, .u = 23, .alpha = 0.1 },
+        .{ .n = 50, .p = 0.33, .side = .asymmetric, .l = 11, .u = 23, .alpha = 0.1 },
+        .{ .n = 50, .p = 0.33, .side = .symmetric, .l = 13, .u = 22, .alpha = 0.2 },
+        .{ .n = 50, .p = 0.49, .side = .symmetric, .l = 20, .u = 30, .alpha = 0.2 },
+        .{ .n = 50, .p = 0.33, .side = .asymmetric, .l = 13, .u = 22, .alpha = 0.2 },
+        .{ .n = 50, .p = 0.49, .side = .asymmetric, .l = 20, .u = 30, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.1, .side = .symmetric, .l = 4, .u = 13, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.3, .side = .symmetric, .l = 16, .u = 30, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.7, .side = .symmetric, .l = 46, .u = 60, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.9, .side = .symmetric, .l = 63, .u = 72, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.1, .side = .asymmetric, .l = 4, .u = 13, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.3, .side = .asymmetric, .l = 16, .u = 30, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.7, .side = .asymmetric, .l = 46, .u = 60, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.9, .side = .asymmetric, .l = 63, .u = 72, .alpha = 0.1 },
+        .{ .n = 75, .p = 0.1, .side = .symmetric, .l = 5, .u = 12, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.3, .side = .symmetric, .l = 18, .u = 29, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.7, .side = .symmetric, .l = 47, .u = 58, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.9, .side = .symmetric, .l = 64, .u = 71, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.1, .side = .asymmetric, .l = 5, .u = 12, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.3, .side = .asymmetric, .l = 18, .u = 29, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.7, .side = .asymmetric, .l = 47, .u = 58, .alpha = 0.2 },
+        .{ .n = 75, .p = 0.9, .side = .asymmetric, .l = 64, .u = 71, .alpha = 0.2 },
+        .{ .n = 20, .p = 0.375, .side = .symmetric, .l = 3, .u = 14, .alpha = 0.01 },
+        .{ .n = 20, .p = 0.625, .side = .symmetric, .l = 7, .u = 18, .alpha = 0.01 },
+        .{ .n = 20, .p = 0.375, .side = .asymmetric, .l = 3, .u = 14, .alpha = 0.01 },
+        .{ .n = 20, .p = 0.625, .side = .asymmetric, .l = 7, .u = 18, .alpha = 0.01 },
+        .{ .n = 20, .p = 0.375, .side = .symmetric, .l = 4, .u = 12, .alpha = 0.1 },
+        .{ .n = 20, .p = 0.625, .side = .symmetric, .l = 9, .u = 17, .alpha = 0.1 },
+        .{ .n = 20, .p = 0.375, .side = .asymmetric, .l = 4, .u = 12, .alpha = 0.1 },
+        .{ .n = 20, .p = 0.625, .side = .asymmetric, .l = 9, .u = 17, .alpha = 0.1 },
+        .{ .n = 20, .p = 0.225, .side = .symmetric, .l = 3, .u = 8, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.375, .side = .symmetric, .l = 5, .u = 11, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.475, .side = .symmetric, .l = 7, .u = 13, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.525, .side = .symmetric, .l = 8, .u = 14, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.625, .side = .symmetric, .l = 10, .u = 16, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.775, .side = .symmetric, .l = 13, .u = 18, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.225, .side = .asymmetric, .l = 3, .u = 8, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.375, .side = .asymmetric, .l = 5, .u = 11, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.475, .side = .asymmetric, .l = 7, .u = 13, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.525, .side = .asymmetric, .l = 8, .u = 14, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.625, .side = .asymmetric, .l = 10, .u = 16, .alpha = 0.25 },
+        .{ .n = 20, .p = 0.775, .side = .asymmetric, .l = 13, .u = 18, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.125, .side = .symmetric, .l = 2, .u = 15, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.225, .side = .symmetric, .l = 6, .u = 23, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.775, .side = .symmetric, .l = 38, .u = 55, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.875, .side = .symmetric, .l = 46, .u = 59, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.125, .side = .asymmetric, .l = 2, .u = 15, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.225, .side = .asymmetric, .l = 6, .u = 23, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.775, .side = .asymmetric, .l = 38, .u = 55, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.875, .side = .asymmetric, .l = 46, .u = 59, .alpha = 0.01 },
+        .{ .n = 60, .p = 0.475, .side = .symmetric, .l = 21, .u = 37, .alpha = 0.05 },
+        .{ .n = 60, .p = 0.525, .side = .symmetric, .l = 24, .u = 40, .alpha = 0.05 },
+        .{ .n = 60, .p = 0.475, .side = .asymmetric, .l = 21, .u = 37, .alpha = 0.05 },
+        .{ .n = 60, .p = 0.525, .side = .asymmetric, .l = 24, .u = 40, .alpha = 0.05 },
+        .{ .n = 60, .p = 0.075, .side = .symmetric, .l = 2, .u = 9, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.225, .side = .symmetric, .l = 9, .u = 20, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.375, .side = .symmetric, .l = 17, .u = 30, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.475, .side = .symmetric, .l = 23, .u = 36, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.525, .side = .symmetric, .l = 25, .u = 38, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.625, .side = .symmetric, .l = 31, .u = 44, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.775, .side = .symmetric, .l = 41, .u = 52, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.925, .side = .symmetric, .l = 52, .u = 59, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.075, .side = .asymmetric, .l = 2, .u = 9, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.225, .side = .asymmetric, .l = 9, .u = 20, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.375, .side = .asymmetric, .l = 17, .u = 30, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.475, .side = .asymmetric, .l = 23, .u = 36, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.525, .side = .asymmetric, .l = 25, .u = 38, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.625, .side = .asymmetric, .l = 31, .u = 44, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.775, .side = .asymmetric, .l = 41, .u = 52, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.925, .side = .asymmetric, .l = 52, .u = 59, .alpha = 0.1 },
+        .{ .n = 60, .p = 0.075, .side = .symmetric, .l = 3, .u = 8, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.225, .side = .symmetric, .l = 10, .u = 18, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.375, .side = .symmetric, .l = 19, .u = 28, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.475, .side = .symmetric, .l = 25, .u = 34, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.525, .side = .symmetric, .l = 27, .u = 36, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.625, .side = .symmetric, .l = 33, .u = 42, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.775, .side = .symmetric, .l = 43, .u = 51, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.925, .side = .symmetric, .l = 53, .u = 58, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.075, .side = .asymmetric, .l = 3, .u = 8, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.225, .side = .asymmetric, .l = 10, .u = 18, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.375, .side = .asymmetric, .l = 19, .u = 28, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.475, .side = .asymmetric, .l = 25, .u = 34, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.525, .side = .asymmetric, .l = 27, .u = 36, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.625, .side = .asymmetric, .l = 33, .u = 42, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.775, .side = .asymmetric, .l = 43, .u = 51, .alpha = 0.25 },
+        .{ .n = 60, .p = 0.925, .side = .asymmetric, .l = 53, .u = 58, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.35, .side = .symmetric, .l = 20, .u = 44, .alpha = 0.01 },
+        .{ .n = 90, .p = 0.65, .side = .symmetric, .l = 47, .u = 71, .alpha = 0.01 },
+        .{ .n = 90, .p = 0.35, .side = .asymmetric, .l = 20, .u = 44, .alpha = 0.01 },
+        .{ .n = 90, .p = 0.65, .side = .asymmetric, .l = 47, .u = 71, .alpha = 0.01 },
+        .{ .n = 90, .p = 0.15, .side = .symmetric, .l = 7, .u = 21, .alpha = 0.05 },
+        .{ .n = 90, .p = 0.85, .side = .symmetric, .l = 70, .u = 84, .alpha = 0.05 },
+        .{ .n = 90, .p = 0.15, .side = .asymmetric, .l = 7, .u = 21, .alpha = 0.05 },
+        .{ .n = 90, .p = 0.85, .side = .asymmetric, .l = 70, .u = 84, .alpha = 0.05 },
+        .{ .n = 90, .p = 0.15, .side = .symmetric, .l = 8, .u = 20, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.35, .side = .symmetric, .l = 25, .u = 40, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.45, .side = .symmetric, .l = 33, .u = 49, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.55, .side = .symmetric, .l = 42, .u = 58, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.65, .side = .symmetric, .l = 51, .u = 66, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.85, .side = .symmetric, .l = 71, .u = 83, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.15, .side = .asymmetric, .l = 8, .u = 20, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.35, .side = .asymmetric, .l = 25, .u = 40, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.45, .side = .asymmetric, .l = 33, .u = 49, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.55, .side = .asymmetric, .l = 42, .u = 58, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.65, .side = .asymmetric, .l = 51, .u = 66, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.85, .side = .asymmetric, .l = 71, .u = 83, .alpha = 0.1 },
+        .{ .n = 90, .p = 0.15, .side = .symmetric, .l = 10, .u = 18, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.35, .side = .symmetric, .l = 27, .u = 38, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.45, .side = .symmetric, .l = 36, .u = 47, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.55, .side = .symmetric, .l = 44, .u = 55, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.65, .side = .symmetric, .l = 53, .u = 64, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.85, .side = .symmetric, .l = 73, .u = 81, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.15, .side = .asymmetric, .l = 10, .u = 18, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.35, .side = .asymmetric, .l = 27, .u = 38, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.45, .side = .asymmetric, .l = 36, .u = 47, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.55, .side = .asymmetric, .l = 44, .u = 55, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.65, .side = .asymmetric, .l = 53, .u = 64, .alpha = 0.25 },
+        .{ .n = 90, .p = 0.85, .side = .asymmetric, .l = 73, .u = 81, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.45, .side = .symmetric, .l = 52, .u = 84, .alpha = 0.01 },
+        .{ .n = 150, .p = 0.55, .side = .symmetric, .l = 67, .u = 99, .alpha = 0.01 },
+        .{ .n = 150, .p = 0.45, .side = .asymmetric, .l = 52, .u = 84, .alpha = 0.01 },
+        .{ .n = 150, .p = 0.55, .side = .asymmetric, .l = 67, .u = 99, .alpha = 0.01 },
+        .{ .n = 150, .p = 0.15, .side = .symmetric, .l = 14, .u = 32, .alpha = 0.05 },
+        .{ .n = 150, .p = 0.85, .side = .symmetric, .l = 119, .u = 137, .alpha = 0.05 },
+        .{ .n = 150, .p = 0.15, .side = .asymmetric, .l = 14, .u = 32, .alpha = 0.05 },
+        .{ .n = 150, .p = 0.85, .side = .asymmetric, .l = 119, .u = 137, .alpha = 0.05 },
+        .{ .n = 150, .p = 0.15, .side = .symmetric, .l = 16, .u = 31, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.35, .side = .symmetric, .l = 43, .u = 63, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.45, .side = .symmetric, .l = 58, .u = 79, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.55, .side = .symmetric, .l = 72, .u = 93, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.65, .side = .symmetric, .l = 88, .u = 108, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.85, .side = .symmetric, .l = 120, .u = 135, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.15, .side = .asymmetric, .l = 16, .u = 31, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.35, .side = .asymmetric, .l = 43, .u = 63, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.45, .side = .asymmetric, .l = 58, .u = 79, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.55, .side = .asymmetric, .l = 72, .u = 93, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.65, .side = .asymmetric, .l = 88, .u = 108, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.85, .side = .asymmetric, .l = 120, .u = 135, .alpha = 0.1 },
+        .{ .n = 150, .p = 0.15, .side = .symmetric, .l = 18, .u = 29, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.35, .side = .symmetric, .l = 46, .u = 60, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.45, .side = .symmetric, .l = 61, .u = 76, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.55, .side = .symmetric, .l = 75, .u = 90, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.65, .side = .symmetric, .l = 91, .u = 105, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.85, .side = .symmetric, .l = 122, .u = 133, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.15, .side = .asymmetric, .l = 18, .u = 29, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.35, .side = .asymmetric, .l = 46, .u = 60, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.45, .side = .asymmetric, .l = 61, .u = 76, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.55, .side = .asymmetric, .l = 75, .u = 90, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.65, .side = .asymmetric, .l = 91, .u = 105, .alpha = 0.25 },
+        .{ .n = 150, .p = 0.85, .side = .asymmetric, .l = 122, .u = 133, .alpha = 0.25 },
+    };
+    var x: [150]f64 = undefined;
     for (&x, 0..) |*v, i| v.* = @floatFromInt(i + 1);
     var failures: usize = 0;
     for (cases) |c| {

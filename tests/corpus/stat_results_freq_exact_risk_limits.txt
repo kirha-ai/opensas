@@ -1,0 +1,539 @@
+Exact limits with the default tables and MEASURES
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.6154    0.2756
+Kendall's Tau-b                         0.3381    0.1910
+Stuart's Tau-c                          0.3333    0.1894
+Somers' D C|R                           0.3333    0.1894
+Somers' D R|C                           0.3429    0.1934
+Pearson Correlation                     0.3381    0.1910
+Spearman Correlation                    0.3381    0.1910
+Lambda Asymmetric C|R                   0.2000    0.3098
+Lambda Asymmetric R|C                   0.3333    0.2152
+Lambda Symmetric                        0.2727    0.2395
+Uncertainty Coefficient C|R             0.0860    0.0993
+Uncertainty Coefficient R|C             0.0843    0.0974
+Uncertainty Coefficient Symmetric       0.0852    0.0983
+
+Column 1 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.7500      0.1250        0.5050        0.9950
+Row 2                             0.4167      0.1423        0.1377        0.6956
+Total                             0.5833      0.1006        0.3861        0.7806
+Difference                        0.3333      0.1894       -0.0379        0.7046
+
+Difference is (Row 1 - Row 2)
+
+Column 1 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.4281        0.9451
+Row 2                               0.1517        0.7233
+Total                               0.3664        0.7789
+Difference                         -0.0864        0.6758
+
+Exact confidence limits for the risk difference are based on a score statistic.
+
+Column 2 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.2500      0.1250        0.0050        0.4950
+Row 2                             0.5833      0.1423        0.3044        0.8623
+Total                             0.4167      0.1006        0.2194        0.6139
+Difference                       -0.3333      0.1894       -0.7046        0.0379
+
+Difference is (Row 1 - Row 2)
+
+Column 2 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.0549        0.5719
+Row 2                               0.2767        0.8483
+Total                               0.2211        0.6336
+Difference                         -0.6758        0.0864
+
+Exact confidence limits for the risk difference are based on a score statistic.
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      4.2000        0.7379       23.9068
+Relative Risk (Column 1)        1.8000        0.8546        3.7912
+Relative Risk (Column 2)        0.4286        0.1440        1.2752
+
+Odds Ratio
+-----------------------------------
+Odds Ratio                        4.2000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.7379
+95% Upper Conf Limit              23.9068
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5680
+95% Upper Conf Limit              35.2473
+
+Relative Risk (Column 1)
+-----------------------------------
+Relative Risk                     1.8000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.8546
+95% Upper Conf Limit              3.7912
+
+Exact Conf Limits
+95% Lower Conf Limit              0.8727
+95% Upper Conf Limit              5.2655
+
+Exact confidence limits are based on a score statistic.
+
+Sample Size = 24
+Exact tables before the limits tables
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Odds Ratio
+-----------------------------------
+Odds Ratio                        4.2000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.7379
+95% Upper Conf Limit              23.9068
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5680
+95% Upper Conf Limit              35.2473
+
+Risk Estimates
+
+Odds Ratio                        4.2000
+
+Confidence Limits for the Odds Ratio
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                                0.7379       23.9068
+Score                               0.7539       23.0699
+
+Relative Risk (Column 1)
+-----------------------------------
+Relative Risk                     1.8000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.8546
+95% Upper Conf Limit              3.7912
+
+Exact Conf Limits
+95% Lower Conf Limit              0.8727
+95% Upper Conf Limit              5.2655
+
+Exact confidence limits are based on a score statistic.
+
+Risk Estimates
+Column 1 (b = 1)
+
+Relative Risk                     1.8000
+
+Confidence Limits for the Relative Risk
+Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                                0.8546        3.7912
+Score                               0.8839        4.1363
+
+Sample Size = 24
+CL=EXACT: rows of the limits tables
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Risk Estimates
+
+Odds Ratio                        4.2000
+
+Confidence Limits for the Odds Ratio
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Exact                               0.5680       35.2473
+Wald                                0.7379       23.9068
+
+Risk Estimates
+Column 2 (b = 2)
+
+Relative Risk                     0.4286
+
+Confidence Limits for the Relative Risk
+Column 2 (b = 2)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Exact (Score)                       0.0697        1.2853
+Score                               0.1384        1.1765
+
+Sample Size = 24
+NORISKS: the exact limits are in the limits table
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Confidence Limits for the Risk Difference
+Risk Difference = 0.3333; Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Exact (Score)                      -0.0864        0.6758
+
+Sample Size = 24
+CL=EXACT for both columns of the risk difference
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Column 1 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.7500      0.1250        0.5050        0.9950
+Row 2                             0.4167      0.1423        0.1377        0.6956
+Total                             0.5833      0.1006        0.3861        0.7806
+Difference                        0.3333      0.1894       -0.0379        0.7046
+
+Difference is (Row 1 - Row 2)
+
+Column 1 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.4281        0.9451
+Row 2                               0.1517        0.7233
+Total                               0.3664        0.7789
+Difference                         -0.0864        0.6758
+
+Exact confidence limits for the risk difference are based on a score statistic.
+
+Confidence Limits for the Risk Difference
+Risk Difference = 0.3333; Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                               -0.0379        0.7046
+Exact (Score)                      -0.0864        0.6758
+
+Column 2 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.2500      0.1250        0.0050        0.4950
+Row 2                             0.5833      0.1423        0.3044        0.8623
+Total                             0.4167      0.1006        0.2194        0.6139
+Difference                       -0.3333      0.1894       -0.7046        0.0379
+
+Difference is (Row 1 - Row 2)
+
+Column 2 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.0549        0.5719
+Row 2                               0.2767        0.8483
+Total                               0.2211        0.6336
+Difference                         -0.6758        0.0864
+
+Exact confidence limits for the risk difference are based on a score statistic.
+
+Confidence Limits for the Risk Difference
+Risk Difference = -0.3333; Column 2 (b = 2)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                               -0.7046        0.0379
+Exact (Score)                      -0.6758        0.0864
+
+Sample Size = 24
+Two-sided score method, both columns
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Odds Ratio and Relative Risks
+
+Statistic                          Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                        4.2000        0.7379       23.9068
+Relative Risk (Column 1)          1.8000        0.8546        3.7912
+Relative Risk (Column 2)          0.4286        0.1440        1.2752
+
+Relative Risk (Column 1)
+-----------------------------------
+Relative Risk                     1.8000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.8546
+95% Upper Conf Limit              3.7912
+
+Exact Conf Limits
+95% Lower Conf Limit              0.8622
+95% Upper Conf Limit              4.4744
+
+Exact confidence limits are based on a two-sided score test.
+
+Relative Risk (Column 2)
+-----------------------------------
+Relative Risk                     0.4286
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.1440
+95% Upper Conf Limit              1.2752
+
+Exact Conf Limits
+95% Lower Conf Limit              0.1342
+95% Upper Conf Limit              1.2159
+
+Exact confidence limits are based on a score statistic.
+
+Sample Size = 24
+Exact tables before a relative risk test
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      3 |     12
+                       |  37.50 |  12.50 |  50.00
+                       |  75.00 |  25.00 |
+                       |  64.29 |  30.00 |
+              ---------+--------+--------+
+              2        |      5 |      7 |     12
+                       |  20.83 |  29.17 |  50.00
+                       |  41.67 |  58.33 |
+                       |  35.71 |  70.00 |
+              ---------+--------+--------+
+              Total          14       10       24
+                          58.33    41.67   100.00
+
+Statistics for Table of a by b
+
+Odds Ratio
+-----------------------------------
+Odds Ratio                        4.2000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.7379
+95% Upper Conf Limit              23.9068
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5680
+95% Upper Conf Limit              35.2473
+
+Risk Estimates
+
+Odds Ratio                        4.2000
+
+Confidence Limits for the Odds Ratio
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Wald                                0.7379       23.9068
+
+Relative Risk (Column 1)
+-----------------------------------
+Relative Risk                     1.8000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.8546
+95% Upper Conf Limit              3.7912
+
+Exact Conf Limits
+95% Lower Conf Limit              0.8727
+95% Upper Conf Limit              5.2655
+
+Exact confidence limits are based on a score statistic.
+
+Equality Test for the Relative Risk (Column 1)
+Null = 1; Method = Wald
+
+Relative Risk                     1.8000
+Z                                 1.5466
+One-sided Pr > Z                  0.0610
+Two-sided Pr > |Z|                0.1220
+
+Sample Size = 24
+ODS SELECT
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Column 1 Risk Estimates
+
+Statistic / Method              Estimate         ASE  95% Lower CL  95% Upper CL
+Row 1                             0.7500      0.1250        0.5050        0.9950
+Row 2                             0.4167      0.1423        0.1377        0.6956
+Total                             0.5833      0.1006        0.3861        0.7806
+Difference                        0.3333      0.1894       -0.0379        0.7046
+
+Difference is (Row 1 - Row 2)
+
+Column 1 Exact Risk Confidence Limits
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Row 1                               0.4281        0.9451
+Row 2                               0.1517        0.7233
+Total                               0.3664        0.7789
+Difference                         -0.0864        0.6758
+
+Exact confidence limits for the risk difference are based on a score statistic.
+
+Confidence Limits for the Risk Difference
+Risk Difference = 0.3333; Column 1 (b = 1)
+
+Statistic / Method            95% Lower CL  95% Upper CL
+Exact (Score)                      -0.0864        0.6758
+
+Relative Risk (Column 1)
+-----------------------------------
+Relative Risk                     1.8000
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.8546
+95% Upper Conf Limit              3.7912
+
+Exact Conf Limits
+95% Lower Conf Limit              0.8727
+95% Upper Conf Limit              5.2655
+
+Exact confidence limits are based on a score statistic.

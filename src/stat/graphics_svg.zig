@@ -22,10 +22,19 @@ pub const Session = struct {
     count: usize = 0,
     pending: std.ArrayList(Plot) = .empty,
     prepared: std.ArrayList(Artifact) = .empty,
+    /// As `queue` for a graph whose ODS TRACE record its procedure places
+    /// among its tables; false when the selection drops the graph.
+    pub fn queueUntraced(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !bool {
+        if (self.listing) |dest| if (!dest.accepts(object.path)) return false;
+        try self.prepared.append(self.arena, .{ .order = order, .kind = kind, .bytes = bytes });
+        return true;
+    }
     pub fn queue(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !void {
         if (self.listing) |dest| {
             if (!dest.accepts(object.path)) return;
-            try dest.traceObject(self.arena, @tagName(object.name), object.label, object.template, object.path);
+            if (object.grseg) |entry| {
+                if (dest.trace) |trace| try trace.plainLine(try std.fmt.allocPrint(self.arena, "Output Added:\n-------------\nName:       {s}\nLabel:      {s}\nData Name:  GRSEG\nPath:       {s}\n-------------", .{ entry, object.label, object.path }));
+            } else try dest.traceObject(self.arena, @tagName(object.name), object.label, object.template, object.path);
         }
         try self.prepared.append(self.arena, .{ .order = order, .kind = kind, .bytes = bytes });
     }
@@ -82,7 +91,13 @@ pub const Session = struct {
                 .qq => .QQPlot,
                 .probability => .ProbPlot,
             };
-            const object = try graph_ods.univariate(self.arena, name, if (has_by) p.by_index + 1 else null, p.variable.name, 1);
+            var object = try graph_ods.univariate(self.arena, name, if (has_by) p.by_index + 1 else null, p.variable.name, 1);
+            if (p.grseg) |entry| {
+                object.grseg = entry.name;
+                object.label = entry.label;
+                object.path = entry.path;
+                object.template = null;
+            }
             try self.queue(p.statement_index, @tagName(p.kind), bytes, object);
         }
         std.mem.sort(Artifact, self.prepared.items, {}, byOrder);

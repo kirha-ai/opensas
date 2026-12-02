@@ -58,7 +58,7 @@ datalines;
 data _null_;
   infile datalines truncover;
   input a $char4. @1 b $4.;
-  put "charw=[" a "] plainw=[" b "]";
+  put "charw=[" a $char4. "] plainw=[" b "]";
 datalines;
   ab
 ;

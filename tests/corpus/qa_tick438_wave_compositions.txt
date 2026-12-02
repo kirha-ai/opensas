@@ -1,6 +1,4 @@
 C1 obs=1 + flowover spill: no row at all, not 1 2 .
-Obs   x   y   z
-
 C2 @@ odd count: one complete row only, no 2 3 .
 Obs   x   y
 

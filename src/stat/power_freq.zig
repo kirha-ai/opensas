@@ -326,7 +326,7 @@ pub fn compute(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
 
 /// Fixed elements: supplied options first in SAS internal order (sides,
 /// null difference, alpha, proportions/effect, weights or group sizes,
-/// sample size, power), then defaults (SAS 9.4 runs of 2026-11-29).
+/// sample size, power), then defaults (SAS 9.4 runs).
 pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
     const r = try compute(cx, s);
     const a = cx.arena;

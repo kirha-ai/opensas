@@ -1,8 +1,8 @@
 /* STAT-SURVEYFREQ-001: missing TABLES values: by default (MCAR) the observations
    leave the table and its variances; NOMCAR keeps them in the variance as a
    domain and adds the Variance Estimation table.
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

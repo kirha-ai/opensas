@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-IRT-001: SAS 9.4 / STAT 15.4 (verified 2026-11-28): when every item is
+ * STAT-IRT-001: SAS 9.4 / STAT 15.4 (verified): when every item is
  * missing in every observation the step stops with "No valid observations due
  * either to missing values in the response, frequency, weight or group
  * variable, or to invalid frequency or weight values." and prints nothing.

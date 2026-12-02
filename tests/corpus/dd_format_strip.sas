@@ -9,4 +9,4 @@ proc datasets library=work nolist;
 quit;
 proc contents data=fin out=meta noprint; run;
 proc sort data=meta out=metas; by varnum; run;
-proc print data=metas noobs; run;
+proc print data=metas(drop=crdate modate) noobs; run;

@@ -612,7 +612,7 @@ fn rotationPage(a: A, out: *Out, pg: Page, rot: Rotated) !void {
     const p = pg.names.len;
     const nf = pg.factors.len;
     try out.appendSlice(a, "\nThe FACTOR Procedure\nRotation Method: Varimax\n");
-    // SAS 9.4 (probe 2026-11-29): with one factor the page holds only this
+    // SAS 9.4: with one factor the page holds only this
     // note; OUTSTAT= still gets UNROTATE, TRANSFOR (1) and PATTERN rows.
     if (nf == 1) return out.appendSlice(a, "\nNOTE: Rotation not possible with 1 factor.\n\n");
     const numbers = try a.alloc([]const u8, nf);

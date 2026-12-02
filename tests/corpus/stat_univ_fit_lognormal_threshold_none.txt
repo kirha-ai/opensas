@@ -1,0 +1,6 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 log and listing for this program.
+stderr-count 1 NOTE: One or more parameters for the lognormal curve cannot be estimated.
+stderr-count 1 NOTE: The lognormal curve was not drawn because estimates could not be computed for all parameters.
+stdout-count 0 Fitted
+stdout-count 1 after the histogram

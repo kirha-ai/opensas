@@ -1,0 +1,60 @@
+# corpus assertions
+svg-count 12
+svg-has 1 >Agresti-Caffo Confidence Limits</text>
+svg-has 1 data-range-min="-0.40727262
+svg-has 1 data-range-max="0.86676796
+svg-has 1 data-label="1" data-value="0.5" data-lower="-0.20010129
+svg-has 1 data-label="3" data-value="0.5714285714285714" data-lower="0.03380627
+svg-has 1 data-upper="0.85508261
+svg-has 2 >Hauck-Anderson Confidence Limits</text>
+svg-has 2 data-range-min="-0.75726921
+svg-has 2 data-label="1" data-value="0.5" data-lower="-0.31795191
+svg-has 2 data-label="3" data-value="0.5714285714285714" data-lower="0.04277031
+svg-has 3 >Score (MN) Confidence Limits</text>
+svg-has 3 data-range-min="-0.4496020
+svg-has 3 data-range-max="0.8679360
+svg-has 3 data-label="1" data-value="0.5" data-lower="-0.2222664
+svg-has 3 data-label="3" data-value="0.5714285714285714" data-lower="0.0341755
+svg-has 4 >Newcombe Confidence Limits</text>
+svg-has 4 data-range-min="-0.80624963
+svg-has 4 data-range-max="0.31580068
+svg-has 4 data-label="1" data-value="-0.5" data-lower="-0.78908326
+svg-has 4 data-upper="0.13548840
+svg-has 4 >Risk Difference (Column 2)</text>
+svg-has 5 >Exact (Score) Confidence Limits</text>
+svg-has 5 data-label="1" data-value="-0.5" data-lower="-0.93629
+svg-has 5 data-upper="0.30171
+svg-has 5 data-label="2" data-value="-0.3333333333333333" data-lower="-0.91345
+svg-has 5 data-label="3" data-value="-0.5714285714285714" data-lower="-0.90684
+svg-has 5 data-upper="0.01595
+svg-has 6 >Wald Confidence Limits</text>
+svg-has 6 data-range-min="-0.75439048
+svg-has 6 data-label="1" data-value="0.5" data-lower="-0.35011395
+svg-has 6 data-label="3" data-value="0.5714285714285714" data-lower="0.00525899
+svg-count-text 6 0 class="estimate common"
+svg-has 7 >Common: Mantel-Haenszel Confidence Limits</text>
+svg-has 7 data-range-min="-0.42105715
+svg-has 7 class="estimate common" data-label="Common" data-value="0.5" data-lower="0.17958949
+svg-has 7 data-upper="0.82041050
+svg-has 8 >Common: Summary Score Confidence Limits</text>
+svg-has 8 data-range-min="-0.8679360
+svg-has 8 data-range-max="0.4496020
+svg-has 8 data-label="Common" data-value="-0.3560226
+svg-has 8 data-lower="-0.6473635
+svg-has 8 data-upper="-0.0646818
+svg-has 9 >Common: Newcombe Confidence Limits</text>
+svg-has 9 data-range-min="-0.43222599
+svg-has 9 data-range-max="0.84226662
+svg-has 9 data-label="Common" data-value="0.5" data-lower="0.13079815
+svg-has 9 data-upper="0.71909306
+svg-has 10 <title>Risk Differences with 90% Confidence Limits</title>
+svg-has 10 data-range-min="-0.3544958
+svg-has 10 data-range-max="0.8386345
+svg-has 10 data-label="Common" data-value="0.3922244
+svg-has 10 data-lower="0.1387739
+svg-has 10 data-upper="0.6456750
+svg-count-text 11 0 class="estimate common"
+svg-count-text 11 3 class="estimate"
+svg-has 12 >Exact (Score) Confidence Limits</text>
+svg-count-text 12 0 class="estimate common"
+svg-has 12 data-label="1" data-value="0.5" data-lower="-0.30171

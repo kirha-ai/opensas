@@ -4,16 +4,12 @@ x    y
 
 r1   r2
 3 #2 past EOF: no obs
-a   b
-
 4 iter p=a  q=c
 4 dlm= advance past EOF: one obs
 p   q
 
 a   c
 4b dlm= #2 past EOF: no obs
-m   n
-
 5 even count: two obs, unchanged
 x    y
 

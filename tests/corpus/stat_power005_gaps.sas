@@ -1,6 +1,6 @@
 /* STAT-POWER-005: valid SAS 9.4 that opensas does not implement yet.
    Every step must fail visibly and print no listing (SAS 9.4 behaviour from
-   the batched run of 2026-11-29 is noted per group).
+   the batched run is noted per group).
    expect-rc: 2 (each step is a recognized, unimplemented feature) */
 options nosyntaxcheck;
 /* 1-2: ONEWAYANOVA scenario lists; SAS prints an Index table (STAT-POWER-008/009) */

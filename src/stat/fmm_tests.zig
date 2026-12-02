@@ -4,7 +4,7 @@
 //! boundary (gap before any listing). Data are invented, except the published
 //! yeast counts of the chapter's Getting Started, whose tables are checked
 //! against the SAS 9.4 reference listing of this ticket. Expected counts for
-//! the invented `probe` data come from a batched SAS 9.4 run (2026-11-28).
+//! the invented `probe` data come from a batched SAS 9.4 run.
 const std = @import("std");
 const diag = @import("../diag.zig");
 const lex = @import("../lexer.zig");
@@ -211,13 +211,13 @@ test "STAT-FMM-001 invalid declarations stop the step (rc 1)" {
     var fx = newFixture();
     defer fx.arena.deinit();
     try fx.init(&.{ probe, empty });
-    // Messages from the batched SAS 9.4 run of 2026-11-28.
+    // Messages from the batched SAS 9.4 run.
     try fx.expectFailure("proc fmm data=a seed=1 namelen=10; model y = / k=2; run;", 1, "The parameter value 10 is not within the required range of 20 and 200.");
     try fx.expectFailure("proc fmm data=a exclusion=foo; model y=; run;", 1, "expecting one of the following: ALL, ANY, NONE.");
     try fx.expectFailure("proc fmm data=a seed=1; model y = / k=2; freq g; run;", 1, "The variable g in the FREQ statement must be numeric.");
     try fx.expectFailure("proc fmm data=a seed=1; run;", 1, "Invalid or missing MODEL statement.");
     try fx.expectFailure("proc fmm data=e seed=1; model y = / k=2; run;", 1, "No observations in input data set WORK.E.DATA.");
-    // SAS 9.4 probes X1/X3 (2026-11-29): rows that are all excluded, or an
+    // SAS 9.4 probes X1/X3: rows that are all excluded, or an
     // input emptied by (obs=0), give "No valid observations present.".
     try fx.expectFailure("proc fmm data=a(obs=0) noitprint; model count/n = / k=1; run;", 1, "Aborting calculations because of problems with input data.");
     try fx.expectFailure("proc fmm data=a(where=(n=0)) noitprint; model count/n = / k=1; run;", 1, "Aborting calculations because of problems with input data.");
@@ -262,7 +262,7 @@ test "STAT-FMM-001 valid but unimplemented features gap visibly (rc 2)" {
     try fx.expectFailure("proc fmm data=a seed=1 noitprint itdetails; model count/n = / k=2; freq f; run;", 2, "ITDETAILS with maximum likelihood");
     try fx.expectFailure("proc fmm data=a noitprint gconv=1e-6; model count/n = / k=2; run;", 2, "convergence criteria with maximum likelihood");
     try fx.expectFailure("proc fmm data=a noitprint plots=none; model count/n = / k=2; run;", 2, "PLOTS= (ODS graphics, STAT-FMM-012)");
-    // SAS 9.4 probes W1/W5 (2026-11-29): a weighted K=1 fit's convergence
+    // SAS 9.4 probes W1/W5: a weighted K=1 fit's convergence
     // line follows the undocumented optimizer path; FREQ = WEIGHT variable
     // has an unexplained -2 Log Likelihood.
     try fx.expectFailure("proc fmm data=a noitprint; model count/n = / k=1 dist=binomial; weight w; run;", 2, "weighted single-component fit");
@@ -396,7 +396,7 @@ test "STAT-FMM-001 Model Information and Number of Observations tables" {
         \\Random Number Seed    1
         \\
     , try rstrip(fx.a(), out.items));
-    // SAS 9.4 probe (2026-11-29, P5): a mixture without SEED= has no seed
+    // SAS 9.4 probe (P5): a mixture without SEED= has no seed
     // row, since maximum likelihood draws no random numbers.
     const noseed = try fx.spec(&d, "proc fmm data=a; model count/n = / k=2;");
     out = .empty;

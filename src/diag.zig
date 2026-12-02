@@ -246,7 +246,7 @@ pub const Diagnostics = struct {
     /// error (BUG-badaritywrongtype: a wrong-arity call) must not poison later
     /// steps: real SAS logs "ERROR: The function ABS referenced by the %SYSFUNC
     /// or %QSYSFUNC macro function has too many arguments." and STILL executes
-    /// the steps after it (oracle probe 2026-10-31: a following `data _null_`
+    /// the steps after it (oracle: a following `data _null_`
     /// step ran, rc 2). Same recoverable class as macroErr/rcErr, scoped to the
     /// LAST diagnostic so only this call's error is downgraded. Callers must
     /// not invoke it for OutOfMemory (which records no .err to downgrade).

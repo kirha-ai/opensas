@@ -1,8 +1,8 @@
 /* expect-rc: 1
  * STAT-CAUSALTRT-001: treatment/outcome level errors: SAS prints Model Information and then the error (three-level outcome or treatment, constant treatment or outcome, absent REF=/EVENT= level).
  * Trial rows: the SAS 9.4 output of the invented generator in
- * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4 (batched real-SAS
- * runs, 2026-11-28), titles name each case.
+ * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4,
+ * titles name each case.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

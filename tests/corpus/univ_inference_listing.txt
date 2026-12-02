@@ -20,6 +20,13 @@ Median                       4.5  Variance                       6
 Mode                           .  Range                          7
                                   Interquartile Range            4
 
+Basic Confidence Limits Assuming Normality
+95% Confidence Limits
+Parameter  Estimate  Lower  Upper
+Mean  4.500000  2.452175  6.547825
+Std Deviation  2.449490  1.619539  4.985378
+Variance  6.000000  2.622908  24.853995
+
                     Tests for Location: Mu0=0
 
 Test           -Statistic-    -----p Value------
@@ -27,27 +34,6 @@ Test           -Statistic-    -----p Value------
 Student's t    t 5.19615242    Pr > |t|  0.0013
 Sign           M         4    Pr >= |M| 0.0078
 Signed Rank    S        18    Pr >= |S| 0.0078
-
-                    Quantiles (Definition 5)
-
-              100% Max               8
-              99%                    8
-              95%                    8
-              90%                    8
-              75% Q3               6.5
-              50% Median           4.5
-              25% Q1               2.5
-              10%                    1
-              5%                     1
-              1%                     1
-              0% Min                 1
-
-Basic Confidence Limits Assuming Normality
-95% Confidence Limits
-Parameter  Estimate  Lower  Upper
-Mean  4.500000  2.452175  6.547825
-Std Deviation  2.449490  1.619539  4.985378
-Variance  6.000000  2.622908  24.853995
 
 Location Counts: Mu0=0
 Num Obs > Mu0  8.000000
@@ -79,6 +65,20 @@ Gini's Mean Difference  3.000000  2.658681
 MAD  2.000000  2.965200
 Sn  2.385200  2.397126
 Qn  4.443800  2.972902
+
+                    Quantiles (Definition 5)
+
+              100% Max               8
+              99%                    8
+              95%                    8
+              90%                    8
+              75% Q3               6.5
+              50% Median           4.5
+              25% Q1               2.5
+              10%                    1
+              5%                     1
+              1%                     1
+              0% Min                 1
 
 Quantile Confidence Limits Assuming Normality
 95% Confidence Limits

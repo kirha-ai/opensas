@@ -1,7 +1,7 @@
 /* expect-rc: 1
    STAT-INBREED-001 negative: NOPRINT without OUTCOV= is an ERROR in SAS 9.4
    ("The NOPRINT option was specified without OUTCOV= option. ...
-   Computations will not be performed.", reference run 2026-11-28); nothing
+   Computations will not be performed."); nothing
    is printed. Data: invented. */
 options nocenter;
 title;

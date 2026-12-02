@@ -53,7 +53,7 @@
     id=2  x: base=2.5 compare=2.500000000001
 
   NOTE: 2 unequal values found across 1 variable(s).
-Obs   id              x   _TYPE_   _OBS_
+Obs   _TYPE_   _OBS_   id              x
 
-  1    1      0.0000001   DIF          1
-  2    2   1.000089E-12   DIF          2
+  1   DIF          1    1           1E-7
+  2   DIF          2    2   1.000089E-12

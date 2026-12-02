@@ -1,6 +1,6 @@
 /* STAT-STEPDISC-001 close-out: a stepwise removal that keeps variables in
  * the model (step 5 removes x2, step 6 lists it as a candidate again).
- * Expected listing from a SAS 9.4 run of this program (2026-11-29). The rows
+ * Expected listing from a SAS 9.4 run of this program. The rows
  * are invented (pseudo-random, generated once and written out literally).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

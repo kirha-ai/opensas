@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-IRT-001: SAS 9.4 / STAT 15.4 (verified 2026-11-28 with these invented
+ * STAT-IRT-001: SAS 9.4 / STAT 15.4 (verified with these invented
  * rows): a second VAR statement is a user error ("You cannot specify the VAR
  * statement more than once.") and the step stops with no output.
  */

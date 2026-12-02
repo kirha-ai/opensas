@@ -3,7 +3,7 @@
  * stay out of the statistics and EM; EM stopped by MAXITER= before converging
  * prints the last iterate (and a WARNING in the log). Data: the Fitness1
  * sample published in the SAS/STAT 15.4 guide, chapter 82.
- * Expected listing: SAS 9.4 output of these steps (batched runs 2026-11-29).
+ * Expected listing: SAS 9.4 output of these steps.
  */
 data Fitness1;
 input Oxygen RunTime RunPulse @@;

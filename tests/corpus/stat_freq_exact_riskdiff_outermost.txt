@@ -1,0 +1,7 @@
+# corpus assertions
+row Difference -0.3613~0.00006 {any}
+row Difference {any} 0.5575~0.00006
+row Difference {any} 0.4585~0.00006
+row Difference -0.2505~0.00006 {any}
+row Difference -0.1178~0.00006 {any}
+row Difference -0.1019~0.00006 {any}

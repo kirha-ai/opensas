@@ -1,6 +1,6 @@
 /* GAP-macrooptfamily — HONOURED: NOMREPLACE (Macro Ref ch.20 p.478, default
    MREPLACE) refuses to REDEFINE an already-compiled macro. Oracle probe
-   2026-10-31 (real SAS 9.4): the second %macro draws
+   (real SAS 9.4): the second %macro draws
      ERROR: The macro M1 will not be compiled because the NOMREPLACE option
      is set.  Source code will be discarded until a corresponding %MEND
      statement is encountered.

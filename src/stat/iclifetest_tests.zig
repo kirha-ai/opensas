@@ -194,7 +194,7 @@ test "STAT-ICLIFETEST-001 invalid declarations are user errors and unimplemented
 }
 
 test "STAT-ICLIFETEST-001 duplicate declarations follow SAS 9.4" {
-    // Batched SAS 9.4 run (2026-11-28): TIME without a comma is accepted;
+    // Batched SAS 9.4 run: TIME without a comma is accepted;
     // repeated TIME / TEST warn and keep the first; a second FREQ is ignored
     // silently; STRATA statements accumulate, a repeated variable included.
     var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
@@ -376,7 +376,7 @@ test "STAT-ICLIFETEST-001 Data and Methods Information matches the SAS listings"
 }
 
 test "STAT-ICLIFETEST-001 Data and Methods Information with FREQ (SAS run)" {
-    // SAS 9.4 batched run 2026-11-28, `proc iclifetest data=d
+    // SAS 9.4 batched run, `proc iclifetest data=d
     // impute(nimse=10 seed=1); time (l, r); freq f;` on ten rows with the
     // same selection shape as `roles` (one both-missing row, FREQ 0.9, a
     // missing FREQ, FREQ 2.9): 10 read, 7 used (rows, not frequencies).

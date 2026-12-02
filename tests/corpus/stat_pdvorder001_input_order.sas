@@ -4,7 +4,7 @@
  * nested in IF/DO, several INPUT statements, and steps without INPUT. LABEL,
  * ATTRIB LABEL= position a variable but do not define it: it is output only
  * when a later statement defines or reads it.
- * Every expected line comes from real SAS 9.4 runs (2026-11-29) of programs
+ * Every expected line comes from real SAS 9.4 runs of programs
  * containing exactly these independent steps (plus the disclosed-gap steps
  * omitted here). Invented data. Disclosed gaps (opensas still differs):
  * OF x--y range lists, KEEP x--y, a RETAIN-only variable (SAS: not output;

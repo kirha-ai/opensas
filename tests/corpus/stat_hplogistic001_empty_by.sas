@@ -4,7 +4,7 @@
  * BY statement (the two HP tables, no error), NOPRINT on an empty input and
  * on one without usable observations (no listing, "ERROR: Invalid or missing
  * data."), then a normal step. Invented data; expected = SAS 9.4 listing of
- * this program (batched run 2026-11-29) with "Number of Threads" 1 for the
+ * this program with "Number of Threads" 1 for the
  * machine-specific 2 (STAT-HP-002).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

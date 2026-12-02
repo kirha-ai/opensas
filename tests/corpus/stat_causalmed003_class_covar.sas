@@ -4,7 +4,7 @@
  * effects, a nonhierarchical CLASS*continuous, continuous|continuous), CLASS
  * variable options REF='level' / REF=FIRST / DESC / ORDER=FREQ / MISSING, the
  * global REF=FIRST, MISSING, CPREFIX=, LPREFIX=. Expected listing: SAS 9.4
- * run of this exact program (2026-11-29).
+ * run of this exact program.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

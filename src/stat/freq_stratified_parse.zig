@@ -174,7 +174,10 @@ pub fn consumeTableOption(tokens: []const lex.Token, index: *usize, opts: *Optio
             }
             r.i += 1;
         }
-    } else if (kw(t, "printkwts")) {
+    } else if (kw(t, "bdt")) {
+        // SAS 9.4 M9 accepts BDT next to CMH like CMH(BDT).
+        next.bdt = true;
+    } else if (kw(t, "printkwts") or kw(t, "printkwt")) {
         next.agreement.print_weights = true;
     } else if (kw(t, "agree")) {
         var ag = &next.agreement;
@@ -187,7 +190,7 @@ pub fn consumeTableOption(tokens: []const lex.Token, index: *usize, opts: *Optio
                     // Independent details_alias.sas: DETAILS/KAPPADETAILS
                     // display simple details only; weighted details are explicit.
                     ag.details = true;
-                } else if (kw(s, "wtkappadetails")) ag.weighted_details = true else if (kw(s, "printkwts")) ag.print_weights = true else if (kw(s, "wt")) {
+                } else if (kw(s, "wtkappadetails")) ag.weighted_details = true else if (kw(s, "printkwts") or kw(s, "printkwt")) ag.print_weights = true else if (kw(s, "wt")) {
                     try r.expect(.eq);
                     const weight = try r.name();
                     if (kw(weight, "fc")) ag.weight = .fleiss_cohen else if (kw(weight, "ca")) ag.weight = .cicchetti_allison else return r.fail("WT must be CA or FC");

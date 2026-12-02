@@ -1,5 +1,5 @@
 PU TYPE=UCOV NOBS=9
-COPY TYPE= (SET does not copy TYPE=)
+COPY TYPE=  (SET does not copy TYPE=)
 OVERRIDE TYPE=UCOV
 REG on TYPE=UCOV with MEAN: the raw fit with intercept
 

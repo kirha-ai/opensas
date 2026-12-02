@@ -81,7 +81,7 @@ run;
 data _null_;
   a = input("14MAR2018", date9.);     put "inf a=" a date9.;
   b = input("1,234.50", comma10.2);   put "inf b=" b;
-  c = input("  hi ", $char5.);        put "inf c=[" c "]";
+  c = input("  hi ", $char5.);        put "inf c=[" c $char5. "]";
   d = input("0042", 4.);              put "inf d=" d;
   e = input("12", ?? best.);          put "inf e=" e;
 run;

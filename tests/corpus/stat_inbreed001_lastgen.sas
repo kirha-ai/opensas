@@ -1,6 +1,6 @@
 /* STAT-INBREED-001: MATRIXL / INDL (p.5276), a recurring generation number
    (p.5277) and dyadic covariance values, all checked against a SAS 9.4
-   reference run (2026-11-28); expected listing copied from that run.
+   reference run; expected listing copied from that run.
    MATRIXL / INDL show their tables only for generations whose number
    equals the last generation's; other generations print the header and
    "Number of Individuals". A generation number recurring after another

@@ -46,14 +46,20 @@ fn normalRow(a: A, out: *std.ArrayList(u8), name: []const u8, symbol: []const u8
     const qualifier: []const u8 = if (bound > 0 and p == bound) ">" else if (bound > 0 and p == (if (bound == 0.15) @as(f64, 0.01) else 0.005)) "<" else if (bound == 0 and p < 0.0001) "<" else " ";
     try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}  {s}  {d:.6}  {s}{d:.4}\n", .{ name, symbol, stat, qualifier, if (bound == 0) @max(p, 0.0001) else p }));
 }
-pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0: f64, opt: Options, listing: @import("../ods_listing.zig").Tables, ods: ?@import("ods_univariate.zig").Context) !void {
+/// The inference tables sit at three places of the SAS 9.4M9 table order:
+/// BasicIntervals after Modes; LocationCounts, TestsForNormality, TrimmedMeans,
+/// WinsorizedMeans and RobustScale after TestsForLocation; the quantile
+/// confidence limits with Quantiles.
+pub const Part = enum { basic, location, quantile_ci };
+pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0: f64, opt: Options, listing: @import("../ods_listing.zig").Tables, ods: ?@import("ods_univariate.zig").Context, weighted: bool, part: Part) !void {
     if (!opt.normal and !opt.robustscale and !opt.loccount and opt.basic == null and opt.df == null and opt.normal_ci == null and opt.trim.len == 0 and opt.winsor.len == 0) return;
     const x = try a.alloc(f64, z.pairs.len);
     defer a.free(x);
     for (z.pairs, 0..) |v, j| x[j] = v.x;
-    if (opt.basic) |ci| {
+    if (if (part == .basic) opt.basic else null) |ci| {
         const start = out.items.len;
-        try heading(a, out, "Basic Confidence Limits Assuming Normality", ci, opt.alpha);
+        // SAS 9.4M9 under WEIGHT: "Weighted Basic Confidence Limits Assuming Normality".
+        try heading(a, out, if (weighted) "Weighted Basic Confidence Limits Assuming Normality" else "Basic Confidence Limits Assuming Normality", ci, opt.alpha);
         try out.appendSlice(a, try std.fmt.allocPrint(a, "Parameter  Estimate  {s}\n", .{boundLabels(ci)}));
         const n: f64 = @floatFromInt(z.s.n);
         const mean = k.meanCI(z.s.mean, z.s.std / @sqrt(z.s.sumw), n - 1, ci, opt.alpha);
@@ -64,7 +70,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0:
         try typed.basic(ods, z.s.mean, z.s.std, mean, variance, ci, opt.alpha);
         try listing.finish(a, out, start, "BasicIntervals");
     }
-    if (opt.loccount) {
+    if (part == .location and opt.loccount) {
         const start = out.items.len;
         var positive: f64 = 0;
         var negative: f64 = 0;
@@ -79,7 +85,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0:
         try typed.counts(ods, positive, negative);
         try listing.finish(a, out, start, "LocationCounts");
     }
-    if (opt.normal) {
+    if (part == .location and opt.normal) {
         const start = out.items.len;
         try out.appendSlice(a, "\nTests for Normality\nTest  Statistic  p Value\n");
         const tests = try k.normalTests(a, x);
@@ -103,7 +109,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0:
         const start = out.items.len;
         const values = if (winsor) opt.winsor else opt.trim;
         const ci = if (winsor) opt.winsor_ci else opt.trim_ci;
-        if (values.len == 0) continue;
+        if (part != .location or values.len == 0) continue;
         if (df) try heading(a, out, if (winsor) "Winsorized Means" else "Trimmed Means", ci, opt.alpha) else try out.appendSlice(a, if (winsor) "\nWinsorized Means\n" else "\nTrimmed Means\n");
         try out.appendSlice(a, if (df) try std.fmt.allocPrint(a, "Percent in Tail  Number in Tail  Mean  Std Error  {s}  DF  t  Pr > |t|\n", .{boundLabels(ci)}) else "Percent in Tail  Number in Tail  Mean\n");
         var captured: std.ArrayList(typed.TailRow) = .empty;
@@ -126,7 +132,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0:
         try typed.tailMeans(ods, winsor, df, ci, opt.alpha, captured.items);
         try listing.finish(a, out, start, if (winsor) "WinsorizedMeans" else "TrimmedMeans");
     }
-    if (opt.robustscale) {
+    if (part == .location and opt.robustscale) {
         const start = out.items.len;
         try out.appendSlice(a, "\nRobust Measures of Scale\nMeasure  Value  Estimate of Sigma\n");
         var estimates: [5]f64 = undefined;
@@ -141,6 +147,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), z: Summary, df: bool, def: u8, mu0:
     }
     for ([_]bool{ false, true }) |distribution_free| {
         const start = out.items.len;
+        if (part != .quantile_ci) continue;
         const ci = (if (distribution_free) opt.df else opt.normal_ci) orelse continue;
         try heading(a, out, if (distribution_free) "Quantile Confidence Limits Distribution Free" else "Quantile Confidence Limits Assuming Normality", ci, opt.alpha);
         const rank_labels = if (!distribution_free) "" else switch (ci.side) {

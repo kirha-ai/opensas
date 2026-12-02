@@ -1,0 +1,6 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC CORR PolychoricCorr (ODS OUTPUT), run.
+# The prior-47 table of the boundaries family at CONVERGE=1e-06.
+row CORRFIT prior-48 1692~0 0.999~5e-06 0~0 . 1167.73005767177~3.484e-06
+stdout-count 1 CORRFIT
+stderr-count 0 did not converge

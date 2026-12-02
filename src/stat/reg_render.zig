@@ -132,7 +132,7 @@ pub fn render(a: A, out: *std.ArrayList(u8), spec: parse.Spec, model: parse.Mode
 /// unit weights the normal equations make it exactly 0; SAS prints 0 there
 /// (STAT-REG-001 original, MODEL1) or rounding residue of order 1e-11
 /// (MODEL1.1), and opensas's own summation leaves different residue. The
-/// exact value is printed (user decision 2026-11-29: an exact 0 where the
+/// exact value is printed (user decision: an exact 0 where the
 /// true value is 0 is accepted). Weighted, frequency, NOINT and restricted
 /// fits keep the computed sum.
 pub fn residualSum(spec: parse.Spec, model: parse.Model, residuals: []const f64) f64 {

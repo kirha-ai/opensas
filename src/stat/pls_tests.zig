@@ -3,7 +3,7 @@
 //! pp.7686-7696, 7704). All data are invented; every expected number is
 //! hand-derived in the comment beside it, never copied from a run; the
 //! listings, the user errors and the default-NFAC NOTE were also confirmed
-//! on SAS 9.4 (one batched run, 2026-11-28).
+//! on SAS 9.4.
 const std = @import("std");
 const t = std.testing;
 const proc = @import("../proc.zig");

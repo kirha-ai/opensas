@@ -2,7 +2,7 @@
    approximation (S154 physical pp.7830-7842, formulas pp.7912-7915).
    First step: Example 96.6 (comparing two survival curves) exactly as the
    SAS 9.4 reference listing shows it (N per group 228 / 234). The others are
-   a batched SAS 9.4 run of 2026-11-29 (titles removed): forward power with a
+   a batched SAS 9.4 run (titles removed): forward power with a
    varying group 2 loss time, SIDES=1/ALPHA=/NSUBINTERVAL= with default zero
    loss hazards, loss in both groups, NTOTAL= with a varying group 1 loss time,
    ACCRUALTIME=0 and mixed pair/DOLIST curve points; then a second batched

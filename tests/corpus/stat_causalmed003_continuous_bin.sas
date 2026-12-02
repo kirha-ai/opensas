@@ -2,7 +2,7 @@
  * MEDIATOR p.2388) and continuous treatment (t1/t0 = mean +- 0.5, p.2389).
  * Binary logit outcome (rare-outcome formulas): Q2 continuous T, Q3 both;
  * normal outcome Q4 continuous M without interaction.
- * Invented data; expected listing from SAS 9.4 (2026-11-29).
+ * Invented data; expected listing from SAS 9.4.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title;

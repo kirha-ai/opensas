@@ -1,4 +1,4 @@
 [  XY ]
-[XY ]
-[  XY ]
+[XY   ]
+[  XY]
 [ZZZ ]

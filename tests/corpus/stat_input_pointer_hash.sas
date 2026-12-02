@@ -1,5 +1,5 @@
 /* STAT-INPUT-001: `#n` / `/` combinations that stay inside the INPUT buffer
- * (N = the largest #n), real SAS 9.4 values (2026-11-29). H6/H7: a DATALINES
+ * (N = the largest #n), real SAS 9.4 values. H6/H7: a DATALINES
  * record longer than 80 bytes is a card image padded to the next multiple of 80
  * (no flow before column 160); _INFILE_ keeps the true length (85). The width
  * only grows: a short record BEFORE the long one still flows (H10). Invented data. */

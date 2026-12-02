@@ -2,7 +2,7 @@
    output member, with 0 observations and the step's FULL compile-time
    variable list, and the DATA-statement KEEP=/DROP=/RENAME= options applied.
 
-   SAS 9.4 run (one batch, 2026-11-30, OPTIONS NOSYNTAXCHECK so every step is
+   SAS 9.4 run (OPTIONS NOSYNTAXCHECK so every step is
    attempted); each step logs
      "WARNING: The data set WORK.<X> may be incomplete.  When this step was
       stopped there were 0 observations and <N> variables."

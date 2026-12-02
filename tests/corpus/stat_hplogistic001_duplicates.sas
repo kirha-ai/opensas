@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-HPLOGISTIC-001: duplicate FREQ, WEIGHT and MODEL statements are user
- * errors with no listing (SAS 9.4 batched run 2026-11-29: "Only one FREQ
+ * errors with no listing (SAS 9.4 batched run: "Only one FREQ
  * statement can be specified." and likewise WEIGHT and MODEL). Invented data.
  */
 options nosyntaxcheck;

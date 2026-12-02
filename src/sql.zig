@@ -239,6 +239,202 @@ fn applyItemMods(cols: *std.ArrayList(OutCol), it: Item) void {
     if (it.length) |n| c.len = n;
 }
 
+/// GAP-charlenunknown: the length SAS 9.4 gives a computed character column,
+/// for the shapes pinned by SAS 9.4 M9 runs; null = not modelled (the column
+/// then carries no length and PROC COMPARE says so). Pinned: a literal is its
+/// own length (an empty one 1); a column its length; `a||b` the sum;
+/// SUBSTR/UPCASE/LOWCASE/STRIP/TRIM/LEFT/RIGHT/COMPRESS/TRANSLATE/PROPCASE/
+/// REVERSE/COMPBL/SCAN take the first argument's length; CAT/CATS/CATT/CATX/
+/// TRANWRD/IFC/QUOTE are 200; COALESCE is its longest argument; PUT and
+/// INPUT with an explicit width are that width (`put(x,5.1)` 5,
+/// `input(c,$2.)` 2); a CASE is its longest result. `prior` holds the output
+/// columns built so far, for `calculated alias`. Never guess a length from
+/// the stored values for another shape: a recorded length truncates, an
+/// unrecorded one only makes COMPARE warn (bit 16). Rule and the other
+/// producers: `copyColAttrs` (src/proc.zig).
+fn sqlExprLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
+    if (toks.len == 0) return null;
+    // a `||` chain at depth 0: the sum of its operands
+    var depth: usize = 0;
+    var start: usize = 0;
+    var total: usize = 0;
+    var parts: usize = 0;
+    for (toks, 0..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth == 0) return null;
+            depth -= 1;
+        } else if (depth == 0 and tk.tag == .concat) {
+            total += sqlOperandLen(ds, prior, toks[start..i]) orelse return null;
+            parts += 1;
+            start = i + 1;
+        }
+    }
+    if (depth != 0) return null;
+    if (parts == 0) return sqlOperandLen(ds, prior, toks);
+    total += sqlOperandLen(ds, prior, toks[start..]) orelse return null;
+    return if (total <= pdv_mod.max_char_len) total else null;
+}
+
+fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?usize {
+    var toks = toks_in;
+    if (toks.len == 0) return null;
+    // `( expr )`
+    if (toks[0].tag == .lparen) {
+        if (sqlCloseParen(toks, 0) != toks.len - 1) return null;
+        return sqlExprLen(ds, prior, toks[1 .. toks.len - 1]);
+    }
+    if (toks.len == 1 and toks[0].tag == .string) return @max(toks[0].text.len, 1);
+    if (toks[0].tag != .name) return null;
+    if (tkKw(toks[0], "case")) return null; // a CASE inside an expression is not modelled
+    const calc = tkKw(toks[0], "calculated");
+    if (calc) toks = toks[1..];
+    if (toks.len == 0 or toks[0].tag != .name) return null;
+    // a column reference: `c`, or `t.c` as one token or as name . name
+    const is_ref = toks.len == 1 or (toks.len == 3 and toks[1].tag == .dot and toks[2].tag == .name);
+    if (is_ref) {
+        const nm = toks[toks.len - 1].text;
+        if (!calc) {
+            const j = if (toks.len == 1) resolveCol(ds, toks[0].text) else blk: {
+                for (ds.columns.items, 0..) |c, cj| {
+                    const dot = std.mem.indexOfScalar(u8, c.name, '.') orelse continue;
+                    if (eqi(c.name[0..dot], toks[0].text) and eqi(c.name[dot + 1 ..], nm)) break :blk @as(?usize, cj);
+                }
+                break :blk resolveCol(ds, nm);
+            };
+            if (j) |cj| {
+                const c = ds.columns.items[cj];
+                return if (c.type == .char) c.len else null;
+            }
+        }
+        if (toks.len != 1) return null;
+        // (a computed column's type is settled later, from its first value;
+        // its length is recorded only when the expression is character)
+        for (prior) |pc| if (eqi(pc.name, nm)) return pc.len;
+        return null;
+    }
+    // a function call spanning the whole operand
+    if (toks.len < 3 or toks[1].tag != .lparen or sqlCloseParen(toks, 1) != toks.len - 1) return null;
+    const fname = toks[0].text;
+    const args = toks[2 .. toks.len - 1];
+    const first_end = sqlArgEnd(args, 0);
+    inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+        if (eqi(fname, f)) return sqlExprLen(ds, prior, args[0..first_end]);
+    inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "ifc", "quote" }) |f|
+        if (eqi(fname, f)) {
+            // SAS evaluates a call on constants alone when it compiles the
+            // query, and the column is as long as that value
+            // (`cats('CARDIAC',' DISORDERS')` is $16): not modelled.
+            for (args) |tk| if (tk.tag == .name) return 200;
+            return null;
+        };
+    if (eqi(fname, "coalesce")) {
+        var best: usize = 0;
+        var a0: usize = 0;
+        while (a0 <= args.len) {
+            const e = sqlArgEnd(args, a0);
+            best = @max(best, sqlExprLen(ds, prior, args[a0..e]) orelse return null);
+            if (e >= args.len) break;
+            a0 = e + 1;
+        }
+        return best;
+    }
+    const is_put = eqi(fname, "put");
+    if ((is_put or eqi(fname, "input")) and first_end < args.len) {
+        // the format is `[$]name[w].[d]`, lexed as name/number/dot/dollar tokens
+        const ft = args[first_end + 1 ..];
+        if (ft.len == 0 or sqlArgEnd(ft, 0) != ft.len) return null;
+        if (!is_put and ft[0].tag != .dollar) return null; // a numeric informat makes a number
+        var w: usize = 0;
+        for (ft) |tk| switch (tk.tag) {
+            .dollar => {},
+            .dot => break,
+            .number => { // `5`, or `5.1` / `10.` lexed as one number
+                const dot = std.mem.indexOfScalar(u8, tk.text, '.') orelse tk.text.len;
+                w = std.fmt.parseInt(usize, tk.text[0..dot], 10) catch return null;
+                break;
+            },
+            .name => {
+                // trailing digits of the name are the width (`z5`, `date9`, `char3`)
+                var e = tk.text.len;
+                while (e > 0 and std.ascii.isDigit(tk.text[e - 1])) e -= 1;
+                if (e == 0) return null;
+                w = if (e < tk.text.len) (std.fmt.parseInt(usize, tk.text[e..], 10) catch return null) else 0;
+            },
+            else => return null,
+        };
+        return if (w > 0 and w <= pdv_mod.max_char_len) w else null;
+    }
+    return null;
+}
+
+/// A CASE body (the tokens between `case` and `end`): the longest THEN/ELSE
+/// result (every one must be known).
+fn sqlCaseLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
+    var best: ?usize = null;
+    var depth: usize = 0;
+    var res_start: ?usize = null;
+    for (toks, 0..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth == 0) return null;
+            depth -= 1;
+        }
+        if (tk.tag != .name) continue;
+        if (tkKw(tk, "case")) return null; // a nested CASE is not modelled
+        if (depth != 0) continue;
+        if (tkKw(tk, "when") or tkKw(tk, "else")) {
+            if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(ds, prior, toks[rs..i]) orelse return null);
+            res_start = if (tkKw(tk, "else")) i + 1 else null;
+        } else if (tkKw(tk, "then")) res_start = i + 1;
+    }
+    if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(ds, prior, toks[rs..]) orelse return null);
+    return best;
+}
+
+/// Index of the `)` matching the `(` at `open`, or toks.len when unbalanced.
+fn sqlCloseParen(toks: []const Token, open: usize) usize {
+    var depth: usize = 0;
+    for (toks[open..], open..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return toks.len;
+}
+
+/// End (exclusive) of the argument starting at `from`: the next depth-0 comma.
+fn sqlArgEnd(toks: []const Token, from: usize) usize {
+    var depth: usize = 0;
+    for (toks[from..], from..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 and tk.tag == .comma) return i;
+    }
+    return toks.len;
+}
+
+/// Record the SAS length of the computed column just appended to `cols`
+/// (sqlExprLen); a pass-through column already has its source length, and an
+/// explicit `length=` (applyItemMods, run next) overrides.
+fn setComputedLen(cols: *std.ArrayList(OutCol), ds: *Dataset, it: Item) void {
+    if (cols.items.len == 0) return;
+    const c = &cols.items[cols.items.len - 1];
+    if (c.len != null) return;
+    const prior = cols.items[0 .. cols.items.len - 1];
+    if (it.case_toks) |ct| {
+        c.len = sqlCaseLen(ds, prior, ct);
+    } else if (it.expr_toks) |et| {
+        c.len = sqlExprLen(ds, prior, et);
+    } else if (it.agg == .min or it.agg == .max) {
+        // MIN/MAX of a character argument keeps the argument's length
+        if (it.agg_arg) |at| {
+            c.len = sqlExprLen(ds, prior, at);
+        } else if (it.col) |cn| if (resolveCol(ds, cn)) |j| {
+            if (ds.columns.items[j].type == .char) c.len = ds.columns.items[j].len;
+        };
+    }
+}
+
 fn addResultCols(diags: *diag.Diagnostics, ds: *Dataset, cols: []const OutCol) !void {
     for (cols) |c| {
         if (pdv_mod.createNameTooLong(c.name)) {
@@ -867,7 +1063,11 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
             // hasStepErrors() is the per-step class the executor already spends
             // (D-024: main arms/spends it around steps, so here it reads as this
             // step's own errors) — not a new gate.
-            if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors()) {
+            // An empty result prints nothing, not even the titles; SAS 9.4
+            // writes "NOTE: No rows were selected." instead.
+            if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors() and res.rows.len == 0) {
+                try diags.note(0, "No rows were selected.", .{});
+            } else if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors()) {
                 try titles.emitTitles(arena, out);
                 try report(arena, out, res);
                 try titles.emitFootnotes(arena, out);
@@ -947,7 +1147,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 // BUG-sqlbareconstraintaccept: it now differs in exactly ONE way, and
                 // real SAS forces that — ALTER TABLE ADD accepts the clause with or
                 // without a name (bare, SAS auto-names it `_PK0001_`; oracle probes
-                // p14/p16 2026-11-01: `alter table t add primary key(id)` logs
+                // p14/p16: `alter table t add primary key(id)` logs
                 // "Table WORK.T16 has been modified", DESCRIBE TABLE lists
                 // `_PK0001_ Primary Key id`, and a dup INSERT is then refused),
                 // whereas CREATE TABLE requires the name. So ALTER keeps the lenient
@@ -972,7 +1172,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 // keyword nested in an inline CHECK predicate silently decided the
                 // ADDed column's type: on a table with a column called `char`,
                 // `alter table t add flag num check(char = 1)` made `flag` CHARACTER.
-                // Real SAS makes it NUMERIC — oracle r1/r3, 2026-11-01: SAS accepts
+                // Real SAS makes it NUMERIC — oracle r1/r3: SAS accepts
                 // the statement with no ERROR and `select flag, flag + 1` prints
                 // 3.5 / 4.5 with no character-to-numeric conversion NOTE, whereas
                 // opensas emitted that NOTE. A wrong column TYPE at exit 0 is the
@@ -1148,6 +1348,17 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     };
     i += 1;
+    // GAP-sysinfometa: `create table t(label='…' drop=…) as select …` — data
+    // set options on the created table. A `(` here that is not followed by AS
+    // is the column-definition list handled below.
+    var out_opts: ?[]const Token = null;
+    if (atTag(stmt, i, .lparen)) {
+        var j = i;
+        if (captureDsOpts(stmt, &j)) |ot| if (atKw(stmt, j, "as")) {
+            out_opts = ot;
+            i = j;
+        };
+    }
     if (atKw(stmt, i, "as")) {
         i += 1;
         const res = applyOutobs((try execSelect(arena, lib, diags, stmt[i..])) orelse return); // OUTOBS= caps written rows (F2)
@@ -1155,6 +1366,7 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         ds.* = Dataset.init(arena, name);
         try addResultCols(diags, ds, res.cols); // GH#49: carry attached formats
         for (res.rows) |row| try ds.appendRow(row);
+        if (out_opts) |ot| try io.applyDatasetOptions(arena, ds, ot, diags, false);
         try lib.put(name, ds);
         return;
     }
@@ -1253,7 +1465,7 @@ const TypeRegion = struct {
 /// table-level constraint back in as a column (`create table t (x num,
 /// check(num >= 0))` exited 0 printing `x check`), and in ALTER it silently typed
 /// the ADDed column from the predicate (`add flag num check(char = 1)` made `flag`
-/// CHARACTER; real SAS makes it numeric — oracle r1/r3, 2026-11-01). A datatype is
+/// CHARACTER; real SAS makes it numeric — oracle r1/r3). A datatype is
 /// only a datatype in the column-definition position, and nothing inside `(…)` —
 /// a predicate, a `char(n)` width, a `(p,s)` scale, a constraint's column list — is
 /// ever in it. Callers that need the POSITION too compare `first_kw` to `start`.
@@ -1376,7 +1588,7 @@ fn parseColumnOrConstraint(arena: std.mem.Allocator, diags: *diag.Diagnostics, d
     }
     // No data type at all → this item is not a legal column def, which is exactly
     // how real SAS 9.4 REJECTS an unnamed table-level constraint clause
-    // (BUG-sqlbareconstraintaccept). Oracle, 2026-11-01, /tmp probes: each of
+    // (BUG-sqlbareconstraintaccept). Oracle, /tmp probes: each of
     //   create table t (id num, primary key(id));        -- probe p1
     //   create table t (age num, check (age >= 18));     -- p5
     //   create table t (k num, unique(k));               -- p8
@@ -1402,7 +1614,7 @@ fn parseColumnOrConstraint(arena: std.mem.Allocator, diags: *diag.Diagnostics, d
     // item" to "no type in the COLUMN-DEFINITION POSITION" (index 1, depth 0) — the
     // flat-span version had a hole for every clause whose parenthesized body can
     // mention a type keyword. Second oracle round, real SAS 9.4 on this box,
-    // 2026-11-01, /tmp/dev1probe2 — ALL of these log the SAME 22-322 + 76-322 and
+    // /tmp/dev1probe2 — ALL of these log the SAME 22-322 + 76-322 and
     // `ERROR: File WORK.<t>.DATA does not exist.`, i.e. no table, step NOEXEC:
     //   q1  create table t (x num, check(num >= 0));          -- the ticket's repro
     //   q2  create table t (x num, check(date is not null));   -- nested `not` too
@@ -2791,15 +3003,20 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
         };
         var res = try execQuery(arena, lib, diags, q);
         g_select_rows = if (res) |r| r.rows.len else 0;
-        if (q.into.len > 0) { // SELECT … INTO :mac — bind macro vars, suppress the print
-            // ponytail: SAS prints the listing too unless NOPRINT is set; this
-            // build has always suppressed it (pre-existing, not GH#64).
+        if (q.into.len > 0) { // SELECT … INTO :mac — bind macro vars
+            // BUG-sqlintoprint: INTO does not suppress the listing; only
+            // NOPRINT does. SAS 9.4 prints the ordinary query
+            // result for one target, several targets, a range, SEPARATED BY
+            // and fewer targets than columns alike, and nothing under
+            // NOPRINT. The caller prints `res` unless NOPRINT is in effect.
             if (res) |r| {
                 const fetched = try writeInto(arena, lib, diags, q, r);
                 // without NOPRINT SAS reads every row for the listing → &SQLOBS = all rows
-                if (g_opts.noprint) g_select_rows = fetched;
+                if (g_opts.noprint) {
+                    g_select_rows = fetched;
+                    return null;
+                }
             }
-            return null;
         }
         if (res) |*r| applyLens(r);
         return res;
@@ -3756,6 +3973,13 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
     // exprHasAgg skips a nested `(select …)` — its aggregates are its own.
     if (exprHasAgg(arg))
         return diags.fail(error.ParseError, if (arg.len > 0) arg[0].line else 0, "PROC SQL: Summary functions nested in this fashion are not supported.", .{});
+    // GAP-charlenunknown probe: `max(calculated alias)` is valid SAS (the
+    // aggregate of the computed column); the alias is not bound here, so the
+    // fold used to return missing at rc 0. Loud until it is implemented.
+    if (hasCalc(arg)) {
+        diag.markGap();
+        return diags.fail(error.ParseError, if (arg.len > 0) arg[0].line else 0, "PROC SQL: CALCULATED inside a summary function is not supported", .{});
+    }
     const vals = try arena.alloc(Value, grp.len);
     var missing = Value.missing;
     // `sum(case when … end)` (or any aggregate over a CASE): the DATA-step expression
@@ -5045,7 +5269,7 @@ fn valueToken(arena: std.mem.Allocator, v: Value) !Token {
 
 /// `select *` or a plain column list, one output row per surviving input row.
 /// A `dictionary.*` (SQL) / `sashelp.v*` (view alias) introspection table.
-const DictKind = enum { columns, tables, macros };
+const DictKind = enum { columns, tables, macros, catalogs };
 
 /// Classify a FROM name as a dictionary/sashelp introspection view, else null.
 /// `dictionary.X` and `sashelp.vX` name the same view (ISS-dictviews).
@@ -5053,6 +5277,7 @@ fn dictKind(name: []const u8) ?DictKind {
     if (eqi(name, "dictionary.columns") or eqi(name, "sashelp.vcolumn")) return .columns;
     if (eqi(name, "dictionary.tables") or eqi(name, "sashelp.vtable")) return .tables;
     if (eqi(name, "dictionary.macros") or eqi(name, "sashelp.vmacro")) return .macros;
+    if (eqi(name, "dictionary.catalogs") or eqi(name, "sashelp.vcatalg")) return .catalogs;
     return null;
 }
 
@@ -5079,6 +5304,15 @@ fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*D
     return switch (dictKind(name).?) {
         .columns => try io.buildVcolumn(arena, lib.names.items, lib.sets.items),
         .tables => try io.buildVtable(arena, lib.names.items, lib.sets.items),
+        .catalogs => blk: {
+            // ponytail: CREATED, MODIFIED, ALIAS and LEVEL are not kept; the
+            // identifying columns are (as VTABLE keeps a subset of TABLES).
+            const ds = try arena.create(Dataset);
+            ds.* = Dataset.init(arena, "vcatalg");
+            inline for (.{ "libname", "memname", "memtype", "objname", "objtype", "objdesc" }) |column| _ = try ds.addColumn(column, .char);
+            for (lib.catalogs.items) |entry| try ds.appendRow(&.{ .{ .str = entry.libname }, .{ .str = entry.memname }, .{ .str = "CATALOG" }, .{ .str = entry.objname }, .{ .str = entry.objtype }, .{ .str = entry.objdesc } });
+            break :blk ds;
+        },
         .macros => blk: {
             unsupported("PROC SQL: dictionary.macros / sashelp.vmacro is not implemented (the macro symbol table is not visible to PROC SQL — only CALL SYMPUT / INTO vars are)");
             break :blk null;
@@ -5312,6 +5546,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             (if (rows.items[0][k] == .num) .num else .char)
         else if (it.case_toks) |ct| caseResultType(ct) else .num;
         try cols.append(arena, if (src) |s| passCol(names[k], s) else .{ .name = names[k], .type = ty });
+        setComputedLen(&cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -5972,6 +6207,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const sc = ds.columns.items[j]; // GH#49: a grouped pass-through column keeps its source format
             try cols.append(arena, passCol(it.alias orelse unqualify(it.col.?), sc));
         }
+        setComputedLen(&cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -6188,6 +6424,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const sc = ds.columns.items[j];
             try cols.append(arena, passCol(it.alias orelse unqualify(it.col.?), sc));
         }
+        setComputedLen(&cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -6555,9 +6792,21 @@ fn feedbackEcho(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]const u8 {
     return buf.items;
 }
 
+/// The heading of a listing column: its label when it has a nonblank one —
+/// its own `label=` or the one inherited from the source variable, also under
+/// an `as` alias — else its name. SAS 9.4: with id labelled
+/// 'Subject ID', `select id as k` is headed Subject ID; `label=' '` gives the
+/// name back.
+/// ponytail: SAS breaks a long label over several heading lines within the
+/// column width; here it stays on one line and widens the column.
+fn heading(c: OutCol) []const u8 {
+    if (c.label) |l| if (std.mem.trim(u8, l, " ").len > 0) return l;
+    return c.name;
+}
+
 fn report(arena: std.mem.Allocator, out: *std.ArrayList(u8), res: Result) !void {
     var w = try arena.alloc(usize, res.cols.len);
-    for (res.cols, 0..) |c, i| w[i] = c.name.len;
+    for (res.cols, 0..) |c, i| w[i] = heading(c).len;
     for (res.rows) |row| for (row, 0..) |v, i| {
         w[i] = @max(w[i], (try cellFmt(arena, v, res.cols[i])).len);
     };
@@ -6570,7 +6819,7 @@ fn report(arena: std.mem.Allocator, out: *std.ArrayList(u8), res: Result) !void 
 
     line.clearRetainingCapacity();
     if (numbered) try reportCell(arena, &line, "Row", row_w, true, true);
-    for (res.cols, 0..) |c, i| try reportCell(arena, &line, c.name, w[i], c.type == .num, i == 0 and !numbered);
+    for (res.cols, 0..) |c, i| try reportCell(arena, &line, heading(c), w[i], c.type == .num, i == 0 and !numbered);
     try reportFlush(arena, out, &line);
 
     // STAT-SQL-001: SAS 9.4 underlines the heading with ONE continuous run of
@@ -9483,7 +9732,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
     // loud. Asserted through the CAPTURED diagnostics reporter (CLAUDE.md): no process
     // is spawned, so a green run stays quiet.
     //
-    // Oracle, real SAS 9.4, 2026-11-01, /tmp probes — the whole rule in one table:
+    // Oracle, real SAS 9.4, /tmp probes — the whole rule in one table:
     //   p1  create table t (id num, primary key(id));                     ERROR 22-322
     //   p5  create table t (age num, check (age >= 18));                  ERROR 22-322
     //   p8  create table t (k num, unique(k));                            ERROR 22-322
@@ -9509,7 +9758,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
     // keywords anywhere in the item's flat token span, so a bare clause whose own
     // predicate happened to mention one slipped through and was accepted as a column
     // (`create table t (x num, check(num >= 0))` exited 0 printing `x  check`). The
-    // q-numbered cases below are the second oracle round, 2026-11-01, that settled
+    // q-numbered cases below are the second oracle round, that settled
     // the refined boundary; every p-number above still holds unchanged.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -9528,7 +9777,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
         // BUG-sqlbarechecktypebypass — the hole this guard had: a type keyword
         // NESTED in the clause's own parentheses used to satisfy it, so each of
         // these was accepted as a column and the program exited 0. Second oracle
-        // round, real SAS 9.4, 2026-11-01, /tmp/dev1probe2: ALL eight log the same
+        // round, real SAS 9.4, /tmp/dev1probe2: ALL eight log the same
         // 22-322 (+76-322, or +200-322/202-322 for the two misplaced-type forms)
         // and `ERROR: File WORK.<t>.DATA does not exist.`
         .{ "qck", "proc sql; create table qck (x num, check(num >= 0)); select * from qck; quit;" }, // q1
@@ -9621,8 +9870,8 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
 
     // (2b) BUG-sqlbarechecktypebypass must not swing the other way: narrowing the
     // guard to the column-definition position may NOT start rejecting a type keyword
-    // that legitimately appears somewhere else in a legal item. Oracle q7/q9,
-    // 2026-11-01: both are created with no ERROR.
+    // that legitimately appears somewhere else in a legal item. Oracle q7/q9:
+    // both are created with no ERROR.
     {
         var d = diag.Diagnostics.init(a);
         var lib = Library.init(a);
@@ -9670,7 +9919,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
     // type scan swept the whole ADD item, so a `char` nested in an inline CHECK
     // predicate typed the new column: on a table whose column is called `char`,
     // `alter table ap2 add flag num check(char = 1)` produced a CHARACTER `flag`.
-    // Oracle r1/r3, real SAS 9.4, 2026-11-01: SAS accepts the statement with no
+    // Oracle r1/r3, real SAS 9.4: SAS accepts the statement with no
     // ERROR and the column is NUMERIC (`select flag, flag + 1` → 3.5 / 4.5, and
     // SAS logs no character-to-numeric conversion NOTE; opensas did).
     {
@@ -10841,7 +11090,7 @@ test "BUG-sqlreportnotgated: an erroring SELECT prints NO listing (real SAS prin
 
     // The reproducer: per-row eval catches the lag() failure as Value.missing
     // while diags records the ERROR — report() must not print the fabricated
-    // table. Oracle (real SAS 9.4, 2026-10-31): NO listing at all, 3 ERROR
+    // table. Oracle (real SAS 9.4): NO listing at all, 3 ERROR
     // lines, the step stops.
     out.clearRetainingCapacity();
     var d2 = diag.Diagnostics.init(a);
@@ -10864,7 +11113,7 @@ test "BUG-sqlreportnotgated: an erroring SELECT prints NO listing (real SAS prin
 }
 
 test "GH#64 ISS-sqlintomod: INTO modifier misuse is a syntax ERROR that halts the step" {
-    // Oracle, real SAS 9.4 (2026-11-30), one PROC SQL per case: every one logs
+    // Oracle, real SAS 9.4, one PROC SQL per case: every one logs
     // ERROR 22-322 (79-322 for the two missing-colon forms), binds NOTHING, and
     // sets NOEXEC so the following statement of the step never runs —
     //   :a1-:a2 trimmed            expecting one of: ',', FROM, NOTRIM

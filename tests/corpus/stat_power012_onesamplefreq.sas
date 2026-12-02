@@ -5,7 +5,7 @@
    The first two steps are the STAT-POWER-012 reference program (S154 Example
    96.2) steps 1-2 unchanged; their expected words are the SAS 9.4 reference
    listing. The other steps and their expected words are SAS 9.4 listings from
-   the batched run of 2026-11-29 (titles removed). */
+   the batched run (titles removed). */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 proc power;
 onesamplefreq test=z method=normal sides = 1 alpha = 0.05 nullproportion = 0.3 proportion = 0.2 ntotal = . power = 0.8;

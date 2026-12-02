@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-FMM-001: documented invalid declarations stop the PROC FMM step with
- * the SAS 9.4 messages (batched SAS run, 2026-11-28): no MODEL statement,
+ * the SAS 9.4 messages: no MODEL statement,
  * NAMELEN= below 20, a character FREQ variable, duplicate FREQ/WEIGHT
  * statements and an empty input data set. Nothing is listed. Invented data.
  */

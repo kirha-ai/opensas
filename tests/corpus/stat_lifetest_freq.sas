@@ -1,7 +1,7 @@
 /* STAT-LIFETEST-001: FREQ n (integer counts): one listing row per observation, Freq column, counts replicated in the estimates, rank tests and censoring summary.
  * Source: S154 / Chapter 77 / BY, FREQ, ID, STRATA, WEIGHT statements and Missing Values (PDF pp. 5662-5671).
- * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (batched reference run, 2026-11-28), not opensas output.
+ * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program,
+ * not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

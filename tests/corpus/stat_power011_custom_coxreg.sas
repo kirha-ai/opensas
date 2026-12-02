@@ -5,7 +5,7 @@
    STAT-POWER-011 reference program) with its macro noncentralities written
    as the six-decimal values the reference listing prints; its expected words
    are the SAS 9.4 reference listing. The other steps and their expected
-   words are SAS 9.4 listings from the batched run of 2026-11-29. */
+   words are SAS 9.4 listings from the batched run. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 proc power; custom dist = chisquare primnc = 0.049506 0.051396 testdf = 1 ntotal = 100 power = .; run;
 proc power; custom dist=chisquare primnc=0.23 testdf=2 pncmult=0.5 critmult=1.2 alpha=0.01 ntotal=30 power=.; run;

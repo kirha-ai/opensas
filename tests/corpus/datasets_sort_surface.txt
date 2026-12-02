@@ -15,7 +15,7 @@ Variables      2
               Alphabetic List of Variables and Attributes
 
 #  Variable  Type  Len  Format  Informat  Label
-1  a         Num     8  8.2
+1  a         Num     8  F8.2
 2  b         Num     8
 datasets positive control
 Obs   a

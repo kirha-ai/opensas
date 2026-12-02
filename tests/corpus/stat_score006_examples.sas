@@ -10,7 +10,7 @@
    PROC PRINT of FactOut carries FORMAT 10.6 (the unformatted listing's
    RunPulse heading split is a Base PROC PRINT rule, STAT-PRINT-001).
    Expected: token-identical to a SAS 9.4 / SAS/STAT 15.4 run of this
-   program (2026-11-29); every printed value also equals the guide. */
+   program; every printed value also equals the guide. */
 options nodate nonumber nocenter linesize=120 pagesize=max;
    /* This data set contains only the first 12 observations   */
    /* from the full data set used in the chapter on PROC REG. */

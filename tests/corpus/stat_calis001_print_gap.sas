@@ -1,7 +1,7 @@
 /* expect-rc: 2
  * STAT-CALIS-001: the PRINT option (p.1512: adds KURTOSIS, RESIDUAL,
  * PLATCOV and EFFPART) must fail visibly and print nothing. A SAS 9.4 run
- * of this request (2026-11-29) prints kurtosis statistics, case-level
+ * of this request prints kurtosis statistics, case-level
  * residual and leverage diagnostics, residual matrices, the elliptic
  * corrected chi-square and effects tables (STAT-CALIS-016/-022/-023/-026),
  * and PRINT also overrides NOPRINT. Invented data.

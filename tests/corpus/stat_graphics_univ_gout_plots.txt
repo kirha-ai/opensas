@@ -1,0 +1,157 @@
+# corpus assertions
+svg-count 38
+stderr-count 38 Data Name:  GRSEG
+log-row NOTE: Graph's name, MYCDF, changed to MYCDF1. MYCDF is already used or not a valid SAS name.
+log-row NOTE: Graph's name, QQ, changed to QQ1. QQ is already used or not a valid SAS name.
+log-row Name: QQ
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.x.QQPlot.QQ
+log-row Name: MYCDF
+log-row Label: my cdf
+log-row Path: Univariate.x.CDFPlot.MYCDF
+log-row Name: MYCDF1
+log-row Label: CDF Plot 2
+log-row Path: Univariate.x.CDFPlot.MYCDF1
+log-row Name: UNIVAR
+log-row Label: CDF Plot 3
+log-row Path: Univariate.x.CDFPlot.UNIVAR
+log-row Name: UNIVAR1
+log-row Label: Probability Plot 1
+log-row Path: Univariate.x.ProbPlot.UNIVAR1
+log-row Name: UNIVAR2
+log-row Label: P-P Plot 1
+log-row Path: Univariate.x.PPPlot.UNIVAR2
+log-row Name: QQ1
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.y.QQPlot.QQ1
+log-row Name: UNIVAR3
+log-row Label: CDF Plot 1
+log-row Path: Univariate.y.CDFPlot.UNIVAR3
+log-row Name: UNIVAR4
+log-row Label: Probability Plot 1
+log-row Path: Univariate.y.ProbPlot.UNIVAR4
+log-row Name: UNIVAR5
+log-row Label: P-P Plot 1
+log-row Path: Univariate.y.PPPlot.UNIVAR5
+log-row Name: UNIVAR
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.ByGroup1.x.QQPlot.UNIVAR
+log-row Name: UNIVAR1
+log-row Label: given
+log-row Path: Univariate.ByGroup1.x.CDFPlot.UNIVAR1
+log-row Name: UNIVAR2
+log-row Label: CDF Plot 2
+log-row Path: Univariate.ByGroup1.x.CDFPlot.UNIVAR2
+log-row Name: UNIVAR3
+log-row Label: Probability Plot 1
+log-row Path: Univariate.ByGroup1.x.ProbPlot.UNIVAR3
+log-row Name: UNIVAR4
+log-row Label: P-P Plot 1
+log-row Path: Univariate.ByGroup1.x.PPPlot.UNIVAR4
+log-row Name: UNIVAR5
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.ByGroup2.x.QQPlot.UNIVAR5
+log-row Name: UNIVAR6
+log-row Label: given
+log-row Path: Univariate.ByGroup2.x.CDFPlot.UNIVAR6
+log-row Name: UNIVAR7
+log-row Label: CDF Plot 2
+log-row Path: Univariate.ByGroup2.x.CDFPlot.UNIVAR7
+log-row Name: UNIVAR8
+log-row Label: Probability Plot 1
+log-row Path: Univariate.ByGroup2.x.ProbPlot.UNIVAR8
+log-row Name: UNIVAR9
+log-row Label: P-P Plot 1
+log-row Path: Univariate.ByGroup2.x.PPPlot.UNIVAR9
+log-row Name: UNIVAR10
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.ByGroup3.x.QQPlot.UNIVAR10
+log-row Name: UNIVAR11
+log-row Label: given
+log-row Path: Univariate.ByGroup3.x.CDFPlot.UNIVAR11
+log-row Name: UNIVAR12
+log-row Label: CDF Plot 2
+log-row Path: Univariate.ByGroup3.x.CDFPlot.UNIVAR12
+log-row Name: UNIVAR13
+log-row Label: Probability Plot 1
+log-row Path: Univariate.ByGroup3.x.ProbPlot.UNIVAR13
+log-row Name: UNIVAR14
+log-row Label: P-P Plot 1
+log-row Path: Univariate.ByGroup3.x.PPPlot.UNIVAR14
+log-row Name: UNIVAR15
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.ByGroup4.x.QQPlot.UNIVAR15
+log-row Name: UNIVAR16
+log-row Label: given
+log-row Path: Univariate.ByGroup4.x.CDFPlot.UNIVAR16
+log-row Name: UNIVAR17
+log-row Label: CDF Plot 2
+log-row Path: Univariate.ByGroup4.x.CDFPlot.UNIVAR17
+log-row Name: UNIVAR18
+log-row Label: Probability Plot 1
+log-row Path: Univariate.ByGroup4.x.ProbPlot.UNIVAR18
+log-row Name: UNIVAR19
+log-row Label: P-P Plot 1
+log-row Path: Univariate.ByGroup4.x.PPPlot.UNIVAR19
+log-row Name: UNIVAR
+log-row Label: Histogram 1
+log-row Path: Univariate.ByGroup1.x.Histogram.UNIVAR
+log-row Name: UNIVAR1
+log-row Label: Histogram 1
+log-row Path: Univariate.ByGroup2.x.Histogram.UNIVAR1
+log-row Name: UNIVAR2
+log-row Label: Histogram 1
+log-row Path: Univariate.ByGroup3.x.Histogram.UNIVAR2
+log-row Name: UNIVAR3
+log-row Label: Histogram 1
+log-row Path: Univariate.ByGroup4.x.Histogram.UNIVAR3
+log-row NOTE: Graph's name, 1 A, changed to _1_A. 1 A is already used or not a valid SAS name.
+log-row Name: _1_A
+log-row Label: Q-Q Plot 1
+log-row Path: Univariate.y.QQPlot._1_A
+log-row Name: UNIVAR
+log-row Label: CDF Plot 1
+log-row Path: Univariate.y.CDFPlot.UNIVAR
+log-row Name: UNIVAR1
+log-row Path: Univariate.y.ProbPlot.UNIVAR1
+log-row Name: UNIVAR2
+log-row Label: P-P Plot 1
+log-row Path: Univariate.y.PPPlot.UNIVAR2
+row CAT2 QQ GRSEG Q-Q plot for x
+row CAT2 MYCDF GRSEG my cdf
+row CAT2 MYCDF1 GRSEG Cumulative Distribution Plot for x
+row CAT2 UNIVAR GRSEG Cumulative Distribution Plot for x
+row CAT2 UNIVAR1 GRSEG Probability Plot for x
+row CAT2 UNIVAR2 GRSEG P-P plot for x
+row CAT2 QQ1 GRSEG Q-Q plot for y
+row CAT2 UNIVAR3 GRSEG Cumulative Distribution Plot for y
+row CAT2 UNIVAR4 GRSEG Probability Plot for y
+row CAT2 UNIVAR5 GRSEG P-P plot for y
+row CAT1 UNIVAR GRSEG Q-Q plot for x for BY group g=a h=00
+row CAT1 UNIVAR1 GRSEG given
+row CAT1 UNIVAR2 GRSEG Cumulative Distribution Plot of x for BY group g=a h=00
+row CAT1 UNIVAR3 GRSEG Probability plot for x for BY group g=a h=00
+row CAT1 UNIVAR4 GRSEG P-P plot for x for BY group g=a h=00
+row CAT1 UNIVAR5 GRSEG Q-Q plot for x for BY group g=a h=01
+row CAT1 UNIVAR6 GRSEG given
+row CAT1 UNIVAR7 GRSEG Cumulative Distribution Plot of x for BY group g=a h=01
+row CAT1 UNIVAR8 GRSEG Probability plot for x for BY group g=a h=01
+row CAT1 UNIVAR9 GRSEG P-P plot for x for BY group g=a h=01
+row CAT1 UNIVAR10 GRSEG Q-Q plot for x for BY group g=b h=00
+row CAT1 UNIVAR11 GRSEG given
+row CAT1 UNIVAR12 GRSEG Cumulative Distribution Plot of x for BY group g=b h=00
+row CAT1 UNIVAR13 GRSEG Probability plot for x for BY group g=b h=00
+row CAT1 UNIVAR14 GRSEG P-P plot for x for BY group g=b h=00
+row CAT1 UNIVAR15 GRSEG Q-Q plot for x for BY group g=b h=01
+row CAT1 UNIVAR16 GRSEG given
+row CAT1 UNIVAR17 GRSEG Cumulative Distribution Plot of x for BY group g=b h=01
+row CAT1 UNIVAR18 GRSEG Probability plot for x for BY group g=b h=01
+row CAT1 UNIVAR19 GRSEG P-P plot for x for BY group g=b h=01
+row CAT3 UNIVAR GRSEG Histogram for x for BY group g=a h=00
+row CAT3 UNIVAR1 GRSEG Histogram for x for BY group g=a h=01
+row CAT3 UNIVAR2 GRSEG Histogram for x for BY group g=b h=00
+row CAT3 UNIVAR3 GRSEG Histogram for x for BY group g=b h=01
+row CAT4 _1_A GRSEG Q-Q plot for y
+row CAT4 UNIVAR GRSEG Cumulative Distribution Plot for y
+row CAT4 UNIVAR1 GRSEG
+row CAT4 UNIVAR2 GRSEG P-P plot for y

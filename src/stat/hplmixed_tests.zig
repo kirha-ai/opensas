@@ -1,5 +1,5 @@
 //! STAT-HPLMIXED-001 permanent tests. Expected numbers are the SAS 9.4
-//! listing (run 2026-11-28) of the invented rows below, the same rows as
+//! listing of the invented rows below, the same rows as
 //! tests/corpus/stat_hplmixed001_small.sas, compared to displayed precision.
 //! No test reads tests/STAT15.4-oracle/.
 const std = @import("std");

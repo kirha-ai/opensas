@@ -24,4 +24,4 @@ collate(65,67)=ABC
 collate(65,,3)=ABC
 hashing md5=900150983CD24FB0D6963F7D28E17F72
 subpad(2,3)=[bcd ]
-subpad(2,5)=[bc    ]
+subpad(2,5)=[bc ]

@@ -1,0 +1,19 @@
+# corpus assertions
+svg-count 3
+svg-has 1 data-kind="riskdiffplot"
+svg-has 1 <title>Risk Differences with 95% Confidence Limits</title>
+svg-has 1 data-range-min="-0.42105715
+svg-has 1 data-range-max="1"
+svg-has 1 class="reference" data-value="0"
+svg-has 1 data-label="1" data-value="0.5" data-lower="-0.10011
+svg-has 1 data-label="2" data-value="0.3333333333333333" data-lower="-0.42105
+svg-has 1 data-label="3" data-value="0.5714285714285714" data-lower="0.14811
+svg-has 1 data-upper="0.99474
+svg-count-text 1 9 class="stat"
+svg-count-text 1 0 class="estimate common"
+svg-has 1 >Risk Difference (Column 1)</text>
+svg-has 2 data-range-min="-1" data-range-max="0.5"
+svg-has 2 data-label="1" data-value="-0.5"
+svg-has 2 >Risk Difference (Column 2)</text>
+svg-has 3 >Risk Difference (Column 2)</text>
+svg-has 3 data-range-min="-1"

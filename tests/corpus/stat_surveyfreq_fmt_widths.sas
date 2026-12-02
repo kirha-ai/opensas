@@ -2,7 +2,7 @@
    than the format width (the column widens to the name), and width-less
    BEST., DOLLAR. and COMMA. formats (default widths 12, 6, 6, field padding
    kept). Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-29; blank lines at step boundaries dropped
+   (blank lines at step boundaries dropped
    per the corpus convention). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

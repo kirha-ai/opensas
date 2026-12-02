@@ -204,7 +204,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
     if (!s.var_given) {
-        // SAS 9.4 reference run (2026-11-28): the log says so.
+        // SAS 9.4 reference run: the log says so.
         try cx.diags.warn(0, "The VAR statement was not specified.  All the variables in the {s} data set will be used instead.", .{try lists.datasetName(a, ds)});
         // p.5278/p.5280: the first three unaddressed variables, plus an
         // unaddressed fourth one as the covariance variable.
@@ -230,7 +230,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     }
     if (s.init) |v| try checkCov(cx, v, "INIT=");
     if (s.noprint) {
-        // SAS 9.4 reference run (2026-11-28): NOPRINT without OUTCOV= (OUTCOV=
+        // SAS 9.4 reference run: NOPRINT without OUTCOV= (OUTCOV=
         // itself is a gap above) is an error and nothing is computed.
         if (s.matrixl) try cx.diags.warn(0, "The MATRIXL option conflicts with the NOPRINT option. The MATRIXL option is ignored.", .{});
         if (s.indl) return gap(cx.diags, line(t, 0), "PROC INBREED: the INDL option together with NOPRINT is not verified", .{});
@@ -241,7 +241,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 
 /// A covariance value (INIT= or the covariance variable). ponytail: SAS 9.4
 /// prints coefficients derived from non-dyadic values one fourth-decimal
-/// unit low in a pattern not identified (reference runs 2026-11-28: 0.3 ->
+/// unit low in a pattern not identified (0.3 ->
 /// 0.2999, 0.65 -> 0.6499, 1.135 -> 1.1349, and 0.123456 gives
 /// Cov(parent, offspring) 0.5616 where (1 + 0.123456)/2 = 0.561728), while
 /// dyadic values (0.25, 0.46875, 0.875) print exactly rounded. So only
@@ -445,7 +445,7 @@ pub fn buildGenerations(cx: proc.ProcCtx, s: Spec, rows: []const []const Value, 
             continue;
         }
         if (gv != @trunc(gv)) return cx.diags.fail(error.ParseError, 0, "PROC INBREED: generation number {d} is not an integer", .{gv});
-        // p.5277 and a SAS 9.4 reference run (2026-11-28): a generation
+        // p.5277 and a SAS 9.4 reference run: a generation
         // number that recurs after another one starts a new generation whose
         // parents are the previous run's individuals.
         var end = r;
@@ -655,7 +655,7 @@ fn table(a: A, out: *Out, ds: *Dataset, s: Spec, p: Population, title: []const u
 
 /// `last`: this generation's number equals the last generation's (always
 /// true without CLASS), so MATRIXL / INDL show their tables (reference runs,
-/// SAS 9.4, 2026-11-28: other generations print only their header and
+/// SAS 9.4: other generations print only their header and
 /// "Number of Individuals").
 fn render(a: A, out: *Out, s: Spec, p: Population, group: ?[]const Value, gen: ?[]const u8, last: bool) !void {
     const ds = s.input.ds;

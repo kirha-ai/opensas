@@ -1,5 +1,5 @@
-/* S154 physical pp.8593-8595 with NOINT. Real SAS 9.4 listings (2026-11-28,
-   probes N1/N2/D6/P5): every NOINT fit, raw or restricted, prints
+/* S154 physical pp.8593-8595 with NOINT. Real SAS 9.4 listings:
+   every NOINT fit, raw or restricted, prints
    "NOTE: No intercept in model. R-Square is redefined." after the
    observation counts and before a Weight line; a fully constrained NOINT
    fit (x=1, z=0) has Model DF 0 with missing mean square, F and p.

@@ -1,0 +1,9 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 PROC FREQ listing, run.
+# PLCORR(ADJUST) on a single zero cell. CONVERGE=0.5 stops after the first scoring step:
+# M9 starts from the Pearson correlation of the observed counts, then fits the adjusted table.
+row Tetrachoric Correlation -0.9258~5.1e-05 0.1794~5.1e-05
+row Tetrachoric Correlation -0.9990~5.1e-05 0.0437~5.1e-05
+row Tetrachoric Correlation 0.9990~5.1e-05 0.0487~5.1e-05
+row Tetrachoric Correlation -0.9083~5.1e-05 0.1001~5.1e-05
+row-count 4 Tetrachoric Correlation {any} {any}

@@ -1,6 +1,8 @@
 /* GAP-fmtwrite-unimpl: Dw.p (SAS 9.4 Formats Reference p.170 — default w 12,
    p default 3, p=0 -> 3). All six documented d10.4 rows: m >= p -> 1 decimal,
-   m < p -> 5, right-justified in 10. */
+   m < p -> 5, right-justified in 10. The default D12.3 shows 6 decimals up to
+   four integer digits and D10.3 prints 12345 as an integer (real SAS 9.4 M9:
+   `    1.234500` and `     12345`). */
 data _null_;
   input x;
   put x d10.4;

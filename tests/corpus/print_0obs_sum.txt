@@ -1,7 +1,3 @@
-Obs   g   x
-
-Obs   g   x
-
 Obs   g    x
 
   1   1   10

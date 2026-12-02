@@ -1,4 +1,4 @@
-a           b  c
+a     B label  c
 ----------------
 x  01/15/2020  y
                           The CONTENTS Procedure

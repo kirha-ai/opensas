@@ -1,0 +1,34 @@
+# corpus assertions
+svg-count 18
+svg-has 1 data-kind="riskdiffplot"
+svg-has 1 data-label="3" data-value="0.5714285714
+svg-count-text 1 0 data-label="Common"
+svg-has 2 data-kind="oddsratioplot"
+svg-has 2 data-label="3" data-value="15"
+svg-count-text 2 0 data-label="Common"
+svg-has 3 data-kind="relriskplot"
+svg-has 3 data-label="3" data-value="5"
+svg-count-text 3 0 data-label="Common"
+svg-has 4 data-kind="kappaplot"
+svg-count-text 4 0 data-label="Overall"
+svg-has 5 data-kind="riskdiffplot"
+svg-has 5 data-label="1" data-value="-0.5"
+svg-has 6 data-kind="oddsratioplot"
+svg-has 6 data-label="1" data-value="9"
+svg-has 6 data-label="Common" data-value="9.0547945205
+svg-has 6 >0.3666<
+svg-has 7 data-kind="relriskplot"
+svg-has 7 data-label="1" data-value="0.3333333333
+svg-has 7 data-label="Common" data-value="0.3636363636
+svg-has 11 data-kind="oddsratioplot"
+svg-has 12 data-kind="relriskplot"
+svg-has 13 data-kind="kappaplot"
+svg-has 13 data-label="Overall" data-value="0.5101140485
+svg-has 14 data-kind="oddsratioplot"
+svg-has 14 >0.3666<
+svg-has 15 data-kind="relriskplot"
+svg-has 16 data-kind="freqplot"
+svg-has 16 Percent
+svg-count-text 16 0 <rect class="bar
+svg-has 17 data-kind="cumfreqplot"
+svg-has 18 data-kind="deviationplot"

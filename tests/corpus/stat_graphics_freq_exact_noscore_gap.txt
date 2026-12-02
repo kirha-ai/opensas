@@ -1,0 +1,4 @@
+# corpus assertions
+words
+svg-count 0
+log-words ERROR: PROC FREQ: an unbounded exact confidence limit is not supported in a plot

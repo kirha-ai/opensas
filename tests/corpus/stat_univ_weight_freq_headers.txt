@@ -1,0 +1,132 @@
+# corpus assertions
+# Header lines, titles and N rows of the SAS 9.4M9 listings, in listing order.
+# SAS repeats the BY line on every page; it is asserted once per BY group here.
+# W1 weight + options
+row Variable: x
+row Weight: w
+row Weighted Moments
+row N 8 Sum Weights 12
+row Weighted Basic Statistical Measures
+row Weighted Tests for Location: Mu0=3
+row Weighted Quantiles
+# W2 freq only
+row Variable: x
+row Freq: f
+row Moments
+row N 11 Sum Weights 11
+row Basic Statistical Measures
+row Tests for Location: Mu0=0
+row Quantiles (Definition 5)
+# W3 freq weight class
+row Variable: x
+row Freq: f
+row Weight: w
+row g = 0
+row Weighted Moments
+row N 5 Sum Weights 7
+row Weighted Quantiles
+# W3 freq weight class
+row Variable: x
+row Freq: f
+row Weight: w
+row g = 1
+row Weighted Moments
+row N 6 Sum Weights 9
+row Weighted Quantiles
+# W3 freq weight class
+row Variable: y (Why)
+row Freq: f
+row Weight: w
+row g = 0
+row Weighted Moments
+row N 5 Sum Weights 7
+row Weighted Quantiles
+# W3 freq weight class
+row Variable: y (Why)
+row Freq: f
+row Weight: w
+row g = 1
+row Weighted Moments
+row N 6 Sum Weights 9
+row Weighted Quantiles
+# Q2 round with freq weight class
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row Weight: w
+row g = 0
+row Weighted Moments
+row N 5 Sum Weights 7
+# Q2 round with freq weight class
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row Weight: w
+row g = 1
+row Weighted Moments
+row N 6 Sum Weights 9
+# Q2 round with freq weight class
+row Variable: y (Why)
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row Weight: w
+row g = 0
+row Weighted Moments
+row N 5 Sum Weights 7
+# Q2 round with freq weight class
+row Variable: y (Why)
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row Weight: w
+row g = 1
+row Weighted Moments
+row N 7 Sum Weights 10
+# Q3 round only
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Moments
+row N 8 Sum Weights 8
+# R1 round class
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row g = 0
+row Moments
+row N 4 Sum Weights 4
+# R1 round class
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row g = 1
+row Moments
+row N 4 Sum Weights 4
+# R2 round by class freq
+row g=0
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row f = 1
+row Moments
+row N 3 Sum Weights 3
+# R2 round by class freq
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row f = 2
+row Moments
+row N 2 Sum Weights 2
+# R2 round by class freq
+row g=1
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row f = 1
+row Moments
+row N 3 Sum Weights 3
+# R2 round by class freq
+row Variable: x
+row Values Rounded to the Nearest Multiple of 2
+row Freq: f
+row f = 3
+row Moments
+row N 3 Sum Weights 3
+# W5: ODS TRACE labels the object "Weighted Moments" (SAS 9.4M9 trace of a WEIGHT step)
+log-row Label: Weighted Moments

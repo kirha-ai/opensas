@@ -1,7 +1,7 @@
 /* expect-rc: 2
    STAT-NLIN-001 boundary: a Gauss-Newton step across a pole of the model (theta2 from 1 to
    below -Concentration); SAS takes steps plain halving does not reproduce.
-   SAS 9.4 runs this program (2026-11-29); opensas cannot reproduce the
+   SAS 9.4 runs this program; opensas cannot reproduce the
    listing, so the step must fail visibly (D-009 gap) and print nothing.
    Data: the chapter enzyme sample or invented. */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;

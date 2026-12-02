@@ -1,5 +1,5 @@
 /* STAT-ANOVA-003: very large F values and sums of squares (invented data;
- * expected listing from SAS 9.4, 2026-11-28, tokens compared in order).
+ * expected listing from SAS 9.4, tokens compared in order).
  * - F prints in the 7.2 format with its overflow: 63920.2, 639747, 6399200,
  *   6.4E7 ... 6.4E12.
  * - The SS / Mean Square columns switch to BEST12. once the largest value

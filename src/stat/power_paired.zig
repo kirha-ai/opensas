@@ -248,7 +248,7 @@ fn effectOf(s: Statement) f64 {
 
 pub fn compute(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
     if (s.ratio) return computeRatio(cx, s);
-    // SAS 9.4 messages (2026-11-29 run): every invalid option, then every
+    // SAS 9.4 messages: every invalid option, then every
     // missing prerequisite, in one step.
     if (s.lognormal == true) return invalid(cx, s.line, "DIST=LOGNORMAL is invalid for TEST=DIFF.");
     if (s.cv_seen or s.mean_ratio != null or s.null_ratio_explicit) {
@@ -259,12 +259,12 @@ pub fn compute(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
         if (!s.sigma_seen) try cx.diags.report(.err, s.line, "Either the STDDEV option or the PAIREDSTDDEVS option is required for TEST=DIFF.", .{});
         return error.ParseError;
     }
-    // SAS 9.4 (2026-11-29 run): "The CORR option is required for TEST=DIFF."
+    // SAS 9.4: "The CORR option is required for TEST=DIFF."
     if (!s.corr_seen) return invalid(cx, s.line, "The CORR option is required for TEST=DIFF.");
     return computeCommon(cx, s);
 }
 
-/// TEST=RATIO prerequisites (SAS 9.4 messages of the 2026-11-29 run), then
+/// TEST=RATIO prerequisites (SAS 9.4 messages of the run), then
 /// the shared paired t on the log scale.
 fn computeRatio(cx: proc.ProcCtx, s: Statement) diag.Error!Result {
     if (s.lognormal == false) return gap(cx, s.line, "TEST=RATIO with DIST=NORMAL");
@@ -356,7 +356,7 @@ fn invalidRow(cx: proc.ProcCtx, line: usize) diag.Error {
 
 /// Fixed elements: supplied options first in SAS internal order (sides,
 /// null difference, alpha, means, standard deviations, correlation, pairs,
-/// power), then the defaults (SAS 9.4 runs of 2026-11-29).
+/// power), then the defaults (SAS 9.4 runs).
 pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
     const r = try compute(cx, s);
     const a = cx.arena;
@@ -518,7 +518,7 @@ test "STAT-POWER-014 lognormal paired ratio: log-scale sigma, SAS 9.4 powers and
     const p: Statement = .{ .ratio = true, .paired_means = true, .mean1 = 10, .mean2 = 13, .paired_cvs = true, .cv1 = 0.3, .cv2 = 0.5, .corr = 0.4 };
     const v = @log(1.09) + @log(1.25) - 2 * @log(1 + 0.4 * 0.15);
     try t.expectApproxEqAbs(v, sigmaD(p) * sigmaD(p), 1e-15);
-    // SAS 9.4 (2026-11-29): 0.724 at 30 pairs; 0.818 at 25 pairs; both
+    // SAS 9.4: 0.724 at 30 pairs; 0.818 at 25 pairs; both
     // also equal an independent normal/chi-square quadrature.
     const d: means.Design = .{ .kind = .one_sample, .difference = effectOf(s), .sigma = sigmaD(s) };
     try t.expect(@abs(d.power(30) - 0.724) < 0.0005);

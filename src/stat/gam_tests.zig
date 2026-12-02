@@ -3,7 +3,7 @@
 //! MODEL structure and option ranges, user errors versus loud gaps (asserted
 //! through the captured diagnostics), and the Missing Values / FREQ / BY
 //! observation selection. Data are invented (D-011). The 16 rows below are the
-//! data set of a batched SAS 9.4 / STAT 15.4 probe (2026-11-28); every count
+//! data set of a batched SAS 9.4 / STAT 15.4 probe; every count
 //! asserted below is that run's "Summary of Input Data Set" listing value and
 //! every quoted message is that run's log text, never opensas output. Guide
 //! pages are one-based physical PDF pages of the SAS/STAT 15.4 User's Guide.
@@ -146,7 +146,7 @@ test "STAT-GAM-001 PROC GAM statement defaults and explicit options" {
 test "STAT-GAM-001 documented declaration rules and invalid input" {
     var e = try env();
     defer e.arena.deinit();
-    // SAS 9.4 verified messages (probe 2026-11-28).
+    // SAS 9.4 verified messages.
     try e.fails("proc gam data=a; model y = param(x) spline(z); class c; run;", false, "CLASS statement must precede the MODEL statement.");
     try e.fails("proc gam data=a; run;", false, "A MODEL statement is required.");
     try e.fails("proc gam data=a; model y = param(x); model y = spline(z); run;", false, "Only one MODEL statement is permitted.");

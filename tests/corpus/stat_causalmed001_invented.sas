@@ -4,7 +4,7 @@
  * level order, DECOMP, EVALUATE with a mediator level (with and without
  * NODECOMP), FREQ, WEIGHT, FREQ+WEIGHT, a model without the T*M interaction,
  * and BY groups with different data. Expected listing: SAS 9.4 run of this
- * exact program (2026-11-29).
+ * exact program.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

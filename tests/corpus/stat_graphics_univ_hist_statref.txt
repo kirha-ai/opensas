@@ -1,0 +1,35 @@
+# corpus assertions
+svg-count 7
+svg-count-text 1 10 class="statref"
+svg-has 1 class="statref" data-value="6.70454545
+svg-has 1 class="statref" data-value="6.75"
+svg-has 1 class="statref" data-value="5.5"
+svg-has 1 class="statref" data-value="7.9"
+svg-has 1 class="statref" data-value="8.3"
+svg-has 1 class="statref" data-value="9.46444695
+svg-has 1 class="statref" data-value="5.32459470
+svg-has 1 class="statref" data-value="5.1"
+svg-has 1 class="statref" data-value="9"
+svg-has 1 class="statref" data-value="4.1"
+svg-count-text 1 0 class="reference-label"
+svg-count-text 2 3 class="statref"
+svg-has 2 class="href" data-value="5"
+svg-has 2 >m 6.704545</text>
+svg-has 2 >p90=     8.3</text>
+svg-has 2 >big        9</text>
+svg-count-text 3 4 class="statref"
+svg-has 3 class="statref" data-value="5.60909090
+svg-has 3 class="statref" data-value="5.5"
+svg-has 3 class="statref" data-value="7.8"
+svg-has 3 class="statref" data-value="7.9"
+svg-has 4 class="statref" data-value="7.16166007
+svg-has 4 class="statref" data-value="7.5"
+svg-has 4 class="statref" data-value="8.1"
+svg-has 5 class="reference-label" data-position="min" text-anchor="start"
+svg-has 5 >lo</text>
+svg-has 5 class="reference-label" data-position="max" text-anchor="end"
+svg-has 5 >twenty</text>
+svg-count-text 6 0 class="statref"
+svg-count-text 7 0 class="statref"
+log-row WARNING: The number of STATREFLABEL= labels must match the number of STATREF= values.
+log-row WARNING: The STATREF= and STATREFLABEL= options are not applied.

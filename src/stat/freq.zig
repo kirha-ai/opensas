@@ -79,7 +79,7 @@ fn isUnsupportedFreqStat(kw: []const u8) bool {
 
 /// Valid SAS options outside this table ticket (statistics/ODS) fail as gaps.
 fn isFreqTablesGapOption(kw: []const u8) bool {
-    inline for (.{ "alpha", "bin", "cl", "commonriskdiff", "or", "senspec", "contents", "nowarn", "plots" }) |opt|
+    inline for (.{ "alpha", "bin", "cl", "commonriskdiff", "or", "senspec", "nowarn", "plots" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -87,6 +87,7 @@ fn isFreqTablesGapOption(kw: []const u8) bool {
 const table_model = @import("freq_table.zig");
 const stat_parse = @import("freq_tests_parse.zig");
 const stat_output = @import("freq_output.zig");
+const ods_marks = @import("../ods_listing.zig");
 const stat_exec = @import("freq_tests_execute.zig");
 const stat_kernel = @import("freq_tests.zig");
 const stat_render = @import("freq_tests_render.zig");
@@ -120,6 +121,8 @@ pub const Request = struct {
     norow: bool = false,
     nocol: bool = false,
     list: bool = false,
+    /// LIST as written; statistics requests turn `list` off.
+    list_written: bool = false,
     line_numbers: bool = false,
     table: bool = false, // SAS legacy marker: no effect with grid or LIST (controls2 oracle).
     crosslist: bool = false,
@@ -143,6 +146,7 @@ pub const Request = struct {
     scorout: bool = false,
 };
 const Options = struct {
+    compress: bool = false,
     output: ?stat_output.Spec = null,
     exact: ?exact_parse.Options = null,
     tables_statement_count: usize = 0,
@@ -207,7 +211,7 @@ const Parser = struct {
                 spec.name = try self.dataset();
                 spec.dataset_options = try self.datasetOptions();
             } else {
-                const option = std.meta.stringToEnum(stat_output.Option, try std.ascii.allocLowerString(self.a, tok.text)) orelse return failGap(self.diags, tok.line, "PROC FREQ: OUTPUT statistic {s} is not supported", .{tok.text});
+                const option = stat_output.parseOption(tok.text) orelse return failGap(self.diags, tok.line, "PROC FREQ: OUTPUT statistic {s} is not supported", .{tok.text});
                 spec.requested.insert(option);
             }
         }
@@ -366,6 +370,13 @@ const Parser = struct {
                 const parsed = format.parseSpec(fmt.items);
                 if (parsed.w > 24 or parsed.is_char) return self.fail("FORMAT requires a numeric format with width at most 24");
                 req.count_format = fmt.items;
+            } else if (eqi(name, "contents")) {
+                // CONTENTS= labels the crosstabulation's entry in the table of
+                // contents of HTML, PDF and RTF output. The listing has no such
+                // table: real SAS 9.4 prints the identical listing with or
+                // without it (Statistical Procedures p. 131).
+                const label = try self.eqValue();
+                if (label.tag != .string) return self.fail("CONTENTS= requires a quoted string");
             } else if (isUnsupportedFreqStat(name) or isFreqTablesGapOption(name)) {
                 return failGap(self.diags, lineno, "PROC FREQ: TABLES option {s} is not yet supported", .{name});
             } else return self.diags.fail(error.ParseError, lineno, "PROC FREQ: TABLES option {s} is not supported", .{name});
@@ -426,7 +437,12 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     }
     try parser.expect(.semicolon);
     if (page and compress) return parser.fail("PAGE and COMPRESS cannot be specified together");
-    if (page or compress) return failGap(cx.diags, 0, "PROC FREQ: paginated PAGE/COMPRESS output is not supported by this listing destination", .{});
+    // PAGE puts every table on its own page, each under the procedure
+    // heading. This listing has no page length and already heads every
+    // table, so PAGE is its ordinary layout. COMPRESS lets a one-way table
+    // share the page of the one-way table before it (Statistical Procedures
+    // p. 78): that table then has no heading of its own.
+    opts.compress = compress;
     const raw = (if (input_name) |n| cx.lib.find(n) else lastDataset(cx.lib)) orelse {
         try cx.diags.report(.err, 0, "File {s} does not exist", .{input_name orelse "_last_"});
         return;
@@ -482,7 +498,8 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     // A TABLES statement can expand to several requests. SAS diagnoses each
     // final specification, including all invalid RISKDIFF/RELRISK nulls.
     const risk_messages = cx.diags.count();
-    for (opts.requests.items) |req| try req.risk.validateTests(cx.diags);
+    var risk_noted = risk_parse.Options.Noted{};
+    for (opts.requests.items) |req| try req.risk.validate(cx.diags, &risk_noted);
     if (cx.diags.errSince(risk_messages)) return error.ParseError;
     if (opts.output != null and opts.tables_statement_count == 0) return parser.fail("OUTPUT requires a TABLES statement.");
     try opts.tests.finish(opts.tables_statement_count, cx.diags);
@@ -516,7 +533,10 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 req.stratified.common.risk_newcombe = true;
             };
         };
+        req.list_written = req.list;
         req.list = stat_parse.usesList(req.list, req.statistics);
+        // BDT alone was not observed in SAS.
+        if (req.stratified.bdt and req.stratified.cmh == 0) return failGap(cx.diags, 0, "PROC FREQ: TABLES option BDT without CMH is not implemented", .{});
         if (req.risk.any() or hasStratified(req.stratified) or req.exact.families.count() > 0) req.list = false;
         req.statistics.score_type = switch (req.scores) {
             .table => .table,
@@ -557,12 +577,29 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     const groups = if (slices.len == 0) try bySlices(a, input.rows.items, &.{}) else slices;
     const outputs = try a.alloc(?*Dataset, opts.requests.items.len);
     @memset(outputs, null);
-    const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc) else null;
+    const stats_writer = if (opts.output) |spec| try stat_output.create(cx, spec, opts.requests.items[opts.requests.items.len - 1], input, bc, .{ .measures = opts.tests.requests, .kappa = opts.agreement_tests.kappa, .weighted_kappa = opts.agreement_tests.weighted_kappa }) else null;
     if (input.rows.items.len == 0) try cx.diags.report(.note, 0, "No observations in data set {s}.", .{input.name});
+    // ODS SELECT/EXCLUDE of object names and ODS TRACE: every block is marked
+    // while it is rendered and routed per BY group below. A list of graph
+    // names only leaves the tables as before (SELECT drops them, EXCLUDE
+    // keeps them), and so does a listing that is filtered as a whole.
+    var route_mode = false;
+    var drop_listing = false;
+    if (cx.listing) |listing| if (!opts.noprint) {
+        const graphs_only = listing.named() and listing.onlyGraphs();
+        route_mode = !graphs_only and (listing.named() or listing.trace != null);
+        drop_listing = if (graphs_only) listing.selecting() else !route_mode and !listing.accepts("Freq");
+    };
+    if (route_mode) for (opts.requests.items) |req| if (!routable(req))
+        return failGap(cx.diags, 0, "PROC FREQ: ODS SELECT/EXCLUDE of object names and ODS TRACE are not implemented for this combination of TABLES, TEST and EXACT options", .{});
+    ods_marks.marking = route_mode;
+    defer ods_marks.marking = false;
     for (groups, 1..) |group, by_number| {
         const listing_start = out.items.len;
+        var graph_traces: std.ArrayList(graph.GraphTrace) = .empty;
         const messages = cx.diags.count();
         const noted_newcombe = analysis.noted_newcombe;
+        const table_notes = analysis.table_notes;
         var view = input.*;
         view.rows = .empty;
         for (group.rows) |row| if (weightKeepsRow(row, wc, opts.zeros)) {
@@ -598,14 +635,28 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             break;
         };
         if (negative) try cx.diags.report(.note, 0, "Percentages and other statistics are not computed because there are negative weights. Plots are not produced.", .{});
-        if (any and !opts.noprint) if (group.rep) |row| try appendByHeading(a, out, &view, row, bc);
-        if (any and opts.nlevels and !opts.noprint) try renderLevels(cx, out, ds, vars.items, opts.order, analysis_wc, opts.zeros, fl.items, &view, bc, group.rep);
+        if (any and !opts.noprint) if (group.rep) |row| {
+            try appendByHeading(a, out, &view, row, bc);
+            try ods_marks.mark(a, out, .by, "");
+        };
+        if (any and opts.nlevels and !opts.noprint) {
+            try ods_marks.mark(a, out, .scope, "2:0:");
+            try renderLevels(cx, out, ds, vars.items, opts.order, analysis_wc, opts.zeros, fl.items, &view, bc, group.rep);
+            try ods_marks.object(a, out, "NLevels");
+        }
         var rendered = any and opts.nlevels and !opts.noprint;
         var binomial_rendered = false;
+        // COMPRESS starts the next one-way table on the page of the one
+        // before it, so it gets no procedure heading of its own.
+        var oneway_listed = false;
         for (opts.requests.items, 0..) |request, k| {
             var req = request;
-            req.procedure_title = req.risk.binomial == null or !binomial_rendered;
+            analysis.request_number = k + 1;
+            req.procedure_title = (req.risk.binomial == null or !binomial_rendered) and !(opts.compress and oneway_listed and req.vars.len == 1);
             const request_start = out.items.len;
+            defer if (out.items.len > request_start) {
+                oneway_listed = request.vars.len == 1;
+            };
             const cols = try a.alloc(usize, req.vars.len);
             for (req.vars, 0..) |vn, j| cols[j] = ds.indexOf(vn).?;
             const output_cols = try uniqueColumns(a, cols);
@@ -646,7 +697,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             if (!opts.noprint and (cx.graphics != null or req.plots.plots.len != 0)) {
                 var by_text: std.ArrayList(u8) = .empty;
                 if (bc.len > 0) if (group.rep) |row| try appendByHeading(a, &by_text, &view, row, bc);
-                try graph.execute(cx, &tab, req, std.mem.trim(u8, by_text.items, " \n"), if (bc.len > 0) by_number else null, k + 1);
+                try graph.execute(cx, &tab, req, std.mem.trim(u8, by_text.items, " \n"), if (bc.len > 0) by_number else null, k + 1, if (route_mode) &graph_traces else null);
             }
             const writer = if (k + 1 == opts.requests.items.len) stats_writer else null;
             if (opts.noprint and writer == null) continue;
@@ -659,11 +710,25 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 if (!opts.noprint) rendered = true;
             } else if (!opts.noprint and !req.noprint) {
                 if (rendered) try out.append(a, '\n');
-                try renderTable(a, out, &tab, req, opts);
+                try renderTable(a, out, &tab, req, opts, k + 1);
                 rendered = true;
             }
             if (req.risk.binomial != null and tab.dimensions.len == 1 and out.items.len > request_start) binomial_rendered = true;
         }
+        if (route_mode) {
+            const router: ods_marks.Router = .{
+                .listing = cx.listing.?,
+                .base = if (bc.len > 0) try std.fmt.allocPrint(a, "Freq.ByGroup{d}", .{by_number}) else "Freq",
+                .oneway_title = ONEWAY_TITLE,
+                .twoway_title = TWOWAY_TITLE,
+                .table_objects = &.{ "NLevels", "OneWayFreqs", "CrossTabFreqs", "CrossList", "List" },
+                .graphs = graph_traces.items,
+            };
+            const routed = try router.route(a, out.items[listing_start..]) orelse
+                return failGap(cx.diags, 0, "PROC FREQ: an output block of this request is not identified for ODS SELECT/EXCLUDE or TRACE", .{});
+            out.shrinkRetainingCapacity(listing_start);
+            try out.appendSlice(a, routed);
+        } else if (drop_listing) out.shrinkRetainingCapacity(listing_start);
         var heading: std.ArrayList(u8) = .empty;
         if (out.items.len > listing_start) if (cx.listing_titles) |titles| {
             if (bc.len > 0 and group.rep != null) {
@@ -692,7 +757,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             try out.replaceRange(a, at, SUMMARY_PAGE.len, repeat);
             page_scan = at + repeat.len;
         }
-        if (bc.len > 0 and (cx.diags.errSince(messages) or noted_newcombe != analysis.noted_newcombe)) if (group.rep) |row|
+        if (bc.len > 0 and (cx.diags.errSince(messages) or noted_newcombe != analysis.noted_newcombe or table_notes != analysis.table_notes)) if (group.rep) |row|
             try by_groups.reportNote(a, cx.diags, &view, row, bc);
     }
     for (opts.requests.items, 0..) |req, k| if (outputs[k]) |ds| {
@@ -701,8 +766,10 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     };
     if (stats_writer) |writer| {
         try writer.finish();
-        try io.applyDatasetOptions(a, writer.ds, opts.output.?.dataset_options, cx.diags, false);
-        try cx.lib.put(writer.ds.name, writer.ds);
+        if (!writer.empty) {
+            try io.applyDatasetOptions(a, writer.ds, opts.output.?.dataset_options, cx.diags, false);
+            try cx.lib.put(writer.ds.name, writer.ds);
+        }
     }
 }
 
@@ -1040,9 +1107,75 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
         try flush(a, out, b);
     }
 }
-fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options) !void {
-    if (tab.dimensions.len == 1) return renderOne(a, out, tab, req);
-    if (req.list) return renderList(a, out, tab, req, opts.zeros);
+/// ODS routing of the listing (SELECT/EXCLUDE of object names, TRACE). Every
+/// table is routed the same way, with paths `Freq.TableN`, `Freq.TableMofN`
+/// and `Freq.ByGroupG.*`. The listing order of the FREQ statistics is the SAS
+/// 9.4 M9 object order (limits and tests of a risk difference follow their
+/// column's estimates; the common risk difference precedes the CMH
+/// statistics): keep it when adding a table.
+///
+/// Requests whose every listing block carries an ODS object mark, in the
+/// order SAS 9.4 M9 reports the objects. The exceptions are not identified
+/// yet: routing them would attribute their text to a neighbouring object.
+/// Not routable (gap diagnostic under a named SELECT/EXCLUDE list or TRACE):
+/// - EXACT OR, RELRISK or RISKDIFF (also through MEASURES) on a one-way table
+///   or beside SENSPEC;
+/// - EXACT COMOR or EQOR with BDT, QOR or I2;
+/// - EXACT BINOMIAL with a binomial test (EQUAL, NONINF, SUP, EQUIV) and a
+///   PFORMAT= other than the default;
+/// - EXACT BARNARD;
+/// - EXACT AGREE, MCNEM, SYMMETRY, KAPPA or WTKAPPA with AGREE(TABLES=RESTORE);
+/// - RELRISK(PRINTALL), with or without an EXACT statement.
+fn routable(req: Request) bool {
+    // The exact tables are not laid out as the SAS objects are (an exact
+    // p-value is listed apart from the test table it belongs to).
+    // The exact chi-square tests and the exact odds ratio limits are
+    // separate tables in the SAS position.
+    if (req.exact.families.count() != 0) {
+        const chi_family = exact_parse.Families.initMany(&.{ .chisq, .pchi, .lrchi, .mhchi, .fisher });
+        // The exact trend and Jonckheere-Terpstra p-values are rows of
+        // their test tables.
+        var placed = exact_parse.Families.initMany(&.{ .trend, .jt, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr });
+        // The exact agreement p-values are columns of their test tables,
+        // except in the layouts where they are still listed apart.
+        const ag = req.stratified.agreement;
+        if (!ag.restore)
+            placed.setUnion(exact_parse.Families.initMany(&.{ .agree, .mcnem, .symmetry, .kappa, .wtkappa }));
+        // The exact binomial p-values are rows of the binomial test, and
+        // the exact noninferiority, superiority and equivalence tests are
+        // in the tables of those analyses.
+        if (req.risk.binomial == null or !req.risk.binomial.?.tests() or req.exact.pformat == .default) placed.insert(.binomial);
+        // The exact limits of the odds ratio, relative risk and risk
+        // difference are in the SAS tables (`placeRiskLimits`); their
+        // position next to the SENSPEC tables is not verified.
+        const risk_limits = exact_parse.Families.initMany(&.{ .oddsratio, .relrisk, .riskdiff });
+        if (req.exact.families.intersectWith(risk_limits).count() != 0 and (req.vars.len == 1 or req.risk.senspec)) return false;
+        placed.setUnion(risk_limits);
+        // The stratified exact results are tables of the summary; their
+        // position next to the Tarone, Q and I-square statistics is not
+        // verified.
+        if (!req.stratified.bdt and !req.stratified.qor and !req.stratified.i2)
+            placed.setUnion(exact_parse.Families.initMany(&.{ .comor, .eqor }));
+        const rest = req.exact.families.differenceWith(chi_family).differenceWith(placed);
+        if (rest.count() != 0) return false;
+    }
+    inline for (.{ req.risk.difference, req.risk.relative_risk }) |maybe| if (maybe) |risk| {
+        if (risk.printall) return false;
+    };
+    return true;
+}
+/// `request` is the 1-based number of the table request (ODS path `TableN`).
+fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, request: usize) !void {
+    if (tab.dimensions.len == 1) {
+        try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "1:{d}:Table{d}", .{ request, request }));
+        try renderOne(a, out, tab, req);
+        return ods_marks.object(a, out, "OneWayFreqs");
+    }
+    if (req.list) {
+        try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "2:{d}:Table{d}", .{ request, request }));
+        try renderList(a, out, tab, req, opts.zeros);
+        return ods_marks.object(a, out, "List");
+    }
     const n = tab.dimensions.len;
     const nr = tab.dimensions[n - 2].levels.len;
     const nc = tab.dimensions[n - 1].levels.len;
@@ -1056,10 +1189,18 @@ fn renderTable(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: 
         };
         if (hidden) continue;
         number += 1;
+        try ods_marks.mark(a, out, .scope, try tableScope(a, request, if (n > 2) number else 0));
         if (number > 1) try out.append(a, '\n');
         const slice = try tab.slice(a, stratum);
         if (req.crosslist) try renderCross(a, out, slice, req, number, opts.zeros) else try renderGrid(a, out, slice, req, opts.formchar, if (n > 2) number else 0, opts.zeros);
+        try ods_marks.object(a, out, if (req.crosslist) "CrossList" else "CrossTabFreqs");
     }
+}
+/// ODS scope of a crosstabulation: `Table2`, or `Table1of2` for stratum 1 of
+/// a multiway request (SAS 9.4 M9 ODS TRACE paths).
+fn tableScope(a: std.mem.Allocator, request: usize, stratum: usize) ![]const u8 {
+    if (stratum == 0) return std.fmt.allocPrint(a, "2:{d}:Table{d}", .{ request, request });
+    return std.fmt.allocPrint(a, "2:{d}:Table{d}of{d}", .{ request, stratum, request });
 }
 fn shown(l: table_model.Level, req: Request) bool {
     return req.missing or req.missprint or !l.missing;
@@ -1705,12 +1846,28 @@ test "table syntax rejects invalid SAS and keeps destination gaps explicit" {
         try std.testing.expect(!diag.gapHit());
         try std.testing.expectEqual(@as(usize, 0), out.items.len);
     }
-    for ([_][]const u8{ "proc freq data=d page;tables x;run;", "proc freq data=d compress;tables x;run;", "proc freq data=d;tables x*y / contents='label';run;" }) |src| {
+    {
+        // COMPRESS: the second one-way table follows the first without a
+        // heading; the crosstabulation keeps its own.
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         diag.resetGap();
-        try std.testing.expectError(error.ParseError, runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, src, &d)));
-        try std.testing.expect(diag.gapHit());
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, "proc freq data=d compress;tables x y x*y;run;", &d));
+        try std.testing.expect(!d.hasErrors() and !diag.gapHit());
+        try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.items, "The FREQ Procedure"));
+    }
+    // PAGE heads every table, which this listing does anyway; CONTENTS= has
+    // no listing effect. Both print what the plain step prints.
+    var plain: std.ArrayList(u8) = .empty;
+    var plain_d = diag.Diagnostics.init(a);
+    diag.resetGap();
+    try runFreq(.{ .arena = a, .lib = &lib, .diags = &plain_d }, &plain, try @import("../lexer.zig").tokenize(a, "proc freq data=d;tables x x*y;run;", &plain_d));
+    for ([_][]const u8{ "proc freq data=d page;tables x x*y;run;", "proc freq data=d;tables x x*y / contents='label';run;" }) |src| {
+        var d = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, src, &d));
+        try std.testing.expect(!d.hasErrors() and !diag.gapHit());
+        try std.testing.expectEqualStrings(plain.items, out.items);
     }
 }
 
@@ -1860,7 +2017,7 @@ test "STAT-FREQ-001 grid headings preserve long variable names above short level
         try ds.appendRow(&.{ .{ .num = 1 }, .{ .num = 2 } });
         var tab = try computeTable(a, &ds, &.{ 0, 1 }, null, false, false, .internal, &.{});
         var out: std.ArrayList(u8) = .empty;
-        try renderTable(a, &out, &tab, .{}, .{});
+        try renderTable(a, &out, &tab, .{}, .{}, 1);
         const heading = try std.fmt.allocPrint(a, "{s}     Enrollment\n", .{row_name});
         try std.testing.expect(std.mem.indexOf(u8, out.items, heading) != null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, "Col Pct  |2       |  Total") != null);
@@ -1883,7 +2040,7 @@ test "STAT-FREQ-004 long row levels wrap without dropping text or moving cell co
     });
     var tab = try computeTable(a, &ds, &.{ 0, 1 }, 2, false, false, .data, &.{});
     var out: std.ArrayList(u8) = .empty;
-    try renderTable(a, &out, &tab, .{}, .{});
+    try renderTable(a, &out, &tab, .{}, .{}, 1);
     for ([_][]const u8{
         "Exposure          Response(Heart Disease)",
         "High Cholesterol |     11 |      4 |     15",
@@ -1905,7 +2062,7 @@ test "CROSSLIST numeric columns do not overwrite neighboring counts" {
     try ds.appendRow(&.{ .{ .num = 20 }, .{ .num = 4 }, .{ .num = 4 } });
     var tab = try computeTable(a, &ds, &.{ 0, 1 }, 2, false, false, .internal, &.{});
     var out: std.ArrayList(u8) = .empty;
-    try renderTable(a, &out, &tab, .{ .crosslist = true, .expected = true, .deviation = true, .cellchi2 = true, .pearsonres = true, .stdres = true }, .{});
+    try renderTable(a, &out, &tab, .{ .crosslist = true, .expected = true, .deviation = true, .cellchi2 = true, .pearsonres = true, .stdres = true }, .{}, 1);
     var lines = std.mem.splitScalar(u8, out.items, '\n');
     var found = false;
     while (lines.next()) |row| {
@@ -2006,14 +2163,27 @@ pub fn analysisStrata(a: std.mem.Allocator, table: *const Table) ![]usize {
 }
 
 const AnalysisState = struct {
+    /// 1-based position of the table request in the step (ODS path `TableN`).
+    request_number: usize = 0,
     simulation_seed: u64 = 1,
     noted_newcombe: bool = false,
+    /// "EQUAL test does not use the MARGIN= value": once per step for
+    /// RISKDIFF and once for RELRISK, at the first table that runs the test.
+    noted_equal_margin: [2]bool = .{ false, false },
+    /// Notes written by table analyses; a BY group that adds one gets the
+    /// "above message" trailer.
+    table_notes: usize = 0,
+    exact_warnings: exact_public.StepWarnings = .{},
 };
 fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request, opts: Options, analysis: *AnalysisState, stratified: strat_exec.Report, writer: ?*stat_output.Writer, source: *const Dataset, by: []const usize, by_row: ?[]const Value) diag.Error!void {
     const a = cx.arena;
     const requested_tests = exact_public.asymptoticTests(req, opts.tests.requests);
     if (tab.negative) {
-        if (!opts.noprint and !req.noprint) try renderTable(a, out, tab, req, opts);
+        // No statistics are computed, and SAS 9.4 M9 lists the table in the
+        // LIST format it had set aside for them (ODS object List).
+        var listed = req;
+        listed.list = req.list_written and tab.dimensions.len > 1;
+        if (!opts.noprint and !req.noprint) try renderTable(a, out, tab, listed, opts, analysis.request_number);
         return; // The existing BY/table path already reported the negative-weight note.
     }
     if (tab.dimensions.len == 1) {
@@ -2023,25 +2193,65 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             return;
         }
         var body: std.ArrayList(u8) = .empty;
-        const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi) }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
-        if (writer) |w| try w.append(by_row, tab, 0, tab.total, tab.missing, result, false);
+        const exact_one_way = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi);
+        const result = try stat_exec.execute(a, cx.diags, &body, .{ .name = tab.dimensions[0].name, .one_way = true, .matrix = inferenceMatrix(scored.matrix), .exact_chisq = exact_one_way, .defer_goodness_of_fit = exact_one_way }, req.statistics, requested_tests, req.resolved_expected, opts.noprint);
+        if (writer) |w| {
+            if (req.risk.binomial) |bin| w.event = risk_exec.binomialLevel((try riskTable(a, tab, scored, true, false)).row_labels, bin.level);
+        }
         // SAS skips risk analysis when PROC NOPRINT has no output request.
         // Existing test-family NOPRINT execution remains independent above.
         var active = req;
         const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.executeResolved(a, cx.diags, try riskTable(a, tab, scored, true, false), &active.risk, req.statistics.alpha);
         if (req.risk.binomial != null and active.risk.binomial == null) active.exact.families.remove(.binomial);
-        if (opts.noprint) return;
-        const exact_tables = try exact_public.render(a, cx.diags, &body, scored, true, active, &analysis.simulation_seed, result);
+        if (opts.noprint) {
+            // The OUTPUT data set carries the exact results, listed or not.
+            if (writer) |w| {
+                var unlisted: std.ArrayList(u8) = .empty;
+                if (w.wantsExact()) w.exact_tables = try exact_public.render(a, cx.diags, &unlisted, scored, true, active, &analysis.simulation_seed, &analysis.exact_warnings, result);
+                try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
+            }
+            return;
+        }
+        const gof_at = body.items.len;
+        const exact_tables = try exact_public.render(a, cx.diags, &body, scored, true, active, &analysis.simulation_seed, &analysis.exact_warnings, result);
+        if (writer) |w| {
+            w.exact_tables = exact_tables;
+            try w.append(by_row, tab, 0, tab.total, tab.missing, result, scored.matrix.counts, null);
+        }
+        if (result.goodness_of_fit) |gof| if (exact_one_way) {
+            // The chi-square table carries the exact p-values (SAS 9.4 M9).
+            var gof_text: std.ArrayList(u8) = .empty;
+            try stat_render.goodnessOfFit(a, &gof_text, gof, req.statistics, true, try exact_public.oneWayRows(a, exact_tables, .pchi, req.exact), if (req.statistics.lrchi) try exact_public.oneWayRows(a, exact_tables, .lrchi, req.exact) else null);
+            try body.insertSlice(a, gof_at, gof_text.items);
+        };
         if (cx.capture) |capture| try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 1, exact_tables.simulations.items, req.exact, req.stratified.agreement.restore);
-        if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result);
-        try risk_render.render(a, &body, risk_report);
+        if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, 0, req, result, exact_tables.exact_tests.get(.pchi), exact_tables.exact_tests.get(.lrchi));
+        var listed_risks = risk_report;
+        if (exact_tables.inline_rows.get(.binomial)) |rows| {
+            var placed = false;
+            if (listed_risks.binomial) |*bin| {
+                for (bin.analyses) |item| placed = placed or item.hypothesis == .equality;
+                if (placed) bin.exact_rows = rows;
+                bin.exact_tests = exact_tables.binomial_tests;
+            }
+            if (!placed) try body.appendSlice(a, exact_tables.apart.get(.binomial));
+        }
+        try risk_render.render(a, &body, listed_risks);
         try body.appendSlice(a, exact_tables.odds_listing);
-        if (!req.noprint) try renderOne(a, out, tab, req) else if (body.items.len > 0 and req.procedure_title) try out.appendSlice(a, ONEWAY_TITLE);
+        try ods_marks.mark(a, out, .scope, try std.fmt.allocPrint(a, "1:{d}:Table{d}", .{ analysis.request_number, analysis.request_number }));
+        if (!req.noprint) {
+            try renderOne(a, out, tab, req);
+            try ods_marks.object(a, out, "OneWayFreqs");
+        } else if (body.items.len > 0 and req.procedure_title) {
+            try out.appendSlice(a, ONEWAY_TITLE);
+            try ods_marks.mark(a, out, .title, "");
+        }
         try out.appendSlice(a, body.items);
         const sample_size = if (result.goodness_of_fit) |gof| gof.total else risk_report.sample_size;
         if (sample_size) |total| {
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSample Size = {s}\n", .{try freqText(a, total)}));
             if (!req.missing) try appendFreqMissing(a, out, tab.missing);
+            try ods_marks.mark(a, out, .footer, "");
         }
         return;
     }
@@ -2050,6 +2260,8 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
     const nc = tab.dimensions[n - 1].levels.len;
     if (nr == 0 or nc == 0) return;
     var number: usize = 0;
+    var kappa_weights_listed = false;
+    var request_titled = false;
     // Displayed statistics include combinations without input observations.
     // The output-only path retains its existing sparse stratum enumeration.
     const observed_ids = if (opts.noprint) try analysisStrata(a, tab) else null;
@@ -2066,10 +2278,23 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
         const excluded_control = missing_control and !req.missing;
         const eligible = sl.observed and !excluded_control and (sl.total != 0 or sl.missing == 0 or req.missing);
         var body: std.ArrayList(u8) = .empty;
+        var score_tables: std.ArrayList(u8) = .empty;
         if (eligible) {
             const scored = (try tab.matrix(a, stratum)).?;
             if (scored.matrix.rows > 0 and scored.matrix.cols > 0) {
                 const defer_fisher = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi) or req.exact.families.contains(.mhchi);
+                // The exact p-values of the measures are rows of their test
+                // tables (SAS 9.4 M9 TauBTest, PearsonCorrTest...).
+                var measure_test_ends: [7]?usize = @splat(null);
+                var exact_measures: [7]bool = @splat(false);
+                var chisq_end: ?usize = null;
+                var measure_object_ends: [7]?usize = @splat(null);
+                {
+                    var exact_families = req.exact.expanded(false).iterator();
+                    while (exact_families.next()) |f| if (exact_public.measureIndex(f)) |slot| {
+                        exact_measures[slot] = true;
+                    };
+                }
                 const result = try stat_exec.execute(a, cx.diags, &body, .{
                     .suppress_fisher = req.exact.families.contains(.fisher),
                     .defer_fisher = defer_fisher,
@@ -2077,10 +2302,45 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .warning_location = if (opts.noprint and req.statistics.chisq and req.statistics.warn.log) try warningLocation(a, sl, number) else "",
                     .matrix = inferenceMatrix(scored.matrix),
                     .numeric_table_scores_valid = scored.numeric_table_scores_valid,
-                    .score_display = if (req.scorout) try scoreDisplay(a, tab, scored) else null,
+                    .score_display = null,
+                    .defer_relative_risks = req.risk.difference != null or req.risk.senspec,
+                    .measure_test_ends = &measure_test_ends,
+                    .chisq_end = &chisq_end,
+                    .measure_object_ends = &measure_object_ends,
+                    .exact_measures = exact_measures,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
-                if (writer) |w| try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, scored.matrix.rows == 2 and scored.matrix.cols == 2);
-                const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), req.risk, req.statistics.alpha);
+                var exact_tables: ?exact_public.Tables = null;
+                // SCOROUT: SAS 9.4 M9 lists the scores between the table and
+                // its statistics, when chi-square, measures or CMH
+                // statistics use them.
+                if (req.scorout and !opts.noprint and (hasStatistics(req.statistics) or req.stratified.cmh > 0)) {
+                    const row_name = tab.dimensions[n - 2].name;
+                    const col_name = tab.dimensions[n - 1].name;
+                    var heading: std.ArrayList(u8) = .empty;
+                    if (n > 2) {
+                        try heading.appendSlice(a, try std.fmt.allocPrint(a, "Table {d} of {s} by {s}\nControlling for", .{ number, row_name, col_name }));
+                        try appendControlValues(a, &heading, sl);
+                    } else try heading.appendSlice(a, try std.fmt.allocPrint(a, "Table of {s} by {s}", .{ row_name, col_name }));
+                    try stat_render.scores(a, &score_tables, inferenceMatrix(scored.matrix), try scoreDisplay(a, tab, scored), req.statistics.score_type, heading.items);
+                }
+                var risk_options = try graph.impliedRisk(a, cx, req);
+                // RISKDIFF(NORISKS) with EXACT RISKDIFF: SAS 9.4 M9 lists the
+                // exact limits in the limits table (PdiffCLs), as CL=EXACT does.
+                if (risk_options.difference) |*rd| if (rd.norisks and req.exact.families.contains(.riskdiff)) {
+                    var has_exact = false;
+                    for (rd.cls) |cl| has_exact = has_exact or cl.method == .exact;
+                    if (!has_exact) rd.cls = try std.mem.concat(a, risk_parse.CL, &.{ &.{.{ .method = .exact }}, rd.cls });
+                };
+                const risk_report: risk_render.Report = if (opts.noprint) .{} else try risk_exec.execute(a, cx.diags, try riskTable(a, tab, scored, false, req.statistics.measures and !req.statistics.measures_only_implied), risk_options, req.statistics.alpha);
+                if (risk_report.sections.len > 0) {
+                    inline for (.{ req.risk.difference, req.risk.relative_risk }, .{ "RISKDIFF", "RELRISK" }, 0..) |family, name, slot| {
+                        if (family) |f| if (f.equalIgnoresMargin() and !analysis.noted_equal_margin[slot]) {
+                            analysis.noted_equal_margin[slot] = true;
+                            analysis.table_notes += 1;
+                            try cx.diags.note(0, "The " ++ name ++ " EQUAL test does not use the MARGIN= value.", .{});
+                        };
+                    }
+                }
                 if (!analysis.noted_newcombe and risk_report.sections.len > 0) {
                     if (req.risk.difference) |rd| if (rd.equal and rd.method == .newcombe) {
                         try cx.diags.note(0, "METHOD=NEWCOMBE is not available for RISKDIFF EQUAL. By default, RISKDIFF EQUAL uses METHOD=WALD. To compute Newcombe confidence limits, specify CL=NEWCOMBE.", .{});
@@ -2088,25 +2348,121 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     };
                 }
                 if (!opts.noprint) {
-                    const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, result);
-                    if (defer_fisher) if (result.chi_square) |chi| if (chi.fisher) |fisher| try stat_render.fisher(a, &body, fisher, scored.matrix.counts[0]);
-                    if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result);
+                    const exact_at = body.items.len;
+                    const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
+                    exact_tables = limits;
+                    // The exact chi-square tables and the Fisher test set
+                    // aside for them follow the chi-square table, before the
+                    // measures (SAS 9.4 M9 order ChiSq, PearsonChiSq, LRChiSq,
+                    // MHChiSq, FishersExact, Measures).
+                    {
+                        var chi_tables: std.ArrayList(u8) = .empty;
+                        try chi_tables.appendSlice(a, body.items[exact_at..][0..limits.chi_len]);
+                        if (defer_fisher) if (result.chi_square) |chi| if (chi.fisher) |fisher| try stat_render.fisher(a, &chi_tables, fisher, scored.matrix.counts[0]);
+                        const at = chisq_end orelse exact_at;
+                        try body.replaceRange(a, exact_at, limits.chi_len, "");
+                        try body.insertSlice(a, at, chi_tables.items);
+                        inline for (.{ &measure_test_ends, &measure_object_ends }) |ends| for (ends) |*end| if (end.*) |*offset| {
+                            offset.* += chi_tables.items.len;
+                        };
+                    }
+                    // From the last table to the first, so the offsets hold.
+                    for ([_]exact_parse.Family{ .scorr, .pcorr, .smdrc, .smdcr, .stutc, .kentb }) |f| if (limits.inline_rows.get(f)) |rows| {
+                        const at = measure_test_ends[exact_public.measureIndex(f).?] orelse
+                            return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact test of a measure has no table to be listed in", .{});
+                        try body.insertSlice(a, at, rows);
+                    } else if (limits.mc.get(f)) |estimates| {
+                        // Monte Carlo estimates follow the test table, as a
+                        // table of their own (TauBMC, PearsonCorrMC...).
+                        const at = measure_object_ends[exact_public.measureIndex(f).?] orelse
+                            return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact test of a measure has no table to be listed in", .{});
+                        var table: std.ArrayList(u8) = .empty;
+                        try table.appendSlice(a, estimates);
+                        try ods_marks.object(a, &table, switch (f) {
+                            .scorr => "SpearmanCorrMC",
+                            .pcorr => "PearsonCorrMC",
+                            .smdrc => "SomersDRCMC",
+                            .smdcr => "SomersDCRMC",
+                            .stutc => "TauCMC",
+                            else => "TauBMC",
+                        });
+                        try body.insertSlice(a, at, table.items);
+                    };
+                    if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null, null);
                     if (cx.capture) |capture| {
                         const table_name = try @import("ods_freq_exact_rows.zig").tableName(a, tab, number);
                         try @import("ods_freq_exact_tests.zig").publish(a, cx.diags, capture, source, by, by_row, table_name, scored.matrix, result.chi_square, limits, req.exact);
                         try @import("ods_freq_risk.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, scored.matrix, req.statistics.alpha, req.exact.pformat, risk_report, limits);
                         try @import("ods_freq_mc.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, limits.simulations.items, req.exact, req.stratified.agreement.restore);
                     }
-                    try risk_render.render(a, &body, risk_report);
-                    try body.appendSlice(a, limits.odds_listing);
+                    const listed_risks = try exact_public.placeRiskLimits(a, cx.diags, risk_report, limits, req, scored.matrix.counts);
+                    try risk_render.renderPart(a, &body, listed_risks, false);
+                    if ((req.risk.difference != null or req.risk.senspec) and req.statistics.measures and !req.statistics.measures_only_implied and scored.matrix.rows == 2 and scored.matrix.cols == 2)
+                        try stat_render.risks(a, &body, try stat_kernel.risks(scored.matrix.counts, req.statistics.alpha), req.statistics.alpha);
+                    try risk_render.renderPart(a, &body, listed_risks, true);
+                    var inline_listed = false;
+                    var agreement_listed = false;
                     for (stratified.strata) |s| if (s.id == stratum) {
                         if (cx.capture) |capture| {
                             const table_name = try @import("ods_freq_exact_rows.zig").tableName(a, tab, number);
                             try @import("ods_freq_agreement.zig").publish(a, cx.diags, capture, source, by, by_row, table_name, s, req.stratified, stratScope(req, opts), req.exact, limits);
                         }
-                        try strat_exec.renderStratum(a, &body, s, req.stratified, stratScope(req, opts));
+                        // The exact trend and JT p-values are rows of the
+                        // test tables (SAS 9.4 M9 TrendTest, JTTest).
+                        var scope = stratScope(req, opts);
+                        scope.exact_trend = limits.inline_rows.get(.trend);
+                        scope.exact_jt = limits.inline_rows.get(.jt);
+                        // The exact agreement p-values are columns of the
+                        // test tables (McNemarsTest, SymmetryTest, KappaTest,
+                        // WtKappaTest).
+                        var exact_used: [3]bool = @splat(false);
+                        scope.exact_symmetry = limits.inline_cols.get(.mcnem) orelse limits.inline_cols.get(.symmetry);
+                        scope.exact_kappa = limits.inline_cols.get(.kappa);
+                        scope.exact_wtkappa = limits.inline_cols.get(.wtkappa);
+                        scope.exact_used = &exact_used;
+                        scope.mc_trend = limits.mc.get(.trend);
+                        scope.mc_jt = limits.mc.get(.jt);
+                        scope.mc_symmetry = limits.mc.get(.symmetry);
+                        scope.mc_kappa = limits.mc.get(.kappa);
+                        scope.mc_wtkappa = limits.mc.get(.wtkappa);
+                        inline_listed = s.total > 0 and ((scope.exact_trend == null and scope.mc_trend == null) or (req.stratified.trend and s.trend_eligible)) and ((scope.exact_jt == null and scope.mc_jt == null) or req.stratified.jt);
+                        // The kappa weights are the same in every stratum;
+                        // SAS 9.4 M9 lists them with the first one only.
+                        var listed = s;
+                        if (kappa_weights_listed) listed.weights = null;
+                        try strat_exec.renderStratum(a, &body, listed, req.stratified, scope);
+                        // A test without its table (WTKAPPA alone on a 2x2
+                        // table) keeps the separate listing.
+                        inline for (.{ exact_parse.Family.mcnem, exact_parse.Family.symmetry, exact_parse.Family.kappa, exact_parse.Family.wtkappa }, .{ 0, 0, 1, 2 }, .{ "McNemarsTest", "SymmetryTest", "KappaTest", "WtKappaTest" }, .{ "", "SymmetryMC", "KappaMC", "WtKappaMC" }) |f, slot, object, simulated| {
+                            const block = limits.apart.get(f);
+                            // EXACT WTKAPPA alone on a 2x2 table: SAS 9.4 M9
+                            // lists no kappa test and no exact test.
+                            const unlisted_kappa = f == .kappa and scored.matrix.rows == 2 and !req.exact.families.contains(.kappa) and !req.exact.families.contains(.agree);
+                            if (!exact_used[slot] and block.len > 0 and !unlisted_kappa) {
+                                try body.appendSlice(a, block);
+                                try ods_marks.object(a, &body, if (limits.mc.get(f) != null) simulated else object);
+                            }
+                        }
+                        agreement_listed = true;
+                        if (s.weights != null) kappa_weights_listed = true;
                         break;
                     };
+                    if (!agreement_listed) for ([_]exact_parse.Family{ .mcnem, .symmetry, .kappa, .wtkappa }) |f| try body.appendSlice(a, limits.apart.get(f));
+                    if (!inline_listed and (limits.inline_rows.get(.trend) != null or limits.inline_rows.get(.jt) != null or limits.mc.get(.trend) != null or limits.mc.get(.jt) != null))
+                        return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact trend or Jonckheere-Terpstra test has no table to be listed in", .{});
+                }
+                if (writer) |w| {
+                    // The OUTPUT data set carries the exact results, listed or not.
+                    if (opts.noprint and w.wantsExact()) {
+                        var unlisted: std.ArrayList(u8) = .empty;
+                        exact_tables = try exact_public.render(a, cx.diags, &unlisted, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
+                    }
+                    var analyzed: ?strat_exec.Stratum = null;
+                    for (stratified.strata) |s| if (s.id == stratum) {
+                        analyzed = s;
+                    };
+                    w.exact_tables = exact_tables;
+                    try w.append(by_row, tab, stratum * nr * nc, sl.total, sl.missing, result, if (scored.matrix.rows == 2 and scored.matrix.cols == 2) scored.matrix.counts else null, analyzed);
                 }
             }
         }
@@ -2120,38 +2476,69 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             else
                 "\nTable is empty. No statistics are computed.\n");
         }
+        try ods_marks.mark(a, out, .scope, try tableScope(a, analysis.request_number, if (n > 2) number else 0));
         if (number > 1) try out.append(a, '\n');
         if (!req.noprint) {
             if (req.crosslist) try renderCross(a, out, sl, req, number, opts.zeros) else try renderGrid(a, out, sl, req, opts.formchar, if (n > 2) number else 0, opts.zeros);
+            try ods_marks.object(a, out, if (req.crosslist) "CrossList" else "CrossTabFreqs");
+        }
+        // Under TABLES NOPRINT the score tables open the output of the request.
+        var titled_by_scores = false;
+        if (score_tables.items.len > 0 and !excluded_control and sl.total != 0) {
+            if (req.noprint and (n == 2 or !request_titled)) {
+                try out.appendSlice(a, TWOWAY_TITLE);
+                try ods_marks.mark(a, out, .title, "");
+                request_titled = true;
+            }
+            titled_by_scores = req.noprint;
+            try out.appendSlice(a, score_tables.items);
         }
         if (body.items.len > 0) {
             const row_name = tab.dimensions[n - 2].name;
             const col_name = tab.dimensions[n - 1].name;
             if (n > 2) {
-                if (req.noprint and number == 1) try out.appendSlice(a, TWOWAY_TITLE);
+                if (req.noprint and number == 1 and !titled_by_scores) try out.appendSlice(a, TWOWAY_TITLE);
                 try out.appendSlice(a, try std.fmt.allocPrint(a, "\nStatistics for Table {d} of {s} by {s}\nControlling for", .{ number, row_name, col_name }));
                 try appendControlValues(a, out, sl);
                 try out.append(a, '\n');
             } else {
-                if (req.noprint) try out.appendSlice(a, TWOWAY_TITLE);
+                if (req.noprint and !titled_by_scores) try out.appendSlice(a, TWOWAY_TITLE);
                 try out.appendSlice(a, try std.fmt.allocPrint(a, "\nStatistics for Table of {s} by {s}\n", .{ row_name, col_name }));
             }
+            // TABLES NOPRINT already decided about the procedure title.
+            try ods_marks.mark(a, out, .header, if (req.noprint and !titled_by_scores) "1" else "");
             try out.appendSlice(a, body.items);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSample Size = {s}\n", .{try freqText(a, if (excluded_control) 0 else sl.total)}));
             if (!req.missing) try appendFreqMissing(a, out, if (excluded_control) sl.missing + sl.total else sl.missing);
+            try ods_marks.mark(a, out, .footer, "");
         }
     }
-    if (!opts.noprint) {
-        const exact_strata = try exact_public.renderStrata(a, cx.diags, out, tab, req, analysis.simulation_seed);
-        if (exact_strata.common != null or exact_strata.zelen != null) if (cx.capture) |capture| {
+    // The OUTPUT data set carries the exact tests across strata, listed or not.
+    var exact_strata: stat_output.ExactStrata = .{};
+    if (!opts.noprint or (if (writer) |w| w.wantsStrataExact() else false)) {
+        var unlisted: std.ArrayList(u8) = .empty;
+        exact_strata = try exact_public.renderStrata(a, cx.diags, if (opts.noprint) &unlisted else out, tab, req, analysis.simulation_seed, &analysis.exact_warnings);
+        if (!opts.noprint and (exact_strata.common != null or exact_strata.zelen != null)) if (cx.capture) |capture| {
             const title = try std.fmt.allocPrint(a, "Summary for {s} * {s}", .{ tab.dimensions[n - 2].name, tab.dimensions[n - 1].name });
             try @import("ods_freq_exact_strata.zig").publish(a, cx.diags, capture, source, by, by_row, title, stratified, exact_strata, req.statistics.alpha, req.exact);
         };
     }
+    if (writer) |w| try w.summary(by_row, tab.total, tab.missing, stratified, exact_strata);
+    // The stratified exact results are tables of the summary statistics;
+    // without a summary to hold them they are listed apart, before it.
+    var strata_listing: exact_public.StrataListing = .{};
+    if (!opts.noprint) {
+        if (hasStratified(req.stratified)) strata_listing = try exact_public.strataListing(a, exact_strata, stratified, req);
+        try exact_public.renderStrataApart(a, out, exact_strata, strata_listing, req);
+    }
     if (!opts.noprint and hasStratified(req.stratified)) {
         var summary: std.ArrayList(u8) = .empty;
-        try strat_exec.renderSummary(a, &summary, stratified, req.stratified, stratScope(req, opts), req.scores);
+        var summary_scope = stratScope(req, opts);
+        summary_scope.exact_homogeneity = strata_listing.homogeneity;
+        summary_scope.exact_common = strata_listing.common;
+        try strat_exec.renderSummary(a, &summary, stratified, req.stratified, summary_scope, req.scores);
         if (summary.items.len > 0) {
+            try ods_marks.mark(a, out, .scope, try tableScope(a, analysis.request_number, 0));
             try out.appendSlice(a, SUMMARY_PAGE);
             try out.appendSlice(a, TWOWAY_TITLE);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nSummary Statistics for {s} by {s}\n", .{ tab.dimensions[n - 2].name, tab.dimensions[n - 1].name }));
@@ -2160,8 +2547,10 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 for (tab.dimensions[0 .. n - 2]) |dim| try out.appendSlice(a, try std.fmt.allocPrint(a, " {s}", .{dim.name}));
                 try out.append(a, '\n');
             }
+            try ods_marks.mark(a, out, .header, "1");
             try out.appendSlice(a, summary.items);
             try out.appendSlice(a, try std.fmt.allocPrint(a, "\nTotal Sample Size = {s}\n", .{try freqText(a, tab.total)}));
+            try ods_marks.mark(a, out, .footer, "");
         }
     }
 }
@@ -2388,9 +2777,11 @@ test "FREQ native comparative EQUAL methods, request margins and ordered diagnos
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
     try runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try @import("../lexer.zig").tokenize(a, source, &d));
-    try std.testing.expectEqual(@as(usize, 2), d.count());
+    // Real SAS 9.4 writes these three notes, in this order, for this step.
+    try std.testing.expectEqual(@as(usize, 3), d.count());
     try std.testing.expect(std.mem.startsWith(u8, d.list.items[0].message, "METHOD=NEWCOMBE is not available for RISKDIFF EQUAL."));
-    try std.testing.expectEqualStrings("The above message was for the following BY group:\n      g=1", d.list.items[1].message);
+    try std.testing.expectEqualStrings("The RELRISK EQUAL test does not use the MARGIN= value.", d.list.items[1].message);
+    try std.testing.expectEqualStrings("The above message was for the following BY group:\n      g=1", d.list.items[2].message);
     // The equality test stays Wald, while the three Newcombe analyses keep
     // their native interval and supply no test statistic. MN selects F-M.
     var values: std.ArrayList(f64) = .empty;

@@ -9,8 +9,8 @@
 //! Guide (one-based physical PDF pages): PROC IRT statement pp.5302-5313, BY
 //! pp.5313-5314, FREQ p.5332, VAR pp.5336-5337, WEIGHT pp.5339-5340, Missing
 //! Values p.5351. Every quoted message and every table layout below was
-//! verified against SAS 9.4 / STAT 15.4 with invented data (two batched probes,
-//! 2026-11-28; the rows are in irt_tests.zig).
+//! verified against SAS 9.4 / STAT 15.4 with invented data
+//! (the rows are in irt_tests.zig).
 //!
 //! ponytail: the two leading tables are rendered (renderInfo, asserted by
 //! irt_tests.zig against the SAS listings) but every later table of the

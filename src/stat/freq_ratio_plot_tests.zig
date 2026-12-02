@@ -47,7 +47,11 @@ fn run(a: std.mem.Allocator, enabled: bool, options: []const u8) !Run {
     const program = try std.fmt.allocPrint(a, "proc freq data=t; weight n; tables s*r*c / {s}; run;", .{options});
     diag.resetGap();
     defer diag.resetGap();
-    const failed = if (@import("freq.zig").runFreq(.{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphs, .listing = &listing }, &output, try @import("../lexer.zig").tokenize(a, program, &d))) |_| false else |_| true;
+    // The graphs trace through their own session. The tables of these
+    // requests (RELRISK, OR) are not routed as ODS objects yet, so the
+    // procedure itself gets an untraced listing.
+    const tables: @import("../ods_listing.zig").Listing = .{};
+    const failed = if (@import("freq.zig").runFreq(.{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphs, .listing = &tables }, &output, try @import("../lexer.zig").tokenize(a, program, &d))) |_| false else |_| true;
     if (!failed) try graphs.flush();
     var files: usize = 0;
     var first: []const u8 = "";
@@ -135,8 +139,8 @@ test "FREQ019 RELRISKPLOT plots hand-derived stratum and Mantel-Haenszel relativ
     for ([_][]const u8{ ">3.0000<", ">0.5013<", ">17.9539<", ">2.0000<", ">0.3342<", ">11.9693<", ">2.5000<", ">0.7055<", ">8.8591<" }) |cell| try t.expect(std.mem.indexOf(u8, r.first, cell) != null);
     try t.expectEqual(@as(usize, 9), std.mem.count(u8, r.first, "class=\"stat\""));
     try t.expect(std.mem.indexOf(u8, r.first, ">95% Confidence Limits</text>") != null);
-    // Identity: documented graph name, label and table path; no invented template.
-    try t.expect(logged(r.d, "Name:       RelRiskPlot\nLabel:      Relative Risk Plot\nPath:       Freq.Table1.RelRiskPlot"));
+    // Identity: graph name, label, template and table path of SAS 9.4M9 ODS TRACE.
+    try t.expect(logged(r.d, "Name:       RelRiskPlot\nLabel:      Relative Risk Plot\nTemplate:   Base.Freq.Graphics.RelRiskPlot\nPath:       Freq.Table1.RelRiskPlot"));
     try t.expect(!logged(r.d, "ORPlot"));
 }
 
@@ -184,7 +188,7 @@ test "FREQ019 ODDSRATIOPLOT plots hand-derived stratum and Mantel-Haenszel odds 
     try t.expect(std.mem.startsWith(u8, r.first, "opensas-0001-oddsratioplot.svg\n"));
     try t.expect(std.mem.indexOf(u8, r.first, "<title>Odds Ratios with 95% Wald Confidence Limits</title>") != null);
     try expectGraph(a, r.first, &odds, .none, 0, 250, 300);
-    try t.expect(logged(r.d, "Name:       ORPlot\nLabel:      Odds Ratio Plot\nPath:       Freq.Table1.ORPlot"));
+    try t.expect(logged(r.d, "Name:       ORPlot\nLabel:      Odds Ratio Plot\nTemplate:   Base.Freq.Graphics.ORPlot\nPath:       Freq.Table1.ORPlot"));
     // OR and MEASURES are the other documented triggers; log base 10 spans 10^-1..10^3.
     r = try run(a, true, "or cmh noprint plots(only)=oddsratioplot(logbase=10)");
     try t.expectEqual(@as(usize, 1), r.files);
@@ -199,7 +203,7 @@ test "FREQ019 ODDSRATIOPLOT plots hand-derived stratum and Mantel-Haenszel odds 
     try t.expectApproxEqRel(9 * @exp(1.6448536269514722 * @sqrt(8.0 / 3.0)), try attr(node, "data-upper"), 1e-9);
 }
 
-test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
+test "FREQ019 ratio plot triggering, suppression, exact limits and user errors" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -222,15 +226,30 @@ test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
     r = try run(a, true, "relrisk cmh plots(only)=freqplot(twoway=cluster)");
     try t.expectEqual(@as(usize, 2), r.files);
     try t.expect(!logged(r.d, "RelRiskPlot") and !logged(r.d, "ORPlot"));
-    // Documented but unrendered requests are loud gaps (rc 2) ...
-    for ([_][]const u8{ "relriskplot(cl=score)", "oddsratioplot(cl=exact)", "relriskplot(exact)", "relriskplot(range=clip)", "oddsratioplot(npanelpos=2)", "relriskplot(cldisplay=line)", "riskdiffplot", "kappaplot", "wtkappaplot", "all" }) |request| {
+    // Exact limits need the EXACT statement that computes them (p.135).
+    for ([_][]const u8{ "relriskplot(cl=exact)", "oddsratioplot(cl=exact)", "relriskplot(exact)" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
-        try t.expectEqual(@as(u8, 2), r.rc);
-        try t.expect(logged(r.d, "PROC FREQ: unsupported"));
+        try t.expectEqual(@as(u8, 1), r.rc);
+        try t.expect(logged(r.d, "To display exact confidence limits"));
         try t.expectEqual(@as(usize, 0), r.files);
     }
+    // Mid-p limits need none; no common ratio is drawn beside them.
+    r = try run(a, true, "relrisk cmh noprint plots(only)=oddsratioplot(cl=midp)");
+    try t.expectEqual(@as(u8, 0), r.rc);
+    try t.expectEqual(@as(usize, 1), r.files);
+    try t.expect(std.mem.indexOf(u8, r.first, "Odds Ratios with 95% Mid-p Confidence Limits") != null);
+    try t.expect(std.mem.indexOf(u8, r.first, "estimate common") == null);
+    // Plots whose analysis was not requested are not drawn: kappa plots
+    // need AGREE, the risk difference plot RISKDIFF. PLOTS=ALL draws the two
+    // ratio plots; NOPRINT withholds the frequency and mosaic plots.
+    r = try run(a, true, "relrisk cmh noprint plots(only)=(kappaplot wtkappaplot riskdiffplot(cl=newcombe))");
+    try t.expectEqual(@as(u8, 0), r.rc);
+    try t.expectEqual(@as(usize, 0), r.files);
+    r = try run(a, true, "relrisk cmh noprint plots(only)=all");
+    try t.expectEqual(@as(u8, 0), r.rc);
+    try t.expectEqual(@as(usize, 2), r.files);
     // ... undocumented names and values are the user's errors (rc 1).
-    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)" }) |request| {
+    for ([_][]const u8{ "bogusplot", "relriskplot(column=3)", "oddsratioplot(column=2)", "relriskplot(logbase=3)", "relriskplot(order=data)", "relriskplot(cl=midp)", "relriskplot(nonsense)", "relriskplot(common=maybe)", "relriskplot(range=(4,0.5))", "relriskplot(cldisplay=dots)", "relriskplot(cldisplay=bar 2)", "relriskplot(npanelpos=1.5)", "relriskplot(cl=agresti)", "riskdiffplot(logbase=2)", "riskdiffplot(cl=score)", "riskdiffplot(cl=midp)", "kappaplot(cl=wald)", "kappaplot(column=2)", "wtkappaplot(exact)", "oddsratioplot(cl=newcombe)" }) |request| {
         r = try run(a, true, try std.fmt.allocPrint(a, "relrisk cmh noprint plots(only)={s}", .{request}));
         try t.expectEqual(@as(u8, 1), r.rc);
         try t.expectEqual(@as(usize, 0), r.files);
@@ -239,17 +258,31 @@ test "FREQ019 ratio plot triggering, suppression, gaps and user errors" {
 
 test "FREQ019 ratio axis helpers: range always contains one and log positions are exponents" {
     const rows = [_]plots.RatioRow{.{ .label = "a", .value = 4, .lower = 2, .upper = 8 }};
-    const linear = plots.ratioRange(&rows, .none);
+    const linear = plots.ratioRange(.{ .kind = .relriskplot }, &rows);
     try t.expectEqual(@as(f64, 0), linear.lo);
     try t.expectEqual(@as(f64, 8), linear.hi);
-    const log2 = plots.ratioRange(&rows, .two);
+    const log2 = plots.ratioRange(.{ .kind = .relriskplot, .logbase = .two }, &rows);
     try t.expectEqual(@as(f64, 0), log2.lo); // log2(1): the null value stays visible
     try t.expectEqual(@as(f64, 3), log2.hi);
     try t.expectApproxEqAbs(@as(f64, 2.0 / 3.0), plots.ratioPosition(4, log2, .two), 1e-15);
     try t.expectApproxEqAbs(@as(f64, 0.5), plots.ratioPosition(4, linear, .none), 1e-15);
     // An undefined stratum estimate keeps its row but contributes no extent.
     const missing = [_]plots.RatioRow{.{ .label = "a" }};
-    const empty = plots.ratioRange(&missing, .ten);
+    const empty = plots.ratioRange(.{ .kind = .relriskplot, .logbase = .ten }, &missing);
     try t.expectEqual(@as(f64, 0), empty.lo);
     try t.expectEqual(@as(f64, 1), empty.hi);
+}
+
+test "FREQ ratio plot panels follow NPANELPOS= (SAS 9.4M9 plot data, 5 strata)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualSlices(usize, &.{5}, try plots.panelSizes(a, 5, 0));
+    try std.testing.expectEqualSlices(usize, &.{ 2, 2, 1 }, try plots.panelSizes(a, 5, 2));
+    try std.testing.expectEqualSlices(usize, &.{ 2, 2, 1 }, try plots.panelSizes(a, 5, -2));
+    try std.testing.expectEqualSlices(usize, &.{ 3, 2 }, try plots.panelSizes(a, 5, 3));
+    try std.testing.expectEqualSlices(usize, &.{ 3, 2 }, try plots.panelSizes(a, 5, 4));
+    // The manual's example (p.137): 21 statistics.
+    try std.testing.expectEqualSlices(usize, &.{ 11, 10 }, try plots.panelSizes(a, 21, 20));
+    try std.testing.expectEqualSlices(usize, &.{ 20, 1 }, try plots.panelSizes(a, 21, -20));
 }

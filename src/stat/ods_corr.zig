@@ -79,6 +79,29 @@ pub fn publish(a: std.mem.Allocator, d: *diag.Diagnostics, capture: *ods.Capture
             }
             try capture.publish(a, d, "PolychoricCorr", &t.ds);
         }
+        if (group.polyserial.len > 0 and capture.wants("PolyserialCorr")) {
+            // Names, formats and labels are M9 CONTENTS of `ods output
+            // PolyserialCorr=`; the object carries both tests under NOPROB too.
+            var t = try b.Builder.init(a, spec.ds, spec.by, group.by_values);
+            t.ds.label = "Polyserial Correlations";
+            try t.char("ContVar", @max(8, name_len));
+            try t.char("OrdVar", @max(8, name_len));
+            t.ds.setLabel("ContVar", "Continuous Variable");
+            t.ds.setLabel("OrdVar", "Ordinal Variable");
+            for ([_][]const u8{ "NObs", "Corr", "StdErr", "WaldChiSq", "ProbWaldChiSq", "LRChiSq", "ProbLRChiSq" }, [_][]const u8{ "8.", "D10.", "D10.", "10.4", "PVALUE6.4", "10.4", "PVALUE6.4" }, [_][]const u8{ "N", "Polyserial Correlation", "Standard Error", "Chi-Square", "Pr > ChiSq", "Chi-Square", "Pr > ChiSq" }) |name, fmt, label| {
+                try t.num(name, fmt);
+                t.ds.setLabel(name, label);
+            }
+            const ordinal_var = spec.options.polyserial.?.ordinal_var;
+            for (group.polyserial) |entry| {
+                // ORDINAL=WITH (default): the VAR variable is continuous.
+                const continuous = if (ordinal_var) entry.row else entry.column;
+                const ordinal = if (ordinal_var) entry.column else entry.row;
+                const e = entry.estimate;
+                try t.row(&.{ b.s(spec.ds.columns.items[continuous].name), b.s(spec.ds.columns.items[ordinal].name), b.n(e.n), b.n(e.r), b.n(e.se), b.n(e.wald), b.n(e.p), b.n(e.lr), b.n(e.lr_p) });
+            }
+            try capture.publish(a, d, "PolyserialCorr", &t.ds);
+        }
         const rows = if (spec.with.len > 0) spec.with else spec.vars;
         var row_name_len: usize = 1;
         var row_label_len: usize = 0;

@@ -20,7 +20,7 @@ READBACK=[abc ] len=3
 READBACK=[abc ] len=3
 READBACK=[pq ] len=2
 READBACK=[wxy ] len=3
-READBACK=[ ] len=0
+READBACK=[  ] len=0
 line
 
 s,n

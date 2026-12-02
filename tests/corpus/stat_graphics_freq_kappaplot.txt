@@ -1,0 +1,42 @@
+# corpus assertions
+svg-count 5
+svg-has 1 data-kind="kappaplot"
+svg-has 1 <title>Kappa Coefficients with 95% Confidence Limits</title>
+svg-has 1 data-range-min="-0.095392488
+svg-has 1 data-range-max="0.83369561
+svg-has 1 data-label="1" data-value="0.52469135
+svg-has 1 data-lower="0.23864978
+svg-has 1 data-upper="0.81073292
+svg-has 1 data-label="2" data-value="0.21959459
+svg-has 1 data-label="3" data-value="0.52380952
+svg-has 1 class="estimate common" data-label="Overall" data-value="0.43041382
+svg-has 1 data-lower="0.25557794
+svg-has 1 data-upper="0.60524970
+svg-has 1 >Kappa Coefficient</text>
+svg-count-text 1 0 class="reference"
+svg-has 2 <title>Weighted Kappa Coefficients with 95% Confidence Limits</title>
+svg-has 2 data-range-min="-0.084337812
+svg-has 2 data-range-max="0.86404101
+svg-has 2 data-label="1" data-value="0.59817351
+svg-has 2 data-label="Overall" data-value="0.49573539
+svg-has 2 data-lower="0.32339013
+svg-has 2 data-upper="0.66808064
+svg-count-text 2 12 class="stat"
+svg-has 2 >Weighted Kappa Coefficient</text>
+svg-has 3 data-kind="kappaplot"
+svg-has 3 data-range-min="-0.42105715
+svg-has 3 data-range-max="1"
+svg-has 3 data-label="1" data-value="0.5" data-lower="-0.10011395
+svg-has 3 data-label="3" data-value="0.5714285714285714" data-lower="0.14596186
+svg-has 3 data-upper="0.99689527
+svg-has 3 data-label="Overall" data-value="0.51011404
+svg-has 5 <title>Weighted Kappa Coefficients with 90% Confidence Limits</title>
+svg-has 5 data-range-min="-0.054032389
+svg-has 5 data-range-max="0.89814247
+svg-has 5 data-label="1" data-value="0.66966966
+svg-count-text 5 0 class="estimate common"
+svg-has 4 <title>Kappa Coefficients with 90% Confidence Limits</title>
+svg-has 4 data-label="2" data-value="0.21959459
+svg-has 4 data-label="Overall" data-value="0.43041382
+svg-has 4 data-lower="0.28368692
+svg-has 4 data-upper="0.57714071

@@ -60,8 +60,8 @@ fn variable(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: *usiz
     i.* += 1;
     return ci;
 }
-/// Effect validation messages are the SAS 9.4 GLMMOD wording (live probe
-/// 2026-11-28): a character non-CLASS factor and a continuous nesting variable.
+/// Effect validation messages are the SAS 9.4 GLMMOD wording:
+/// a character non-CLASS factor and a continuous nesting variable.
 fn factor(cx: proc.ProcCtx, ds: *const Dataset, classes: []const usize, t: []const lex.Token, i: *usize, inside: bool) diag.Error!usize {
     const line = if (i.* < t.len) t[i.*].line else 0;
     const ci = try variable(cx, ds, t, i);
@@ -299,7 +299,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 if (std.mem.indexOfScalar(usize, classes.items, ci) == null) try classes.append(cx.arena, ci);
             }
         } else if (kw(t, i, "model")) {
-            // SAS 9.4 probe (2026-11-28): a later MODEL statement silently
+            // SAS 9.4 probe: a later MODEL statement silently
             // replaces an earlier one, so only the last one is kept.
             model_seen = true;
             model_effects.clearRetainingCapacity();

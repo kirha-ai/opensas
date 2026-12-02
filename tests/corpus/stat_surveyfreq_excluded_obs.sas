@@ -1,8 +1,8 @@
 /* STAT-SURVEYFREQ-001: observations excluded for a missing or zero WEIGHT and a missing CLUSTER
    value (Data Summary Used / Nonpositive rows) and one missing TABLES value
    (excluded from the table and its variances, Frequency Missing below it).
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

@@ -532,7 +532,7 @@ fn solve(a: A, matrix: []const f64, rhs: []const f64, p: usize) !?[]f64 {
     return x;
 }
 
-// ── Missing-values NOTE position (SAS 9.4 runs, 2026-11-29) ────────────────
+// ── Missing-values NOTE position (SAS 9.4 runs) ────────────────
 //
 // SAS evaluates the model on an observation with a missing MODEL variable and
 // prints, once per BY group, "(rows) AT 1/(line):(column)". Observed rule: a

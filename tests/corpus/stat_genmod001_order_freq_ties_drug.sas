@@ -1,5 +1,5 @@
 /* STAT-GENMOD-001 close-out: ORDER=FREQ with tied CLASS level frequencies.
-   SAS 9.4 (SAS/STAT 15.4), runs of 2026-11-29: with level counts
+   SAS 9.4 (SAS/STAT 15.4), runs: with level counts
    E 4, C 4, A 3, B 4, D 3 (data order E C A B D) SAS prints the levels
    C B E D A (Shell sort by descending frequency from formatted order; see
    stat_genmod001_order_freq_ties.sas). Expected listing: the SAS listing of

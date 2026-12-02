@@ -605,7 +605,10 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
     const s = result.spec;
     if (s.options.noprint) return;
     for (result.groups, 1..) |g, by_group| {
-        const tables: @import("../ods_listing.zig").Tables = .{ .selection = selection, .prefix = if (g.by_values != null and selection != null) try std.fmt.allocPrint(a, "Corr.ByGroup{d}", .{by_group}) else "Corr" };
+        var tables: @import("../ods_listing.zig").Tables = .{ .selection = selection, .prefix = if (g.by_values != null and selection != null) try std.fmt.allocPrint(a, "Corr.ByGroup{d}", .{by_group}) else "Corr" };
+        if (selection) |chosen| if (chosen.trace_label) {
+            tables.labels = if (g.by_values) |row| try std.fmt.allocPrint(a, "'The Corr Procedure'.{s}", .{try @import("../ods_listing.zig").labelPart(a, try by_groups.labelText(a, s.ds, row, s.by))}) else "'The Corr Procedure'";
+        };
         const header_start = out.items.len;
         if (g.by_values) |row| try by_groups.appendLine(a, out, s.ds, row, s.by);
         try out.appendSlice(a, "The CORR Procedure\n\n");
@@ -663,6 +666,7 @@ fn renderListing(a: std.mem.Allocator, out: *std.ArrayList(u8), result: Result, 
             }
         }
         try tables.finish(a, out, start, "SimpleStats");
+        try renderAlpha(a, out, s, g, tables);
         start = out.items.len;
         if (!s.options.nocorr and s.options.pearson) {
             try out.appendSlice(a, if (s.partial.len > 0) "\nPearson Partial Correlation Coefficients\n" else "\nPearson Correlation Coefficients\n");
@@ -1725,6 +1729,19 @@ fn warnPartialSingular(cx: proc.ProcCtx, s: Spec, col: usize, method: advanced.M
     };
     try cx.diags.warn(0, "The variable {s} is singular in calculating the partial {s} correlations.", .{ s.ds.columns.items[col].name, name });
 }
+/// Real SAS 9.4 lists the Cronbach tables right after Simple Statistics,
+/// ahead of every correlation table.
+fn renderAlpha(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
+    if (g.alpha) |alpha_result| {
+        var start = out.items.len;
+        try out.appendSlice(a, try std.fmt.allocPrint(a, "\nCronbach Coefficient Alpha\nRaw {s}\nStandardized {s}\n", .{ try alphaStatistic(a, alpha_result.raw), try alphaStatistic(a, alpha_result.standardized) }));
+        try tables.finish(a, out, start, "CronbachAlpha");
+        start = out.items.len;
+        try out.appendSlice(a, "Deleted Variable RawCorrelation RawAlpha StandardizedCorrelation StandardizedAlpha\n");
+        for (alpha_result.deleted, s.vars) |d, c| try out.appendSlice(a, try std.fmt.allocPrint(a, "{s} {s} {s} {s} {s}\n", .{ s.ds.columns.items[c].name, try alphaStatistic(a, d.raw_correlation), try alphaStatistic(a, d.raw), try alphaStatistic(a, d.standardized_correlation), try alphaStatistic(a, d.standardized) }));
+        try tables.finish(a, out, start, "CronbachAlphaDel");
+    }
+}
 fn renderAdvanced(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, tables: @import("../ods_listing.zig").Tables) !void {
     inline for (.{ "spearman", "kendall", "hoeffding" }) |name| {
         const pairs = @field(g, name);
@@ -1776,15 +1793,6 @@ fn renderAdvanced(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Gro
             }
             try tables.finish(a, out, start, if (polychoric) "PolychoricCorr" else "PolyserialCorr");
         }
-    }
-    if (g.alpha) |alpha_result| {
-        var start = out.items.len;
-        try out.appendSlice(a, try std.fmt.allocPrint(a, "\nCronbach Coefficient Alpha\nRaw {s}\nStandardized {s}\n", .{ try alphaStatistic(a, alpha_result.raw), try alphaStatistic(a, alpha_result.standardized) }));
-        try tables.finish(a, out, start, "CronbachAlpha");
-        start = out.items.len;
-        try out.appendSlice(a, "Deleted Variable RawCorrelation RawAlpha StandardizedCorrelation StandardizedAlpha\n");
-        for (alpha_result.deleted, s.vars) |d, c| try out.appendSlice(a, try std.fmt.allocPrint(a, "{s} {s} {s} {s} {s}\n", .{ s.ds.columns.items[c].name, try alphaStatistic(a, d.raw_correlation), try alphaStatistic(a, d.raw), try alphaStatistic(a, d.standardized_correlation), try alphaStatistic(a, d.standardized) }));
-        try tables.finish(a, out, start, "CronbachAlphaDel");
     }
     if (s.options.fisher) |opt| {
         for ([_][]const Pair{ if (s.options.pearson) g.pairs else &.{}, g.spearman }, [_][]const u8{ "Pearson", "Spearman" }) |pairs, title| {
@@ -2467,6 +2475,35 @@ test "CORR refines repeated polychoric projections with occupied crossing cells"
     try std.testing.expectApproxEqAbs(@as(f64, 26726.787288762935), fit.lr, 1e-7);
 }
 
+test "CORR keeps the twelfth line-search trial on sparse tables at tight tolerances" {
+    // Invented tables with one rare occupied corner. Its probability is near
+    // the rounding of the surrounding normal probabilities, so no trial step
+    // improves the likelihood. SAS 9.4 M9 (CONVERGE=1e-10) still converges:
+    // its iterate trace shows a step of 2^-11 times the scoring increment
+    // that lowers the likelihood. Thirty halvings ending in nonconvergence
+    // reported missing estimates for all four tables.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tables = [_][]const []const f64{
+        &.{ &.{ 26, -108, 3048 }, &.{ 96, 50, 127 }, &.{ 24, -108, 8255 }, &.{ -16, -99, 3048 }, &.{ 96, -108, 8890 }, &.{ -16, -23, 8509 }, &.{ -16, -108, 3175 }, &.{ -16, 50, 2159 } },
+        &.{ &.{ 49, 92, 23 }, &.{ -54, 39, 1219 }, &.{ -91, 39, 483 }, &.{ -91, 53, 207 }, &.{ -91, 92, 506 }, &.{ -91, 77, 1426 }, &.{ 49, 39, 966 }, &.{ -45, 39, 1012 } },
+        &.{ &.{ -54, -70, 5256 }, &.{ -54, -31, 3796 }, &.{ 119, -31, 73 }, &.{ 109, -139, 4015 }, &.{ -54, -136, 1898 }, &.{ -40, -139, 5183 }, &.{ -54, -139, 1168 }, &.{ 119, -139, 2336 } },
+        &.{ &.{ 117, -157, 352 }, &.{ 117, 87, 11 }, &.{ -37, -157, 550 }, &.{ -83, -107, 594 }, &.{ -83, -5, 770 }, &.{ -83, 87, 660 }, &.{ 41, -157, 671 }, &.{ -83, -157, 121 } },
+    };
+    const native_r = [_]f64{ -0.90456274282782, -0.89443887085496, -0.92334950457041, -0.93186702872411 };
+    const native_se = [_]f64{ 0.00217700980892, 0.00588601937574, 0.00222577317574, 0.00500585736586 };
+    for (tables, native_r, native_se) |rows, r, se| {
+        const ds = try Testing.dataset(a, &.{ "x", "y", "f" }, rows);
+        const fit = (try Testing.analyze(a, ds, "proc corr polychoric(converge=1e-10);var x;with y;freq f;run;")).groups[0].polychoric[0].estimate;
+        try std.testing.expect(fit.converged);
+        // Both programs stop on a rounding floor; M9's own CONVERGE=1e-8 and
+        // 1e-10 answers differ by up to 3e-6 on these tables.
+        try std.testing.expectApproxEqAbs(r, fit.r, 5e-7);
+        try std.testing.expectApproxEqRel(se, fit.se, 1e-5);
+    }
+}
+
 test "CORR resolves separated four-level projections with distinguishable likelihood gaps" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -2490,7 +2527,7 @@ test "CORR resolves separated four-level projections with distinguishable likeli
     }
 }
 
-test "CORR keeps a separated four-level projection unresolved when likelihood gaps overlap" {
+test "CORR publishes the boundary value when rounding decides the last projection" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2503,12 +2540,22 @@ test "CORR keeps a separated four-level projection unresolved when likelihood ga
     var d = diag.Diagnostics.init(a);
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
     const spec = try parse(cx, try lex.tokenize(a, "proc corr polychoric(converge=1e-6);var x;with y;freq f;run;", &d));
-    // M9 returns -0.99999. Accepting the first projection would report -0.999.
-    try std.testing.expectError(error.ParseError, compute(cx, spec));
-    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "boundary information is unresolved") != null);
+    // User ruling (corr_polychoric.zig header): publish what the iteration produced, no warning.
+    // SAS 9.4 M9: N 3792, Corr -0.99999, StdErr 0, LRChiSq 1529.01554311601.
+    // Here the likelihood comparison of the first projection falls inside
+    // its rounding, so the estimate stays at -0.999: the largest difference
+    // from M9 measured on a published boundary value (9.9e-4).
+    const fit = (try compute(cx, spec)).groups[0].polychoric[0].estimate;
+    try std.testing.expect(fit.converged and !fit.unsupported_boundary);
+    try std.testing.expectEqual(@as(f64, 3792), fit.n);
+    try std.testing.expectApproxEqAbs(@as(f64, -0.999), fit.r, 1e-14);
+    try std.testing.expectEqual(@as(f64, 0), fit.se);
+    try std.testing.expect(std.math.isNan(fit.wald));
+    try std.testing.expectApproxEqAbs(@as(f64, 1529.01554311601), fit.lr, 1e-8);
+    try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
 }
 
-test "CORR four-level staircase keeps a captured diagnostic for its unresolved boundary" {
+test "CORR four-level staircase reports the iteration cap and then publishes its boundary value" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2526,9 +2573,15 @@ test "CORR four-level staircase keeps a captured diagnostic for its unresolved b
     try std.testing.expect(!fit.converged and std.math.isNan(fit.r) and std.math.isNan(fit.se) and std.math.isNan(fit.lr));
     try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
     try std.testing.expectEqualStrings("The algorithm for polychoric correlation between y and x did not converge.", d.list.items[0].message);
+    // Rule: corr_polychoric.zig header. SAS 9.4 M9: Corr 0.999999, StdErr 0, LRChiSq 15356.3430903964;
+    // rotating the input rows of this table makes M9 print 0.99999.
     const s = try parse(cx, try lex.tokenize(a, "proc corr polychoric(converge=1e-6); var x y; freq f; run;", &d));
-    try std.testing.expectError(error.ParseError, compute(cx, s));
-    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "boundary information is unresolved") != null);
+    const published = (try compute(cx, s)).groups[0].polychoric[0].estimate;
+    try std.testing.expect(published.converged and !published.unsupported_boundary);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9999), published.r, 1e-14);
+    try std.testing.expectEqual(@as(f64, 0), published.se);
+    try std.testing.expectApproxEqAbs(@as(f64, 15356.3430903964), published.lr, 1e-7);
+    try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
 }
 
 test "CORR convergence and iteration exhaustion match asymmetric SAS table" {
@@ -3004,7 +3057,7 @@ test "CORR Hoeffding listing suppresses perfect self-dependence but shows distin
     const g = try Testing.analyze(a, ds, "proc corr hoeffding;var x clone tied;run;");
     var listing: std.ArrayList(u8) = .empty;
     try render(a, &listing, g);
-    // SAS 9.4 run of this exact data (STAT-CORRPRINT-001, 2026-11-29): the
+    // SAS 9.4 run of this exact data (STAT-CORRPRINT-001): the
     // perfect self-dependence of x and clone has a blank p-value, x with clone
     // shows <.0001, and the tied diagonal 0.87667 keeps its <.0001.
     const text = try Testing.lines(a, listing.items);

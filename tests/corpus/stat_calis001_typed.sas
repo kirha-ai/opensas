@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-CALIS-001 TYPE= input data sets, each compared with a SAS 9.4 /
- * SAS/STAT 15.4 listing of this invented data (batched reference run
- * 2026-11-29): TYPE=CORR without STD (STD 1, NOTE) with and without the
+ * SAS/STAT 15.4 listing of this invented data:
+ * TYPE=CORR without STD (STD 1, NOTE) with and without the
  * CORR option, TYPE=COV without N (N = 10000, WARNING) and with NOBS=,
  * without MEAN (means 0, NOTE), half-stored lower/upper triangles, FREQ
  * and WEIGHT ignored, BY groups, TYPE=UCOV (divisor N) and UCORR (USTD),

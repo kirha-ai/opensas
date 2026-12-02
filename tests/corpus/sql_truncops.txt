@@ -64,9 +64,6 @@ TWOSTORY
 TWO
 TWOFOLD
 THREE
-zero-length: eqt with empty literal keeps nothing
-name
-----
 a column named GET stays a column
 get
 ---

@@ -1,4 +1,4 @@
 omitted=[aXXXX ]
-shortrepl=[aZ    ]
+shortrepl=[aZ ]
 explicit=aX
 full=aZZde

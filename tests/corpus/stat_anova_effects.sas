@@ -2,7 +2,7 @@
  * physical 1135-1138): nested, pooled, order-independent, bar/@, crossed-nested,
  * intercept-only, INT, NOUNI, REF=, TRUNCATE, Latin square, unbalanced cells.
  * Invented data; every printed token checked in order against a SAS 9.4 run of
- * this program (2026-11-28). */
+ * this program. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;
 data n; input A B C y x @@; datalines;

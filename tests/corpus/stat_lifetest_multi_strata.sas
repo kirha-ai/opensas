@@ -1,6 +1,6 @@
 /* STAT-LIFETEST-001: several STRATA variables: strata are the combinations of the levels (formatted numeric, unformatted numeric and character variables), ordered variable by variable in statement order while numeric variables are displayed before character ones; numbered stratum headings, one censoring-summary column per variable, numbered rank and covariance tables and the Legend for Strata table; a stratum whose single event has survival 0 has missing quartile limits.
- * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (reference run, 2026-11-29), not opensas output.
+ * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program,
+ * not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

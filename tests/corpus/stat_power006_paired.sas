@@ -4,7 +4,7 @@
    STDDEV= or PAIREDSTDDEVS=, CORR=, NPAIRS=, POWER=, SIDES=, NULLDIFF=, ALPHA=,
    NFRACTIONAL; a fractional NPAIRS is rounded down (Nominal/Actual Number of
    Pairs, log NOTE). Every listing below is the SAS 9.4 listing of the same
-   statements (batched run of 2026-11-29, titles removed). */
+   statements (titles removed). */
 proc power; pairedmeans test=diff meandiff=3 stddev=5 corr=0.4 npairs=30 power=.; run;
 proc power; pairedmeans meandiff=3 stddev=5 corr=0.4 npairs=. power=0.9; run;
 proc power; pairedmeans pairedmeans=(10 13) pairedstddevs=(4 6) corr=0.5 npairs=25 power=.; run;

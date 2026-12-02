@@ -112,7 +112,7 @@ fn walkExpr(a: std.mem.Allocator, e: *const ast.Expr, ds: *const Dataset, out: *
     }
 }
 
-/// LAG, LAGn, DIF, DIFn. SAS 9.4 runs (2026-11-29, PROC NLIN) differ from
+/// LAG, LAGn, DIF, DIFn. SAS 9.4 runs (PROC NLIN) differ from
 /// the DATA step: the queue restarts with every pass over the data (the first
 /// n observations get a missing value in every iteration and are excluded as
 /// Observations Missing) and a LAG under a false IF still advances (z=lag(x)

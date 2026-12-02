@@ -1,0 +1,11 @@
+# corpus assertions
+# Expected values: SAS 9.4 M9 listing for this program (manual Output 4.27.2).
+row Parameters for Lognormal Distribution
+row Threshold Theta -0.00834
+row Scale Zeta -6.14382
+row Shape Sigma 0.882225
+row Mean -0.00517
+row Std Dev 0.003438
+row Kolmogorov-Smirnov D 0.09419634 Pr > D >0.500
+row Cramer-von Mises W-Sq 0.02919815 Pr > W-Sq >0.500
+row Anderson-Darling A-Sq 0.21606642 Pr > A-Sq >0.500

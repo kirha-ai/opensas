@@ -2,6 +2,36 @@
 //! cell derivatives and Fisher scoring. SAS uses Pearson initialization and the
 //! information from the final scoring linearization; retained boundary oracles
 //! distinguish these from zero initialization and post-update information.
+//!
+//! PROC FREQ PLCORR uses the same kernel: on regular tables SAS 9.4 M9 gives
+//! the same FREQ and CORR iterate, standard error and LR chi-square at every
+//! iteration (CONVERGE= sweeps, to 1e-15). Where rounding decides a step the
+//! two SAS procedures part from each other and from this code. The user
+//! accepted five such differences without a warning; none can be
+//! reproduced short of copying the SAS arithmetic bit for bit:
+//!   1. the published value 1 - 10^-k on a separated table: k comes from
+//!      likelihood comparisons inside their own rounding (largest known
+//!      difference 9.9e-4; M9 CORR itself moves from 0.99999 to 0.9999 when
+//!      the input rows are rotated);
+//!   2. sparse tables with one rare occupied corner (probability near 1e-11,
+//!      moving in steps of 2^-53 that decide M9's step halvings): Corr
+//!      differs by up to 6e-5 at the default CONVERGE=;
+//!   3. near-boundary fits (last step divides by an information pivot near
+//!      0.03): Corr differs by up to 1.1e-6;
+//!   4. the LR chi-square after one or two steps on rare-corner tables
+//!      (up to 5e-4);
+//!   5. the SAS PROBBNRM failure for |h| below about 1e-13 with r near +/-1
+//!      (a margin split exactly 50/50): M9 then prints 1 - 1e-14.
+//!
+//! Rule (user rulings; policy: docs/decisions.md D-033). On a separated table
+//! PROC CORR POLYCHORIC and PROC FREQ PLCORR publish the value the iteration
+//! ends on (`publish_rounded_boundary`), with no warning. Still loud: a
+//! projection that reaches exactly +/-1, a step with no finite likelihood,
+//! ordinary nonconvergence. Do NOT fit the number of nines, a tolerance or a
+//! cell probability to any table.
+//! Check: tests/corpus/supplemental/stat_polychoric_boundary_published.sas,
+//! stat_freq_plcorr_boundary_published.sas; the "publishes the boundary value"
+//! tests of corr.zig and freq_tests.zig.
 const std = @import("std");
 const fns = @import("../functions.zig");
 const Error = @import("../diag.zig").Error;
@@ -61,6 +91,10 @@ pub const PolychoricOptions = struct {
     maxiter: usize = 200,
     alpha: f64 = 0.05,
     score_origin: ?[2]f64 = null,
+    /// Module header: PROC CORR and PROC FREQ publish a converged fit on a separated
+    /// table even when rounding decided its last projected step. Without it
+    /// the fit is reported as unresolved.
+    publish_rounded_boundary: bool = false,
 };
 pub const Polychoric = struct { coefficient: Measure, likelihood_ratio: ?Test, converged: bool, iterations: usize, information_unresolved: bool = false };
 /// Accurate normal upper tail; erfc avoids subtracting a CDF from one.
@@ -310,6 +344,12 @@ fn cellGradient(m: CountMatrix, params: []const f64, i: usize, j: usize, out: []
     out[params.len - 1] = bivariateDensity(xu, yu, rho) - bivariateDensity(xl, yu, rho) - bivariateDensity(xu, yl, rho) + bivariateDensity(xl, yl, rho);
 }
 const minimum_cell_probability = 1e-12;
+/// CORR tries the full scoring step and at most eleven halvings, then keeps
+/// the last one. SAS 9.4 M9 iterate traces (CONVERGE= sweeps on sparse tables)
+/// show a step of 2^-11 times the scoring increment that lowers the likelihood,
+/// after accepted steps of 1/8 and 1/32. M9 then converges at CONVERGE=1e-10
+/// where thirty halvings followed by nonconvergence reported a missing estimate.
+const line_search_trials = 12;
 
 fn negativeLogLikelihood(m: CountMatrix, params: []const f64) f64 {
     if (@abs(params[params.len - 1]) >= 1) return std.math.inf(f64);
@@ -560,7 +600,10 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
     var xx: f64 = 0;
     var yy: f64 = 0;
     var xy: f64 = 0;
-    for (m.counts, 0..) |n, index| {
+    // FREQ's ADJUST keeps the Pearson start of the observed counts: M9's first
+    // iterate on (0, 9, 11, 3) is -0.92584589910095, not the -0.94779889599703
+    // of the table entered as (0.5, 8.5, 10.5, 3.5). Both reach the same estimate.
+    for (input.counts, 0..) |n, index| {
         const x = (if (m.row_scores) |scores| scores[index / m.cols] else @as(f64, @floatFromInt(index / m.cols))) / x_scale - x_origin;
         const y = (if (m.col_scores) |scores| scores[index % m.cols] else @as(f64, @floatFromInt(index % m.cols))) / y_scale - y_origin;
         sx += n * x;
@@ -642,7 +685,7 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
         var accepted = false;
         var projected = false;
         var base_gap: ?LikelihoodGap = null;
-        for (0..30) |_| {
+        for (0..line_search_trials) |trial_index| {
             for (params, 0..) |p, i| candidate[i] = p - scale * gradient[i];
             // SAS first-step oracle: an overshoot is restarted at +/-0.999,
             // rather than halving all coordinates solely to force |rho|<1.
@@ -671,7 +714,9 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
                     if (near_saturation) unresolved_projection = !(if (improves) better else worse);
                 } else if (near_saturation) unresolved_projection = true;
             }
-            if (improves) {
+            // M9 takes the twelfth trial even when it does not improve the
+            // likelihood. A point without a finite likelihood is not a step.
+            if (improves or (trial_index + 1 == line_search_trials and std.math.isFinite(trial_likelihood))) {
                 accepted = true;
                 break;
             }
@@ -697,8 +742,10 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
     }
     // When the specified limit is reached before convergence, CORR reports
     // ordinary nonconvergence. An unresolved likelihood retraction prevents
-    // publishing an estimate or diagnosing an earlier numerical failure.
-    if (!converged or unresolved_projection) return .{
+    // diagnosing an earlier numerical failure, and prevents publishing an
+    // estimate unless the caller accepts the rounded boundary value (module header):
+    // then the converged iterate below is what the iteration produced.
+    if (!converged or (unresolved_projection and !opts.publish_rounded_boundary)) return .{
         .coefficient = .{},
         .likelihood_ratio = null,
         .converged = false,

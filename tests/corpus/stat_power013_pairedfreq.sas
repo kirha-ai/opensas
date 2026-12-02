@@ -5,7 +5,7 @@
    effect parameterizations of S154 p.7784 (the documented syntax examples of
    pp.7784-7786), SIDES=1/2/U/L with reversed pair order, ALPHA=,
    NULLDISCPROPRATIO=. Expected listings are the SAS 9.4 output of a batched
-   run (2026-11-29), invented inputs only.
+   run, invented inputs only.
    expect-rc: 0 */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 proc power; pairedfreq dist=exact_cond discproportions = 0.15 | 0.45 npairs = 80 power = .; run;

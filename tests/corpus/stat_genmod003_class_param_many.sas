@@ -2,7 +2,7 @@
    and 7 design columns (the "Design Variables" heading placement) and a
    7-character value. Data: invented.
    Every expected table is the SAS 9.4 (SAS/STAT 15.4) listing of these same
-   steps, captured 2026-11-29 with real SAS; only the blank line SAS writes at
+   steps, captured with real SAS; only the blank line SAS writes at
    each new page is not reproduced. Nothing is regenerated from opensas. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;

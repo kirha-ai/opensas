@@ -30,6 +30,7 @@
 Statistics for Table of r by c
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic                   1720.5000
 Z                              6.4430
 One-sided Pr > Z               <.0001
@@ -168,11 +169,13 @@ Sample Size = 80
 Statistics for Table of r by c
 
 Cochran-Armitage Trend Test
+-------------------------------------
 Statistic (Z)                  3.6114
 One-sided Pr > Z               0.0002
 Two-sided Pr > |Z|             0.0003
 
 Jonckheere-Terpstra Test
+-------------------------------------
 Statistic                    565.5000
 Z                             -3.5824
 One-sided Pr < Z               0.0002

@@ -151,7 +151,7 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize) 
 }
 fn numericColumn(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize, role: []const u8) diag.Error!usize {
     const c = try column(cx, ds, t, i);
-    // SAS 9.4 (batched run, 2026-11-28): "The variable g in the FREQ
+    // SAS 9.4: "The variable g in the FREQ
     // statement must be numeric."
     if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "The variable {s} in the {s} statement must be numeric.", .{ t[i].text, role });
     return c;
@@ -190,7 +190,7 @@ fn keyword(comptime E: type, cx: proc.ProcCtx, t: []const lex.Token, i: *usize, 
     const text = t[i.* + 2].text;
     const lower = try std.ascii.allocLowerString(cx.arena, text);
     const v = std.meta.stringToEnum(E, lower) orelse
-        // SAS 9.4 (batched run, 2026-11-28) for EXCLUSION=foo:
+        // SAS 9.4 for EXCLUSION=foo:
         // "ERROR 22-322: Syntax error, expecting one of the following: ALL, ANY, NONE."
         return cx.diags.fail(error.ParseError, t[i.* + 2].line, "Syntax error, expecting one of the following: {s}.", .{expecting});
     i.* += 3;
@@ -209,7 +209,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (eq(word, "data") and at(t, i + 1, .eq)) {
             i += 2;
             if (name != null) {
-                // SAS 9.4 probe D3 (2026-11-29): `data=a data=b` keeps the
+                // SAS 9.4 probe D3: `data=a data=b` keeps the
                 // first and logs "WARNING: Ignoring second data set reference."
                 try cx.diags.report(.warning, t[i - 2].line, "Ignoring second data set reference.", .{});
                 if (at(t, i, .name)) i += 1;
@@ -233,7 +233,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "namelen")) {
             const line = t[i].line;
             const x = try number(cx, t, &i);
-            // SAS 9.4 (batched run, 2026-11-28): NAMELEN=10 gives "The
+            // SAS 9.4: NAMELEN=10 gives "The
             // parameter value 10 is not within the required range of 20 and
             // 200." and stops the step.
             if (!(x >= 20 and x <= 200)) return cx.diags.fail(error.ParseError, line, "The parameter value {d} is not within the required range of 20 and 200.", .{x});
@@ -414,7 +414,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (!kw(t, i, "where")) return invalid(cx, t, i);
         i = end + 1;
     }
-    // SAS 9.4 (batched run, 2026-11-28): `freq f; freq n; weight w; weight f;`
+    // SAS 9.4: `freq f; freq n; weight w; weight f;`
     // logs the WEIGHT message, then the FREQ message, and stops the step.
     if (weight_twice and freq_twice) try cx.diags.report(.err, 0, "Only one WEIGHT statement can be specified.", .{});
     if (freq_twice) return cx.diags.fail(error.ParseError, 0, "Only one FREQ statement can be specified.", .{});
@@ -502,7 +502,7 @@ fn missingNum(v: Value) bool {
 
 /// Row status under FREQ (p.2996), WEIGHT (p.3015), missing responses and the
 /// EXCLUSION=ALL support rule (p.2963); `used` carries the integer frequency.
-/// Verified by the batched SAS 9.4 run of 2026-11-28: FREQ 1.7 counts 1,
+/// Verified by the batched SAS 9.4 run: FREQ 1.7 counts 1,
 /// FREQ 0.5 or missing drops the row, WEIGHT 0, negative or missing drops
 /// it, binomial rows with trials <= 0, events < 0 or events > trials and
 /// Poisson rows with negative counts are support violations.
@@ -525,7 +525,7 @@ pub fn classifyRow(s: Spec, row: []const Value) error{Unverified}!Status {
             if (y.num != @trunc(y.num)) return error.Unverified;
         },
         .binomial => {
-            // SAS 9.4 probe N1 (2026-11-29): non-integer events and trials
+            // SAS 9.4 probe N1: non-integer events and trials
             // are used as they are (log C(n, y) by lgamma).
             const n = row[m.trials.?].num;
             if (n <= 0 or y.num < 0 or y.num > n) return .{ .excluded = .support };
@@ -570,8 +570,8 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error![]Selected {
 
 /// Labels left in a column four spaces wider than the longest label, values
 /// left-aligned and padded to the widest value; the title is centred (floor).
-/// Layout from the SAS 9.4 listings of this ticket and the batched run of
-/// 2026-11-28 (widths 49 and 45).
+/// Layout from the SAS 9.4 listings of this ticket and the batched run
+/// (widths 49 and 45).
 fn labelTable(a: A, out: *Out, title: []const u8, rows: []const [2][]const u8) !void {
     var lw: usize = 0;
     var vw: usize = 0;
@@ -594,7 +594,7 @@ fn labelTable(a: A, out: *Out, title: []const u8, rows: []const [2][]const u8) !
 /// "Model Information" (ODS ModelInfo), p.3019.
 pub fn renderModelInfo(a: A, out: *Out, s: Spec) error{ OutOfMemory, Unverified }!void {
     const m = s.model;
-    // SAS 9.4 probes 2026-11-29: the seed row appears exactly when SEED= is
+    // SAS 9.4 probes: the seed row appears exactly when SEED= is
     // given (K=1 and K=2); maximum likelihood draws no random numbers.
     const ds = s.input.ds;
     var rows: std.ArrayList([2][]const u8) = .empty;
@@ -790,19 +790,19 @@ fn unverifiedOption(s: Spec) ?[]const u8 {
 /// The "Iteration History" (on unless NOITPRINT) is not reproduced: SAS's
 /// dual quasi-Newton line search is undocumented, so the default listing is a
 /// D-009 gap before anything is printed; with NOITPRINT the listing is the
-/// SAS one (probe P4, 2026-11-29).
+/// SAS one.
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
-    // SAS 9.4 (batched run, 2026-11-28): an empty input stops the step with
+    // SAS 9.4: an empty input stops the step with
     // "ERROR: No observations in input data set WORK.E.DATA."
     // An input that options leave empty (`(obs=0)`) is "No valid
-    // observations present." instead (probe X3, 2026-11-29), see below.
+    // observations present." instead, see below.
     if (s.raw_empty) return cx.diags.fail(error.ParseError, 0, "No observations in input data set {s}.DATA.", .{s.data_name});
     const groups = try plan(cx, s);
     const m = s.model;
     if (m.distribution() != .binomial) return gap(cx, 0, "maximum likelihood estimation for DIST={s} (STAT-FMM-002/006) is not implemented", .{@tagName(m.distribution())});
     if (m.k > fit_.max_k) return gap(cx, 0, "starting values for K={d} components (STAT-FMM-002/008) are not implemented", .{m.k});
-    // SAS 9.4 probes W1-W8 (2026-11-29): a weight multiplies each component
+    // SAS 9.4 probes W1-W8: a weight multiplies each component
     // log likelihood inside the mixture (p.3008), verified for K=2. For K=1
     // SAS starts the weighted fit elsewhere (iteration 0 at logit(events/
     // trials) without the offset) and its convergence line then varies
@@ -820,7 +820,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var body: Out = .empty;
     for (slices, groups) |slice, g| {
         if (g.used == 0) {
-            // SAS 9.4 probes X1-X3 (2026-11-29): earlier BY groups keep their
+            // SAS 9.4 probes X1-X3: earlier BY groups keep their
             // listing; the empty group stops the step.
             try out.appendSlice(a, body.items);
             try cx.diags.report(.err, 0, "No valid observations present.", .{});

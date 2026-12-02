@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-RMSTREG-001 close-out: documented invalid input, SAS 9.4 log texts of
- * this program (2026-11-28 batch); SAS prints no listing for any step:
+ * this program; SAS prints no listing for any step:
  * an ascending BY out of order ("Data set WORK.SD is not sorted in
  * ascending sequence. The current BY group has g = 2 and the next BY group
  * has g = 1." -- the current group is not analysed); ALPHA=1.5 and MODEL

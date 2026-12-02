@@ -1,6 +1,6 @@
 /* expect-rc: 2
  * STAT-CAUSALMED-004: DIST=NEGBIN stays a loud D-009 gap with no output.
- * Invented data; SAS 9.4 behaviour verified 2026-11-29.
+ * Invented data; SAS 9.4 behaviour verified.
  */
 options nodate nonumber nocenter;
 title; footnote;

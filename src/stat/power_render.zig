@@ -49,8 +49,8 @@ fn supplied(s: Scenario, dimension: D) bool {
 /// place supplied group weights between STDDEV and NTOTAL/POWER).
 /// `adjust` describes rounded-down input totals (S154 physical p.7853): the
 /// supplied value becomes Nominal Total Sample Size and the actual total is
-/// either one fixed element or an `Actual N Total` column (SAS 9.4 runs of
-/// 2026-11-29: a column whenever NTOTAL varies or the actual totals differ).
+/// either one fixed element or an `Actual N Total` column (SAS 9.4 runs:
+/// a column whenever NTOTAL varies or the actual totals differ).
 const Adjust = struct { any: bool = false, column: bool = false, actual: f64 = 0 };
 fn adjustment(results: []const Result, varying: [lists.dimension_count]bool) Adjust {
     var a: Adjust = .{};
@@ -90,7 +90,7 @@ fn fixed(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: Scenario, varying: [lists
     };
     try out.appendSlice(cx.arena, "\n");
 }
-/// SAS 9.4 prints powers outside [0.001, 0.999] as bounds (2026-11-29 runs):
+/// SAS 9.4 prints powers outside [0.001, 0.999] as bounds:
 /// one-sample mean=1 stddev=1 gives 0.999 at N=27 and >.999 at N=28, whose
 /// exact power still rounds to 0.999, so the comparison is on the unrounded
 /// value; at the null, alpha=0.0005 gives <.001 and alpha=0.0012 gives 0.001.

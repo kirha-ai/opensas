@@ -19,7 +19,7 @@ Z                               0.2344
 One-sided Pr >  Z               0.4073
 Two-sided Pr > |Z|              0.8147
 
-Continuity correction included.
+The asymptotic confidence limits and test include a continuity correction.
 
 Sample Size = 20
                                       The FREQ Procedure
@@ -43,7 +43,7 @@ Z                              -0.1416
 One-sided Pr <  Z               0.4437
 Two-sided Pr > |Z|              0.8874
 
-Continuity correction included.
+The asymptotic confidence limits and test include a continuity correction.
 
 Sample Size = 20
                                       The FREQ Procedure
@@ -67,6 +67,6 @@ Z                               0.1398
 One-sided Pr >  Z               0.4444
 Two-sided Pr > |Z|              0.8889
 
-Continuity correction included.
+The asymptotic confidence limits and test include a continuity correction.
 
 Sample Size = 20

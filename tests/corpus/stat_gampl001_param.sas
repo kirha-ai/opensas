@@ -3,7 +3,7 @@
  * parametric normal model. FREQ truncates 1.7 to 1 and drops 0 and missing,
  * WEIGHT drops 0 and missing, a missing response or PARAM() variable drops
  * the row: Read 12, Used 6, frequencies 13/9. Expected listing: batched SAS
- * 9.4 run of these invented rows (2026-11-28); the second step is the SAS
+ * 9.4 run of these invented rows; the second step is the SAS
  * intercept-only listing of the same run, whose clock seed (no SEED=) is
  * replaced by SEED=1. NOPRINT lists nothing (same run). Number of Threads is opensas's truthful 1 (SAS: 2).
  */

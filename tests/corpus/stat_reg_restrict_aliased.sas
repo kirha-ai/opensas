@@ -1,6 +1,6 @@
 /* S154 physical pp.8593-8595: "The restrictions usually operate even if the
    model is not of full rank." Invented data; w=x+z (and u=x-z) alias the
-   design. Real SAS 9.4 listings (2026-11-28, probes C8/A2-A6/P3/P4):
+   design. Real SAS 9.4 listings:
    - applied equations that make [X'WX R'; R 0] nonsingular identify every
      parameter (no rank note, all DF 1; a non-estimable equation such as x=0
      has an identically-zero multiplier listed without SE/t/p);

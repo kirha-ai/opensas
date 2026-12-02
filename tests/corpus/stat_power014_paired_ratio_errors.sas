@@ -1,5 +1,5 @@
 /* STAT-POWER-014: PAIREDMEANS TEST=RATIO / TEST=DIFF option conflicts are
-   SAS user errors (SAS 9.4 runs of 2026-11-29, rc 1, no listing); every
+   SAS user errors (rc 1, no listing); every
    message below is the SAS log text of the same step.
    expect-rc: 1 */
 options nosyntaxcheck;

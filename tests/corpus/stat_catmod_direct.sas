@@ -9,7 +9,7 @@
    formatted ones left-aligned with the internal value in the design; a
    bare DIRECT in a later RUN group returns the variable to a class
    variable (SAS NOTEs: prior DIRECT and MODEL statements deleted).
-   Expected listing: SAS 9.4 reference run of this program (2026-11-28).
+   Expected listing: SAS 9.4 reference run of this program.
    Data: invented. */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title;

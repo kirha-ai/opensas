@@ -6,7 +6,7 @@
    values excluded (Frequency Missing) or, under MISSING, a formatted level
    ordered first. Formatted BY-group tables; formatted STRATA values define the
    strata. Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-29; blank lines at step boundaries dropped
+   (blank lines at step boundaries dropped
    per the corpus convention). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

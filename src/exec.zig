@@ -138,11 +138,19 @@ pub var g_abort_rc: ?u8 = null;
 /// main.writeLibOutputs / PROC CONTENTS / vtable); `index` maps the case-folded,
 /// WORK-stripped name → slot for O(1) create/find/SET (PERF-libscan, was O(M²)).
 pub const Library = struct {
+    pub const CatalogEntry = struct { libname: []const u8, memname: []const u8, objname: []const u8, objtype: []const u8, objdesc: []const u8 };
     /// Session-owned native ITEMSTOR bytes; separate from DATA members.
     item_stores: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Catalog entries saved this session (GRSEG graphs from GOUT=); read by
+    /// DICTIONARY.CATALOGS.
+    catalogs: std.ArrayList(CatalogEntry) = .empty,
     arena: std.mem.Allocator,
     names: std.ArrayList([]const u8),
     sets: std.ArrayList(*Dataset),
+    /// GAP-sysinfometa: DATAn counter. A step that creates a data set without
+    /// naming it (`data;`, PROC RANK / STANDARD / TRANSPOSE without OUT=)
+    /// writes WORK.DATA1, DATA2, ... in SAS 9.4; the input is never replaced.
+    datan: usize = 0,
     /// Canonical(lowercased, WORK-stripped) member name → slot in names/sets. A
     /// verified cache: PROC DATASETS (proc.zig) mutates names/sets directly, so
     /// `slotOf` reindexes when the arrays shrink/grow (delete) and verifies every
@@ -170,6 +178,12 @@ pub const Library = struct {
     readonly_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
+
+    /// Next DATAn member name (see `datan`).
+    pub fn nextDataN(self: *Library) ![]const u8 {
+        self.datan += 1;
+        return std.fmt.allocPrint(self.arena, "DATA{d}", .{self.datan});
+    }
 
     pub fn init(arena: std.mem.Allocator) Library {
         return .{ .arena = arena, .names = .empty, .sets = .empty };
@@ -720,6 +734,12 @@ pub const Executor = struct {
     // overwrite bytes already present on the current line. Null means ordinary
     // append-at-end output; otherwise this is an absolute index into putBuf().
     put_cursor: ?usize = null,
+    /// GAP-puttrailingat: the buffer whose last line a trailing `@`/`@@` left
+    /// open, and whether the last item on it still owes its separator blank.
+    /// SAS 9.4 releases the line only at the next PUT without a
+    /// hold or at the end of the step, for `@` and `@@` alike.
+    put_held: ?*std.ArrayList(u8) = null,
+    put_held_owes: bool = false,
     vnext_idx: usize = 0, // CALL VNEXT cursor over PDV variables
 
     // filled by `scan`
@@ -1555,6 +1575,7 @@ pub const Executor = struct {
             }
         }
 
+        try self.releasePutHold(); // GAP-puttrailingat: the step ends a held line
         // FILE: flush the buffered `put` output to the external file. A
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output already went to the log via putBuf.
@@ -1835,11 +1856,8 @@ pub const Executor = struct {
                     } else if (bad_char) {
                         self.diags.report(.err, 0, "A character constant is not a valid initial value for the numeric array {s}.", .{decl.name}) catch {};
                     } else {
-                        // A `$` array makes its members character — define them so an
-                        // unassigned element reads/outputs as a blank char, not numeric.
-                        if (decl.type == .char) for (decl.elements) |e| {
-                            _ = try self.pdv.define(e, .char);
-                        };
+                        // A `$` array's members are defined by the declare walk, at
+                        // the statement's position (GAP-charlenunknown).
                         for (decl.inits, 0..) |init_expr, k| {
                             if (k >= decl.elements.len) break;
                             try self.retained.append(self.arena, decl.elements[k]);
@@ -2007,7 +2025,7 @@ pub const Executor = struct {
             const vr = self.pdv.vars.items[i];
             const clash = !vr.guessed and vr.type != dv.type;
             if (clash) {
-                // SAS 9.4 (run 2026-11-29): `set a; length i $3;` with i numeric
+                // SAS 9.4: `set a; length i $3;` with i numeric
                 // and `set a; length c 4;` with c character both stop the step.
                 if (dv.type == .char)
                     self.diags.report(.err, 0, "Character length cannot be used with numeric variable {s}.", .{dv.name}) catch {}
@@ -2218,7 +2236,9 @@ pub const Executor = struct {
                 if (decl.range) |spec| {
                     try self.freezeRangeArray(decl.name, spec);
                 } else if (decl.special) |kind| try self.freezeSpecialArray(decl.name, kind);
-                for (decl.elements) |e| {
+                if (decl.type == .char and decl.special == null) {
+                    try self.defineCharArrayMembers(decl);
+                } else for (decl.elements) |e| {
                     _ = try self.pdv.declare(e, decl.type);
                 }
             },
@@ -2391,6 +2411,42 @@ pub const Executor = struct {
         return false;
     }
 
+    /// GAP-charlenunknown: `array c{n} $[w] …;` defines its character members
+    /// at the statement's position with SAS 9.4's lengths (pinned on real SAS
+    /// runs): a member that already exists (SET column, LENGTH, an earlier
+    /// assignment) keeps its length; a new member gets `w`, or without `w` the
+    /// longest length among the existing members, or 8 when none exists
+    /// (`length a1 $3 a2 $12; array a{3} $ a1 a2 a3;` -> a3 $12; `array f{2} $
+    /// ('abcdefghijk','b');` -> $8, value abcdefgh). When an existing member's
+    /// length is not recorded the new members' default is unknown too, so
+    /// theirs stays unrecorded rather than guessed.
+    fn defineCharArrayMembers(self: *Executor, decl: ast.ArrayDecl) Error!void {
+        var def_len: usize = decl.char_len;
+        var def_known = true;
+        if (def_len == 0) {
+            var any = false;
+            for (decl.elements) |e| {
+                const i = self.pdv.indexOf(e) orelse continue;
+                const vr = self.pdv.vars.items[i];
+                if (vr.reserved) continue;
+                any = true;
+                var L = vr.len;
+                if (L == 0) for (self.desc_lens.items) |dl| if (eqi(dl.name, e)) {
+                    L = dl.len;
+                    break;
+                };
+                if (L == 0) def_known = false;
+                def_len = @max(def_len, L);
+            }
+            if (!any) def_len = 8;
+        }
+        for (decl.elements) |e| {
+            const existed = if (self.pdv.indexOf(e)) |i| !self.pdv.vars.items[i].reserved else false;
+            const i = try self.pdv.define(e, .char);
+            if (!existed and def_known) self.pdv.vars.items[i].len = def_len;
+        }
+    }
+
     /// BUG-mixedtypearray: an ARRAY's elements must be ALL numeric or ALL
     /// character — SAS 9.4 errors at compile time ("Variable X has been
     /// defined as both character and numeric."). A mixed member list used to
@@ -2542,10 +2598,16 @@ pub const Executor = struct {
             .call => |c| {
                 inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue" }) |f|
+                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
                     if (eqi(c.name, f)) return 200;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
+                // INPUT with a character informat of explicit width (SAS 9.4
+                // run: `input(sub,$1.)` is $1)
+                if (eqi(c.name, "input") and c.args.len == 2 and c.args[1] == .str) {
+                    const ps = format.parseSpec(c.args[1].str);
+                    return if (ps.is_char and ps.w > 0) ps.w else null;
+                }
                 if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
                     .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
                     .str => |spec| {
@@ -3589,10 +3651,13 @@ pub const Executor = struct {
             if (c.type == .char) if (c.len) |L| {
                 if (L > 0 and self.pdv.vars.items[di].len == 0) {
                     self.pdv.vars.items[di].len = L;
-                } else if (L > 0 and self.pdv.vars.items[di].len > 0 and L != self.pdv.vars.items[di].len) {
+                } else if (L > 0 and self.pdv.vars.items[di].len > 0 and L > self.pdv.vars.items[di].len) {
                     // GH#72: sources give the var DIFFERENT lengths — SAS keeps the
                     // FIRST (already carried, unchanged) and warns of possible
                     // truncation (default VARLENCHK=WARN, nonzero RC).
+                    // Only a LONGER incoming length can truncate, and only that
+                    // warns (VARLENCHK=; SAS 9.4 run: `array z{2} $ g k; set a;`
+                    // with a.g $2 keeps $8 silently).
                     self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{c.name}) catch {};
                 }
             };
@@ -8038,8 +8103,21 @@ pub const Executor = struct {
 
     /// `put` writes a line to the log. ponytail: list style only, single space
     /// between values — SAS's column/format-driven spacing lands with B2 formats.
+    /// End the line a trailing `@` left open (the step is over).
+    fn releasePutHold(self: *Executor) Error!void {
+        const b = self.put_held orelse return;
+        self.put_held = null;
+        self.put_held_owes = false;
+        self.put_cursor = null;
+        try b.append(self.arena, '\n');
+    }
+
     fn runPut(self: *Executor, items: []const ast.PutItem) Error!void {
-        var need_space = false;
+        // GAP-puttrailingat: continuing a held line, the previous statement's
+        // last item spaces this one as if both were in one statement
+        // (`put x @; put y;` writes `1 2`).
+        const resumed = self.put_held != null and self.put_held.? == self.putBuf() and self.put_held_owes;
+        var need_space = resumed;
         // BUG-putlistsep: a LIST-style value item (unformatted variable, named
         // `x=`, array element, _all_ list) leaves ONE trailing separator blank
         // for WHATEVER follows — Language Reference: Concepts p.621's own log renders
@@ -8050,7 +8128,20 @@ pub const Executor = struct {
         // carry this — it is set after formatted values too — so owe_blank
         // tracks "the previous item was list-style"; the literal arm is its
         // only new consumer (value arms keep their putfmtblank rules verbatim).
-        var owe_blank = false;
+        // GAP-putlistblank — SAS 9.4 M9 (51 shapes run): the blank
+        // belongs to the LIST item that was just written and to nothing else.
+        // `put a n 8.` is `ab` + blank + an 8-column field (`ab        5`), and
+        // a list item after a formatted one starts right at the end of the
+        // field (`put n 3. n` is `  55`, `put n 8. a` is `       5ab`). So every
+        // value arm below spaces on owe_blank alone; need_space survives only
+        // for DLM mode, where the delimiter separates all items. This replaces
+        // the BUG-putfmtblank reading ("a formatted item gets no blank before
+        // it") that the older comments in this function still describe.
+        var owe_blank = resumed;
+        if (self.put_held != null and self.put_held.? == self.putBuf()) {
+            self.put_held = null;
+            self.put_held_owes = false;
+        }
         // FILE DLM=/DSD (BUG-fileopts): the list separator is the DLM char when a
         // `file … dlm=x;` is in effect; with an explicit DLM the delimiter
         // separates items even when one carries its own format (the fmt
@@ -8059,6 +8150,12 @@ pub const Executor = struct {
         const dlm_on = self.file != null and self.file.?.dlm != null;
         for (items) |item| {
             switch (item) {
+                // GAP-puttrailingat: the parser guarantees this is the last item.
+                .hold => {
+                    self.put_held = self.putBuf();
+                    self.put_held_owes = owe_blank;
+                    return;
+                },
                 .newline => {
                     try self.putNewline();
                     need_space = false;
@@ -8129,7 +8226,7 @@ pub const Executor = struct {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
                         if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
                             const nm = elements[@as(usize, @intFromFloat(xf)) - 1];
-                            if (need_space) try self.putWriteByte(sep);
+                            if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
                             // `put a[i]=;` — named output: the label is the RESOLVED
                             // element's own name (a[2] → a2=; array a[3] x y z → y=).
                             if (ae.named) {
@@ -8148,13 +8245,19 @@ pub const Executor = struct {
                                 }
                                 try self.putWriteByte('=');
                             }
-                            try self.emitPutValue(self.pdv.get(nm) orelse Value.missing, null, .none);
+                            const ev_ = self.pdv.get(nm) orelse Value.missing;
+                            if (ae.named) {
+                                try self.emitNamedValue(ev_, nm, ae.fmt);
+                            } else if (ae.fmt) |f| {
+                                const pa = peelAlign(f);
+                                try self.emitPutValue(ev_, pa.fmt, pa.al);
+                            } else try self.emitListVariable(ev_, nm, null, .none);
                             need_space = true;
-                            owe_blank = true;
+                            owe_blank = ae.named or ae.fmt == null;
                         } // out of range → SAS notes + missing; emit nothing
                     } else for (elements) |nm| {
-                        if (need_space) try self.putWriteByte(sep);
-                        try self.emitPutValue(self.pdv.get(nm) orelse Value.missing, null, .none);
+                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
+                        try self.emitListVariable(self.pdv.get(nm) orelse Value.missing, nm, null, .none);
                         need_space = true;
                         owe_blank = true;
                     }
@@ -8183,7 +8286,7 @@ pub const Executor = struct {
                         // (BUG-putfmtblank); an unformatted list item keeps its one
                         // leading blank. (Named output below keeps its separator
                         // unconditionally — SAS spaces `x=` items even formatted.)
-                        if (need_space and (ml.fmt == null or ml.colon or dlm_on)) try self.putWriteByte(sep);
+                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
                         // BUG-declaredobjnamevalue: a PUT item is not an
                         // expression, so this read is the one place a bare name
                         // becomes a value WITHOUT passing eval's guard — `put h;`
@@ -8223,7 +8326,7 @@ pub const Executor = struct {
                     } else if (specialPutList(n.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
                     } else {
-                        if (need_space) try self.putWriteByte(sep);
+                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
                         // GAP-putnamedcase: the label is the variable's DEFINED
                         // case, not the reference-site spelling (Language Reference: Concepts p.537's
                         // log renders `put _n_= … first.state=` as
@@ -8235,7 +8338,16 @@ pub const Executor = struct {
                         // explicit `put x= fmt.` wins; else the variable's attached
                         // FORMAT/ATTRIB format; else default (BUG-putnamedfmt).
                         const pa = peelAlign(n.fmt);
-                        try self.emitListVariable(val, n.name, pa.fmt, pa.al);
+                        // BUG-leadingblanks: named output writes the formatted
+                        // value with leading and trailing blanks removed. SAS
+                        // 9.4, y='   2' in $10: `put y= $char10.;`
+                        // is `y=2`, `put y=;` is `y=2`, `put y= $char5. '|';`
+                        // is `y=2 |`; x=5: `put x= 8.;` is `x=5`; w=-3.5:
+                        // `put w= 10.3 '|';` is `w=-3.500 |`.
+                        // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
+                        // is `x=5 |`), and a blank value is one blank
+                        // (`put e= '|';` is `e=  |`).
+                        try self.emitNamedValue(val, n.name, pa.fmt);
                         need_space = true;
                         owe_blank = true; // named output is list-style (spaced like `x` alone)
                     }
@@ -8332,7 +8444,8 @@ pub const Executor = struct {
             .character => is_char,
         };
         if (!match) return;
-        if (need_space.*) try self.putWriteByte(self.putSep());
+        const dlm_on = self.put_redirect == null and self.file != null and self.file.?.dlm != null;
+        if (if (dlm_on) need_space.* else owe_blank.*) try self.putWriteByte(self.putSep());
         try self.putWriteSlice(v.name);
         try self.putWriteByte('=');
         try self.appendValue(v.value);
@@ -8432,8 +8545,27 @@ pub const Executor = struct {
     /// when FILE DSD is on and the emitted text holds the delimiter or a quote,
     /// rewrap that slice in double quotes (doubling embedded quotes — CSV rules,
     /// SAS DSD semantics). Buffer-splice keeps emitField the single formatter.
+    /// The value of a named item (`x=`): formatted, blanks stripped, one blank
+    /// for a blank value (BUG-leadingblanks).
+    fn emitNamedValue(self: *Executor, val: Value, name: []const u8, explicit: ?[]const u8) Error!void {
+        const text = if (explicit orelse self.resolveFormat(name)) |f|
+            try format.apply(self.arena, val, peelAlign(f).fmt orelse f)
+        else
+            try self.putValueText(val);
+        const stripped = std.mem.trim(u8, text, " ");
+        try self.emitPutValue(.{ .str = if (stripped.len == 0) " " else stripped }, null, .none);
+    }
+
     fn emitListVariable(self: *Executor, val: Value, name: []const u8, explicit: ?[]const u8, al: PutAlign) Error!void {
         const assigned = self.resolveFormat(name);
+        // GAP-putlistblank: a LIST character value is written without its
+        // leading and trailing blanks, and a blank value as one blank (SAS:
+        // v='           .' lists as `.`; `put e a;` with a blank e is `  ab`).
+        if (explicit == null and al == .none and val == .str) {
+            const rendered = if (assigned) |fmt| try format.apply(self.arena, val, fmt) else val.str;
+            const stripped = std.mem.trim(u8, rendered, " ");
+            return self.emitPutValue(.{ .str = if (stripped.len == 0) " " else stripped }, null, .none);
+        }
         // List output strips numeric field padding from an attached format.
         // An explicitly formatted PUT item retains the requested width.
         if (explicit == null and al == .none and val == .num) {
@@ -8675,6 +8807,12 @@ pub const Executor = struct {
         // override the inherited one (GH#31b).
         for (out.columns.items) |c| if (self.pdv.formatOf(c.name)) |f| out.setFormat(c.name, f);
         for (self.formats.items) |f| out.setFormat(f.name, f.fmt);
+        // GAP-sysinfometa: the removal form `format x;` rides as the "$."
+        // sentinel inside the step; the data set stores NO format (SAS 9.4:
+        // CONTENTS FORMAT blank, PROC COMPARE sees no format).
+        for (out.columns.items) |*c| if (c.format) |f| {
+            if (eqi(f, "$.") or eqi(f, ".")) c.format = null;
+        };
         for (out.columns.items) |c| if (self.lib.varLabel(c.name)) |l| out.setLabel(c.name, l);
         // INFORMAT / LABEL carried on the PDV var → output column metadata (EXEC-varattr).
         for (out.columns.items) |c| if (self.pdv.informatOf(c.name)) |inf| out.setInformat(c.name, inf);

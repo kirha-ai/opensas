@@ -10,6 +10,6 @@ data _null_;
   d = put(1234.5, dollar10.2);
   w = put(3.14159, 8.3);
   put "USERFMT=[" s "]";
-  put "DOLLAR=[" d "]";
-  put "WD=[" w "]";
+  put "DOLLAR=[" d $char10. "]";
+  put "WD=[" w $char8. "]";
 run;

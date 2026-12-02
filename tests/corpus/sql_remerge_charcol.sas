@@ -18,8 +18,8 @@
    evidence the no-aggregate path (execRowWise) already used inline — so all
    three paths agree rather than there being a fourth rule.
 
-   No doc citation is needed or offered for a WIDTH here: a computed column's
-   width stays DOC-SILENT (BUG-sqlcolwidthloss) and keeps the value width. The
+   The WIDTH is SAS 9.4's (GAP-charlenunknown, SAS 9.4 M9 run of this
+   program): UPCASE(b) keeps b's length, so ub is $4 and lengthc(ub) is 4. The
    TYPE is not a doc question at all — a character expression yields a character
    column, and the descriptor must not disagree with the cell it describes. */
 

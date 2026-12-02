@@ -8,7 +8,7 @@
    A*C B*C A*B*C); effect names over 24 characters shortened (longest
    variable name, leftmost of equals, loses a character until it fits);
    a saturated model's Residual row (0 DF, '.').
-   Expected listing: SAS 9.4 reference run of this program (2026-11-28),
+   Expected listing: SAS 9.4 reference run of this program,
    trailing blanks trimmed. Data: invented. */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title;

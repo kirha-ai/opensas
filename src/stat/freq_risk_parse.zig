@@ -26,10 +26,41 @@ pub const Request = struct {
     equiv: bool = false,
     margin: ?[2]f64 = null,
     paired_margin: bool = false,
+    /// Values as written. SAS keeps a lower and an upper MARGIN= slot: a single
+    /// value sets only the lower one and leaves an earlier upper value in
+    /// place. P=, MARGIN= and NULL= are validated on the FINAL specification,
+    /// once per table request (see Options.validate), never while parsing.
+    margin_lower: ?f64 = null,
+    margin_upper: ?f64 = null,
+    p_raw: ?f64 = null,
+    null_raw: ?f64 = null,
     variance: ?infer.Variance = null,
     method: Method = .wald,
+    /// The correction of the test comes from CL=WALD(CORRECT) alone.
+    correct_from_cl: bool = false,
     pub fn tests(self: Request) bool {
         return self.equal or self.noninf or self.sup or self.equiv;
+    }
+    fn marginTests(self: Request) bool {
+        return self.noninf or self.sup or self.equiv;
+    }
+    /// SAS notes once per step that the EQUAL test ignores MARGIN=.
+    pub fn equalIgnoresMargin(self: Request) bool {
+        return self.equal and self.margin_lower != null and self.marginTests();
+    }
+    /// Proportions from the values as written. BINOMIAL and RISKDIFF accept
+    /// percents: a value of 1 or more is divided by 100, and a MARGIN= pair is
+    /// divided as a pair when either value is 1 or more in magnitude
+    /// (SAS 9.4: margin=(.5,20) gives margins 0.005 and 0.2).
+    fn derive(self: *Request) void {
+        const percents = self.family == .binomial or self.family == .difference;
+        if (self.p_raw) |v| self.p = if (v >= 1) v / 100 else v;
+        if (self.null_raw) |v| self.null_value = if (self.family == .difference and @abs(v) >= 1) v / 100 else v;
+        const lo = self.margin_lower orelse return;
+        self.paired_margin = self.margin_upper != null;
+        const hi = self.margin_upper orelse lo;
+        const scale: f64 = if (percents and (@abs(lo) >= 1 or @abs(hi) >= 1)) 100 else 1;
+        self.margin = .{ lo / scale, hi / scale };
     }
 };
 pub const Options = struct {
@@ -38,16 +69,79 @@ pub const Options = struct {
     relative_risk: ?Request = null,
     odds_ratio: ?Request = null,
     senspec: bool = false,
-    pub fn validateTests(self: Options, d: *diag.Diagnostics) !void {
-        if (self.difference) |rd| if (rd.equal and @abs(rd.null_value) >= 1) {
-            try d.report(.err, 0, "The NULL= value for the RISKDIFF EQUAL test must be between -100 and 100.", .{});
-        };
-        if (self.relative_risk) |rr| {
-            if (rr.equiv and !rr.paired_margin) if (rr.margin) |m| {
-                if (m[0] >= 1) try d.report(.err, 0, "The MARGIN= value for the RELRISK EQUIV test must be less than 1 when an upper MARGIN= value is not specified.", .{});
-            };
-            if (rr.equal and rr.null_value <= 0) try d.report(.err, 0, "The NULL= value for the RELRISK EQUAL test must be a positive number.", .{});
+    /// The percent-conversion notes appear once per PROC FREQ step.
+    pub const Noted = struct { binomial_p: bool = false, binomial_margin: bool = false, difference_margin: bool = false, difference_null: bool = false };
+    /// Diagnose one table request the way SAS 9.4 does: every request is
+    /// checked, in the fixed order BINOMIAL, RISKDIFF, RELRISK whatever the
+    /// order written and whatever the table's dimension, and all errors are
+    /// reported before the step stops. Order and repetition are pinned on real
+    /// SAS in tests/corpus/stat_freq_margin_diagnostics_*.sas.
+    pub fn validate(self: Options, d: *diag.Diagnostics, noted: *Noted) !void {
+        const unused = "The {s} MARGIN= value is not used unless you request an EQUIVALENCE, NONINFERIORITY, or SUPERIORITY test.";
+        if (self.binomial) |b| {
+            if (b.p_raw) |v| {
+                if (!(v > 0 and v < 100)) {
+                    try d.report(.err, 0, "The BINOMIAL P= value must be between 0 and 100.", .{});
+                } else if (v >= 1 and !noted.binomial_p) {
+                    noted.binomial_p = true;
+                    try d.note(0, "The BINOMIAL P= value has been converted from a percent to a proportion.", .{});
+                }
+            }
+            try percentMargin(b, "BINOMIAL", d, &noted.binomial_margin);
+            if (b.margin_lower != null and !b.marginTests()) try d.note(0, unused, .{"BINOMIAL"});
         }
+        if (self.difference) |rd| {
+            try percentMargin(rd, "RISKDIFF", d, &noted.difference_margin);
+            if (rd.equal) if (rd.null_raw) |v| {
+                if (@abs(v) >= 100) {
+                    try d.report(.err, 0, "The NULL= value for the RISKDIFF EQUAL test must be between -100 and 100.", .{});
+                } else if (@abs(v) >= 1 and !noted.difference_null) {
+                    noted.difference_null = true;
+                    try d.note(0, "The NULL= value for the RISKDIFF EQUAL test has been converted from a percent to a proportion.", .{});
+                }
+            };
+            if (rd.margin_lower != null and !rd.marginTests()) try d.note(0, unused, .{"RISKDIFF"});
+        }
+        if (self.relative_risk) |rr| {
+            if (rr.margin_lower) |lo| {
+                if (rr.margin_upper) |hi| {
+                    if (lo <= 0 or hi <= 0) {
+                        try d.report(.err, 0, "The RELRISK MARGIN= values must be positive.", .{});
+                    } else if (lo >= hi) try d.report(.err, 0, "The lower RELRISK MARGIN= value must be less than the upper value.", .{});
+                } else if (lo <= 0) {
+                    try d.report(.err, 0, "The RELRISK MARGIN= value must be a positive number.", .{});
+                } else {
+                    if (rr.noninf and lo > 1) try d.note(0, "The MARGIN= value for the RELRISK NONINF test is greater than 1.", .{});
+                    // SAS 9.4 writes this note for every single MARGIN= value
+                    // given with SUP, whichever side of 1 it lies on (probed
+                    // at 0.5, 0.8, 0.9, 1, 1.1, 1.2 and 1.25).
+                    if (rr.sup) try d.note(0, "The MARGIN= value for the RELRISK SUP test is less than 1.", .{});
+                    if (rr.equiv and lo >= 1) try d.report(.err, 0, "The MARGIN= value for the RELRISK EQUIV test must be less than 1 when an upper MARGIN= value is not specified.", .{});
+                }
+            }
+            if (rr.equal and rr.null_value <= 0) try d.report(.err, 0, "The NULL= value for the RELRISK EQUAL test must be a positive number.", .{});
+            if (rr.margin_lower != null and !rr.marginTests()) try d.note(0, unused, .{"RELRISK"});
+        }
+    }
+    fn percentMargin(req: Request, comptime family: []const u8, d: *diag.Diagnostics, noted: *bool) !void {
+        const lo = req.margin_lower orelse return;
+        var converted = false;
+        if (req.margin_upper) |hi| {
+            if (@abs(lo) >= 100 or @abs(hi) >= 100) {
+                try d.report(.err, 0, "The " ++ family ++ " MARGIN= values must be between -100 and 100.", .{});
+            } else if (lo >= hi) {
+                try d.report(.err, 0, "The lower " ++ family ++ " MARGIN= value must be less than the upper value.", .{});
+            } else converted = @abs(lo) >= 1 or @abs(hi) >= 1;
+        } else if (lo <= 0) {
+            try d.report(.err, 0, "The " ++ family ++ " MARGIN= value must be a positive number.", .{});
+        } else if (lo >= 100) {
+            try d.report(.err, 0, "The " ++ family ++ " MARGIN= value must be between 0 and 100.", .{});
+        } else converted = lo >= 1;
+        if (!converted or noted.*) return;
+        noted.* = true;
+        if (req.margin_upper != null) {
+            try d.note(0, "The " ++ family ++ " MARGIN= values have been converted from percents to proportions.", .{});
+        } else try d.note(0, "The " ++ family ++ " MARGIN= value has been converted from a percent to a proportion.", .{});
     }
     pub fn any(self: Options) bool {
         return self.binomial != null or self.difference != null or self.relative_risk != null or self.odds_ratio != null or self.senspec;
@@ -165,6 +259,19 @@ const Reader = struct {
         var cls: std.ArrayList(CL) = .empty;
         try cls.appendSlice(self.a, req.cls);
         while (true) {
+            // BINOMIAL(CL=ALL): Agresti-Coull, Clopper-Pearson, Jeffreys, Wald
+            // and Wilson limits (SAS 9.4 M9 listing).
+            if (req.family == .binomial and self.is("all")) {
+                self.i += 1;
+                for ([_]Method{ .ac, .exact, .jeffreys, .wald, .wilson }) |method| {
+                    var pos: usize = 0;
+                    while (pos < cls.items.len and @intFromEnum(cls.items[pos].method) < @intFromEnum(method)) pos += 1;
+                    if (pos == cls.items.len or cls.items[pos].method != method) try cls.insert(self.a, pos, .{ .method = method });
+                }
+                if (!list or self.at(.rparen)) break;
+                if (self.at(.comma)) self.i += 1;
+                continue;
+            }
             var cl = CL{ .method = try self.confidenceMethod(req.family) };
             if (self.at(.lparen)) {
                 self.i += 1;
@@ -246,8 +353,10 @@ const Reader = struct {
                     if (!self.is("null")) return self.fail("EQUAL accepts NULL=");
                     self.i += 1;
                     try self.expect(.eq);
-                    req.null_value = try self.number();
-                    if (req.family == .difference) req.null_value = proportionValue(req.null_value);
+                    const null_value = try self.number();
+                    // Beyond +-100 SAS rejects the value while parsing.
+                    if (req.family == .difference and @abs(null_value) > 100) return self.d.fail(error.ParseError, 0, "The parameter value {d} is not within the required range of -100 and 100.", .{null_value});
+                    req.null_raw = null_value;
                     try self.expect(.rparen);
                 }
                 continue;
@@ -273,48 +382,31 @@ const Reader = struct {
                     req.both_columns = false;
                 }
             } else if (kw(token, "p") and req.family == .binomial) {
-                req.p = proportionValue(try self.number());
-                if (!(req.p > 0 and req.p < 1)) return self.d.fail(error.ParseError, 0, "The BINOMIAL P= value must be between 0 and 100.", .{});
+                req.p_raw = try self.number();
             } else if (kw(token, "var") and req.family != .relative_risk) {
                 if (self.is("null")) req.variance = .null_value else if (self.is("sample")) req.variance = .sample else return self.fail("VAR must be NULL or SAMPLE");
                 self.i += 1;
             } else if (kw(token, "method") and req.family != .binomial) {
                 req.method = try self.testMethod(req.family);
             } else if (kw(token, "margin")) {
-                req.paired_margin = self.at(.lparen);
-                if (req.paired_margin) self.i += 1;
-                var lo = try self.number();
-                var hi = lo;
-                if (req.paired_margin) {
-                    if (self.at(.comma)) self.i += 1;
-                    hi = try self.number();
-                    try self.expect(.rparen);
+                // MARGIN=value, MARGIN=(value), MARGIN=(lower, upper) and
+                // MARGIN=lower, upper are all SAS 9.4 spellings.
+                const grouped = self.at(.lparen);
+                if (grouped) self.i += 1;
+                req.margin_lower = try self.number();
+                if (self.at(.comma)) {
+                    self.i += 1;
+                    req.margin_upper = try self.number();
+                } else if (grouped and !self.at(.rparen)) {
+                    try self.d.numberedError("78-322", "Expecting a ','.");
+                    return error.ParseError;
                 }
-                const family: []const u8 = switch (req.family) {
-                    .binomial => "BINOMIAL",
-                    .difference => "RISKDIFF",
-                    .relative_risk => "RELRISK",
-                    .odds_ratio => unreachable,
-                };
-                if (req.family != .relative_risk) {
-                    lo = proportionValue(lo);
-                    hi = proportionValue(hi);
-                    if (req.paired_margin and (@abs(lo) >= 1 or @abs(hi) >= 1)) return self.d.fail(error.ParseError, 0, "The {s} MARGIN= values must be between -100 and 100.", .{family});
-                    if (!req.paired_margin and lo >= 1) return self.d.fail(error.ParseError, 0, "The {s} MARGIN= value must be between 0 and 100.", .{family});
-                } else if (req.paired_margin and (lo <= 0 or hi <= 0)) {
-                    return self.d.fail(error.ParseError, 0, "The RELRISK MARGIN= values must be positive.", .{});
-                }
-                if (req.paired_margin and lo >= hi) return self.d.fail(error.ParseError, 0, "The lower {s} MARGIN= value must be less than the upper value.", .{family});
-                if (!req.paired_margin and lo <= 0) return self.d.fail(error.ParseError, 0, "The {s} MARGIN= value must be a positive number.", .{family});
-                req.margin = .{ lo, hi };
+                if (grouped) try self.expect(.rparen);
             } else return self.fail("unknown risk suboption");
         }
         self.i += 1;
     }
 };
-fn proportionValue(x: f64) f64 {
-    return if (@abs(x) >= 1) x / 100 else x;
-}
 pub fn consumeTableOption(a: std.mem.Allocator, tokens: []const lex.Token, index: *usize, opts: *Options, d: *diag.Diagnostics) diag.Error!bool {
     if (index.* >= tokens.len) return false;
     const t = tokens[index.*];
@@ -333,6 +425,7 @@ pub fn consumeTableOption(a: std.mem.Allocator, tokens: []const lex.Token, index
     var req = previous orelse Request{ .family = family, .null_value = if (family == .relative_risk) 1 else 0 };
     var r = Reader{ .a = a, .t = tokens, .i = index.* + 1, .d = d };
     if (r.at(.lparen)) try r.options(&req);
+    req.derive();
     switch (family) {
         .binomial => opts.binomial = req,
         .difference => opts.difference = req,
@@ -404,7 +497,7 @@ test "FEAT-freq-risk parser captures invalid requests versus pending dependencie
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_][]const u8{ "bin(ac(correct))", "bin(ha)", "bin(unknown)", "bin(level=0)", "bin(p=0)", "bin(p=100)", "riskdiff(column=3)", "riskdiff(method=typo)", "or(cl=agresticoull)", "relrisk(cl=wald(correct))", "riskdiff(cl=mn(correct=mee))", "relrisk(cl=score(mee))" }) |source| {
+    for ([_][]const u8{ "bin(ac(correct))", "bin(ha)", "bin(unknown)", "bin(level=0)", "bin(equiv margin=(-.1 .1))", "riskdiff(equal(null=150))", "riskdiff(column=3)", "riskdiff(method=typo)", "or(cl=agresticoull)", "relrisk(cl=wald(correct))", "riskdiff(cl=mn(correct=mee))", "relrisk(cl=score(mee))" }) |source| {
         var d = diag.Diagnostics.init(a);
         const t = try lex.tokenize(a, source, &d);
         var i: usize = 0;

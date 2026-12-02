@@ -1,7 +1,7 @@
 //! STAT-GAMPL-001 permanent checks: declarations, defaults, roles,
 //! observation selection and the parametric normal listing. Data are
 //! invented; every expected count, number, layout and message comes from a
-//! batched SAS 9.4 run of PROC GAMPL on exactly these rows (2026-11-28),
+//! batched SAS 9.4 run of PROC GAMPL on exactly these rows,
 //! never from opensas output.
 const std = @import("std");
 const diag = @import("../diag.zig");

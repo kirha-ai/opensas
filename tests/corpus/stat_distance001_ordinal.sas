@@ -12,7 +12,7 @@
  * mixed ORDINAL/INTERVAL levels standardize the scores with STD; an ID
  * value equal to the FREQ variable's name gets the suffix 2. Every
  * number below equals the SAS listing of the same step. Verification: this
- * whole program was run unchanged on SAS 9.4 (2026-11-29); its listing is
+ * whole program was run unchanged on SAS 9.4; its listing is
  * token-identical to the .txt (every section), and SAS also ended with the
  * one WARNING above (rc 1).
  */

@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CAUSALMED-004: a CLASS outcome with DIST=NORMAL is a user error.
- * Invented data; SAS 9.4 behaviour verified 2026-11-29.
+ * Invented data; SAS 9.4 behaviour verified.
  */
 options nodate nonumber nocenter;
 title; footnote;

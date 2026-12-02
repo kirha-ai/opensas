@@ -512,6 +512,7 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
         var width: f64 = 2;
         var lo: f64 = if (lower) (if (family == .difference) -1 else center - width) else center;
         var hi: f64 = if (lower) center else if (family == .difference) 1 else center + width;
+        var reentries: usize = 0;
         if (family == .relative_risk and method == .noscore) {
             // The nuisance endpoint p2=0 makes both successes zero. If that
             // table is in the ordered tail, its probability is 1 for EVERY RR:
@@ -522,27 +523,56 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
             if (selected(zero_score, observed_score, if (lower) .right else .left)) continue;
         }
         while (true) {
-            const boundary = if (lower) lo else hi;
-            if (family == .relative_risk and @abs(boundary) > 700) return .exhausted;
-            const boundary_result = try tail(c, family, method, if (family == .difference) boundary else @exp(boundary), if (method == .score2) .two_sided else if (lower) .right else .left, &work);
-            if (boundary_result == .exhausted) return .exhausted;
-            if (boundary_result.complete.upper <= target) break;
-            if (family == .difference) break;
-            width *= 2;
-            if (lower) lo = center - width else hi = center + width;
+            while (true) {
+                const boundary = if (lower) lo else hi;
+                if (family == .relative_risk and @abs(boundary) > 700) return .exhausted;
+                const boundary_result = try tail(c, family, method, if (family == .difference) boundary else @exp(boundary), if (method == .score2) .two_sided else if (lower) .right else .left, &work);
+                if (boundary_result == .exhausted) return .exhausted;
+                if (boundary_result.complete.upper <= target) break;
+                if (family == .difference) break;
+                width *= 2;
+                if (lower) lo = center - width else hi = center + width;
+            }
+            for (0..100) |_| {
+                if (hi - lo <= options.inversion_tolerance) break;
+                const mid = (lo + hi) / 2;
+                const null_value = if (family == .difference) mid else @exp(mid);
+                const result = try tail(c, family, method, null_value, if (method == .score2) .two_sided else if (lower) .right else .left, &work);
+                if (result == .exhausted) return .exhausted;
+                // Use the certified upper bound, conservatively including nuisance
+                // uncertainty. p-error is at most Options.tolerance.
+                const accepted = result.complete.upper > target;
+                if (accepted == lower) hi = mid else lo = mid;
+            }
+            if (hi - lo > options.inversion_tolerance) return .exhausted;
+            // NOSCORE orders the tables independently of the ratio, so its
+            // p-value is monotone; the score orderings are not.
+            if (method == .noscore) break;
+            // The bisection found ONE boundary of the acceptance set. The
+            // limit is its outermost boundary: restart from an accepted
+            // ratio farther out, if there is one.
+            var scan = ReentryScan{
+                .c = c,
+                .family = family,
+                .method = method,
+                .side = if (method == .score2) .two_sided else if (lower) .right else .left,
+                .target = target,
+                .work = &work,
+                .allowance = options.budget.max_tables / 8,
+                .spent_from = work.used,
+            };
+            const again = switch (try scan.run(if (lower) lo else hi, lower)) {
+                .exhausted => return .exhausted,
+                .none => break,
+                .accepted => |x| x,
+            };
+            reentries += 1;
+            if (reentries > 64) return .exhausted;
+            center = again;
+            width = 2;
+            lo = if (!lower) center else if (family == .difference) -1 else center - width;
+            hi = if (lower) center else if (family == .difference) 1 else center + width;
         }
-        for (0..100) |_| {
-            if (hi - lo <= options.inversion_tolerance) break;
-            const mid = (lo + hi) / 2;
-            const null_value = if (family == .difference) mid else @exp(mid);
-            const result = try tail(c, family, method, null_value, if (method == .score2) .two_sided else if (lower) .right else .left, &work);
-            if (result == .exhausted) return .exhausted;
-            // Use the certified upper bound, conservatively including nuisance
-            // uncertainty. p-error is at most Options.tolerance.
-            const accepted = result.complete.upper > target;
-            if (accepted == lower) hi = mid else lo = mid;
-        }
-        if (hi - lo > options.inversion_tolerance) return .exhausted;
         var endpoint = if (family == .difference) (lo + hi) / 2 else @exp((lo + hi) / 2);
         if (report_score2 and lower and c[1] == 0 and c[2] == 0) {
             const log_plateau = @log(2 * @as(f64, @floatFromInt(c[3])));
@@ -557,6 +587,123 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
     }
     return .{ .complete = out };
 }
+
+const Reentry = union(enum) { none, exhausted, accepted: f64 };
+/// Log ratio for the relative risk, risk difference itself otherwise.
+const reentry_scan_step = 0.02;
+const reentry_scan_steps = 35;
+const reentry_tie_width = 1e-7;
+
+/// The p-value of a score test is NOT monotone in the ratio: the ordering of
+/// the tables by score depends on the ratio, and when a table joins the
+/// ordered tail the p-value jumps up. The accepted ratios can therefore have
+/// gaps. The limit is the outermost boundary (pp. 189-190: the limits are
+/// the extreme ratios whose p-value exceeds the test size), which is also
+/// what SAS reports in most cases. SAS 9.4 M9, with the boundary nearest the
+/// estimate in parentheses. SCORE2, alpha=.05: 0 4 / 2 2 upper 1.691126
+/// (1.4793), 2 5 / 4 0 upper .926385 (.8686), 2 0 / 1 5 lower .762829
+/// (1.0000). SCORE, alpha=.1: 5 8 / 0 13 lower 1.549905 (2.0216),
+/// 0 1 / 2 4 upper 6.795448 (5.7904).
+/// Where M9 stops at an inner boundary, do NOT "fix" that by shortening the
+/// scan. Check: tests/corpus/stat_freq_exact_*_outermost.sas.
+///
+/// The risk difference has the same defect and the same scan (4 3 / 0 2,
+/// SCORE2, alpha=.2, lower: M9 -0.1019, nearest boundary 0.0000).
+///
+/// The scan starts at the log ratio just outside the boundary already found
+/// and looks a factor of two farther out (for the risk difference: the
+/// difference itself, 0.7 farther out, short of the structural -1 and 1). It tests the ratios on either
+/// side of each change of the tail set, nearest first, and keeps the
+/// farthest accepted one. Between two changes the p-value is tested at the
+/// ends only: where it rises with no change of the tail set (2 5 / 4 0
+/// between .8686 and .9057) the rise continues to the next change.
+/// Comparing tail sets costs no nuisance maximisation and is not charged to
+/// the table budget; the deadline still applies. The tests may spend an
+/// eighth of the table budget per scan.
+/// ponytail: not seen are a gap whose far side lies more than a factor of two
+/// out, two tail changes that cancel between adjacent scan points, a p-value
+/// that peaks strictly between two changes, and, on tables too large for the
+/// allowance, the changes farthest from the boundary. On 90 held-out tables
+/// (row totals 2 to 13) the farthest gap spans a factor 1.31.
+const ReentryScan = struct {
+    c: [4]u32,
+    family: Family,
+    method: Method,
+    side: Side,
+    target: f64,
+    work: *Work,
+    allowance: u64,
+    spent_from: u64,
+    outermost: ?f64 = null,
+    capped: bool = false,
+
+    fn run(self: *ReentryScan, from: f64, lower: bool) Error!Reentry {
+        const step: f64 = if (lower) -reentry_scan_step else reentry_scan_step;
+        var inner = from;
+        var inner_mark = (try self.mark(inner)) orelse return .exhausted;
+        for (1..reentry_scan_steps + 1) |k| {
+            const outer = from + step * @as(f64, @floatFromInt(k));
+            // The difference is bounded; its end points are structural.
+            if (self.family == .difference and @abs(outer) >= 1) break;
+            const outer_mark = (try self.mark(outer)) orelse return .exhausted;
+            if (!try self.change(inner, inner_mark, outer, outer_mark)) return .exhausted;
+            if (self.capped) break;
+            inner = outer;
+            inner_mark = outer_mark;
+        }
+        return if (self.outermost) |x| .{ .accepted = x } else .none;
+    }
+
+    fn nullValue(self: *const ReentryScan, x: f64) f64 {
+        return if (self.family == .difference) x else @exp(x);
+    }
+
+    /// Fingerprint of the tail set at one scan point; null when the deadline
+    /// passes. Equal sets give equal marks; a collision is not excluded.
+    fn mark(self: *ReentryScan, x: f64) Error!?u64 {
+        const n1 = self.c[0] + self.c[1];
+        const n2 = self.c[2] + self.c[3];
+        const r = self.nullValue(x);
+        const observed = try statistic(self.c, self.family, self.method, r);
+        var result: u64 = 0;
+        for (0..@as(usize, n1) + 1) |xx| for (0..@as(usize, n2) + 1) |yy| {
+            if (self.work.stopped or self.work.options.budget.stopped()) {
+                self.work.stopped = true;
+                return null;
+            }
+            const a: u32 = @intCast(xx);
+            const b: u32 = @intCast(yy);
+            const value = try statistic(.{ a, n1 - a, b, n2 - b }, self.family, self.method, r);
+            if (selected(value, observed, self.side)) result +%= (@as(u64, xx) * (@as(u64, n2) + 1) + yy + 1) *% 0x9E3779B97F4A7C15;
+        };
+        return result;
+    }
+
+    /// The tail set differs between `inner` and `outer`: locate each change
+    /// to reentry_tie_width and test both sides. The p-value can peak on
+    /// either side: a table joining the tail raises it beyond the change, a
+    /// table leaving ends a rise just before it (1 6 / 9 0, column 2, SCORE2,
+    /// at 2.5205). False when the budget or the deadline ends the search.
+    fn change(self: *ReentryScan, inner: f64, inner_mark: u64, outer: f64, outer_mark: u64) Error!bool {
+        if (inner_mark == outer_mark or self.capped) return true;
+        if (@abs(outer - inner) <= reentry_tie_width) {
+            for ([_]f64{ inner, outer }) |x| {
+                if (self.work.used - self.spent_from >= self.allowance) {
+                    self.capped = true;
+                    return true;
+                }
+                const result = try tail(self.c, self.family, self.method, self.nullValue(x), self.side, self.work);
+                if (result == .exhausted) return false;
+                if (result.complete.upper > self.target) self.outermost = x;
+            }
+            return true;
+        }
+        const mid = inner + (outer - inner) / 2;
+        const mid_mark = (try self.mark(mid)) orelse return false;
+        if (!try self.change(inner, inner_mark, mid, mid_mark)) return false;
+        return self.change(mid, mid_mark, outer, outer_mark);
+    }
+};
 
 fn reportedScore2Threshold(z: f64) f64 {
     return @max(0, @abs(z) - @sqrt(std.math.floatEps(f64) / 2));
@@ -625,6 +772,9 @@ fn reportedPlateauLower(c: [4]u32, alpha: f64, work: *Work) Error!?f64 {
 /// Do not claim full NOSCORE SAS parity from this profile alone.
 pub fn riskLimitsSas(table: risk.Table2x2, column: risk.Column, family: Family, method: Method, alpha: f64, options: Options) Error!LimitsResult {
     if (family == .relative_risk and method == .score2) return invertRiskLimits(table, column, family, method, alpha, options, true);
+    if (family == .relative_risk and method == .score) {
+        if (try sasScoreOpposingLimits(table, column, alpha, options)) |result| return result;
+    }
     if (family != .relative_risk or method != .noscore) return riskLimits(table, column, family, method, alpha, options);
     if (!std.math.isFinite(alpha) or alpha <= 0 or alpha >= 1 or
         !std.math.isFinite(options.tolerance) or options.tolerance <= 0 or options.tolerance >= 1 or
@@ -675,6 +825,50 @@ fn noscoreUpperTail(c: [4]u32, r: f64, work: *Work) Error!TailResult {
     };
     const p = @exp(log_mass);
     return .{ .complete = .{ .lower = p, .upper = p } };
+}
+
+/// SCORE limits when every row-one outcome opposes every row-two outcome.
+/// The directional score tail is then the single observed table (see
+/// opposingRatioLogUpper), the same tail as NOSCORE, and M9 reports the
+/// NOSCORE search result for the finite upper limit: 9 tables x 6 alpha
+/// levels agree to all BEST32 digits wherever the NOSCORE search itself is
+/// reproduced. The finite LOWER limit is not the reciprocal of that search.
+/// M9 bisects the ratio itself between zero and the modified ratio and stops
+/// at the first rejected midpoint within 1e-6 in probability (54 M9 values).
+/// Returns null for a table that is not fully opposing.
+fn sasScoreOpposingLimits(table: risk.Table2x2, column: risk.Column, alpha: f64, options: Options) Error!?LimitsResult {
+    if (!std.math.isFinite(alpha) or alpha <= 0 or alpha >= 1 or
+        !std.math.isFinite(options.tolerance) or options.tolerance <= 0 or options.tolerance >= 1) return error.ExecError;
+    const c = try canonical(table, column);
+    const zero_first = c[0] == 0 and c[3] == 0;
+    if (!zero_first and !(c[1] == 0 and c[2] == 0)) return null;
+    if (@as(u64, c[0]) + c[1] > std.math.maxInt(u32) or @as(u64, c[2]) + c[3] > std.math.maxInt(u32)) return .exhausted;
+    var work = Work{ .options = options };
+    work.options.tolerance = @min(options.tolerance, 1e-12);
+    if (zero_first) {
+        const upper = (try sasNoscoreUpper(c, alpha, &work)) orelse return .exhausted;
+        if (options.completed_limits) |completed| completed.upper = upper;
+        return .{ .complete = .{ .lower = 0, .upper = upper } };
+    }
+    const mirrored = [4]u32{ c[2], c[3], c[0], c[1] };
+    const target = alpha / 2;
+    var rejected: f64 = 0;
+    var accepted = try statistic(c, .relative_risk, .noscore, 1);
+    for (0..256) |_| {
+        const mid = rejected + (accepted - rejected) / 2;
+        if (mid == rejected or mid == accepted) return .exhausted;
+        // The right tail of this table at ratio r is the left tail of the
+        // row-reversed table at 1/r.
+        const value = try noscoreUpperTail(mirrored, 1 / mid, &work);
+        if (value == .exhausted) return .exhausted;
+        const p = value.complete.upper;
+        if (p <= target and target - p <= 1e-6) {
+            if (options.completed_limits) |completed| completed.lower = mid;
+            return .{ .complete = .{ .lower = mid, .upper = std.math.inf(f64) } };
+        }
+        if (p > target) accepted = mid else rejected = mid;
+    }
+    return .exhausted;
 }
 
 /// Null is a numerical/resource stop, never an approximate partial result.
@@ -1014,18 +1208,50 @@ test "directional SCORE orders fully opposing outcomes strictly first and invert
             }
         }
     };
-    // For row sizes 1 and 1 at alpha=.05 the stationary point is interior.
-    const paired = risk.Table2x2{ .cells = .{ 0, 1, 1, 0 } };
-    const low = (try riskLimitsSas(paired, .second, .relative_risk, .score, 0.05, .{})).complete.lower;
-    try t.expectApproxEqAbs(@as(f64, 0.1), low, 2e-16);
     // Reversing the unequal rows gives a different clipped root. A single
     // budget unit suffices even though the support has 1,204,301 cells.
     const wide = risk.Table2x2{ .cells = .{ 0, 300, 4000, 0 } };
     const options = Options{ .budget = .{ .max_tables = 1 } };
-    const upper = (try riskLimitsSas(wide, .first, .relative_risk, .score, 0.05, options)).complete.upper;
-    const lower = (try riskLimitsSas(wide, .second, .relative_risk, .score, 0.05, options)).complete.lower;
+    const upper = (try riskLimits(wide, .first, .relative_risk, .score, 0.05, options)).complete.upper;
+    const lower = (try riskLimits(wide, .second, .relative_risk, .score, 0.05, options)).complete.lower;
     try t.expectApproxEqRel(@as(f64, 0.012220974694293554), upper, 1e-14);
     try t.expectApproxEqRel(@as(f64, 1084.8401995789214), lower, 1e-14);
+}
+
+// SAS 9.4 M9, EXACT RELRISK(METHOD=SCORE COLUMN=BOTH), BEST32 values of
+// XU_RRC1 and XL_RRC2. M9 reports its search endpoint, not the root: the
+// 1x1 lower limit is 0.09999847412109, not the mathematical 0.1.
+test "SCORE limits of fully opposing tables follow the M9 search" {
+    const t = std.testing;
+    const Case = struct { n1: f64, n2: f64, alpha: f64, upper: f64, lower2: f64 };
+    for ([_]Case{
+        .{ .n1 = 1, .n2 = 1, .alpha = 0.05, .upper = 10, .lower2 = 0.09999847412109 },
+        .{ .n1 = 1, .n2 = 1, .alpha = 0.01, .upper = 50, .lower2 = 0.01999855041503 },
+        .{ .n1 = 2, .n2 = 1, .alpha = 0.05, .upper = 5.9259765625, .lower2 = 0.41078567504882 },
+        .{ .n1 = 1, .n2 = 2, .alpha = 0.05, .upper = 2.434326171875, .lower2 = 0.1687479019165 },
+        .{ .n1 = 3, .n2 = 7, .alpha = 0.05, .upper = 0.70774187360491, .lower2 = 2.24023818969726 },
+        .{ .n1 = 3, .n2 = 7, .alpha = 0.01, .upper = 0.89069475446428, .lower2 = 1.31006240844726 },
+        .{ .n1 = 7, .n2 = 3, .alpha = 0.05, .upper = 0.44637858072916, .lower2 = 1.41294956207275 },
+        .{ .n1 = 5, .n2 = 5, .alpha = 0.02, .upper = 0.62797407670454, .lower2 = 1.59240341186523 },
+        .{ .n1 = 6, .n2 = 9, .alpha = 0.01, .upper = 0.58646334134615, .lower2 = 2.22431564331054 },
+    }) |c| {
+        const table = risk.Table2x2{ .cells = .{ 0, c.n1, c.n2, 0 } };
+        const first = (try riskLimitsSas(table, .first, .relative_risk, .score, c.alpha, .{})).complete;
+        try t.expectEqual(@as(f64, 0), first.lower);
+        // The 6x9 upper limit is an open difference (ours 0.58648212139423):
+        // M9's nuisance search stops short of the boundary maximum there.
+        if (c.n1 != 6) try t.expectApproxEqRel(c.upper, first.upper, 1e-12);
+        const second = (try riskLimitsSas(table, .second, .relative_risk, .score, c.alpha, .{})).complete;
+        try t.expect(std.math.isInf(second.upper));
+        try t.expectApproxEqRel(c.lower2, second.lower, 1e-12);
+        // The same limits when the rows are exchanged instead of the columns.
+        const rows = (try riskLimitsSas(.{ .cells = .{ c.n2, 0, 0, c.n1 } }, .first, .relative_risk, .score, c.alpha, .{})).complete;
+        try t.expect(std.math.isInf(rows.upper) and rows.lower > 0);
+    }
+    // A stopped budget is reported, never a partial limit.
+    try t.expect((try riskLimitsSas(.{ .cells = .{ 0, 3, 7, 0 } }, .second, .relative_risk, .score, 0.05, .{ .budget = .{ .max_tables = 2 } })) == .exhausted);
+    // Tables that are not fully opposing keep the certified inversion.
+    try t.expect((try sasScoreOpposingLimits(.{ .cells = .{ 1, 3, 3, 1 } }, .first, 0.05, .{})) == null);
 }
 
 test "SAS outer profile preserves budgets and default methods" {

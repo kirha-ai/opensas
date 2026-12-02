@@ -1,0 +1,119 @@
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+McNemar's Test
+                                            Exact
+Chi-Square        DF    Pr > ChiSq    Pr >= ChiSq
+    0.3333         1        0.5637         0.7744
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+
+Test of H0: Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.2500        0.1754      1.4254    0.0770      0.1540     0.1426       0.2852
+
+Sample Size = 32
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+McNemar's Test
+                                      ------------------Exact-----------------
+Chi-Square        DF    Pr > ChiSq    Pr >= ChiSq    Pr = ChiSq    Mid p-Value
+    0.3333         1        0.5637         0.7744        0.3867         0.5811
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+
+Test of H0: Kappa = 0
+                                                                --------------------Exact--------------------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr = K    Mid p-Value    Pr >= |K|
+      0.2500        0.1754      1.4254    0.0770      0.1540     0.1426    0.1060         0.0896       0.2852
+
+Sample Size = 32
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Symmetry Test
+                                      ------------------Exact-----------------
+Chi-Square        DF    Pr > ChiSq    Pr >= ChiSq    Pr = ChiSq    Mid p-Value
+    0.6762         3        0.8788         1.0000        0.2563         0.8718
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.3144      0.1309      0.0579       0.5709
+Weighted Kappa      0.3681      0.1333      0.1069       0.6293
+
+Test of H0: Kappa = 0
+                                                                --------------------Exact--------------------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr = K    Mid p-Value    Pr >= |K|
+      0.3144        0.1228      2.5597    0.0052      0.0105     0.0114    0.0071         0.0079       0.0162
+
+Test of H0: Weighted Kappa = 0
+                                                                --------------------Exact--------------------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr = K    Mid p-Value    Pr >= |K|
+      0.3681        0.1345      2.7374    0.0031      0.0062     0.0078    0.0062         0.0048       0.0094
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Symmetry Test
+Chi-Square        DF    Pr > ChiSq
+    0.6762         3        0.8788
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.3144      0.1309      0.0579       0.5709
+Weighted Kappa      0.3681      0.1333      0.1069       0.6293
+
+Test of H0: Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.3144        0.1228      2.5597    0.0052      0.0105     0.0114       0.0162
+
+Test of H0: Weighted Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.3681        0.1345      2.7374    0.0031      0.0062     0.0078       0.0094
+
+Sample Size = 33
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+McNemar's Test
+                                            Exact
+Chi-Square        DF    Pr > ChiSq    Pr >= ChiSq
+    0.3333         1        0.5637         0.7744
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+
+Test of H0: Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.2500        0.1754      1.4254    0.0770      0.1540     0.1426       0.2852
+
+Sample Size = 32
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Test of H0: Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.3144        0.1228      2.5597    0.0052      0.0105     0.0114       0.0162

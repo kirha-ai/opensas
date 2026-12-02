@@ -1,6 +1,6 @@
 /* expect-rc: 2
    STAT-COMMON-032 boundary: LAG/LAGn/DIF/DIFn in PROC NLIN programming
-   statements. A real SAS 9.4 run (2026-11-29) showed a per-pass queue (the
+   statements. A real SAS 9.4 run showed a per-pass queue (the
    first n observations are missing in every iteration and are excluded as
    Observations Missing), a LAG under a false IF that still advances, and a
    "Missing values were generated" NOTE inside the listing with

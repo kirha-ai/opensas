@@ -1,8 +1,8 @@
 /* STAT-LIFETEST-001: ID column forms: a numeric ID (right-aligned, 8 wide), a $12 character ID (as wide as its length),
  * two ID variables (numeric columns listed before character ones), ID after a FREQ column (FREQ truncates 0.5 to 0 and
  * drops it, with the listing NOTE); the title centres over the wider table.
- * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (reference run, 2026-11-29), not opensas output.
+ * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program,
+ * not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

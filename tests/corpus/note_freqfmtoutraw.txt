@@ -72,12 +72,13 @@ Variables      4
 #  Variable  Type  Len  Format  Informat  Label
 3  _FREQ_    Num     8
 2  _TYPE_    Num     8
-1  g         Char    1  $CF.
+1  g         Char    8  $CF.
 4  m         Num     8
                           The CONTENTS Procedure
 
 Data Set Name  ou
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   2
 Variables      2
 

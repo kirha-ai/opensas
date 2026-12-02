@@ -309,6 +309,20 @@ pub fn run(a: std.mem.Allocator, m: tests.CountMatrix, f: parse.Family, c: Confi
             .probabilities = .{ .point = result.point, .left = result.more_likely, .right = cell.two_sided, .two_sided = cell.two_sided, .one_sided = cell.two_sided, .tables = result.tables },
         } };
     }
+    if (f == .binomial) {
+        // SAS computes exact binomial results for totals above the 32-bit
+        // range (checked at n = 5000000009); only the enumerating families
+        // below need the bounded integer matrix.
+        if (c.event_index >= m.counts.len) return error.ExecError;
+        var n: u64 = 0;
+        for (m.counts) |v| n = std.math.add(u64, n, try exact.wideCount(v)) catch return error.ExecError;
+        if (n == 0 or n > 9007199254740992) return error.ExecError;
+        const result = try exact.binomialControlled(try exact.wideCount(m.counts[c.event_index]), n, c.binomial_p, c.alpha, c.midp_limits, .{ .context = c.budget.context, .expired = c.budget.expired });
+        return switch (result) {
+            .complete => |b| .{ .binomial = b },
+            .exhausted => .exhausted,
+        };
+    }
     const integers = try dist.Matrix.fromCounts(a, m.rows, m.cols, m.counts);
     defer a.free(integers.cells);
     // SAS sparse.sas: zero margins suppress all but AGREE statistics, even
@@ -324,16 +338,6 @@ pub fn run(a: std.mem.Allocator, m: tests.CountMatrix, f: parse.Family, c: Confi
             for (0..m.rows) |i| sum += integers.cells[i * m.cols + j];
             if (sum == 0) return .not_applicable;
         }
-    }
-    if (f == .binomial) {
-        if (c.event_index >= integers.cells.len) return error.ExecError;
-        var n: u32 = 0;
-        for (integers.cells) |v| n += v;
-        const result = try exact.binomialControlled(integers.cells[c.event_index], n, c.binomial_p, c.alpha, c.midp_limits, .{ .context = c.budget.context, .expired = c.budget.expired });
-        return switch (result) {
-            .complete => |b| .{ .binomial = b },
-            .exhausted => .exhausted,
-        };
     }
     if (f == .mcnem) return finish(try reference.mcnemar(integers.cells[1], integers.cells[2], c.null_ratio, c.budget));
     if (f == .oddsratio) {

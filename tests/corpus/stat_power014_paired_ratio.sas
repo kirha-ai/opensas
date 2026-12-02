@@ -7,7 +7,7 @@
    Reversing the pair order reverses the direction: (13 10) SIDES=L equals
    (10 13) SIDES=U (0.896); (10 13) SIDES=L is <.001 with the
    opposite-direction WARNING (rc 1). Every listing below is the SAS 9.4
-   listing of the same statements (batched runs of 2026-11-29, titles
+   listing of the same statements (titles
    removed). Hand check of the first step: sigma*^2 = 2 log 1.16 - 2 log 1.08
    = 0.142918, delta = sqrt(30) log 1.2 / sigma* = 2.6415.
    expect-rc: 1 */

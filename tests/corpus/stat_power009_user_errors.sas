@@ -1,5 +1,5 @@
 /* STAT-POWER-009: invalid grouped lists. Each step is an error in SAS 9.4 as
-   well (message noted per step, runs of 2026-11-29) and prints no listing.
+   well (message noted per step) and prints no listing.
    expect-rc: 1 (user errors only) */
 options nosyntaxcheck;
 /* SAS: The NTOTAL and GROUPNS options cannot be used simultaneously. */

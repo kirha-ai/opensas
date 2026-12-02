@@ -544,7 +544,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             const rend = if (dash) |d| std.fmt.parseInt(usize, inf[1..][d + 1 ..], 10) catch 0 else 0;
             const rstart = std.fmt.parseInt(usize, if (dash) |d| inf[1..][0..d] else inf[1..], 10) catch 0;
             // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn),
-            // STAT-INPUT-001 real SAS 9.4 2026-11-29: a range that does not FIT
+            // STAT-INPUT-001 real SAS 9.4: a range that does not FIT
             // in the record (its end is past the record end) goes to the next
             // record and reads the range's WIDTH from column 1 (external file
             // `12345`/`67890abcd` with `x 1-2 y $ 3-7` → y=67890, pointer 6;
@@ -982,7 +982,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         if (item.informat) |inf| if (!item.list_mod and inf.len > 0 and inf[0] != '@') {
             const w = format.parseSpec(inf).w;
             if (w > 0) {
-                // FLOWOVER (real SAS 9.4, 2026-11-29): a field STARTING past the
+                // FLOWOVER (real SAS 9.4): a field STARTING past the
                 // record end flows, DATALINES included (`1,2` / `3,4,ABCDE` →
                 // role=`3,4,A`). A field starting inside the record but running
                 // past its end flows for an EXTERNAL file (`1,2,AB` / `3,4,ABCDE`
@@ -1310,16 +1310,8 @@ fn monthNum(abbr: []const u8) ?i64 {
     return null;
 }
 
-/// Days from 1970-01-01 for a proleptic-Gregorian date (Hinnant's algorithm).
-fn daysFromCivil(y_in: i64, m: i64, d: i64) i64 {
-    const y = if (m <= 2) y_in - 1 else y_in;
-    const era = @divFloor(if (y >= 0) y else y - 399, 400);
-    const yoe = y - era * 400; // [0, 399]
-    const mp = if (m > 2) m - 3 else m + 9; // [0, 11]
-    const doy = @divTrunc(153 * mp + 2, 5) + d - 1; // [0, 365]
-    const doe = yoe * 365 + @divTrunc(yoe, 4) - @divTrunc(yoe, 100) + doy; // [0, 146096]
-    return era * 146097 + doe - 719468;
-}
+/// Days from 1970-01-01 in the SAS calendar (calendar.zig).
+const daysFromCivil = @import("calendar.zig").daysFromCivil;
 
 /// Read-side char-field blank rule (BUG-charwleadblank), mirroring the INPUT()
 /// function path: $CHARw. KEEPS leading blanks (trailing trimmed only); plain
@@ -2331,6 +2323,23 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             }
             ds.ds_type = try std.ascii.allocUpperString(a, opt_toks[i].text);
             i += 1;
+        } else if (eqiTok(key, "label")) {
+            // GAP-sysinfometa: LABEL='text' on an OUTPUT data set is the data
+            // set label (CONTENTS MEMLABEL, PROC COMPARE &SYSINFO bit 1). On
+            // an INPUT data set SAS 9.4 accepts it and changes nothing.
+            if (i >= opt_toks.len or opt_toks[i].tag != .string) {
+                try diags.report(.err, 0, "Invalid value for the LABEL= data set option; a quoted string is required.", .{});
+                if (input) {
+                    ds.rows = .empty;
+                    if (obs_out) |t| t.* = &.{};
+                }
+                return;
+            }
+            if (!input) {
+                const txt = std.mem.trimEnd(u8, opt_toks[i].text, " ");
+                ds.label = if (txt.len == 0) null else try a.dupe(u8, txt);
+            }
+            i += 1;
         } else {
             // BUG-wheredsoptswallow: a misspelled or unimplemented option used
             // to fall through this chain and vanish — `set d(wehre=(x>2))`
@@ -2368,7 +2377,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
     // source dataset, output opts against the finalized one. (Statement RENAME
     // is validated in exec; the tokens it hands here only name present columns.)
     //
-    // STAT-KEEPDROP-001 (SAS 9.4 runs, 2026-11-29): keep= and drop= combine as
+    // STAT-KEEPDROP-001 (SAS 9.4 runs): keep= and drop= combine as
     // keep AND NOT drop in either order, on input and output alike, and keep=/
     // drop= see the OLD names whatever the rename= position. What differs is the
     // log: on a DATA-step OUTPUT set every keep= name that drop= also names
@@ -2671,7 +2680,7 @@ fn documentedDsoptGap(name: []const u8) bool {
     const words = [_][]const u8{
         "alter",   "bufno",      "bufsize",          "cntllev",   "compress", "dldmgaction",
         "encrypt", "encryptkey", "extendobscounter", "fileclose", "genmax",   "gennum",
-        "idxname", "idxwhere",   "label",             "obsbuf",    "outrep",   "pw",
+        "idxname", "idxwhere",   "obsbuf",    "outrep",   "pw",
         "pwreq",   "read",       "repempty",          "replace",   "reuse",    "sortedby",
         "sortseq", "spill",      "tobsno",            "type",      "whereup",  "write",
     };

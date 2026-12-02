@@ -5,10 +5,10 @@
  * response ORDER=FREQ, bare CLASS TRUNCATE, a single-level CLASS variable
  * under PARAM=REF (no column) and MODEL OFFSET=. Published Getting Started
  * data (Chapter 61, first 47 rows) with derived invented CLASS variables.
- * Expected = the SAS 9.4 listing of two batched runs (2026-11-29), "Number
+ * Expected = the SAS 9.4 listing of two batched runs, "Number
  * of Threads" 1 for the machine-specific 2; the two true-zero estimates SAS
  * prints as floating residue (-107E-18, 1.38E-16) and their t value -0.00
- * are the exact 0 / 0.00 (user decision 2026-11-29).
+ * are the exact 0 / 0.00 (user decision).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

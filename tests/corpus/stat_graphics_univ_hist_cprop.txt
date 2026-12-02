@@ -1,0 +1,14 @@
+# corpus assertions
+svg-count 4
+svg-count-text 1 2 class="proportion-bar"
+svg-has 1 data-proportion="0.5238095238
+svg-has 1 data-proportion="0.4761904761
+svg-count-text 1 0 fill="none" stroke="#728ba5"
+svg-count-text 2 2 fill="none" stroke="#728ba5"
+svg-has 2 data-proportion="0.5238095238
+svg-count-text 3 2 class="proportion-bar"
+svg-has 3 data-proportion="0.4761904761
+svg-count-text 3 0 fill="none" stroke="#728ba5"
+svg-count-text 4 4 fill="none" stroke="#728ba5"
+svg-has 4 data-proportion="0.2857142857
+svg-count-text 4 3 data-proportion="0.2380952380

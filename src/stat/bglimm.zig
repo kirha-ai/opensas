@@ -10,7 +10,7 @@
 //! MISSING=CCMODELY (default) and MISSING=CC; "Model Information", "Class
 //! Level Information", "Number of Observations" and the two prior tables
 //! render in the SAS layout for the configurations verified against SAS 9.4
-//! (the ticket reference listing and live probes of 2026-11-28).
+//! (the ticket reference listing and live probes).
 //!
 //! What is NOT: every listing continues with posterior summaries drawn from
 //! the SAS random stream (Gamerman / conjugate sampling, later BGLIMM
@@ -394,7 +394,7 @@ fn covariates(a: A, s: Spec) ![]const usize {
     return cols.items;
 }
 
-/// Observation selection, verified against SAS 9.4 probes (2026-11-28):
+/// Observation selection, verified against SAS 9.4 probes:
 /// a missing covariate drops the row silently; missing or invalid trials
 /// (<= 0, below the events, or negative events) drop it with the SAS
 /// warning; a missing response is kept and modelled under CCMODELY (counted

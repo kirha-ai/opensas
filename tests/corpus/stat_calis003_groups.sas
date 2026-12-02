@@ -1,5 +1,5 @@
 /* STAT-CALIS-003: multiple-group syntax against a SAS 9.4 reference run
- * (2026-11-29, invented data): three raw-data groups without labels (Data
+ * (invented data): three raw-data groups without labels (Data
  * Records columns, Box-corrected chi-square), GROUP statements with
  * MSTRUCT and no MODEL statement (the implicit model: no `Model 1.`
  * prefix, no Model column), and a global VAR with a group VAR of the same

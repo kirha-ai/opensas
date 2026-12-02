@@ -2,10 +2,13 @@
 
                                        g=1
 
-c=1
 Variable:  x
 
-                           Moments
+Freq:  f
+Weight:  w
+c = 1
+
+                      Weighted Moments
 
 N                              3  Sum Weights                    3
 Mean                          20  Sum Observations              60
@@ -14,7 +17,7 @@ Skewness                       .  Kurtosis                       .
 Uncorrected SS              1200  Corrected SS                   0
 Coeff Variation                0  Std Error Mean                 0
 
-                    Basic Statistical Measures
+                    Weighted Basic Statistical Measures
 
       Location                    Variability
 
@@ -23,13 +26,17 @@ Median                        20  Variance                       0
 Mode                          20  Range                          0
                                   Interquartile Range            0
 
-                    Tests for Location: Mu0=0
+Modes
+Mode    Count
+20    3
+
+                    Weighted Tests for Location: Mu0=0
 
 Test           -Statistic-    -----p Value------
 
 Student's t    t         .    Pr > |t|       .
 
-                    Quantiles (Definition 5)
+                    Weighted Quantiles
 
               100% Max              20
               99%                   20
@@ -51,29 +58,28 @@ Student's t    t         .    Pr > |t|       .
 
            20  B  3  2        20  B  3  2
 
-Modes
-Mode    Count
-20    3
-
 Extreme Values
 Lowest                 Highest
 Order Value Freq    Order Value Freq
 1 20 3    1 20 3
 
-Weighted Frequency Counts
-Value Count Weighted Count Cell Cum
-20 3 3 100.0 100.0
-
 Missing Values
 Missing Value  Count  Percent of All Obs  Percent of Missing Obs
 .  1  25.00  100.00
 
+Weighted Frequency Counts
+Value Count Weighted Count Cell Cum
+20 3 3 100.0 100.0
+
                                        g=2
 
-c=1
 Variable:  x
 
-                           Moments
+Freq:  f
+Weight:  w
+c = 1
+
+                      Weighted Moments
 
 N                              1  Sum Weights                    0
 Mean                           .  Sum Observations               0
@@ -82,7 +88,7 @@ Skewness                       .  Kurtosis                       .
 Uncorrected SS                 0  Corrected SS                   0
 Coeff Variation                .  Std Error Mean                 .
 
-                    Basic Statistical Measures
+                    Weighted Basic Statistical Measures
 
       Location                    Variability
 
@@ -91,13 +97,17 @@ Median                        40  Variance                       .
 Mode                          40  Range                          0
                                   Interquartile Range            0
 
-                    Tests for Location: Mu0=0
+Modes
+Mode    Count
+40    1
+
+                    Weighted Tests for Location: Mu0=0
 
 Test           -Statistic-    -----p Value------
 
 Student's t    t         .    Pr > |t|       .
 
-                    Quantiles (Definition 5)
+                    Weighted Quantiles
 
               100% Max              40
               99%                   40
@@ -119,10 +129,6 @@ Student's t    t         .    Pr > |t|       .
 
            40  E  1  5        40  E  1  5
 
-Modes
-Mode    Count
-40    1
-
 Extreme Values
 Lowest                 Highest
 Order Value Freq    Order Value Freq
@@ -139,6 +145,7 @@ _VAR_=x _NOBS_=1 _NMISS_=0 _SUMWGT_=0 _MODE_=40 _MEDIAN_=40 _NORMAL_=.
 
 Data Set Name  e
 Label          Selected Summary Statistics
+Data Set Type  OUT
 Observations   0
 Variables      4
 

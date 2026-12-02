@@ -32,17 +32,14 @@ const floorI64 = fns.floorI64;
 const haversineKm = fns.haversineKm;
 const holidayDate = fns.holidayDate;
 const intervalBetween = fns.intervalBetween;
-const intnxAlign = fns.intnxAlign;
 const mvalidCompat = fns.mvalidCompat;
 const mvalidExtend = fns.mvalidExtend;
 const parseInterval = fns.parseInterval;
 const sasDate = fns.sasDate;
-const timeGrow = fns.timeGrow;
 const unknownInterval = fns.unknownInterval;
 const validInterval = fns.validInterval;
 const weekdayOf = fns.weekdayOf;
 const yrdif = fns.yrdif;
-const bucketOf = fns.bucketOf;
 const fmtIvl = fns.fmtIvl;
 const baseMonths = fns.baseMonths;
 const baseSeasons = fns.baseSeasons;
@@ -371,6 +368,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         var y = @divFloor(jn, 1000);
         const doy = @mod(jn, 1000);
         if (y < 100) y = expandYear(y); // 2-digit year → full via YEARCUTOFF
+        // BUG-leap4000: day 366 exists only in a leap year of the SAS calendar
+        // (SAS 9.4 M9: datejul(1900366) and datejul(4000366) are missing).
+        const year_days = daysFromCivil(y + 1, 1, 1) - daysFromCivil(y, 1, 1);
+        if (doy < 1 or doy > year_days) return domErr(ev, "DATEJUL");
         return numVal(@floatFromInt(daysFromCivil(y, 1, 1) + sas_epoch_days + doy - 1));
     }
     if (eqi(name, "nwkdom")) {
@@ -489,11 +490,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const ff = toNum(args[1]);
         const tf = toNum(args[2]);
         if (isMiss(ff) or isMiss(tf)) return Value.missing;
-        const from = floorI64(ff);
-        const to = floorI64(tf);
-        const bf = bucketOf(iv, from) orelse return unknownInterval(ev, iv);
-        const bt = bucketOf(iv, to).?; // same interval → also non-null
-        const d = bt - bf; // DISCRETE: boundary crossings
+        if (fns.Iv.parse(iv) == null) return unknownInterval(ev, iv);
         // BUG-intckcont: 4th method arg. CONTINUOUS ('C') counts COMPLETE (anniversary)
         // intervals; DISCRETE ('D', default) = the crossings. BUG-intckdtcontinuous F2:
         // unknown NON-BLANK method → NOTE + missing (SAS "Invalid argument to
@@ -510,27 +507,14 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 },
             };
         }
-        if (!continuous or d == 0) return numVal(@floatFromInt(d));
-        // the anniversary of `from`, d intervals out. Month-based intervals use a
-        // calendar month/day shift (BUG-intckcontyear: NOT INTNX SAME's day-of-year,
-        // which mis-counts across leap boundaries); day/week/time fall back to SAME.
-        // BUG-intckdtcontinuous F1: DT-prefixed intervals keep from/to on the
-        // SECONDS scale, but addMonthsCal shifts a DAYS-scale SAS date — shift the
-        // calendar day, re-attach the time-of-day, compare in seconds (mirrors
-        // sameAlign's days↔seconds handling, BUG-intnxdtsameoverflow).
-        var buf: [32]u8 = undefined;
-        const pi = parseInterval(iv, &buf);
-        const is_dt = std.ascii.startsWithIgnoreCase(std.mem.trim(u8, iv, " "), "DT");
-        const anniv = if (baseMonths(pi.base)) |bm| blk: {
-            if (is_dt) {
-                const fd = @divFloor(from, 86400);
-                break :blk addMonthsCal(fd, d * bm * pi.mult) * 86400 + @mod(from, 86400);
-            }
-            break :blk addMonthsCal(from, d * bm * pi.mult);
-        } else intnxAlign(iv, from, d, .same) orelse return numVal(@floatFromInt(d));
-        const overshoot = if (d > 0) anniv > to else anniv < to;
-        const adj: i64 = if (d > 0) 1 else -1;
-        return numVal(@floatFromInt(if (overshoot) d - adj else d));
+        // BUG-datefnshift: the counting rules live in functions.zig `intckValue`;
+        // a value outside the SAS date range is an invalid argument (missing +
+        // note), as in SAS.
+        const r = fns.intckValue(iv, ff, tf, continuous) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, iv),
+            error.OutOfRange => domErr(ev, "INTCK"),
+        };
+        return numVal(r);
     }
     if (eqi(name, "intnx")) {
         if (args.len < 3 or args.len > 4) return badArity(ev, name, "3 or 4", args.len);
@@ -555,10 +539,19 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 },
             };
         }
-        // BUG-intnxfracincr: SAS truncates the increment toward zero (like INT),
-        // not floor — -0.5 must be 0, not -1. Start date stays floored.
-        const r = intnxAlign(iv, floorI64(sf), clampI64(nf), al) orelse return unknownInterval(ev, iv);
-        return numVal(@floatFromInt(r));
+        // BUG-intnxfracincr: a non-integer increment counts as FLOOR(increment),
+        // SAS's fuzzed FLOOR = floor(x + 1e-12): -0.5 is -1, 0.7 is 0, and a value
+        // within 1e-12 below an integer is that integer (SAS 9.4 M9, measured for
+        // every alignment on date, datetime and time intervals; the Functions
+        // Reference p.1090 only says "integer").
+        // BUG-datefnshift: the start value keeps its fraction (SAME returns it);
+        // a result outside the SAS date range is missing with a note, as in SAS
+        // ("Invalid argument to function INTNX").
+        const r = fns.intnxValue(iv, sf, @floor(nf + 1e-12), al) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, iv),
+            error.OutOfRange => domErr(ev, "INTNX"),
+        };
+        return numVal(r);
     }
     if (eqi(name, "timevalue")) {
         // TIMEVALUE(base, ref, amount, compound-interval, date1, rate1 <, date2, rate2, …>)
@@ -568,33 +561,29 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const amount = toNum(args[2]);
         if (isMiss(base) or isMiss(ref) or isMiss(amount)) return Value.missing;
         const iv = try toStr(ev, args[3]);
-        const r = timeGrow(amount, floorI64(ref), floorI64(base), iv, args[4..]) orelse return unknownInterval(ev, iv);
+        const r = fns.timeValue(amount, floorI64(ref), floorI64(base), iv, args[4..]) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, iv),
+            error.Invalid => domErr(ev, "TIMEVALUE"),
+        };
         return numVal(r);
     }
     if (eqi(name, "savings")) {
         // SAVINGS(base, init-deposit-date, amount, count, deposit-interval,
-        //         compound-interval, date1, rate1 <, …>): each of `count` equal
-        //         deposits (at deposit-interval starts from init-deposit-date) is
-        //         time-valued to base and summed.
+        //         compound-interval, date1, rate1 <, …>); the method is in
+        //         functions.zig `savingsValue`.
         if (args.len < 8 or args.len % 2 != 0) return badArity(ev, name, "8, 10, 12, …", args.len);
         const base = toNum(args[0]);
         const init = toNum(args[1]);
         const amount = toNum(args[2]);
         const count = toNum(args[3]);
-        if (isMiss(base) or isMiss(init) or isMiss(amount) or isMiss(count) or count < 0) return Value.missing;
+        if (isMiss(base) or isMiss(init) or isMiss(amount) or isMiss(count)) return Value.missing;
         const dep_iv = try toStr(ev, args[4]);
         const cmp_iv = try toStr(ev, args[5]);
-        const nbase = floorI64(base);
-        const n: usize = @intFromFloat(@min(count, 1_000_000)); // sane cap
-        var total: f64 = 0;
-        var k: usize = 0;
-        while (k < n) : (k += 1) {
-            const dep_date = intnxAlign(dep_iv, floorI64(init), @intCast(k), .same) orelse return unknownInterval(ev, dep_iv);
-            if (dep_date > nbase) continue; // deposits after the base date don't contribute
-            const v = timeGrow(amount, dep_date, nbase, cmp_iv, args[6..]) orelse return unknownInterval(ev, cmp_iv);
-            total += v;
-        }
-        return numVal(total);
+        const r = fns.savingsValue(floorI64(base), floorI64(init), amount, count, dep_iv, cmp_iv, args[6..]) catch |e| return switch (e) {
+            error.BadInterval => unknownInterval(ev, if (fns.tvIntervalOk(dep_iv)) cmp_iv else dep_iv),
+            error.Invalid => domErr(ev, "SAVINGS"),
+        };
+        return numVal(r);
     }
 
     // ── time zones. This interpreter keeps wall-clock in UTC (see

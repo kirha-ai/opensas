@@ -128,15 +128,18 @@ Equivalence Analysis for the Relative Risk (Column 1)
 Equivalence Limits = 0.8, 1.25; Method = Farrington-Manning
 
 Relative Risk                     3.6000
-Lower Margin Z                    3.8010
 Lower Margin ASE (F-M)            0.1228
 Upper Margin ASE (F-M)            0.1526
+90% Lower Conf Limit              1.7774
+90% Upper Conf Limit              7.6072
+
+Two One-Sided Tests (TOST)
+
+Lower Margin Z                    3.8010
 Upper Margin Z                    2.5661
 Lower Margin Pr > Z               <.0001
 Upper Margin Pr < Z               0.9949
 Overall P-Value                   0.9949
-90% Lower Conf Limit              1.7774
-90% Upper Conf Limit              7.6072
 
 Sample Size = 50
                                       The FREQ Procedure

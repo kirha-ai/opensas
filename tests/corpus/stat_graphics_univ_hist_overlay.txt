@@ -1,0 +1,34 @@
+# corpus assertions
+svg-count 9
+svg-count-text 1 1 class="panel"
+svg-has 1 data-count="1" data-height="9.09090909
+svg-has 1 data-group="a"
+svg-has 1 data-count="6" data-height="54.5454545
+svg-has 1 data-group="b"
+svg-has 1 class="overlay-legend"
+svg-count-text 2 2 class="panel"
+svg-count-text 2 4 class="density"
+svg-has 2 data-group="u"
+svg-has 2 data-group="v"
+svg-has 2 >g = a</text>
+svg-has 2 >g = b</text>
+svg-count-text 3 2 class="panel"
+svg-has 3 data-barfill="a" style="fill:#829dc5"
+svg-has 3 data-barfill="b" style="fill:#d89883"
+svg-count-text 4 4 class="panel"
+svg-has 4 data-barfill="u" style="fill:#829dc5"
+svg-has 4 data-barfill="v" style="fill:#d89883"
+svg-count-text 5 0 data-barfill
+svg-count-text 5 2 class="statref"
+svg-has 5 class="statref" data-value="5.60909090
+svg-has 5 class="statref" data-value="7.8"
+svg-count-text 6 0 class="hang"
+svg-count-text 6 2 class="density"
+svg-count-text 7 1 class="panel"
+svg-count-text 7 0 data-group
+svg-count-text 7 0 data-barfill
+svg-count-text 7 5 class="bar"
+log-row WARNING: The BARFILL= option is ignored because the OVERLAY option is specified.
+log-row WARNING: The HANGING option is ignored because the OVERLAY option is specified.
+stderr-count 8 Path:       Univariate.x.Histogram.Histogram
+log-row Path: Univariate.x.Histogram

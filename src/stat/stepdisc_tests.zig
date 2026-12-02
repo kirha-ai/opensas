@@ -229,7 +229,7 @@ fn lastMessage(d: *const diag.Diagnostics) []const u8 {
 }
 
 test "STAT-STEPDISC-001 incomplete TYPE=CSSCP rows are SAS ERRORs, unequal N a WARNING" {
-    // Messages as in the SAS 9.4 run of 2026-11-29 (tests/corpus/
+    // Messages as in the SAS 9.4 run (tests/corpus/
     // stat_stepdisc_typed_errors.sas holds the first case end to end).
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

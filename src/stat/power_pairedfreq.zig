@@ -7,7 +7,7 @@
 //! parameterizations of p.7784 are converted to (p10, p01).
 //! Listing layout and fixed-element order (supplied options first in the
 //! internal order of p.7782, then defaults) follow a batched SAS 9.4 run of
-//! 26 scenarios (2026-11-29).
+//! 26 scenarios.
 //! ponytail: scenario lists, NFRACTIONAL with a supplied NPAIRS, OUTPUTORDER=, SIDES=1 with a zero
 //! effect, and NULLDISCPROPRATIO= with CONNOR/MIETTINEN stay loud.
 const std = @import("std");
@@ -412,7 +412,7 @@ fn field(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8, value
 
 test "STAT-POWER-013 McNemar exact and approximate power against SAS 9.4 and hand values" {
     const t = std.testing;
-    // SAS 9.4 (2026-11-29 batch, C01): p10 .15, p01 .45, N 80 -> 0.0366 / 0.936.
+    // SAS 9.4 (C01): p10 .15, p01 .45, N 80 -> 0.0366 / 0.936.
     const c01 = (Design{ .p10 = 0.15, .p01 = 0.45 }).exact(80);
     try t.expect(@abs(c01.actual - 0.0366) < 0.00005);
     try t.expect(@abs(c01.power - 0.936) < 0.0005);

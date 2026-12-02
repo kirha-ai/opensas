@@ -5,7 +5,7 @@
 //! kernel's domain stops (Low MSE `.` for DFE <= 4, `.` without error DF).
 //!
 //! Display rules, all from SAS 9.4 reference runs on invented data
-//! (2026-11-28, 40 random BY groups plus targeted cases):
+//! (40 random BY groups plus targeted cases):
 //! - Overall block: estimates and limits in BEST6., proportions in 2 decimals.
 //! - Noncentrality columns of the effect table share one decimal count per
 //!   column: the largest count any value needs to show 3 significant digits
@@ -51,7 +51,7 @@ fn interval(cx: proc.ProcCtx, f: f64, df: f64, dfe: f64) diag.Error![2]f64 {
 /// The shared kernel validates NC <= 1000; beyond it (an INT intercept test
 /// reaches 2395 in a SAS reference run) the same Poisson mixture is summed
 /// outward from its mode in log space, up to NC = 1E6. Larger is a gap:
-/// SAS 9.4 runs (2026-11-28) show the ANOVA limits equal FNONCT's, which
+/// SAS 9.4 runs show the ANOVA limits equal FNONCT's, which
 /// returns `.` once its Newton search fails; finite limits were seen up to
 /// 4.62E6 and `.` from 2.37E6 (df 1/20 lower) depending on DF and side, so
 /// the cutoff has no pinned rule.

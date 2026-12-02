@@ -3,7 +3,7 @@
    missing; one-parameter correlation-matrix title) and an empty input data
    set (log WARNING, no listing).
    Expected: the listing of this program from a SAS 9.4 (SAS/STAT 15.4) run
-   on 2026-11-29, title lines dropped. Data: the chapter's Getting Started
+  , title lines dropped. Data: the chapter's Getting Started
    enzyme sample or invented. */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

@@ -1,0 +1,7 @@
+# corpus assertions
+stderr-count 2 WARNING: Fisher's exact test cannot be computed when there are noninteger frequencies.
+stderr-count 1 WARNING: Exact p-values and confidence limits cannot be computed when there are noninteger frequencies.
+stderr-count 0 WARNING: PROC FREQ EXACT
+stderr-count 0 ERROR:
+stdout-count 2 Fisher's Exact Test
+stdout-count 1 Exact Conf Limits

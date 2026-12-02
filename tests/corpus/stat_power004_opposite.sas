@@ -1,5 +1,5 @@
 /* STAT-POWER-004: a one-sided ONECORR Fisher z test whose correlation is
-   against the alternative. SAS 9.4 (2026-11-29 run) prints the power (<.001),
+   against the alternative. SAS 9.4 prints the power (<.001),
    the Actual Alpha and the log WARNING "The effect is in the opposite
    direction from the alternative hypothesis in one of the scenarios in the
    output table."

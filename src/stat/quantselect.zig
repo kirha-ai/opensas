@@ -3,8 +3,8 @@
 //! pp.8467-8476 (PROC statement), 8476 (BY), 8491 (WEIGHT) and the Displayed
 //! Output section (Model Information, Number of Observations, Class Level
 //! Information, Dimensions). Table layouts and the Model Information rows
-//! were verified against the reference listing and a batched SAS 9.4 probe
-//! (2026-11-28): Weight row, Selection Method names, default SBC criteria,
+//! were verified against the reference listing and a batched SAS 9.4 probe:
+//! Weight row, Selection Method names, default SBC criteria,
 //! LASSO without a Select row, NONE without criteria, NOINT dimensions,
 //! missing-BY group, weight exclusion counts, NAMELEN= range.
 //!
