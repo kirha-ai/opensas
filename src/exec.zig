@@ -147,6 +147,10 @@ pub const Library = struct {
     arena: std.mem.Allocator,
     names: std.ArrayList([]const u8),
     sets: std.ArrayList(*Dataset),
+    /// GAP-sysinfometa: DATAn counter. A step that creates a data set without
+    /// naming it (`data;`, PROC RANK / STANDARD / TRANSPOSE without OUT=)
+    /// writes WORK.DATA1, DATA2, ... in SAS 9.4; the input is never replaced.
+    datan: usize = 0,
     /// Canonical(lowercased, WORK-stripped) member name → slot in names/sets. A
     /// verified cache: PROC DATASETS (proc.zig) mutates names/sets directly, so
     /// `slotOf` reindexes when the arrays shrink/grow (delete) and verifies every
@@ -174,6 +178,12 @@ pub const Library = struct {
     readonly_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
+
+    /// Next DATAn member name (see `datan`).
+    pub fn nextDataN(self: *Library) ![]const u8 {
+        self.datan += 1;
+        return std.fmt.allocPrint(self.arena, "DATA{d}", .{self.datan});
+    }
 
     pub fn init(arena: std.mem.Allocator) Library {
         return .{ .arena = arena, .names = .empty, .sets = .empty };
@@ -2588,10 +2598,16 @@ pub const Executor = struct {
             .call => |c| {
                 inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue" }) |f|
+                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
                     if (eqi(c.name, f)) return 200;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
+                // INPUT with a character informat of explicit width (SAS 9.4
+                // run: `input(sub,$1.)` is $1)
+                if (eqi(c.name, "input") and c.args.len == 2 and c.args[1] == .str) {
+                    const ps = format.parseSpec(c.args[1].str);
+                    return if (ps.is_char and ps.w > 0) ps.w else null;
+                }
                 if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
                     .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
                     .str => |spec| {
@@ -8761,6 +8777,12 @@ pub const Executor = struct {
         // override the inherited one (GH#31b).
         for (out.columns.items) |c| if (self.pdv.formatOf(c.name)) |f| out.setFormat(c.name, f);
         for (self.formats.items) |f| out.setFormat(f.name, f.fmt);
+        // GAP-sysinfometa: the removal form `format x;` rides as the "$."
+        // sentinel inside the step; the data set stores NO format (SAS 9.4:
+        // CONTENTS FORMAT blank, PROC COMPARE sees no format).
+        for (out.columns.items) |*c| if (c.format) |f| {
+            if (eqi(f, "$.") or eqi(f, ".")) c.format = null;
+        };
         for (out.columns.items) |c| if (self.lib.varLabel(c.name)) |l| out.setLabel(c.name, l);
         // INFORMAT / LABEL carried on the PDV var → output column metadata (EXEC-varattr).
         for (out.columns.items) |c| if (self.pdv.informatOf(c.name)) |inf| out.setInformat(c.name, inf);

@@ -2323,6 +2323,23 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             }
             ds.ds_type = try std.ascii.allocUpperString(a, opt_toks[i].text);
             i += 1;
+        } else if (eqiTok(key, "label")) {
+            // GAP-sysinfometa: LABEL='text' on an OUTPUT data set is the data
+            // set label (CONTENTS MEMLABEL, PROC COMPARE &SYSINFO bit 1). On
+            // an INPUT data set SAS 9.4 accepts it and changes nothing.
+            if (i >= opt_toks.len or opt_toks[i].tag != .string) {
+                try diags.report(.err, 0, "Invalid value for the LABEL= data set option; a quoted string is required.", .{});
+                if (input) {
+                    ds.rows = .empty;
+                    if (obs_out) |t| t.* = &.{};
+                }
+                return;
+            }
+            if (!input) {
+                const txt = std.mem.trimEnd(u8, opt_toks[i].text, " ");
+                ds.label = if (txt.len == 0) null else try a.dupe(u8, txt);
+            }
+            i += 1;
         } else {
             // BUG-wheredsoptswallow: a misspelled or unimplemented option used
             // to fall through this chain and vanish — `set d(wehre=(x>2))`
@@ -2663,7 +2680,7 @@ fn documentedDsoptGap(name: []const u8) bool {
     const words = [_][]const u8{
         "alter",   "bufno",      "bufsize",          "cntllev",   "compress", "dldmgaction",
         "encrypt", "encryptkey", "extendobscounter", "fileclose", "genmax",   "gennum",
-        "idxname", "idxwhere",   "label",             "obsbuf",    "outrep",   "pw",
+        "idxname", "idxwhere",   "obsbuf",    "outrep",   "pw",
         "pwreq",   "read",       "repempty",          "replace",   "reuse",    "sortedby",
         "sortseq", "spill",      "tobsno",            "type",      "whereup",  "write",
     };

@@ -1151,3 +1151,40 @@ these caused real regressions (see D-001).
   stat_univ_plots_class_page_gap.sas, stat_univ_plots_gaps.sas.
   [files: src/proc.zig, src/stat/univ_summary_plots.zig,
   src/stat/univ_distribution_plots.zig, src/stat/univ_distribution_statements.zig]
+- D-044 **OUTPUT DATA SET ATTRIBUTES AND CHARACTER LENGTHS FOLLOW SAS 9.4 M9
+  RUNS, NOT THE STORED VALUES** (2026-12-02, GAP-sysinfometa,
+  GAP-charlenunknown). PROC COMPARE reads label, type, format, informat and
+  length (&SYSINFO bits 1/2/4/8/16/32), so a producer that drops one makes a
+  comparison read lower than SAS. Rules pinned by running each program on
+  SAS 9.4 and comparing PROC CONTENTS OUT= line by line:
+  MEANS/SUMMARY OUTPUT: BY/CLASS/ID keep all attributes; every statistic takes
+  the analysis variable's label; MEAN STD STDERR MIN MAX RANGE SUM LCLM UCLM
+  MEDIAN Qn Pn QRANGE MODE also its format and informat, the others not.
+  TRANSPOSE: _NAME_/_LABEL_ labels, _LABEL_ $40 or longer, the VAR variables'
+  common format, COPY variables after BY and copied observation by observation.
+  RANK: copies keep attributes; "Rank for Variable x" / "Values of x Were
+  Replaced by Ranks". APPEND to a new BASE= copies label and type.
+  PROC DATASETS MODIFY stores `w.d` as `Fw.d` (the DATA step keeps the name
+  blank; COMPARE tells them apart). `format x;` leaves no format.
+  No OUT= (RANK, STANDARD, TRANSPOSE, `data;`) writes WORK.DATAn; the input is
+  never replaced.
+  ARRAY `$[w]`: an existing member keeps its length; a created one gets w,
+  else the longest existing member length, else 8; members are positioned at
+  the ARRAY statement.
+  PROC SQL computed columns: sqlExprLen in src/sql.zig lists the pinned
+  shapes; anything else stays unrecorded (PROC COMPARE then warns and sets
+  bit 16) — never guess a length from the stored values, a recorded length
+  truncates. A call on constants alone is folded by SAS
+  (`cats('CARDIAC',' DISORDERS')` is $16) and is not modelled.
+  NOT changed, seen in the same probes: SAS (VALIDVARNAME=ANY on the reference
+  server) names a TRANSPOSE ID column `1.50`, opensas `_1_50`; MEANS OUTPUT
+  with CLASS and no statistic, AUTOLABEL, WAYS/LEVELS, IDGROUP, the MEANS
+  LABEL statement, RANK FRACTION/NORMAL=, TABULATE/REPORT OUT=, FORMAT
+  CNTLOUT= SELECT and CREATE VIEW stay fail-loud; CONTENTS OUT= has 15 of
+  SAS's 41 columns; `max(calculated alias)` in PROC SQL returns missing.
+  Check: tests/corpus/procout_attrs_means.sas, procout_attrs_transpose.sas,
+  procout_attrs_rank_append.sas, procout_attrs_datastep.sas,
+  sql_computed_lengths.sas, array_char_lengths.sas, datan_no_out.sas (each
+  identical to the SAS 9.4 log lines).
+  [files: src/proc.zig, src/sql.zig, src/exec.zig, src/io.zig, src/parser.zig,
+  src/main.zig]

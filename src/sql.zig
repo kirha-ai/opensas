@@ -239,6 +239,199 @@ fn applyItemMods(cols: *std.ArrayList(OutCol), it: Item) void {
     if (it.length) |n| c.len = n;
 }
 
+/// GAP-charlenunknown: the length SAS 9.4 gives a computed character column,
+/// for the shapes pinned by SAS 9.4 M9 runs; null = not modelled (the column
+/// then carries no length and PROC COMPARE says so). Pinned: a literal is its
+/// own length (an empty one 1); a column its length; `a||b` the sum;
+/// SUBSTR/UPCASE/LOWCASE/STRIP/TRIM/LEFT/RIGHT/COMPRESS/TRANSLATE/PROPCASE/
+/// REVERSE/COMPBL/SCAN take the first argument's length; CAT/CATS/CATT/CATX/
+/// TRANWRD/IFC/QUOTE are 200; COALESCE is its longest argument; PUT and
+/// INPUT with an explicit width are that width (`put(x,5.1)` 5,
+/// `input(c,$2.)` 2); a CASE is its longest result. `prior` holds the output
+/// columns built so far, for `calculated alias`.
+fn sqlExprLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
+    if (toks.len == 0) return null;
+    // a `||` chain at depth 0: the sum of its operands
+    var depth: usize = 0;
+    var start: usize = 0;
+    var total: usize = 0;
+    var parts: usize = 0;
+    for (toks, 0..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth == 0) return null;
+            depth -= 1;
+        } else if (depth == 0 and tk.tag == .concat) {
+            total += sqlOperandLen(ds, prior, toks[start..i]) orelse return null;
+            parts += 1;
+            start = i + 1;
+        }
+    }
+    if (depth != 0) return null;
+    if (parts == 0) return sqlOperandLen(ds, prior, toks);
+    total += sqlOperandLen(ds, prior, toks[start..]) orelse return null;
+    return if (total <= pdv_mod.max_char_len) total else null;
+}
+
+fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?usize {
+    var toks = toks_in;
+    if (toks.len == 0) return null;
+    // `( expr )`
+    if (toks[0].tag == .lparen) {
+        if (sqlCloseParen(toks, 0) != toks.len - 1) return null;
+        return sqlExprLen(ds, prior, toks[1 .. toks.len - 1]);
+    }
+    if (toks.len == 1 and toks[0].tag == .string) return @max(toks[0].text.len, 1);
+    if (toks[0].tag != .name) return null;
+    if (tkKw(toks[0], "case")) return null; // a CASE inside an expression is not modelled
+    const calc = tkKw(toks[0], "calculated");
+    if (calc) toks = toks[1..];
+    if (toks.len == 0 or toks[0].tag != .name) return null;
+    // a column reference: `c`, or `t.c` as one token or as name . name
+    const is_ref = toks.len == 1 or (toks.len == 3 and toks[1].tag == .dot and toks[2].tag == .name);
+    if (is_ref) {
+        const nm = toks[toks.len - 1].text;
+        if (!calc) {
+            const j = if (toks.len == 1) resolveCol(ds, toks[0].text) else blk: {
+                for (ds.columns.items, 0..) |c, cj| {
+                    const dot = std.mem.indexOfScalar(u8, c.name, '.') orelse continue;
+                    if (eqi(c.name[0..dot], toks[0].text) and eqi(c.name[dot + 1 ..], nm)) break :blk @as(?usize, cj);
+                }
+                break :blk resolveCol(ds, nm);
+            };
+            if (j) |cj| {
+                const c = ds.columns.items[cj];
+                return if (c.type == .char) c.len else null;
+            }
+        }
+        if (toks.len != 1) return null;
+        // (a computed column's type is settled later, from its first value;
+        // its length is recorded only when the expression is character)
+        for (prior) |pc| if (eqi(pc.name, nm)) return pc.len;
+        return null;
+    }
+    // a function call spanning the whole operand
+    if (toks.len < 3 or toks[1].tag != .lparen or sqlCloseParen(toks, 1) != toks.len - 1) return null;
+    const fname = toks[0].text;
+    const args = toks[2 .. toks.len - 1];
+    const first_end = sqlArgEnd(args, 0);
+    inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+        if (eqi(fname, f)) return sqlExprLen(ds, prior, args[0..first_end]);
+    inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "ifc", "quote" }) |f|
+        if (eqi(fname, f)) {
+            // SAS evaluates a call on constants alone when it compiles the
+            // query, and the column is as long as that value
+            // (`cats('CARDIAC',' DISORDERS')` is $16): not modelled.
+            for (args) |tk| if (tk.tag == .name) return 200;
+            return null;
+        };
+    if (eqi(fname, "coalesce")) {
+        var best: usize = 0;
+        var a0: usize = 0;
+        while (a0 <= args.len) {
+            const e = sqlArgEnd(args, a0);
+            best = @max(best, sqlExprLen(ds, prior, args[a0..e]) orelse return null);
+            if (e >= args.len) break;
+            a0 = e + 1;
+        }
+        return best;
+    }
+    const is_put = eqi(fname, "put");
+    if ((is_put or eqi(fname, "input")) and first_end < args.len) {
+        // the format is `[$]name[w].[d]`, lexed as name/number/dot/dollar tokens
+        const ft = args[first_end + 1 ..];
+        if (ft.len == 0 or sqlArgEnd(ft, 0) != ft.len) return null;
+        if (!is_put and ft[0].tag != .dollar) return null; // a numeric informat makes a number
+        var w: usize = 0;
+        for (ft) |tk| switch (tk.tag) {
+            .dollar => {},
+            .dot => break,
+            .number => { // `5`, or `5.1` / `10.` lexed as one number
+                const dot = std.mem.indexOfScalar(u8, tk.text, '.') orelse tk.text.len;
+                w = std.fmt.parseInt(usize, tk.text[0..dot], 10) catch return null;
+                break;
+            },
+            .name => {
+                // trailing digits of the name are the width (`z5`, `date9`, `char3`)
+                var e = tk.text.len;
+                while (e > 0 and std.ascii.isDigit(tk.text[e - 1])) e -= 1;
+                if (e == 0) return null;
+                w = if (e < tk.text.len) (std.fmt.parseInt(usize, tk.text[e..], 10) catch return null) else 0;
+            },
+            else => return null,
+        };
+        return if (w > 0 and w <= pdv_mod.max_char_len) w else null;
+    }
+    return null;
+}
+
+/// A CASE body (the tokens between `case` and `end`): the longest THEN/ELSE
+/// result (every one must be known).
+fn sqlCaseLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
+    var best: ?usize = null;
+    var depth: usize = 0;
+    var res_start: ?usize = null;
+    for (toks, 0..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth == 0) return null;
+            depth -= 1;
+        }
+        if (tk.tag != .name) continue;
+        if (tkKw(tk, "case")) return null; // a nested CASE is not modelled
+        if (depth != 0) continue;
+        if (tkKw(tk, "when") or tkKw(tk, "else")) {
+            if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(ds, prior, toks[rs..i]) orelse return null);
+            res_start = if (tkKw(tk, "else")) i + 1 else null;
+        } else if (tkKw(tk, "then")) res_start = i + 1;
+    }
+    if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(ds, prior, toks[rs..]) orelse return null);
+    return best;
+}
+
+/// Index of the `)` matching the `(` at `open`, or toks.len when unbalanced.
+fn sqlCloseParen(toks: []const Token, open: usize) usize {
+    var depth: usize = 0;
+    for (toks[open..], open..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return toks.len;
+}
+
+/// End (exclusive) of the argument starting at `from`: the next depth-0 comma.
+fn sqlArgEnd(toks: []const Token, from: usize) usize {
+    var depth: usize = 0;
+    for (toks[from..], from..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 and tk.tag == .comma) return i;
+    }
+    return toks.len;
+}
+
+/// Record the SAS length of the computed column just appended to `cols`
+/// (sqlExprLen); a pass-through column already has its source length, and an
+/// explicit `length=` (applyItemMods, run next) overrides.
+fn setComputedLen(cols: *std.ArrayList(OutCol), ds: *Dataset, it: Item) void {
+    if (cols.items.len == 0) return;
+    const c = &cols.items[cols.items.len - 1];
+    if (c.len != null) return;
+    const prior = cols.items[0 .. cols.items.len - 1];
+    if (it.case_toks) |ct| {
+        c.len = sqlCaseLen(ds, prior, ct);
+    } else if (it.expr_toks) |et| {
+        c.len = sqlExprLen(ds, prior, et);
+    } else if (it.agg == .min or it.agg == .max) {
+        // MIN/MAX of a character argument keeps the argument's length
+        if (it.agg_arg) |at| {
+            c.len = sqlExprLen(ds, prior, at);
+        } else if (it.col) |cn| if (resolveCol(ds, cn)) |j| {
+            if (ds.columns.items[j].type == .char) c.len = ds.columns.items[j].len;
+        };
+    }
+}
+
 fn addResultCols(diags: *diag.Diagnostics, ds: *Dataset, cols: []const OutCol) !void {
     for (cols) |c| {
         if (pdv_mod.createNameTooLong(c.name)) {
@@ -1148,6 +1341,17 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     };
     i += 1;
+    // GAP-sysinfometa: `create table t(label='…' drop=…) as select …` — data
+    // set options on the created table. A `(` here that is not followed by AS
+    // is the column-definition list handled below.
+    var out_opts: ?[]const Token = null;
+    if (atTag(stmt, i, .lparen)) {
+        var j = i;
+        if (captureDsOpts(stmt, &j)) |ot| if (atKw(stmt, j, "as")) {
+            out_opts = ot;
+            i = j;
+        };
+    }
     if (atKw(stmt, i, "as")) {
         i += 1;
         const res = applyOutobs((try execSelect(arena, lib, diags, stmt[i..])) orelse return); // OUTOBS= caps written rows (F2)
@@ -1155,6 +1359,7 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         ds.* = Dataset.init(arena, name);
         try addResultCols(diags, ds, res.cols); // GH#49: carry attached formats
         for (res.rows) |row| try ds.appendRow(row);
+        if (out_opts) |ot| try io.applyDatasetOptions(arena, ds, ot, diags, false);
         try lib.put(name, ds);
         return;
     }
@@ -3761,6 +3966,13 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
     // exprHasAgg skips a nested `(select …)` — its aggregates are its own.
     if (exprHasAgg(arg))
         return diags.fail(error.ParseError, if (arg.len > 0) arg[0].line else 0, "PROC SQL: Summary functions nested in this fashion are not supported.", .{});
+    // GAP-charlenunknown probe: `max(calculated alias)` is valid SAS (the
+    // aggregate of the computed column); the alias is not bound here, so the
+    // fold used to return missing at rc 0. Loud until it is implemented.
+    if (hasCalc(arg)) {
+        diag.markGap();
+        return diags.fail(error.ParseError, if (arg.len > 0) arg[0].line else 0, "PROC SQL: CALCULATED inside a summary function is not supported", .{});
+    }
     const vals = try arena.alloc(Value, grp.len);
     var missing = Value.missing;
     // `sum(case when … end)` (or any aggregate over a CASE): the DATA-step expression
@@ -5327,6 +5539,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             (if (rows.items[0][k] == .num) .num else .char)
         else if (it.case_toks) |ct| caseResultType(ct) else .num;
         try cols.append(arena, if (src) |s| passCol(names[k], s) else .{ .name = names[k], .type = ty });
+        setComputedLen(&cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -5987,6 +6200,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const sc = ds.columns.items[j]; // GH#49: a grouped pass-through column keeps its source format
             try cols.append(arena, passCol(it.alias orelse unqualify(it.col.?), sc));
         }
+        setComputedLen(&cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -6203,6 +6417,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const sc = ds.columns.items[j];
             try cols.append(arena, passCol(it.alias orelse unqualify(it.col.?), sc));
         }
+        setComputedLen(&cols, ds, it);
         applyItemMods(&cols, it);
     }
 

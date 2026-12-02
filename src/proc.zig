@@ -2868,7 +2868,12 @@ pub fn valStr(v: Value) []const u8 {
 fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, wcol: ?usize, icols: []const usize, out_stats: []const OutStat, nway: bool, emit_meta: bool, vardef: VarDef, order: GroupOrder, descending: bool, alpha: f64, fmt_levels: []const FmtLevels) !void {
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
-    for (bycols) |ci| try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+    // GAP-sysinfometa (SAS 9.4 runs): BY, CLASS and ID variables keep their
+    // length, label, format and informat in the OUTPUT data set.
+    for (bycols) |ci| {
+        try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+        copyColAttrs(&o.columns.items[o.columns.items.len - 1], ds.columns.items[ci]);
+    }
     // NOTE-freqfmtoutraw: a FORMAT-grouped class col arrives REWRITTEN to label
     // strings (groupFormats). SAS stores the RAW value with the format ATTACHED
     // (the proc must not change the column's TYPE because it carries a format —
@@ -2882,9 +2887,14 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         cty[k] = if (fl) |f| f.ty else src.type;
         try meansOutCol(diags, o, oname, src.name, cty[k]);
         const spec = if (fl) |f| f.spec else src.format;
-        if (spec) |s| o.columns.items[o.columns.items.len - 1].format = s;
+        const oc = &o.columns.items[o.columns.items.len - 1];
+        copyColAttrs(oc, src);
+        oc.format = spec;
     }
-    for (icols) |ci| try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+    for (icols) |ci| {
+        try meansOutCol(diags, o, oname, ds.columns.items[ci].name, ds.columns.items[ci].type);
+        copyColAttrs(&o.columns.items[o.columns.items.len - 1], ds.columns.items[ci]);
+    }
     const has_class = ccols.len > 0;
     // MEANS/SUMMARY ALWAYS add _TYPE_/_FREQ_ (0 / obs-per-group with no CLASS) so a
     // downstream _FREQ_/merge finds them (BUG-meansbytypefreq); UNIVARIATE does not.
@@ -2892,7 +2902,19 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         try meansOutCol(diags, o, oname, "_TYPE_", .num);
         try meansOutCol(diags, o, oname, "_FREQ_", .num);
     }
-    for (out_stats) |os| try meansOutCol(diags, o, oname, os.name, .num);
+    // GAP-sysinfometa (SAS 9.4 runs, all 31 OUTPUT statistics): every
+    // statistic column takes the analysis variable's label; those expressed
+    // in the variable's own units also take its format and informat.
+    for (out_stats) |os| {
+        try meansOutCol(diags, o, oname, os.name, .num);
+        const src = ds.columns.items[os.acol];
+        const oc = &o.columns.items[o.columns.items.len - 1];
+        oc.label = src.label;
+        if (statKeepsFormat(os.stat)) {
+            oc.format = src.format;
+            oc.informat = src.informat;
+        }
+    }
     const meta: usize = if (emit_meta) 2 else 0;
     const nid = icols.len;
     const ncol = bycols.len + ccols.len + nid + meta + out_stats.len;
@@ -2963,6 +2985,25 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     try lib.put(oname, o);
 }
 
+/// Copy `src`'s length, label, format and informat onto `dst`.
+fn copyColAttrs(dst: *Column, src: Column) void {
+    dst.len = src.len;
+    dst.label = src.label;
+    dst.format = src.format;
+    dst.informat = src.informat;
+}
+
+/// MEANS OUTPUT statistics that carry the analysis variable's format and
+/// informat (SAS 9.4 M9 run over every OUTPUT keyword): the ones in the
+/// variable's units. N, NMISS, SUMWGT, VAR, CV, CSS, USS, SKEW, KURT, T and
+/// PROBT carry the label only.
+fn statKeepsFormat(k: StatKind) bool {
+    return switch (k) {
+        .n, .nmiss, .sumwgt, .var_, .cv, .css, .uss, .skewness, .kurtosis, .t, .probt => false,
+        else => true,
+    };
+}
+
 /// Add one OUTPUT column, failing LOUD on a duplicate name — a second same-named
 /// column builds a structurally broken dataset (BUG-meansoutdupname; mirrors the
 /// PROC SQL CREATE TABLE dup guard).
@@ -2998,9 +3039,9 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     o.* = Dataset.init(arena, oname);
     for (bycols) |ci| {
         const oi = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
-        // GH#68: a BY/CLASS variable keeps its length in the OUTPUT data set
-        // (SAS 9.4: class var $7 → $7), and _STAT_ is $8.
-        o.columns.items[oi].len = ds.columns.items[ci].len;
+        // GH#68, GAP-sysinfometa: a BY variable keeps its length, label,
+        // format and informat in the OUTPUT data set, and _STAT_ is $8.
+        copyColAttrs(&o.columns.items[oi], ds.columns.items[ci]);
     }
     _ = try o.addColumn("_TYPE_", .num);
     _ = try o.addColumn("_FREQ_", .num);
@@ -3011,7 +3052,15 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     // COMPARE reads both (SYSINFO 1 + 2 against a DATA-step or SQL copy).
     o.ds_type = "SUMMARY";
     o.label = "SUMMARY STATISTICS";
-    for (acols) |ci| _ = try o.addColumn(ds.columns.items[ci].name, .num);
+    // GAP-sysinfometa (SAS 9.4 run): the analysis variables keep their label,
+    // format and informat in the _STAT_ form.
+    for (acols) |ci| {
+        const src = ds.columns.items[ci];
+        const oi = try o.addColumn(src.name, .num);
+        o.columns.items[oi].label = src.label;
+        o.columns.items[oi].format = src.format;
+        o.columns.items[oi].informat = src.informat;
+    }
     const ncol = bycols.len + 3 + acols.len;
 
     const bygroups = if (bycols.len > 0) try collectGroups(arena, ds, bycols) else blk: {
@@ -3256,10 +3305,8 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
         return;
     };
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-transposeinputopts)
-    const oname = out_name orelse {
-        unsupported("PROC TRANSPOSE: OUT= required");
-        return;
-    };
+    // No OUT=: SAS 9.4 writes DATAn (run: DATA3 after a RANK and a STANDARD).
+    const oname = out_name orelse try lib.nextDataN();
 
     var byIdx: std.ArrayList(usize) = .empty;
     const pb = try decodeProcBy(arena, bys.items); // GAP-procbydescending: clean names + directions
@@ -3386,21 +3433,56 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
     out.* = Dataset.init(arena, oname);
     for (byIdx.items) |bx| {
         const oi = try out.addColumn(ds.columns.items[bx].name, ds.columns.items[bx].type);
-        out.columns.items[oi].len = ds.columns.items[bx].len; // GH#68: BY variables keep their length
+        copyColAttrs(&out.columns.items[oi], ds.columns.items[bx]); // GH#68, GAP-sysinfometa: BY variables keep their attributes
+    }
+    // COPY variables follow the BY variables (SAS 9.4 run: grp d sub _NAME_
+    // _LABEL_ COL1 ...), with their attributes.
+    for (copyIdx.items) |cix| {
+        const oi = try out.addColumn(ds.columns.items[cix].name, ds.columns.items[cix].type);
+        copyColAttrs(&out.columns.items[oi], ds.columns.items[cix]);
     }
     {
         // GH#68: the name column is $8, or as long as the longest transposed
         // variable name (SAS 9.4: `var n id` → 8; a 25-character name → 25).
         var name_len: usize = 8;
         for (varIdx.items) |vx| name_len = @max(name_len, ds.columns.items[vx].name.len);
-        out.columns.items[try out.addColumn(name_col, .char)].len = name_len;
+        const nc = &out.columns.items[try out.addColumn(name_col, .char)];
+        nc.len = name_len;
+        nc.label = "NAME OF FORMER VARIABLE";
     }
-    if (any_label) _ = try out.addColumn(label_col, .char);
+    if (any_label) {
+        // GAP-sysinfometa (SAS 9.4 runs): $40, or as long as the longest label.
+        var label_len: usize = 40;
+        for (varIdx.items) |vx| if (ds.columns.items[vx].label) |l| {
+            label_len = @max(label_len, l.len);
+        };
+        const lc = &out.columns.items[try out.addColumn(label_col, .char)];
+        lc.len = label_len;
+        lc.label = "LABEL OF FORMER VARIABLE";
+    }
+    // GAP-sysinfometa (SAS 9.4 runs): the transposed columns carry the VAR
+    // variables' format when all of them have the same one (x 8.2 + y 8.2 ->
+    // 8.2; x 8.2 + y none -> none; never the informat or label), and a
+    // character column is as long as the longest VAR variable.
+    var val_fmt: ?[]const u8 = ds.columns.items[varIdx.items[0]].format;
+    var val_len: ?usize = 0;
+    for (varIdx.items) |vx| {
+        const vc = ds.columns.items[vx];
+        if (!compFmtEql(val_fmt, vc.format)) val_fmt = null;
+        if (val_type == .char) {
+            val_len = if (val_len != null and vc.len != null) @max(val_len.?, vc.len.?) else null;
+        } else {
+            // numeric: the longest storage length (`length n4 4 n5 5` -> 5), 8 by default
+            val_len = @max(val_len.?, vc.len orelse 8);
+        }
+    }
+    if (val_type == .num and val_len.? >= 8) val_len = null;
     for (val_names.items, 0..) |vn, k| {
         const ci = try out.addColumn(vn, val_type);
         if (k < val_labels.items.len) out.columns.items[ci].label = val_labels.items[k];
+        out.columns.items[ci].format = val_fmt;
+        out.columns.items[ci].len = val_len;
     }
-    for (copyIdx.items) |cix| _ = try out.addColumn(ds.columns.items[cix].name, ds.columns.items[cix].type);
 
     const nby = byIdx.items.len;
     const ncopy = copyIdx.items.len;
@@ -3424,19 +3506,33 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
                     return diags.fail(error.ParseError, 0, "PROC TRANSPOSE: The ID value \"{s}\" occurs twice in the same BY group.", .{txt});
             }
         }
-        for (varIdx.items) |vi| {
-            const cells = try arena.alloc(Value, nby + 1 + nlabel + ncol + ncopy);
+        // COPY (SAS 9.4 runs): the k-th output row of a BY group carries the
+        // COPY values of the group's k-th observation, so the group has as
+        // many rows as the longer of the VAR list and its observations; rows
+        // past the VAR list have a blank _NAME_ and missing values, rows past
+        // the observations missing COPY values.
+        const off = nby + ncopy;
+        const nobs_g = g[1] - g[0];
+        const nrows = if (ncopy > 0) @max(varIdx.items.len, nobs_g) else varIdx.items.len;
+        for (0..nrows) |j| {
+            const cells = try arena.alloc(Value, off + 1 + nlabel + ncol);
             // A 0-row input (e.g. a where= that matched nothing) is one empty
-            // group [0,0): there is no first obs to source BY/COPY values from.
-            // Emit missings — the same row the no-COPY empty case already emits —
-            // never index row 0 of an empty table (BUG-transposecopyempty).
+            // group [0,0): there is no first obs to source BY values from.
+            // Emit missings, never index row 0 of an empty table
+            // (BUG-transposecopyempty).
             const first: ?usize = if (g[0] < g[1]) g[0] else null;
             for (byIdx.items, 0..) |bx, bi| cells[bi] = if (first) |f| rows[f][bx] else missingOf(ds.columns.items[bx].type);
-            cells[nby] = .{ .str = ds.columns.items[vi].name }; // _NAME_
-            if (any_label) cells[nby + 1] = if (ds.columns.items[vi].label) |l| .{ .str = l } else missingOf(.char); // _LABEL_ (blank when that var has none)
-            for (0..ncol) |k| cells[nby + 1 + nlabel + k] = missingOf(val_type);
-            // COPY value: first obs of the BY group, same on every output row.
-            for (copyIdx.items, 0..) |cix, ci| cells[nby + 1 + nlabel + ncol + ci] = if (first) |f| rows[f][cix] else missingOf(ds.columns.items[cix].type);
+            for (copyIdx.items, 0..) |cix, ci| cells[nby + ci] = if (j < nobs_g) rows[g[0] + j][cix] else missingOf(ds.columns.items[cix].type);
+            for (0..ncol) |k| cells[off + 1 + nlabel + k] = missingOf(val_type);
+            if (j >= varIdx.items.len) {
+                cells[off] = missingOf(.char);
+                if (any_label) cells[off + 1] = missingOf(.char);
+                try out.appendRow(cells);
+                continue;
+            }
+            const vi = varIdx.items[j];
+            cells[off] = .{ .str = ds.columns.items[vi].name }; // _NAME_
+            if (any_label) cells[off + 1] = if (ds.columns.items[vi].label) |l| .{ .str = l } else missingOf(.char); // _LABEL_ (blank when that var has none)
             var r = g[0];
             while (r < g[1]) : (r += 1) {
                 // The lookup name must be decorated EXACTLY as in val_names above —
@@ -3448,7 +3544,7 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
                     name_index.get(try std.ascii.allocLowerString(arena, try transIdName(arena, prefix, prefix_set, suffix, delimiter, ds.columns.items, rows[r], idIdx.items))) orelse (r - g[0])
                 else
                     (r - g[0]);
-                cells[nby + 1 + nlabel + pos] = rows[r][vi];
+                cells[off + 1 + nlabel + pos] = rows[r][vi];
             }
             try out.appendRow(cells);
         }
@@ -5547,8 +5643,8 @@ fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
 // `proc rank data=IN out=OUT [descending] [groups=k] [ties=mean|low|high|dense];
 //    [by b…;] var v1 v2 …; [ranks r1 r2 …;] run;`
 // Ranks each VAR variable across observations (within BY groups), writing the
-// rank to the matching RANKS variable — or replacing the VAR value in-place when
-// no RANKS statement is given. GROUPS=k buckets into quantile groups 0..k-1
+// rank to the matching RANKS variable — or replacing the VAR value when
+// no RANKS statement is given. No OUT= writes WORK.DATAn. GROUPS=k buckets into quantile groups 0..k-1
 // (deciles/quartiles). ponytail: no PARTIAL, no per-var DESCENDING — the common
 // quantile-grouping shape. The unimplemented score options (FRACTION/PERCENT/
 // NPLUS1/NORMAL=/SAVAGE) and an unrecognized TIES= ParseError instead of silently
@@ -5667,14 +5763,34 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     // output = a copy of the input, plus a RANKS column per ranks name (else the
     // rank replaces the VAR value in place).
     const use_ranks = ranks.items.len > 0;
-    const oname = out_name orelse ds.name;
+    // GAP-sysinfometa: no OUT= writes DATAn and leaves the input as it was
+    // (SAS 9.4 run); it used to replace the input with its ranks.
+    const oname = out_name orelse try lib.nextDataN();
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
     const ncin = ds.columns.items.len;
-    for (ds.columns.items) |c| _ = try o.addColumn(c.name, c.type);
-    if (use_ranks) {
-        for (ranks.items) |rn| _ = try o.addColumn(rn, .num);
+    // GAP-sysinfometa (SAS 9.4 runs): the copied variables keep their length,
+    // label, format and informat. A RANKS variable is labelled "Rank for
+    // Variable x"; without RANKS the ranked variable loses its format and
+    // informat and is labelled "Values of x Were Replaced by Ranks" (x as the
+    // data set spells it).
+    for (ds.columns.items) |c| _ = try o.addColumnLike(c.name, c);
+    for (vars.items, 0..) |vn, k| {
+        const vidx = ds.indexOf(vn) orelse continue;
+        const dn = ds.columns.items[vidx].name;
+        if (use_ranks) {
+            if (k >= ranks.items.len) break;
+            const ri = try o.addColumn(ranks.items[k], .num);
+            o.columns.items[ri].label = try std.fmt.allocPrint(arena, "Rank for Variable {s}", .{dn});
+        } else {
+            o.columns.items[vidx].format = null;
+            o.columns.items[vidx].informat = null;
+            o.columns.items[vidx].label = try std.fmt.allocPrint(arena, "Values of {s} Were Replaced by Ranks", .{dn});
+        }
     }
+    if (use_ranks) for (ranks.items[@min(vars.items.len, ranks.items.len)..]) |rn| {
+        _ = try o.addColumn(rn, .num);
+    };
     const ncout = ncin + (if (use_ranks) ranks.items.len else 0);
 
     const cells = try arena.alloc([]Value, ds.rows.items.len);
@@ -5754,8 +5870,7 @@ fn rankRange(arena: std.mem.Allocator, ds: *Dataset, start: usize, end: usize, v
 // imputes the sample mean (the clinical mean-imputation idiom, BUG-stdnodefault).
 // Explicit MEAN=0 STD=1 → z-scores (GAP-procstandard). REPLACE
 // fills a missing cell with the target mean; without it missing stays missing
-// (special missings preserved). No OUT= → replace the input dataset (the RANK
-// convention). A BY group whose sample std is 0 or undefined (constant column /
+// (special missings preserved). No OUT= → WORK.DATAn (SAS 9.4 run). A BY group whose sample std is 0 or undefined (constant column /
 // n<2) maps every non-missing value to the target mean — (x−μ)=0 for all of them.
 // ponytail: VARDEF=/FREQ/WEIGHT/PRINT and unknown options/statements fail LOUD
 // at parse rather than being silently swallowed.
@@ -5899,7 +6014,9 @@ pub fn runStandard(cx: ProcCtx, toks: []const Token) diag.Error!void {
         return;
     }
 
-    const oname = out_name orelse ds.name;
+    // GAP-sysinfometa: no OUT= writes DATAn and leaves the input as it was
+    // (SAS 9.4 run); it used to replace the input.
+    const oname = out_name orelse try lib.nextDataN();
     const o = try dupDataset(arena, ds);
     o.name = oname;
     // mutable row copies — the dup shares ds's const row slices
@@ -6098,25 +6215,34 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         const dot = std.mem.indexOfScalar(u8, full, '.');
         const libref = try std.ascii.allocUpperString(arena, if (dot) |d| full[0..d] else "work");
         const member = try std.ascii.allocUpperString(arena, if (dot) |d| full[d + 1 ..] else full);
-        _ = try o.addColumn("LIBNAME", .char);
-        _ = try o.addColumn("MEMNAME", .char);
-        _ = try o.addColumn("MEMLABEL", .char);
-        _ = try o.addColumn("TYPEMEM", .char);
-        _ = try o.addColumn("NAME", .char);
-        _ = try o.addColumn("TYPE", .num); // 1 = numeric, 2 = character (SAS codes)
-        _ = try o.addColumn("LENGTH", .num);
-        _ = try o.addColumn("VARNUM", .num);
-        _ = try o.addColumn("LABEL", .char);
-        // FORMAT holds the uppercase format NAME only ($ kept for char formats),
-        // with the width/decimals split out into FORMATL/FORMATD, as SAS emits
-        // (BUG-contentsfmtcol). INFORMAT/INFORML/INFORMD are the read-side twins,
-        // built the same way from the column's informat (NOTE-contentsinformat).
-        _ = try o.addColumn("FORMAT", .char);
-        _ = try o.addColumn("FORMATL", .num);
-        _ = try o.addColumn("FORMATD", .num);
-        _ = try o.addColumn("INFORMAT", .char);
-        _ = try o.addColumn("INFORML", .num);
-        _ = try o.addColumn("INFORMD", .num);
+        // GAP-charlenunknown: lengths and labels as SAS 9.4 M9 writes them.
+        const ContCol = struct { n: []const u8, len: ?usize, l: []const u8 };
+        const cont_cols = [_]ContCol{
+            .{ .n = "LIBNAME", .len = 8, .l = "Library Name" },
+            .{ .n = "MEMNAME", .len = 32, .l = "Library Member Name" },
+            .{ .n = "MEMLABEL", .len = 256, .l = "Data Set Label" },
+            .{ .n = "TYPEMEM", .len = 8, .l = "Special Data Set Type (From TYPE=)" },
+            .{ .n = "NAME", .len = 32, .l = "Variable Name" },
+            .{ .n = "TYPE", .len = null, .l = "Variable Type" }, // 1 = numeric, 2 = character (SAS codes)
+            .{ .n = "LENGTH", .len = null, .l = "Variable Length" },
+            .{ .n = "VARNUM", .len = null, .l = "Variable Number" },
+            .{ .n = "LABEL", .len = 256, .l = "Variable Label" },
+            // FORMAT holds the uppercase format NAME only ($ kept for char formats),
+            // with the width/decimals split out into FORMATL/FORMATD, as SAS emits
+            // (BUG-contentsfmtcol). INFORMAT/INFORML/INFORMD are the read-side twins,
+            // built the same way from the column's informat (NOTE-contentsinformat).
+            .{ .n = "FORMAT", .len = 32, .l = "Variable Format" },
+            .{ .n = "FORMATL", .len = null, .l = "Format Length" },
+            .{ .n = "FORMATD", .len = null, .l = "Number of Format Decimals" },
+            .{ .n = "INFORMAT", .len = 32, .l = "Variable Informat" },
+            .{ .n = "INFORML", .len = null, .l = "Informat Length" },
+            .{ .n = "INFORMD", .len = null, .l = "Number of Informat Decimals" },
+        };
+        for (cont_cols) |cc| {
+            const oi = try o.addColumn(cc.n, if (cc.len != null) .char else .num);
+            o.columns.items[oi].len = cc.len;
+            o.columns.items[oi].label = cc.l;
+        }
         for (ds.columns.items, 0..) |c, ci| {
             const is_num = c.type == .num;
             const spec = if (c.format) |f| format.parseSpec(f) else format.Spec{};
@@ -6529,6 +6655,8 @@ fn appendTarget(cx: ProcCtx, bn: []const u8, data: *const Dataset) diag.Error!*D
     const fresh = try cx.arena.create(Dataset);
     fresh.* = Dataset.init(cx.arena, bn);
     for (data.columns.items) |c| _ = try fresh.addColumnLike(c.name, c);
+    fresh.label = data.label; // GAP-sysinfometa: SAS 9.4 copies the data set label and type to a new BASE=
+    fresh.ds_type = data.ds_type;
     return fresh;
 }
 
@@ -6699,6 +6827,15 @@ pub fn runAppend(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const base = try appendTarget(cx, bn, data);
 
     try appendRows(cx, "PROC APPEND", bn, base, data, force, toks[1].line);
+}
+
+/// GAP-sysinfometa: PROC DATASETS MODIFY stores a nameless numeric `w.d`
+/// format or informat under its name F (SAS 9.4 run: `format y 6.1; informat
+/// y 6.1;` -> CONTENTS F6.1 / F6.1), where the DATA step FORMAT statement
+/// keeps the name blank. PROC COMPARE tells the two apart (&SYSINFO bit 8).
+fn namedWd(arena: std.mem.Allocator, spec: []const u8) ![]const u8 {
+    if (spec.len == 0 or !std.ascii.isDigit(spec[0])) return spec;
+    return std.fmt.allocPrint(arena, "F{s}", .{spec});
 }
 
 /// Join a format-spec token run (`8` `.` → "8.", `date9` `.` → "date9.") into one
@@ -6974,7 +7111,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     } else continue;
                     break;
                 }
-                const spec: ?[]const u8 = if (fs < stmt.len) try joinFmt(arena, stmt[fs..]) else null;
+                const spec: ?[]const u8 = if (fs < stmt.len) try namedWd(arena, try joinFmt(arena, stmt[fs..])) else null;
                 var k: usize = 1;
                 while (k < fs) : (k += 1) {
                     if (stmt[k].tag != .name) continue;
@@ -7022,7 +7159,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     } else continue;
                     break;
                 }
-                const spec: ?[]const u8 = if (fs < stmt.len) try joinFmt(arena, stmt[fs..]) else null;
+                const spec: ?[]const u8 = if (fs < stmt.len) try namedWd(arena, try joinFmt(arena, stmt[fs..])) else null;
                 var k: usize = 1;
                 while (k < fs) : (k += 1) {
                     if (stmt[k].tag != .name) continue;
@@ -10216,7 +10353,7 @@ fn isContentsGapOption(kw: []const u8) bool {
 /// OUTPERCENT is the documented name opensas only accepts under its OUTPCT
 /// alias — valid SAS, so a gap here; C= is the documented COMPARE= alias.
 fn isCompareGapOption(kw: []const u8) bool {
-    inline for (.{ "allobs", "allstats", "allvars", "briefsummary", "c", "error", "fuzz", "list", "listbase", "listbaseobs", "listbasevar", "listcomp", "listcompobs", "listcompvar", "listequalvar", "listobs", "listvar", "nodate", "nomissbase", "nomisscomp", "nomissing", "nomiss", "note", "outall", "outpercent", "outstats", "stats", "warning" }) |opt|
+    inline for (.{ "allobs", "allstats", "allvars", "briefsummary", "c", "error", "fuzz", "list", "listbase", "listbaseobs", "listbasevar", "listcomp", "listcompobs", "listcompvar", "listequalvar", "listobs", "listvar", "nodate", "nomissbase", "nomisscomp", "nomissing", "nomiss", "note", "outstats", "stats", "warning" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -11409,8 +11546,8 @@ test "PROC DATASETS MODIFY: RENAME-to-existing fails loud; multi-var FORMAT appl
         const toks = try lex.tokenize(a, "proc datasets lib=work nolist; modify m; format a b 8.2; quit;", &diags);
         try runDatasets(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         const ds = lib.find("m").?;
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("a").?].format.?);
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("b").?].format.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("a").?].format.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("b").?].format.?);
     }
     // (2) bare `format a b;` (no spec) still STRIPS both.
     {
@@ -11586,8 +11723,8 @@ test "PROC DATASETS MODIFY: the INFORMAT statement sets/strips informats (GAP-da
         const toks = try lex.tokenize(a, "proc datasets lib=work nolist; modify m; informat a b 8.2; informat c $2.; quit;", &diags);
         try runDatasets(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         const ds = lib.find("m").?;
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("a").?].informat.?);
-        try t.expectEqualStrings("8.2", ds.columns.items[ds.indexOf("b").?].informat.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("a").?].informat.?);
+        try t.expectEqualStrings("F8.2", ds.columns.items[ds.indexOf("b").?].informat.?);
         try t.expectEqualStrings("$2.", ds.columns.items[ds.indexOf("c").?].informat.?);
         try t.expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), diags.hasErrors()));
     }
@@ -15497,7 +15634,7 @@ test "proc transpose: BY groups, ragged group padded with missing" {
     try t.expect(w.row(1)[3].isMissing()); // v2 padded missing
 }
 
-test "BUG-transposecopy: COPY var carried through from first obs of each BY group" {
+test "BUG-transposecopy: COPY vars follow BY and are copied observation by observation" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -15511,7 +15648,7 @@ test "BUG-transposecopy: COPY var carried through from first obs of each BY grou
     _ = try ds.addColumn("keepme", .num);
     _ = try ds.addColumn("site", .char);
     try ds.appendRow(&.{ numV(1), numV(10), numV(999), strV("A") });
-    try ds.appendRow(&.{ numV(1), numV(20), numV(888), strV("A") }); // later-obs COPY values ignored
+    try ds.appendRow(&.{ numV(1), numV(20), numV(888), strV("A") });
     try ds.appendRow(&.{ numV(2), numV(30), numV(777), strV("B") });
     try lib.put("have", ds);
 
@@ -15519,14 +15656,23 @@ test "BUG-transposecopy: COPY var carried through from first obs of each BY grou
     try runTranspose(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
 
     const w = lib.find("w").?;
-    // columns: g, _NAME_, v1, v2, keepme, site (COPY after the transposed values)
+    // SAS 9.4 (tests/corpus/transpose_copy.sas, procout_attrs_transpose.sas):
+    // columns g, keepme, site, _NAME_, v1, v2; g=1 has two observations and
+    // one VAR variable, so it gets a second row carrying the second
+    // observation's COPY values with a blank _NAME_ and missing values.
     try t.expectEqual(@as(usize, 6), w.columns.items.len);
-    try t.expectEqualStrings("keepme", w.columns.items[4].name);
-    try t.expectEqualStrings("site", w.columns.items[5].name);
-    try t.expectEqual(@as(f64, 999), w.row(0)[4].num); // first obs of g=1
-    try t.expectEqualStrings("A", w.row(0)[5].str);
-    try t.expectEqual(@as(f64, 777), w.row(1)[4].num); // first obs of g=2
-    try t.expectEqualStrings("B", w.row(1)[5].str);
+    try t.expectEqualStrings("keepme", w.columns.items[1].name);
+    try t.expectEqualStrings("site", w.columns.items[2].name);
+    try t.expectEqualStrings("_NAME_", w.columns.items[3].name);
+    try t.expectEqual(@as(usize, 3), w.rowCount());
+    try t.expectEqual(@as(f64, 999), w.row(0)[1].num);
+    try t.expectEqualStrings("x", w.row(0)[3].str);
+    try t.expectEqual(@as(f64, 20), w.row(0)[5].num);
+    try t.expectEqual(@as(f64, 888), w.row(1)[1].num);
+    try t.expectEqualStrings("", w.row(1)[3].str);
+    try t.expect(w.row(1)[4].isMissing());
+    try t.expectEqual(@as(f64, 777), w.row(2)[1].num);
+    try t.expectEqualStrings("B", w.row(2)[2].str);
 
     // Unknown COPY variable fails loud, never silently dropped.
     var diags2 = diag.Diagnostics.init(a);

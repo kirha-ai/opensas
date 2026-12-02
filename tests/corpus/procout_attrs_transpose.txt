@@ -1,0 +1,205 @@
+DS t1 label=[] type=[]
+V t1 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t1 2 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t1 3 COL1 1 8 f=0.0 i=0.0 l=[]
+V t1 4 COL2 1 8 f=0.0 i=0.0 l=[]
+V t1 5 COL3 1 8 f=0.0 i=0.0 l=[]
+V t1 6 COL4 1 8 f=0.0 i=0.0 l=[]
+V t1 7 COL5 1 8 f=0.0 i=0.0 l=[]
+V t1 8 COL6 1 8 f=0.0 i=0.0 l=[]
+S t1 copy=0 self=0
+DS t2 label=[] type=[]
+V t2 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V t2 2 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t2 3 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t2 4 a 1 8 f=0.0 i=0.0 l=[]
+V t2 5 b 1 8 f=0.0 i=0.0 l=[]
+S t2 copy=0 self=0
+DS t3 label=[] type=[]
+V t3 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V t3 2 nm 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t3 3 lb 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t3 4 p1 1 8 f=0.0 i=0.0 l=[]
+V t3 5 p2 1 8 f=0.0 i=0.0 l=[]
+S t3 copy=0 self=0
+DS t4 label=[] type=[]
+V t4 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V t4 2 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t4 3 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t4 4 a 1 8 f=8.2 i=0.0 l=[a]
+V t4 5 b 1 8 f=8.2 i=0.0 l=[b]
+S t4 copy=0 self=0
+DS t5 label=[] type=[]
+V t5 1 _NAME_ 2 21 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t5 2 _LABEL_ 2 65 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t5 3 COL1 1 8 f=6.1 i=0.0 l=[]
+V t5 4 COL2 1 8 f=6.1 i=0.0 l=[]
+V t5 5 COL3 1 8 f=6.1 i=0.0 l=[]
+V t5 6 COL4 1 8 f=6.1 i=0.0 l=[]
+V t5 7 COL5 1 8 f=6.1 i=0.0 l=[]
+V t5 8 COL6 1 8 f=6.1 i=0.0 l=[]
+S t5 copy=0 self=0
+DS t6 label=[] type=[]
+V t6 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t6 2 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t6 3 COL1 2 20 f=0.0 i=0.0 l=[]
+V t6 4 COL2 2 20 f=0.0 i=0.0 l=[]
+V t6 5 COL3 2 20 f=0.0 i=0.0 l=[]
+V t6 6 COL4 2 20 f=0.0 i=0.0 l=[]
+V t6 7 COL5 2 20 f=0.0 i=0.0 l=[]
+V t6 8 COL6 2 20 f=0.0 i=0.0 l=[]
+S t6 copy=0 self=0
+DS t7 label=[] type=[]
+V t7 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V t7 2 d 1 8 f=DATE9.0 i=DATE9.0 l=[]
+V t7 3 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t7 4 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t7 5 COL1 1 8 f=8.2 i=0.0 l=[]
+V t7 6 COL2 1 8 f=8.2 i=0.0 l=[]
+S t7 copy=0 self=0
+DS t8 label=[T lab] type=[]
+V t8 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V t8 2 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t8 3 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t8 4 v_a_z 1 8 f=8.2 i=0.0 l=[]
+V t8 5 v_b_z 1 8 f=8.2 i=0.0 l=[]
+S t8 copy=1 self=0
+DS t11 label=[] type=[]
+V t11 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t11 2 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t11 3 COL1 1 8 f=0.0 i=0.0 l=[]
+V t11 4 COL2 1 8 f=0.0 i=0.0 l=[]
+V t11 5 COL3 1 8 f=0.0 i=0.0 l=[]
+V t11 6 COL4 1 8 f=0.0 i=0.0 l=[]
+V t11 7 COL5 1 8 f=0.0 i=0.0 l=[]
+V t11 8 COL6 1 8 f=0.0 i=0.0 l=[]
+S t11 copy=0 self=0
+DS t12 label=[] type=[]
+V t12 1 vname 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t12 2 COL1 1 8 f=0.0 i=0.0 l=[]
+V t12 3 COL2 1 8 f=0.0 i=0.0 l=[]
+V t12 4 COL3 1 8 f=0.0 i=0.0 l=[]
+V t12 5 COL4 1 8 f=0.0 i=0.0 l=[]
+V t12 6 COL5 1 8 f=0.0 i=0.0 l=[]
+V t12 7 COL6 1 8 f=0.0 i=0.0 l=[]
+S t12 copy=0 self=0
+DS t13 label=[] type=[]
+V t13 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t13 2 COL1 1 8 f=0.0 i=0.0 l=[]
+S t13 copy=0 self=0
+DS t14 label=[] type=[]
+V t14 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V t14 2 sub 2 3 f=0.0 i=0.0 l=[]
+V t14 3 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V t14 4 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V t14 5 COL1 1 8 f=0.0 i=0.0 l=[]
+S t14 copy=0 self=0
+DS e3 label=[] type=[]
+V e3 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V e3 2 COL1 2 3 f=$5.0 i=0.0 l=[]
+V e3 3 COL2 2 3 f=$5.0 i=0.0 l=[]
+V e3 4 COL3 2 3 f=$5.0 i=0.0 l=[]
+V e3 5 COL4 2 3 f=$5.0 i=0.0 l=[]
+V e3 6 COL5 2 3 f=$5.0 i=0.0 l=[]
+V e3 7 COL6 2 3 f=$5.0 i=0.0 l=[]
+S e3 copy=0 self=0
+DS e4 label=[] type=[]
+V e4 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V e4 2 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V e4 3 COL1 2 6 f=$CHAR8.0 i=0.0 l=[]
+V e4 4 COL2 2 6 f=$CHAR8.0 i=0.0 l=[]
+V e4 5 COL3 2 6 f=$CHAR8.0 i=0.0 l=[]
+V e4 6 COL4 2 6 f=$CHAR8.0 i=0.0 l=[]
+V e4 7 COL5 2 6 f=$CHAR8.0 i=0.0 l=[]
+V e4 8 COL6 2 6 f=$CHAR8.0 i=0.0 l=[]
+S e4 copy=0 self=0
+DS e5 label=[] type=[]
+V e5 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V e5 2 COL1 1 5 f=0.0 i=0.0 l=[]
+V e5 3 COL2 1 5 f=0.0 i=0.0 l=[]
+V e5 4 COL3 1 5 f=0.0 i=0.0 l=[]
+V e5 5 COL4 1 5 f=0.0 i=0.0 l=[]
+V e5 6 COL5 1 5 f=0.0 i=0.0 l=[]
+V e5 7 COL6 1 5 f=0.0 i=0.0 l=[]
+S e5 copy=0 self=0
+DS e6 label=[] type=[]
+V e6 1 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V e6 2 COL1 1 4 f=0.0 i=0.0 l=[]
+V e6 3 COL2 1 4 f=0.0 i=0.0 l=[]
+V e6 4 COL3 1 4 f=0.0 i=0.0 l=[]
+V e6 5 COL4 1 4 f=0.0 i=0.0 l=[]
+V e6 6 COL5 1 4 f=0.0 i=0.0 l=[]
+V e6 7 COL6 1 4 f=0.0 i=0.0 l=[]
+S e6 copy=0 self=0
+DS g1 label=[] type=[]
+V g1 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V g1 2 d 1 8 f=DATE9.0 i=DATE9.0 l=[]
+V g1 3 sub 2 3 f=0.0 i=0.0 l=[]
+V g1 4 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V g1 5 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V g1 6 COL1 1 8 f=8.2 i=0.0 l=[]
+V g1 7 COL2 1 8 f=8.2 i=0.0 l=[]
+S g1 copy=0 self=0
+Obs   grp             d   sub   _NAME_   _LABEL_       COL1       COL2
+
+  1   alpha   01JAN2020   a     x        The X         1.50       2.50
+  2   alpha   02JAN2020   b                               .          .
+  3   beta    03JAN2020   a     x        The X         3.50       4.50
+  4   beta    04JAN2020   b                               .          .
+  5   gamma   05JAN2020   a     x        The X         5.50       6.50
+  6   gamma   06JAN2020   b                               .          .
+DS g2 label=[] type=[]
+V g2 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V g2 2 sub 2 3 f=0.0 i=0.0 l=[]
+V g2 3 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V g2 4 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V g2 5 COL1 1 8 f=0.0 i=0.0 l=[]
+V g2 6 COL2 1 8 f=0.0 i=0.0 l=[]
+S g2 copy=0 self=0
+Obs   grp     sub   _NAME_   _LABEL_      COL1      COL2
+
+  1   alpha   a     x        The X         1.5       2.5
+  2   alpha   b     y                     10.0      20.0
+  3   alpha         d                  21915.0   21916.0
+  4   beta    a     x        The X         3.5       4.5
+  5   beta    b     y                     30.0      40.0
+  6   beta          d                  21917.0   21918.0
+  7   gamma   a     x        The X         5.5       6.5
+  8   gamma   b     y                     50.0      55.0
+  9   gamma         d                  21919.0   21920.0
+DS g3 label=[] type=[]
+V g3 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V g3 2 d 1 8 f=DATE9.0 i=DATE9.0 l=[]
+V g3 3 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V g3 4 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V g3 5 COL1 1 8 f=0.0 i=0.0 l=[]
+V g3 6 COL2 1 8 f=0.0 i=0.0 l=[]
+V g3 7 COL3 1 8 f=0.0 i=0.0 l=[]
+V g3 8 COL4 1 8 f=0.0 i=0.0 l=[]
+V g3 9 COL5 1 8 f=0.0 i=0.0 l=[]
+V g3 10 COL6 1 8 f=0.0 i=0.0 l=[]
+S g3 copy=0 self=0
+Obs   grp             d   _NAME_   _LABEL_   COL1   COL2   COL3   COL4   COL5   COL6
+
+  1   alpha   01JAN2020   x        The X      1.5    2.5    3.5    4.5    5.5    6.5
+  2   alpha   02JAN2020   y                  10.0   20.0   30.0   40.0   50.0   55.0
+  3   beta    03JAN2020                         .      .      .      .      .      .
+  4   beta    04JAN2020                         .      .      .      .      .      .
+  5   gamma   05JAN2020                         .      .      .      .      .      .
+  6   gamma   06JAN2020                         .      .      .      .      .      .
+DS g4 label=[] type=[]
+V g4 1 grp 2 6 f=0.0 i=0.0 l=[Group]
+V g4 2 d 1 8 f=DATE9.0 i=DATE9.0 l=[]
+V g4 3 _NAME_ 2 8 f=0.0 i=0.0 l=[NAME OF FORMER VARIABLE]
+V g4 4 _LABEL_ 2 40 f=0.0 i=0.0 l=[LABEL OF FORMER VARIABLE]
+V g4 5 a 1 8 f=0.0 i=0.0 l=[]
+V g4 6 b 1 8 f=0.0 i=0.0 l=[]
+S g4 copy=0 self=0
+Obs   grp             d   _NAME_   _LABEL_      a      b
+
+  1   alpha   01JAN2020   x        The X      1.5    2.5
+  2   alpha   02JAN2020   y                  10.0   20.0
+  3   beta    03JAN2020   x        The X      3.5    4.5
+  4   beta    04JAN2020   y                  30.0   40.0
+  5   gamma   05JAN2020   x        The X      5.5    6.5
+  6   gamma   06JAN2020   y                  50.0   55.0

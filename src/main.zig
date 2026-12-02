@@ -2560,9 +2560,12 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     if (eqi(toks[0].text, "data")) {
         // header: `data [name] ;`  — a name, else an anonymous output dataset.
         var pos: usize = 1;
-        var name: []const u8 = "_data_";
+        var name: []const u8 = "";
         if (pos < toks.len and toks[pos].tag == .name) {
             name = try dataName(a, toks, &pos); // handles a two-level `libref.member`
+        } else {
+            // `data;` — SAS 9.4 names the data set DATA1, DATA2, ... (DATAn)
+            name = try lib.nextDataN();
         }
         // dataset options on the primary: `data out(keep=x rename=(a=b)); …` — the
         // option tokens (between the parens) are applied to the result after the
