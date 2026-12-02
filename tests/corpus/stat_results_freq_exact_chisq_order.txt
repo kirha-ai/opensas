@@ -1,0 +1,589 @@
+Exact Pearson test and exact tau-b test
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      5 |      3 |      2 |     10
+                       |  15.15 |   9.09 |   6.06 |  30.30
+                       |  50.00 |  30.00 |  20.00 |
+                       |  62.50 |  25.00 |  15.38 |
+              ---------+--------+--------+--------+
+              2        |      2 |      6 |      4 |     12
+                       |   6.06 |  18.18 |  12.12 |  36.36
+                       |  16.67 |  50.00 |  33.33 |
+                       |  25.00 |  50.00 |  30.77 |
+              ---------+--------+--------+--------+
+              3        |      1 |      3 |      7 |     11
+                       |   3.03 |   9.09 |  21.21 |  33.33
+                       |   9.09 |  27.27 |  63.64 |
+                       |  12.50 |  25.00 |  53.85 |
+              ---------+--------+--------+--------+
+              Total           8       12       13       33
+                          24.24    36.36    39.39   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       4      7.7452    0.1014
+Likelihood Ratio Chi-Square      4      7.3859    0.1168
+Mantel-Haenszel Chi-Square       1      5.9025    0.0151
+Phi Coefficient                         0.4845
+Contingency Coefficient                 0.4360
+Cramer's V                              0.3426
+
+WARNING: 100% of the cells have expected counts less than 5.
+         (Asymptotic) Chi-Square may not be a valid test.
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        7.7452
+DF                                4
+Asymptotic Pr >  ChiSq            0.1014
+Exact      Pr >= ChiSq            0.1046
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Kendall's Tau-b
+----------------------------------
+Tau-b (t)                   0.3900
+ASE                         0.1440
+95% Lower Conf Limit        0.1078
+95% Upper Conf Limit        0.6722
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Two-sided Pr >= |t|         0.0130
+
+Sample Size = 33
+Fisher test of a 3x3 table and exact Spearman test
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      5 |      3 |      2 |     10
+                       |  15.15 |   9.09 |   6.06 |  30.30
+                       |  50.00 |  30.00 |  20.00 |
+                       |  62.50 |  25.00 |  15.38 |
+              ---------+--------+--------+--------+
+              2        |      2 |      6 |      4 |     12
+                       |   6.06 |  18.18 |  12.12 |  36.36
+                       |  16.67 |  50.00 |  33.33 |
+                       |  25.00 |  50.00 |  30.77 |
+              ---------+--------+--------+--------+
+              3        |      1 |      3 |      7 |     11
+                       |   3.03 |   9.09 |  21.21 |  33.33
+                       |   9.09 |  27.27 |  63.64 |
+                       |  12.50 |  25.00 |  53.85 |
+              ---------+--------+--------+--------+
+              Total           8       12       13       33
+                          24.24    36.36    39.39   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       4      7.7452    0.1014
+Likelihood Ratio Chi-Square      4      7.3859    0.1168
+Mantel-Haenszel Chi-Square       1      5.9025    0.0151
+Phi Coefficient                         0.4845
+Contingency Coefficient                 0.4360
+Cramer's V                              0.3426
+
+WARNING: 100% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
+
+Fisher's Exact Test
+----------------------------------
+Table Probability (P)             0.0006
+Pr <= P                           0.1599
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4260
+ASE                         0.1553
+95% Lower Conf Limit        0.1216
+95% Upper Conf Limit        0.7304
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1564
+Z                           2.7235
+One-sided Pr > Z            0.0032
+Two-sided Pr > |Z|          0.0065
+
+Exact Test
+One-sided Pr >=  r          0.0078
+Two-sided Pr >= |r|         0.0155
+
+Sample Size = 33
+Fisher test of a 2x2 table, exact odds ratio limits, exact kappa
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      7 |     16
+                       |  28.13 |  21.88 |  50.00
+                       |  56.25 |  43.75 |
+                       |  64.29 |  38.89 |
+              ---------+--------+--------+
+              2        |      5 |     11 |     16
+                       |  15.63 |  34.38 |  50.00
+                       |  31.25 |  68.75 |
+                       |  35.71 |  61.11 |
+              ---------+--------+--------+
+              Total          14       18       32
+                          43.75    56.25   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       1      2.0317    0.1540
+Likelihood Ratio Chi-Square      1      2.0553    0.1517
+Continuity Adj. Chi-Square       1      1.1429    0.2850
+Mantel-Haenszel Chi-Square       1      1.9683    0.1606
+Phi Coefficient                         0.2520
+Contingency Coefficient                 0.2443
+Cramer's V                              0.2520
+
+Fisher's Exact Test
+----------------------------------
+Cell (1,1) Frequency (F)          9
+Left-sided Pr <= F                0.9634
+Right-sided Pr >= F               0.1426
+Table Probability (P)             0.1060
+Two-sided Pr <= P                 0.2852
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.4776    0.2849
+Kendall's Tau-b                         0.2520    0.1708
+Stuart's Tau-c                          0.2500    0.1697
+Somers' D C|R                           0.2500    0.1697
+Somers' D R|C                           0.2540    0.1721
+Pearson Correlation                     0.2520    0.1708
+Spearman Correlation                    0.2520    0.1708
+Lambda Asymmetric C|R                   0.1429    0.2645
+Lambda Asymmetric R|C                   0.2500    0.2296
+Lambda Symmetric                        0.2000    0.2150
+Uncertainty Coefficient C|R             0.0469    0.0642
+Uncertainty Coefficient R|C             0.0463    0.0635
+Uncertainty Coefficient Symmetric       0.0466    0.0639
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      2.8286        0.6656       12.0196
+Relative Risk (Column 1)        1.8000        0.7728        4.1926
+Relative Risk (Column 2)        0.6364        0.3334        1.2146
+
+Odds Ratio
+-----------------------------------
+Odds Ratio                        2.8286
+
+Asymptotic Conf Limits
+95% Lower Conf Limit              0.6656
+95% Upper Conf Limit              12.0196
+
+Exact Conf Limits
+95% Lower Conf Limit              0.5421
+95% Upper Conf Limit              15.4519
+
+McNemar's Test
+Chi-Square        DF    Pr > ChiSq
+    0.3333         1        0.5637
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.2500      0.1698     -0.0828       0.5828
+
+Test of H0: Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.2500        0.1754      1.4254    0.0770      0.1540     0.1426       0.2852
+
+Sample Size = 32
+Exact Pearson test of a 2x2 table: the Fisher test follows it
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      7 |     16
+                       |  28.13 |  21.88 |  50.00
+                       |  56.25 |  43.75 |
+                       |  64.29 |  38.89 |
+              ---------+--------+--------+
+              2        |      5 |     11 |     16
+                       |  15.63 |  34.38 |  50.00
+                       |  31.25 |  68.75 |
+                       |  35.71 |  61.11 |
+              ---------+--------+--------+
+              Total          14       18       32
+                          43.75    56.25   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       1      2.0317    0.1540
+Likelihood Ratio Chi-Square      1      2.0553    0.1517
+Continuity Adj. Chi-Square       1      1.1429    0.2850
+Mantel-Haenszel Chi-Square       1      1.9683    0.1606
+Phi Coefficient                         0.2520
+Contingency Coefficient                 0.2443
+Cramer's V                              0.2520
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        2.0317
+DF                                1
+Asymptotic Pr >  ChiSq            0.1540
+Exact      Pr >= ChiSq            0.2852
+
+Fisher's Exact Test
+----------------------------------
+Cell (1,1) Frequency (F)         9
+Left-sided Pr <= F          0.9634
+Right-sided Pr >= F         0.1426
+Table Probability (P)       0.1060
+Two-sided Pr <= P           0.2852
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.4776    0.2849
+Kendall's Tau-b                         0.2520    0.1708
+Stuart's Tau-c                          0.2500    0.1697
+Somers' D C|R                           0.2500    0.1697
+Somers' D R|C                           0.2540    0.1721
+Pearson Correlation                     0.2520    0.1708
+Spearman Correlation                    0.2520    0.1708
+Lambda Asymmetric C|R                   0.1429    0.2645
+Lambda Asymmetric R|C                   0.2500    0.2296
+Lambda Symmetric                        0.2000    0.2150
+Uncertainty Coefficient C|R             0.0469    0.0642
+Uncertainty Coefficient R|C             0.0463    0.0635
+Uncertainty Coefficient Symmetric       0.0466    0.0639
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      2.8286        0.6656       12.0196
+Relative Risk (Column 1)        1.8000        0.7728        4.1926
+Relative Risk (Column 2)        0.6364        0.3334        1.2146
+
+Sample Size = 32
+All exact chi-square tests with measures, agreement and JT
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      5 |      3 |      2 |     10
+                       |  15.15 |   9.09 |   6.06 |  30.30
+                       |  50.00 |  30.00 |  20.00 |
+                       |  62.50 |  25.00 |  15.38 |
+              ---------+--------+--------+--------+
+              2        |      2 |      6 |      4 |     12
+                       |   6.06 |  18.18 |  12.12 |  36.36
+                       |  16.67 |  50.00 |  33.33 |
+                       |  25.00 |  50.00 |  30.77 |
+              ---------+--------+--------+--------+
+              3        |      1 |      3 |      7 |     11
+                       |   3.03 |   9.09 |  21.21 |  33.33
+                       |   9.09 |  27.27 |  63.64 |
+                       |  12.50 |  25.00 |  53.85 |
+              ---------+--------+--------+--------+
+              Total           8       12       13       33
+                          24.24    36.36    39.39   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       4      7.7452    0.1014
+Likelihood Ratio Chi-Square      4      7.3859    0.1168
+Mantel-Haenszel Chi-Square       1      5.9025    0.0151
+Phi Coefficient                         0.4845
+Contingency Coefficient                 0.4360
+Cramer's V                              0.3426
+
+WARNING: 100% of the cells have expected counts less than 5.
+         (Asymptotic) Chi-Square may not be a valid test.
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        7.7452
+DF                                4
+Asymptotic Pr >  ChiSq            0.1014
+Exact      Pr >= ChiSq            0.1046
+
+Likelihood Ratio Chi-Square Test
+----------------------------------
+Chi-Square                        7.3859
+DF                                4
+Asymptotic Pr >  ChiSq            0.1168
+Exact      Pr >= ChiSq            0.1778
+
+Mantel-Haenszel Chi-Square Test
+----------------------------------
+Chi-Square                        5.9025
+DF                                1
+Asymptotic Pr >  ChiSq            0.0151
+Exact      Pr >= ChiSq            0.0176
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Pearson Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4295
+ASE                         0.1548
+95% Lower Conf Limit        0.1262
+95% Upper Conf Limit        0.7328
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1704
+Z                           2.5207
+One-sided Pr > Z            0.0059
+Two-sided Pr > |Z|          0.0117
+
+Exact Test
+One-sided Pr >=  r          0.0099
+Two-sided Pr >= |r|         0.0176
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4260
+ASE                         0.1553
+95% Lower Conf Limit        0.1216
+95% Upper Conf Limit        0.7304
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1564
+Z                           2.7235
+One-sided Pr > Z            0.0032
+Two-sided Pr > |Z|          0.0065
+
+Exact Test
+One-sided Pr >=  r          0.0078
+Two-sided Pr >= |r|         0.0155
+
+Jonckheere-Terpstra Test
+Statistic (JT)               251.0000
+Z                              2.4730
+
+Asymptotic Test
+One-sided Pr > Z               0.0067
+Two-sided Pr > |Z|             0.0134
+
+Exact Test
+One-sided Pr >=  JT            0.0064
+Two-sided Pr >= |JT - Mean|    0.0130
+
+Symmetry Test
+Chi-Square        DF    Pr > ChiSq
+    0.6762         3        0.8788
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.3144      0.1309      0.0579       0.5709
+Weighted Kappa      0.3681      0.1333      0.1069       0.6293
+
+Test of H0: Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.3144        0.1228      2.5597    0.0052      0.0105     0.0114       0.0162
+
+Test of H0: Weighted Kappa = 0
+                                                                --------Exact-------
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|    Pr >= K    Pr >= |K|
+      0.3681        0.1345      2.7374    0.0031      0.0062     0.0078       0.0094
+
+Sample Size = 33
+ODS SELECT of an exact chi-square table and the measures
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        7.7452
+DF                                4
+Asymptotic Pr >  ChiSq            0.1014
+Exact      Pr >= ChiSq            0.1046
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Exact Test
+One-sided Pr >=  t          0.0064
+Two-sided Pr >= |t|         0.0130
+ODS EXCLUDE of the chi-square tables
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |  Total
+              ---------+--------+--------+
+              1        |      9 |      7 |     16
+                       |  28.13 |  21.88 |  50.00
+                       |  56.25 |  43.75 |
+                       |  64.29 |  38.89 |
+              ---------+--------+--------+
+              2        |      5 |     11 |     16
+                       |  15.63 |  34.38 |  50.00
+                       |  31.25 |  68.75 |
+                       |  35.71 |  61.11 |
+              ---------+--------+--------+
+              Total          14       18       32
+                          43.75    56.25   100.00
+
+Statistics for Table of a by b
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        2.0317
+DF                                1
+Asymptotic Pr >  ChiSq            0.1540
+Exact      Pr >= ChiSq            0.2852
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.4776    0.2849
+Kendall's Tau-b                         0.2520    0.1708
+Stuart's Tau-c                          0.2500    0.1697
+Somers' D C|R                           0.2500    0.1697
+Somers' D R|C                           0.2540    0.1721
+Pearson Correlation                     0.2520    0.1708
+Spearman Correlation                    0.2520    0.1708
+Lambda Asymmetric C|R                   0.1429    0.2645
+Lambda Asymmetric R|C                   0.2500    0.2296
+Lambda Symmetric                        0.2000    0.2150
+Uncertainty Coefficient C|R             0.0469    0.0642
+Uncertainty Coefficient R|C             0.0463    0.0635
+Uncertainty Coefficient Symmetric       0.0466    0.0639
+
+Odds Ratio and Relative Risks
+
+Statistic                        Value       95% Confidence Limits
+------------------------------------------------------------------
+Odds Ratio                      2.8286        0.6656       12.0196
+Relative Risk (Column 1)        1.8000        0.7728        4.1926
+Relative Risk (Column 2)        0.6364        0.3334        1.2146
+
+Sample Size = 32

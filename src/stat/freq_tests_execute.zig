@@ -19,6 +19,9 @@ pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = f
     /// Somers' D and the two correlations end: the caller adds the rows of
     /// an exact test there (SAS lists them inside the test table).
     measure_test_ends: ?*[7]?usize = null,
+    /// Listing offset where the chi-square table (with its Fisher test)
+    /// ends: the caller lists the exact chi-square tables there.
+    chisq_end: ?*?usize = null,
     /// Measures with an exact test: SAS names the statistic in the estimate
     /// row ("Tau-b (t)").
     exact_measures: [7]bool = @splat(false) };
@@ -155,6 +158,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
             var displayed = chisq;
             if (table.defer_fisher) displayed.fisher = null;
             try render.contingency(a, out, displayed, options, m.counts[0], table.exact_chisq);
+            if (table.chisq_end) |end| end.* = out.items.len;
         }
     }
     if (options.measures or options.plcorr) {

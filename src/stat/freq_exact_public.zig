@@ -320,6 +320,10 @@ pub const Tables = struct {
     /// listing kept for a test whose table is not listed.
     inline_cols: std.EnumArray(parse.Family, ?@import("freq_stratified_render.zig").ExactCols) = .initFill(null),
     apart: std.EnumArray(parse.Family, []const u8) = .initFill(""),
+    /// Length of the exact chi-square tables (Pearson, likelihood ratio,
+    /// Mantel-Haenszel, Fisher), which open the text `render` appends: SAS
+    /// lists them after the chi-square table, before the measures.
+    chi_len: usize = 0,
 };
 /// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
 /// null when the exact computation produced none.
@@ -362,7 +366,16 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
     };
     const order = &mc_order;
     var concordance_seed: ?u64 = null;
+    const out_start = out.items.len;
+    var chi_listed = false;
     for (order) |requested_family| {
+        switch (requested_family) {
+            .pchi, .lrchi, .mhchi, .fisher => {},
+            else => if (!chi_listed) {
+                chi_listed = true;
+                limits.chi_len = out.items.len - out_start;
+            },
+        }
         if (!req.exact.families.contains(requested_family)) continue;
         const concordance = switch (requested_family) {
             .kentb, .stutc, .smdcr, .smdrc => true,
