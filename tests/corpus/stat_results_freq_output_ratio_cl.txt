@@ -1,0 +1,375 @@
+A _RROR_=Odds Ratio Estimate of Relative Risk
+A L_RROR=Lower CL, Odds Ratio
+A U_RROR=Upper CL, Odds Ratio
+A MPL_RROR=Mid-p Lower CL, Odds Ratio
+A MPU_RROR=Mid-p Upper CL, Odds Ratio
+A SL_RROR=Score Lower CL, Odds Ratio
+A SU_RROR=Score Upper CL, Odds Ratio
+A LRL_RROR=Likelihood Ratio Lower CL, Odds Ratio
+A LRU_RROR=Likelihood Ratio Upper CL, Odds Ratio
+A  5.4857142857  1.393762671 21.591237769     1.351146    22.644926     1.408653    21.308109     1.465892    23.426298
+B _RROR_=Odds Ratio Estimate of Relative Risk
+B MPL_RROR=Mid-p Lower CL, Odds Ratio
+B MPU_RROR=Mid-p Upper CL, Odds Ratio
+B  5.4857142857     1.351146    22.644926
+C _RROR_=Odds Ratio Estimate of Relative Risk
+C L_RROR=Lower CL, Odds Ratio
+C U_RROR=Upper CL, Odds Ratio
+C M_RROR=Modified Odds Ratio
+C WML_RROR=Wald Modified Lower CL, Odds Ratio
+C WMU_RROR=Wald Modified Upper CL, Odds Ratio
+C  5.4857142857  1.393762671 21.591237769            5 1.3314515793 18.776499566
+D _RROR_=Odds Ratio Estimate of Relative Risk
+D SL_RROR=Score Lower CL, Odds Ratio
+D SU_RROR=Score Upper CL, Odds Ratio
+D  5.4857142857     1.741121    17.261443
+E _RRC1_=Column 1 Relative Risk
+E SL_RRC1=Score Lower CL, Col 1 Relative Risk
+E SU_RRC1=Score Upper CL, Col 1 Relative Risk
+E  2.3193277311     1.191463     4.796879
+F _RRC1_=Column 1 Relative Risk
+F M_RRC1=Column 1 Modified Relative Risk
+F WML_RRC1=Wald Modified Lower CL, Col 1 Relative Risk
+F WMU_RRC1=Wald Modified Upper CL, Col 1 Relative Risk
+F  2.3193277311 2.2380952381 1.1559456597  4.333309488
+G _RRC2_=Column 2 Relative Risk
+G LRL_RRC2=Likelihood Ratio Lower CL, Col 2 Relative Risk
+G LRU_RRC2=Likelihood Ratio Upper CL, Col 2 Relative Risk
+G  0.4227941176     0.163497     0.834039
+H no data set
+I no data set
+J _RROR_=Odds Ratio Estimate of Relative Risk
+J L_RROR=Lower CL, Odds Ratio
+J U_RROR=Upper CL, Odds Ratio
+J _RRC1_=Column 1 Relative Risk
+J L_RRC1=Lower CL, Column 1 Relative Risk
+J U_RRC1=Upper CL, Column 1 Relative Risk
+J SL_RRC1=Score Lower CL, Col 1 Relative Risk
+J SU_RRC1=Score Upper CL, Col 1 Relative Risk
+J _RRC2_=Column 2 Relative Risk
+J L_RRC2=Lower CL, Column 2 Relative Risk
+J U_RRC2=Upper CL, Column 2 Relative Risk
+J  5.4857142857  1.393762671 21.591237769 2.3193277311   1.16347671 4.6234540647     1.191463     4.796879 0.4227941176
+J  0.1929467594  0.926446583
+K _RROR_=Odds Ratio Estimate of Relative Risk
+K L_RROR=Lower CL, Odds Ratio
+K U_RROR=Upper CL, Odds Ratio
+K _RRC1_=Column 1 Relative Risk
+K SL_RRC1=Score Lower CL, Col 1 Relative Risk
+K SU_RRC1=Score Upper CL, Col 1 Relative Risk
+K  5.4857142857  1.393762671 21.591237769 2.3193277311     1.191463     4.796879
+L _RROR_=Odds Ratio Estimate of Relative Risk
+L SL_RROR=Score Lower CL, Odds Ratio
+L SU_RROR=Score Upper CL, Odds Ratio
+L _RRC1_=Column 1 Relative Risk
+L SL_RRC1=Score Lower CL, Col 1 Relative Risk
+L SU_RRC1=Score Upper CL, Col 1 Relative Risk
+L  5.4857142857     1.408653    21.308109 2.3193277311     1.191463     4.796879
+M s=
+M _RRC1_=Column 1 Relative Risk
+M SL_RRC1=Score Lower CL, Col 1 Relative Risk
+M SU_RRC1=Score Upper CL, Col 1 Relative Risk
+M             1 2.3193277311     1.191463     4.796879
+M             2         2.25     0.908809     6.081025
+N s=
+N _RRC1_=Column 1 Relative Risk
+N L_RRC1=Lower CL, Column 1 Relative Risk
+N U_RRC1=Upper CL, Column 1 Relative Risk
+N LRL_RRC1=Likelihood Ratio Lower CL, Col 1 Relative Risk
+N LRU_RRC1=Likelihood Ratio Upper CL, Col 1 Relative Risk
+N             1 2.3193277311   1.16347671 4.6234540647     1.215728      5.12122
+N             2         2.25 0.8554251225  5.918110033     0.924469     7.078056
+O no data set
+P N=Number of Subjects in the Stratum
+P _GAMMA_=Gamma
+P E_GAMMA=ASE of Gamma
+P _KENTB_=Kendall's Tau-b
+P E_KENTB=ASE of Kendall's Tau-b
+P _STUTC_=Stuart's Tau-c
+P E_STUTC=ASE of Stuart's Tau-c
+P _SMDCR_=Somers' D C|R
+P E_SMDCR=ASE of Somers' D C|R
+P _SMDRC_=Somers' D R|C
+P E_SMDRC=ASE of Somers' D R|C
+P _PCORR_=Pearson Correlation
+P E_PCORR=ASE of Pearson Correlation
+P _SCORR_=Spearman Correlation
+P E_SCORR=ASE of Spearman Correlation
+P _LAMCR_=Lambda Asymmetric C|R
+P E_LAMCR=ASE of Lambda Asymmetric C|R
+P _LAMRC_=Lambda Asymmetric R|C
+P E_LAMRC=ASE of Lambda Asymmetric R|C
+P _LAMDAS_=Lambda Symmetric
+P E_LAMDAS=ASE of Lambda Symmetric
+P _UCR_=Uncertainty Coefficient C|R
+P E_UCR=ASE of Uncertainty Coefficient C|R
+P _URC_=Uncertainty Coefficient R|C
+P E_URC=ASE of Uncertainty Coefficient R|C
+P _U_=Uncertainty Coefficient Symmetric
+P E_U=ASE of Uncertainty Coeff. Symmetric
+P _RROR_=Odds Ratio Estimate of Relative Risk
+P L_RROR=Lower CL, Odds Ratio
+P U_RROR=Upper CL, Odds Ratio
+P _RRC1_=Column 1 Relative Risk
+P L_RRC1=Lower CL, Column 1 Relative Risk
+P U_RRC1=Upper CL, Column 1 Relative Risk
+P _RRC2_=Column 2 Relative Risk
+P L_RRC2=Lower CL, Column 2 Relative Risk
+P U_RRC2=Upper CL, Column 2 Relative Risk
+P M_RRC2=Column 2 Modified Relative Risk
+P WML_RRC2=Wald Modified Lower CL, Col 2 Relative Risk
+P WMU_RRC2=Wald Modified Upper CL, Col 2 Relative Risk
+P            40 0.6916299559 0.1823326702 0.3974887357 0.1451666877       0.3925 0.1442892061 0.4015345269 0.1463479577
+P  0.3934837093 0.1445166398 0.3974887357 0.1451666877 0.3974887357 0.1451666877 0.3684210526 0.1724585309 0.2941176471
+P  0.2154239781 0.3333333333 0.1814436847 0.1172043711 0.0881535118 0.1189305048 0.0892951357 0.1180611289 0.0887007898
+P  5.4857142857  1.393762671 21.591237769 2.3193277311   1.16347671 4.6234540647 0.4227941176 0.1929467594  0.926446583
+P  0.4476190476 0.2134665592 0.9386145189
+Q _RRC1_=Column 1 Relative Risk
+Q L_RRC1=Lower CL, Column 1 Relative Risk
+Q U_RRC1=Upper CL, Column 1 Relative Risk
+Q M_RRC1=Column 1 Modified Relative Risk
+Q WML_RRC1=Wald Modified Lower CL, Col 1 Relative Risk
+Q WMU_RRC1=Wald Modified Upper CL, Col 1 Relative Risk
+Q SL_RRC1=Score Lower CL, Col 1 Relative Risk
+Q SU_RRC1=Score Upper CL, Col 1 Relative Risk
+Q LRL_RRC1=Likelihood Ratio Lower CL, Col 1 Relative Risk
+Q LRU_RRC1=Likelihood Ratio Upper CL, Col 1 Relative Risk
+Q             0            .            . 0.2848484848 0.0189910811 4.2724613167            0     1.689366            0
+Q       1.18525
+R _RRC1_=Column 1 Relative Risk
+R SL_RRC1=Score Lower CL, Col 1 Relative Risk
+R SU_RRC1=Score Upper CL, Col 1 Relative Risk
+R  2.3193277311     1.191463     4.796879
+S _RROR_=Odds Ratio Estimate of Relative Risk
+S L_RROR=Lower CL, Odds Ratio
+S U_RROR=Upper CL, Odds Ratio
+S _RRC1_=Column 1 Relative Risk
+S L_RRC1=Lower CL, Column 1 Relative Risk
+S U_RRC1=Upper CL, Column 1 Relative Risk
+S _RRC2_=Column 2 Relative Risk
+S L_RRC2=Lower CL, Column 2 Relative Risk
+S U_RRC2=Upper CL, Column 2 Relative Risk
+S SL_RRC2=Score Lower CL, Col 2 Relative Risk
+S SU_RRC2=Score Upper CL, Col 2 Relative Risk
+S  5.4857142857  1.393762671 21.591237769 2.3193277311   1.16347671 4.6234540647 0.4227941176 0.1929467594  0.926446583
+S      0.182473      0.84948
+T _RROR_=Odds Ratio Estimate of Relative Risk
+T L_RROR=Lower CL, Odds Ratio
+T U_RROR=Upper CL, Odds Ratio
+T MPL_RROR=Mid-p Lower CL, Odds Ratio
+T MPU_RROR=Mid-p Upper CL, Odds Ratio
+T _RRC1_=Column 1 Relative Risk
+T SL_RRC1=Score Lower CL, Col 1 Relative Risk
+T SU_RRC1=Score Upper CL, Col 1 Relative Risk
+T  5.4857142857  1.393762671 21.591237769     1.351146    22.644926 2.3193277311     1.191463     4.796879
+U _RROR_=Odds Ratio Estimate of Relative Risk
+U L_RROR=Lower CL, Odds Ratio
+U U_RROR=Upper CL, Odds Ratio
+U XL_RROR=Exact Lower CL, Odds Ratio
+U XU_RROR=Exact Upper CL, Odds Ratio
+U SL_RROR=Score Lower CL, Odds Ratio
+U SU_RROR=Score Upper CL, Odds Ratio
+U  5.4857142857  1.393762671 21.591237769     1.169356    27.305924     1.408653    21.308109
+V _RROR_=Odds Ratio Estimate of Relative Risk
+V L_RROR=Lower CL, Odds Ratio
+V U_RROR=Upper CL, Odds Ratio
+V M_RROR=Modified Odds Ratio
+V WML_RROR=Wald Modified Lower CL, Odds Ratio
+V WMU_RROR=Wald Modified Upper CL, Odds Ratio
+V MPL_RROR=Mid-p Lower CL, Odds Ratio
+V MPU_RROR=Mid-p Upper CL, Odds Ratio
+V SL_RROR=Score Lower CL, Odds Ratio
+V SU_RROR=Score Upper CL, Odds Ratio
+V LRL_RROR=Likelihood Ratio Lower CL, Odds Ratio
+V LRU_RROR=Likelihood Ratio Upper CL, Odds Ratio
+V             0            .            .          0.2  0.009750595 4.1023137618            0     1.646406            0
+V      2.157404            0     1.259099
+W _RROR_=Odds Ratio Estimate of Relative Risk
+W MPL_RROR=Mid-p Lower CL, Odds Ratio
+W MPU_RROR=Mid-p Upper CL, Odds Ratio
+W _RRC1_=Column 1 Relative Risk
+W SL_RRC1=Score Lower CL, Col 1 Relative Risk
+W SU_RRC1=Score Upper CL, Col 1 Relative Risk
+W  5.4857142857     1.351146    22.644926 2.3193277311     1.191463     4.796879
+X _RROR_=Odds Ratio Estimate of Relative Risk
+X L_RROR=Lower CL, Odds Ratio
+X U_RROR=Upper CL, Odds Ratio
+X M_RROR=Modified Odds Ratio
+X WML_RROR=Wald Modified Lower CL, Odds Ratio
+X WMU_RROR=Wald Modified Upper CL, Odds Ratio
+X XL_RROR=Exact Lower CL, Odds Ratio
+X XU_RROR=Exact Upper CL, Odds Ratio
+X  5.4857142857  1.393762671 21.591237769            5 1.3314515793 18.776499566     1.169356    27.305924
+Y _RROR_=Odds Ratio Estimate of Relative Risk
+Y L_RROR=Lower CL, Odds Ratio
+Y U_RROR=Upper CL, Odds Ratio
+Y M_RROR=Modified Odds Ratio
+Y WML_RROR=Wald Modified Lower CL, Odds Ratio
+Y WMU_RROR=Wald Modified Upper CL, Odds Ratio
+Y XL_RROR=Exact Lower CL, Odds Ratio
+Y XU_RROR=Exact Upper CL, Odds Ratio
+Y MPL_RROR=Mid-p Lower CL, Odds Ratio
+Y MPU_RROR=Mid-p Upper CL, Odds Ratio
+Y SL_RROR=Score Lower CL, Odds Ratio
+Y SU_RROR=Score Upper CL, Odds Ratio
+Y LRL_RROR=Likelihood Ratio Lower CL, Odds Ratio
+Y LRU_RROR=Likelihood Ratio Upper CL, Odds Ratio
+Y  5.4857142857  1.393762671 21.591237769            5 1.3314515793 18.776499566     1.169356    27.305924     1.351146
+Y     22.644926     1.408653    21.308109     1.465892    23.426298
+Z _RROR_=Odds Ratio Estimate of Relative Risk
+Z L_RROR=Lower CL, Odds Ratio
+Z U_RROR=Upper CL, Odds Ratio
+Z SL_RROR=Score Lower CL, Odds Ratio
+Z SU_RROR=Score Upper CL, Odds Ratio
+Z _RRC1_=Column 1 Relative Risk
+Z L_RRC1=Lower CL, Column 1 Relative Risk
+Z U_RRC1=Upper CL, Column 1 Relative Risk
+Z _RRC2_=Column 2 Relative Risk
+Z L_RRC2=Lower CL, Column 2 Relative Risk
+Z U_RRC2=Upper CL, Column 2 Relative Risk
+Z  5.4857142857  1.393762671 21.591237769     1.408653    21.308109 2.3193277311   1.16347671 4.6234540647 0.4227941176
+Z  0.1929467594  0.926446583
+AA _RROR_=Odds Ratio Estimate of Relative Risk
+AA L_RROR=Lower CL, Odds Ratio
+AA U_RROR=Upper CL, Odds Ratio
+AA M_RROR=Modified Odds Ratio
+AA WML_RROR=Wald Modified Lower CL, Odds Ratio
+AA WMU_RROR=Wald Modified Upper CL, Odds Ratio
+AA _RRC1_=Column 1 Relative Risk
+AA SL_RRC1=Score Lower CL, Col 1 Relative Risk
+AA SU_RRC1=Score Upper CL, Col 1 Relative Risk
+AA  5.4857142857  1.393762671 21.591237769            5 1.3314515793 18.776499566 2.3193277311     1.191463     4.796879
+AB g=
+AB N=Number of Subjects in the Stratum
+AB _RROR_=Odds Ratio Estimate of Relative Risk
+AB L_RROR=Lower CL, Odds Ratio
+AB U_RROR=Upper CL, Odds Ratio
+AB SL_RROR=Score Lower CL, Odds Ratio
+AB SU_RROR=Score Upper CL, Odds Ratio
+AB             1           34            .            .            .            .            .
+AB             2           11 3.3333333333 0.2037548361 54.531766343     0.247534    40.330865
+AC g=
+AC N=Number of Subjects in the Stratum
+AC _PCHI_=Chi-Square
+AC DF_PCHI=DF for Chi-Square
+AC P_PCHI=P-value for Chi-Square
+AC _LRCHI_=Likelihood Ratio Chi-Square
+AC DF_LRCHI=DF for Likelihood Ratio Chi-Square
+AC P_LRCHI=P-value for Likelihood Ratio Chi-Square
+AC _AJCHI_=Continuity Adjusted Chi-Square
+AC DF_AJCHI=DF for Continuity Adjusted Chi-Square
+AC P_AJCHI=P-value for Continuity Adj. Chi-Square
+AC _MHCHI_=Mantel-Haenszel Chi-Square
+AC DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+AC P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+AC XPL_FISH=Fisher's Exact Test P-value (Left)
+AC XPR_FISH=Fisher's Exact Test P-value (Right)
+AC XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+AC _PHI_=Phi Coefficient
+AC _CONTGY_=Contingency Coefficient
+AC _CRAMV_=Cramer's V
+AC _RRC1_=Column 1 Relative Risk
+AC SL_RRC1=Score Lower CL, Col 1 Relative Risk
+AC SU_RRC1=Score Upper CL, Col 1 Relative Risk
+AC             1           34 0.4837662338            2 0.7851479427 0.4850369329            2 0.7846492577            .
+AC             .            . 0.4236804565            1 0.5151062578            .            .            . 0.1192829352
+AC  0.1184432811 0.1192829352            .            .            .
+AC             2           11 0.7486111111            1 0.3869163178 0.7541064262            1 0.3851792181     0.034375
+AC             1 0.8529114166 0.6805555556            1 0.4093954862 0.9393939394 0.4242424242 0.5454545455 0.2608745974
+AC  0.2524264561 0.2608745974          2.4     0.370109    16.908148
+AD _RROR_=Odds Ratio Estimate of Relative Risk
+AD SL_RROR=Score Lower CL, Odds Ratio
+AD SU_RROR=Score Upper CL, Odds Ratio
+AD LRL_RROR=Likelihood Ratio Lower CL, Odds Ratio
+AD LRU_RROR=Likelihood Ratio Upper CL, Odds Ratio
+AD  5.4857142857     1.408653    21.308109     1.465892    23.426298
+AE _RROR_=Odds Ratio Estimate of Relative Risk
+AE MPL_RROR=Mid-p Lower CL, Odds Ratio
+AE MPU_RROR=Mid-p Upper CL, Odds Ratio
+AE SL_RROR=Score Lower CL, Odds Ratio
+AE SU_RROR=Score Upper CL, Odds Ratio
+AE LRL_RROR=Likelihood Ratio Lower CL, Odds Ratio
+AE LRU_RROR=Likelihood Ratio Upper CL, Odds Ratio
+AE  5.4857142857     1.351146    22.644926     1.408653    21.308109     1.465892    23.426298
+AF N=Number of Subjects in the Stratum
+AF _PCHI_=Chi-Square
+AF DF_PCHI=DF for Chi-Square
+AF P_PCHI=P-value for Chi-Square
+AF _LRCHI_=Likelihood Ratio Chi-Square
+AF DF_LRCHI=DF for Likelihood Ratio Chi-Square
+AF P_LRCHI=P-value for Likelihood Ratio Chi-Square
+AF _AJCHI_=Continuity Adjusted Chi-Square
+AF DF_AJCHI=DF for Continuity Adjusted Chi-Square
+AF P_AJCHI=P-value for Continuity Adj. Chi-Square
+AF _MHCHI_=Mantel-Haenszel Chi-Square
+AF DF_MHCHI=DF for Mantel-Haenszel Chi-Square
+AF P_MHCHI=P-value for Mantel-Haenszel Chi-Square
+AF XPL_FISH=Fisher's Exact Test P-value (Left)
+AF XPR_FISH=Fisher's Exact Test P-value (Right)
+AF XP2_FISH=Fisher's Exact Test P-value (2-Tail)
+AF _PHI_=Phi Coefficient
+AF _CONTGY_=Contingency Coefficient
+AF _CRAMV_=Cramer's V
+AF            40 6.3198918011            1 0.0119390914 6.4874650235            1 0.0108637786 4.8122864707            1
+AF  0.0282575285 6.1618945061            1  0.013053133  0.997986251 0.0135692311 0.0238368959 0.3974887357 0.3693780238
+AF  0.3974887357
+AG N=Number of Subjects
+AG _PCHI_=Chi-Square
+AG DF_PCHI=DF for Chi-Square
+AG P_PCHI=P-value for Chi-Square
+AG            30          2.6            2  0.272531793
+AH no data set
+AI N=Number of Subjects
+AI _PCHI_=Chi-Square
+AI DF_PCHI=DF for Chi-Square
+AI P_PCHI=P-value for Chi-Square
+AI _LRCHI_=Likelihood Ratio Chi-Square
+AI DF_LRCHI=DF for Likelihood Ratio Chi-Square
+AI P_LRCHI=P-value for Likelihood Ratio Chi-Square
+AI            30          2.6            2  0.272531793 2.5312841284            2 0.2820581386
+AJ no data set
+AK N=Number of Subjects in the Stratum
+AK            40
+AL N=Number of Subjects in the Stratum
+AL            51
+AM N=Number of Subjects in the Stratum
+AM _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+AM E_RDIF1=ASE of Column 1 Risk Difference
+AM L_RDIF1=Lower CL, Column 1 Risk Difference
+AM U_RDIF1=Upper CL, Column 1 Risk Difference
+AM            40 0.4015345269 0.1463479577 0.1146978006 0.6883712531
+AN N=Number of Subjects in the Stratum
+AN _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+AN E_RDIF2=ASE of Column 2 Risk Difference
+AN L_RDIF2=Lower CL, Column 2 Risk Difference
+AN U_RDIF2=Upper CL, Column 2 Risk Difference
+AN            40 -0.401534527 0.1463479577 -0.688371253 -0.114697801
+AO N=Number of Subjects in the Stratum
+AO _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+AO E_RDIF1=ASE of Column 1 Risk Difference
+AO L_RDIF1=Lower CL, Column 1 Risk Difference
+AO U_RDIF1=Upper CL, Column 1 Risk Difference
+AO _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+AO E_RDIF2=ASE of Column 2 Risk Difference
+AO L_RDIF2=Lower CL, Column 2 Risk Difference
+AO U_RDIF2=Upper CL, Column 2 Risk Difference
+AO            40 0.4015345269 0.1463479577 0.1146978006 0.6883712531 -0.401534527 0.1463479577 -0.688371253 -0.114697801
+AP N=Number of Subjects in the Stratum
+AP _RSK11_=Column 1 Risk, for Row 1
+AP E_RSK11=ASE of Column 1 Risk, for Row 1
+AP L_RSK11=Lower CL, Column 1 Risk, for Row 1
+AP U_RSK11=Upper CL, Column 1 Risk, for Row 1
+AP XL_RSK11=Exact Lower CL, Column 1 Risk, for Row 1
+AP XU_RSK11=Exact Upper CL, Column 1 Risk, for Row 1
+AP _RDIF1_=Column 1 Risk Difference, Row 1 - Row 2
+AP E_RDIF1=ASE of Column 1 Risk Difference
+AP L_RDIF1=Lower CL, Column 1 Risk Difference
+AP U_RDIF1=Upper CL, Column 1 Risk Difference
+AP            40 0.7058823529  0.110510169 0.4892864017 0.9224783041     0.440417     0.896864 0.4015345269 0.1463479577
+AP  0.1146978006 0.6883712531
+AQ N=Number of Subjects in the Stratum
+AQ _RDIF2_=Column 2 Risk Difference, Row 1 - Row 2
+AQ E_RDIF2=ASE of Column 2 Risk Difference
+AQ L_RDIF2=Lower CL, Column 2 Risk Difference
+AQ U_RDIF2=Upper CL, Column 2 Risk Difference
+AQ            40 -0.401534527 0.1463479577 -0.688371253 -0.114697801

@@ -20,8 +20,9 @@ const exact_parse = @import("freq_exact_parse.zig");
 const exact_public = @import("freq_exact_public.zig");
 const Probabilities = @import("freq_exact_distribution.zig").Probabilities;
 const Test = kernels.Test;
+pub const ExactStrata = @import("ods_freq_exact_strata.zig").Results;
 
-pub const Option = enum { n, nmiss, all, chisq, pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, measures, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, riskdiff, riskdiff1, riskdiff2, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, relrisk, rror, rrc1, rrc2, trend, jt, agree, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmh, cmh1, cmh2, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, binomial };
+pub const Option = enum { n, nmiss, all, chisq, pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, measures, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, riskdiff, riskdiff1, riskdiff2, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, relrisk, rror, rrc1, rrc2, trend, jt, agree, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmh, cmh1, cmh2, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, eqor, binomial };
 /// OUTPUT statement option names and their documented aliases (Table 3.7).
 pub fn parseOption(text: []const u8) ?Option {
     var buf: [16]u8 = undefined;
@@ -34,7 +35,7 @@ pub fn parseOption(text: []const u8) ?Option {
 /// One statistic with its companion variables. The enum order is the column
 /// order of the OUTPUT data set: SAS 9.4 M9 ignores the order of the options
 /// in the statement.
-const Atom = enum { pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, rror, rrc1, rrc2, trend, jt, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, bin };
+const Atom = enum { pchi, lrchi, ajchi, mhchi, fisher, phi, contgy, cramv, gamma, kentb, stutc, smdcr, smdrc, pcorr, scorr, plcorr, lamcr, lamrc, lamdas, ucr, urc, u, rsk11, rsk21, rsk1, rdif1, rsk12, rsk22, rsk2, rdif2, rror, rrc1, rrc2, trend, jt, mcnem, tsymm, kappa, wtkap, eqkap, eqwkp, cochq, cmhcor, cmhrms, cmhga, mhor, lgor, mhrrc1, lgrrc1, mhrrc2, lgrrc2, bdchi, eqor, bin };
 const Atoms = std.EnumSet(Atom);
 const chisq_atoms = Atoms.initMany(&.{ .pchi, .lrchi, .ajchi, .mhchi, .fisher, .phi, .contgy, .cramv });
 const measure_atoms = Atoms.initMany(&.{ .gamma, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .lamcr, .lamrc, .lamdas, .ucr, .urc, .u });
@@ -44,19 +45,22 @@ const column2_atoms = Atoms.initMany(&.{ .rsk12, .rsk22, .rsk2, .rdif2 });
 const difference_atoms = column1_atoms.unionWith(column2_atoms);
 const agree_atoms = Atoms.initMany(&.{ .mcnem, .tsymm, .kappa, .wtkap, .eqkap, .eqwkp, .cochq });
 const common_atoms = Atoms.initMany(&.{ .mhor, .lgor, .mhrrc1, .lgrrc1, .mhrrc2, .lgrrc2, .bdchi });
+/// Zelen's exact test of equal odds ratios (EXACT EQOR).
+const eqor_atoms = Atoms.initOne(.eqor);
 const cmh_atoms = Atoms.initMany(&.{ .cmhcor, .cmhrms, .cmhga }).unionWith(common_atoms);
 /// Statistics that exist for 2x2 tables only. Their columns appear when at
 /// least one table of the request is 2x2.
-const binary_atoms = Atoms.initMany(&.{ .ajchi, .fisher, .rror, .rrc1, .rrc2, .mcnem, .cochq }).unionWith(common_atoms).unionWith(difference_atoms);
+const binary_atoms = Atoms.initMany(&.{ .ajchi, .fisher, .rror, .rrc1, .rrc2, .mcnem, .cochq, .eqor }).unionWith(common_atoms).unionWith(difference_atoms);
 /// Agreement statistics SAS provides only for square tables larger than 2x2.
 const larger_atoms = Atoms.initMany(&.{ .tsymm, .wtkap, .eqwkp });
 /// Across-strata statistics of a multiway request. A two-way table has none.
-const multiway_atoms = Atoms.initMany(&.{ .eqkap, .eqwkp, .cochq, .bdchi });
+const multiway_atoms = Atoms.initMany(&.{ .eqkap, .eqwkp, .cochq, .bdchi, .eqor });
 /// Statistics of the summary observation; the others belong to each table.
 const summary_atoms = cmh_atoms.unionWith(multiway_atoms);
 fn atomsOf(option: Option) Atoms {
     return switch (option) {
         .n, .nmiss => .empty,
+        .eqor => eqor_atoms,
         .chisq => chisq_atoms,
         .measures => measure_atoms.unionWith(risk_atoms),
         .relrisk => risk_atoms,
@@ -72,6 +76,44 @@ fn atomsOf(option: Option) Atoms {
         inline else => |tag| Atoms.initOne(@field(Atom, @tagName(tag))),
     };
 }
+/// Limit types of an OR(CL=) or RELRISK(CL=) list.
+const Limits = struct {
+    wald: bool = false,
+    modified: bool = false,
+    exact: bool = false,
+    midp: bool = false,
+    /// The score entry (it carries the CORRECT= choice).
+    score: ?risk_parse.CL = null,
+    lr: bool = false,
+    fn of(cls: []const risk_parse.CL) Limits {
+        var out: Limits = .{};
+        for (cls) |cl| switch (cl.method) {
+            .wald => out.wald = true,
+            .waldmodified => out.modified = true,
+            .exact => out.exact = true,
+            .midp => out.midp = true,
+            .mn, .fm => out.score = cl,
+            .lr => out.lr = true,
+            else => {},
+        };
+        return out;
+    }
+    /// A limit pair other than Wald and exact.
+    fn extras(self: Limits) bool {
+        return self.modified or self.midp or self.score != null or self.lr;
+    }
+};
+/// Which limit pairs the odds ratio and the relative risks carry.
+const Ratios = struct {
+    or_wald: bool = true,
+    or_limits: Limits = .{},
+    rr_wald: [2]bool = .{ true, true },
+    /// CL= types of RELRISK; they apply to `rr_column` only.
+    rr_limits: Limits = .{},
+    rr_column: usize = 0,
+    /// MEASURES, or RELRISK's default table.
+    default_table: bool = false,
+};
 /// TEST statement requests that add test variables to the OUTPUT data set.
 pub const TestRequests = struct {
     measures: @import("freq_tests_parse.zig").Tests = .{},
@@ -94,16 +136,55 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     var available: Atoms = .empty;
     if (stats.chisq) available.setUnion(chisq_atoms);
     // A TEST statement computes the measures without the MEASURES option,
-    // and SAS writes them; the odds ratio and relative risks need MEASURES
-    // or RELRISK.
+    // and SAS writes them; the odds ratio and relative risks need MEASURES,
+    // RELRISK or OR.
     if (stats.measures) available.setUnion(measure_atoms);
-    if (measures_ok or req.risk.relative_risk != null) available.setUnion(risk_atoms);
-    // TABLES OR has the odds ratio alone; with CL= SAS writes the limits of
-    // the requested types under other names.
+    // The default table of the odds ratio and both relative risks, with Wald
+    // limits: MEASURES, or RELRISK without CL= and tests (or with PRINTALL).
+    const rr_request: ?risk_parse.Request = req.risk.relative_risk;
+    const rr_default = if (rr_request) |rr| rr.printall or (rr.cls.len == 0 and !rr.tests()) else false;
+    const default_risks = measures_ok or rr_default;
+    const exact_or = !req.exact.mc and req.exact.families.contains(.oddsratio);
+    var ratios: Ratios = .{ .default_table = default_risks };
+    if (default_risks) available.setUnion(risk_atoms);
+    // OR(CL=) and RELRISK(CL=) write one limit pair per type under its own
+    // name. The Wald pair L_/U_ stays with the default table and otherwise
+    // follows the CL= list (SAS 9.4 M9, every subset of the CL= types with
+    // and without the EXACT statement): for the odds ratio it is written
+    // with WALD, or when the list has neither EXACT nor (without EXACT OR)
+    // SCORE; for the relative risk it is written with WALD only. RELRISK
+    // with CL= has the analysed column only, and RELRISK with tests alone
+    // has no OUTPUT variables.
     if (req.risk.odds_ratio) |odds| {
-        if (odds.cls.len == 0) available.insert(.rror) else if (spec.requested.contains(.rror) or spec.requested.contains(.relrisk) or spec.requested.contains(.all))
-            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the odds ratio with OR(CL=) is not implemented", .{});
+        const limits = Limits.of(odds.cls);
+        if (odds.cls.len == 0) {
+            available.insert(.rror);
+        } else {
+            const wald = limits.wald or !(limits.exact or (limits.score != null and !exact_or));
+            // RELRISK's default table with a CL= list that drops the Wald
+            // pair was not observed in SAS.
+            if (!wald and rr_default and !measures_ok)
+                return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the odds ratio with OR(CL=) and the default RELRISK table is not implemented for this CL= list", .{});
+            ratios.or_wald = wald or default_risks;
+            ratios.or_limits = limits;
+            if (wald or limits.extras() or exact_or) available.insert(.rror);
+        }
     }
+    if (rr_request) |rr| if (rr.cls.len != 0) {
+        const limits = Limits.of(rr.cls);
+        // SAS 9.4 M9 leaves the modified Wald and likelihood ratio limits
+        // missing when the list has EXACT without WALD or SCORE and there is
+        // no EXACT RELRISK statement (three probes): not reproduced.
+        if (limits.exact and !limits.wald and limits.score == null and (limits.modified or limits.lr) and !req.exact.families.contains(.relrisk))
+            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT with RELRISK(CL=) listing EXACT without WALD, SCORE or an EXACT RELRISK statement is not implemented", .{});
+        ratios.rr_limits = limits;
+        ratios.rr_column = @min(rr.column, 1);
+        if (!default_risks) {
+            ratios.rr_wald = @splat(false);
+            ratios.rr_wald[ratios.rr_column] = limits.wald;
+            if (limits.wald or limits.extras()) available.insert(if (ratios.rr_column == 0) .rrc1 else .rrc2);
+        }
+    };
     if (stats.plcorr) available.insert(.plcorr);
     if (req.risk.difference != null) available.setUnion(difference_atoms);
     if (req.risk.binomial != null and one) available.insert(.bin);
@@ -114,30 +195,69 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (across.cmh >= 1) available.setUnion(common_atoms.unionWith(Atoms.initOne(.cmhcor)));
     if (across.cmh >= 2) available.insert(.cmhrms);
     if (across.cmh >= 3) available.insert(.cmhga);
+    const exact_comor = !req.exact.mc and req.exact.families.contains(.comor);
+    const exact_eqor = !req.exact.mc and req.exact.families.contains(.eqor);
+    if (exact_eqor) available.insert(.eqor);
+    // "Requested in the TABLES statement" is judged per option (SAS 9.4 M9):
+    // ALL needs CHISQ, MEASURES and CMH together (CHISQ alone for a one-way
+    // table), CMH and CMH2 need that many CMH statistics, and the odds ratio
+    // and relative risks need MEASURES, RELRISK or OR even when the variable
+    // asked for is not among those the request produces.
+    const risk_requested = measures_ok or rr_request != null or req.risk.odds_ratio != null;
     var wanted: Atoms = .empty;
     var dropped = false;
+    var dropped_exact = false;
     var options = spec.requested.iterator();
     while (options.next()) |option| {
         var atoms = atomsOf(option);
-        // RISKDIFF(NORISKS) leaves the difference of the analysed column in
-        // the RISKDIFF group (SAS 9.4 M9); single statistics are unaffected.
+        // The odds ratio and relative risks belong to ALL and MEASURES only
+        // under the MEASURES option.
+        if ((option == .all or option == .measures) and !measures_ok) atoms = atoms.differenceWith(risk_atoms);
+        // A one-way table: ALL is CHISQ, and MEASURES is ignored.
+        if (one and option == .all) atoms = chisq_atoms;
+        if (one and option == .measures) atoms = .empty;
+        // RISKDIFF(NORISKS) leaves the differences only: the analysed column
+        // in the RISKDIFF group, column n in RISKDIFFn (SAS 9.4 M9); single
+        // statistics are unaffected.
         if (req.risk.difference) |rd| if (rd.norisks) switch (option) {
             .riskdiff => {
                 atoms = .empty;
                 if (rd.both_columns or rd.column == 0) atoms.insert(.rdif1);
                 if (rd.both_columns or rd.column == 1) atoms.insert(.rdif2);
             },
-            .riskdiff1, .riskdiff2 => return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT RISKDIFF1/RISKDIFF2 with RISKDIFF(NORISKS) is not implemented", .{}),
+            .riskdiff1 => atoms = Atoms.initOne(.rdif1),
+            .riskdiff2 => atoms = Atoms.initOne(.rdif2),
             else => {},
         };
-        if (atoms.count() != 0 and atoms.intersectWith(available).count() == 0) dropped = true;
+        switch (option) {
+            .all => dropped = dropped or !(stats.chisq and (one or (measures_ok and across.cmh >= 3))),
+            .cmh => dropped = dropped or across.cmh < 3,
+            .cmh2 => dropped = dropped or across.cmh < 2,
+            .relrisk, .rror, .rrc1, .rrc2 => dropped = dropped or !risk_requested,
+            .eqor => dropped_exact = dropped_exact or !exact_eqor,
+            else => if (atoms.count() != 0 and atoms.intersectWith(available).count() == 0) {
+                dropped = true;
+            },
+        }
         wanted.setUnion(atoms);
     }
+    // Zelen's test follows the Breslow-Day test (SAS 9.4 M9).
+    if (exact_eqor and wanted.contains(.bdchi) and available.contains(.bdchi)) wanted.insert(.eqor);
     var atoms = wanted.intersectWith(available);
-    if (atoms.count() == 0 and !count) {
-        if (req.risk.odds_ratio != null or req.risk.senspec or req.exact.families.count() != 0 or req.stratified.common.enabled or req.stratified.gail_simon)
-            return proc.failGap(cx.diags, 0, "PROC FREQ: this combination of statistical OUTPUT requests is not implemented", .{});
+    const not_requested_exact = "Statistics that are not requested in the TABLES or EXACT statement cannot be included in the OUTPUT data set.";
+    const not_requested = "Statistics that are not requested in the TABLES statement cannot be included in the OUTPUT data set.";
+    const none_available = "No OUTPUT data set is produced because none of the requested statistics are available.";
+    const has_statistics = stats.chisq or stats.measures or stats.plcorr or req.risk.any() or across.trend or across.jt or across.agreement.enabled or across.cmh > 0 or across.common.enabled or across.gail_simon or req.exact.families.count() != 0;
+    if (!has_statistics) {
         try cx.diags.report(.warning, 0, "No OUTPUT data set is produced because no statistic options are specified in the corresponding TABLES statement.", .{});
+        return null;
+    }
+    if (atoms.count() == 0 and !count) {
+        if (req.risk.senspec or req.exact.families.count() != 0 or req.stratified.common.enabled or req.stratified.gail_simon)
+            return proc.failGap(cx.diags, 0, "PROC FREQ: this combination of statistical OUTPUT requests is not implemented", .{});
+        if (dropped) try cx.diags.report(.warning, 0, not_requested, .{});
+        if (dropped_exact) try cx.diags.report(.warning, 0, not_requested_exact, .{});
+        try cx.diags.report(.warning, 0, none_available, .{});
         return null;
     }
     // EXACT statement: the exact p-values and limits join their statistics
@@ -147,8 +267,19 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (atoms.count() != 0 and req.exact.families.count() != 0) {
         if (req.exact.mc and (req.exact.point or req.exact.midp))
             return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of Monte Carlo exact tests with POINT or MIDP is not implemented", .{});
-        if ((exact.contains(.comor) or exact.contains(.eqor)) and atoms.intersectWith(cmh_atoms).count() != 0)
-            return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact common odds ratio tests (COMOR, EQOR) is not implemented", .{});
+    }
+    // EXACT COMOR adds the exact limits and test of the common odds ratio to
+    // the Mantel-Haenszel estimate; EXACT EQOR adds Zelen's test.
+    // SAS ignores MC for these two tests (one probe): not reproduced.
+    if (req.exact.mc and ((req.exact.families.contains(.comor) and atoms.contains(.mhor)) or (req.exact.families.contains(.eqor) and (atoms.contains(.bdchi) or spec.requested.contains(.eqor)))))
+        return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact common odds ratio tests (COMOR, EQOR) with Monte Carlo options is not implemented", .{});
+    const comor_written = exact_comor and atoms.contains(.mhor);
+    if (comor_written or atoms.contains(.eqor)) {
+        // SAS 9.4 M9 also has them for a single 2x2 table; opensas computes
+        // them across strata only.
+        if (req.vars.len < 3) return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact common odds ratio tests (COMOR, EQOR) for a two-way table is not implemented", .{});
+        // SAS writes the point probability as XMP_COMOR (one probe): not reproduced.
+        if (comor_written and req.exact.midp) return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact common odds ratio test with MIDP is not implemented", .{});
     }
     // The exact unconditional limits agree with SAS to four or five digits
     // only (D-034): enough for the listing, not for a data set.
@@ -184,7 +315,8 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     // An exact test of a measure or kappa brings its asymptotic test along.
     inline for (.{ .{ exact_parse.Family.kentb, Atom.kentb }, .{ exact_parse.Family.stutc, Atom.stutc }, .{ exact_parse.Family.smdcr, Atom.smdcr }, .{ exact_parse.Family.smdrc, Atom.smdrc }, .{ exact_parse.Family.pcorr, Atom.pcorr }, .{ exact_parse.Family.scorr, Atom.scorr }, .{ exact_parse.Family.kappa, Atom.kappa }, .{ exact_parse.Family.wtkappa, Atom.wtkap } }) |pair|
         if (exact.contains(pair[0]) and atoms.contains(pair[1])) tested.insert(pair[1]);
-    if (dropped) try cx.diags.report(.warning, 0, "Statistics that are not requested in the TABLES statement cannot be included in the OUTPUT data set.", .{});
+    if (dropped) try cx.diags.report(.warning, 0, not_requested, .{});
+    if (dropped_exact) try cx.diags.report(.warning, 0, not_requested_exact, .{});
     const a = cx.arena;
     const name = spec.name orelse blk: {
         var n: usize = 1;
@@ -212,7 +344,7 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
     if (report_n) try column(ds, "N", if (one) "Number of Subjects" else "Number of Subjects in the Stratum");
     if (spec.requested.contains(.nmiss)) try column(ds, "NMISS", "Number of Missing Subjects");
     const writer = try a.create(Writer);
-    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .tested = tested, .risk_correct = risk_correct, .binomial = binomial, .diags = cx.diags, .exact = exact, .exact_fisher = exact_fisher_only_p2, .point = req.exact.families.count() != 0 and req.exact.point, .midp = req.exact.families.count() != 0 and req.exact.midp, .exact_relrisk = req.exact.relrisk.column orelse .first, .exact_riskdiff = req.exact.riskdiff.column orelse .both };
+    writer.* = .{ .ds = ds, .by = by, .controls = controls.items, .report_n = report_n, .report_missing = spec.requested.contains(.nmiss), .atoms = atoms, .cl = stats.cl, .alpha = stats.alpha, .warning = atoms.contains(.pchi) and stats.warn.output, .multiway = req.vars.len > 2, .one = one, .tested = tested, .risk_correct = risk_correct, .binomial = binomial, .diags = cx.diags, .exact = exact, .exact_fisher = exact_fisher_only_p2, .point = req.exact.families.count() != 0 and req.exact.point, .midp = req.exact.families.count() != 0 and req.exact.midp, .exact_relrisk = req.exact.relrisk.column orelse .first, .exact_riskdiff = req.exact.riskdiff.column orelse .both, .ratios = ratios, .none_available = none_available, .exact_comor = comor_written, .explicit_count = count };
     return writer;
 }
 fn column(ds: *data.Dataset, name: []const u8, label: []const u8) !void {
@@ -273,6 +405,7 @@ const Record = struct {
     counts: ?[]const f64 = null,
     stratum: ?strata.Stratum = null,
     summary: ?strata.Report = null,
+    summary_exact: ExactStrata = .{},
     /// Index of the BINOMIAL event level, null when LEVEL= matched none.
     event: ?usize = null,
     exact: ?exact_public.Tables = null,
@@ -284,6 +417,8 @@ pub const Writer = struct {
     controls: []const usize,
     report_n: bool,
     report_missing: bool,
+    /// N or NMISS was requested by name.
+    explicit_count: bool = false,
     atoms: Atoms,
     cl: bool,
     alpha: f64,
@@ -307,6 +442,12 @@ pub const Writer = struct {
     midp: bool = false,
     exact_relrisk: exact_parse.Column = .first,
     exact_riskdiff: exact_parse.Column = .both,
+    ratios: Ratios = .{},
+    /// EXACT COMOR: exact limits and test after the Mantel-Haenszel odds ratio.
+    exact_comor: bool = false,
+    none_available: []const u8 = "",
+    /// No statistic applies to any table: no data set is produced.
+    empty: bool = false,
     /// Exact results of the table being appended.
     exact_tables: ?exact_public.Tables = null,
     /// Number of columns per statistic, for observations without it.
@@ -329,7 +470,9 @@ pub const Writer = struct {
             self.larger_square = nr == nc and nr > 2;
         }
         // An observation per table exists only for statistics of the table.
-        if (self.tableAtoms().count() == 0 and self.atoms.count() != 0) {
+        // N or NMISS asked for by name keep the observation of each table
+        // (SAS 9.4 M9, one probe: OUTPUT CMH N NMISS).
+        if (self.tableAtoms().count() == 0 and self.atoms.count() != 0 and !self.explicit_count) {
             self.binary = self.binary or (counts != null and !self.one);
             return;
         }
@@ -346,6 +489,10 @@ pub const Writer = struct {
         };
         try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .report = report, .risks = risks, .counts = if (counts) |c| try a.dupe(f64, c) else null, .stratum = stratum, .event = self.event, .exact = self.exact_tables });
         self.exact_tables = null;
+    }
+    /// The exact tests across strata (COMOR, EQOR) are needed for this data set.
+    pub fn wantsStrataExact(self: *const Writer) bool {
+        return self.exact_comor or self.atoms.contains(.eqor);
     }
     /// The exact computations are needed for this data set.
     pub fn wantsExact(self: *const Writer) bool {
@@ -393,6 +540,57 @@ pub const Writer = struct {
         if (self.point) try row.append(a, if (p) |v| .{ .num = v.point } else Value.missing);
         if (self.midp) try row.append(a, if (p) |v| .{ .num = @max(0, v.one_sided - v.point / 2) } else Value.missing);
         if (two_last) try row.append(a, two);
+    }
+    /// Estimate, Wald limits and the limit pairs of the CL= types, in the
+    /// order SAS 9.4 M9 writes them whatever the order of the CL= list:
+    /// modified Wald (with its estimate), exact, mid-p, score, likelihood
+    /// ratio.
+    fn ratioColumns(self: *const Writer, comptime name: []const u8, comptime label: []const u8, comptime wald_label: []const u8, comptime modified_label: []const u8, comptime short: []const u8, wald: bool, limits: Limits, exact: bool) !void {
+        const ds = self.ds;
+        try column(ds, "_" ++ name ++ "_", label);
+        if (wald) {
+            try column(ds, "L_" ++ name, "Lower CL, " ++ wald_label);
+            try column(ds, "U_" ++ name, "Upper CL, " ++ wald_label);
+        }
+        if (limits.modified) {
+            try column(ds, "M_" ++ name, modified_label);
+            try column(ds, "WML_" ++ name, "Wald Modified Lower CL, " ++ short);
+            try column(ds, "WMU_" ++ name, "Wald Modified Upper CL, " ++ short);
+        }
+        inline for (.{ .{ exact, "X", "Exact" }, .{ limits.midp, "MP", "Mid-p" }, .{ limits.score != null, "S", "Score" }, .{ limits.lr, "LR", "Likelihood Ratio" } }) |kind| if (kind[0]) {
+            try column(ds, kind[1] ++ "L_" ++ name, kind[2] ++ " Lower CL, " ++ short);
+            try column(ds, kind[1] ++ "U_" ++ name, kind[2] ++ " Upper CL, " ++ short);
+        };
+    }
+    fn ratioValues(self: *const Writer, row: *std.ArrayList(Value), counts: ?[]const f64, kind: risk.RatioKind, col: risk.Column, limits: Limits, exact: ?risk.Interval) !void {
+        const a = self.ds.arena;
+        const table: ?risk.Table2x2 = if (counts) |c| (if (c.len == 4) risk.Table2x2{ .cells = c[0..4].* } else null) else null;
+        if (limits.modified) {
+            const v: ?risk.Ratio = if (table) |t| risk.ratio(t, col, kind, self.alpha, .wald_modified, true) catch null else null;
+            try row.append(a, if (v) |m| optional(m.estimate) else Value.missing);
+            try self.limitValues(row, if (v) |m| m.limits else null);
+        }
+        if (exact) |interval| try self.limitValues(row, interval);
+        if (limits.midp) {
+            var interval: ?risk.Interval = null;
+            if (table) |t| {
+                var cells: [4]u32 = undefined;
+                for (t.cells, &cells) |v, *cell| {
+                    if (v < 0 or v != @floor(v)) return proc.failGap(self.diags, 0, "PROC FREQ: OUTPUT of the mid-p odds ratio limits for noninteger counts is not implemented", .{});
+                    cell.* = @intFromFloat(v);
+                }
+                interval = switch (@import("freq_exact.zig").oddsRatio(cells, self.alpha, true, 1000000) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return proc.failGap(self.diags, 0, "PROC FREQ: the mid-p odds ratio limits could not be computed for the OUTPUT data set", .{}),
+                }) {
+                    .complete => |ci| .{ .lower = ci.lower, .upper = ci.upper },
+                    .exhausted => return proc.failGap(self.diags, 0, "PROC FREQ: exact odds confidence limit resource budget exhausted", .{}),
+                };
+            }
+            try self.limitValues(row, interval);
+        }
+        if (limits.score) |cl| try self.limitValues(row, if (table) |t| (if (risk.ratio(t, col, kind, self.alpha, .score, cl.bias)) |v| v.limits else |_| null) else null);
+        if (limits.lr) try self.limitValues(row, if (table) |t| (if (risk.ratio(t, col, kind, self.alpha, .likelihood_ratio, true)) |v| v.limits else |_| null) else null);
     }
     fn limitValues(self: *const Writer, row: *std.ArrayList(Value), interval: ?risk.Interval) !void {
         const v = interval orelse risk.Interval{};
@@ -456,18 +654,18 @@ pub const Writer = struct {
     }
     fn hasSummary(self: *const Writer) bool {
         if (self.atoms.intersectWith(cmh_atoms.differenceWith(Atoms.initOne(.bdchi))).count() != 0) return true;
-        return self.multiway and self.atoms.intersectWith(Atoms.initMany(&.{ .kappa, .wtkap, .eqkap, .eqwkp, .cochq, .bdchi })).count() != 0;
+        return self.multiway and self.atoms.intersectWith(Atoms.initMany(&.{ .kappa, .wtkap, .eqkap, .eqwkp, .cochq, .bdchi, .eqor })).count() != 0;
     }
     /// The across-strata observation of one table request (one per BY group):
     /// CMH statistics, common ratios and, for a multiway request, the overall
     /// kappas with their homogeneity tests. Stratum variables are missing.
-    pub fn summary(self: *Writer, by_row: ?[]const Value, n: f64, nmiss: f64, report: strata.Report) !void {
+    pub fn summary(self: *Writer, by_row: ?[]const Value, n: f64, nmiss: f64, report: strata.Report, exact: ExactStrata) !void {
         if (!self.hasSummary()) return;
         const a = self.ds.arena;
         const prefix = try a.alloc(Value, self.by.len + self.controls.len);
         for (self.by, prefix[0..self.by.len]) |i, *v| v.* = by_row.?[i];
         for (prefix[self.by.len..], self.controls) |*v, _| v.* = Value.missing;
-        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .summary = report });
+        try self.records.append(a, .{ .prefix = prefix, .n = n, .nmiss = nmiss, .summary = report, .summary_exact = exact });
     }
 
     /// Binary-only columns occur in their native positions even when a later
@@ -484,6 +682,11 @@ pub const Writer = struct {
         // An r x c table has the exact Fisher p-value under EXACT FISHER;
         // POINT and MIDP add their Fisher columns for any table.
         if (self.atoms.contains(.fisher) and (self.exact_fisher or self.point or self.midp)) present.insert(.fisher);
+        if (present.count() == 0 and !self.report_n and !self.report_missing) {
+            try self.diags.report(.warning, 0, "{s}", .{self.none_available});
+            self.empty = true;
+            return;
+        }
         var order = present.iterator();
         while (order.next()) |atom| {
           const first_column = ds.columns.items.len;
@@ -580,27 +783,9 @@ pub const Writer = struct {
                     try column(ds, "XU_RDIF2", "Exact Upper CL, Column 2 Risk Difference");
                 }
             },
-            .rror => {
-                try riskColumns(ds, "RROR", "Odds Ratio Estimate of Relative Risk", "Odds Ratio");
-                if (self.exact.contains(.oddsratio)) {
-                    try column(ds, "XL_RROR", "Exact Lower CL, Odds Ratio");
-                    try column(ds, "XU_RROR", "Exact Upper CL, Odds Ratio");
-                }
-            },
-            .rrc1 => {
-                try riskColumns(ds, "RRC1", "Column 1 Relative Risk", "Column 1 Relative Risk");
-                if (self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, false)) {
-                    try column(ds, "XL_RRC1", "Exact Lower CL, Col 1 Relative Risk");
-                    try column(ds, "XU_RRC1", "Exact Upper CL, Col 1 Relative Risk");
-                }
-            },
-            .rrc2 => {
-                try riskColumns(ds, "RRC2", "Column 2 Relative Risk", "Column 2 Relative Risk");
-                if (self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, true)) {
-                    try column(ds, "XL_RRC2", "Exact Lower CL, Col 2 Relative Risk");
-                    try column(ds, "XU_RRC2", "Exact Upper CL, Col 2 Relative Risk");
-                }
-            },
+            .rror => try self.ratioColumns("RROR", "Odds Ratio Estimate of Relative Risk", "Odds Ratio", "Modified Odds Ratio", "Odds Ratio", self.ratios.or_wald, self.ratios.or_limits, self.exact.contains(.oddsratio)),
+            .rrc1 => try self.ratioColumns("RRC1", "Column 1 Relative Risk", "Column 1 Relative Risk", "Column 1 Modified Relative Risk", "Col 1 Relative Risk", self.ratios.rr_wald[0], if (self.ratios.rr_column == 0) self.ratios.rr_limits else .{}, self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, false)),
+            .rrc2 => try self.ratioColumns("RRC2", "Column 2 Relative Risk", "Column 2 Relative Risk", "Column 2 Modified Relative Risk", "Col 2 Relative Risk", self.ratios.rr_wald[1], if (self.ratios.rr_column == 1) self.ratios.rr_limits else .{}, self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, true)),
             .trend => {
                 try column(ds, "_TREND_", "Cochran-Armitage Trend Test");
                 try column(ds, "DF_TREND", "DF for Trend Test");
@@ -642,13 +827,29 @@ pub const Writer = struct {
             .cmhcor => try chiColumns(ds, "CMHCOR", "DF_CMHCO", "CMH Nonzero Correlation", "DF for CMH Nonzero Correlation", "P-value for CMH Nonzero Correlation"),
             .cmhrms => try chiColumns(ds, "CMHRMS", "DF_CMHRM", "CMH Row Mean Scores Differ", "DF for CMH Row Mean Scores Differ", "P-value for CMH Row Mean Scores Differ"),
             .cmhga => try chiColumns(ds, "CMHGA", "DF_CMHGA", "CMH General Association", "DF for CMH General Association", "P-value for CMH General Association"),
-            .mhor => try riskColumns(ds, "MHOR", "Mantel-Haenszel Adjusted Odds Ratio", "MH Adjusted Odds Ratio"),
+            .mhor => {
+                try riskColumns(ds, "MHOR", "Mantel-Haenszel Adjusted Odds Ratio", "MH Adjusted Odds Ratio");
+                if (self.exact_comor) {
+                    try column(ds, "XL_COMOR", "Exact Lower CL, Common Odds Ratio");
+                    try column(ds, "XU_COMOR", "Exact Upper CL, Common Odds Ratio");
+                    try column(ds, "XPL_COMOR", "Exact P-value, Common OR (Left-sided)");
+                    try column(ds, "XPR_COMOR", "Exact P-value, Common OR (Right-sided)");
+                    try column(ds, "XPT_COMOR", "Exact Point Prob, Common OR");
+                    try column(ds, "XP2A_COMOR", "Exact P-value, Common OR (Two-sided A)");
+                    try column(ds, "XP2B_COMOR", "Exact P-value, Common OR (Two-sided B)");
+                    try column(ds, "XP2C_COMOR", "Exact P-value, Common OR (Two-sided C)");
+                }
+            },
             .lgor => try riskColumns(ds, "LGOR", "Logit Adjusted Odds Ratio", "Logit Adjusted Odds Ratio"),
             .mhrrc1 => try riskColumns(ds, "MHRRC1", "Mantel-Haenszel Adjusted Col1 Rel Risk", "MH Adjusted Col1 Rel Risk"),
             .lgrrc1 => try riskColumns(ds, "LGRRC1", "Logit Adjusted Col1 Relative Risk", "Logit Adj Col1 Rel Risk"),
             .mhrrc2 => try riskColumns(ds, "MHRRC2", "Mantel-Haenszel Adjusted Col2 Rel Risk", "MH Adjusted Col2 Rel Risk"),
             .lgrrc2 => try riskColumns(ds, "LGRRC2", "Logit Adjusted Col2 Relative Risk", "Logit Adj Col2 Rel Risk"),
             .bdchi => try chiColumns(ds, "BDCHI", "DF_BDCHI", "Breslow-Day Chi-Square", "DF for Breslow-Day Chi-Square", "P-value for Breslow-Day Chi-Square"),
+            .eqor => {
+                try column(ds, "_EQOR_", "Zelen's Exact Test for Equal Odds Ratios");
+                try column(ds, "XP_EQOR", "Zelen's Exact Test P-value");
+            },
             .bin => {
                 const before = ds.columns.items.len;
                 try column(ds, "_BIN_", "Binomial Proportion P");
@@ -681,7 +882,7 @@ pub const Writer = struct {
                 while (order.next()) |atom| {
                     // Exact results belong to the tables: missing here.
                     const end = row.items.len + self.widths.get(atom);
-                    try summaryValues(a, &row, atom, total, self);
+                    try summaryValues(a, &row, atom, total, self, record.summary_exact);
                     std.debug.assert(row.items.len <= end);
                     try row.appendNTimes(a, Value.missing, end - row.items.len);
                 }
@@ -787,16 +988,21 @@ pub const Writer = struct {
                         .rrc1 => v.column1,
                         else => v.column2,
                     } else .{};
-                    for ([_]?f64{ r.estimate, r.lower, r.upper }) |x| try row.append(a, optional(x));
-                    switch (atom) {
-                        .rror => if (self.exact.contains(.oddsratio)) {
-                            const ci = if (exact) |t| t.odds_ratio else null;
-                            try row.append(a, if (ci) |v| .{ .num = v.lower } else Value.missing);
-                            try row.append(a, if (ci) |v| .{ .num = v.upper } else Value.missing);
-                        },
-                        else => if (self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, atom == .rrc2))
-                            try self.limitValues(&row, if (exact) |t| t.relative_risk[@intFromBool(atom == .rrc2)] else null),
-                    }
+                    const second = atom == .rrc2;
+                    const wald = if (atom == .rror) self.ratios.or_wald else self.ratios.rr_wald[@intFromBool(second)];
+                    const limits: Limits = if (atom == .rror) self.ratios.or_limits else if ((self.ratios.rr_column == 1) == second) self.ratios.rr_limits else .{};
+                    const exact_limits: ?risk.Interval = switch (atom) {
+                        .rror => if (!self.exact.contains(.oddsratio)) null else if (exact) |t| (if (t.odds_ratio) |v| risk.Interval{ .lower = v.lower, .upper = v.upper } else risk.Interval{}) else risk.Interval{},
+                        else => if (!(self.exact.contains(.relrisk) and self.exactColumn(self.exact_relrisk, second))) null else if (exact) |t| (t.relative_risk[@intFromBool(second)] orelse risk.Interval{}) else risk.Interval{},
+                    };
+                    // With a CL= list the estimate of a table with an empty
+                    // cell is written (0 for an empty numerator); the
+                    // default table leaves it missing.
+                    const listed = (limits.wald or limits.extras() or limits.exact) and !self.ratios.default_table;
+                    const direct: ?risk.Ratio = if (!listed) null else if (record.counts) |c| (if (c.len == 4) (risk.ratio(.{ .cells = c[0..4].* }, if (second) .second else .first, if (atom == .rror) .odds_ratio else .relative_risk, self.alpha, .wald, true) catch null) else null) else null;
+                    try row.append(a, optional(if (direct) |v| v.estimate else r.estimate));
+                    if (wald) for ([_]?f64{ r.lower, r.upper }) |x| try row.append(a, optional(x));
+                    try self.ratioValues(&row, record.counts, if (atom == .rror) .odds_ratio else .relative_risk, if (second) .second else .first, limits, exact_limits);
                 },
                 .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => {
                     const sample: ?risk.Binomial = if (record.counts) |c| switch (atom) {
@@ -856,8 +1062,7 @@ pub const Writer = struct {
                     try self.sidedExactValues(&row, family, if (exact) |x| x.exact_tests.get(family) else null);
                 },
                 // Statistics of the summary observation.
-                .eqkap, .eqwkp, .cochq, .cmhcor, .cmhrms, .cmhga, .bdchi => try row.appendNTimes(a, Value.missing, 3),
-                .mhor, .lgor, .mhrrc1, .lgrrc1, .mhrrc2, .lgrrc2 => try row.appendNTimes(a, Value.missing, 3),
+                .eqkap, .eqwkp, .cochq, .cmhcor, .cmhrms, .cmhga, .bdchi, .eqor, .mhor, .lgor, .mhrrc1, .lgrrc1, .mhrrc2, .lgrrc2 => try row.appendNTimes(a, Value.missing, self.widths.get(atom)),
               }
               std.debug.assert(row.items.len == end);
             }
@@ -929,7 +1134,7 @@ fn ratioValues(a: std.mem.Allocator, row: *std.ArrayList(Value), ratio: ?strat.R
 /// Cells of the summary observation. Columns of per-table statistics stay
 /// missing, except the kappa columns of a multiway request, which hold the
 /// overall kappa.
-fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, total: strata.Report, w: *const Writer) !void {
+fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, total: strata.Report, w: *const Writer, exact: ExactStrata) !void {
     const ratio = struct {
         fn at(report: strata.Report, index: usize, logit: bool) ?strat.Ratio {
             if (report.ratios.len <= index) return null;
@@ -939,7 +1144,8 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
     switch (atom) {
         .pchi => try row.appendNTimes(a, Value.missing, if (w.warning) 4 else 3),
         .fisher => {},
-        .lrchi, .ajchi, .mhchi, .rror, .rrc1, .rrc2 => try row.appendNTimes(a, Value.missing, 3),
+        .lrchi, .ajchi, .mhchi => try row.appendNTimes(a, Value.missing, 3),
+        .rror, .rrc1, .rrc2 => {},
         .rsk11, .rsk21, .rsk1, .rsk12, .rsk22, .rsk2 => try row.appendNTimes(a, Value.missing, 6),
         .rdif1, .rdif2 => try row.appendNTimes(a, Value.missing, 4),
         .bin => try row.appendNTimes(a, Value.missing, w.bin_columns),
@@ -960,7 +1166,20 @@ fn summaryValues(a: std.mem.Allocator, row: *std.ArrayList(Value), atom: Atom, t
         .cmhcor => try chiValues(a, row, total.cmh[0]),
         .cmhrms => try chiValues(a, row, total.cmh[1]),
         .cmhga => try chiValues(a, row, total.cmh[2]),
-        .mhor => try ratioValues(a, row, ratio(total, 0, false)),
+        .mhor => {
+            try ratioValues(a, row, ratio(total, 0, false));
+            if (w.exact_comor) {
+                // The one-sided p-value is stored on its side; the other is missing.
+                if (exact.common) |c| {
+                    const one: Value = .{ .num = c.one_sided };
+                    for ([_]Value{ optional(if (std.math.isFinite(c.limits.lower)) c.limits.lower else null), optional(if (std.math.isFinite(c.limits.upper)) c.limits.upper else null), if (c.right_sided) Value.missing else one, if (c.right_sided) one else Value.missing, .{ .num = c.point }, .{ .num = c.two_doubled }, .{ .num = c.two_probability }, .{ .num = c.two_distance } }) |v| try row.append(a, v);
+                } else try row.appendNTimes(a, Value.missing, 8);
+            }
+        },
+        .eqor => if (exact.zelen) |z| {
+            try row.append(a, .{ .num = z.point });
+            try row.append(a, .{ .num = z.p });
+        } else try row.appendNTimes(a, Value.missing, 2),
         .lgor => try ratioValues(a, row, ratio(total, 0, true)),
         .mhrrc1 => try ratioValues(a, row, ratio(total, 1, false)),
         .lgrrc1 => try ratioValues(a, row, ratio(total, 1, true)),
@@ -1024,4 +1243,54 @@ test "M9 OUTPUT CHISQ unions binary columns across BY groups and enforces the TA
     try std.testing.expect(std.mem.indexOf(u8, try d.render(), "no statistic options are specified") != null);
     try std.testing.expectError(error.ParseError, freq.runFreq(cx, &listing, try lex.tokenize(a, "proc freq data=mixed; output out=invalid chisq; run;", &d)));
     try std.testing.expect(std.mem.indexOf(u8, try d.render(), "OUTPUT requires a TABLES statement") != null);
+}
+
+test "OUTPUT warnings follow what the TABLES statement requests (SAS 9.4 M9)" {
+    const freq = @import("freq.zig");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = @import("../exec.zig").Library.init(a);
+    var ds = data.Dataset.init(a, "t22");
+    for ([_][]const u8{ "r", "c", "n" }) |name| _ = try ds.addColumn(name, .num);
+    for ([_][3]f64{ .{ 1, 1, 12 }, .{ 1, 2, 5 }, .{ 2, 1, 7 }, .{ 2, 2, 16 } }) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] }, .{ .num = r[2] } });
+    try lib.put("t22", &ds);
+    const not_requested = "Statistics that are not requested in the TABLES statement cannot be included in the OUTPUT data set.";
+    const none = "No OUTPUT data set is produced because none of the requested statistics are available.";
+    const unspecified = "No OUTPUT data set is produced because no statistic options are specified in the corresponding TABLES statement.";
+    const Case = struct { tables: []const u8, output: []const u8, produced: bool, messages: []const []const u8 };
+    // Each case is one real SAS 9.4 M9 step (log and data set).
+    for ([_]Case{
+        .{ .tables = "r*c / chisq measures cmh", .output = "all", .produced = true, .messages = &.{} },
+        .{ .tables = "r*c / chisq measures", .output = "all", .produced = true, .messages = &.{not_requested} },
+        .{ .tables = "r*c / chisq measures cmh1", .output = "all", .produced = true, .messages = &.{not_requested} },
+        .{ .tables = "r*c / cmh1", .output = "cmh", .produced = true, .messages = &.{not_requested} },
+        .{ .tables = "r*c / cmh", .output = "cmh1", .produced = true, .messages = &.{} },
+        .{ .tables = "r*c / relrisk", .output = "all", .produced = false, .messages = &.{ not_requested, none } },
+        .{ .tables = "r*c / relrisk", .output = "measures", .produced = false, .messages = &.{ not_requested, none } },
+        .{ .tables = "r*c / relrisk(cl=score)", .output = "rrc2", .produced = false, .messages = &.{none} },
+        .{ .tables = "r*c / relrisk(equal)", .output = "relrisk", .produced = false, .messages = &.{none} },
+        .{ .tables = "r*c / or(cl=score)", .output = "rrc1", .produced = false, .messages = &.{none} },
+        .{ .tables = "r*c / chisq", .output = "relrisk", .produced = false, .messages = &.{ not_requested, none } },
+        .{ .tables = "r*c / chisq", .output = "relrisk n", .produced = true, .messages = &.{not_requested} },
+        .{ .tables = "r*c", .output = "n", .produced = false, .messages = &.{unspecified} },
+        .{ .tables = "r / chisq", .output = "all", .produced = true, .messages = &.{} },
+        .{ .tables = "r / chisq", .output = "chisq measures", .produced = true, .messages = &.{} },
+        .{ .tables = "r / binomial", .output = "all", .produced = false, .messages = &.{ not_requested, none } },
+    }, 0..) |case, index| {
+        var d = diag.Diagnostics.init(a);
+        var listing: std.ArrayList(u8) = .empty;
+        const source = try std.fmt.allocPrint(a, "proc freq data=t22 noprint; weight n; tables {s}; output out=w{d} {s}; run;", .{ case.tables, index, case.output });
+        const name = try std.fmt.allocPrint(a, "w{d}", .{index});
+        try freq.runFreq(.{ .arena = a, .lib = &lib, .diags = &d }, &listing, try lex.tokenize(a, source, &d));
+        errdefer std.debug.print("case: {s}\n", .{source});
+        try std.testing.expectEqual(case.produced, lib.find(name) != null);
+        var seen: usize = 0;
+        for (d.list.items) |item| if (item.severity == .warning) {
+            try std.testing.expect(seen < case.messages.len);
+            try std.testing.expectEqualStrings(case.messages[seen], item.message);
+            seen += 1;
+        };
+        try std.testing.expectEqual(case.messages.len, seen);
+    }
 }

@@ -124,7 +124,12 @@ pub fn validateClRequests(req: anytype, d: *diag.Diagnostics) diag.Error!void {
         };
         if (!wants_exact) continue;
         if (!req.exact.families.contains(family)) {
-            try d.report(.warning, 0, "To display exact confidence limits for {s}, specify the corresponding option in the EXACT statement.", .{@tagName(family)});
+            // SAS 9.4 M9 wording for OR and RELRISK; RISKDIFF not observed.
+            switch (family) {
+                .oddsratio => try d.report(.warning, 0, "To display exact confidence limits for the odds ratio, you must also specify the OR option in the EXACT statement.", .{}),
+                .relrisk => try d.report(.warning, 0, "To display exact confidence limits for the relative risk, you must also specify the RELRISK option in the EXACT statement.", .{}),
+                else => try d.report(.warning, 0, "To display exact confidence limits for {s}, specify the corresponding option in the EXACT statement.", .{@tagName(family)}),
+            }
             continue;
         }
         const column: parse.Column = if (family == .riskdiff) req.exact.riskdiff.column orelse (if (r.norisks) parse.Column.first else .both) else req.exact.relrisk.column orelse .first;

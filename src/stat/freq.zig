@@ -759,8 +759,10 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     };
     if (stats_writer) |writer| {
         try writer.finish();
-        try io.applyDatasetOptions(a, writer.ds, opts.output.?.dataset_options, cx.diags, false);
-        try cx.lib.put(writer.ds.name, writer.ds);
+        if (!writer.empty) {
+            try io.applyDatasetOptions(a, writer.ds, opts.output.?.dataset_options, cx.diags, false);
+            try cx.lib.put(writer.ds.name, writer.ds);
+        }
     }
 }
 
@@ -2364,14 +2366,17 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             try ods_marks.mark(a, out, .footer, "");
         }
     }
-    if (!opts.noprint) {
-        const exact_strata = try exact_public.renderStrata(a, cx.diags, out, tab, req, analysis.simulation_seed, &analysis.exact_warnings);
-        if (exact_strata.common != null or exact_strata.zelen != null) if (cx.capture) |capture| {
+    // The OUTPUT data set carries the exact tests across strata, listed or not.
+    var exact_strata: stat_output.ExactStrata = .{};
+    if (!opts.noprint or (if (writer) |w| w.wantsStrataExact() else false)) {
+        var unlisted: std.ArrayList(u8) = .empty;
+        exact_strata = try exact_public.renderStrata(a, cx.diags, if (opts.noprint) &unlisted else out, tab, req, analysis.simulation_seed, &analysis.exact_warnings);
+        if (!opts.noprint and (exact_strata.common != null or exact_strata.zelen != null)) if (cx.capture) |capture| {
             const title = try std.fmt.allocPrint(a, "Summary for {s} * {s}", .{ tab.dimensions[n - 2].name, tab.dimensions[n - 1].name });
             try @import("ods_freq_exact_strata.zig").publish(a, cx.diags, capture, source, by, by_row, title, stratified, exact_strata, req.statistics.alpha, req.exact);
         };
     }
-    if (writer) |w| try w.summary(by_row, tab.total, tab.missing, stratified);
+    if (writer) |w| try w.summary(by_row, tab.total, tab.missing, stratified, exact_strata);
     if (!opts.noprint and hasStratified(req.stratified)) {
         var summary: std.ArrayList(u8) = .empty;
         try strat_exec.renderSummary(a, &summary, stratified, req.stratified, stratScope(req, opts), req.scores);

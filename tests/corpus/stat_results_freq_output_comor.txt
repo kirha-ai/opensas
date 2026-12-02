@@ -1,0 +1,293 @@
+A s=
+A N=Number of Subjects in the Stratum
+A _CMHCOR_=CMH Nonzero Correlation
+A DF_CMHCO=DF for CMH Nonzero Correlation
+A P_CMHCOR=P-value for CMH Nonzero Correlation
+A _CMHRMS_=CMH Row Mean Scores Differ
+A DF_CMHRM=DF for CMH Row Mean Scores Differ
+A P_CMHRMS=P-value for CMH Row Mean Scores Differ
+A _CMHGA_=CMH General Association
+A DF_CMHGA=DF for CMH General Association
+A P_CMHGA=P-value for CMH General Association
+A _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+A L_MHOR=Lower CL, MH Adjusted Odds Ratio
+A U_MHOR=Upper CL, MH Adjusted Odds Ratio
+A _LGOR_=Logit Adjusted Odds Ratio
+A L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+A U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+A _MHRRC1_=Mantel-Haenszel Adjusted Col1 Rel Risk
+A L_MHRRC1=Lower CL, MH Adjusted Col1 Rel Risk
+A U_MHRRC1=Upper CL, MH Adjusted Col1 Rel Risk
+A _LGRRC1_=Logit Adjusted Col1 Relative Risk
+A L_LGRRC1=Lower CL, Logit Adj Col1 Rel Risk
+A U_LGRRC1=Upper CL, Logit Adj Col1 Rel Risk
+A _MHRRC2_=Mantel-Haenszel Adjusted Col2 Rel Risk
+A L_MHRRC2=Lower CL, MH Adjusted Col2 Rel Risk
+A U_MHRRC2=Upper CL, MH Adjusted Col2 Rel Risk
+A _LGRRC2_=Logit Adjusted Col2 Relative Risk
+A L_LGRRC2=Lower CL, Logit Adj Col2 Rel Risk
+A U_LGRRC2=Upper CL, Logit Adj Col2 Rel Risk
+A _BDCHI_=Breslow-Day Chi-Square
+A DF_BDCHI=DF for Breslow-Day Chi-Square
+A P_BDCHI=P-value for Breslow-Day Chi-Square
+A _EQOR_=Zelen's Exact Test for Equal Odds Ratios
+A XP_EQOR=Zelen's Exact Test P-value
+A             .           74 9.0362694251            1  0.002646752 9.0362694251            1  0.002646752 9.0362694251
+A             1  0.002646752 4.5376518219 1.6679091727 12.344967216 4.5432015195  1.667188819 12.380529315 2.2914572864
+A    1.30071406 4.0368414989 2.2957116413 1.3092135171 4.0255404265 0.5169172932 0.3221399961 0.8294638707 0.5406928153
+A  0.3411299737 0.8570009764 0.1566785361            1 0.6922331024 0.3661479841            1
+B s=
+B N=Number of Subjects in the Stratum
+B _CMHCOR_=CMH Nonzero Correlation
+B DF_CMHCO=DF for CMH Nonzero Correlation
+B P_CMHCOR=P-value for CMH Nonzero Correlation
+B _CMHRMS_=CMH Row Mean Scores Differ
+B DF_CMHRM=DF for CMH Row Mean Scores Differ
+B P_CMHRMS=P-value for CMH Row Mean Scores Differ
+B _CMHGA_=CMH General Association
+B DF_CMHGA=DF for CMH General Association
+B P_CMHGA=P-value for CMH General Association
+B _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+B L_MHOR=Lower CL, MH Adjusted Odds Ratio
+B U_MHOR=Upper CL, MH Adjusted Odds Ratio
+B XL_COMOR=Exact Lower CL, Common Odds Ratio
+B XU_COMOR=Exact Upper CL, Common Odds Ratio
+B XPL_COMOR=Exact P-value, Common OR (Left-sided)
+B XPR_COMOR=Exact P-value, Common OR (Right-sided)
+B XPT_COMOR=Exact Point Prob, Common OR
+B XP2A_COMOR=Exact P-value, Common OR (Two-sided A)
+B XP2B_COMOR=Exact P-value, Common OR (Two-sided B)
+B XP2C_COMOR=Exact P-value, Common OR (Two-sided C)
+B _LGOR_=Logit Adjusted Odds Ratio
+B L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+B U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+B _MHRRC1_=Mantel-Haenszel Adjusted Col1 Rel Risk
+B L_MHRRC1=Lower CL, MH Adjusted Col1 Rel Risk
+B U_MHRRC1=Upper CL, MH Adjusted Col1 Rel Risk
+B _LGRRC1_=Logit Adjusted Col1 Relative Risk
+B L_LGRRC1=Lower CL, Logit Adj Col1 Rel Risk
+B U_LGRRC1=Upper CL, Logit Adj Col1 Rel Risk
+B _MHRRC2_=Mantel-Haenszel Adjusted Col2 Rel Risk
+B L_MHRRC2=Lower CL, MH Adjusted Col2 Rel Risk
+B U_MHRRC2=Upper CL, MH Adjusted Col2 Rel Risk
+B _LGRRC2_=Logit Adjusted Col2 Relative Risk
+B L_LGRRC2=Lower CL, Logit Adj Col2 Rel Risk
+B U_LGRRC2=Upper CL, Logit Adj Col2 Rel Risk
+B _BDCHI_=Breslow-Day Chi-Square
+B DF_BDCHI=DF for Breslow-Day Chi-Square
+B P_BDCHI=P-value for Breslow-Day Chi-Square
+B             .           74 9.0362694251            1  0.002646752 9.0362694251            1  0.002646752 9.0362694251
+B             1  0.002646752 4.5376518219 1.6679091727 12.344967216     1.492484    13.720343            . 0.0024488324
+B  0.0019676732 0.0048976647 0.0043633097 0.0043633097 4.5432015195  1.667188819 12.380529315 2.2914572864   1.30071406
+B  4.0368414989 2.2957116413 1.3092135171 4.0255404265 0.5169172932 0.3221399961 0.8294638707 0.5406928153 0.3411299737
+B  0.8570009764 0.1566785361            1 0.6922331024
+C s=
+C _EQOR_=Zelen's Exact Test for Equal Odds Ratios
+C XP_EQOR=Zelen's Exact Test P-value
+C             . 0.3661479841            1
+D s=
+D _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+D L_MHOR=Lower CL, MH Adjusted Odds Ratio
+D U_MHOR=Upper CL, MH Adjusted Odds Ratio
+D _LGOR_=Logit Adjusted Odds Ratio
+D L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+D U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+D _BDCHI_=Breslow-Day Chi-Square
+D DF_BDCHI=DF for Breslow-Day Chi-Square
+D P_BDCHI=P-value for Breslow-Day Chi-Square
+D _EQOR_=Zelen's Exact Test for Equal Odds Ratios
+D XP_EQOR=Zelen's Exact Test P-value
+D             . 4.5376518219 1.6679091727 12.344967216 4.5432015195  1.667188819 12.380529315 0.1566785361            1
+D  0.6922331024 0.3661479841            1
+E s=
+E _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+E L_MHOR=Lower CL, MH Adjusted Odds Ratio
+E U_MHOR=Upper CL, MH Adjusted Odds Ratio
+E XL_COMOR=Exact Lower CL, Common Odds Ratio
+E XU_COMOR=Exact Upper CL, Common Odds Ratio
+E XPL_COMOR=Exact P-value, Common OR (Left-sided)
+E XPR_COMOR=Exact P-value, Common OR (Right-sided)
+E XPT_COMOR=Exact Point Prob, Common OR
+E XP2A_COMOR=Exact P-value, Common OR (Two-sided A)
+E XP2B_COMOR=Exact P-value, Common OR (Two-sided B)
+E XP2C_COMOR=Exact P-value, Common OR (Two-sided C)
+E _EQOR_=Zelen's Exact Test for Equal Odds Ratios
+E XP_EQOR=Zelen's Exact Test P-value
+E             . 4.5376518219 1.6679091727 12.344967216     1.492484    13.720343            . 0.0024488324 0.0019676732
+E  0.0048976647 0.0043633097 0.0043633097 0.3661479841            1
+F s=
+F N=Number of Subjects in the Stratum
+F _CMHCOR_=CMH Nonzero Correlation
+F DF_CMHCO=DF for CMH Nonzero Correlation
+F P_CMHCOR=P-value for CMH Nonzero Correlation
+F _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+F L_MHOR=Lower CL, MH Adjusted Odds Ratio
+F U_MHOR=Upper CL, MH Adjusted Odds Ratio
+F XL_COMOR=Exact Lower CL, Common Odds Ratio
+F XU_COMOR=Exact Upper CL, Common Odds Ratio
+F XPL_COMOR=Exact P-value, Common OR (Left-sided)
+F XPR_COMOR=Exact P-value, Common OR (Right-sided)
+F XPT_COMOR=Exact Point Prob, Common OR
+F XP2A_COMOR=Exact P-value, Common OR (Two-sided A)
+F XP2B_COMOR=Exact P-value, Common OR (Two-sided B)
+F XP2C_COMOR=Exact P-value, Common OR (Two-sided C)
+F _LGOR_=Logit Adjusted Odds Ratio
+F L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+F U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+F _MHRRC1_=Mantel-Haenszel Adjusted Col1 Rel Risk
+F L_MHRRC1=Lower CL, MH Adjusted Col1 Rel Risk
+F U_MHRRC1=Upper CL, MH Adjusted Col1 Rel Risk
+F _LGRRC1_=Logit Adjusted Col1 Relative Risk
+F L_LGRRC1=Lower CL, Logit Adj Col1 Rel Risk
+F U_LGRRC1=Upper CL, Logit Adj Col1 Rel Risk
+F _MHRRC2_=Mantel-Haenszel Adjusted Col2 Rel Risk
+F L_MHRRC2=Lower CL, MH Adjusted Col2 Rel Risk
+F U_MHRRC2=Upper CL, MH Adjusted Col2 Rel Risk
+F _LGRRC2_=Logit Adjusted Col2 Relative Risk
+F L_LGRRC2=Lower CL, Logit Adj Col2 Rel Risk
+F U_LGRRC2=Upper CL, Logit Adj Col2 Rel Risk
+F _BDCHI_=Breslow-Day Chi-Square
+F DF_BDCHI=DF for Breslow-Day Chi-Square
+F P_BDCHI=P-value for Breslow-Day Chi-Square
+F             .           74 9.0362694251            1  0.002646752 4.5376518219 1.6679091727 12.344967216     1.492484
+F     13.720343            . 0.0024488324 0.0019676732 0.0048976647 0.0043633097 0.0043633097 4.5432015195  1.667188819
+F  12.380529315 2.2914572864   1.30071406 4.0368414989 2.2957116413 1.3092135171 4.0255404265 0.5169172932 0.3221399961
+F  0.8294638707 0.5406928153 0.3411299737 0.8570009764 0.1566785361            1 0.6922331024
+G s=
+G _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+G L_MHOR=Lower CL, MH Adjusted Odds Ratio
+G U_MHOR=Upper CL, MH Adjusted Odds Ratio
+G XL_COMOR=Exact Lower CL, Common Odds Ratio
+G XU_COMOR=Exact Upper CL, Common Odds Ratio
+G XPL_COMOR=Exact P-value, Common OR (Left-sided)
+G XPR_COMOR=Exact P-value, Common OR (Right-sided)
+G XPT_COMOR=Exact Point Prob, Common OR
+G XP2A_COMOR=Exact P-value, Common OR (Two-sided A)
+G XP2B_COMOR=Exact P-value, Common OR (Two-sided B)
+G XP2C_COMOR=Exact P-value, Common OR (Two-sided C)
+G             . 4.5376518219 1.9590883799 10.510135361     1.731938    11.557536            . 0.0024488324 0.0019676732
+G  0.0048976647 0.0043633097 0.0043633097
+H s=
+H _LGOR_=Logit Adjusted Odds Ratio
+H L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+H U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+H             . 4.5432015195  1.667188819 12.380529315
+I s=
+I _BDCHI_=Breslow-Day Chi-Square
+I DF_BDCHI=DF for Breslow-Day Chi-Square
+I P_BDCHI=P-value for Breslow-Day Chi-Square
+I _EQOR_=Zelen's Exact Test for Equal Odds Ratios
+I XP_EQOR=Zelen's Exact Test P-value
+I             . 0.1566785361            1 0.6922331024 0.3661479841            1
+J s=
+J N=Number of Subjects in the Stratum
+J _CMHCOR_=CMH Nonzero Correlation
+J DF_CMHCO=DF for CMH Nonzero Correlation
+J P_CMHCOR=P-value for CMH Nonzero Correlation
+J _CMHRMS_=CMH Row Mean Scores Differ
+J DF_CMHRM=DF for CMH Row Mean Scores Differ
+J P_CMHRMS=P-value for CMH Row Mean Scores Differ
+J _CMHGA_=CMH General Association
+J DF_CMHGA=DF for CMH General Association
+J P_CMHGA=P-value for CMH General Association
+J _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+J L_MHOR=Lower CL, MH Adjusted Odds Ratio
+J U_MHOR=Upper CL, MH Adjusted Odds Ratio
+J _LGOR_=Logit Adjusted Odds Ratio
+J L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+J U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+J _MHRRC1_=Mantel-Haenszel Adjusted Col1 Rel Risk
+J L_MHRRC1=Lower CL, MH Adjusted Col1 Rel Risk
+J U_MHRRC1=Upper CL, MH Adjusted Col1 Rel Risk
+J _LGRRC1_=Logit Adjusted Col1 Relative Risk
+J L_LGRRC1=Lower CL, Logit Adj Col1 Rel Risk
+J U_LGRRC1=Upper CL, Logit Adj Col1 Rel Risk
+J _MHRRC2_=Mantel-Haenszel Adjusted Col2 Rel Risk
+J L_MHRRC2=Lower CL, MH Adjusted Col2 Rel Risk
+J U_MHRRC2=Upper CL, MH Adjusted Col2 Rel Risk
+J _LGRRC2_=Logit Adjusted Col2 Relative Risk
+J L_LGRRC2=Lower CL, Logit Adj Col2 Rel Risk
+J U_LGRRC2=Upper CL, Logit Adj Col2 Rel Risk
+J _BDCHI_=Breslow-Day Chi-Square
+J DF_BDCHI=DF for Breslow-Day Chi-Square
+J P_BDCHI=P-value for Breslow-Day Chi-Square
+J             .           74 9.0362694251            1  0.002646752 9.0362694251            1  0.002646752 9.0362694251
+J             1  0.002646752 4.5376518219 1.6679091727 12.344967216 4.5432015195  1.667188819 12.380529315 2.2914572864
+J    1.30071406 4.0368414989 2.2957116413 1.3092135171 4.0255404265 0.5169172932 0.3221399961 0.8294638707 0.5406928153
+J  0.3411299737 0.8570009764 0.1566785361            1 0.6922331024
+K s=
+K _MHRRC1_=Mantel-Haenszel Adjusted Col1 Rel Risk
+K L_MHRRC1=Lower CL, MH Adjusted Col1 Rel Risk
+K U_MHRRC1=Upper CL, MH Adjusted Col1 Rel Risk
+K             . 2.2914572864   1.30071406 4.0368414989
+L s=
+L N=Number of Subjects in the Stratum
+L _CMHCOR_=CMH Nonzero Correlation
+L DF_CMHCO=DF for CMH Nonzero Correlation
+L P_CMHCOR=P-value for CMH Nonzero Correlation
+L _CMHRMS_=CMH Row Mean Scores Differ
+L DF_CMHRM=DF for CMH Row Mean Scores Differ
+L P_CMHRMS=P-value for CMH Row Mean Scores Differ
+L _CMHGA_=CMH General Association
+L DF_CMHGA=DF for CMH General Association
+L P_CMHGA=P-value for CMH General Association
+L             .          100  20.90021857            1 4.8383938E-6 21.071205341            2 0.0000265733   24.3478421
+L             4 0.0000680218
+M s=
+M N=Number of Subjects in the Stratum
+M NMISS=Number of Missing Subjects
+M _CMHCOR_=CMH Nonzero Correlation
+M DF_CMHCO=DF for CMH Nonzero Correlation
+M P_CMHCOR=P-value for CMH Nonzero Correlation
+M _CMHRMS_=CMH Row Mean Scores Differ
+M DF_CMHRM=DF for CMH Row Mean Scores Differ
+M P_CMHRMS=P-value for CMH Row Mean Scores Differ
+M _CMHGA_=CMH General Association
+M DF_CMHGA=DF for CMH General Association
+M P_CMHGA=P-value for CMH General Association
+M _MHOR_=Mantel-Haenszel Adjusted Odds Ratio
+M L_MHOR=Lower CL, MH Adjusted Odds Ratio
+M U_MHOR=Upper CL, MH Adjusted Odds Ratio
+M XL_COMOR=Exact Lower CL, Common Odds Ratio
+M XU_COMOR=Exact Upper CL, Common Odds Ratio
+M XPL_COMOR=Exact P-value, Common OR (Left-sided)
+M XPR_COMOR=Exact P-value, Common OR (Right-sided)
+M XPT_COMOR=Exact Point Prob, Common OR
+M XP2A_COMOR=Exact P-value, Common OR (Two-sided A)
+M XP2B_COMOR=Exact P-value, Common OR (Two-sided B)
+M XP2C_COMOR=Exact P-value, Common OR (Two-sided C)
+M _LGOR_=Logit Adjusted Odds Ratio
+M L_LGOR=Lower CL, Logit Adjusted Odds Ratio
+M U_LGOR=Upper CL, Logit Adjusted Odds Ratio
+M _MHRRC1_=Mantel-Haenszel Adjusted Col1 Rel Risk
+M L_MHRRC1=Lower CL, MH Adjusted Col1 Rel Risk
+M U_MHRRC1=Upper CL, MH Adjusted Col1 Rel Risk
+M _LGRRC1_=Logit Adjusted Col1 Relative Risk
+M L_LGRRC1=Lower CL, Logit Adj Col1 Rel Risk
+M U_LGRRC1=Upper CL, Logit Adj Col1 Rel Risk
+M _MHRRC2_=Mantel-Haenszel Adjusted Col2 Rel Risk
+M L_MHRRC2=Lower CL, MH Adjusted Col2 Rel Risk
+M U_MHRRC2=Upper CL, MH Adjusted Col2 Rel Risk
+M _LGRRC2_=Logit Adjusted Col2 Relative Risk
+M L_LGRRC2=Lower CL, Logit Adj Col2 Rel Risk
+M U_LGRRC2=Upper CL, Logit Adj Col2 Rel Risk
+M _BDCHI_=Breslow-Day Chi-Square
+M DF_BDCHI=DF for Breslow-Day Chi-Square
+M P_BDCHI=P-value for Breslow-Day Chi-Square
+M _EQOR_=Zelen's Exact Test for Equal Odds Ratios
+M XP_EQOR=Zelen's Exact Test P-value
+M             1           40            0            .            .            .            .            .            .
+M             .            .            .            .            .            .            .            .            .
+M             .            .            .            .            .            .            .            .            .
+M             .            .            .            .            .            .            .            .            .
+M             .            .            .            .            .            .            .
+M             2           34            0            .            .            .            .            .            .
+M             .            .            .            .            .            .            .            .            .
+M             .            .            .            .            .            .            .            .            .
+M             .            .            .            .            .            .            .            .            .
+M             .            .            .            .            .            .            .
+M             .           74            0 9.0362694251            1  0.002646752 9.0362694251            1  0.002646752
+M  9.0362694251            1  0.002646752 4.5376518219 1.6679091727 12.344967216     1.492484    13.720343            .
+M  0.0024488324 0.0019676732 0.0048976647 0.0043633097 0.0043633097 4.5432015195  1.667188819 12.380529315 2.2914572864
+M    1.30071406 4.0368414989 2.2957116413 1.3092135171 4.0255404265 0.5169172932 0.3221399961 0.8294638707 0.5406928153
+M  0.3411299737 0.8570009764 0.1566785361            1 0.6922331024 0.3661479841            1
