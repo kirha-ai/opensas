@@ -1180,8 +1180,17 @@ these caused real regressions (see D-001).
   server) names a TRANSPOSE ID column `1.50`, opensas `_1_50`; MEANS OUTPUT
   with CLASS and no statistic, AUTOLABEL, WAYS/LEVELS, IDGROUP, the MEANS
   LABEL statement, RANK FRACTION/NORMAL=, TABULATE/REPORT OUT=, FORMAT
-  CNTLOUT= SELECT and CREATE VIEW stay fail-loud; CONTENTS OUT= has 15 of
-  SAS's 41 columns; `max(calculated alias)` in PROC SQL returns missing.
+  CNTLOUT= SELECT and CREATE VIEW stay fail-loud; `max(calculated alias)` in
+  PROC SQL fails loud.
+  CONTENTS OUT= (added later the same day): all 41 SAS variables; rows in name
+  order (bytes, a trailing number as a number), whatever VARNUM says; JUST,
+  NPOS (8-byte numerics, 4-byte, other numerics, characters), NOBS; SORTED,
+  SORTEDBY, CHARSET, NODUPKEY, NODUPREC from the record PROC SORT leaves on the
+  member (Dataset.sorted_by), cleared by APPEND and honoured only while the
+  rows are still in order. NOT modelled: CRDATE/MODATE are the time of the
+  CONTENTS step; a PROC SQL ORDER BY table is SORTED=1 in SAS and blank here;
+  COMPRESS, indexes, generations and passwords are constants.
+  Check: tests/corpus/contents_out_columns.sas (213 lines identical to SAS).
   Check: tests/corpus/procout_attrs_means.sas, procout_attrs_transpose.sas,
   procout_attrs_rank_append.sas, procout_attrs_datastep.sas,
   sql_computed_lengths.sas, array_char_lengths.sas, datan_no_out.sas (each

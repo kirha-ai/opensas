@@ -550,6 +550,15 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         }
     }
 
+    // CONTENTS OUT= reports the sort (SORTED, SORTEDBY, NODUPKEY, NODUPREC).
+    {
+        const sk = try arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
+        for (keys.items, sk) |k, *d| d.* = .{ .name = target.columns.items[k.idx].name, .desc = k.desc };
+        target.sorted_by = sk;
+        target.sorted_nodupkey = nodupkey;
+        target.sorted_noduprec = noduprec;
+    }
+
     // OUT=X(keep=/drop=/rename=) applied AFTER the sort, so a BY variable that
     // keep= excludes is still present while sorting (BUG-procoutkeep).
     if (out_name != null) try applyOutOptions(arena, target, toks, diags, "out");
@@ -6267,13 +6276,105 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             .{ .n = "INFORMAT", .len = 32, .l = "Variable Informat" },
             .{ .n = "INFORML", .len = null, .l = "Informat Length" },
             .{ .n = "INFORMD", .len = null, .l = "Number of Informat Decimals" },
+            // The rest of SAS 9.4's 41 columns (names, types, lengths and labels
+            // from a SAS 9.4 M9 run); a DATA step reading NOBS or JUST used to
+            // get a missing value.
+            .{ .n = "JUST", .len = null, .l = "Justification" },
+            .{ .n = "NPOS", .len = null, .l = "Position in Buffer" },
+            .{ .n = "NOBS", .len = null, .l = "Observations in Data Set" },
+            .{ .n = "ENGINE", .len = 8, .l = "Engine Name" },
+            .{ .n = "CRDATE", .len = null, .l = "Create Date" },
+            .{ .n = "MODATE", .len = null, .l = "Last Modified Date" },
+            .{ .n = "DELOBS", .len = null, .l = "Deleted Observations in Data Set" },
+            .{ .n = "IDXUSAGE", .len = 9, .l = "Use of Variable in Indexes" },
+            .{ .n = "MEMTYPE", .len = 8, .l = "Library Member Type" },
+            .{ .n = "IDXCOUNT", .len = null, .l = "Number of Indexes for Data Set" },
+            .{ .n = "PROTECT", .len = 3, .l = "Password Protection (Read Write Alter)" },
+            .{ .n = "FLAGS", .len = 3, .l = "Update Flags (Protect Contribute Add)" },
+            .{ .n = "COMPRESS", .len = 8, .l = "Compression Routine" },
+            .{ .n = "REUSE", .len = 3, .l = "Reuse Space" },
+            .{ .n = "SORTED", .len = null, .l = "Sorted and/or Validated" },
+            .{ .n = "SORTEDBY", .len = null, .l = "Position of Variable in Sortedby Clause" },
+            .{ .n = "CHARSET", .len = 8, .l = "Host Character Set" },
+            .{ .n = "COLLATE", .len = 8, .l = "Collating Sequence" },
+            .{ .n = "NODUPKEY", .len = 3, .l = "Sort Option: No Duplicate Keys" },
+            .{ .n = "NODUPREC", .len = 3, .l = "Sort Option: No Duplicate Records" },
+            .{ .n = "ENCRYPT", .len = 8, .l = "Encryption Routine" },
+            .{ .n = "POINTOBS", .len = 3, .l = "Point to Observations" },
+            .{ .n = "GENMAX", .len = null, .l = "Maximum Number of Generations" },
+            .{ .n = "GENNUM", .len = null, .l = "Generation Number" },
+            .{ .n = "GENNEXT", .len = null, .l = "Next Generation Number" },
+            .{ .n = "TRANSCOD", .len = 3, .l = "Character Variables Transcoded" },
         };
         for (cont_cols) |cc| {
             const oi = try o.addColumn(cc.n, if (cc.len != null) .char else .num);
             o.columns.items[oi].len = cc.len;
             o.columns.items[oi].label = cc.l;
+            if (eqi(cc.n, "CRDATE") or eqi(cc.n, "MODATE")) o.columns.items[oi].format = "DATETIME16.";
         }
-        for (ds.columns.items, 0..) |c, ci| {
+        const ncolv = ds.columns.items.len;
+        // NPOS (SAS 9.4 runs): the 8-byte numerics first, then the 4-byte
+        // ones, then the other numerics, then the character variables, each
+        // group in variable order. ponytail: lengths 2 and 6 were not measured
+        // and ride with "other".
+        const npos = try arena.alloc(usize, ncolv);
+        {
+            var off: usize = 0;
+            for (0..4) |grp| for (ds.columns.items, 0..) |c, ci| {
+                const L = contentsLen(ds, ci, c.type == .num);
+                const g: usize = if (c.type != .num) 3 else if (L == 8) 0 else if (L == 4) 1 else 2;
+                if (g != grp) continue;
+                npos[ci] = off;
+                off += L;
+            };
+        }
+        // Sort record left by PROC SORT, honoured only while the rows are
+        // still in that order (an in-place change may have broken it).
+        const sorted_pos = try arena.alloc(f64, ncolv);
+        @memset(sorted_pos, std.math.nan(f64));
+        var is_sorted = false;
+        if (ds.sorted_by) |sk| sorted: {
+            const kc = try arena.alloc(usize, sk.len);
+            const kd = try arena.alloc(bool, sk.len);
+            for (sk, 0..) |k, j| {
+                kc[j] = ds.indexOf(k.name) orelse break :sorted;
+                kd[j] = k.desc;
+            }
+            const ling = ds.sortseq_linguistic orelse io.global_sortseq_linguistic;
+            for (1..@max(ds.rows.items.len, 1)) |r|
+                if (byOrderViolation(ds.rows.items[r], ds.rows.items[r - 1], kc, kd, ling) != null) break :sorted;
+            is_sorted = true;
+            for (kc, 0..) |ci, j| sorted_pos[ci] = if (kd[j]) -@as(f64, @floatFromInt(j + 1)) else @as(f64, @floatFromInt(j + 1));
+        }
+        const now_dt: f64 = @floatFromInt(@import("functions.zig").currentSasDate() * 86400 + @import("functions.zig").currentSecondOfDay());
+        const yn = struct {
+            fn f(b: bool) Value {
+                return .{ .str = if (b) "YES" else "NO" };
+            }
+        }.f;
+        // Rows are in name order: by bytes, a trailing number compared as a
+        // number (SAS 9.4 run: B C Zz _x a x1 x2 x10 zA), whatever VARNUM or
+        // ORDER= says.
+        const row_order = try arena.alloc(usize, ncolv);
+        for (row_order, 0..) |*ro, k| ro.* = k;
+        std.mem.sort(usize, row_order, ds.columns.items, struct {
+            fn split(n: []const u8) struct { []const u8, u64 } {
+                var e = n.len;
+                while (e > 0 and std.ascii.isDigit(n[e - 1])) e -= 1;
+                return .{ n[0..e], if (e < n.len) (std.fmt.parseInt(u64, n[e..], 10) catch 0) else 0 };
+            }
+            fn less(cs: []const Column, l: usize, r: usize) bool {
+                const a = split(cs[l].name);
+                const b = split(cs[r].name);
+                return switch (std.mem.order(u8, a[0], b[0])) {
+                    .lt => true,
+                    .gt => false,
+                    .eq => a[1] < b[1],
+                };
+            }
+        }.less);
+        for (row_order) |ci| {
+            const c = ds.columns.items[ci];
             const is_num = c.type == .num;
             const spec = if (c.format) |f| format.parseSpec(f) else format.Spec{};
             const fmt_name = if (c.format == null) "" else try std.fmt.allocPrint(arena, "{s}{s}", .{
@@ -6301,6 +6402,32 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 .{ .str = inf_name },
                 .{ .num = @floatFromInt(inspec.w) },
                 .{ .num = @floatFromInt(inspec.d) },
+                .{ .num = if (is_num) 1 else 0 }, // JUST
+                .{ .num = @floatFromInt(npos[ci]) },
+                .{ .num = @floatFromInt(ds.rows.items.len) }, // NOBS
+                .{ .str = "V9" },
+                .{ .num = now_dt }, // ponytail: no creation time is kept; both are "now"
+                .{ .num = now_dt },
+                .{ .num = 0 }, // DELOBS
+                .{ .str = "NONE" },
+                .{ .str = "DATA" },
+                .{ .num = 0 }, // IDXCOUNT
+                .{ .str = "---" },
+                .{ .str = "---" },
+                .{ .str = "NO" }, // COMPRESS
+                .{ .str = "NO" }, // REUSE
+                if (is_sorted) Value{ .num = 1 } else Value.missing,
+                .{ .num = sorted_pos[ci] },
+                .{ .str = if (is_sorted) "ASCII" else "" },
+                .{ .str = "" }, // COLLATE
+                yn(is_sorted and ds.sorted_nodupkey),
+                yn(is_sorted and ds.sorted_noduprec),
+                .{ .str = "NO" }, // ENCRYPT
+                .{ .str = "YES" }, // POINTOBS
+                .{ .num = 0 }, // GENMAX
+                Value.missing,
+                Value.missing,
+                .{ .str = "YES" }, // TRANSCOD
             });
         }
         try applyOutOptions(arena, o, toks, diags, "out"); // out=X(keep=/drop=) — BUG-procoutkeep
@@ -6790,6 +6917,9 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
     // pointer would silently drop the appended rows on reload.
     const saved = try arena.create(Dataset);
     saved.* = base.*;
+    saved.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
+    saved.sorted_nodupkey = false;
+    saved.sorted_noduprec = false;
     try lib.put(bn, saved);
 }
 
@@ -15137,27 +15267,29 @@ test "proc contents: metadata listing + OUT= variable table" {
     try t.expect(std.mem.indexOf(u8, o, "age").? < std.mem.indexOf(u8, o, "city").?);
     try t.expect(std.mem.indexOf(u8, o, "city").? < std.mem.indexOf(u8, o, "name").?);
 
-    // OUT= dataset: one row per variable in VARNUM order, with the metadata columns
+    // OUT= dataset: one row per variable in NAME order (SAS 9.4 run), with the metadata columns
     const meta = lib.find("meta").?;
     try t.expectEqual(@as(usize, 3), meta.rowCount());
     const nm = meta.indexOf("NAME").?;
     const ty = meta.indexOf("TYPE").?;
     const ln = meta.indexOf("LENGTH").?;
     const vn = meta.indexOf("VARNUM").?;
-    // row 0 = name (char, len 5 = "Alice", varnum 1)
-    try t.expectEqualStrings("name", meta.row(0)[nm].str);
-    try t.expectEqual(@as(f64, 2), meta.row(0)[ty].num); // 2 = character
-    try t.expectEqual(@as(f64, 5), meta.row(0)[ln].num); // widest value "Alice"
-    try t.expectEqual(@as(f64, 1), meta.row(0)[vn].num);
-    // row 1 = age (numeric, len 8, varnum 2)
-    try t.expectEqual(@as(f64, 1), meta.row(1)[ty].num); // 1 = numeric
-    try t.expectEqual(@as(f64, 8), meta.row(1)[ln].num);
-    try t.expectEqual(@as(f64, 2), meta.row(1)[vn].num);
+    // row 2 = name (char, len 5 = "Alice", varnum 1)
+    try t.expectEqualStrings("name", meta.row(2)[nm].str);
+    try t.expectEqual(@as(f64, 2), meta.row(2)[ty].num); // 2 = character
+    try t.expectEqual(@as(f64, 5), meta.row(2)[ln].num); // widest value "Alice"
+    try t.expectEqual(@as(f64, 1), meta.row(2)[vn].num);
+    // row 0 = age (numeric, len 8, varnum 2)
+    try t.expectEqual(@as(f64, 1), meta.row(0)[ty].num); // 1 = numeric
+    try t.expectEqual(@as(f64, 8), meta.row(0)[ln].num);
+    try t.expectEqual(@as(f64, 2), meta.row(0)[meta.indexOf("NOBS").?].num);
+    try t.expectEqual(@as(f64, 1), meta.row(0)[meta.indexOf("JUST").?].num);
+    try t.expectEqual(@as(f64, 2), meta.row(0)[vn].num);
     // BUG-contentsfmtcol: the plain numeric `3.` format has no NAME, so FORMAT is
     // blank and the width/decimals land in FORMATL/FORMATD (SAS semantics).
-    try t.expectEqualStrings("", meta.row(1)[meta.indexOf("FORMAT").?].str);
-    try t.expectEqual(@as(f64, 3), meta.row(1)[meta.indexOf("FORMATL").?].num);
-    try t.expectEqual(@as(f64, 0), meta.row(1)[meta.indexOf("FORMATD").?].num);
+    try t.expectEqualStrings("", meta.row(0)[meta.indexOf("FORMAT").?].str);
+    try t.expectEqual(@as(f64, 3), meta.row(0)[meta.indexOf("FORMATL").?].num);
+    try t.expectEqual(@as(f64, 0), meta.row(0)[meta.indexOf("FORMATD").?].num);
 }
 
 test "proc contents: char declared length from a $w. format (BUG-contentsmeta)" {
