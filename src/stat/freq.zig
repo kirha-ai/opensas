@@ -1120,7 +1120,7 @@ fn routable(req: Request) bool {
         const chi_family = exact_parse.Families.initMany(&.{ .chisq, .pchi, .lrchi, .mhchi, .fisher });
         // The exact trend and Jonckheere-Terpstra p-values are rows of
         // their test tables.
-        const rest = req.exact.families.differenceWith(chi_family).differenceWith(exact_parse.Families.initMany(&.{ .trend, .jt }));
+        const rest = req.exact.families.differenceWith(chi_family).differenceWith(exact_parse.Families.initMany(&.{ .trend, .jt, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr }));
         const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
         if (req.exact.mc or (rest.count() != 0 and !odds_only)) return false;
         if (req.exact.families.intersectWith(chi_family).count() != 0 and (req.statistics.measures or req.statistics.plcorr)) return false;
@@ -2247,6 +2247,16 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
             const scored = (try tab.matrix(a, stratum)).?;
             if (scored.matrix.rows > 0 and scored.matrix.cols > 0) {
                 const defer_fisher = req.exact.families.contains(.pchi) or req.exact.families.contains(.lrchi) or req.exact.families.contains(.mhchi);
+                // The exact p-values of the measures are rows of their test
+                // tables (SAS 9.4 M9 TauBTest, PearsonCorrTest...).
+                var measure_test_ends: [7]?usize = @splat(null);
+                var exact_measures: [7]bool = @splat(false);
+                if (!req.exact.mc) {
+                    var exact_families = req.exact.expanded(false).iterator();
+                    while (exact_families.next()) |f| if (exact_public.measureIndex(f)) |slot| {
+                        exact_measures[slot] = true;
+                    };
+                }
                 const result = try stat_exec.execute(a, cx.diags, &body, .{
                     .suppress_fisher = req.exact.families.contains(.fisher),
                     .defer_fisher = defer_fisher,
@@ -2256,6 +2266,8 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .numeric_table_scores_valid = scored.numeric_table_scores_valid,
                     .score_display = null,
                     .defer_relative_risks = req.risk.difference != null or req.risk.senspec,
+                    .measure_test_ends = &measure_test_ends,
+                    .exact_measures = exact_measures,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
                 var exact_tables: ?exact_public.Tables = null;
                 // SCOROUT: SAS 9.4 M9 lists the scores between the table and
@@ -2290,6 +2302,12 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 if (!opts.noprint) {
                     const limits = try exact_public.render(a, cx.diags, &body, scored, false, req, &analysis.simulation_seed, &analysis.exact_warnings, result);
                     exact_tables = limits;
+                    // From the last table to the first, so the offsets hold.
+                    for ([_]exact_parse.Family{ .scorr, .pcorr, .smdrc, .smdcr, .stutc, .kentb }) |f| if (limits.inline_rows.get(f)) |rows| {
+                        const at = measure_test_ends[exact_public.measureIndex(f).?] orelse
+                            return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact test of a measure has no table to be listed in", .{});
+                        try body.insertSlice(a, at, rows);
+                    };
                     if (defer_fisher) if (result.chi_square) |chi| if (chi.fisher) |fisher| try stat_render.fisher(a, &body, fisher, scored.matrix.counts[0]);
                     if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null, null);
                     if (cx.capture) |capture| {

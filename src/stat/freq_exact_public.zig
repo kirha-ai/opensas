@@ -313,6 +313,19 @@ pub fn oneWayRows(a: A, tables: Tables, family: parse.Family, options: parse.Opt
         .midp = if (options.midp) try renderers.probability(a, @max(0, p.two_sided - p.point / 2), options.pformat) else null,
     };
 }
+/// Position of a measure with an exact test among the TEST statement
+/// measures (gamma, tau-b, tau-c, Somers' D C|R and R|C, Pearson, Spearman).
+pub fn measureIndex(f: parse.Family) ?usize {
+    return switch (f) {
+        .kentb => 1,
+        .stutc => 2,
+        .smdcr => 3,
+        .smdrc => 4,
+        .pcorr => 5,
+        .scorr => 6,
+        else => null,
+    };
+}
 pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix, one: bool, req: anytype, simulation_seed: *u64, warnings: *StepWarnings, asymptotic: @import("freq_tests_execute.zig").Report) diag.Error!Tables {
     var limits: Tables = .{};
     if (req.exact.families.count() == 0) return limits;
@@ -412,6 +425,9 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     // The caller lists a one-way exact p-value in the table
                     // of the asymptotic test (`oneWayRows`).
                     if (!one) try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                } else if (measureIndex(f) != null and !one) {
+                    const symbol = parse.directionalSymbol(f).?;
+                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, symbol, try std.fmt.allocPrint(a, "|{s}|", .{symbol}), options, 25, 9));
                 } else if (f == .trend or f == .jt) {
                     limits.inline_rows.set(f, try renderers.inlineRows(a, p, if (f == .jt) "JT" else "Z", if (f == .jt) "|JT - Mean|" else "|Z|", options, 27, 10));
                 } else try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);

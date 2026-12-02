@@ -111,8 +111,9 @@ these caused real regressions (see D-001).
   statement, binomial, risk, trend, JT, agreement and across-strata objects
   the same way (paths `Freq.TableN`, `Freq.TableMofN`, `Freq.ByGroupG.*`); a
   request with tables that are not identified yet (EXACT statement tables
-  other than the chi-square tests, the odds ratio limits and the exact trend and
-  Jonckheere-Terpstra p-values, which are rows of their test tables) stops with a gap diagnostic
+  other than the chi-square tests, the odds ratio limits and the exact p-values of the trend test, the
+  Jonckheere-Terpstra test and the measures of association, which are rows of
+  their test tables) stops with a gap diagnostic
   under a named SELECT/EXCLUDE list or TRACE. The listing order of the FREQ
   statistics is the SAS 9.4 M9 object order (limits and tests of a risk
   difference follow their column's estimates; the common risk difference

@@ -129,15 +129,19 @@ fn measureRow(a: A, out: *Out, label: []const u8, m: k.Measure, cl: bool) Error!
 }
 /// `object` is the ODS name of the estimate table (Gamma, TauB, PlCorr); the
 /// test that follows it is `<object>Test`.
-fn testMeasure(a: A, out: *Out, label: []const u8, object: []const u8, m: k.Measure, alpha: f64, poly: bool, lr: ?k.Test) Error!void {
+/// Titles and row labels are those of SAS 9.4 M9: `row` names the estimate
+/// ("Tau-b", "Correlation"; "Tau-b (t)" when an exact test follows) and `h0`
+/// the hypothesis ("Test of H0: Tau-b = 0"). `end` receives the offset where
+/// the test table ends.
+fn testMeasure(a: A, out: *Out, label: []const u8, row: []const u8, h0: []const u8, object: []const u8, m: k.Measure, alpha: f64, poly: bool, lr: ?k.Test, end: ?*?usize) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n----------------------------------\n", .{label}));
-    try pair(a, out, "Estimate", m.estimate, false);
+    try pair(a, out, row, m.estimate, false);
     try pair(a, out, "ASE", m.ase, false);
     try pair(a, out, try std.fmt.allocPrint(a, "{d}% Lower Conf Limit", .{100 * (1 - alpha)}), m.lower, false);
     try pair(a, out, try std.fmt.allocPrint(a, "{d}% Upper Conf Limit", .{100 * (1 - alpha)}), m.upper, false);
     // A 2x2 table reports the tetrachoric correlation under the same name.
     if (poly) try ods_marks.objectLabeled(a, out, object, label) else try ods_marks.object(a, out, object);
-    try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = 0\n\n", .{label}));
+    try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = 0\n\n", .{h0}));
     if (!poly) try pair(a, out, "ASE under H0", m.null_se, false);
     try pair(a, out, "Z", m.z, false);
     try pair(a, out, if ((m.z orelse 0) > 0) "One-sided Pr > Z" else "One-sided Pr < Z", m.p_one, true);
@@ -146,13 +150,14 @@ fn testMeasure(a: A, out: *Out, label: []const u8, object: []const u8, m: k.Meas
         try pair(a, out, "LR Chi-Square", if (lr) |v| v.statistic else null, false);
         try pair(a, out, "Pr > ChiSq", if (lr) |v| v.p else null, true);
     }
+    if (end) |e| e.* = out.items.len;
     const test_object = try std.fmt.allocPrint(a, "{s}Test", .{object});
     if (poly) try ods_marks.objectLabeled(a, out, test_object, try std.fmt.allocPrint(a, "{s} Test", .{label})) else try ods_marks.object(a, out, test_object);
 }
 pub fn correlationNonconvergence(two: bool) []const u8 {
     return if (two) "Tetrachoric correlation computations did not converge." else "Polychoric correlation computations did not converge.";
 }
-pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, poly: ?k.Polychoric, two: bool, opts: parse.Options, tests: parse.Tests) Error!void {
+pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, poly: ?k.Polychoric, two: bool, opts: parse.Options, tests: parse.Tests, test_ends: ?*[7]?usize, exact: [7]bool) Error!void {
     if (opts.cl) try text(a, out, try std.fmt.allocPrint(a, "\nStatistic                              Value       ASE     {d}% Confidence Limits\n", .{100 * (1 - opts.alpha)})) else try text(a, out, "\nStatistic                              Value       ASE\n");
     try text(a, out, "----------------------------------------------------------------------------\n");
     const pearson_name: []const u8 = switch (opts.score_type) {
@@ -175,12 +180,22 @@ pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, pol
     try ods_marks.object(a, out, "Measures");
     const objects = [_][]const u8{ "Gamma", "TauB", "TauC", "SomersDCR", "SomersDRC", "PearsonCorr", "SpearmanCorr" };
     var last_test: ?[]const u8 = null;
-    for (names, objects, ms, selected) |name, object, m, selected_test| if (selected_test) {
-        try testMeasure(a, out, name, object, m, opts.alpha, false, null);
+    // The correlations are titled "... Coefficient", with the score type
+    // of the Pearson correlation on a second title line.
+    const titles = [_][]const u8{ "Gamma", "Kendall's Tau-b", "Stuart's Tau-c", "Somers' D C|R", "Somers' D R|C", switch (opts.score_type) {
+        .table => "Pearson Correlation Coefficient",
+        .rank => "Pearson Correlation Coefficient\n(Rank Scores)",
+        .ridit => "Pearson Correlation Coefficient\n(Ridit Scores)",
+        .modridit => "Pearson Correlation Coefficient\n(Modified Ridit Scores)",
+    }, "Spearman Correlation Coefficient" };
+    const rows = [_][]const u8{ "Gamma", "Tau-b", "Tau-c", "Somers' D C|R", "Somers' D R|C", "Correlation", "Correlation" };
+    const symbols = [_][]const u8{ "", " (t)", " (t)", "", "", " (r)", " (r)" };
+    for (titles, rows, symbols, objects, ms, selected, 0..) |title, row, symbol, object, m, selected_test, i| if (selected_test) {
+        try testMeasure(a, out, title, if (exact[i]) try std.fmt.allocPrint(a, "{s}{s}", .{ row, symbol }) else row, row, object, m, opts.alpha, false, null, if (test_ends) |ends| &ends[i] else null);
         last_test = object;
     };
     if (poly) |p| {
-        if (tests.polychoric) try testMeasure(a, out, poly_name, "PlCorr", p.coefficient, opts.alpha, true, p.likelihood_ratio);
+        if (tests.polychoric) try testMeasure(a, out, poly_name, "Correlation", "Correlation", "PlCorr", p.coefficient, opts.alpha, true, p.likelihood_ratio, null);
         if (!p.converged) {
             try out.append(a, '\n');
             try text(a, out, correlationNonconvergence(two));

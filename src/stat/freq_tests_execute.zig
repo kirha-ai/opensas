@@ -14,7 +14,14 @@ pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = f
     defer_relative_risks: bool = false,
     /// The caller lists the one-way chi-square table itself, with the exact
     /// p-values of an EXACT statement.
-    defer_goodness_of_fit: bool = false };
+    defer_goodness_of_fit: bool = false,
+    /// Listing offsets where the test tables of gamma, tau-b, tau-c, the two
+    /// Somers' D and the two correlations end: the caller adds the rows of
+    /// an exact test there (SAS lists them inside the test table).
+    measure_test_ends: ?*[7]?usize = null,
+    /// Measures with an exact test: SAS names the statistic in the estimate
+    /// row ("Tau-b (t)").
+    exact_measures: [7]bool = @splat(false) };
 pub const Report = struct {
     goodness_of_fit: ?k.GoodnessOfFit = null,
     chi_square: ?k.ChiSquare = null,
@@ -174,7 +181,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
             try d.report(.note, 0, "{s}", .{render.correlationNonconvergence(m.rows == 2 and m.cols == 2)});
         };
         if (!proc_noprint) {
-            try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests);
+            try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests, table.measure_test_ends, table.exact_measures);
             if (m.rows == 2 and m.cols == 2 and !options.measures_only_implied and !table.defer_relative_risks) try render.risks(a, out, try k.risks(m.counts, options.alpha), options.alpha);
         }
     }
