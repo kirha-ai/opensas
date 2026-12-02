@@ -28,7 +28,9 @@ pub fn corr(a: A, name: Name, by: ?usize, label: []const u8) !Object {
     const group = if (name == .ScatterPlot) ".'Scatter Plots'n" else "";
     return .{ .name = name, .label = label, .template = try std.fmt.allocPrint(a, "Base.Corr.Graphics.{s}", .{n}), .path = try std.fmt.allocPrint(a, "{s}{s}.{s}", .{ try prefix(a, "Corr", by), group, n }) };
 }
-pub fn freq(a: A, name: Name, by: ?usize, table: usize, one: bool, dot: bool, stacked: bool) !Object {
+/// `stratum` is the 1-based stratum of a multiway request (path
+/// `Table1of2`), 0 for a graph of the whole request.
+pub fn freq(a: A, name: Name, by: ?usize, table: usize, stratum: usize, one: bool, dot: bool, stacked: bool) !Object {
     const n = @tagName(name);
     const group = if (one and (name == .FreqPlot or name == .CumFreqPlot)) ".OneWayFreqPlots" else "";
     const title = switch (name) {
@@ -51,11 +53,16 @@ pub fn freq(a: A, name: Name, by: ?usize, table: usize, one: bool, dot: bool, st
         .AgreePlot => "Base.Freq.Graphics.AgreePlot",
         .DeviationPlot => if (dot) null else "Base.Freq.Graphics.OneWayDeviationChart",
         .FreqPlot, .CumFreqPlot => if (dot) null else if (one) "Base.Freq.Graphics.OneWayFreqChart" else if (stacked) "Base.Freq.Graphics.StackedFreqChart" else null,
-        // S154 Table 47.23 names only; no template was captured for these.
-        .RelRiskPlot, .ORPlot, .RiskDiffPlot, .KappaPlot, .WtKappaPlot => null,
+        // SAS 9.4M9 ODS TRACE.
+        .RelRiskPlot => "Base.Freq.Graphics.RelRiskPlot",
+        .ORPlot => "Base.Freq.Graphics.ORPlot",
+        .RiskDiffPlot => "Base.Freq.Graphics.RiskDiffPlot",
+        .KappaPlot => "Base.Freq.Graphics.KappaPlot",
+        .WtKappaPlot => "Base.Freq.Graphics.WtKappaPlot",
         else => unreachable,
     };
-    const path = try std.fmt.allocPrint(a, "{s}.Table{d}{s}.{s}", .{ try prefix(a, "Freq", by), table, group, n });
+    const scope = if (stratum == 0) try std.fmt.allocPrint(a, "Table{d}", .{table}) else try std.fmt.allocPrint(a, "Table{d}of{d}", .{ stratum, table });
+    const path = try std.fmt.allocPrint(a, "{s}.{s}{s}.{s}", .{ try prefix(a, "Freq", by), scope, group, n });
     return .{ .name = name, .label = title, .template = template, .path = path };
 }
 

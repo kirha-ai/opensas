@@ -22,6 +22,13 @@ pub const Session = struct {
     count: usize = 0,
     pending: std.ArrayList(Plot) = .empty,
     prepared: std.ArrayList(Artifact) = .empty,
+    /// As `queue` for a graph whose ODS TRACE record its procedure places
+    /// among its tables; false when the selection drops the graph.
+    pub fn queueUntraced(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !bool {
+        if (self.listing) |dest| if (!dest.accepts(object.path)) return false;
+        try self.prepared.append(self.arena, .{ .order = order, .kind = kind, .bytes = bytes });
+        return true;
+    }
     pub fn queue(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !void {
         if (self.listing) |dest| {
             if (!dest.accepts(object.path)) return;

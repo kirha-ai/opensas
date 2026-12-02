@@ -399,6 +399,22 @@ pub fn objectLabeled(a: std.mem.Allocator, out: *std.ArrayList(u8), name: []cons
     try mark(a, out, .object, try std.fmt.allocPrint(a, "{s}|{s}", .{ name, label }));
 }
 
+/// A graph whose ODS TRACE record the router places among the tables of its
+/// scope. SAS 9.4M9 PROC FREQ: the frequency and mosaic plots follow the
+/// table of their scope (`after_table`), every other plot the last
+/// statistics table of its scope.
+pub const GraphTrace = struct {
+    /// Table request number and scope (`Table2`, `Table1of2`), as in the
+    /// scope marks.
+    request: usize,
+    scope: []const u8,
+    after_table: bool,
+    name: []const u8,
+    label: ?[]const u8,
+    template: ?[]const u8,
+    path: []const u8,
+};
+
 pub const Router = struct {
     listing: *const Listing,
     /// `Freq` or `Freq.ByGroup2`.
@@ -406,6 +422,20 @@ pub const Router = struct {
     oneway_title: []const u8,
     twoway_title: []const u8,
     table_objects: []const []const u8,
+    graphs: []const GraphTrace = &.{},
+
+    /// Trace the untraced graphs of `request`: those of `scope`, or of every
+    /// scope when null; `tables_only` keeps to the ones that follow the table.
+    fn traceGraphs(self: Router, a: std.mem.Allocator, done: []bool, request: []const u8, scope: ?[]const u8, tables_only: bool) !void {
+        const number = std.fmt.parseInt(usize, request, 10) catch return;
+        for (self.graphs, done) |g, *traced| {
+            if (traced.* or g.request != number) continue;
+            if (scope) |s| if (!eq(s, g.scope)) continue;
+            if (tables_only and !g.after_table) continue;
+            traced.* = true;
+            try self.listing.traceObject(a, g.name, g.label, g.template, g.path);
+        }
+    }
 
     /// Returns the routed text, or null when text follows the last mark: a
     /// block that no producer identified cannot be routed.
@@ -422,6 +452,8 @@ pub const Router = struct {
         var traced: std.ArrayList([]const u8) = .empty;
         var carry: []const u8 = "";
         var at: usize = 0;
+        const graphs_done = try a.alloc(bool, self.graphs.len);
+        @memset(graphs_done, false);
         while (std.mem.indexOfScalarPos(u8, text, at, mark_open)) |open| {
             const close = std.mem.indexOfScalarPos(u8, text, open, mark_close) orelse return null;
             const chunk = try std.mem.concat(a, u8, &.{ carry, text[at..open] });
@@ -433,6 +465,9 @@ pub const Router = struct {
                     var parts = std.mem.splitScalar(u8, payload, ':');
                     one_way = eq(parts.first(), "1");
                     const number = parts.next() orelse "";
+                    // Graphs close the scope they belong to, and a request
+                    // whose scope printed nothing.
+                    if (!eq(number, request)) try self.traceGraphs(a, graphs_done, request, null, false) else if (!eq(parts.rest(), scope)) try self.traceGraphs(a, graphs_done, request, scope, false);
                     scope = parts.rest();
                     // The procedure title opens each table request once.
                     if (!eq(number, request)) titled = false;
@@ -464,13 +499,16 @@ pub const Router = struct {
                     const bar = std.mem.indexOfScalar(u8, named, '|');
                     const name = if (bar) |i| named[0..i] else named;
                     const path = if (scope.len > 0) try std.fmt.allocPrint(a, "{s}.{s}.{s}", .{ self.base, scope, name }) else try std.fmt.allocPrint(a, "{s}.{s}", .{ self.base, name });
-                    if (!self.listing.accepts(path)) continue;
+                    var is_table = false;
+                    for (self.table_objects) |table| is_table = is_table or eq(table, name);
+                    if (!self.listing.accepts(path)) {
+                        if (is_table) try self.traceGraphs(a, graphs_done, request, scope, true);
+                        continue;
+                    }
                     if (pending_by) |heading| {
                         try out.appendSlice(a, heading);
                         pending_by = null;
                     }
-                    var is_table = false;
-                    for (self.table_objects) |table| is_table = is_table or eq(table, name);
                     if (!is_table) {
                         // Statistics without their table still open with the
                         // procedure title the table would have carried.
@@ -491,10 +529,14 @@ pub const Router = struct {
                         const known_object = freqIdentity(name);
                         try self.listing.traceObject(a, name, if (bar) |i| named[i + 1 ..] else if (known_object) |o| o.label else null, if (known_object) |o| o.template else null, path);
                     }
+                    if (is_table) try self.traceGraphs(a, graphs_done, request, scope, true);
                 },
             }
         }
         if (std.mem.trim(u8, text[at..], " \n").len != 0) return null;
+        for (self.graphs, graphs_done) |g, graph_traced| {
+            if (!graph_traced) try self.listing.traceObject(a, g.name, g.label, g.template, g.path);
+        }
         try out.appendSlice(a, carry);
         try out.appendSlice(a, text[at..]);
         return out.items;

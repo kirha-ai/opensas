@@ -1008,7 +1008,37 @@ pub fn impliedRisk(a: A, cx: proc.ProcCtx, req: freq.Request) !@import("freq_ris
 /// difference plots need h x 2 x 2 tables, kappa plots square tables and
 /// weighted kappa plots more than two levels. SAS 9.4M9 draws them after the
 /// stratum graphs in this order whatever the order of the requests.
-fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: freq.Request, plots: []const Plot, strata: []const usize, by: []const u8, by_number: ?usize, table_number: usize) diag.Error!void {
+/// Where a finished graph goes: the session's queue, and in route mode the
+/// list of ODS TRACE records the listing router places among the tables.
+const Sink = struct {
+    session: *svg.Session,
+    traces: ?*std.ArrayList(GraphTrace),
+    request: usize,
+    fn put(self: Sink, a: A, kind: []const u8, bytes: []const u8, object: svg.graph_ods.Object, stratum: usize, after_table: bool) !void {
+        const list = self.traces orelse return self.session.queue(0, kind, bytes, object);
+        if (!try self.session.queueUntraced(0, kind, bytes, object)) return;
+        const scope = if (stratum == 0) try std.fmt.allocPrint(a, "Table{d}", .{self.request}) else try std.fmt.allocPrint(a, "Table{d}of{d}", .{ stratum, self.request });
+        try list.append(a, .{ .request = self.request, .scope = scope, .after_table = after_table, .name = @tagName(object.name), .label = object.label, .template = object.template, .path = object.path });
+    }
+};
+pub const GraphTrace = @import("../ods_listing.zig").GraphTrace;
+
+/// 1-based number of stratum `id` among the strata the listing shows (those
+/// with a missing control level are hidden without MISSING or MISSPRINT).
+fn stratumNumber(tab: *const tm.Table, req: freq.Request, id: usize) usize {
+    const n = tab.dimensions.len;
+    const size = tab.dimensions[n - 1].levels.len * tab.dimensions[n - 2].levels.len;
+    var number: usize = 0;
+    for (0..id + 1) |stratum| {
+        const hidden = for (0..n - 2) |d| {
+            if (!req.missing and !req.missprint and tab.level(stratum * size, d).missing) break true;
+        } else false;
+        if (!hidden) number += 1;
+    }
+    return number;
+}
+
+fn ratioGraphs(cx: proc.ProcCtx, sink: Sink, tab: *tm.Table, req: freq.Request, plots: []const Plot, strata: []const usize, by: []const u8, by_number: ?usize, table_number: usize) diag.Error!void {
     const a = cx.arena;
     const n = tab.dimensions.len;
     if (n < 3) return;
@@ -1083,17 +1113,19 @@ fn ratioGraphs(cx: proc.ProcCtx, session: *svg.Session, tab: *tm.Table, req: fre
                 .kappaplot => .KappaPlot,
                 .wtkappaplot => .WtKappaPlot,
                 else => unreachable,
-            }, by_number, table_number, false, false, false);
+            }, by_number, table_number, 0, false, false, false);
             if (sizes.len > 1) {
                 // SAS 9.4M9 ODS TRACE of a paneled plot.
                 object.label = try std.fmt.allocPrint(a, "Panel {d}", .{panel});
                 object.path = try std.fmt.allocPrint(a, "{s}.{s}", .{ object.path, @tagName(object.name) });
             }
-            try session.queue(0, @tagName(p.kind), bytes, object);
+            try sink.put(a, @tagName(p.kind), bytes, object, 0, false);
         }
     };
 }
-pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const u8, by_number: ?usize, table_number: usize) diag.Error!void {
+/// `traces` (route mode) receives the ODS TRACE records of the graphs for
+/// the listing router; without it each graph is traced as it is queued.
+pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const u8, by_number: ?usize, table_number: usize, traces: ?*std.ArrayList(GraphTrace)) diag.Error!void {
     const opt = req.plots;
     const n = tab.dimensions.len;
     const session = cx.graphics orelse {
@@ -1129,6 +1161,7 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
     if (requested.items.len == 0) return;
     if (n >= 2 and (tab.dimensions[n - 1].levels.len == 0 or tab.dimensions[n - 2].levels.len == 0)) return;
     const a = cx.arena;
+    const sink: Sink = .{ .session = session, .traces = traces, .request = table_number };
     const strata = if (n <= 2) @as([]const usize, &.{0}) else try freq.analysisStrata(a, tab);
     for (strata) |id| {
         if (n > 2 and tab.excluded(id * tab.dimensions[n - 1].levels.len * tab.dimensions[n - 2].levels.len)) {
@@ -1155,11 +1188,13 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
                 .deviationplot => .DeviationPlot,
                 .relriskplot, .oddsratioplot, .riskdiffplot, .kappaplot, .wtkappaplot => unreachable,
             };
-            const object = try svg.graph_ods.freq(a, name, by_number, table_number, n == 1, p.dot, p.layout == .cluster or p.layout == .stacked);
+            // SAS 9.4M9 ODS TRACE: a stratum's graphs are Freq.Table1of2.<name>.
+            const stratum = if (n > 2) stratumNumber(tab, req, id) else 0;
+            const object = try svg.graph_ods.freq(a, name, by_number, table_number, stratum, n == 1, p.dot, p.layout == .cluster or p.layout == .stacked);
             if (n == 1) {
                 if (p.scale == .grouppercent) return cx.diags.fail(error.ParseError, 0, "PROC FREQ: GROUPPERCENT requires a two-way table", .{});
                 const bytes = one(a, tab, req, p, sc, sub) catch |e| return if (e == error.ExecError) error.ExecError else error.OutOfMemory;
-                try session.queue(0, @tagName(p.kind), bytes, object);
+                try sink.put(a, @tagName(p.kind), bytes, object, 0, p.kind != .deviationplot);
                 continue;
             }
             const row = tab.dimensions[n - 2];
@@ -1173,16 +1208,16 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
                     var first: usize = 0;
                     while (first < facets) : (first += per_page) {
                         const bytes = twoFrequency(a, p, g, row, col, sub, first, @min(per_page, facets - first)) catch return error.OutOfMemory;
-                        try session.queue(0, kind, bytes, object);
+                        try sink.put(a, kind, bytes, object, stratum, true);
                     }
                 },
-                .mosaicplot => try session.queue(0, kind, mosaic(a, p, g, row, col, sub) catch return error.OutOfMemory, object),
+                .mosaicplot => try sink.put(a, kind, mosaic(a, p, g, row, col, sub) catch return error.OutOfMemory, object, stratum, true),
                 .agreeplot => if (g.rows.len == g.cols.len) {
-                    try session.queue(0, kind, agreement(a, p, g, row, col, sub) catch return error.OutOfMemory, object);
+                    try sink.put(a, kind, agreement(a, p, g, row, col, sub) catch return error.OutOfMemory, object, stratum, false);
                 },
                 else => {},
             }
         }
     }
-    try ratioGraphs(cx, session, tab, req, requested.items, strata, by, by_number, table_number);
+    try ratioGraphs(cx, sink, tab, req, requested.items, strata, by, by_number, table_number);
 }

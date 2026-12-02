@@ -591,6 +591,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     defer ods_marks.marking = false;
     for (groups, 1..) |group, by_number| {
         const listing_start = out.items.len;
+        var graph_traces: std.ArrayList(graph.GraphTrace) = .empty;
         const messages = cx.diags.count();
         const noted_newcombe = analysis.noted_newcombe;
         const table_notes = analysis.table_notes;
@@ -691,7 +692,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             if (!opts.noprint and (cx.graphics != null or req.plots.plots.len != 0)) {
                 var by_text: std.ArrayList(u8) = .empty;
                 if (bc.len > 0) if (group.rep) |row| try appendByHeading(a, &by_text, &view, row, bc);
-                try graph.execute(cx, &tab, req, std.mem.trim(u8, by_text.items, " \n"), if (bc.len > 0) by_number else null, k + 1);
+                try graph.execute(cx, &tab, req, std.mem.trim(u8, by_text.items, " \n"), if (bc.len > 0) by_number else null, k + 1, if (route_mode) &graph_traces else null);
             }
             const writer = if (k + 1 == opts.requests.items.len) stats_writer else null;
             if (opts.noprint and writer == null) continue;
@@ -716,6 +717,7 @@ pub fn runFreq(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 .oneway_title = ONEWAY_TITLE,
                 .twoway_title = TWOWAY_TITLE,
                 .table_objects = &.{ "NLevels", "OneWayFreqs", "CrossTabFreqs", "CrossList", "List" },
+                .graphs = graph_traces.items,
             };
             const routed = try router.route(a, out.items[listing_start..]) orelse
                 return failGap(cx.diags, 0, "PROC FREQ: an output block of this request is not identified for ODS SELECT/EXCLUDE or TRACE", .{});
