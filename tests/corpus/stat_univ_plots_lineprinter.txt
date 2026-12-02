@@ -234,8 +234,8 @@ Variable:  x
                                                          -2        -1         0        +1        +2
                                  The UNIVARIATE Procedure
 
-g=0
 Variable:  x
+g = 0
 
 
    Stem Leaf                     #  Boxplot                        Normal Probability Plot
@@ -250,8 +250,8 @@ Variable:  x
         ----+----+----+----+                         +----+----+----+----+----+----+----+----+----+----+
                                                          -2        -1         0        +1        +2
 
-g=1
 Variable:  x
+g = 1
 
 
    Stem Leaf                     #  Boxplot                        Normal Probability Plot

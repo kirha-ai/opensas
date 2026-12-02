@@ -2,8 +2,8 @@
 
                                        g=1
 
-c=1
 Variable:  x
+c = 1
 
                            Moments
 
@@ -70,8 +70,8 @@ Missing Value  Count  Percent of All Obs  Percent of Missing Obs
 
                                        g=2
 
-c=1
 Variable:  x
+c = 1
 
                            Moments
 

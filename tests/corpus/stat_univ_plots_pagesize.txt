@@ -298,8 +298,8 @@ Variable:  x5
 one title
                                  The UNIVARIATE Procedure
 
-g=a
 Variable:  x1
+g = a
 
 
    Stem Leaf                     #  Boxplot

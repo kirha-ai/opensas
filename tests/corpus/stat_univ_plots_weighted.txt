@@ -309,8 +309,8 @@ Variable:  x
 weighted plots
                                  The UNIVARIATE Procedure
 
-g=1
 Variable:  x
+g = 1
 
 
                   Weighted Histogram                   #  Boxplot
@@ -335,8 +335,8 @@ Variable:  x
          +----+----+----+----+----+----+----+----+----+----+
              -2        -1         0        +1        +2
 
-g=2
 Variable:  x
+g = 2
 
 
                   Weighted Histogram                   #  Boxplot

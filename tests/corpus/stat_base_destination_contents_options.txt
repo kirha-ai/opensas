@@ -1,7 +1,7 @@
                                  The UNIVARIATE Procedure
 
-g=0
 Variable:  x
+g = 0
 
                            Moments
 
@@ -12,8 +12,8 @@ Skewness                       0  Kurtosis                    -1.2
 Uncorrected SS                30  Corrected SS                   5
 Coeff Variation      51.63977795  Std Error Mean        0.64549722
 
-g=1
 Variable:  x
+g = 1
 
                            Moments
 
