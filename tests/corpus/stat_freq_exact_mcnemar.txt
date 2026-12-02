@@ -1,3 +1,4 @@
 # corpus assertions
-row Exact Pr >= Statistic 1.0000
-row-count 1 Exact Pr >= Statistic {any}
+row Chi-Square DF Pr > ChiSq Pr >= ChiSq
+next 0.0000 1 1.0000 1.0000
+stdout-count 1 Pr >= ChiSq
