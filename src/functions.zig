@@ -4933,7 +4933,19 @@ fn ivCount(digits: []const u8) ?i64 {
     return if (v >= 1 and v <= std.math.maxInt(i32)) v else null;
 }
 
-const SameDay = struct { day: i64, from: i64, to: i64, clamped: bool };
+/// A SAME-alignment move: the day `from` the offset of the start value is
+/// measured from, the day `to` it is re-attached to, and the last day the
+/// result may fall on.
+const SameDay = struct {
+    from: i64,
+    to: i64,
+    last: i64,
+
+    /// Where day `d` lands.
+    fn day(self: SameDay, d: i64) i64 {
+        return @min(self.to + (d - self.from), self.last);
+    }
+};
 
 pub const Iv = struct {
     base: IvBase,
@@ -5117,8 +5129,7 @@ pub const Iv = struct {
         const tu = std.math.add(i64, u, du) catch return null;
         const to = self.unitFirst(tu) orelse return null;
         const last = (self.unitFirst(tu + 1) orelse return null) - 1;
-        const day = to + (d - from);
-        return .{ .day = @min(day, last), .from = from, .to = to, .clamped = day > last };
+        return .{ .from = from, .to = to, .last = last };
     }
 
     /// SAME alignment `n` intervals on from day `d` in interval `b`.
@@ -5128,8 +5139,13 @@ pub const Iv = struct {
         const tb = std.math.add(i64, b, n) catch return null;
         const to = self.first(tb) orelse return null;
         const last = (self.first(tb + 1) orelse return null) - 1;
-        const day = to + (d - from);
-        return .{ .day = @min(day, last), .from = from, .to = to, .clamped = day > last };
+        // The day keeps its offset from the interval start. The unit the
+        // fraction belongs to is the ISO week (SAS 9.4 M9: the last bits of
+        // intnx('yearv', 1e-9, 0, 's') are those of (x + 4) - 4, and a Sunday
+        // whose fraction rounds up stays on that Sunday).
+        const w = @mod(d + 4, 7);
+        const to_week = to + (d - from) - w;
+        return .{ .from = d - w, .to = to_week, .last = @min(last, to_week + 6) };
     }
 };
 
@@ -5137,14 +5153,11 @@ fn inDateRange(d: i64) bool {
     return d >= min_sas_date and d <= max_sas_date;
 }
 
-/// Whole part of a date/datetime/time argument, or OutOfRange when it cannot
-/// be a SAS value the interval can place.
+/// Whole part of a date or datetime argument, or OutOfRange when it is not a
+/// value the interval can place.
 fn ivWhole(iv: Iv, x: f64) IvErr!i64 {
-    // ponytail: time intervals have no range limit in SAS; values beyond
-    // +-1e13 seconds (317,000 years) are refused here rather than computed.
     if (!std.math.isFinite(x) or @abs(x) > 1e13) return error.OutOfRange;
     const w: i64 = @intFromFloat(@floor(x));
-    if (iv.timeUnit() != null) return w;
     const lo = if (iv.dt) min_sas_date * 86400 else min_sas_date;
     const hi = if (iv.dt) (max_sas_date + 1) * 86400 - 1 else max_sas_date;
     return if (w >= lo and w <= hi) w else error.OutOfRange;
@@ -5154,98 +5167,139 @@ fn f64of(v: i64) f64 {
     return @floatFromInt(v);
 }
 
-/// INTNX(interval, start, n, alignment). `start` keeps its fraction: BEGINNING,
-/// MIDDLE and END return whole values; SAME re-attaches the fraction unless the
-/// day had to be clamped (the time of day of a datetime survives the clamp).
-pub fn intnxValue(spec: []const u8, x: f64, n: i64, al: Align) IvErr!f64 {
-    const iv = Iv.parse(spec) orelse return error.BadInterval;
-    const xi = try ivWhole(iv, x);
-    const mul = std.math.mul;
-    const add = std.math.add;
-    if (iv.timeUnit()) |unit| {
-        const span = unit * iv.mult;
-        const sh = (iv.shift - 1) * unit;
-        const tb = add(i64, @divFloor(xi - sh, span), n) catch return error.OutOfRange;
-        const begin = add(i64, mul(i64, tb, span) catch return error.OutOfRange, sh) catch return error.OutOfRange;
-        switch (al) {
-            .begin => return f64of(begin),
-            .end => return f64of(add(i64, begin, span - 1) catch return error.OutOfRange),
-            .middle => return f64of(add(i64, begin, @divFloor(span - 1, 2)) catch return error.OutOfRange),
-            .same => {
-                const ub = @divFloor(xi, unit) * unit; // SAS measures the offset from the unit start
-                const step = mul(i64, n, span) catch return error.OutOfRange;
-                return f64of(add(i64, ub, step) catch return error.OutOfRange) + (x - f64of(ub));
-            },
-        }
+/// SAS's fuzzed FLOOR: a value within 1e-12 below an integer is that integer.
+/// BEGINNING, MIDDLE and END place the start value with it (SAS 9.4 M9:
+/// intnx('day', -1e-12, 1) is 1, intnx('day', -1e-11, 1) is 0); SAME and INTCK
+/// use the plain floor.
+const iv_fuzz = 1e-12;
+
+/// The largest increment SAS takes for a time interval, and the largest unit
+/// distance a continuous count may span (2**53).
+const iv_max_step = 9007199254740992.0;
+// ponytail: SAS returns missing for SAME and for INTCK on a time value of
+// 1e300 and a number for 1e25; where the limit lies between the two was not
+// measured, so everything above 1e25 is refused.
+const iv_max_time = 1e25;
+
+/// `x` moved `du` units of `unit` seconds on (time intervals; SAS computes
+/// them in floating point without a range limit). The offset inside the unit
+/// is re-attached in floating point; a result that rounds up into the next
+/// unit is pulled back to the unit's last second, as a date is to the last day.
+fn ivTimeSame(x: f64, unit: f64, du: f64) f64 {
+    const ux = @floor(x / unit) * unit;
+    const to = ux + du * unit;
+    const r = to + (x - ux);
+    if (@floor(r / unit) * unit > to) return (to + unit - 1) + (r - @floor(r));
+    return r;
+}
+
+/// TIMEPART as SAS takes it when a datetime is pulled back to the last day:
+/// exact for a positive value; a negative one is first moved onto SAS's
+/// 01JAN1582 origin, where a time within about 1e-6 s of midnight rounds to
+/// it (SAS 9.4 M9: timepart(-1e-7) is 0, timepart(-1e-6) is 86399.9999980926).
+fn ivTimepart(x: f64) f64 {
+    const v = if (x < 0) x - f64of(min_sas_date) * 86400 else x;
+    return v - @floor(v / 86400) * 86400;
+}
+
+/// The start value `x` (on day `d`) re-attached to the target of a SAME move:
+/// target start + (x - start of x's unit), in floating point as SAS does it.
+/// A date whose ROUNDED sum is past the last day is pulled back to that day
+/// and loses its fraction (day 100.9999999999999 moved 1200 days is 1300, not
+/// 1301). A datetime is pulled back when its day does not exist in the target
+/// (31JAN + 1 month) and keeps its time of day; a NEGATIVE datetime is also
+/// pulled back when only the rounding carried it over (SAS 9.4 M9:
+/// intnx('dtyear', -1e-9, 1, 's') is 31DEC1960:00:00:00), a positive one is
+/// not (measured on both sides; the reason is not known).
+// ponytail: a WEEKDAY value on a weekend day whose sum rounds up into the next
+// working day comes back as the last weekend day here; SAS returns the working
+// day for a date and the day after it for a datetime (one start value probed).
+fn ivSameValue(iv: Iv, x: f64, d: i64, s: SameDay) f64 {
+    if (!iv.dt) {
+        const r = f64of(s.to) + (x - f64of(s.from));
+        return if (@floor(r) > f64of(s.last)) f64of(s.last) else r;
     }
-    if (n < -10_000_000 or n > 10_000_000) return error.OutOfRange;
+    const r = f64of(s.to) * 86400 + (x - f64of(s.from) * 86400);
+    const no_such_day = s.to + (d - s.from) > s.last;
+    if (no_such_day or (x < 0 and @floor(r / 86400) > f64of(s.last)))
+        return f64of(s.last) * 86400 + ivTimepart(x);
+    return r;
+}
+
+/// INTNX(interval, start, n, alignment); `n` is already a whole number.
+/// BEGINNING, MIDDLE and END return whole values; SAME re-attaches the
+/// fraction of `start` (see `ivSameValue`).
+pub fn intnxValue(spec: []const u8, x: f64, n: f64, al: Align) IvErr!f64 {
+    const iv = Iv.parse(spec) orelse return error.BadInterval;
+    if (!std.math.isFinite(x) or !std.math.isFinite(n)) return error.OutOfRange;
+    if (iv.timeUnit()) |unit_i| {
+        if (@abs(n) > iv_max_step) return error.OutOfRange;
+        const unit = f64of(unit_i);
+        const span = unit * f64of(iv.mult);
+        if (al == .same) {
+            if (@abs(x) > iv_max_time) return error.OutOfRange;
+            return ivTimeSame(x, unit, n * f64of(iv.mult));
+        }
+        const sh = f64of(iv.shift - 1) * unit;
+        const begin = (@floor((@floor(x + iv_fuzz) - sh) / span) + n) * span + sh;
+        const end = begin + span - 1;
+        return switch (al) {
+            .begin => begin,
+            .end => end,
+            else => @floor((begin + end) / 2),
+        };
+    }
+    if (@abs(n) > 10_000_000) return error.OutOfRange;
+    const ni: i64 = @intFromFloat(n);
+    const xi = try ivWhole(iv, if (al == .same) x else x + iv_fuzz);
     const d = if (iv.dt) @divFloor(xi, 86400) else xi;
     const scale: i64 = if (iv.dt) 86400 else 1;
     const b = iv.bucket(d);
-    const f = iv.first(b + n) orelse return error.OutOfRange;
+    const f = iv.first(b + ni) orelse return error.OutOfRange;
     if (al == .begin) return if (inDateRange(f)) f64of(f * scale) else error.OutOfRange;
-    const nf = iv.first(b + n + 1) orelse return error.OutOfRange;
+    const nf = iv.first(b + ni + 1) orelse return error.OutOfRange;
     if (!inDateRange(nf)) return error.OutOfRange; // END, MIDDLE and SAME need the next interval too
     if (al == .end) return f64of(nf * scale - 1);
     if (f < min_sas_date) return error.OutOfRange;
     if (al == .middle) return f64of(@divFloor(f * scale + nf * scale - 1, 2));
-    const s = iv.same(d, b, n) orelse return error.OutOfRange;
-    if (s.clamped) {
-        // the day fraction is dropped with the clamped days; a time of day is kept
-        return if (iv.dt) f64of(s.day * 86400) + (x - f64of(d * 86400)) else f64of(s.day);
-    }
-    return f64of(s.to * scale) + (x - f64of(s.from * scale));
-}
-
-/// `x` moved onto the anniversary `s`: SAS adds the day difference in floating
-/// point, so a fraction can round away at the larger magnitude. A clamped date
-/// loses its fraction; a clamped datetime keeps its time of day.
-fn ivMoved(iv: Iv, x: f64, dx: i64, s: SameDay) f64 {
-    const scale: f64 = if (iv.dt) 86400 else 1;
-    if (s.clamped) return if (iv.dt) f64of(s.day * 86400) + (x - f64of(dx * 86400)) else f64of(s.day);
-    return x + f64of(s.day - dx) * scale;
-}
-
-/// Is `y` earlier inside its unit than the moved `from` value `m` is inside its
-/// own? Both offsets are taken from the start of the unit the value falls in.
-fn ivBefore(iv: Iv, y: f64, dy: i64, m: f64) bool {
-    const scale: i64 = if (iv.dt) 86400 else 1;
-    const fscale: f64 = @floatFromInt(scale);
-    const dm: i64 = @intFromFloat(@floor(m / fscale));
-    const uy = iv.unitFirst(iv.unitOf(dy)) orelse return false;
-    const um = iv.unitFirst(iv.unitOf(dm)) orelse return false;
-    return y - f64of(uy * scale) < m - f64of(um * scale);
+    const s = iv.same(d, b, ni) orelse return error.OutOfRange;
+    return ivSameValue(iv, x, d, s);
 }
 
 /// INTCK(interval, from, to, method). DISCRETE counts interval starts crossed.
 /// CONTINUOUS counts whole intervals measured from `from`: the units between
-/// the two values, one fewer when `to` sits earlier inside its unit than `from`
-/// (moved there with the SAME-alignment clamp) does, floor-divided by the
-/// units per interval. It needs the start of `from`'s interval, the last
-/// anniversary and the next one inside the SAS date range.
-pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!i64 {
+/// the two values, one fewer when `to` is below `from` moved that many units
+/// on with the SAME alignment, floor-divided by the units per interval. It
+/// needs the start of `from`'s interval, the last anniversary and the next
+/// one inside the SAS date range.
+pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!f64 {
     const iv = Iv.parse(spec) orelse return error.BadInterval;
+    if (iv.timeUnit()) |unit_i| {
+        if (!std.math.isFinite(x) or !std.math.isFinite(y)) return error.OutOfRange;
+        if (@abs(x) > iv_max_time or @abs(y) > iv_max_time) return error.OutOfRange;
+        const unit = f64of(unit_i);
+        const mult = f64of(iv.mult);
+        if (!continuous) {
+            const sh = f64of(iv.shift - 1) * unit;
+            return @floor((@floor(y) - sh) / (unit * mult)) - @floor((@floor(x) - sh) / (unit * mult));
+        }
+        const n0 = @floor(y / unit) - @floor(x / unit);
+        if (@abs(n0) > iv_max_step * mult) return error.OutOfRange; // the count itself is limited
+        const borrow: f64 = if (y < ivTimeSame(x, unit, n0)) 1 else 0;
+        return @floor((n0 - borrow) / mult);
+    }
     const xi = try ivWhole(iv, x);
     const yi = try ivWhole(iv, y);
-    if (iv.timeUnit()) |unit| {
-        const sh = (iv.shift - 1) * unit;
-        if (!continuous) return @divFloor(yi - sh, unit * iv.mult) - @divFloor(xi - sh, unit * iv.mult);
-        const fu: f64 = @floatFromInt(unit);
-        const n0 = @divFloor(yi, unit) - @divFloor(xi, unit);
-        const moved = x + f64of(n0 * unit);
-        const borrow: i64 = if (y - @floor(y / fu) * fu < moved - @floor(moved / fu) * fu) 1 else 0;
-        return @divFloor(n0 - borrow, iv.mult);
-    }
     const dx = if (iv.dt) @divFloor(xi, 86400) else xi;
     const dy = if (iv.dt) @divFloor(yi, 86400) else yi;
     const bx = iv.bucket(dx);
-    if (!continuous) return iv.bucket(dy) - bx;
+    if (!continuous) return f64of(iv.bucket(dy) - bx);
     if ((iv.first(bx) orelse return error.OutOfRange) < min_sas_date) return error.OutOfRange;
     var n: i64 = undefined;
     if (!iv.isoBased()) {
         const n0 = iv.unitOf(dy) - iv.unitOf(dx);
         const s = iv.sameUnits(dx, n0) orelse return error.OutOfRange;
-        const borrow: i64 = if (ivBefore(iv, y, dy, ivMoved(iv, x, dx, s))) 1 else 0;
+        const borrow: i64 = if (y < ivSameValue(iv, x, dx, s)) 1 else 0;
         n = @divFloor(n0 - borrow, iv.span());
     } else {
         // ISO years have no fixed unit: find the last anniversary not after `to`.
@@ -5253,20 +5307,20 @@ pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!i64 
         var guard: usize = 0;
         while (guard < 8) : (guard += 1) {
             const s = iv.same(dx, bx, n) orelse return error.OutOfRange;
-            if (ivMoved(iv, x, dx, s) <= y) break;
+            if (ivSameValue(iv, x, dx, s) <= y) break;
             n -= 1;
         }
         guard = 0;
         while (guard < 8) : (guard += 1) {
             const s = iv.same(dx, bx, n + 1) orelse break;
-            if (ivMoved(iv, x, dx, s) > y) break;
+            if (ivSameValue(iv, x, dx, s) > y) break;
             n += 1;
         }
     }
     const last = iv.same(dx, bx, n) orelse return error.OutOfRange;
     const next = iv.same(dx, bx, n + 1) orelse return error.OutOfRange;
-    if (last.day < min_sas_date or next.day > max_sas_date) return error.OutOfRange;
-    return n;
+    if (last.day(dx) < min_sas_date or next.day(dx) > max_sas_date) return error.OutOfRange;
+    return f64of(n);
 }
 
 pub const Align = enum { begin, middle, end, same };
@@ -5274,7 +5328,7 @@ pub const Align = enum { begin, middle, end, same };
 /// INTNX on whole dates for the callers that step by intervals (TIMEVALUE,
 /// SAVINGS). null = invalid interval or a result outside the SAS date range.
 pub fn intnxAlign(iv: []const u8, start: i64, n: i64, al: Align) ?i64 {
-    const r = intnxValue(iv, f64of(start), n, al) catch return null;
+    const r = intnxValue(iv, f64of(start), f64of(n), al) catch return null;
     return @intFromFloat(r);
 }
 
@@ -8237,13 +8291,36 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectError(error.OutOfRange, intnxValue("month", d, 10_000_000_000, .begin));
     try t.expectError(error.BadInterval, intnxValue("month.2", d, 0, .begin));
     // INTCK: discrete on floored values, continuous compares the fractions and floors
-    try t.expectEqual(@as(i64, 2), try intckValue("day", 21929.9999, 21931.9, false));
-    try t.expectEqual(@as(i64, 1), try intckValue("day", 21929.9999, 21931.9, true));
-    try t.expectEqual(@as(i64, 0), try intckValue("second", 100.9, 101.1, true));
-    try t.expectEqual(@as(i64, 1), try intckValue("year.3", d, 22355, true)); // to 16MAR2021
-    try t.expectEqual(@as(i64, -1), try intckValue("year.3", d, 21608, true)); // back to 28FEB2019: floor
-    try t.expectEqual(@as(i64, 0), try intckValue("year2.13", d, 22355, true));
-    try t.expectEqual(@as(i64, 19), try intckValue("weekday", 21975.25, 22000.5, true));
+    try t.expectEqual(@as(f64, 2), try intckValue("day", 21929.9999, 21931.9, false));
+    try t.expectEqual(@as(f64, 1), try intckValue("day", 21929.9999, 21931.9, true));
+    try t.expectEqual(@as(f64, 0), try intckValue("second", 100.9, 101.1, true));
+    try t.expectEqual(@as(f64, 1), try intckValue("year.3", d, 22355, true)); // to 16MAR2021
+    try t.expectEqual(@as(f64, -1), try intckValue("year.3", d, 21608, true)); // back to 28FEB2019: floor
+    try t.expectEqual(@as(f64, 0), try intckValue("year2.13", d, 22355, true));
+    try t.expectEqual(@as(f64, 19), try intckValue("weekday", 21975.25, 22000.5, true));
     try t.expectError(error.OutOfRange, intckValue("day", 0, 6589336, false));
-    try t.expectEqual(@as(i64, -4536), try intckValue("month", 0, -138061, true));
+    try t.expectEqual(@as(f64, -4536), try intckValue("month", 0, -138061, true));
+    // D-037 rule 10: BEGINNING/END place the start with a fuzzed floor, SAME does not
+    try t.expectEqual(@as(f64, 1), try intnxValue("day", -1e-12, 1, .begin));
+    try t.expectEqual(@as(f64, 0), try intnxValue("day", -1e-11, 1, .begin));
+    try t.expectEqual(@as(f64, 31), try intnxValue("month", -1e-13, 1, .begin));
+    // rule 11: the rounded SAME sum is pulled back to the last day
+    try t.expectEqual(@as(f64, 1199), try intnxValue("day", -1e-13, 1200, .same));
+    try t.expectEqual(@as(f64, 36524), try intnxValue("month", -1e-13, 1200, .same));
+    try t.expectEqual(@as(f64, 31536000), try intnxValue("dtyear", -1e-9, 1, .same)); // 31DEC1960:00:00:00
+    try t.expectEqual(@as(f64, 34473600), try intnxValue("dtday", -1e-9, 400, .same));
+    try t.expectEqual(@as(f64, 43286400), try intnxValue("dtday", 8726400.0 - 1e-9, 400, .same)); // positive: not pulled back
+    try t.expectEqual(@as(f64, 777600), try intnxValue("dttenday", -1e-7, 1, .same)); // 10JAN1960, time of day gone
+    try t.expectEqual(@as(f64, 2946), try intckValue("tenday", 101.0 - 1e-12, 30000.5, true));
+    try t.expectEqual(@as(f64, 720), try intckValue("dtmonth", -1e-9, 1894718849.74, true));
+    // rule 12: time intervals in floating point, no range limit
+    try t.expectEqual(@as(f64, 1894719599), try intnxValue("hour", -1e-9, 526311, .same));
+    try t.expectEqual(@as(f64, 526310), try intckValue("hour", -1e-9, 1894718849.74, true));
+    try t.expectEqual(@as(f64, 1894718850), try intckValue("second", -1e-9, 1894718849.74, true));
+    try t.expectEqual(@as(f64, 99999999999997200), try intnxValue("hour", 1e17, 0, .begin));
+    try t.expectEqual(@as(f64, 9007199254740992), try intnxValue("second", 0, 9007199254740992, .begin));
+    try t.expectError(error.OutOfRange, intnxValue("second", 0, 9007199254740994, .begin));
+    try t.expectError(error.OutOfRange, intckValue("second", 0, 1e17, true));
+    try t.expectEqual(@as(f64, 3333333333333333), try intckValue("second30.11", 0.75, 1e17, true));
+    try t.expectEqual(@as(f64, 4482), try intnxValue("yearv", 101.0 - 1e-13, 12, .same));
 }

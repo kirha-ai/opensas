@@ -834,7 +834,29 @@ these caused real regressions (see D-001).
      FLOOR-divided by span: a partial interval backward is -1, not 0.
      Fractions take part (day 21929.9999 -> 21931.9 is 1).
   9. INTTEST uses the same parser.
+  10. Fuzz. BEGINNING, MIDDLE and END place the start with floor(start +
+      1e-12) (intnx('day', -1e-12, 1) is 1, with -1e-11 it is 0); SAME and
+      INTCK use the plain floor.
+  11. SAME is target unit start + (start - start of its unit), computed in
+      floating point. A date whose ROUNDED sum is past the last day of the
+      target unit is pulled back to that day and loses its fraction; the
+      continuous count borrows when `to` is below that moved value. A
+      datetime is pulled back when its day does not exist in the target and
+      keeps its time of day; a NEGATIVE datetime is also pulled back when only
+      the rounding carried it over, and its time of day is then taken on
+      SAS's 1582 origin (within about 1e-6 s of midnight it is 0). A positive
+      datetime is not pulled back (measured both ways, reason unknown).
+      YEARV measures the fraction from the Monday of the ISO week.
+      NOT reproduced: a WEEKDAY value on a weekend day whose sum rounds up
+      into the next working day (SAS returns the working day for a date,
+      the day after it for a datetime; one start value probed).
+  12. Time intervals (HOUR/MINUTE/SECOND, DT or not) are computed in floating
+      point and have no range limit; the increment and a continuous count
+      are limited to 2**53 (missing beyond). SAME and INTCK on values above
+      1e25 are refused (SAS: a number at 1e25, missing at 1e300; the limit
+      between was not measured).
   Check: functions.zig test "BUG-datefnshift: interval engine follows the SAS
   9.4 M9 rules (D-037)"; tests/corpus/intnx_shift_same.sas (153 lines
-  identical to SAS).
+  identical to SAS); tests/corpus/intnx_boundary_time.sas (rules 10-12,
+  62 lines identical to SAS).
   [files: src/functions.zig `Iv`/`intnxValue`/`intckValue`, src/datefns.zig]

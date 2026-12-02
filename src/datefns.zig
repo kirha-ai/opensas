@@ -512,7 +512,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             error.BadInterval => unknownInterval(ev, iv),
             error.OutOfRange => domErr(ev, "INTCK"),
         };
-        return numVal(@floatFromInt(r));
+        return numVal(r);
     }
     if (eqi(name, "intnx")) {
         if (args.len < 3 or args.len > 4) return badArity(ev, name, "3 or 4", args.len);
@@ -545,7 +545,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // BUG-datefnshift: the start value keeps its fraction (SAME returns it);
         // a result outside the SAS date range is missing with a note, as in SAS
         // ("Invalid argument to function INTNX").
-        const r = fns.intnxValue(iv, sf, floorI64(nf + 1e-12), al) catch |e| return switch (e) {
+        const r = fns.intnxValue(iv, sf, @floor(nf + 1e-12), al) catch |e| return switch (e) {
             error.BadInterval => unknownInterval(ev, iv),
             error.OutOfRange => domErr(ev, "INTNX"),
         };
