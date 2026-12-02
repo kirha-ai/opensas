@@ -31,6 +31,9 @@ pub const Options = struct {
     only: bool = false,
     /// PLOTS=ALL: also the frequency, cumulative frequency and mosaic plots (p.129).
     all: bool = false,
+    /// Global plot options, applied to the default plots where they are drawn.
+    globals: []const Global = &.{},
+    tokens: []const lex.Token = &.{},
 };
 fn token(t: []const lex.Token, i: usize, tag: lex.Tag) bool {
     return i < t.len and t[i].tag == tag;
@@ -39,16 +42,119 @@ fn tagOf(comptime E: type, v: []const u8) ?E {
     inline for (std.meta.tags(E)) |tag| if (eq(v, @tagName(tag))) return tag;
     return null;
 }
+/// One global-plot-option of PLOTS(...): its keyword and the token after it.
+const Global = struct { key: []const u8, at: usize };
+
+/// The plot-options that are also global-plot-options (p.134), and the plots
+/// each is available for (Tables 3.12-3.17). A global option "applies to all
+/// plots for which the option is available unless it is altered by an
+/// individual plot-option".
+fn globalAvailable(kind: Kind, key: []const u8) bool {
+    const cart = kind == .freqplot or kind == .cumfreqplot or kind == .deviationplot;
+    if (eq(key, "stats")) return isSummary(kind) or kind == .agreeplot;
+    if (eq(key, "cldisplay") or eq(key, "common") or eq(key, "order") or eq(key, "range")) return isSummary(kind);
+    if (eq(key, "npanelpos")) return isSummary(kind) or kind == .freqplot;
+    if (eq(key, "column")) return kind == .relriskplot or kind == .riskdiffplot;
+    if (eq(key, "logbase")) return kind == .relriskplot or kind == .oddsratioplot;
+    if (eq(key, "exact")) return isRatio(kind);
+    if (eq(key, "orient") or eq(key, "type")) return cart;
+    if (eq(key, "scale")) return kind == .freqplot or kind == .cumfreqplot;
+    return false;
+}
+const global_keys = [_][]const u8{ "cldisplay", "column", "common", "exact", "logbase", "npanelpos", "order", "orient", "range", "scale", "stats", "type" };
+
+/// One plot-option of plot `name`; `key` was just read.
+fn plotOption(d: *diag.Diagnostics, t: []const lex.Token, i: *usize, p: *Plot, orientation: *?bool, name: []const u8, key: []const u8) diag.Error!void {
+    if (isSummary(p.kind)) return ratioOption(d, t, i, p, name, key);
+    if (p.kind == .deviationplot and eq(key, "nostat")) {
+        p.nostat = true;
+        return;
+    }
+    if (p.kind == .mosaicplot and eq(key, "square")) {
+        p.square = true;
+        return;
+    }
+    // Documented (Tables 3.12 and 3.15) and not drawn.
+    if ((p.kind == .agreeplot and eq(key, "stats")) or (p.kind == .freqplot and eq(key, "npanelpos")))
+        return proc.failGap(d, 0, "PROC FREQ: {s} plot option {s} is not supported", .{ name, key });
+    if (!token(t, i.*, .eq) or !token(t, i.* + 1, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option", .{key});
+    const v = t[i.* + 1].text;
+    i.* += 2;
+    const cart = p.kind == .freqplot or p.kind == .cumfreqplot or p.kind == .deviationplot;
+    if (cart and eq(key, "orient") and (eq(v, "horizontal") or eq(v, "vertical"))) orientation.* = eq(v, "horizontal") else if (cart and eq(key, "type") and (eq(v, "dotplot") or eq(v, "barchart"))) p.dot = eq(v, "dotplot") else if ((p.kind == .freqplot or p.kind == .cumfreqplot) and eq(key, "scale")) p.scale = tagOf(Scale, v) orelse return proc.failGap(d, 0, "PROC FREQ: unsupported plot scale {s}", .{v}) else if (p.kind == .freqplot and eq(key, "twoway")) p.layout = tagOf(Layout, v) orelse return d.fail(error.ParseError, 0, "PROC FREQ: invalid TWOWAY={s}", .{v}) else if (p.kind == .freqplot and eq(key, "groupby") and (eq(v, "row") or eq(v, "column"))) p.byrow = eq(v, "row") else if (p.kind == .agreeplot and (eq(v, "yes") or eq(v, "no"))) {
+        if (eq(key, "legend")) p.legend = eq(v, "yes") else if (eq(key, "partial")) p.partial = eq(v, "yes") else if (eq(key, "showscale")) p.showscale = eq(v, "yes") else return proc.failGap(d, 0, "PROC FREQ: unsupported AGREEPLOT option {s}", .{key});
+    } else return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option {s}={s}", .{ name, key, v });
+}
+
+/// A plot request: the global options available for it, then its own
+/// options from `at` (the token after its name, null for a default plot).
+fn plotRequest(d: *diag.Diagnostics, t: []const lex.Token, globals: []const Global, kind: Kind, at: ?*usize) diag.Error!Plot {
+    const name = @tagName(kind);
+    var orientation: ?bool = null;
+    var p = Plot{ .kind = kind };
+    for (globals) |global| {
+        if (!globalAvailable(kind, global.key)) continue;
+        var j = global.at;
+        try plotOption(d, t, &j, &p, &orientation, name, global.key);
+    }
+    if (at) |i| if (token(t, i.*, .lparen)) {
+        i.* += 1;
+        while (!token(t, i.*, .rparen)) {
+            if (!token(t, i.*, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: expected plot option", .{});
+            const key = t[i.*].text;
+            i.* += 1;
+            try plotOption(d, t, i, &p, &orientation, name, key);
+        }
+        i.* += 1;
+    };
+    p.horizontal = orientation orelse p.dot;
+    if (p.dot and p.layout == .cluster) return d.fail(error.ParseError, 0, "PROC FREQ: CLUSTER is unavailable for dot plots", .{});
+    return p;
+}
+
 pub fn parse(a: A, d: *diag.Diagnostics, t: []const lex.Token, i: *usize) diag.Error!Options {
-    var opt = Options{};
+    var opt = Options{ .tokens = t };
     var list: std.ArrayList(Plot) = .empty;
+    var globals: std.ArrayList(Global) = .empty;
     i.* += 1;
     if (token(t, i.*, .lparen)) {
-        if (!token(t, i.* + 1, .name) or !eq(t[i.* + 1].text, "only") or !token(t, i.* + 2, .rparen)) return proc.failGap(d, 0, "PROC FREQ: unsupported global PLOTS option", .{});
-        opt.only = true;
-        i.* += 3;
+        i.* += 1;
+        while (!token(t, i.*, .rparen)) {
+            if (!token(t, i.*, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: expected a global plot option", .{});
+            const key = t[i.*].text;
+            i.* += 1;
+            if (eq(key, "only")) {
+                opt.only = true;
+                continue;
+            }
+            for (global_keys) |known| {
+                if (eq(key, known)) break;
+            } else return d.fail(error.ParseError, 0, "PROC FREQ: {s} is not a global plot option", .{key});
+            try globals.append(a, .{ .key = key, .at = i.* });
+            // Step over the value: a parenthesized list, or one signed
+            // token (CLDISPLAY=BAR takes a width after it).
+            if (!token(t, i.*, .eq)) continue;
+            i.* += 1;
+            if (token(t, i.*, .lparen)) {
+                while (!token(t, i.*, .rparen)) : (i.* += 1) {
+                    if (i.* >= t.len or t[i.*].tag == .semicolon) return d.fail(error.ParseError, 0, "PROC FREQ: unclosed global plot option {s}=", .{key});
+                }
+                i.* += 1;
+                continue;
+            }
+            if (token(t, i.*, .minus) or token(t, i.*, .plus)) i.* += 1;
+            if (!token(t, i.*, .name) and !token(t, i.*, .number)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid global plot option {s}=", .{key});
+            i.* += 1;
+            if (eq(key, "cldisplay") and token(t, i.*, .number)) i.* += 1;
+        }
+        i.* += 1;
     }
-    if (!token(t, i.*, .eq)) return d.fail(error.ParseError, 0, "PROC FREQ: expected = in plot request", .{});
+    opt.globals = globals.items;
+    // PLOTS(global-plot-options) alone keeps the default plots.
+    if (!token(t, i.*, .eq)) {
+        if (globals.items.len == 0 and !opt.only) return d.fail(error.ParseError, 0, "PROC FREQ: expected = in plot request", .{});
+        return opt;
+    }
     i.* += 1;
     const grouped = token(t, i.*, .lparen);
     if (grouped) i.* += 1;
@@ -62,41 +168,7 @@ pub fn parse(a: A, d: *diag.Diagnostics, t: []const lex.Token, i: *usize) diag.E
             list.clearRetainingCapacity();
         } else if (eq(name, "all")) {
             opt.all = true;
-        } else {
-            var orientation: ?bool = null;
-            var p = Plot{ .kind = tagOf(Kind, name) orelse return d.fail(error.ParseError, 0, "PROC FREQ: unknown plot request {s}", .{name}) };
-            if (token(t, i.*, .lparen)) {
-                i.* += 1;
-                while (!token(t, i.*, .rparen)) {
-                    if (!token(t, i.*, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: expected plot option", .{});
-                    const key = t[i.*].text;
-                    i.* += 1;
-                    if (isSummary(p.kind)) {
-                        try ratioOption(d, t, i, &p, name, key);
-                        continue;
-                    }
-                    if (p.kind == .deviationplot and eq(key, "nostat")) {
-                        p.nostat = true;
-                        continue;
-                    }
-                    if (p.kind == .mosaicplot and eq(key, "square")) {
-                        p.square = true;
-                        continue;
-                    }
-                    if (!token(t, i.*, .eq) or !token(t, i.* + 1, .name)) return d.fail(error.ParseError, 0, "PROC FREQ: invalid {s} plot option", .{key});
-                    const v = t[i.* + 1].text;
-                    i.* += 2;
-                    const cart = p.kind == .freqplot or p.kind == .cumfreqplot or p.kind == .deviationplot;
-                    if (cart and eq(key, "orient") and (eq(v, "horizontal") or eq(v, "vertical"))) orientation = eq(v, "horizontal") else if (cart and eq(key, "type") and (eq(v, "dotplot") or eq(v, "barchart"))) p.dot = eq(v, "dotplot") else if ((p.kind == .freqplot or p.kind == .cumfreqplot) and eq(key, "scale")) p.scale = tagOf(Scale, v) orelse return proc.failGap(d, 0, "PROC FREQ: unsupported plot scale {s}", .{v}) else if (p.kind == .freqplot and eq(key, "twoway")) p.layout = tagOf(Layout, v) orelse return d.fail(error.ParseError, 0, "PROC FREQ: invalid TWOWAY={s}", .{v}) else if (p.kind == .freqplot and eq(key, "groupby") and (eq(v, "row") or eq(v, "column"))) p.byrow = eq(v, "row") else if (p.kind == .agreeplot and (eq(v, "yes") or eq(v, "no"))) {
-                        if (eq(key, "legend")) p.legend = eq(v, "yes") else if (eq(key, "partial")) p.partial = eq(v, "yes") else if (eq(key, "showscale")) p.showscale = eq(v, "yes") else return proc.failGap(d, 0, "PROC FREQ: unsupported AGREEPLOT option {s}", .{key});
-                    } else return proc.failGap(d, 0, "PROC FREQ: unsupported {s} plot option {s}={s}", .{ name, key, v });
-                }
-                i.* += 1;
-            }
-            p.horizontal = orientation orelse p.dot;
-            if (p.dot and p.layout == .cluster) return d.fail(error.ParseError, 0, "PROC FREQ: CLUSTER is unavailable for dot plots", .{});
-            try list.append(a, p);
-        }
+        } else try list.append(a, try plotRequest(d, t, globals.items, tagOf(Kind, name) orelse return d.fail(error.ParseError, 0, "PROC FREQ: unknown plot request {s}", .{name}), i));
         if (!grouped) break;
         if (token(t, i.*, .rparen)) {
             i.* += 1;
@@ -1145,7 +1217,7 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
         if (!isSummary(kind) and !applicable(kind, req, n)) continue;
         for (requested.items) |p| {
             if (p.kind == kind) break;
-        } else try requested.append(cx.arena, .{ .kind = kind });
+        } else try requested.append(cx.arena, try plotRequest(cx.diags, opt.tokens, opt.globals, kind, null));
     }
     // SAS 9.4M9 draws the plots in this order whatever the order of the
     // requests (ODS TRACE: RiskDiffPlot, ORPlot, RelRiskPlot, KappaPlot).
