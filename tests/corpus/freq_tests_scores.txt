@@ -108,7 +108,7 @@ Uncertainty Coefficient Symmetric       0.1490    0.0608
 
 Gamma
 ----------------------------------
-Estimate                    0.6210
+Gamma                       0.6210
 ASE                         0.1234
 95% Lower Conf Limit        0.3790
 95% Upper Conf Limit        0.8629
@@ -159,7 +159,7 @@ Uncertainty Coefficient Symmetric       0.1490    0.0608
 
 Gamma
 ----------------------------------
-Estimate                    0.6210
+Gamma                       0.6210
 ASE                         0.1234
 95% Lower Conf Limit        0.3790
 95% Upper Conf Limit        0.8629
@@ -221,14 +221,14 @@ Uncertainty Coefficient C|R             0.1500    0.0611
 Uncertainty Coefficient R|C             0.1479    0.0605
 Uncertainty Coefficient Symmetric       0.1490    0.0608
 
-Pearson Correlation
+Pearson Correlation Coefficient
 ----------------------------------
-Estimate                    0.3997
+Correlation                 0.3997
 ASE                         0.1143
 95% Lower Conf Limit        0.1757
 95% Upper Conf Limit        0.6238
 
-Test of H0: Pearson Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1218
 Z                           3.2821
@@ -285,14 +285,15 @@ Uncertainty Coefficient C|R             0.1500    0.0611
 Uncertainty Coefficient R|C             0.1479    0.0605
 Uncertainty Coefficient Symmetric       0.1490    0.0608
 
-Pearson Correlation (Rank Scores)
+Pearson Correlation Coefficient
+(Rank Scores)
 ----------------------------------
-Estimate                    0.4769
+Correlation                 0.4769
 ASE                         0.1058
 95% Lower Conf Limit        0.2696
 95% Upper Conf Limit        0.6842
 
-Test of H0: Pearson Correlation (Rank Scores) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1197
 Z                           3.9856
@@ -349,14 +350,15 @@ Uncertainty Coefficient C|R             0.1500    0.0611
 Uncertainty Coefficient R|C             0.1479    0.0605
 Uncertainty Coefficient Symmetric       0.1490    0.0608
 
-Pearson Correlation (Ridit Scores)
+Pearson Correlation Coefficient
+(Ridit Scores)
 ----------------------------------
-Estimate                    0.4769
+Correlation                 0.4769
 ASE                         0.1058
 95% Lower Conf Limit        0.2696
 95% Upper Conf Limit        0.6842
 
-Test of H0: Pearson Correlation (Ridit Scores) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1197
 Z                           3.9856
@@ -413,14 +415,15 @@ Uncertainty Coefficient C|R             0.1500    0.0611
 Uncertainty Coefficient R|C             0.1479    0.0605
 Uncertainty Coefficient Symmetric       0.1490    0.0608
 
-Pearson Correlation (Mod. Ridits)
+Pearson Correlation Coefficient
+(Modified Ridit Scores)
 ----------------------------------
-Estimate                    0.4769
+Correlation                 0.4769
 ASE                         0.1058
 95% Lower Conf Limit        0.2696
 95% Upper Conf Limit        0.6842
 
-Test of H0: Pearson Correlation (Mod. Ridits) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1197
 Z                           3.9856

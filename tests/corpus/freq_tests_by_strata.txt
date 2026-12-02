@@ -82,7 +82,7 @@ Uncertainty Coefficient Symmetric       0.2054    0.1162     0.0000     0.4332
 
 Gamma
 ----------------------------------
-Estimate                    0.8214
+Gamma                       0.8214
 ASE                         0.1251
 95% Lower Conf Limit        0.5761
 95% Upper Conf Limit        1.0000
@@ -94,14 +94,15 @@ Z                           3.6565
 One-sided Pr > Z            0.0001
 Two-sided Pr > |Z|          0.0003
 
-Pearson Correlation (Rank Scores)
+Pearson Correlation Coefficient
+(Rank Scores)
 ----------------------------------
-Estimate                    0.5191
+Correlation                 0.5191
 ASE                         0.1396
 95% Lower Conf Limit        0.2454
 95% Upper Conf Limit        0.7927
 
-Test of H0: Pearson Correlation (Rank Scores) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1420
 Z                           3.6565
@@ -201,7 +202,7 @@ Uncertainty Coefficient Symmetric       0.1505    0.1467     0.0000     0.4381
 
 Gamma
 ----------------------------------
-Estimate                   -0.7500
+Gamma                      -0.7500
 ASE                         0.2339
 95% Lower Conf Limit       -1.0000
 95% Upper Conf Limit       -0.2917
@@ -213,14 +214,15 @@ Z                          -2.1213
 One-sided Pr < Z            0.0169
 Two-sided Pr > |Z|          0.0339
 
-Pearson Correlation (Rank Scores)
+Pearson Correlation Coefficient
+(Rank Scores)
 ----------------------------------
-Estimate                   -0.4472
+Correlation                -0.4472
 ASE                         0.2098
 95% Lower Conf Limit       -0.8585
 95% Upper Conf Limit       -0.0360
 
-Test of H0: Pearson Correlation (Rank Scores) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.2108
 Z                          -2.1213
@@ -322,7 +324,7 @@ Uncertainty Coefficient Symmetric       0.1807    0.1113     0.0000     0.3988
 
 Gamma
 ----------------------------------
-Estimate                    1.0000
+Gamma                       1.0000
 ASE                         0.0000
 95% Lower Conf Limit        1.0000
 95% Upper Conf Limit        1.0000
@@ -334,14 +336,15 @@ Z                           1.6036
 One-sided Pr > Z            0.0544
 Two-sided Pr > |Z|          0.1088
 
-Pearson Correlation (Rank Scores)
+Pearson Correlation Coefficient
+(Rank Scores)
 ----------------------------------
-Estimate                    0.3780
+Correlation                 0.3780
 ASE                         0.1597
 95% Lower Conf Limit        0.0649
 95% Upper Conf Limit        0.6910
 
-Test of H0: Pearson Correlation (Rank Scores) = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.2357
 Z                           1.6036

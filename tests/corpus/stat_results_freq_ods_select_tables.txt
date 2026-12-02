@@ -79,7 +79,7 @@ Two-sided Pr > |Z|          0.0073
 
 Kendall's Tau-b
 ----------------------------------
-Estimate                    0.3900
+Tau-b                       0.3900
 ASE                         0.1440
 95% Lower Conf Limit        0.1078
 95% Upper Conf Limit        0.6722

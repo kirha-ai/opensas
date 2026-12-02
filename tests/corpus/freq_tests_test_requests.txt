@@ -20,7 +20,7 @@ Uncertainty Coefficient Symmetric       0.2054    0.1162
 
 Gamma
 ----------------------------------
-Estimate                    0.8214
+Gamma                       0.8214
 ASE                         0.1251
 95% Lower Conf Limit        0.5761
 95% Upper Conf Limit        1.0000
@@ -56,7 +56,7 @@ Uncertainty Coefficient Symmetric       0.0118    0.0317
 
 Gamma
 ----------------------------------
-Estimate                   -0.2782
+Gamma                      -0.2782
 ASE                         0.3550
 95% Lower Conf Limit       -0.9739
 95% Upper Conf Limit        0.4176
@@ -101,12 +101,12 @@ Uncertainty Coefficient Symmetric       0.0118    0.0317     0.0000     0.0640
 
 Kendall's Tau-b
 ----------------------------------
-Estimate                   -0.1212
+Tau-b                      -0.1212
 ASE                         0.1622
 90% Lower Conf Limit       -0.3880
 90% Upper Conf Limit        0.1456
 
-Test of H0: Kendall's Tau-b = 0
+Test of H0: Tau-b = 0
 
 ASE under H0                0.1636
 Z                          -0.7409
@@ -115,12 +115,12 @@ Two-sided Pr > |Z|          0.4588
 
 Stuart's Tau-c
 ----------------------------------
-Estimate                   -0.1025
+Tau-c                      -0.1025
 ASE                         0.1383
 90% Lower Conf Limit       -0.3300
 90% Upper Conf Limit        0.1250
 
-Test of H0: Stuart's Tau-c = 0
+Test of H0: Tau-c = 0
 
 ASE under H0                0.1383
 Z                          -0.7409
@@ -129,7 +129,7 @@ Two-sided Pr > |Z|          0.4588
 
 Somers' D C|R
 ----------------------------------
-Estimate                   -0.1036
+Somers' D C|R              -0.1036
 ASE                         0.1398
 90% Lower Conf Limit       -0.3337
 90% Upper Conf Limit        0.1264
@@ -143,7 +143,7 @@ Two-sided Pr > |Z|          0.4588
 
 Somers' D R|C
 ----------------------------------
-Estimate                   -0.1418
+Somers' D R|C              -0.1418
 ASE                         0.1892
 90% Lower Conf Limit       -0.4530
 90% Upper Conf Limit        0.1695
@@ -155,28 +155,28 @@ Z                          -0.7409
 One-sided Pr < Z            0.2294
 Two-sided Pr > |Z|          0.4588
 
-Pearson Correlation
+Pearson Correlation Coefficient
 ----------------------------------
-Estimate                   -0.1212
+Correlation                -0.1212
 ASE                         0.1622
 90% Lower Conf Limit       -0.3880
 90% Upper Conf Limit        0.1456
 
-Test of H0: Pearson Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1636
 Z                          -0.7409
 One-sided Pr < Z            0.2294
 Two-sided Pr > |Z|          0.4588
 
-Spearman Correlation
+Spearman Correlation Coefficient
 ----------------------------------
-Estimate                   -0.1212
+Correlation                -0.1212
 ASE                         0.1622
 90% Lower Conf Limit       -0.3880
 90% Upper Conf Limit        0.1456
 
-Test of H0: Spearman Correlation = 0
+Test of H0: Correlation = 0
 
 ASE under H0                0.1636
 Z                          -0.7409
@@ -214,12 +214,12 @@ Uncertainty Coefficient Symmetric       0.2054    0.1162
 
 Kendall's Tau-b
 ----------------------------------
-Estimate                    0.5191
+Tau-b                       0.5191
 ASE                         0.1396
 95% Lower Conf Limit        0.2454
 95% Upper Conf Limit        0.7927
 
-Test of H0: Kendall's Tau-b = 0
+Test of H0: Tau-b = 0
 
 ASE under H0                0.1420
 Z                           3.6565
@@ -228,12 +228,12 @@ Two-sided Pr > |Z|          0.0003
 
 Stuart's Tau-c
 ----------------------------------
-Estimate                    0.5097
+Tau-c                       0.5097
 ASE                         0.1394
 95% Lower Conf Limit        0.2365
 95% Upper Conf Limit        0.7829
 
-Test of H0: Stuart's Tau-c = 0
+Test of H0: Tau-c = 0
 
 ASE under H0                0.1394
 Z                           3.6565
