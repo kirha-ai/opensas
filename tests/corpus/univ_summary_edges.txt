@@ -26,6 +26,10 @@ Median                        20  Variance                       0
 Mode                          20  Range                          0
                                   Interquartile Range            0
 
+Modes
+Mode    Count
+20    3
+
                     Weighted Tests for Location: Mu0=0
 
 Test           -Statistic-    -----p Value------
@@ -54,22 +58,18 @@ Student's t    t         .    Pr > |t|       .
 
            20  B  3  2        20  B  3  2
 
-Modes
-Mode    Count
-20    3
-
 Extreme Values
 Lowest                 Highest
 Order Value Freq    Order Value Freq
 1 20 3    1 20 3
 
-Weighted Frequency Counts
-Value Count Weighted Count Cell Cum
-20 3 3 100.0 100.0
-
 Missing Values
 Missing Value  Count  Percent of All Obs  Percent of Missing Obs
 .  1  25.00  100.00
+
+Weighted Frequency Counts
+Value Count Weighted Count Cell Cum
+20 3 3 100.0 100.0
 
                                        g=2
 
@@ -96,6 +96,10 @@ Mean                           .  Std Deviation                  .
 Median                        40  Variance                       .
 Mode                          40  Range                          0
                                   Interquartile Range            0
+
+Modes
+Mode    Count
+40    1
 
                     Weighted Tests for Location: Mu0=0
 
@@ -124,10 +128,6 @@ Student's t    t         .    Pr > |t|       .
            Value  id  Freq  Obs        Value  id  Freq  Obs
 
            40  E  1  5        40  E  1  5
-
-Modes
-Mode    Count
-40    1
 
 Extreme Values
 Lowest                 Highest

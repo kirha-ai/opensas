@@ -12,6 +12,8 @@ row Interquartile Range 39.00000~0
 row Student's t t 2.001432~5e-07 Pr > | t | 0.0764
 row Sign M 4 Pr >= | M | 0.0215
 row Signed Rank S 21.5 Pr >= | S | 0.0254
+row 20.00~0 2~0 9.500000 9.914468 -15.9860~5e-05 34.98595~0 5~0 0.958196 0.3820
+row 20.00~0 2~0 13.90000~0 10.30342~5e-06 -12.5858~5e-05 40.38578~5e-06 5~0 1.349067 0.2352
 row 100% Max 90
 row 99% 90
 row 95% 90
@@ -23,8 +25,6 @@ row 10% -2.0~0
 row 5% -5
 row 1% -5
 row 0% Min -5
-row 20.00~0 2~0 9.500000 9.914468 -15.9860~5e-05 34.98595~0 5~0 0.958196 0.3820
-row 20.00~0 2~0 13.90000~0 10.30342~5e-06 -12.5858~5e-05 40.38578~5e-06 5~0 1.349067 0.2352
 row-count 1 N {any} Sum Weights {any}
 row-count 1 Mean {any} Sum Observations {any}
 row-count 1 Std Deviation {any} Variance {any}
