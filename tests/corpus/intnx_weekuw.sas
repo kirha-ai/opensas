@@ -1,5 +1,7 @@
-/* GAP-weekuw: WEEKU (U descriptor = WEEK, Sunday start) and WEEKW
-   (Saturday-start week = WEEK offset by one day) intervals. */
+/* BUG-intervalnames (was GAP-weekuw): WEEKU and WEEKW are NOT interval names
+   in SAS 9.4 M9 - INTNX and INTCK return missing with "Argument 1 to function
+   INTNX('weeku',...) is invalid"; only WEEK (w0) is an interval. The inline
+   comments below describe the intervals this fixture once expected. */
 data _null_;
   /* WEEKU behaves exactly like WEEK */
   u0 = intnx('weeku', '15jan2020'd, 0, 'b');      /* Sun 12JAN2020 */
