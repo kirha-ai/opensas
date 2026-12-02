@@ -774,3 +774,43 @@ these caused real regressions (see D-001).
   tests/corpus/stat_univ_fit_beta_threshold_iteration.sas.
   [files: src/stat/univ_beta_threshold.zig, src/stat/univ_endpoint_fit.zig,
   src/stat/univ_distribution_fit.zig]
+- D-037 **INTNX/INTCK/INTTEST USE ONE INTERVAL ENGINE BUILT ON UNITS COUNTED FROM
+  01JAN1960** (2026-12-02, BUG-datefnshift). Rules measured on SAS 9.4 M9 over
+  three grids (INTNX, INTCK, fractions/limits); do not replace one by a
+  reading of the Functions Reference without a real-SAS case.
+  1. Units. An interval is `span` consecutive units numbered from 01JAN1960:
+     month (YEAR/SEMIYEAR/QTR/MONTH), half month (SEMIMONTH), ten-day period
+     (TENDAY), day (DAY and the WEEK family), working day plus the weekend
+     days after it (WEEKDAY), hour/minute/second. QTR3, YEAR3, SEMIYEAR3 and
+     WEEKDAY3 are therefore aligned to 1960, not to year 0.
+  2. Shift index. Moves the start by shift-1 shift units (months for
+     YEAR/SEMIYEAR/QTR, days for WEEK/WEEKV, weeks for YEARV with 52 per year
+     of the interval, else the unit). Valid only up to the shift units in the
+     interval: MONTH.2, DAY.2, WEEK.8, YEAR.13, QTR.4, HOUR.2, WEEKDAY.2,
+     YEARV.53 are invalid names (missing + note; INTTEST 0); MONTH2.2,
+     YEAR2.24, WEEKDAY3.2, HOUR24.24, YEARV2.104 are valid. Multiplier or
+     shift 0 is invalid, leading zeros are fine, `MONTH2.` is valid.
+  3. WEEKDAY is `WEEKDAY<days>W<mult><.shift>`; working days are counted from
+     01JAN1960 (day 0 = unit 0); days are 1-7 and not all seven.
+  4. SAME advances n*span units, keeps the day offset inside the unit and
+     clamps to the unit's last day. Multiplier and shift do not otherwise
+     matter (YEAR.3 / MONTH2.2 / YEAR2.13 SAME with n=0 returns the start).
+     TENDAY, SEMIMONTH and WEEKDAY follow the same rule (Saturday + 1 WEEKDAY
+     = Monday). YEARV keeps the offset from the interval start, clamped.
+  5. Fractional start. BEGINNING/MIDDLE/END use floor(start) and return whole
+     values. SAME returns the fraction too unless the day was clamped; a
+     datetime keeps its time of day through the clamp.
+  6. Range. Date and datetime intervals work only in 01JAN1582 (-138061) ..
+     31DEC20000 (6589335). BEGINNING needs the target start in range, END the
+     next start, MIDDLE and SAME both; otherwise missing with a note. Time
+     intervals have no limit in SAS.
+  7. INTCK discrete = interval index difference on floor(values).
+  8. INTCK continuous = units between the values, minus one when `to` is
+     earlier inside its unit than `from` (moved there with the SAME clamp),
+     FLOOR-divided by span: a partial interval backward is -1, not 0.
+     Fractions take part (day 21929.9999 -> 21931.9 is 1).
+  9. INTTEST uses the same parser.
+  Check: functions.zig test "BUG-datefnshift: interval engine follows the SAS
+  9.4 M9 rules (D-037)"; tests/corpus/intnx_shift_same.sas (153 lines
+  identical to SAS).
+  [files: src/functions.zig `Iv`/`intnxValue`/`intckValue`, src/datefns.zig]

@@ -8200,3 +8200,50 @@ test "STAT-RAND-001 RAND streams after CALL STREAMINIT match SAS 9.4 bit for bit
     const want = Case.hex("3FB4855309A22066");
     try t.expect(@max(got, want) - @min(got, want) <= 1);
 }
+
+test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
+    // Every expected value is a SAS 9.4 M9 result (tests/corpus/intnx_shift_same).
+    const d: f64 = 21929; // 15JAN2020
+    // name validity: the shift index must fit inside the interval
+    for ([_][]const u8{ "month.2", "day.2", "week.8", "year.13", "qtr.4", "hour.2", "weekday.2", "yearv.53", "month0", "month.0", "weekdayw", "weekday1234567w" }) |s|
+        try t.expect(Iv.parse(s) == null);
+    for ([_][]const u8{ "month2.2", "year2.24", "weekday3.2", "hour24.24", "yearv2.104", "month2.", "MONTH02.02", "weekday17w2.2", "dtyear.3", "weekdays" }) |s|
+        try t.expect(Iv.parse(s) != null);
+    // SAME: n*span units on, offset in the unit kept; multiplier and shift do not matter
+    for ([_][]const u8{ "year.3", "month2.2", "year2.13" }) |s|
+        try t.expectEqual(d, try intnxValue(s, d, 0, .same));
+    try t.expectEqual(@as(f64, 22295), try intnxValue("year.3", d, 1, .same));
+    try t.expectEqual(@as(f64, 21989), try intnxValue("month2.2", d, 1, .same));
+    // units are numbered from 01JAN1960
+    try t.expectEqual(@as(f64, 21915), try intnxValue("qtr3", d, 0, .begin));
+    try t.expectEqual(@as(f64, 21884), try intnxValue("month2.2", d, 0, .begin));
+    try t.expectEqual(@as(f64, 21550), try intnxValue("year2.13", d, 0, .begin));
+    try t.expectEqual(@as(f64, 21929), try intnxValue("weekday3", d, 0, .begin));
+    try t.expectEqual(@as(f64, 21936), try intnxValue("weekday3", d, 1, .end));
+    // WEEKDAY SAME from a Saturday (29FEB2020): one working day on is Monday
+    try t.expectEqual(@as(f64, 21976), try intnxValue("weekday", 21974, 1, .same));
+    // fractional start: SAME keeps it, BEGINNING floors, a clamped day drops it
+    try t.expectEqual(@as(f64, 21929.2), try intnxValue("month", 21929.2, 0, .same));
+    try t.expectEqual(@as(f64, 101.75), try intnxValue("second", 100.75, 1, .same));
+    try t.expectEqual(@as(f64, 21915), try intnxValue("month", 21929.2, 0, .begin));
+    try t.expectEqual(@as(f64, 90.5), try intnxValue("qtr", -0.5, 1, .same));
+    try t.expectEqual(@as(f64, -185), try intnxValue("qtr", -0.5, -2, .same));
+    // range 01JAN1582..31DEC20000
+    try t.expectEqual(@as(f64, 6589335), try intnxValue("day", 0, 6589335, .begin));
+    try t.expectError(error.OutOfRange, intnxValue("day", 0, 6589336, .begin));
+    try t.expectError(error.OutOfRange, intnxValue("day", 0, 6589335, .same));
+    try t.expectError(error.OutOfRange, intnxValue("day", 0, -138062, .begin));
+    try t.expectEqual(@as(f64, -138062), try intnxValue("day", 0, -138062, .end));
+    try t.expectError(error.OutOfRange, intnxValue("month", d, 10_000_000_000, .begin));
+    try t.expectError(error.BadInterval, intnxValue("month.2", d, 0, .begin));
+    // INTCK: discrete on floored values, continuous compares the fractions and floors
+    try t.expectEqual(@as(i64, 2), try intckValue("day", 21929.9999, 21931.9, false));
+    try t.expectEqual(@as(i64, 1), try intckValue("day", 21929.9999, 21931.9, true));
+    try t.expectEqual(@as(i64, 0), try intckValue("second", 100.9, 101.1, true));
+    try t.expectEqual(@as(i64, 1), try intckValue("year.3", d, 22355, true)); // to 16MAR2021
+    try t.expectEqual(@as(i64, -1), try intckValue("year.3", d, 21608, true)); // back to 28FEB2019: floor
+    try t.expectEqual(@as(i64, 0), try intckValue("year2.13", d, 22355, true));
+    try t.expectEqual(@as(i64, 19), try intckValue("weekday", 21975.25, 22000.5, true));
+    try t.expectError(error.OutOfRange, intckValue("day", 0, 6589336, false));
+    try t.expectEqual(@as(i64, -4536), try intckValue("month", 0, -138061, true));
+}
