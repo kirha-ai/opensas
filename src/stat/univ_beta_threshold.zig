@@ -30,7 +30,8 @@
 //!     points inward, unless the step would then point outward again: it
 //!     stays held and the step is solved without it;
 //!   - convergence when the Newton decrement is at most 1e-8 max(1,|logL|),
-//!     or the gain of a step from an indefinite point is at most 1e-7 of it;
+//!     or the gain of a step from an indefinite point is at most 1e-7 of it
+//!     and no score of an iterated parameter exceeds 0.003 (inferred);
 //!   - no estimate after 50 iterations or when no step improves.
 //! Two rules are inferred from M9's outcomes, not from its iterates:
 //!   - a small-gain stop with the upper endpoint on the largest observation
@@ -82,6 +83,14 @@ const max_iterations = 50;
 /// under one) or near 1e-7 (second shape one, flat likelihood); stops M9
 /// prints are above 1e-2. The value is the middle of that gap.
 const pole_margin = 1e-6;
+
+/// A small-gain stop is an estimate only when the scores of the iterated
+/// parameters are small too. Measured on M9: where it prints exactly such a
+/// stop the largest score is at most 0.0023 (53 samples, all with data of
+/// the order 1e6); at such stops where it prints no curve or goes on, 0.0037
+/// or more (mostly 0.01..25, tiny steps under a ridge of 1e3..1e8). The value
+/// is the middle of that gap, inferred, not documented (D-036).
+const small_gain_score = 0.003;
 
 const Vec = [4]f64;
 const Mat = [4][4]f64;
@@ -264,6 +273,7 @@ fn iterate(x: []const f64, start: Vec, bounds: Bounds, free: [4]bool) Outcome {
         if (on_sigma and at.g[1] > 0) on_sigma = false;
         var delta: Vec = undefined;
         var definite = false;
+        var moving: [4]bool = undefined;
         while (true) {
             var index: [4]usize = undefined;
             var system: Reduced = .{ .k = 0, .h = undefined, .g = undefined };
@@ -316,6 +326,8 @@ fn iterate(x: []const f64, start: Vec, bounds: Bounds, free: [4]bool) Outcome {
                 held = true;
             }
             if (held) continue;
+            moving = .{ false, false, false, false };
+            for (index[0..system.k]) |i| moving[i] = true;
             if (converged) return outcome(if (on_theta or on_sigma) .bound else .converged, p, at.likelihood, iteration, true);
             break;
         }
@@ -376,7 +388,11 @@ fn iterate(x: []const f64, start: Vec, bounds: Bounds, free: [4]bool) Outcome {
         const previous = at.likelihood;
         p = next;
         at = there;
-        if (!definite and gain <= tolerance(1e-7, previous)) return outcome(if (on_theta or on_sigma) .bound else .converged, p, at.likelihood, iteration + 1, false);
+        var score: f64 = 0;
+        for (0..4) |i| if (moving[i]) {
+            score = @max(score, @abs(at.g[i]));
+        };
+        if (!definite and gain <= tolerance(1e-7, previous) and score <= small_gain_score) return outcome(if (on_theta or on_sigma) .bound else .converged, p, at.likelihood, iteration + 1, false);
     }
     return failed;
 }

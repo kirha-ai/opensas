@@ -798,6 +798,31 @@ these caused real regressions (see D-001).
   M9 does not fit, a curve in 52 -> 54; no curve with an endpoint beyond 100
   ranges or a shape above 1000 before or after. What separates the extra
   curves from the recovered fits is not identified.
+  Score condition on the small-gain stop (2026-12-02, INFERRED): a stop on
+  a small gain from an indefinite point is an estimate only when no score
+  of an iterated parameter exceeds 0.003 (`small_gain_score`); otherwise the
+  iteration goes on (usually to the limit: no curve). Measured: curves
+  opensas printed where M9 prints none were small-gain stops in 71 of 83
+  cases (three batches); M9 prints exactly the small-gain point only for
+  data of the order 1e6 (53 of 53 exact matches), with a largest score of at
+  most 0.0023; at small-gain stops M9 does not print, the largest score is
+  0.0037 or more (mostly 0.01..25, tiny steps under a ridge of 1e3..1e8).
+  0.003 is the middle of that gap, not a documented constant; M9's real
+  test is probably a gradient test of unknown form (a pure score stop
+  without the gain test agrees best near 0.0013). Batches not used to find
+  the rule: 800 samples, eight THETA=EST masks — curves where M9 has none
+  45 -> 20, omitted M9 fits 13 -> 13, identical 209 -> 210, larger
+  differences unchanged (2); 300 samples, supplied threshold — 14 -> 1,
+  nothing else changed. Batch generated after the rule was fixed, 800
+  samples over ten masks: 34 -> 15, omitted 13 -> 13, identical 221 -> 223,
+  no difference above 1e-3 before or after. On the older 640-sample set the
+  35% flat-ridge sample and one other 10-100% difference now get no curve
+  (M9 goes on from that point and fits; opensas reaches the limit). The
+  power fits of D-038 use the same test (12 -> 8 curves M9 does not print
+  on its 460 samples, fits unchanged). Do NOT move the value for a sample;
+  replace it only with M9's measured test. Check: univ_endpoint_fit.zig
+  test "beta iteration: a small-gain stop with a large score is not an
+  estimate (SAS M9 prints no curve)".
   A fitted endpoint that lies on an observation to rounding is the pole: no
   curve with M9's WARNING and NOTE (opensas stopped the step with an error;
   tests/corpus/stat_univ_fit_beta_endpoint_pole.sas, M9 prints no curve).

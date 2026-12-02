@@ -1399,6 +1399,24 @@ test "beta estimated threshold: a parameter held on its bound (SAS M9 fits)" {
     try std.testing.expectApproxEqRel(@as(f64, 0.5603122885129554), fitted.beta, 1e-5);
 }
 
+test "beta iteration: a small-gain stop with a large score is not an estimate (SAS M9 prints no curve)" {
+    // Invented samples from batches not used to find the rule (D-036). The
+    // ridge of ||H||/32 is 1e5 or more in these data units, so a step gains
+    // almost nothing although the scores are far from zero; opensas printed
+    // that point (e.g. sigma 0.000930829, alpha 3.7, beta 2.43273 for the
+    // first sample). SAS 9.4 M9: "One or more parameters for the beta
+    // distribution cannot be estimated."
+    const a = [_]f64{ 0.000288523, 0.00030403, 0.0004988002, 0.0005515179, 0.0005579367, 0.0006166038, 0.000696235, 0.0007298606, 0.0008433576 };
+    const b = [_]f64{ 0.003664071, 0.004794125, 0.006409182, 0.007191256, 0.008701739 };
+    const c = [_]f64{ 0.005086884, 0.005369793, 0.006753543, 0.007023223, 0.007088474, 0.007488465, 0.008145662, 0.008446633, 0.008834826 };
+    const none = [_]Result{
+        fit(.beta, &a, .{ .theta = 0 }, .{}),
+        fit(.beta, &b, .{ .theta = 0.003160304, .alpha = 1.5 }, .{}),
+        fit(.beta, &c, .{ .theta = null }, .{}),
+    };
+    for (none) |result| try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
+}
+
 test "beta estimated threshold reproduces SAS M9 estimates and dispositions" {
     // Invented samples, held out from the samples the rules were measured on.
     // SAS 9.4 M9 ParameterEstimates (binary64) for HISTOGRAM / BETA(THETA=EST
