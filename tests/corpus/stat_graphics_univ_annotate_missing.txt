@@ -1,0 +1,4 @@
+# corpus assertions
+svg-count 0
+stdout-count 0 Moments
+stderr-count 1 ERROR: File nosuch does not exist

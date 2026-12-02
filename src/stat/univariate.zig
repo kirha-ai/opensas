@@ -111,6 +111,8 @@ pub const Options = struct {
     modes: bool = false,
     idout: bool = false,
     exclnpwgt: bool = false,
+    /// ANNOTATE= data set of the PROC statement (traditional graphs only).
+    annotate: ?[]const u8 = null,
     /// VARDEF=N or WGT: variances divide by the number of observations
     /// where no WEIGHT statement applies (the plot statements).
     vardef_n: bool = false,

@@ -118,6 +118,17 @@ pub fn resolve(d: *diag.Diagnostics, given: drawing.Layout, curves: usize, kerne
         try d.report(.warning, 0, "The BARFILL= option is ignored because the OVERLAY option is specified.", .{});
         layout.barfill = &.{};
     }
+    // A label count that differs from the line count drops the lines and
+    // their labels (SAS 9.4M9: these WARNINGs, VREF= before HREF= before
+    // STATREF=, once for the statement).
+    inline for (.{ "vref", "href" }, .{ "VREF", "HREF" }) |field, name| {
+        const refs = &@field(layout, field);
+        if (refs.labels.len > 0 and refs.labels.len != refs.values.len) {
+            try d.report(.warning, 0, "The number of " ++ name ++ "LABEL= labels must match the number of " ++ name ++ "= values.", .{});
+            try d.report(.warning, 0, "The " ++ name ++ "= and " ++ name ++ "LABEL= options are not applied.", .{});
+            refs.* = .{};
+        }
+    }
     if (layout.statref_labels.len > 0 and layout.statref_labels.len != layout.statref.len) {
         try d.report(.warning, 0, "The number of STATREFLABEL= labels must match the number of STATREF= values.", .{});
         try d.report(.warning, 0, "The STATREF= and STATREFLABEL= options are not applied.", .{});
@@ -127,10 +138,6 @@ pub fn resolve(d: *diag.Diagnostics, given: drawing.Layout, curves: usize, kerne
     for (layout.statref_labels) |label| {
         if (label.len > 16) return proc.failGap(d, 0, "UNIVARIATE: a STATREFLABELS= label longer than 16 characters is not supported", .{});
     }
-    // SAS 9.4M9 repeats the last HREFLABELS= label on unlabeled STATREF=
-    // lines; that display is not reproduced.
-    if (layout.statref.len > 0 and layout.statref_labels.len == 0 and layout.href.labels.len > 0)
-        return proc.failGap(d, 0, "UNIVARIATE: STATREF= without STATREFLABELS= beside HREFLABELS= is not supported", .{});
     // CONTENTS='' removes the grouping level from the ODS paths of the graph
     // and of the fitted-curve tables; only the graph path is handled here.
     if (layout.contents) |text| if (text.len == 0 and printed_curves)
@@ -201,7 +208,12 @@ pub fn references(a: A, d: *diag.Diagnostics, layout: drawing.Layout, sorted: []
     for (layout.statref, 0..) |which, index| {
         const value = (try statistic(a, sorted, which, pctldef, vardef_n)) orelse continue;
         try values.append(a, value);
-        if (layout.statref_labels.len == 0) continue;
+        if (layout.statref_labels.len == 0) {
+            // Without STATREFLABELS=, SAS 9.4M9 gives every STATREF= line the
+            // last HREFLABELS= label (ODS OUTPUT Histogram= column HRefLabel).
+            if (layout.href.labels.len > 0) try labels.append(a, layout.href.labels[layout.href.labels.len - 1]);
+            continue;
+        }
         var label = layout.statref_labels[index];
         if (layout.statref_subchar) |char| if (std.mem.indexOfScalar(u8, label, char)) |at| {
             const shown = try @import("../format.zig").apply(a, .{ .num = value }, "BEST8.");
@@ -237,8 +249,14 @@ pub fn arrange(a: A, d: *diag.Diagnostics, layout: drawing.Layout, panels: []dra
     // CLASS variable, one cell per level of the first for two.
     var merged: std.ArrayList(drawing.Panel) = .empty;
     var members: std.ArrayList(std.ArrayList(drawing.Panel)) = .empty;
+    // SAS 9.4M9 draws no inset on an overlaid histogram.
+    var inset_given = false;
+    for (panels) |*panel| {
+        inset_given = inset_given or panel.inset.lines.len > 0;
+        panel.inset = .{};
+    }
+    if (inset_given) try d.report(.warning, 0, "INSET statements are ignored when the OVERLAY option is specified.", .{});
     for (panels) |panel| {
-        if (panel.inset.lines.len > 0) return proc.failGap(d, 0, "UNIVARIATE: INSET with an overlaid histogram is not supported", .{});
         const cell = panel.keys[0 .. panel.keys.len - 1];
         const at = for (merged.items, 0..) |existing, index| {
             if (existing.keys.len != cell.len) continue;

@@ -34,6 +34,8 @@ pub const Statement = struct {
     description: ?[]const u8 = null,
     /// Traditional-only appearance options named on the statement.
     traditional_only: []const []const u8 = &.{},
+    /// ANNOTATE= data set of the statement.
+    annotate: ?[]const u8 = null,
 };
 
 pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *usize) diag.Error!Statement {
@@ -60,6 +62,12 @@ pub fn parse(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Token, i: *u
             if (t[i.*].tag != .eq or t[i.* + 1].tag != .string) return d.fail(error.ParseError, t[i.*].line, "UNIVARIATE: {s}= requires a quoted string", .{option});
             if (eq(option, "name")) statement.name = t[i.* + 1].text else statement.description = t[i.* + 1].text;
             i.* += 2;
+            continue;
+        }
+        if ((eq(option, "annotate") or eq(option, "anno")) and t[i.*].tag == .eq and t[i.* + 1].tag == .name) {
+            i.* += 1;
+            statement.annotate = try univ.datasetName(a, t, i);
+            try ignored.append(a, "annotate");
             continue;
         }
         // Traditional-only appearance options have no effect on ODS graphs;

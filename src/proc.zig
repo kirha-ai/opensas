@@ -4624,7 +4624,7 @@ fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []co
 /// pp. 300-306, === pdf 303…309 ===); DATA=/VARDEF=/PCTLDEF=/MU0=/NOPRINT are
 /// handled upstream (their aliases LOCATION=/DEF= are not → gap).
 fn isUnivGapOption(kw: []const u8) bool {
-    inline for (.{ "all", "alpha", "annotate", "anno", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "loccount", "location", "normal", "normaltest", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
+    inline for (.{ "all", "alpha", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "loccount", "location", "normal", "normaltest", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -4679,6 +4679,9 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
                 return diags.fail(error.ParseError, v.line, "PROC UNIVARIATE: PCTLDEF={s} is not valid — expected an integer 1-5", .{v.text});
             pctldef = pd;
             i += 3;
+        } else if (i + 2 < toks.len and (tkKw(toks[i], "annotate") or tkKw(toks[i], "anno")) and toks[i + 1].tag == .eq and toks[i + 2].tag == .name) {
+            i += 2;
+            extra.annotate = try univ.datasetName(arena, toks, &i);
         } else if (i + 2 < toks.len and tkKw(toks[i], "mu0") and toks[i + 1].tag == .eq) {
             // MU0= reference value for all three Tests for Location (F1). It is a
             // numeric literal (optionally negative → a leading `.minus` token).
@@ -4924,6 +4927,24 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
 
     var overflow = try univ.calculationFailure(cx, cds, acols.items, ccols.items, obcols.items, wcol, vardef, if (wcol == null) pctldef else 5, &extra, outputs.items, noprint);
     if (overflow) |failure| cds.rows.items = cds.rows.items[0 .. failure.completed_rows + failure.failing_rows];
+    // ANNOTATE= adds features to traditional graphs only (pp.302, 459). SAS
+    // 9.4M9 requires the data set to exist and otherwise leaves it unused
+    // with ODS Graphics or without a plot statement; drawing the annotation
+    // on a traditional graph is not implemented.
+    {
+        var annotate_given = extra.annotate != null;
+        if (extra.annotate) |name| if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
+        for (histograms.items) |statement| if (statement.annotate) |name| {
+            annotate_given = true;
+            if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
+        };
+        for (distribution_plots.items) |statement| if (statement.annotate) |name| {
+            annotate_given = true;
+            if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
+        };
+        if (annotate_given and extra.gout != null and histograms.items.len + distribution_plots.items.len > 0) if (cx.univariate_plot_sink) |sink| if (!sink.enabled)
+            return failGap(diags, 0, "PROC UNIVARIATE: ANNOTATE= on a traditional graph is not supported", .{});
+    }
     // SAS names the traditional graphs of a step variable by variable, the
     // histograms of a variable before its other plots; the two kinds are
     // drawn apart here, so their entry names would come out in another order.
@@ -5425,13 +5446,16 @@ fn weightedPercentile(pairs: []const XW, p: f64) f64 {
     for (pairs) |q| total += q.w;
     if (!(total > 0)) return univMidpoint(pairs[0].x, pairs[pairs.len - 1].x);
     const thr = p / 100.0 * total;
+    // "Equals t" carries a tolerance: SAS 9.4M9 averages when the cumulative
+    // weight is within min(c W, 1E-6) of t, with 1.100E-13 <= c < 1.125E-13
+    // (two-value samples of weights s and s(1 + d), s from 1E-12 to 1E9, and
+    // 4- to 2000-value samples); c is taken as 500 machine epsilons.
+    const tolerance = @min(500 * std.math.floatEps(f64) * total, 1e-6);
     var cum: f64 = 0;
     for (pairs, 0..) |q, idx| {
         cum += q.w;
-        if (cum >= thr) {
-            if (cum == thr and idx + 1 < pairs.len) return univMidpoint(q.x, pairs[idx + 1].x);
-            return pairs[idx].x;
-        }
+        if (@abs(cum - thr) <= tolerance and idx + 1 < pairs.len) return univMidpoint(q.x, pairs[idx + 1].x);
+        if (cum >= thr) return pairs[idx].x;
     }
     return pairs[pairs.len - 1].x;
 }
@@ -16519,7 +16543,6 @@ test "BUG-univmu0freq: MU0= + FREQ + fail-loud unrecognized option/statement (ca
     // ROOT-CAUSE: an unrecognized option / unmodeled statement now fails loud.
     const Case = struct { src: []const u8, needle: []const u8 };
     const bad = [_]Case{
-        .{ .src = "proc univariate data=d annotate=a; var x; run;", .needle = "annotate" },
         .{ .src = "proc univariate data=d; inset x; var x; run;", .needle = "inset" },
     };
     for (bad) |c| {
@@ -17117,14 +17140,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FREQ: TABLES option chisqq is not supported") != null);
     }
-    { // UNIVARIATE header: ANNOTATE= is documented (rc 2); `nromal` is a typo (rc 1)
-        diag.resetGap();
-        var d = diag.Diagnostics.init(a);
-        var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc univariate data=have annotate=a; var age; run;", &d);
-        try t.expectError(error.ParseError, runUnivariate(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-    }
+    // UNIVARIATE header: `nromal` is a typo (rc 1); ANNOTATE= is accepted.
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
