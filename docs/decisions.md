@@ -111,17 +111,14 @@ header or function comment), with its guard and its check.
   ODS LISTING can be closed and reopened. Overall and LISTING-specific SELECT
   and EXCLUDE lists route implemented, named procedure objects. TRACE ON/OFF
   reports producer-supplied identities and BY paths for CORR and UNIVARIATE.
-  PROC FREQ routes its frequency tables, chi-square, measures, TEST
-  statement, binomial, risk, trend, JT, agreement and across-strata objects
-  the same way (paths `Freq.TableN`, `Freq.TableMofN`, `Freq.ByGroupG.*`); a
-  request with tables that are not identified yet (EXACT statement tables
-  other than the chi-square tests, the odds ratio limits and the exact p-values of the trend test, the
-  Jonckheere-Terpstra test, the measures of association, the agreement
-  tests and the binomial test, which are rows or columns of their test tables) stops with a gap diagnostic
-  under a named SELECT/EXCLUDE list or TRACE. The listing order of the FREQ
-  statistics is the SAS 9.4 M9 object order (limits and tests of a risk
-  difference follow their column's estimates; the common risk difference
-  precedes the CMH statistics): keep it when adding a table.
+  PROC FREQ routes all its tables the same way, with paths `Freq.TableN`,
+  `Freq.TableMofN`, `Freq.ByGroupG.*`: frequency, chi-square with its exact and
+  Monte Carlo rows, Fisher, measures, TEST statement, binomial, risk, trend,
+  JT, agreement, across-strata, the odds ratio, relative risk and risk
+  difference limits, COMOR/EQOR. A combination not routed yet stops with a gap
+  diagnostic under a named SELECT/EXCLUDE list or TRACE; the list is the
+  comment of `routable()` in src/stat/freq.zig. The listing order of the FREQ
+  statistics is the SAS 9.4 M9 object order: keep it when adding a table.
   The ODS OUTPUT registry in `src/ods.zig` defines which typed datasets a
   procedure can produce. An unmatched output name gives a warning and leaves
   the target dataset uncreated. A documented statistical object that still

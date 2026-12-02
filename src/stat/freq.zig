@@ -1110,6 +1110,15 @@ fn renderLevels(cx: ProcCtx, out: *std.ArrayList(u8), ds: *Dataset, vars: []cons
 /// Requests whose every listing block carries an ODS object mark, in the
 /// order SAS 9.4 M9 reports the objects. The exceptions are not identified
 /// yet: routing them would attribute their text to a neighbouring object.
+/// Not routable (gap diagnostic under a named SELECT/EXCLUDE list or TRACE):
+/// - EXACT OR, RELRISK or RISKDIFF (also through MEASURES) on a one-way table
+///   or beside SENSPEC;
+/// - EXACT COMOR or EQOR with BDT, QOR or I2;
+/// - EXACT BINOMIAL with a binomial test (EQUAL, NONINF, SUP, EQUIV) and a
+///   PFORMAT= other than the default;
+/// - EXACT BARNARD;
+/// - EXACT AGREE, MCNEM, SYMMETRY, KAPPA or WTKAPPA with AGREE(TABLES=RESTORE);
+/// - RELRISK(PRINTALL), with or without an EXACT statement.
 fn routable(req: Request) bool {
     // The exact tables are not laid out as the SAS objects are (an exact
     // p-value is listed apart from the test table it belongs to).
