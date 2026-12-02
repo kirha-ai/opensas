@@ -7566,7 +7566,7 @@ test "BUG-optionsstmtswallow: OPTIONS fails LOUD on typos/unsupported; the inert
             "data _null_; mv = \"&sysparm\"; put \"MACRO=[\" mv \"]\"; run;\n",
         "FUNCTION=[PROBE123 ]\nMACRO=[PROBE123 ]\n",
     );
-    try expectRun("data _null_; sp=sysparm(); put \"DEFAULT=[\" sp \"]\"; run;\n", "DEFAULT=[ ]\n");
+    try expectRun("data _null_; sp=sysparm(); put \"DEFAULT=[\" sp \"]\"; run;\n", "DEFAULT=[  ]\n"); // a blank value is one blank, then the list blank (GAP-putlistblank)
 
     const Case = struct { src: []const u8, msg: []const u8 };
     const cases = [_]Case{
