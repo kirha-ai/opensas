@@ -26,7 +26,7 @@
 //! here and 19 print a fit. ALPHADELTA= sweeps expose M9's successive iterates
 //! and are the probe for identifying its start.
 //!
-//! Accepted difference (user decision; policy: docs/decisions.md D-046).
+//! Accepted difference (user decision; policy: docs/decisions.md D-034).
 //! Every GAMMA(THETA=EST) request, whatever else is supplied, logs "WARNING:
 //! GAMMA(THETA=EST): the estimates may differ from SAS 9.4." (`fitThreshold`
 //! in univ_distribution_fit.zig); listing, values and rc are unchanged. Do NOT

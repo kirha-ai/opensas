@@ -298,7 +298,7 @@ pub const StepWarnings = struct {
     relrisk_sas: bool = false,
 };
 /// Exact relative risk limits are known to differ from SAS 9.4 (user
-/// decisions; policy: docs/decisions.md D-046). Values, listing and rc are
+/// decisions; policy: docs/decisions.md D-034). Values, listing and rc are
 /// unchanged; the log says so ONCE PER STEP, for EXACT RELRISK with a limit
 /// other than the structural 0 or infinity, or a NOSCORE structural limit
 /// whose event count is positive. Do NOT silence the warning by tuning a

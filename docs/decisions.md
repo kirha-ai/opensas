@@ -506,7 +506,7 @@ header or function comment), with its guard and its check.
   VAR/ID/SUM name is still an ERROR. [files: src/main.zig]
   Check: tests/corpus/print_0obs_sum.sas, po_sort_empty.sas,
   supplemental/stat_results_univ_empty_output.sas.
-- D-039 **ONE SAS CALENDAR (src/calendar.zig): GREGORIAN, WITHOUT 29 FEBRUARY
+- D-032 **ONE SAS CALENDAR (src/calendar.zig): GREGORIAN, WITHOUT 29 FEBRUARY
   IN 4000, 8000, 12000, 16000 AND 20000** (BUG-leap4000; measured on SAS 9.4
   M9). functions.zig, format.zig, io.zig and eval.zig all call calendar.zig.
   Do NOT add another conversion. Kept as SAS has it: YRDIF and DATDIF on the
@@ -515,13 +515,13 @@ header or function comment), with its guard and its check.
   computes; five-digit years in date formats; WEEK(date,'V') for 31DEC8000;
   the DATETIME18. year width.
   Check: calendar.zig test; tests/corpus/date_leap4000.sas.
-- D-043 **PROCEDURE OUTPUT HAS NO PAGE MODEL** (FEAT-base-stat-graphics).
+- D-033 **PROCEDURE OUTPUT HAS NO PAGE MODEL** (FEAT-base-stat-graphics).
   Procedures write one continuous listing; a plot that SAS breaks across pages
   is a loud gap. Not built: (B) page breaks inside the plot code only
   (silently wrong after other tables); (C) a page model for every procedure's
   listing: a ticket of its own, a product goal.
   Check: tests/corpus/stat_univ_plots_*gap*.sas.
-- D-046 **A RESULT THAT MAY DIFFER FROM SAS 9.4: FIX IT, OR WARN, OR RECORD THE
+- D-034 **A RESULT THAT MAY DIFFER FROM SAS 9.4: FIX IT, OR WARN, OR RECORD THE
   ACCEPTED DIFFERENCE NEXT TO ITS CODE** (user rulings). A completely wrong
   result must be fixed. A small deviation may ship when the step logs a
   WARNING ending "the estimates may differ from SAS 9.4."; values, listing and
@@ -532,5 +532,3 @@ header or function comment), with its guard and its check.
   fixed, and a fixed one moves to supplemental/. Never tune a constant, a
   tolerance or a starting value to one sample to hide a difference or silence
   the warning; replace an inferred rule only with measured SAS behaviour.
-  Numbers D-032 to D-038, D-040 to D-042, D-044 and D-045 are not used: they
-  were rules of one PROC or function and are now comments in their modules.
