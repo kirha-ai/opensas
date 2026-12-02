@@ -29,7 +29,7 @@ Sample Size = 70
       Frequency Missing = 5
                                       The FREQ Procedure
 
-
+                                 
               g         Frequency
               -------------------
               10               20
@@ -115,13 +115,13 @@ Chi-Square                  6.4074
 DF                               3
 Pr > ChiSq                  0.0934
 
+WARNING: 25% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
+
 Likelihood Ratio Chi-Square Test
 for Specified Proportions
 
 Chi-Square                  6.5891
 DF                               3
 Pr > ChiSq                  0.0862
-
-WARNING: 25% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
 
 Sample Size = 75

@@ -41,8 +41,6 @@ Z                              -1.1180
 One-sided Pr <  Z               0.1318
 Two-sided Pr > |Z|              0.2636
 
-Continuity correction included.
-
 Sample Size = 20
                                       The FREQ Procedure
 

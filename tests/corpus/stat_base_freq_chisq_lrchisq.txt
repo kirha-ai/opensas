@@ -13,13 +13,13 @@ Chi-Square                  0.0000
 DF                               1
 Pr > ChiSq                  1.0000
 
+WARNING: The table cells have expected counts less than 5. Chi-Square may not be a valid test.
+
 Likelihood Ratio Chi-Square Test
 for Equal Proportions
 
 Chi-Square                  0.0000
 DF                               1
 Pr > ChiSq                  1.0000
-
-WARNING: The table cells have expected counts less than 5. Chi-Square may not be a valid test.
 
 Sample Size = 8

@@ -19,7 +19,7 @@ Z                              -1.1180
 One-sided Pr <  Z               0.1318
 Two-sided Pr > |Z|              0.2636
 
-Continuity correction included.
+The asymptotic confidence limits and test include a continuity correction.
 
 Equivalence Analysis
 
@@ -44,7 +44,7 @@ Equivalence Limits    90% Confidence Limits
 
 0.2000 0.6000 0.1448 0.5552
 
-Continuity correction included.
+The confidence limits and test include a continuity correction.
 
 Sample Size = 20
                                       The FREQ Procedure

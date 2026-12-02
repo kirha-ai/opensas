@@ -390,20 +390,15 @@ Table is empty. No statistics are computed.
 Sample Size = 0
 
                                        b=3
-                        The FREQ Procedure
+                                      The FREQ Procedure
 
-                        Table 1 of r by c
-                        Controlling for s=1
-
-              r         c
-
-              Frequency|1       |2       |  Total
-              ---------+--------+--------+
-              1        |     -1 |      3 |      2
-              ---------+--------+--------+
-              2        |      4 |      5 |      9
-              ---------+--------+--------+
-              Total           3        8       11
+                                       Cumulative
+              s   r   c    Frequency      Frequency
+              -------------------------------------------------------------
+              1   1   1           -1             -1
+              1   1   2            3              2
+              1   2   1            4              6
+              1   2   2            5             11
 
                                        b=1
                         The FREQ Procedure
