@@ -2463,7 +2463,7 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
 /// PERCENTw.d — scale by 100, render like `w.d`, append `%`; negatives are
 /// wrapped in parentheses (SAS convention), then right-justified in `w`.
 fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
     // Fit ladder (BUG-percentfit): reduce decimals until `num%` / `(num%)` fits
@@ -2499,7 +2499,7 @@ fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error!
 /// ×100 like PERCENTw.d, but a MINUS sign for negatives (not parens), trailing
 /// `%`, LEFT-justified (Alignment: Left). Default w 6, d 0 (GAP-fmtwrite-unimpl).
 fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justLeft(arena, ".", w);
+    if (std.math.isNan(x)) return justLeft(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
     var d: usize = @min(d_in, 15);
@@ -2525,7 +2525,7 @@ fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
 /// negative or positive" — so the body always ends in one blank (`-2% `; the
 /// Range floor 4 is exactly `-2% `). Default w 6, d 0 (GAP-fmtwrite-unimpl).
 fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
     var d: usize = @min(d_in, 15);
@@ -2791,7 +2791,7 @@ fn dBody(arena: std.mem.Allocator, x: f64, w: usize, p: usize, u: usize, neg: us
 /// blank) for the close-paren it doesn't print, so a column of mixed-sign values
 /// lines up on the paren. Right-justified in `w` (BUG-fmtxnlneg).
 fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     // Fit ladder (BUG-percentfit): reduce decimals until the parenthesized /
     // blank-padded body fits `w`; then BESTw/Ew like renderNum; still too wide
     // → asterisk-fill like SAS, never overflow the field.
@@ -2822,7 +2822,7 @@ fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error
 const DateStyle = enum { date, mmddyy, ddmmyy, yymmdd };
 
 fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     // Outside the displayable date range (roughly years 1–9999) fall back to a
     // plain number — guards both @intFromFloat below and the u32 year cast.
@@ -2891,7 +2891,7 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
 /// takes a 4-digit year at w≥8 (default 8); the separated variants only at w≥10,
 /// matching base YYMMDD.
 fn renderYymmddX(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
@@ -2909,7 +2909,7 @@ fn renderYymmddX(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8) Error![]c
 
 /// WORDDATEw. — `Month d, yyyy` (full month name, no leading zero on the day).
 fn renderWordDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
@@ -2922,7 +2922,7 @@ fn renderWordDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// ponytail: full form at w≥29/none, the 3-letter day at w 3–8; the middle widths
 /// use an abbreviated form truncated to fit rather than SAS's exact per-width ladder.
 fn renderWeekDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
@@ -2938,7 +2938,7 @@ fn renderWeekDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// WEEKDATXw. — day-of-week then day-before-month: "Thursday, 16 January 2020".
 fn renderWeekDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max)) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const sasday = @as(i64, @intFromFloat(xr));
@@ -2951,14 +2951,14 @@ fn renderWeekDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// WORDDATXw. — day before month: "16 January 2020".
 fn renderWordDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     return justRight(arena, try std.fmt.allocPrint(arena, "{d} {s} {d}", .{ ymd.d, full_months[ymd.m - 1], ymd.y }), w);
 }
 
 /// JULIANw. — `yyddd` (w≤5) or `yyyyddd` (w≥7): 16JAN2020 → 20016 / 2020016.
 fn renderJulian(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max)) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
@@ -2972,7 +2972,7 @@ fn renderJulian(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// QTRw. — the quarter (1–4), or roman (I–IV) for QTRR.
 fn renderQtr(arena: std.mem.Allocator, x: f64, w: usize, roman: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const q: usize = @intCast(@divTrunc(ymd.m - 1, 3) + 1); // 1..4
     if (roman) return justRight(arena, ([_][]const u8{ "I", "II", "III", "IV" })[q - 1], w);
@@ -2981,7 +2981,7 @@ fn renderQtr(arena: std.mem.Allocator, x: f64, w: usize, roman: bool) Error![]co
 
 /// YYQw. / YYQCw. — `yyyy<sep>q` (w≥6) or `yy<sep>q`: 2020Q1 / 2020:1.
 fn renderYyq(arena: std.mem.Allocator, x: f64, w: usize, sep: u8) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const q = @divTrunc(ymd.m - 1, 3) + 1;
     var body: std.ArrayList(u8) = .empty;
@@ -2994,7 +2994,7 @@ fn renderYyq(arena: std.mem.Allocator, x: f64, w: usize, sep: u8) Error![]const 
 
 /// YYMMNw. — `yyyymm` with no separator (16JAN2020 → 202001).
 fn renderYymmn(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
     const four = w == 0 or w >= 6;
@@ -3010,7 +3010,7 @@ fn renderYymmn(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// a 1-char separator, w≥6 for the separator-less N form (matching renderYymmn's rule;
 /// default w 7 ⇒ 4-digit). SAS 9.4 "YYMMw./MMYYw. Format".
 fn renderYymm(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8, month_first: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const four = w == 0 or w >= (if (sep == null) @as(usize, 6) else 7);
     const year: u32 = @intCast(if (four) ymd.y else @mod(ymd.y, 100));
@@ -3031,7 +3031,7 @@ const DatePart = enum { weekday, month, day };
 
 /// WEEKDAYw. (1=Sun..7=Sat) / MONTHw. (1–12) / DAYw. (1–31) — a right-justified number.
 fn renderDatePart(arena: std.mem.Allocator, x: f64, w: usize, part: DatePart) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max)) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
@@ -3067,7 +3067,7 @@ fn decimalDigits(n: u64) usize {
 }
 
 fn renderTime(arena: std.mem.Allocator, x: f64, w: usize, d: usize, zero_pad_hour: bool, fit_fraction: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -1.0e11 and x < 1.0e11)) // guard @intFromFloat; covers every real time
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const ax = @abs(x);
@@ -3122,7 +3122,7 @@ fn ymdFromSasDay(x: f64) ?Ymd {
 
 /// MONYYw. — `MONYYYY` (`DEC2024`) at w≥7, else `MONYY` (`DEC24`).
 fn renderMonyy(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
     try body.appendSlice(arena, months[ymd.m - 1]);
@@ -3133,7 +3133,7 @@ fn renderMonyy(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// MONNAMEw. — truncate a long month name to w, then right-justify it.
 fn renderMonName(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const name = full_months[ymd.m - 1];
     return justRight(arena, name[0..@min(name.len, w)], w);
@@ -3141,7 +3141,7 @@ fn renderMonName(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// DOWNAMEw. — the weekday name (SAS day 0 = 1960-01-01 = Friday), same field rule.
 fn renderDowName(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
@@ -3152,7 +3152,7 @@ fn renderDowName(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// YEARw. — the year, w digits (4-digit at w≥4, else 2-digit), right-justified.
 fn renderYear(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
     const four = w == 0 or w >= 4;
@@ -3166,7 +3166,7 @@ fn renderYear(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// w≥13 (`datetime13.` → `17MAR13:14:45`), :ss from w≥16; a 4-digit year eats 2
 /// columns first. d appends fractional seconds when they fit. w=0 = full form.
 fn renderDatetime(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const fx = @floor(x);
@@ -3227,7 +3227,7 @@ fn renderDatetime(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]
 /// digits as fit after the decimal point, matching the runtime width probes.
 fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 19 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const fx = @floor(x);
@@ -3281,7 +3281,7 @@ fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
 /// cannot fit, the `Z` rung keeps as many fractional digits as fit.
 fn renderE8601Dz(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 26 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const fx = @floor(x);
@@ -3327,7 +3327,7 @@ fn renderE8601Dz(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
 /// trailing `Z` and rounds the fraction to the digits that fit.
 fn renderB8601Dz(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 26 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const fx = @floor(x);
@@ -3368,7 +3368,7 @@ fn renderB8601Dz(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
 /// 15-column body). Fractional seconds are packed digits, not `.fff`.
 fn renderB8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 19 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const fx = @floor(x);
@@ -3400,7 +3400,7 @@ fn renderB8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
 /// TIMEw.). Fractional seconds are packed digits, not `.fff`.
 fn renderB8601Tm(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 8 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const ax = @abs(x);
@@ -3426,7 +3426,7 @@ fn renderB8601Tm(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
 /// YYMONw. — `yyyyMON` (19434 → `2013MAR`, Language Reference: Concepts p.148) at w≥7 (default 7),
 /// `yyMON` below.
 fn renderYymon(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
     const four = w == 0 or w >= 7;
@@ -3437,7 +3437,7 @@ fn renderYymon(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// JULDAYw. — the day-of-year as a number (19434 → 76, Language Reference: Concepts p.146).
 fn renderJulday(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
@@ -3471,7 +3471,7 @@ const nengo_eras = [_]NengoEra{
 /// never a fabricated era letter.
 fn renderNengo(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
     const w = if (w_in == 0) 10 else w_in;
-    if (std.math.isNan(x)) return justLeft(arena, ".", w);
+    if (std.math.isNan(x)) return justLeft(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justLeft(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
@@ -3531,7 +3531,7 @@ fn renderNengo(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
 /// the full form, like the other justRight overflow paths).
 fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 19 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const total: i64 = @intFromFloat(@floor(x));
@@ -3561,7 +3561,7 @@ fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// written (19434 s → `323` at the default w 5, Language Reference: Concepts p.150).
 fn renderMmss(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 5 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const total: i64 = @intFromFloat(@floor(@abs(x)));
@@ -3587,7 +3587,7 @@ const roman_numerals = [_]RomanNumeral{
 /// Arabic numbers (SAS leaves those unconverted). Default w 6.
 fn renderRoman(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 6 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e15 and x < 1.0e15))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const n: i64 = @intFromFloat(@trunc(x));
@@ -3676,7 +3676,7 @@ fn renderWords(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// `ddMONyyyy:hh:mm:ss` with a Title-case month (`04Jul2020:14:05:06`,
 /// GAP-fmtwritebatch). Other locales are unimplemented; add when a program sets one.
 fn renderNldatm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const total: i64 = @intFromFloat(@floor(x));
@@ -3700,7 +3700,7 @@ fn renderNldatm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 
 /// TIMEAMPMw. — a SAS time as 12-hour `h:mm:ss AM/PM` (seconds dropped at w<11).
 fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const total: i64 = @intFromFloat(@floor(@abs(x)));
@@ -3732,7 +3732,7 @@ fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// the pre-floor made TODw.d silently incapable of `.ff` and split the two on rounding
 /// (`5445.5` → TIME8. `1:30:46` but TOD8. `1:30:45`) (NOTE-todfloorfrac).
 fn renderTod(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, ".", w);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     return renderTime(arena, @mod(x, 86400.0), w, d, true, false);
@@ -3745,7 +3745,7 @@ fn renderTod(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const
 /// add when a program needs sub-minute HHMM.
 fn renderHhmm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 5 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const total_min: i64 = @intFromFloat(@round(@abs(x) / 60.0)); // nearest minute
@@ -3765,7 +3765,7 @@ fn renderHhmm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// SAS uses asterisks for out-of-0–24-range values, a display nicety we skip.
 fn renderHour(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 2 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     if (d > 0) return renderNum(arena, x / 3600.0, w, d, false, false, false);
@@ -3777,7 +3777,7 @@ fn renderHour(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]cons
 /// (a component number, not zero-padded).
 fn renderMinute(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 2 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const total: i64 = @intFromFloat(@floor(@abs(x)));
@@ -3787,7 +3787,7 @@ fn renderMinute(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// SECONDw. — the second component (0–59) of a SAS time. Default w 2, blank-padded.
 fn renderSecond(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 2 else w;
-    if (std.math.isNan(x)) return justRight(arena, ".", width);
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const total: i64 = @intFromFloat(@floor(@abs(x)));
@@ -3837,6 +3837,16 @@ fn appendPadded(arena: std.mem.Allocator, body: *std.ArrayList(u8), n: u32, widt
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
+
+/// The one-character rendering of a missing value: `.`, `_` or the letter of
+/// a special missing. Every numeric format writes it (SAS 9.4 run: `.E` under
+/// DATE9. prints E), not a plain period.
+fn missStr(x: f64) []const u8 {
+    const table = "._ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const ch = Value.missingChar(x);
+    const k = std.mem.indexOfScalar(u8, table, ch) orelse 0;
+    return table[k .. k + 1];
+}
 
 /// Right-justify `s` in width `w`, blank-padded on the left. Overflow (`s`
 /// wider than `w`) returns `s` unchanged.
@@ -5816,6 +5826,9 @@ test "PVALUE displays finite probabilities and strict lower bounds at SAS precis
     try std.testing.expectEqualStrings("     .", try apply(a, Value.missing, "PVALUE6.4"));
     try std.testing.expectEqualStrings("       _", try apply(a, Value.specialMissing('_'), "PVALUE8.4"));
     try std.testing.expectEqualStrings("     A", try apply(a, Value.specialMissing('A'), "PVALUE6.4"));
+    // every numeric format writes the letter (SAS 9.4 run: .E under DATE9. is E)
+    try std.testing.expectEqualStrings("        E", try apply(a, Value.specialMissing('E'), "DATE9."));
+    try std.testing.expectEqualStrings("        .", try apply(a, Value.missing, "DATE9."));
 }
 
 test "GAP-fmtwrite-unimpl: P/ORDINAL/YEN + locale-driven NL* fail loud (no silent BEST/raw fallback)" {
