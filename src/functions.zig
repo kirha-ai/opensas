@@ -5224,10 +5224,10 @@ const iv_fuzz = 1e-12;
 /// The largest increment SAS takes for a time interval, and the largest unit
 /// distance a continuous count may span (2**53).
 const iv_max_step = 9007199254740992.0;
-// ponytail: SAS returns missing for SAME and for INTCK on a time value of
-// 1e300 and a number for 1e25; where the limit lies between the two was not
-// measured, so everything above 1e25 is refused.
-const iv_max_time = 1e25;
+// SAS returns missing for SAME and for INTCK on a time value beyond a limit
+// that lies between 1e152 (a number) and 2e152 (missing), measured on SAS 9.4
+// M9; values above 1e152 are refused here. BEGINNING/MIDDLE/END have no limit.
+const iv_max_time = 1e152;
 
 /// `x` moved `du` units of `unit` seconds on (time intervals; SAS computes
 /// them in floating point without a range limit). The offset inside the unit
@@ -8483,6 +8483,10 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectError(error.OutOfRange, intckValue("second", 0, 1e17, true));
     try t.expectEqual(@as(f64, 3333333333333333), try intckValue("second30.11", 0.75, 1e17, true));
     try t.expectEqual(@as(f64, 4482), try intnxValue("yearv", 101.0 - 1e-13, 12, .same));
+    try t.expectEqual(@as(f64, 1e152), try intnxValue("hour", 1e152, 0, .same));
+    try t.expectError(error.OutOfRange, intnxValue("hour", 1e153, 0, .same));
+    try t.expectEqual(@as(f64, 1e153), try intnxValue("hour", 1e153, 0, .begin));
+    try t.expectError(error.OutOfRange, intckValue("hour", 0, 1e153, false));
     // rule 13: the ends of the date range
     try t.expectEqual(@as(f64, -138051), try intnxValue("yearv", -138058, 0, .begin)); // ISO 1582 starts a week late
     try t.expectEqual(@as(f64, -137701), try intnxValue("yearv", -138058, 1, .same));

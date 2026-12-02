@@ -970,8 +970,8 @@ these caused real regressions (see D-001).
   12. Time intervals (HOUR/MINUTE/SECOND, DT or not) are computed in floating
       point and have no range limit; the increment and a continuous count
       are limited to 2**53 (missing beyond). SAME and INTCK on values above
-      1e25 are refused (SAS: a number at 1e25, missing at 1e300; the limit
-      between was not measured).
+      1e152 are missing (SAS: a number at 1e152, missing at 2e152 and
+      1e153); BEGINNING, MIDDLE and END have no limit.
   13. The ends of the date range (measured on 450 values at 01JAN1582 and
       31DEC20000). No ISO year before 1582 or after 20000 has a start, so
       YEARV and the retail calendars return missing where one is needed
