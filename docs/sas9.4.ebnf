@@ -1082,7 +1082,12 @@ proc_transpose = "PROC" "TRANSPOSE" [ "DATA" "=" dataset ]        (* opensas *)
                  step_boundary ;
 
 (* 5.6 PROC REPORT / TABULATE (structure) *)
-proc_report    = "PROC" "REPORT" [ "DATA" "=" dataset ] [ "NOWD" ] ";" (* opensas *)
+proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" } ";" (* opensas:
+                 `dataset` carries its "(" ds_option { ds_option } ")" group —
+                 WHERE=/OBS=/FIRSTOBS=/KEEP=/DROP=/RENAME= are applied to the
+                 input, in either order with NOWD (report_dsoptions*); any
+                 other proc-statement option (HEADLINE/HEADSKIP/NOCENTER/…)
+                 FAILS LOUD *)
                  { "COLUMN" { var } ";"
                  | "DEFINE" var "/" { report_usage } [ string ] ";" }
                  step_boundary ;

@@ -3681,6 +3681,18 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         if (optAt(toks, i, "data")) |v| {
             in_name = v;
             i += 3;
+            // data=NAME(where=/obs=/firstobs=/keep=/drop=/rename=): data set options
+            // are ordinary on a PROC's DATA= (Procedures Guide "Data Set Options");
+            // `procInput` below applies them — the header scan only steps over the group.
+            if (atTag(toks, i, .lparen)) {
+                const open = i;
+                i = skipParen(toks, i);
+                // An unclosed group would swallow the rest of the step and print the
+                // unfiltered table — a syntax error, never a silent full report.
+                var bad = toks[i - 1].tag != .rparen;
+                for (toks[open..i]) |tk| bad = bad or tk.tag == .semicolon;
+                if (bad) return diags.fail(error.ParseError, toks[open].line, "PROC REPORT: unbalanced parenthesis in the DATA= data set options", .{});
+            }
         } else if (tkKw(toks[i], "nowd") or tkKw(toks[i], "nowindows")) {
             i += 1; // the windowing toggle is meaningless under this harness — the one accepted no-op
         } else if (toks[i].tag == .name) {
@@ -15654,13 +15666,56 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
         "proc report data=d nowd; column a; rbreak after / summarize; run;",
         "proc report data=d nowd headline; column a; run;",
         "proc report data=d nowd headskip nocenter; column a; run;",
+        // a data set option group on DATA= is accepted, the layout option after it is not
+        "proc report data=d(obs=1) nowd headline; column a; run;",
+        "proc report nowd headline data=d(where=(a=1)); column a; run;",
     }) |src| {
+        g_test_last_unsup = "";
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, src, &diags);
         try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         try t.expectEqualStrings("", out.items); // fail loud, never a partial layout
         try t.expect(g_test_last_unsup.len > 0); // captured UNSUPPORTED message
     }
+}
+
+test "proc report: DATA= data set options are applied; an unclosed group is a syntax error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("a", .num);
+    try ds.appendRow(&.{numV(1)});
+    try ds.appendRow(&.{numV(2)});
+    try ds.appendRow(&.{numV(3)});
+    try lib.put("d", ds);
+
+    // Procedures Guide "Data Set Options": the group belongs to the DATA= value.
+    inline for (.{
+        "proc report data=d(firstobs=2) nowd; column a; define a / display; run;",
+        "proc report data=d (where=(a>1)) nowd; column a; define a / display; run;",
+        "proc report nowd data=d(firstobs=2 obs=3); column a; define a / display; run;",
+    }) |src| {
+        g_test_last_unsup = "";
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, src, &diags);
+        try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expectEqualStrings("", g_test_last_unsup);
+        try t.expect(std.mem.indexOf(u8, out.items, "1\n") == null);
+        try t.expect(std.mem.indexOf(u8, out.items, "2\n") != null);
+        try t.expect(std.mem.indexOf(u8, out.items, "3\n") != null);
+    }
+
+    // unclosed group: error through the captured reporter, nothing printed
+    var out: std.ArrayList(u8) = .empty;
+    const toks = try lex.tokenize(a, "proc report data=d(obs=2 nowd; column a; run;", &diags);
+    try t.expectError(error.ParseError, runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks));
+    try t.expectEqualStrings("", out.items);
+    try t.expect(diags.hasErrors());
 }
 
 test "proc report: BREAK AFTER / SUMMARIZE subtotals + RBREAK grand total (FEAT-procreport-2)" {
