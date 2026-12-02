@@ -1,0 +1,32 @@
+Obs   y
+
+  1   2
+Obs   y
+
+  1        2
+  2       10
+  3
+  4   abc
+y
+
+       2
+      10
+
+  abc
+g=1
+
+Obs   y
+
+  1    2
+  2   10
+
+g=2
+
+Obs   y
+
+  3
+  4   abc
+Obs   c         n
+
+  1      lead   1
+  2   x         2

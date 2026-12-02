@@ -4253,10 +4253,18 @@ const PrintOpts = struct {
     // STAT-PRINT-001: the Obs heading is stacked one letter per line.
     obs_vertical: bool = false,
 
+    // BUG-leadingblanks: per dataset column, the leading blanks every
+    // nonblank character value of the listing shares; they are not printed.
+    lead_strip: ?[]const usize = null,
+
     /// The rendered text of cell `v` in dataset column `cj`: the column's
     /// format, else its column-wide decimal format, else BEST12.
     fn cellFor(self: PrintOpts, a: std.mem.Allocator, v: sas.Value, cols: []const Column, cj: usize) ![]const u8 {
         const fmt = self.fmtFor(cols[cj]);
+        if (v == .str) if (self.lead_strip) |ls| if (ls[cj] > 0) {
+            const t = try fmtCell(a, v, fmt);
+            return if (t.len >= ls[cj]) t[ls[cj]..] else "";
+        };
         if (fmt == null) if (self.auto_dec) |ad| if (ad[cj]) |d| switch (v) {
             .num => |x| if (!std.math.isNan(x)) {
                 const spec = try std.fmt.allocPrint(a, "32.{d}", .{d});
@@ -4719,6 +4727,7 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     }
     opts.auto_dec = try printAutoDecimals(a, ds, sidx, opts);
     opts.auto_w = try printAutoWidths(a, ds, opts.auto_dec.?);
+    opts.lead_strip = try printLeadStrip(a, ds, sidx, opts, 0, nrows);
 
     // column widths = max(header, every rendered cell); plus the Obs width.
     var colw = try a.alloc(usize, sidx.len);
@@ -4839,6 +4848,9 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
             }
             try printByLine(a, out, ds, start, cols, bcols.items, opts);
             try printHeader(a, out, cols, sidx, colw, w_obs, opts);
+            // BUG-leadingblanks: the shared leading blanks are per BY group
+            // (column widths stay those of the whole table).
+            opts.lead_strip = try printLeadStrip(a, ds, sidx, opts, start, end);
             var rr = start;
             while (rr < end) : (rr += 1) try printDataRow(a, out, ds, rr, srcobs, cols, sidx, colw, w_obs, opts);
             if (opts.sums != null)
@@ -4994,6 +5006,39 @@ fn printIgnoredValue(x: f64, cap: usize) bool {
 /// `.0099`/`.0010`); the field is sign + [0] + 1 + d wide and a cell that does
 /// not fit loses its leading zero (`-.002` above `0.001`). Fitted to batched
 /// SAS 9.4 probes on invented data; 0 = no limit (the cell prints whole).
+/// BUG-leadingblanks: PROC PRINT does not print the leading blanks that ALL
+/// nonblank values of a character column share. SAS 9.4 (2026-12-02): a $10
+/// column holding '       2' and '      10' lists as ` 2` and `10` under a
+/// left-aligned heading, and a single '       2' as `2`; a column holding
+/// '   lead' and 'x' keeps the three blanks (nothing is shared). A blank
+/// value shares nothing, the count is taken per BY group, and a column
+/// printed with a $CHARw. format keeps every blank. opensas printed every
+/// leading blank.
+/// ponytail: other explicit character formats ($w., $UPCASE, user formats)
+/// are treated like the default; only $CHAR was run against SAS.
+fn printLeadStrip(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []const usize, opts: PrintOpts, start: usize, end: usize) ![]const usize {
+    const cols = ds.columns.items;
+    const out = try a.alloc(usize, cols.len);
+    @memset(out, 0);
+    for (sidx) |cj| {
+        if (cols[cj].type != .char) continue;
+        if (opts.fmtFor(cols[cj])) |f| if (std.ascii.startsWithIgnoreCase(f, "$char")) continue;
+        var shared: ?usize = null;
+        var r: usize = start;
+        while (r < end) : (r += 1) {
+            const v = ds.row(r)[cj];
+            if (v != .str) continue;
+            const t = try fmtCell(a, v, opts.fmtFor(cols[cj]));
+            const lead = t.len - std.mem.trimStart(u8, t, " ").len;
+            if (lead == t.len) continue; // a blank value shares nothing
+            shared = @min(shared orelse lead, lead);
+            if (shared.? == 0) break;
+        }
+        out[cj] = shared orelse 0;
+    }
+    return out;
+}
+
 fn printAutoWidths(a: std.mem.Allocator, ds: *sas.dataset.Dataset, auto_dec: []const ?u8) ![]const usize {
     const out = try a.alloc(usize, auto_dec.len);
     @memset(out, 0);

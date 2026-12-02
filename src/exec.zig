@@ -8239,7 +8239,21 @@ pub const Executor = struct {
                         // explicit `put x= fmt.` wins; else the variable's attached
                         // FORMAT/ATTRIB format; else default (BUG-putnamedfmt).
                         const pa = peelAlign(n.fmt);
-                        try self.emitListVariable(val, n.name, pa.fmt, pa.al);
+                        // BUG-leadingblanks: named output writes the formatted
+                        // value with leading and trailing blanks removed. SAS
+                        // 9.4 (2026-12-02), y='   2' in $10: `put y= $char10.;`
+                        // is `y=2`, `put y=;` is `y=2`, `put y= $char5. '|';`
+                        // is `y=2 |`; x=5: `put x= 8.;` is `x=5`; w=-3.5:
+                        // `put w= 10.3 '|';` is `w=-3.500 |`.
+                        // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
+                        // is `x=5 |`), and a blank value is one blank
+                        // (`put e= '|';` is `e=  |`).
+                        const text = if (pa.fmt orelse self.resolveFormat(n.name)) |f|
+                            try format.apply(self.arena, val, f)
+                        else
+                            try self.putValueText(val);
+                        const stripped = std.mem.trim(u8, text, " ");
+                        try self.emitPutValue(.{ .str = if (stripped.len == 0) " " else stripped }, null, .none);
                         need_space = true;
                         owe_blank = true; // named output is list-style (spaced like `x` alone)
                     }
