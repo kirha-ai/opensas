@@ -143,11 +143,11 @@ S g1 copy=0 self=0
 Obs   grp             d   sub   _NAME_   _LABEL_       COL1       COL2
 
   1   alpha   01JAN2020   a     x        The X         1.50       2.50
-  2   alpha   02JAN2020   b                               .          .
+  2   alpha   02JAN2020   b                             .          .
   3   beta    03JAN2020   a     x        The X         3.50       4.50
-  4   beta    04JAN2020   b                               .          .
+  4   beta    04JAN2020   b                             .          .
   5   gamma   05JAN2020   a     x        The X         5.50       6.50
-  6   gamma   06JAN2020   b                               .          .
+  6   gamma   06JAN2020   b                             .          .
 DS g2 label=[] type=[]
 V g2 1 grp 2 6 f=0.0 i=0.0 l=[Group]
 V g2 2 sub 2 3 f=0.0 i=0.0 l=[]
@@ -183,10 +183,10 @@ Obs   grp             d   _NAME_   _LABEL_   COL1   COL2   COL3   COL4   COL5   
 
   1   alpha   01JAN2020   x        The X      1.5    2.5    3.5    4.5    5.5    6.5
   2   alpha   02JAN2020   y                  10.0   20.0   30.0   40.0   50.0   55.0
-  3   beta    03JAN2020                         .      .      .      .      .      .
-  4   beta    04JAN2020                         .      .      .      .      .      .
-  5   gamma   05JAN2020                         .      .      .      .      .      .
-  6   gamma   06JAN2020                         .      .      .      .      .      .
+  3   beta    03JAN2020                        .      .      .      .      .      .
+  4   beta    04JAN2020                        .      .      .      .      .      .
+  5   gamma   05JAN2020                        .      .      .      .      .      .
+  6   gamma   06JAN2020                        .      .      .      .      .      .
 DS g4 label=[] type=[]
 V g4 1 grp 2 6 f=0.0 i=0.0 l=[Group]
 V g4 2 d 1 8 f=DATE9.0 i=DATE9.0 l=[]
