@@ -944,8 +944,11 @@ fn displayObservation(a: Allocator, out: *std.ArrayList(u8), side: ext.Side, ids
     if (fc) |ci| try out.appendSlice(a, try std.fmt.allocPrint(a, "  {d}", .{@floor(h.toNum(side.source[ci]))}));
     try out.appendSlice(a, try std.fmt.allocPrint(a, "  {d}", .{side.obs}));
 }
-pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, pairs: []const h.XW, opt: Options, ids: []const usize) !void {
-    if (opt.nextrobs > 0) {
+/// SAS 9.4M9 table order: Modes follows BasicMeasures; ExtremeObs and
+/// ExtremeValues follow Quantiles; Frequencies is last, after MissingValues.
+pub const ExtrasPart = enum { modes, extremes, frequencies };
+pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, pairs: []const h.XW, opt: Options, ids: []const usize, part: ExtrasPart) !void {
+    if (part == .extremes and opt.nextrobs > 0) {
         const start = out.items.len;
         // Deduplicate FREQ copies by physical identity in expected O(N), then
         // retain the SAS low/high tie orders with O(U log U) sorting.
@@ -1021,7 +1024,7 @@ pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: us
         } else try runs.append(a, .{ .x = p.x, .count = 1, .w = p.w });
         best = @max(best, runs.items[runs.items.len - 1].count);
     }
-    if (opt.modes) {
+    if (part == .modes and opt.modes) {
         const start = out.items.len;
         try out.appendSlice(a, "\nModes\nMode    Count\n");
         var table = try ext.modes(opt.ods);
@@ -1037,7 +1040,7 @@ pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: us
         if (table) |*t| try t.finish();
         try opt.listing.finish(a, out, start, "Modes");
     }
-    if (opt.nextrval > 0) {
+    if (part == .extremes and opt.nextrval > 0) {
         const start = out.items.len;
         // SAS 9.4 prints the Freq columns when a FREQ statement is in
         // effect, or when some value of the variable occurs more than once
@@ -1059,7 +1062,7 @@ pub fn renderExtras(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: us
         if (table) |*t| try t.finish();
         try opt.listing.finish(a, out, start, "ExtremeValues");
     }
-    if (opt.freq) {
+    if (part == .frequencies and opt.freq) {
         const start = out.items.len;
         try out.appendSlice(a, if (wc == null) "\nFrequency Counts\nValue Count Cell Cum\n" else "\nWeighted Frequency Counts\nValue Count Weighted Count Cell Cum\n");
         var table = try ext.frequencies(opt.ods, wc != null);
@@ -2398,11 +2401,16 @@ fn confidenceValue(a: Allocator, z: Summary, p: f64, ci: inference_parse.OutputC
     const interval = if (ci.df) inference.distributionFree(x, p / 100, ci.ci, alpha) else inference.normalQuantileCI(z.s.mean, z.s.std, z.s.n, p / 100, ci.ci, alpha);
     return if (upper) interval.upper else interval.lower;
 }
-pub fn renderInference(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, vd: h.VarDef, def: u8, mu0: f64, opt: Options) !void {
+pub fn renderInference(a: Allocator, out: *std.ArrayList(u8), ds: *Dataset, col: usize, wc: ?usize, vd: h.VarDef, def: u8, mu0: f64, opt: Options, part: inference_render.Part) !void {
     const inf = opt.inference;
-    if (!inf.normal and !inf.robustscale and !inf.loccount and inf.basic == null and inf.df == null and inf.normal_ci == null and inf.trim.len == 0 and inf.winsor.len == 0) return;
-    const z = try summarize(a, ds, col, wc, vd, mu0, opt.inference.robustscale, opt);
-    try inference_render.render(a, out, z, vd == .df, def, mu0, opt.inference, opt.listing, opt.ods, wc != null);
+    const wanted = switch (part) {
+        .basic => inf.basic != null,
+        .location => inf.normal or inf.robustscale or inf.loccount or inf.trim.len != 0 or inf.winsor.len != 0,
+        .quantile_ci => inf.df != null or inf.normal_ci != null,
+    };
+    if (!wanted) return;
+    const z = try summarize(a, ds, col, wc, vd, mu0, part == .location and inf.robustscale, opt);
+    try inference_render.render(a, out, z, vd == .df, def, mu0, opt.inference, opt.listing, opt.ods, wc != null, part);
 }
 
 // Numerical distribution tests stay independent of rendering/ODS integration.

@@ -5311,6 +5311,12 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
         ));
 
     try opts.listing.finish(arena, out, table_start, "BasicMeasures");
+    // SAS 9.4M9 table order (ODS TRACE): Moments, BasicMeasures, Modes,
+    // BasicIntervals, TestsForLocation, LocationCounts, TestsForNormality,
+    // TrimmedMeans, WinsorizedMeans, RobustScale, Quantiles, ExtremeObs,
+    // ExtremeValues, MissingValues, Frequencies.
+    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids, .modes);
+    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts, .basic);
     table_start = out.items.len;
     // ── Tests for Location: Mu0=0 (BUG-univreport) ───────────────────────────
     // Student's t = mean/(std/√Σw), df = n−1 — the MEANS T/PROBT convention.
@@ -5402,6 +5408,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
 
     if (location) |*tbl| try tbl.finish();
     try opts.listing.finish(arena, out, table_start, "TestsForLocation");
+    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts, .location);
     table_start = out.items.len;
     try out.appendSlice(arena, if (wcol != null) "\n" ++ (" " ** 20) ++ "Weighted Quantiles\n\n" else try std.fmt.allocPrint(arena, "\n" ++ (" " ** 20) ++ "Quantiles (Definition {d})\n\n", .{edef}));
     try quantLine(arena, out, "100% Max", s.max);
@@ -5416,10 +5423,10 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
     try quantLine(arena, out, "1%", p1);
     try quantLine(arena, out, "0% Min", s.min);
     try opts.listing.finish(arena, out, table_start, "Quantiles");
-    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts);
-
-    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids);
+    try univ.renderInference(arena, out, ds, col, wcol, vardef, pctldef, mu0, opts, .quantile_ci);
+    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids, .extremes);
     try missing.emit(arena, out, opts.ods, opts.listing);
+    try univ.renderExtras(arena, out, ds, col, wcol, pairs, opts, ids, .frequencies);
     if (extra.plots.requested) {
         // The Plots table follows every other table of the variable (SAS 9.4M9).
         var class_path: std.ArrayList(u8) = .empty;
