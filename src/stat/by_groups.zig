@@ -77,6 +77,20 @@ pub fn withFormats(a: A, ds: *Dataset, specs: []const proc.VarSpec) !*Dataset {
     return view;
 }
 
+/// A view with the labels of a procedure's LABEL statement (`spec` is the
+/// label text; a blank one removes the label). The input stays unchanged.
+pub fn withLabels(a: A, ds: *Dataset, specs: []const proc.VarSpec) !*Dataset {
+    if (specs.len == 0) return ds;
+    const view = try a.create(Dataset);
+    view.* = ds.*;
+    view.columns = .empty;
+    try view.columns.appendSlice(a, ds.columns.items);
+    for (specs) |spec| if (view.indexOf(spec.name)) |ci| {
+        view.columns.items[ci].label = if (std.mem.trim(u8, spec.spec, " ").len == 0) null else spec.spec;
+    };
+    return view;
+}
+
 fn formatted(ds: *const Dataset, cols: []const usize) bool {
     for (cols) |ci| if (ds.columns.items[ci].format != null) return true;
     return false;

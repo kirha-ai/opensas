@@ -4733,6 +4733,7 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     const Role = struct { name: Token, weight: bool };
     var roles: std.ArrayList(Role) = .empty;
     var fmt_specs: std.ArrayList(VarSpec) = .empty; // `format v spec;` — CLASS groups by formatted value (NOTE-freqtablesfmt)
+    var label_specs: std.ArrayList(VarSpec) = .empty; // `label v='text';`
     while (i < toks.len and toks[i].tag != .eof) {
         if (toks[i].tag == .semicolon) {
             i += 1;
@@ -4755,6 +4756,14 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             try outputs.append(arena, try univ.parseOutput(arena, diags, toks, &i));
         } else if (tkKw(toks[i], "format")) {
             try parseProcFormat(arena, toks, &i, &fmt_specs); // leaves i at the `;` (as MEANS)
+        } else if (tkKw(toks[i], "label")) {
+            // LABEL variable='text' ...; the labels apply to this step only.
+            i += 1;
+            while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) : (i += 3) {
+                if (toks[i].tag != .name or !atTag(toks, i + 1, .eq) or i + 2 >= toks.len or toks[i + 2].tag != .string)
+                    return diags.fail(error.ParseError, toks[i].line, "PROC UNIVARIATE: LABEL statement supports only variable='label' pairs", .{});
+                try label_specs.append(arena, .{ .name = toks[i].text, .spec = toks[i + 2].text });
+            }
         } else if (tkKw(toks[i], "class")) {
             // per-level analysis (BUG-univclass) — swallowing CLASS pooled the stats.
             i += 1;
@@ -4818,7 +4827,12 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
         return;
     };
     const input_view = try procInputObs(arena, raw, toks, diags);
-    const formatted_input = try by_groups.withFormats(arena, input_view.ds, fmt_specs.items);
+    for (label_specs.items) |spec| if (input_view.ds.indexOf(spec.name) == null) {
+        // SAS 9.4 M9 warns and goes on.
+        const qualified = if (std.mem.indexOfScalar(u8, raw.name, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{raw.name}) else raw.name;
+        try diags.warn(0, "Variable {s} not found in data set {s}.", .{ try std.ascii.allocUpperString(arena, spec.name), try std.ascii.allocUpperString(arena, qualified) });
+    };
+    const formatted_input = try by_groups.withLabels(arena, try by_groups.withFormats(arena, input_view.ds, fmt_specs.items), label_specs.items);
     var ds = try extra.identify(arena, formatted_input, input_view.srcobs); // WHERE stmt / data= options (BUG-procwhere)
     var frequencies: var_list.NumericRole = .{};
     var weights: var_list.NumericRole = .{};
