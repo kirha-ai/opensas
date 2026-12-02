@@ -591,27 +591,28 @@ const score2_tie_width = 1e-7;
 /// 2 0 / 1 5 lower .762829 (1.0000), 1 9 / 2 1 upper 1.204114 (1.0000).
 ///
 /// `from` is the log ratio just outside the boundary already found. Returns
-/// the outermost accepted log ratio among the scan points within a factor of
-/// two and the ratios on either side of each change of the tail set.
-/// ponytail: a gap whose far side lies more than a factor of two out, or two
-/// tail changes that cancel between adjacent scan points, are not seen; on
-/// 90 held-out tables (row totals 2 to 13) the farthest gap spans a factor 1.31.
+/// the outermost accepted log ratio among those on either side of each change
+/// of the tail set within a factor of two. Between two changes the p-value
+/// is tested at the ends only: where it rises with no change of the tail set
+/// (2 5 / 4 0 between .8686 and .9057) the rise continues to the next change.
+/// Comparing tail sets costs no nuisance maximisation and is not charged to
+/// the table budget; the deadline still applies.
+/// ponytail: a gap whose far side lies more than a factor of two out, two
+/// tail changes that cancel between adjacent scan points, or a p-value that
+/// peaks strictly between two changes, are not seen; on 90 held-out tables
+/// (row totals 2 to 13) the farthest gap spans a factor 1.31.
 fn score2Reentry(c: [4]u32, from: f64, lower: bool, target: f64, work: *Work) Error!Reentry {
     const step: f64 = if (lower) -score2_scan_step else score2_scan_step;
     var marks: [score2_scan_steps + 1]u64 = undefined;
     for (&marks, 0..) |*mark, k| {
         mark.* = (try score2TailMark(c, from + step * @as(f64, @floatFromInt(k)), work)) orelse return .exhausted;
     }
-    // Farthest first: the first accepted ratio is the answer. The p-value
-    // can also rise smoothly with no change of the tail set (2 5 / 4 0
-    // between .8686 and .9057), so the scan points themselves are tested.
+    // Farthest first: the first accepted ratio is the answer.
     var k: usize = score2_scan_steps;
     while (k > 0) : (k -= 1) {
+        if (marks[k] == marks[k - 1]) continue;
         const inner = from + step * @as(f64, @floatFromInt(k - 1));
         const outer = from + step * @as(f64, @floatFromInt(k));
-        const result = try tail(c, .relative_risk, .score2, @exp(outer), .two_sided, work);
-        if (result == .exhausted) return .exhausted;
-        if (result.complete.upper > target) return .{ .accepted = outer };
         const found = try score2ChangeAccepted(c, inner, marks[k - 1], outer, marks[k], target, work);
         if (found != .none) return found;
     }
@@ -627,7 +628,10 @@ fn score2TailMark(c: [4]u32, x: f64, work: *Work) Error!?u64 {
     const observed = try statistic(c, .relative_risk, .score2, r);
     var mark: u64 = 0;
     for (0..@as(usize, n1) + 1) |xx| for (0..@as(usize, n2) + 1) |yy| {
-        if (!work.tick()) return null;
+        if (work.stopped or work.options.budget.stopped()) {
+            work.stopped = true;
+            return null;
+        }
         const a: u32 = @intCast(xx);
         const b: u32 = @intCast(yy);
         const value = try statistic(.{ a, n1 - a, b, n2 - b }, .relative_risk, .score2, r);

@@ -612,12 +612,18 @@ these caused real regressions (see D-001).
   an undocumented search that falls back to a 0.001 grid value on parts of
   the range; opensas maximises as the manual defines (pp. 189-194, 205).
   SCORE2 reports the OUTERMOST boundary of the accepted ratios (fixed
-  2026-12-02): its two-sided p-value is not monotone in the ratio, and the
-  boundary nearest the estimate was up to 31% away from the M9 limit (21 of
-  314 finite limits on 90 held-out tables; 0 4 / 2 2: M9 1.6911, formerly
-  1.4793). After the fix the largest SCORE2 difference on those tables is
-  3.4e-4, the search difference above. The scan looks a factor of two beyond
-  the first boundary (score2Reentry); do not shorten it without re-measuring.
+  2026-12-02), as the manual defines the limits (p. 190): its two-sided
+  p-value is not monotone in the ratio, and the boundary nearest the estimate
+  was up to 31% away from the M9 limit (0 4 / 2 2: M9 1.6911, formerly
+  1.4793). Measured on 90 held-out tables at alpha .01, .05, .1, .2, .3, .5
+  (1884 finite limits): differences above 1e-3 relative fell from 91 to 9.
+  The 9 that remain: in 5 M9 itself stops at an inner boundary although a
+  farther accepted ratio exists (largest 14%: 5 6 / 3 0, alpha=.1, M9 1.0898,
+  opensas 1.2465; opensas is the wider, documented interval), 2 are the
+  search difference above (1.4e-3 at ratios below .06) and 2 were there
+  before (1.2%: 1 9 / 10 0, alpha=.3). Which gaps M9 crosses is not
+  reproduced. The scan looks a factor of two beyond the first boundary
+  (score2Reentry); do not shorten it without re-measuring.
   Check: tests/corpus/stat_freq_exact_relrisk_score2_outermost.sas.
   (b) Exact odds ratio limits (EXACT OR, also through EXACT MEASURES) and
   exact common odds ratio limits (EXACT COMOR) also differ from M9 and carry
