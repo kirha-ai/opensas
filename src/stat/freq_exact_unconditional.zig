@@ -545,11 +545,22 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
                 if (accepted == lower) hi = mid else lo = mid;
             }
             if (hi - lo > options.inversion_tolerance) return .exhausted;
-            if (family != .relative_risk or method != .score2) break;
+            // NOSCORE orders the tables independently of the ratio, so its
+            // p-value is monotone; the score orderings are not.
+            if (family != .relative_risk or method == .noscore) break;
             // The bisection found ONE boundary of the acceptance set. The
             // limit is its outermost boundary: restart from an accepted
             // ratio farther out, if there is one.
-            const again = switch (try score2Reentry(c, if (lower) lo else hi, lower, target, &work)) {
+            var scan = ReentryScan{
+                .c = c,
+                .method = method,
+                .side = if (method == .score2) .two_sided else if (lower) .right else .left,
+                .target = target,
+                .work = &work,
+                .allowance = options.budget.max_tables / 8,
+                .spent_from = work.used,
+            };
+            const again = switch (try scan.run(if (lower) lo else hi, lower)) {
                 .exhausted => return .exhausted,
                 .none => break,
                 .accepted => |x| x,
@@ -577,90 +588,107 @@ fn invertRiskLimits(table: risk.Table2x2, column: risk.Column, family: Family, m
 }
 
 const Reentry = union(enum) { none, exhausted, accepted: f64 };
-const score2_scan_step = 0.02;
-const score2_scan_steps = 35;
-const score2_tie_width = 1e-7;
+const reentry_scan_step = 0.02;
+const reentry_scan_steps = 35;
+const reentry_tie_width = 1e-7;
 
-/// The two-sided p-value of the SCORE2 test is NOT monotone in the ratio:
-/// when a table joins the ordered tail the p-value jumps up, so the set of
-/// accepted ratios can have gaps. Agresti and Min's interval, and the limit
-/// SAS reports, is the outermost boundary (pp. 189-190: the limits are the
-/// extreme ratios whose p-value exceeds alpha). SAS 9.4 M9, alpha=.05,
-/// with the boundary nearest the estimate in parentheses:
-/// 0 4 / 2 2 upper 1.691126 (1.4793), 2 5 / 4 0 upper .926385 (.8686),
-/// 2 0 / 1 5 lower .762829 (1.0000), 1 9 / 2 1 upper 1.204114 (1.0000).
+/// The p-value of a score test is NOT monotone in the ratio: the ordering of
+/// the tables by score depends on the ratio, and when a table joins the
+/// ordered tail the p-value jumps up. The accepted ratios can therefore have
+/// gaps. The limit is the outermost boundary (pp. 189-190: the limits are
+/// the extreme ratios whose p-value exceeds the test size), which is also
+/// what SAS reports in most cases. SAS 9.4 M9, with the boundary nearest the
+/// estimate in parentheses. SCORE2, alpha=.05: 0 4 / 2 2 upper 1.691126
+/// (1.4793), 2 5 / 4 0 upper .926385 (.8686), 2 0 / 1 5 lower .762829
+/// (1.0000). SCORE, alpha=.1: 5 8 / 0 13 lower 1.549905 (2.0216),
+/// 0 1 / 2 4 upper 6.795448 (5.7904).
 ///
-/// `from` is the log ratio just outside the boundary already found. Returns
-/// the outermost accepted log ratio among those on either side of each change
-/// of the tail set within a factor of two. Between two changes the p-value
-/// is tested at the ends only: where it rises with no change of the tail set
-/// (2 5 / 4 0 between .8686 and .9057) the rise continues to the next change.
+/// The scan starts at the log ratio just outside the boundary already found
+/// and looks a factor of two farther out. It tests the ratios on either
+/// side of each change of the tail set, nearest first, and keeps the
+/// farthest accepted one. Between two changes the p-value is tested at the
+/// ends only: where it rises with no change of the tail set (2 5 / 4 0
+/// between .8686 and .9057) the rise continues to the next change.
 /// Comparing tail sets costs no nuisance maximisation and is not charged to
-/// the table budget; the deadline still applies.
-/// ponytail: a gap whose far side lies more than a factor of two out, two
-/// tail changes that cancel between adjacent scan points, or a p-value that
-/// peaks strictly between two changes, are not seen; on 90 held-out tables
+/// the table budget; the deadline still applies. The tests may spend an
+/// eighth of the table budget per scan.
+/// ponytail: not seen are a gap whose far side lies more than a factor of two
+/// out, two tail changes that cancel between adjacent scan points, a p-value
+/// that peaks strictly between two changes, and, on tables too large for the
+/// allowance, the changes farthest from the boundary. On 90 held-out tables
 /// (row totals 2 to 13) the farthest gap spans a factor 1.31.
-fn score2Reentry(c: [4]u32, from: f64, lower: bool, target: f64, work: *Work) Error!Reentry {
-    const step: f64 = if (lower) -score2_scan_step else score2_scan_step;
-    var marks: [score2_scan_steps + 1]u64 = undefined;
-    for (&marks, 0..) |*mark, k| {
-        mark.* = (try score2TailMark(c, from + step * @as(f64, @floatFromInt(k)), work)) orelse return .exhausted;
-    }
-    // Farthest first: the first accepted ratio is the answer.
-    var k: usize = score2_scan_steps;
-    while (k > 0) : (k -= 1) {
-        if (marks[k] == marks[k - 1]) continue;
-        const inner = from + step * @as(f64, @floatFromInt(k - 1));
-        const outer = from + step * @as(f64, @floatFromInt(k));
-        const found = try score2ChangeAccepted(c, inner, marks[k - 1], outer, marks[k], target, work);
-        if (found != .none) return found;
-    }
-    return .none;
-}
+const ReentryScan = struct {
+    c: [4]u32,
+    method: Method,
+    side: Side,
+    target: f64,
+    work: *Work,
+    allowance: u64,
+    spent_from: u64,
+    outermost: ?f64 = null,
+    capped: bool = false,
 
-/// Fingerprint of the two-sided tail set at one log ratio; null when the
-/// budget ends. Equal sets give equal marks; a collision is not excluded.
-fn score2TailMark(c: [4]u32, x: f64, work: *Work) Error!?u64 {
-    const n1 = c[0] + c[1];
-    const n2 = c[2] + c[3];
-    const r = @exp(x);
-    const observed = try statistic(c, .relative_risk, .score2, r);
-    var mark: u64 = 0;
-    for (0..@as(usize, n1) + 1) |xx| for (0..@as(usize, n2) + 1) |yy| {
-        if (work.stopped or work.options.budget.stopped()) {
-            work.stopped = true;
-            return null;
+    fn run(self: *ReentryScan, from: f64, lower: bool) Error!Reentry {
+        const step: f64 = if (lower) -reentry_scan_step else reentry_scan_step;
+        var inner = from;
+        var inner_mark = (try self.mark(inner)) orelse return .exhausted;
+        for (1..reentry_scan_steps + 1) |k| {
+            const outer = from + step * @as(f64, @floatFromInt(k));
+            const outer_mark = (try self.mark(outer)) orelse return .exhausted;
+            if (!try self.change(inner, inner_mark, outer, outer_mark)) return .exhausted;
+            if (self.capped) break;
+            inner = outer;
+            inner_mark = outer_mark;
         }
-        const a: u32 = @intCast(xx);
-        const b: u32 = @intCast(yy);
-        const value = try statistic(.{ a, n1 - a, b, n2 - b }, .relative_risk, .score2, r);
-        if (selected(value, observed, .two_sided)) mark +%= (@as(u64, xx) * (@as(u64, n2) + 1) + yy + 1) *% 0x9E3779B97F4A7C15;
-    };
-    return mark;
-}
-
-/// The tail set differs between `inner` and `outer`. Locate each change to
-/// score2_tie_width and test the ratios on both sides of it, farthest first.
-fn score2ChangeAccepted(c: [4]u32, inner: f64, inner_mark: u64, outer: f64, outer_mark: u64, target: f64, work: *Work) Error!Reentry {
-    if (inner_mark == outer_mark) return .none;
-    if (@abs(outer - inner) <= score2_tie_width) {
-        // The p-value can peak on either side of the change: a table
-        // joining the tail raises it beyond the change, a table leaving
-        // ends a rise just before it (1 6 / 9 0, column 2, at 2.5205).
-        for ([_]f64{ outer, inner }) |x| {
-            const result = try tail(c, .relative_risk, .score2, @exp(x), .two_sided, work);
-            if (result == .exhausted) return .exhausted;
-            if (result.complete.upper > target) return .{ .accepted = x };
-        }
-        return .none;
+        return if (self.outermost) |x| .{ .accepted = x } else .none;
     }
-    const mid = inner + (outer - inner) / 2;
-    const mid_mark = (try score2TailMark(c, mid, work)) orelse return .exhausted;
-    const far = try score2ChangeAccepted(c, mid, mid_mark, outer, outer_mark, target, work);
-    if (far != .none) return far;
-    return score2ChangeAccepted(c, inner, inner_mark, mid, mid_mark, target, work);
-}
+
+    /// Fingerprint of the tail set at one log ratio; null when the deadline
+    /// passes. Equal sets give equal marks; a collision is not excluded.
+    fn mark(self: *ReentryScan, x: f64) Error!?u64 {
+        const n1 = self.c[0] + self.c[1];
+        const n2 = self.c[2] + self.c[3];
+        const r = @exp(x);
+        const observed = try statistic(self.c, .relative_risk, self.method, r);
+        var result: u64 = 0;
+        for (0..@as(usize, n1) + 1) |xx| for (0..@as(usize, n2) + 1) |yy| {
+            if (self.work.stopped or self.work.options.budget.stopped()) {
+                self.work.stopped = true;
+                return null;
+            }
+            const a: u32 = @intCast(xx);
+            const b: u32 = @intCast(yy);
+            const value = try statistic(.{ a, n1 - a, b, n2 - b }, .relative_risk, self.method, r);
+            if (selected(value, observed, self.side)) result +%= (@as(u64, xx) * (@as(u64, n2) + 1) + yy + 1) *% 0x9E3779B97F4A7C15;
+        };
+        return result;
+    }
+
+    /// The tail set differs between `inner` and `outer`: locate each change
+    /// to reentry_tie_width and test both sides. The p-value can peak on
+    /// either side: a table joining the tail raises it beyond the change, a
+    /// table leaving ends a rise just before it (1 6 / 9 0, column 2, SCORE2,
+    /// at 2.5205). False when the budget or the deadline ends the search.
+    fn change(self: *ReentryScan, inner: f64, inner_mark: u64, outer: f64, outer_mark: u64) Error!bool {
+        if (inner_mark == outer_mark or self.capped) return true;
+        if (@abs(outer - inner) <= reentry_tie_width) {
+            for ([_]f64{ inner, outer }) |x| {
+                if (self.work.used - self.spent_from >= self.allowance) {
+                    self.capped = true;
+                    return true;
+                }
+                const result = try tail(self.c, .relative_risk, self.method, @exp(x), self.side, self.work);
+                if (result == .exhausted) return false;
+                if (result.complete.upper > self.target) self.outermost = x;
+            }
+            return true;
+        }
+        const mid = inner + (outer - inner) / 2;
+        const mid_mark = (try self.mark(mid)) orelse return false;
+        if (!try self.change(inner, inner_mark, mid, mid_mark)) return false;
+        return self.change(mid, mid_mark, outer, outer_mark);
+    }
+};
 
 fn reportedScore2Threshold(z: f64) f64 {
     return @max(0, @abs(z) - @sqrt(std.math.floatEps(f64) / 2));

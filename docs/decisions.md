@@ -611,20 +611,28 @@ these caused real regressions (see D-001).
   stops within 1e-6 in probability and maximises the nuisance parameter with
   an undocumented search that falls back to a 0.001 grid value on parts of
   the range; opensas maximises as the manual defines (pp. 189-194, 205).
-  SCORE2 reports the OUTERMOST boundary of the accepted ratios (fixed
-  2026-12-02), as the manual defines the limits (p. 190): its two-sided
-  p-value is not monotone in the ratio, and the boundary nearest the estimate
-  was up to 31% away from the M9 limit (0 4 / 2 2: M9 1.6911, formerly
-  1.4793). Measured on 90 held-out tables at alpha .01, .05, .1, .2, .3, .5
-  (1884 finite limits): differences above 1e-3 relative fell from 91 to 9.
-  The 9 that remain: in 5 M9 itself stops at an inner boundary although a
-  farther accepted ratio exists (largest 14%: 5 6 / 3 0, alpha=.1, M9 1.0898,
-  opensas 1.2465; opensas is the wider, documented interval), 2 are the
-  search difference above (1.4e-3 at ratios below .06) and 2 were there
-  before (1.2%: 1 9 / 10 0, alpha=.3). Which gaps M9 crosses is not
-  reproduced. The scan looks a factor of two beyond the first boundary
-  (score2Reentry); do not shorten it without re-measuring.
-  Check: tests/corpus/stat_freq_exact_relrisk_score2_outermost.sas.
+  SCORE and SCORE2 report the OUTERMOST boundary of the accepted ratios
+  (fixed 2026-12-02), as the manual defines the limits (p. 190). The score
+  orderings depend on the ratio, so neither the one-sided nor the two-sided
+  p-value is monotone in it, and the boundary nearest the estimate was up to
+  37% away from the M9 limit (SCORE, 5 8 / 0 13, alpha=.1, lower: M9 1.5499,
+  formerly 2.0216; SCORE2, 0 4 / 2 2: M9 1.6911, formerly 1.4793). NOSCORE
+  orders the tables independently of the ratio and is not affected.
+  Measured on 90 held-out tables at alpha .01, .05, .1, .2, .3, .5:
+  SCORE, 1885 finite limits, differences above 1e-2 relative fell from 80 to
+  10 (above 1e-3: 101 to 31); SCORE2, 1884 limits, above 1e-3: 91 to 9.
+  What remains above 1e-2: M9 itself stops at an inner boundary although a
+  farther accepted ratio exists, so opensas reports the wider, documented
+  interval (SCORE 9 limits, largest 0 2 / 2 3, alpha=.5, upper: M9 .9831,
+  opensas 1.3195; SCORE2 5 limits, largest 5 6 / 3 0, alpha=.1: M9 1.0898,
+  opensas 1.2465). M9 finds its outer boundaries with a second search that
+  walks outward from the first root in steps of 1e-6 times 2**k - 1 and
+  bisects where the tail set changes or the p-value rises; it reaches most
+  gaps but not all. That search is not reproduced: do not "fix" these cases
+  by shortening the scan (ReentryScan: a factor of two beyond the first
+  boundary, an eighth of the table budget per scan).
+  Check: tests/corpus/stat_freq_exact_relrisk_score_outermost.sas and
+  stat_freq_exact_relrisk_score2_outermost.sas.
   (b) Exact odds ratio limits (EXACT OR, also through EXACT MEASURES) and
   exact common odds ratio limits (EXACT COMOR) also differ from M9 and carry
   NO warning: the user accepts these differences. M9 stops its root search
