@@ -2082,7 +2082,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // in the diagonal p-values and SAS 9.4 M9 prints them as `_`.
         if (std.math.isNan(x)) {
             const c = Value.missingChar(x);
-            return justRight(arena, &.{if (c == '.') @import("io.zig").global_missing else c}, w);
+            return missingAtPoint(arena, c, w, d, 0);
         }
         if (x >= 0 and x < pow10f(-@as(i32, @intCast(d)))) {
             if (d + 2 > w) {
@@ -2110,7 +2110,12 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // decimals when they fit), then right-justifies. No width → the BEST12.
         // value, unpadded (the default list-output path).
         const w = if (spec.w > 0) spec.w else 12;
-        const s = try bestNumW(arena, valToNum(v), w);
+        const bx = valToNum(v);
+        // OPTIONS MISSING= applies under an explicit BESTw. too (SAS:
+        // missing='*' gives `       *` for `put m best8.`).
+        if (spec.w > 0 and std.math.isNan(bx) and Value.missingChar(bx) == '.')
+            return justRight(arena, try arena.dupe(u8, &[_]u8{@import("io.zig").global_missing}), spec.w);
+        const s = try bestNumW(arena, bx, w);
         return if (spec.w > 0) justRight(arena, s, spec.w) else s;
     }
     // NLNUM (en_US locale numeric) groups like COMMA (BUG-fmtxnlneg).
@@ -2120,7 +2125,10 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // separators (`,`↔`.`) so `.`=thousands and `,`=decimal (BUG-fmtxnlneg).
     if (eqi(spec.name, "commax") or eqi(spec.name, "dollarx")) {
         const dx = eqi(spec.name, "dollarx");
-        const s = try renderNum(arena, valToNum(v), spec.w, spec.d, true, dx, false);
+        const xv = valToNum(v);
+        // a missing value is not a number to re-punctuate (GAP-missingalign)
+        if (std.math.isNan(xv)) return missingAtPoint(arena, Value.missingChar(xv), spec.w, spec.d, 0);
+        const s = try renderNum(arena, xv, spec.w, spec.d, true, dx, false);
         const m = try arena.dupe(u8, s); // dupe → mutable; each apply call is a fresh arena
         for (m) |*c| c.* = switch (c.*) {
             ',' => '.',
@@ -2246,8 +2254,28 @@ fn stars(arena: std.mem.Allocator, w: usize) Error![]const u8 {
     return out;
 }
 
+/// GAP-missingalign: a missing value under a format with decimals sits where
+/// the decimal point would be, not at the right edge. SAS 9.4 M9 (run of
+/// 2026-12-02, 70 format/width pairs): `put x 12.8` is `   .        `, and
+/// 8.2, COMMA10.2, DOLLAR10.2, Z8.2, PVALUE6.4, NLNUM, EURO alike, special
+/// missings and the OPTIONS MISSING= character too. `tail` is the room the
+/// format keeps after the digits: PERCENT keeps two columns (`%)`), so
+/// PERCENT8.2 is `   .    ` and even PERCENT8. is `     .  `; NEGPAREN keeps
+/// one. Without decimals (and tail 0) the value is right-justified, as are
+/// BEST, E, date and time formats.
+fn missingAtPoint(arena: std.mem.Allocator, c_in: u8, w: usize, d: usize, tail: usize) Error![]const u8 {
+    // OPTIONS MISSING= replaces the ordinary missing value only (SAS:
+    // missing='*' gives `     *  ` under 8.2 and `       *` under 8.).
+    const c = if (c_in == '.') @import("io.zig").global_missing else c_in;
+    if ((d == 0 and tail == 0) or d + tail + 1 > w) return justRight(arena, try arena.dupe(u8, &[_]u8{c}), w);
+    const field = try arena.alloc(u8, w);
+    @memset(field, ' ');
+    field[w - d - tail - 1] = c;
+    return field;
+}
+
 fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bool, dollar: bool, zero: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{Value.missingChar(x)}), w);
+    if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 0);
 
     const finish = struct {
         fn f(ar: std.mem.Allocator, body: []const u8, width: usize, z: bool) Error![]const u8 {
@@ -2463,7 +2491,7 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
 /// PERCENTw.d — scale by 100, render like `w.d`, append `%`; negatives are
 /// wrapped in parentheses (SAS convention), then right-justified in `w`.
 fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 2);
     const scaled = x * 100.0;
     const neg = scaled < 0;
     // Fit ladder (BUG-percentfit): reduce decimals until `num%` / `(num%)` fits
@@ -2554,7 +2582,7 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
 /// ladder) → drop grouping → BESTw (`7.78E6`, separators NOT swapped under
 /// EUROX) → asterisks (GAP-fmtwrite-unimpl).
 fn renderEuro(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, swap: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{Value.missingChar(x)}), w);
+    if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 0);
     var d: usize = @min(d_in, 15);
     while (true) : (d -= 1) {
         if (try euroBody(arena, x, d, true, true, swap)) |body|
@@ -2791,7 +2819,9 @@ fn dBody(arena: std.mem.Allocator, x: f64, w: usize, p: usize, u: usize, neg: us
 /// blank) for the close-paren it doesn't print, so a column of mixed-sign values
 /// lines up on the paren. Right-justified in `w` (BUG-fmtxnlneg).
 fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    // GAP-missingalign: NEGPAREN10.2 is `      .   ` in SAS (one column kept
+    // for the parenthesis). ponytail: NEGPARENw. without decimals was not run.
+    if (std.math.isNan(x)) return if (d_in > 0) missingAtPoint(arena, Value.missingChar(x), w, d_in, 1) else justRight(arena, missStr(x), w);
     // Fit ladder (BUG-percentfit): reduce decimals until the parenthesized /
     // blank-padded body fits `w`; then BESTw/Ew like renderNum; still too wide
     // → asterisk-fill like SAS, never overflow the field.
@@ -4897,7 +4927,15 @@ test "numeric w.d: rounding, right-justify, sign, missing" {
     try expectFmt("   42", .{ .num = 42 }, "5.");
     try expectFmt("    -3.5", .{ .num = -3.5 }, "8.1");
     try expectFmt("3", .{ .num = 2.6 }, "1."); // overflow-narrow → natural text
-    try expectFmt("       .", .{ .num = std.math.nan(f64) }, "8.2"); // missing
+    try expectFmt("     .  ", .{ .num = std.math.nan(f64) }, "8.2"); // missing sits at the decimal point (GAP-missingalign)
+    try expectFmt("       .", .{ .num = std.math.nan(f64) }, "8."); // right-justified without decimals
+    try expectFmt("   .        ", .{ .num = std.math.nan(f64) }, "12.8");
+    try expectFmt("       A  ", .{ .num = Value.specialMissing('A').num }, "comma10.2");
+    try expectFmt("     .  ", .{ .num = std.math.nan(f64) }, "z8.2");
+    try expectFmt("   .    ", .{ .num = std.math.nan(f64) }, "percent8.2");
+    try expectFmt("     .  ", .{ .num = std.math.nan(f64) }, "percent8.");
+    try expectFmt("      .   ", .{ .num = std.math.nan(f64) }, "negparen10.2");
+    try expectFmt("       .  ", .{ .num = std.math.nan(f64) }, "commax10.2");
     // char under a numeric spec renders the raw text (loud now —
     // NOTE-fmtnumoncharcoerce; the loud path is asserted in its own test below)
     {
@@ -5823,7 +5861,7 @@ test "PVALUE displays finite probabilities and strict lower bounds at SAS precis
     try std.testing.expectEqualStrings("  <.0001", try apply(a, .{ .num = 1e-42 }, "PVALUE8.4"));
     try std.testing.expectEqualStrings("0.1000", try apply(a, .{ .num = 0.1 }, "PVALUE."));
     try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3."));
-    try std.testing.expectEqualStrings("     .", try apply(a, Value.missing, "PVALUE6.4"));
+    try std.testing.expectEqualStrings(" .    ", try apply(a, Value.missing, "PVALUE6.4")); // GAP-missingalign
     try std.testing.expectEqualStrings("       _", try apply(a, Value.specialMissing('_'), "PVALUE8.4"));
     try std.testing.expectEqualStrings("     A", try apply(a, Value.specialMissing('A'), "PVALUE6.4"));
     // every numeric format writes the letter (SAS 9.4 run: .E under DATE9. is E)

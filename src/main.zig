@@ -4269,7 +4269,16 @@ const PrintOpts = struct {
             return if (t.len >= ls[cj]) t[ls[cj]..] else "";
         };
         if (fmt == null) if (self.auto_dec) |ad| if (ad[cj]) |d| switch (v) {
-            .num => |x| if (!std.math.isNan(x)) {
+            // GAP-missingalign: in a column printed with decimals the missing
+            // value sits under the decimal point (SAS 9.4, 2026-12-02: x =
+            // 1.5, ., 2.25 lists as `1.50`, ` .  `, `2.25`).
+            .num => |x| if (std.math.isNan(x) and d > 0) {
+                const m = try fmtValue(a, v);
+                const t = try a.alloc(u8, m.len + d);
+                @memcpy(t[0..m.len], m);
+                @memset(t[m.len..], ' ');
+                return t;
+            } else if (!std.math.isNan(x)) {
                 const spec = try std.fmt.allocPrint(a, "32.{d}", .{d});
                 const t = std.mem.trimStart(u8, try sas.format.apply(a, v, spec), " ");
                 const lim = if (self.auto_w) |aw| aw[cj] else 0;
