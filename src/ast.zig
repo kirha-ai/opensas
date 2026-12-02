@@ -209,7 +209,8 @@ pub const PutItem = union(enum) {
     // `put a[i]` / `put a[*]` — an array element (runtime index) or the whole array
     // (index null → every element) (BUG-putarrayref). `named` = `put a[i]=;` —
     // named output, prints "<element-name>=<value>" (FEAT-putarraynamed).
-    array_elem: struct { name: []const u8, elements: []const []const u8, index: ?*const Expr, special: ?SpecialArr = null, named: bool = false },
+    // `fmt` = `put a[i] 8.2;` / `put a[i]= 8.2;` (GAP-putlistblank rider).
+    array_elem: struct { name: []const u8, elements: []const []const u8, index: ?*const Expr, special: ?SpecialArr = null, named: bool = false, fmt: ?[]const u8 = null },
 };
 
 /// one `var → format` pairing from a `format`/`informat` statement.

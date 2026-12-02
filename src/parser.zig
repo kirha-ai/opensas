@@ -2192,7 +2192,11 @@ pub const Parser = struct {
                         // as a plain `x=` item (FEAT-putarraynamed). `a[*]=` is not
                         // consumed → stays fail-loud like any stray `=`.
                         const named = self.p.eat(.eq);
-                        break :blk .{ .array_elem = .{ .name = t.text, .elements = r.def.elements, .index = r.index, .special = r.def.special, .named = named } };
+                        // An element takes a format like a variable does. It
+                        // used to be read as a separate numeric item, so
+                        // `put r[i] 8.;` printed `2 8` (SAS: `       2`).
+                        const efmt = try self.tryFormatSpec();
+                        break :blk .{ .array_elem = .{ .name = t.text, .elements = r.def.elements, .index = r.index, .special = r.def.special, .named = named, .fmt = efmt } };
                     };
                     // NAMED output (`put x= fmt.`) takes NO modifier: the "PUT
                     // Statement: Named" entry's syntax is `variable=<format.>`

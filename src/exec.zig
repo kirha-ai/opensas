@@ -8128,6 +8128,15 @@ pub const Executor = struct {
         // carry this — it is set after formatted values too — so owe_blank
         // tracks "the previous item was list-style"; the literal arm is its
         // only new consumer (value arms keep their putfmtblank rules verbatim).
+        // GAP-putlistblank — SAS 9.4 M9 (51 shapes run 2026-12-02): the blank
+        // belongs to the LIST item that was just written and to nothing else.
+        // `put a n 8.` is `ab` + blank + an 8-column field (`ab        5`), and
+        // a list item after a formatted one starts right at the end of the
+        // field (`put n 3. n` is `  55`, `put n 8. a` is `       5ab`). So every
+        // value arm below spaces on owe_blank alone; need_space survives only
+        // for DLM mode, where the delimiter separates all items. This replaces
+        // the BUG-putfmtblank reading ("a formatted item gets no blank before
+        // it") that the older comments in this function still describe.
         var owe_blank = resumed;
         if (self.put_held != null and self.put_held.? == self.putBuf()) {
             self.put_held = null;
@@ -8217,7 +8226,7 @@ pub const Executor = struct {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
                         if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
                             const nm = elements[@as(usize, @intFromFloat(xf)) - 1];
-                            if (need_space) try self.putWriteByte(sep);
+                            if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
                             // `put a[i]=;` — named output: the label is the RESOLVED
                             // element's own name (a[2] → a2=; array a[3] x y z → y=).
                             if (ae.named) {
@@ -8236,13 +8245,19 @@ pub const Executor = struct {
                                 }
                                 try self.putWriteByte('=');
                             }
-                            try self.emitPutValue(self.pdv.get(nm) orelse Value.missing, null, .none);
+                            const ev_ = self.pdv.get(nm) orelse Value.missing;
+                            if (ae.named) {
+                                try self.emitNamedValue(ev_, nm, ae.fmt);
+                            } else if (ae.fmt) |f| {
+                                const pa = peelAlign(f);
+                                try self.emitPutValue(ev_, pa.fmt, pa.al);
+                            } else try self.emitListVariable(ev_, nm, null, .none);
                             need_space = true;
-                            owe_blank = true;
+                            owe_blank = ae.named or ae.fmt == null;
                         } // out of range → SAS notes + missing; emit nothing
                     } else for (elements) |nm| {
-                        if (need_space) try self.putWriteByte(sep);
-                        try self.emitPutValue(self.pdv.get(nm) orelse Value.missing, null, .none);
+                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
+                        try self.emitListVariable(self.pdv.get(nm) orelse Value.missing, nm, null, .none);
                         need_space = true;
                         owe_blank = true;
                     }
@@ -8271,7 +8286,7 @@ pub const Executor = struct {
                         // (BUG-putfmtblank); an unformatted list item keeps its one
                         // leading blank. (Named output below keeps its separator
                         // unconditionally — SAS spaces `x=` items even formatted.)
-                        if (need_space and (ml.fmt == null or ml.colon or dlm_on)) try self.putWriteByte(sep);
+                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
                         // BUG-declaredobjnamevalue: a PUT item is not an
                         // expression, so this read is the one place a bare name
                         // becomes a value WITHOUT passing eval's guard — `put h;`
@@ -8311,7 +8326,7 @@ pub const Executor = struct {
                     } else if (specialPutList(n.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
                     } else {
-                        if (need_space) try self.putWriteByte(sep);
+                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
                         // GAP-putnamedcase: the label is the variable's DEFINED
                         // case, not the reference-site spelling (Language Reference: Concepts p.537's
                         // log renders `put _n_= … first.state=` as
@@ -8332,12 +8347,7 @@ pub const Executor = struct {
                         // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
                         // is `x=5 |`), and a blank value is one blank
                         // (`put e= '|';` is `e=  |`).
-                        const text = if (pa.fmt orelse self.resolveFormat(n.name)) |f|
-                            try format.apply(self.arena, val, f)
-                        else
-                            try self.putValueText(val);
-                        const stripped = std.mem.trim(u8, text, " ");
-                        try self.emitPutValue(.{ .str = if (stripped.len == 0) " " else stripped }, null, .none);
+                        try self.emitNamedValue(val, n.name, pa.fmt);
                         need_space = true;
                         owe_blank = true; // named output is list-style (spaced like `x` alone)
                     }
@@ -8434,7 +8444,8 @@ pub const Executor = struct {
             .character => is_char,
         };
         if (!match) return;
-        if (need_space.*) try self.putWriteByte(self.putSep());
+        const dlm_on = self.put_redirect == null and self.file != null and self.file.?.dlm != null;
+        if (if (dlm_on) need_space.* else owe_blank.*) try self.putWriteByte(self.putSep());
         try self.putWriteSlice(v.name);
         try self.putWriteByte('=');
         try self.appendValue(v.value);
@@ -8534,8 +8545,27 @@ pub const Executor = struct {
     /// when FILE DSD is on and the emitted text holds the delimiter or a quote,
     /// rewrap that slice in double quotes (doubling embedded quotes — CSV rules,
     /// SAS DSD semantics). Buffer-splice keeps emitField the single formatter.
+    /// The value of a named item (`x=`): formatted, blanks stripped, one blank
+    /// for a blank value (BUG-leadingblanks).
+    fn emitNamedValue(self: *Executor, val: Value, name: []const u8, explicit: ?[]const u8) Error!void {
+        const text = if (explicit orelse self.resolveFormat(name)) |f|
+            try format.apply(self.arena, val, peelAlign(f).fmt orelse f)
+        else
+            try self.putValueText(val);
+        const stripped = std.mem.trim(u8, text, " ");
+        try self.emitPutValue(.{ .str = if (stripped.len == 0) " " else stripped }, null, .none);
+    }
+
     fn emitListVariable(self: *Executor, val: Value, name: []const u8, explicit: ?[]const u8, al: PutAlign) Error!void {
         const assigned = self.resolveFormat(name);
+        // GAP-putlistblank: a LIST character value is written without its
+        // leading and trailing blanks, and a blank value as one blank (SAS:
+        // v='           .' lists as `.`; `put e a;` with a blank e is `  ab`).
+        if (explicit == null and al == .none and val == .str) {
+            const rendered = if (assigned) |fmt| try format.apply(self.arena, val, fmt) else val.str;
+            const stripped = std.mem.trim(u8, rendered, " ");
+            return self.emitPutValue(.{ .str = if (stripped.len == 0) " " else stripped }, null, .none);
+        }
         // List output strips numeric field padding from an attached format.
         // An explicitly formatted PUT item retains the requested width.
         if (explicit == null and al == .none and val == .num) {
