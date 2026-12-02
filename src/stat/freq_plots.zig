@@ -478,6 +478,8 @@ const Grid = struct {
 /// column variable by default), except in the vertical bar chart of the
 /// GROUPVERTICAL layout, where it is the other variable.
 fn rowsOnAxis(p: Plot) bool {
+    // TWOWAY=CLUSTER and STACKED have one panel and no sections.
+    if (p.layout == .cluster or p.layout == .stacked) return p.byrow;
     const vertical_bars = !p.dot and !p.horizontal and p.layout == .groupvertical;
     return p.byrow == vertical_bars;
 }
