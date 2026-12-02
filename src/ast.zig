@@ -184,9 +184,12 @@ pub const InputItem = struct {
 };
 
 /// one item of a `put` list.
-/// ponytail: `@n` and `@(expr)` column pointers supported; a trailing `@`/`@@`
-/// output-line hold is not (parser fails loud on it).
+/// ponytail: `@n` and `@(expr)` column pointers supported; `@variable` is not
+/// (parser fails loud on it).
 pub const PutItem = union(enum) {
+    // GAP-puttrailingat: a trailing `@` or `@@` — always the last item. The
+    // output line stays open for the next PUT.
+    hold,
     variable: struct { name: []const u8, fmt: ?[]const u8 = null }, // a value, optional format (`put x 8.2`)
     literal: []const u8, // put a quoted string
     rel: isize, // `+n` / `+(-n)` — move the output column pointer relatively

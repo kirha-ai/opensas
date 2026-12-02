@@ -724,6 +724,12 @@ pub const Executor = struct {
     // overwrite bytes already present on the current line. Null means ordinary
     // append-at-end output; otherwise this is an absolute index into putBuf().
     put_cursor: ?usize = null,
+    /// GAP-puttrailingat: the buffer whose last line a trailing `@`/`@@` left
+    /// open, and whether the last item on it still owes its separator blank.
+    /// SAS 9.4 (2026-12-02) releases the line only at the next PUT without a
+    /// hold or at the end of the step, for `@` and `@@` alike.
+    put_held: ?*std.ArrayList(u8) = null,
+    put_held_owes: bool = false,
     vnext_idx: usize = 0, // CALL VNEXT cursor over PDV variables
 
     // filled by `scan`
@@ -1559,6 +1565,7 @@ pub const Executor = struct {
             }
         }
 
+        try self.releasePutHold(); // GAP-puttrailingat: the step ends a held line
         // FILE: flush the buffered `put` output to the external file. A
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output already went to the log via putBuf.
@@ -8042,8 +8049,21 @@ pub const Executor = struct {
 
     /// `put` writes a line to the log. ponytail: list style only, single space
     /// between values — SAS's column/format-driven spacing lands with B2 formats.
+    /// End the line a trailing `@` left open (the step is over).
+    fn releasePutHold(self: *Executor) Error!void {
+        const b = self.put_held orelse return;
+        self.put_held = null;
+        self.put_held_owes = false;
+        self.put_cursor = null;
+        try b.append(self.arena, '\n');
+    }
+
     fn runPut(self: *Executor, items: []const ast.PutItem) Error!void {
-        var need_space = false;
+        // GAP-puttrailingat: continuing a held line, the previous statement's
+        // last item spaces this one as if both were in one statement
+        // (`put x @; put y;` writes `1 2`).
+        const resumed = self.put_held != null and self.put_held.? == self.putBuf() and self.put_held_owes;
+        var need_space = resumed;
         // BUG-putlistsep: a LIST-style value item (unformatted variable, named
         // `x=`, array element, _all_ list) leaves ONE trailing separator blank
         // for WHATEVER follows — Language Reference: Concepts p.621's own log renders
@@ -8054,7 +8074,11 @@ pub const Executor = struct {
         // carry this — it is set after formatted values too — so owe_blank
         // tracks "the previous item was list-style"; the literal arm is its
         // only new consumer (value arms keep their putfmtblank rules verbatim).
-        var owe_blank = false;
+        var owe_blank = resumed;
+        if (self.put_held != null and self.put_held.? == self.putBuf()) {
+            self.put_held = null;
+            self.put_held_owes = false;
+        }
         // FILE DLM=/DSD (BUG-fileopts): the list separator is the DLM char when a
         // `file … dlm=x;` is in effect; with an explicit DLM the delimiter
         // separates items even when one carries its own format (the fmt
@@ -8063,6 +8087,12 @@ pub const Executor = struct {
         const dlm_on = self.file != null and self.file.?.dlm != null;
         for (items) |item| {
             switch (item) {
+                // GAP-puttrailingat: the parser guarantees this is the last item.
+                .hold => {
+                    self.put_held = self.putBuf();
+                    self.put_held_owes = owe_blank;
+                    return;
+                },
                 .newline => {
                     try self.putNewline();
                     need_space = false;
