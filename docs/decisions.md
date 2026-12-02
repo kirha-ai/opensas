@@ -1076,3 +1076,29 @@ these caused real regressions (see D-001).
   (D-041)"; tests/corpus/fin_timevalue_rules.sas (1,156 lines identical to
   SAS).
   [files: src/functions.zig `timeValue`/`savingsValue`, src/datefns.zig]
+- D-042 **INTERVAL NAMES ARE THE ONES SAS 9.4 M9 TAKES; WEEKU, WEEKW AND QTRV ARE
+  NOT AMONG THEM** (2026-12-02, BUG-intervalnames; reverses GAP-weekuw and the
+  QTRV part of doc-finder tick139). Measured with INTNX, INTCK and INTTEST on
+  about 120 candidate names:
+  - NOT names (missing, "Argument 1 to function INTNX('weeku',...) is
+    invalid", INTTEST 0): WEEKU, WEEKW, QTRV (also with DT, a multiplier or a
+    shift), MO, WK, TENDAYS, BIWEEKLY, BIMONTHLY, FORTNIGHT, DECADE, CENTURY,
+    SECONDLY, MINUTELY, YEARVS, WEEKVS, the single letters. The WEEKU/WEEKW
+    FORMATS and WEEK(date,'U'/'W') are unaffected.
+  - Names: MONTHS MONTHLY MON; DAYS DAILY; WEEKS WEEKLY; YEARS YEARLY ANNUAL
+    ANNUALLY YR; QTRS QUARTERS QUARTERLY QTRLY; SEMIYEARS SEMIANNUAL
+    SEMIYEARLY; SEMIMONTHS SEMIMONTHLY SEMIMON; HOURS HOURLY HR; MINUTES MIN;
+    SECONDS SEC; WEEKDAYS (also WEEKDAYS17W); each with DT, multiplier and
+    shift as its base name. Add a name only with a SAS run.
+  - Retail calendars R445YR/QTR/MON, R454..., R544...: the ISO year (as
+    YEARV) cut into twelve months of 4-4-5, 4-5-4 or 5-4-4 weeks per quarter,
+    week 53 joining the last month; the unit is the retail month, so SAME and
+    the shift index (in months: R445YR.5, R445QTR2.3; R445MON.2 is invalid)
+    follow the D-037 unit rules. 1,304 of 1,304 probed SAS values identical.
+  - INTTEST reads the first word only: inttest('mon th') is 1, INTNX of it
+    is missing.
+  - NOT done: OBS (SAS treats it like DAY; DTOBS is INTTEST 1 but missing).
+  Check: functions.zig test "BUG-intervalnames: ..."; tests/corpus/
+  intnx_interval_names.sas (219 lines identical to SAS); intnx_weekuw and
+  dt_isoweek_intervals now expect what SAS prints.
+  [files: src/functions.zig `iv_names`/`retailName`/`Iv`]

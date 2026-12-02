@@ -4894,20 +4894,57 @@ pub const max_sas_date: i64 = 6589335; // 31DEC20000
 
 pub const IvErr = error{ BadInterval, OutOfRange };
 
-const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekw, weekv, day, weekday, yearv, qtrv, hour, minute, second };
+const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekv, day, weekday, yearv, retail_year, retail_qtr, retail_month, hour, minute, second };
 
+// The names SAS 9.4 M9 takes, measured with INTNX/INTCK/INTTEST over about
+// 120 candidates (BUG-intervalnames). WEEKU, WEEKW and QTRV are NOT interval
+// names in SAS (missing with a note, INTTEST 0), nor are MO, WK, TENDAYS,
+// BIWEEKLY, FORTNIGHT, DECADE or the single letters.
 const iv_names = [_]struct { n: []const u8, b: IvBase }{
-    .{ .n = "YEAR", .b = .year },           .{ .n = "SEMIYEAR", .b = .semiyear },
+    .{ .n = "YEAR", .b = .year },           .{ .n = "YEARS", .b = .year },
+    .{ .n = "YEARLY", .b = .year },         .{ .n = "ANNUAL", .b = .year },
+    .{ .n = "ANNUALLY", .b = .year },       .{ .n = "YR", .b = .year },
+    .{ .n = "SEMIYEAR", .b = .semiyear },   .{ .n = "SEMIYEARS", .b = .semiyear },
+    .{ .n = "SEMIANNUAL", .b = .semiyear }, .{ .n = "SEMIYEARLY", .b = .semiyear },
     .{ .n = "QTR", .b = .qtr },             .{ .n = "QUARTER", .b = .qtr },
-    .{ .n = "MONTH", .b = .month },         .{ .n = "SEMIMONTH", .b = .semimonth },
-    .{ .n = "TENDAY", .b = .tenday },       .{ .n = "WEEK", .b = .week },
-    .{ .n = "WEEKU", .b = .week },          .{ .n = "WEEKW", .b = .weekw },
-    .{ .n = "WEEKV", .b = .weekv },         .{ .n = "DAY", .b = .day },
-    .{ .n = "WEEKDAY", .b = .weekday },     .{ .n = "YEARV", .b = .yearv },
-    .{ .n = "WEEKDAYS", .b = .weekday }, // SAS 9.4 M9 takes the plural: intnx('weekdays', 21929, 1) = 21930
-    .{ .n = "QTRV", .b = .qtrv },           .{ .n = "HOUR", .b = .hour },
-    .{ .n = "MINUTE", .b = .minute },       .{ .n = "SECOND", .b = .second },
+    .{ .n = "QTRS", .b = .qtr },            .{ .n = "QUARTERS", .b = .qtr },
+    .{ .n = "QUARTERLY", .b = .qtr },       .{ .n = "QTRLY", .b = .qtr },
+    .{ .n = "MONTH", .b = .month },         .{ .n = "MONTHS", .b = .month },
+    .{ .n = "MONTHLY", .b = .month },       .{ .n = "MON", .b = .month },
+    .{ .n = "SEMIMONTH", .b = .semimonth }, .{ .n = "SEMIMONTHS", .b = .semimonth },
+    .{ .n = "SEMIMONTHLY", .b = .semimonth }, .{ .n = "SEMIMON", .b = .semimonth },
+    .{ .n = "TENDAY", .b = .tenday },
+    .{ .n = "WEEK", .b = .week },           .{ .n = "WEEKS", .b = .week },
+    .{ .n = "WEEKLY", .b = .week },         .{ .n = "WEEKV", .b = .weekv },
+    .{ .n = "DAY", .b = .day },             .{ .n = "DAYS", .b = .day },
+    .{ .n = "DAILY", .b = .day },
+    .{ .n = "WEEKDAY", .b = .weekday },     .{ .n = "WEEKDAYS", .b = .weekday },
+    .{ .n = "YEARV", .b = .yearv },
+    .{ .n = "HOUR", .b = .hour },           .{ .n = "HOURS", .b = .hour },
+    .{ .n = "HOURLY", .b = .hour },         .{ .n = "HR", .b = .hour },
+    .{ .n = "MINUTE", .b = .minute },       .{ .n = "MINUTES", .b = .minute },
+    .{ .n = "MIN", .b = .minute },
+    .{ .n = "SECOND", .b = .second },       .{ .n = "SECONDS", .b = .second },
+    .{ .n = "SEC", .b = .second },
 };
+
+/// The retail calendars R445, R454 and R544: the ISO year (as YEARV) cut into
+/// twelve months of 4-4-5, 4-5-4 or 5-4-4 weeks per quarter; week 53 of a
+/// long year joins the last month. Start week of each month in the year.
+const retail_weeks = [3][12]i64{
+    .{ 0, 4, 8, 13, 17, 21, 26, 30, 34, 39, 43, 47 },
+    .{ 0, 4, 9, 13, 17, 22, 26, 30, 35, 39, 43, 48 },
+    .{ 0, 5, 9, 13, 18, 22, 26, 31, 35, 39, 44, 48 },
+};
+
+/// R445YR, R454QTR, R544MON, …: the base and the pattern index.
+fn retailName(name: []const u8) ?struct { base: IvBase, pattern: u8 } {
+    if (name.len < 6 or (name[0] != 'R' and name[0] != 'r')) return null;
+    const pattern: u8 = if (std.mem.eql(u8, name[1..4], "445")) 0 else if (std.mem.eql(u8, name[1..4], "454")) 1 else if (std.mem.eql(u8, name[1..4], "544")) 2 else return null;
+    const tail = name[4..];
+    const base: IvBase = if (std.ascii.eqlIgnoreCase(tail, "YR")) .retail_year else if (std.ascii.eqlIgnoreCase(tail, "QTR")) .retail_qtr else if (std.ascii.eqlIgnoreCase(tail, "MON")) .retail_month else return null;
+    return .{ .base = base, .pattern = pattern };
+}
 
 /// A digit run as a multiplier or shift index: 1..2**31-1 (leading zeros are
 /// fine, zero is not: MONTH0 and MONTH.0 are invalid in SAS).
@@ -4936,6 +4973,7 @@ pub const Iv = struct {
     mult: i64,
     shift: i64,
     wkend: u8 = 0b1000001, // WEEKDAY weekend days, bit 0 = Sunday … bit 6 = Saturday
+    retail: u8 = 0, // row of `retail_weeks`
 
     /// `[DT]name[multiplier][.[shift]]`, or `[DT]WEEKDAY[days W][multiplier][.[shift]]`.
     /// null = not an interval name SAS accepts (or one this engine does not model).
@@ -4948,10 +4986,16 @@ pub const Iv = struct {
         }
         var i: usize = 0;
         while (i < s.len and std.ascii.isAlphabetic(s[i])) i += 1;
+        // R445YR and its family carry digits inside the name
+        if (i == 1 and s.len >= 6 and std.ascii.isDigit(s[1])) {
+            i = 4;
+            while (i < s.len and std.ascii.isAlphabetic(s[i])) i += 1;
+        }
         var name = s[0..i];
         // WEEKDAY17W: the W closes the weekend-day list, so the name scan above
-        // cannot have swallowed it; WEEKDAYW (no days) is invalid.
-        if (std.ascii.startsWithIgnoreCase(name, "WEEKDAY") and name.len == 7) {
+        // cannot have swallowed it; WEEKDAYW (no days) is invalid. WEEKDAYS17W
+        // is the same interval.
+        if (std.ascii.eqlIgnoreCase(name, "WEEKDAY") or std.ascii.eqlIgnoreCase(name, "WEEKDAYS")) {
             var j = i;
             while (j < s.len and std.ascii.isDigit(s[j])) j += 1;
             if (j < s.len and (s[j] == 'w' or s[j] == 'W')) {
@@ -4964,12 +5008,17 @@ pub const Iv = struct {
                 if (m == 0x7F) return null; // no working day left
                 iv.wkend = m;
                 i = j + 1;
-                name = s[0..7];
+                name = "WEEKDAY";
             }
         }
-        iv.base = for (iv_names) |e| {
-            if (std.ascii.eqlIgnoreCase(name, e.n)) break e.b;
-        } else return null;
+        if (retailName(name)) |r| {
+            iv.base = r.base;
+            iv.retail = r.pattern;
+        } else {
+            iv.base = for (iv_names) |e| {
+                if (std.ascii.eqlIgnoreCase(name, e.n)) break e.b;
+            } else return null;
+        }
         var j = i;
         while (j < s.len and std.ascii.isDigit(s[j])) j += 1;
         if (j > i) iv.mult = ivCount(s[i..j]) orelse return null;
@@ -4981,19 +5030,14 @@ pub const Iv = struct {
         }
         if (j != s.len) return null;
         const shift_units: i64 = switch (iv.base) {
-            .year => 12,
+            .year, .retail_year => 12,
             .semiyear => 6,
-            .qtr => 3,
-            .week, .weekw, .weekv => 7,
+            .qtr, .retail_qtr => 3,
+            .week, .weekv => 7,
             .yearv => 52,
-            // ponytail: QTRV is not an interval name in SAS 9.4 M9 at all; the
-            // existing unshifted model is kept, a shift index stays invalid.
-            .qtrv => 0,
             else => 1,
         };
-        if (iv.base == .qtrv) {
-            if (iv.shift != 1) return null;
-        } else if (iv.shift > shift_units * iv.mult) return null;
+        if (iv.shift > shift_units * iv.mult) return null;
         return iv;
     }
 
@@ -5006,18 +5050,18 @@ pub const Iv = struct {
         };
     }
 
-    /// YEARV/QTRV are built from ISO years, not from a fixed unit sequence.
+    /// YEARV is built from ISO years, not from a fixed unit sequence.
     fn isoBased(self: Iv) bool {
-        return self.base == .yearv or self.base == .qtrv;
+        return self.base == .yearv;
     }
 
     /// Units per interval.
     fn span(self: Iv) i64 {
         return self.mult * @as(i64, switch (self.base) {
-            .year => 12,
+            .year, .retail_year => 12,
             .semiyear => 6,
-            .qtr => 3,
-            .week, .weekw, .weekv => 7,
+            .qtr, .retail_qtr => 3,
+            .week, .weekv => 7,
             else => 1,
         });
     }
@@ -5027,7 +5071,6 @@ pub const Iv = struct {
     fn origin(self: Iv) i64 {
         return self.shift - 1 + @as(i64, switch (self.base) {
             .week => -5,
-            .weekw => -6,
             .weekv => -4,
             else => 0,
         });
@@ -5035,8 +5078,15 @@ pub const Iv = struct {
 
     fn unitOf(self: Iv, d: i64) i64 {
         switch (self.base) {
-            .day, .week, .weekw, .weekv => return d,
+            .day, .week, .weekv => return d,
             .weekday => return weekdayBucket(d, self.wkend) - weekdayBucket(0, self.wkend),
+            .retail_year, .retail_qtr, .retail_month => {
+                const iy = isoYearOf(d);
+                const w = @divFloor(d - isoYearStart(iy), 7);
+                var m: i64 = 11;
+                while (retail_weeks[self.retail][@intCast(m)] > w) m -= 1;
+                return (iy - 1960) * 12 + m;
+            },
             else => {},
         }
         const c = civilFromSas(d);
@@ -5052,9 +5102,13 @@ pub const Iv = struct {
     /// (keeps the calendar arithmetic from overflowing on absurd increments).
     fn unitFirst(self: Iv, u: i64) ?i64 {
         const per_month: i64 = switch (self.base) {
-            .day, .week, .weekw, .weekv, .weekday => {
+            .day, .week, .weekv, .weekday => {
                 if (u < -10_000_000 or u > 10_000_000) return null;
                 return if (self.base == .weekday) weekdayBucketFirst(u + weekdayBucket(0, self.wkend), self.wkend) else u;
+            },
+            .retail_year, .retail_qtr, .retail_month => {
+                if (u < -400_000 or u > 400_000) return null;
+                return isoYearStart(1960 + @divFloor(u, 12)) + 7 * retail_weeks[self.retail][@intCast(@mod(u, 12))];
             },
             .semimonth => 2,
             .tenday => 3,
@@ -5077,10 +5131,6 @@ pub const Iv = struct {
                 // starts with the second ISO year, not 53 weeks into the first
                 return isoYearStart(1960 + m + @divFloor(self.shift - 1, 52)) + 7 * @mod(self.shift - 1, 52);
             },
-            .qtrv => {
-                if (m < -120_000 or m > 120_000) return null;
-                return isoYearStart(@divFloor(m, 4)) + @mod(m, 4) * 91; // 13-week quarters
-            },
             else => {},
         }
         const u = std.math.mul(i64, b, self.span()) catch return null;
@@ -5095,11 +5145,6 @@ pub const Iv = struct {
                 while (self.first(b).? > d) b -= 1; // the shift can move d into a neighbour
                 while (self.first(b + 1).? <= d) b += 1;
                 return b;
-            },
-            .qtrv => { // a 53rd week lands in the fourth quarter
-                const iy = isoYearOf(d);
-                const q = @min(@divFloor(@divFloor(d - isoYearStart(iy), 7), 13), 3);
-                return @divFloor(iy * 4 + q, self.mult);
             },
             else => return @divFloor(self.unitOf(d) - self.origin(), self.span()),
         }
@@ -5552,7 +5597,8 @@ test "GAP-weekufn: WEEKU()/WEEKW() stay LOUD — SAS 9.4 has no such FUNCTIONS" 
     // Also names WEEKUw./WEEKWw. only as FORMATS and INFORMATS, and the WEEK
     // entry is followed directly by WEEKDAY (full-dictionary scan: zero function
     // hits). The U/W week-numbering rules exist as WEEK(date,'U'/'W')
-    // (numfns.zig) and as the INTCK/INTNX WEEKU/WEEKW intervals (GAP-weekuw).
+    // (numfns.zig). (WEEKU/WEEKW are not INTCK/INTNX interval names either:
+    // SAS 9.4 M9 rejects them, BUG-intervalnames.)
     // Implementing standalone functions would be a SILENT SUPERSET — a typo then
     // computes a plausible number where real SAS errors "The function WEEKU is
     // unknown" (the NEGPAREN-informat class, NOTE-informatlow-tick245 #14). Pin
@@ -8449,4 +8495,29 @@ test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-041)" {
     const p5 = mk.pairs(10, .{ @floatFromInt(d2000), 4, @floatFromInt(sasDate(2001, 1, 1)), 4.25, @floatFromInt(sasDate(2002, 1, 1)), 4.5, @floatFromInt(sasDate(2003, 1, 1)), 4.75, @floatFromInt(sasDate(2004, 1, 1)), 5 });
     const b5 = try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &p5);
     try t.expect(@abs(b5 - 8665.5059376) < 0.31 and @abs(b5 - 8665.5059376) > 0.29);
+}
+
+test "BUG-intervalnames: the interval names SAS 9.4 M9 takes, and the retail calendars" {
+    // every expected value is a SAS 9.4 M9 result (tests/corpus/intnx_interval_names)
+    for ([_][]const u8{ "months", "MONTHLY", "mon", "days", "daily", "weeks", "weekly", "years", "yearly", "annual", "annually", "yr", "qtrs", "quarters", "quarterly", "qtrly", "semiyears", "semiannual", "semiyearly", "semimonths", "semimonthly", "semimon", "hours", "hourly", "hr", "minutes", "min", "seconds", "sec", "weekdays17w", "weekdays3", "months2", "weekly2.3", "week53", "dtmon", "dtr445yr", "r445yr", "R454QTR", "r544mon", "r445yr.12", "r445qtr2.6", "r445mon3" }) |s_|
+        try t.expect(Iv.parse(s_) != null);
+    for ([_][]const u8{ "weeku", "weekw", "qtrv", "dtweeku", "mo", "wk", "tendays", "biweekly", "bimonthly", "fortnight", "decade", "monthl", "month2s", "monthly.2", "yearvs", "m", "obs", "secondly", "r445mon.2", "r445qtr.4", "r445yr.13", "r455mon", "r445", "r445wk" }) |s_|
+        try t.expect(Iv.parse(s_) == null);
+    try t.expect(validInterval("mon th")); // INTTEST reads the first word
+    const d: f64 = 21929; // 15JAN2020
+    try t.expectEqual(@as(f64, 21946), try intnxValue("monthly", d, 1, .begin));
+    try t.expectEqual(@as(f64, 22281), try intnxValue("annual", d, 1, .begin));
+    try t.expectEqual(@as(f64, 2), try intckValue("mon", d, 22000, false));
+    // retail: the ISO year 2020 starts 30DEC2019 (21913); 4-4-5 months
+    try t.expectEqual(@as(f64, 21913), try intnxValue("r445yr", d, 0, .begin));
+    try t.expectEqual(@as(f64, 22283), try intnxValue("r445yr", d, 0, .end)); // 53 weeks
+    try t.expectEqual(@as(f64, 21941), try intnxValue("r445mon", d, 1, .begin));
+    try t.expectEqual(@as(f64, 21948), try intnxValue("r544mon", d, 1, .begin));
+    try t.expectEqual(@as(f64, 22004), try intnxValue("r445qtr", d, 1, .begin));
+    try t.expectEqual(@as(f64, 22242), try intnxValue("r445mon", 22283, 0, .begin)); // week 53 joins the last month
+    try t.expectEqual(@as(f64, 22032), try intnxValue("r445yr.5", d, 1, .begin)); // year from the fifth retail month
+    try t.expectEqual(@as(f64, 22300), try intnxValue("r445yr.5", d, 1, .same));
+    try t.expectEqual(@as(f64, -130), try intnxValue("r445qtr2.3", 0, 0, .begin));
+    try t.expectEqual(@as(f64, 14), try intckValue("r445mon", d, 22355, false));
+    try t.expectEqual(@as(f64, 13), try intckValue("r445mon", d, 22355, true));
 }
