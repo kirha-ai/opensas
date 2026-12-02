@@ -305,6 +305,15 @@ fn estimate(value: f64, variance: f64, alpha: f64) Estimate {
     const d = -fns.distQuantile(.normal, alpha / 2, &.{}).? * @sqrt(@max(0, variance));
     return .{ .value = value, .variance = @max(0, variance), .lower = value - d, .upper = value + d };
 }
+/// As `estimate`, with the limits kept within [-1, 1]: SAS 9.4 M9 does so for
+/// the kappa, weighted kappa, PABAK and AC1 coefficients of a table (listing
+/// and OUTPUT data set), not for the overall kappa across strata.
+fn agreementEstimate(value: f64, variance: f64, alpha: f64) Estimate {
+    var e = estimate(value, variance, alpha);
+    e.lower = @max(-1, e.lower);
+    e.upper = @min(1, e.upper);
+    return e;
+}
 pub const KappaWeight = enum { simple, cicchetti_allison, fleiss_cohen };
 pub const AgreementWeights = struct { values: []f64, valid: bool };
 /// Preserve the computed matrix for PRINTKWTS even when SAS rejects its range.
@@ -378,7 +387,7 @@ pub fn kappa(a: std.mem.Allocator, m: Matrix, kind: KappaWeight, alpha: f64, nul
     v = @max(0, v - sq(kap - pe * (1 - kap))) / (n * sq(1 - pe));
     v0 = @max(0, v0 - pe * pe) / (n * sq(1 - pe));
     const test_variance = if (null_value == 0) v0 else v;
-    return .{ .coefficient = estimate(kap, v, alpha), .null_variance = v0, .test_result = if (test_variance > 0) normal(kap, (kap - null_value) / @sqrt(test_variance)) else null, .observed = po, .expected = pe };
+    return .{ .coefficient = agreementEstimate(kap, v, alpha), .null_variance = v0, .test_result = if (test_variance > 0) normal(kap, (kap - null_value) / @sqrt(test_variance)) else null, .observed = po, .expected = pe };
 }
 
 pub const Pooled = struct { coefficient: Estimate, homogeneity: ?Chi, strata: usize };
@@ -817,8 +826,8 @@ pub fn agreementDetails(a: std.mem.Allocator, m: Matrix, alpha: f64) Error!?Agre
         .bn = if (pe > 0) diagonal_sq / pe else null,
         .prevalence = if (m.rows == 2) @abs(m.counts[0] - m.counts[3]) / n else null,
         .bias = if (m.rows == 2) @abs(m.counts[1] - m.counts[2]) / n else null,
-        .pabak = estimate((po - 1 / r) / (1 - 1 / r), sq(r / (r - 1)) * po * (1 - po) / n, alpha),
-        .ac1 = if (ac_expected < 1) estimate(ac, @max(0, gradient_sq - sq(mean_gradient)) / n, alpha) else null,
+        .pabak = agreementEstimate((po - 1 / r) / (1 - 1 / r), sq(r / (r - 1)) * po * (1 - po) / n, alpha),
+        .ac1 = if (ac_expected < 1) agreementEstimate(ac, @max(0, gradient_sq - sq(mean_gradient)) / n, alpha) else null,
     };
 }
 
