@@ -3325,7 +3325,7 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
         return;
     };
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-transposeinputopts)
-    // No OUT=: SAS 9.4 writes DATAn (run: DATA3 after a RANK and a STANDARD).
+    // No OUT=: SAS 9.4 writes DATAn (DATA3 after a RANK and a STANDARD).
     const oname = out_name orelse try lib.nextDataN();
 
     var byIdx: std.ArrayList(usize) = .empty;
