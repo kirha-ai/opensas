@@ -199,11 +199,23 @@ fn ruler(a: A, out: *std.ArrayList(u8), width: usize) !void {
 
 /// Largest row count the plots may use. PLOTSIZE=n (at least 8) leaves three
 /// lines for the heading and axis; the default is half the sample size, kept
-/// between 10 and 27. A page shorter than the plots lowers it to PAGESIZE - 7.
-fn rowLimit(n: usize, plotsize: ?usize, pagesize: usize) usize {
-    var rows: usize = if (plotsize) |size| @max(size, 8) - 3 else std.math.clamp(n / 2, 10, 27);
-    if (pagesize != 0) rows = @min(rows, @max(pagesize, 15) - 7);
-    return rows;
+/// between 10 and 27. A page with fewer free lines (`pageRows`) lowers it.
+fn rowLimit(n: usize, plotsize: ?usize, page_rows: ?usize) usize {
+    const rows: usize = if (plotsize) |size| @max(size, 8) - 3 else std.math.clamp(n / 2, 10, 27);
+    return if (page_rows) |free| @min(rows, free) else rows;
+}
+
+/// Lines of a page left for the plot rows, null when fewer than seven: SAS
+/// then drops the titles with a WARNING. `titles` and `footnotes` are the
+/// highest TITLEn and FOOTNOTEn in effect (unset lower ones print blank).
+/// A page holds, besides the rows: five lines of its own, the titles and a
+/// blank line, two BY lines (whatever the number of BY variables), and a
+/// blank line and the footnotes. SAS 9.4M9, PAGESIZE 15..46 with 0-3 titles,
+/// 0-9 footnotes, 0-2 BY variables, alone and combined.
+fn pageRows(pagesize: usize, titles: usize, footnotes: usize, by: bool) ?usize {
+    const used = 5 + (if (titles > 0) titles + 1 else 0) + (if (by) @as(usize, 2) else 0) + (if (footnotes > 0) footnotes + 1 else 0);
+    const page = @max(pagesize, 15);
+    return if (page < used + 7) null else page - used;
 }
 
 pub const Unsupported = enum { tiny_scale, magnitude };
@@ -211,16 +223,16 @@ pub const Unsupported = enum { tiny_scale, magnitude };
 pub const Panel = union(enum) {
     /// A single value or a constant sample: SAS creates no Plots table.
     none,
-    text: []const u8,
+    text: struct { bytes: []const u8, rows: usize },
     unsupported: Unsupported,
 };
 
 /// The legacy line printer panel, each line ending in a newline.
-pub fn linePrinter(a: A, sample: Sample, linesize: usize, pagesize: usize, plotsize: ?usize) !Panel {
+pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plotsize: ?usize) !Panel {
     if (!sample.drawable()) return .none;
     const x = sample.sorted;
     const n = x.len;
-    const scale = Scale.choose(x[n - 1] - x[0], rowLimit(n, plotsize, pagesize));
+    const scale = Scale.choose(x[n - 1] - x[0], rowLimit(n, plotsize, page_rows));
     // SAS 9.4M9 collapses the probability plot of a 1E-15-scale sample into
     // one row; the scale at which that starts is not established.
     if (scale.step < 1e-8) return .{ .unsupported = .tiny_scale };
@@ -428,7 +440,7 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, pagesize: usize, plots
             try out.append(a, '\n');
         }
     }
-    return .{ .text = out.items };
+    return .{ .text = .{ .bytes = out.items, .rows = count } };
 }
 
 // ---- ODS Graphics panel ----
@@ -656,7 +668,7 @@ pub const BoxRecord = struct { column: usize, by_number: usize, sample: Sample }
 
 /// Emit the PLOTS panel of one analysis cell after its tables: an SVG when
 /// ODS Graphics delivers to a plot consumer, else the line printer panel.
-pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_listing.zig").Tables, request: Request, column: Column, column_index: usize, sample: Sample, weighted: bool, class_path: []const u8, boxes: ?*std.ArrayList(BoxRecord)) diag.Error!void {
+pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_listing.zig").Tables, request: Request, column: Column, column_index: usize, sample: Sample, weighted: bool, class_path: []const u8, class_count: usize, boxes: ?*std.ArrayList(BoxRecord)) diag.Error!void {
     const a = cx.arena;
     if (!request.requested or sample.sorted.len == 0) return;
     if (boxes) |list| if (request.by_number) |number| if (!weighted) try list.append(a, .{ .column = column_index, .by_number = number, .sample = sample });
@@ -677,25 +689,35 @@ pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_
     }
     const linesize = if (@import("../io.zig").global_linesize == 0) 132 else @import("../io.zig").global_linesize;
     const pagesize = @import("../io.zig").global_pagesize;
-    // A page under 40 lines shortens the plots: by PAGESIZE - 7 for a plain
-    // step (PAGESIZE 15..45 verified, whatever the number of titles). BY
-    // lines and footnotes shorten them further by amounts seen once each.
-    if (pagesize != 0 and pagesize < 40) {
-        const footnotes = if (cx.page_titles) |page| for (page.footnotes) |note| {
-            if (note != null) break true;
-        } else false else false;
-        if (request.by_number != null or class_path.len > 0 or footnotes)
-            return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: line printer plots with PAGESIZE below 40 are not supported with BY, CLASS or FOOTNOTE", .{});
+    var page_rows: ?usize = null;
+    if (pagesize != 0) {
+        var titles: usize = 0;
+        var footnotes: usize = 0;
+        if (cx.page_titles) |page| {
+            for (page.titles, 1..) |title, n| if (title != null) {
+                titles = n;
+            };
+            for (page.footnotes, 1..) |note, n| if (note != null) {
+                footnotes = n;
+            };
+        }
+        page_rows = pageRows(pagesize, titles, footnotes, request.by_number != null) orelse
+            return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: PAGESIZE={d} leaves fewer than seven lines for the line printer plots beside the titles, footnotes and BY line, which is not supported", .{pagesize});
     }
-    switch (try linePrinter(a, sample, linesize, pagesize, request.plotsize)) {
+    switch (try linePrinter(a, sample, linesize, page_rows, request.plotsize)) {
         .none => {},
         .unsupported => |why| return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: line printer plots for {s} are not supported for {s}", .{ column.name, switch (why) {
             .tiny_scale => "a range below 1E-7",
             .magnitude => "values this large relative to their range",
         } }),
         .text => |text| {
+            // CLASS does not shorten the plot: each CLASS variable adds a
+            // line above it, and SAS breaks the page inside a plot that no
+            // longer fits (SAS 9.4M9, one and two CLASS variables).
+            if (page_rows) |free| if (text.rows + class_count > free)
+                return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the line printer plots of {s} need a page break (PAGESIZE={d} with CLASS), which is not supported; specify a longer page or enable ODS Graphics", .{ column.name, pagesize });
             try out.append(a, '\n');
-            try out.appendSlice(a, text);
+            try out.appendSlice(a, text.bytes);
             if (listing.selection) |selection| if (selection.trace) |trace|
                 try trace.plainLine(try std.fmt.allocPrint(a, "Output Added:\n-------------\nName:       Plots\nLabel:      Plots\nData Name:  BatchOutput\nPath:       {s}\n-------------", .{path}));
         },
@@ -929,7 +951,7 @@ test "line printer panel reproduces SAS 9.4M9 stem, box and probability plots" {
     const a = arena.allocator();
     // SAS 9.4M9: proc univariate plots; var x; with x = 1..8, LINESIZE=96.
     const x = [_]f64{ 1, 2, 3, 4, 5, 6, 7, 8 };
-    const got = try linePrinter(a, .{ .sorted = &x, .mean = 4.5, .std_dev = 2.4494897427831779, .q1 = 2.5, .median = 4.5, .q3 = 6.5 }, 96, 60, null);
+    const got = try linePrinter(a, .{ .sorted = &x, .mean = 4.5, .std_dev = 2.4494897427831779, .q1 = 2.5, .median = 4.5, .q3 = 6.5 }, 96, null, null);
     try std.testing.expectEqualStrings(
         \\   Stem Leaf                     #  Boxplot
         \\      8 0                        1     |
@@ -955,9 +977,9 @@ test "line printer panel reproduces SAS 9.4M9 stem, box and probability plots" {
         \\         +----+----+----+----+----+----+----+----+----+----+
         \\             -2        -1         0        +1        +2
         \\
-    , got.text);
+    , got.text.bytes);
     // A single value and a constant sample create no Plots table.
-    try std.testing.expect(try linePrinter(a, .{ .sorted = &.{ 5, 5, 5 }, .mean = 5, .std_dev = 0, .q1 = 5, .median = 5, .q3 = 5 }, 96, 60, null) == .none);
+    try std.testing.expect(try linePrinter(a, .{ .sorted = &.{ 5, 5, 5 }, .mean = 5, .std_dev = 0, .q1 = 5, .median = 5, .q3 = 5 }, 96, null, null) == .none);
 }
 
 test "tick spacing follows the observed SAS label rule" {
@@ -967,11 +989,17 @@ test "tick spacing follows the observed SAS label rule" {
 }
 
 test "row limit follows PLOTSIZE, sample size and page size" {
-    try std.testing.expectEqual(@as(usize, 10), rowLimit(8, null, 0));
-    try std.testing.expectEqual(@as(usize, 22), rowLimit(45, null, 0));
-    try std.testing.expectEqual(@as(usize, 27), rowLimit(1000, null, 0));
-    try std.testing.expectEqual(@as(usize, 5), rowLimit(1000, 3, 0));
-    try std.testing.expectEqual(@as(usize, 17), rowLimit(10, 20, 0));
-    try std.testing.expectEqual(@as(usize, 23), rowLimit(100, 50, 30));
-    try std.testing.expectEqual(@as(usize, 13), rowLimit(100, null, 20));
+    try std.testing.expectEqual(@as(usize, 10), rowLimit(8, null, null));
+    try std.testing.expectEqual(@as(usize, 22), rowLimit(45, null, null));
+    try std.testing.expectEqual(@as(usize, 27), rowLimit(1000, null, null));
+    try std.testing.expectEqual(@as(usize, 5), rowLimit(1000, 3, null));
+    try std.testing.expectEqual(@as(usize, 17), rowLimit(10, 20, null));
+    try std.testing.expectEqual(@as(usize, 23), rowLimit(100, 50, pageRows(30, 1, 0, false)));
+    try std.testing.expectEqual(@as(usize, 13), rowLimit(100, null, pageRows(20, 1, 0, false)));
+    // SAS 9.4M9: a second title, a BY line and footnotes each take lines.
+    try std.testing.expectEqual(@as(?usize, 12), pageRows(20, 2, 0, false));
+    try std.testing.expectEqual(@as(?usize, 8), pageRows(23, 0, 9, false));
+    try std.testing.expectEqual(@as(?usize, 8), pageRows(21, 2, 2, true));
+    try std.testing.expectEqual(@as(?usize, null), pageRows(20, 2, 2, true));
+    try std.testing.expectEqual(@as(?usize, 7), pageRows(16, 1, 0, true));
 }

@@ -5300,7 +5300,7 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
             try class_path.append(arena, '.');
             try class_path.appendSlice(arena, try @import("ods_listing.zig").pathPart(arena, std.mem.trim(u8, level, " ")));
         };
-        try @import("stat/univ_summary_plots.zig").emit(cx, out, opts.listing, extra.plots, ds.columns.items[col], col, .{ .sorted = vals, .mean = s.mean, .std_dev = s.std, .q1 = q1, .median = med, .q3 = q3 }, wcol != null, class_path.items, extra.plot_boxes);
+        try @import("stat/univ_summary_plots.zig").emit(cx, out, opts.listing, extra.plots, ds.columns.items[col], col, .{ .sorted = vals, .mean = s.mean, .std_dev = s.std, .q1 = q1, .median = med, .q3 = q3 }, wcol != null, class_path.items, classcols.len, extra.plot_boxes);
     }
     if (out.items.len == first) out.shrinkRetainingCapacity(head);
 }
