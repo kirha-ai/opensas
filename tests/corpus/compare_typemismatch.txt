@@ -59,9 +59,9 @@
     id=2  v: base=20 compare=50
 
   NOTE: 2 unequal values found across 1 variable(s).
-Obs   id     v   _TYPE_   _OBS_
+Obs   _TYPE_    _OBS_   id     v
 
-  1    1    -3   DIF          1
-  2    1   -30   PCT          1
-  3    2    30   DIF          2
-  4    2   150   PCT          2
+  1   DIF           1    1    -3
+  2   PERCENT       1    1   -30
+  3   DIF           2    2    30
+  4   PERCENT       2    2   150
