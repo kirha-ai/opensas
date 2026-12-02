@@ -248,7 +248,10 @@ fn applyItemMods(cols: *std.ArrayList(OutCol), it: Item) void {
 /// TRANWRD/IFC/QUOTE are 200; COALESCE is its longest argument; PUT and
 /// INPUT with an explicit width are that width (`put(x,5.1)` 5,
 /// `input(c,$2.)` 2); a CASE is its longest result. `prior` holds the output
-/// columns built so far, for `calculated alias`.
+/// columns built so far, for `calculated alias`. Never guess a length from
+/// the stored values for another shape: a recorded length truncates, an
+/// unrecorded one only makes COMPARE warn (bit 16). Rule and the other
+/// producers: `copyColAttrs` (src/proc.zig).
 fn sqlExprLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
     if (toks.len == 0) return null;
     // a `||` chain at depth 0: the sum of its operands
@@ -1061,7 +1064,7 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
             // (D-024: main arms/spends it around steps, so here it reads as this
             // step's own errors) — not a new gate.
             // An empty result prints nothing, not even the titles; SAS 9.4
-            // writes "NOTE: No rows were selected." instead (2026-12-02).
+            // writes "NOTE: No rows were selected." instead.
             if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors() and res.rows.len == 0) {
                 try diags.note(0, "No rows were selected.", .{});
             } else if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors()) {
@@ -1144,7 +1147,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 // BUG-sqlbareconstraintaccept: it now differs in exactly ONE way, and
                 // real SAS forces that — ALTER TABLE ADD accepts the clause with or
                 // without a name (bare, SAS auto-names it `_PK0001_`; oracle probes
-                // p14/p16 2026-11-01: `alter table t add primary key(id)` logs
+                // p14/p16: `alter table t add primary key(id)` logs
                 // "Table WORK.T16 has been modified", DESCRIBE TABLE lists
                 // `_PK0001_ Primary Key id`, and a dup INSERT is then refused),
                 // whereas CREATE TABLE requires the name. So ALTER keeps the lenient
@@ -1169,7 +1172,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 // keyword nested in an inline CHECK predicate silently decided the
                 // ADDed column's type: on a table with a column called `char`,
                 // `alter table t add flag num check(char = 1)` made `flag` CHARACTER.
-                // Real SAS makes it NUMERIC — oracle r1/r3, 2026-11-01: SAS accepts
+                // Real SAS makes it NUMERIC — oracle r1/r3: SAS accepts
                 // the statement with no ERROR and `select flag, flag + 1` prints
                 // 3.5 / 4.5 with no character-to-numeric conversion NOTE, whereas
                 // opensas emitted that NOTE. A wrong column TYPE at exit 0 is the
@@ -1462,7 +1465,7 @@ const TypeRegion = struct {
 /// table-level constraint back in as a column (`create table t (x num,
 /// check(num >= 0))` exited 0 printing `x check`), and in ALTER it silently typed
 /// the ADDed column from the predicate (`add flag num check(char = 1)` made `flag`
-/// CHARACTER; real SAS makes it numeric — oracle r1/r3, 2026-11-01). A datatype is
+/// CHARACTER; real SAS makes it numeric — oracle r1/r3). A datatype is
 /// only a datatype in the column-definition position, and nothing inside `(…)` —
 /// a predicate, a `char(n)` width, a `(p,s)` scale, a constraint's column list — is
 /// ever in it. Callers that need the POSITION too compare `first_kw` to `start`.
@@ -1585,7 +1588,7 @@ fn parseColumnOrConstraint(arena: std.mem.Allocator, diags: *diag.Diagnostics, d
     }
     // No data type at all → this item is not a legal column def, which is exactly
     // how real SAS 9.4 REJECTS an unnamed table-level constraint clause
-    // (BUG-sqlbareconstraintaccept). Oracle, 2026-11-01, /tmp probes: each of
+    // (BUG-sqlbareconstraintaccept). Oracle, /tmp probes: each of
     //   create table t (id num, primary key(id));        -- probe p1
     //   create table t (age num, check (age >= 18));     -- p5
     //   create table t (k num, unique(k));               -- p8
@@ -1611,7 +1614,7 @@ fn parseColumnOrConstraint(arena: std.mem.Allocator, diags: *diag.Diagnostics, d
     // item" to "no type in the COLUMN-DEFINITION POSITION" (index 1, depth 0) — the
     // flat-span version had a hole for every clause whose parenthesized body can
     // mention a type keyword. Second oracle round, real SAS 9.4 on this box,
-    // 2026-11-01, /tmp/dev1probe2 — ALL of these log the SAME 22-322 + 76-322 and
+    // /tmp/dev1probe2 — ALL of these log the SAME 22-322 + 76-322 and
     // `ERROR: File WORK.<t>.DATA does not exist.`, i.e. no table, step NOEXEC:
     //   q1  create table t (x num, check(num >= 0));          -- the ticket's repro
     //   q2  create table t (x num, check(date is not null));   -- nested `not` too
@@ -3002,7 +3005,7 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
         g_select_rows = if (res) |r| r.rows.len else 0;
         if (q.into.len > 0) { // SELECT … INTO :mac — bind macro vars
             // BUG-sqlintoprint: INTO does not suppress the listing; only
-            // NOPRINT does. SAS 9.4 (2026-12-02) prints the ordinary query
+            // NOPRINT does. SAS 9.4 prints the ordinary query
             // result for one target, several targets, a range, SEPARATED BY
             // and fewer targets than columns alike, and nothing under
             // NOPRINT. The caller prints `res` unless NOPRINT is in effect.
@@ -6791,7 +6794,7 @@ fn feedbackEcho(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]const u8 {
 
 /// The heading of a listing column: its label when it has a nonblank one —
 /// its own `label=` or the one inherited from the source variable, also under
-/// an `as` alias — else its name. SAS 9.4 (2026-12-02): with id labelled
+/// an `as` alias — else its name. SAS 9.4: with id labelled
 /// 'Subject ID', `select id as k` is headed Subject ID; `label=' '` gives the
 /// name back.
 /// ponytail: SAS breaks a long label over several heading lines within the
@@ -9729,7 +9732,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
     // loud. Asserted through the CAPTURED diagnostics reporter (CLAUDE.md): no process
     // is spawned, so a green run stays quiet.
     //
-    // Oracle, real SAS 9.4, 2026-11-01, /tmp probes — the whole rule in one table:
+    // Oracle, real SAS 9.4, /tmp probes — the whole rule in one table:
     //   p1  create table t (id num, primary key(id));                     ERROR 22-322
     //   p5  create table t (age num, check (age >= 18));                  ERROR 22-322
     //   p8  create table t (k num, unique(k));                            ERROR 22-322
@@ -9755,7 +9758,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
     // keywords anywhere in the item's flat token span, so a bare clause whose own
     // predicate happened to mention one slipped through and was accepted as a column
     // (`create table t (x num, check(num >= 0))` exited 0 printing `x  check`). The
-    // q-numbered cases below are the second oracle round, 2026-11-01, that settled
+    // q-numbered cases below are the second oracle round, that settled
     // the refined boundary; every p-number above still holds unchanged.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -9774,7 +9777,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
         // BUG-sqlbarechecktypebypass — the hole this guard had: a type keyword
         // NESTED in the clause's own parentheses used to satisfy it, so each of
         // these was accepted as a column and the program exited 0. Second oracle
-        // round, real SAS 9.4, 2026-11-01, /tmp/dev1probe2: ALL eight log the same
+        // round, real SAS 9.4, /tmp/dev1probe2: ALL eight log the same
         // 22-322 (+76-322, or +200-322/202-322 for the two misplaced-type forms)
         // and `ERROR: File WORK.<t>.DATA does not exist.`
         .{ "qck", "proc sql; create table qck (x num, check(num >= 0)); select * from qck; quit;" }, // q1
@@ -9867,8 +9870,8 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
 
     // (2b) BUG-sqlbarechecktypebypass must not swing the other way: narrowing the
     // guard to the column-definition position may NOT start rejecting a type keyword
-    // that legitimately appears somewhere else in a legal item. Oracle q7/q9,
-    // 2026-11-01: both are created with no ERROR.
+    // that legitimately appears somewhere else in a legal item. Oracle q7/q9:
+    // both are created with no ERROR.
     {
         var d = diag.Diagnostics.init(a);
         var lib = Library.init(a);
@@ -9916,7 +9919,7 @@ test "BUG-sqlbareconstraintaccept + BUG-sqlbarechecktypebypass: CREATE TABLE rej
     // type scan swept the whole ADD item, so a `char` nested in an inline CHECK
     // predicate typed the new column: on a table whose column is called `char`,
     // `alter table ap2 add flag num check(char = 1)` produced a CHARACTER `flag`.
-    // Oracle r1/r3, real SAS 9.4, 2026-11-01: SAS accepts the statement with no
+    // Oracle r1/r3, real SAS 9.4: SAS accepts the statement with no
     // ERROR and the column is NUMERIC (`select flag, flag + 1` → 3.5 / 4.5, and
     // SAS logs no character-to-numeric conversion NOTE; opensas did).
     {
@@ -11087,7 +11090,7 @@ test "BUG-sqlreportnotgated: an erroring SELECT prints NO listing (real SAS prin
 
     // The reproducer: per-row eval catches the lag() failure as Value.missing
     // while diags records the ERROR — report() must not print the fabricated
-    // table. Oracle (real SAS 9.4, 2026-10-31): NO listing at all, 3 ERROR
+    // table. Oracle (real SAS 9.4): NO listing at all, 3 ERROR
     // lines, the step stops.
     out.clearRetainingCapacity();
     var d2 = diag.Diagnostics.init(a);
@@ -11110,7 +11113,7 @@ test "BUG-sqlreportnotgated: an erroring SELECT prints NO listing (real SAS prin
 }
 
 test "GH#64 ISS-sqlintomod: INTO modifier misuse is a syntax ERROR that halts the step" {
-    // Oracle, real SAS 9.4 (2026-11-30), one PROC SQL per case: every one logs
+    // Oracle, real SAS 9.4, one PROC SQL per case: every one logs
     // ERROR 22-322 (79-322 for the two missing-colon forms), binds NOTHING, and
     // sets NOEXEC so the following statement of the step never runs —
     //   :a1-:a2 trimmed            expecting one of: ',', FROM, NOTRIM

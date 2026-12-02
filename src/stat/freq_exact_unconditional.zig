@@ -604,6 +604,8 @@ const reentry_tie_width = 1e-7;
 /// (1.4793), 2 5 / 4 0 upper .926385 (.8686), 2 0 / 1 5 lower .762829
 /// (1.0000). SCORE, alpha=.1: 5 8 / 0 13 lower 1.549905 (2.0216),
 /// 0 1 / 2 4 upper 6.795448 (5.7904).
+/// Where M9 stops at an inner boundary, do NOT "fix" that by shortening the
+/// scan. Check: tests/corpus/stat_freq_exact_*_outermost.sas.
 ///
 /// The risk difference has the same defect and the same scan (4 3 / 0 2,
 /// SCORE2, alpha=.2, lower: M9 -0.1019, nearest boundary 0.0000).

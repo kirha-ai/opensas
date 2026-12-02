@@ -7,7 +7,7 @@
 //! the same FREQ and CORR iterate, standard error and LR chi-square at every
 //! iteration (CONVERGE= sweeps, to 1e-15). Where rounding decides a step the
 //! two SAS procedures part from each other and from this code. The user
-//! accepted five such differences without a warning (D-035); none can be
+//! accepted five such differences without a warning; none can be
 //! reproduced short of copying the SAS arithmetic bit for bit:
 //!   1. the published value 1 - 10^-k on a separated table: k comes from
 //!      likelihood comparisons inside their own rounding (largest known
@@ -22,6 +22,16 @@
 //!      (up to 5e-4);
 //!   5. the SAS PROBBNRM failure for |h| below about 1e-13 with r near +/-1
 //!      (a margin split exactly 50/50): M9 then prints 1 - 1e-14.
+//!
+//! Rule (user rulings; policy: docs/decisions.md D-046). On a separated table
+//! PROC CORR POLYCHORIC and PROC FREQ PLCORR publish the value the iteration
+//! ends on (`publish_rounded_boundary`), with no warning. Still loud: a
+//! projection that reaches exactly +/-1, a step with no finite likelihood,
+//! ordinary nonconvergence. Do NOT fit the number of nines, a tolerance or a
+//! cell probability to any table.
+//! Check: tests/corpus/supplemental/stat_polychoric_boundary_published.sas,
+//! stat_freq_plcorr_boundary_published.sas; the "publishes the boundary value"
+//! tests of corr.zig and freq_tests.zig.
 const std = @import("std");
 const fns = @import("../functions.zig");
 const Error = @import("../diag.zig").Error;
@@ -81,7 +91,7 @@ pub const PolychoricOptions = struct {
     maxiter: usize = 200,
     alpha: f64 = 0.05,
     score_origin: ?[2]f64 = null,
-    /// D-035: PROC CORR and PROC FREQ publish a converged fit on a separated
+    /// Module header: PROC CORR and PROC FREQ publish a converged fit on a separated
     /// table even when rounding decided its last projected step. Without it
     /// the fit is reported as unresolved.
     publish_rounded_boundary: bool = false,
@@ -733,7 +743,7 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
     // When the specified limit is reached before convergence, CORR reports
     // ordinary nonconvergence. An unresolved likelihood retraction prevents
     // diagnosing an earlier numerical failure, and prevents publishing an
-    // estimate unless the caller accepts the rounded boundary value (D-035):
+    // estimate unless the caller accepts the rounded boundary value (module header):
     // then the converged iterate below is what the iteration produced.
     if (!converged or (unresolved_projection and !opts.publish_rounded_boundary)) return .{
         .coefficient = .{},

@@ -1,6 +1,6 @@
 # corpus assertions
 # Expected: SAS 9.4 M9 listing and log for this program. opensas adds its
-# "may differ from SAS 9.4" warning to every BETA(THETA=EST) request (D-036).
+# "may differ from SAS 9.4" warning to every BETA(THETA=EST) request (src/stat/univ_beta_threshold.zig header).
 row Mean Mu 0.576792
 row Std Dev Sigma 0.290906
 row-count 1 Fitted Normal Distribution for x

@@ -747,7 +747,7 @@ pub fn polychoric(a: std.mem.Allocator, input: CountMatrix, opts: PolychoricOpti
         .alpha = opts.alpha,
         .converge = opts.converge,
         .maxiter = opts.maxiter,
-        // D-035: like CORR, publish the converged value on a separated table.
+        // corr_polychoric.zig header: like CORR, publish the converged value on a separated table.
         .publish_rounded_boundary = true,
     });
     const se = fit.coefficient.ase orelse std.math.nan(f64);

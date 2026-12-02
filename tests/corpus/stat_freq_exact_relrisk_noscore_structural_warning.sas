@@ -1,4 +1,4 @@
-/* D-034: EXACT RELRISK(METHOD=NOSCORE) reports 0 and no upper limit when the
+/* Rule at src/stat/freq_exact_public.zig `warnRelRiskLimits`: EXACT RELRISK(METHOD=NOSCORE) reports 0 and no upper limit when the
    table with no events in either row is in the ordered tail. SAS 9.4 M9
    prints 3.990213986052E-6 for the lower limit of this invented table and
    no upper limit. The values stay as the manual defines them; the log says

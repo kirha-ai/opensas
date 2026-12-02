@@ -2401,7 +2401,7 @@ pub fn appendByLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     }
     try out.append(arena, '\n');
     // STAT-CENTER-001: SAS 9.4 prints the NOCENTER BY line flush left
-    // (PRINT, CANCORR runs, 2026-11-29). ponytail: the CENTER form (a dashed
+    // (PRINT, CANCORR runs). ponytail: the CENTER form (a dashed
     // rule across LINESIZE) is not modelled; it keeps the old centring.
     if (!io.global_center) {
         try out.appendSlice(arena, label.items);
@@ -2418,7 +2418,7 @@ test "STAT-CENTER-001 the NOCENTER BY line is flush left" {
     _ = try ds.addColumn("g", .num);
     const saved = io.global_center;
     defer io.global_center = saved;
-    // SAS 9.4 NOCENTER listings (oracle references, 2026-11-29 runs): `g=1`
+    // SAS 9.4 NOCENTER listings (oracle references, runs): `g=1`
     // at column 1 after one blank line.
     io.global_center = false;
     var out: std.ArrayList(u8) = .empty;
@@ -2995,6 +2995,17 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
 }
 
 /// Copy `src`'s length, label, format and informat onto `dst`.
+/// Output data set attributes follow SAS 9.4 M9 runs, not the stored values
+/// (GAP-sysinfometa, GAP-charlenunknown): PROC COMPARE reads label, type,
+/// format, informat and length (&SYSINFO bits), so a producer that drops one
+/// makes a comparison read lower than SAS. Pinned against SAS PROC CONTENTS
+/// OUT= for MEANS/SUMMARY OUTPUT, TRANSPOSE, RANK, APPEND, DATASETS MODIFY,
+/// the DATA step, ARRAY `$[w]` and CONTENTS OUT= itself; a step without OUT=
+/// writes WORK.DATAn. PROC SQL computed columns: `sqlExprLen` (src/sql.zig).
+/// Never guess a length from the stored values: a recorded length truncates.
+/// Unpinned producer shapes stay fail-loud.
+/// Check: tests/corpus/procout_attrs_*.sas, sql_computed_lengths.sas,
+/// array_char_lengths.sas, datan_no_out.sas, contents_out_columns.sas.
 fn copyColAttrs(dst: *Column, src: Column) void {
     dst.len = src.len;
     dst.label = src.label;
@@ -5025,8 +5036,11 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     if (overflow) |failure| cds.rows.items = cds.rows.items[0 .. failure.completed_rows + failure.failing_rows];
     // ANNOTATE= adds features to traditional graphs only (pp.302, 459). SAS
     // 9.4M9 requires the data set to exist and otherwise leaves it unused
-    // with ODS Graphics or without a plot statement; drawing the annotation
-    // on a traditional graph is not implemented.
+    // with ODS Graphics or without a plot statement (a missing data set is
+    // rc 1). With a traditional graph (ODS Graphics off, GOUT=) the step is a
+    // loud gap (rc 2). Do NOT draw the annotation: no reference for the
+    // annotate functions is in the tree and no SAS result could be checked.
+    // Check: tests/corpus/stat_graphics_univ_annotate*.sas.
     {
         var annotate_given = extra.annotate != null;
         if (extra.annotate) |name| if (lib.find(name) == null) return diags.fail(error.ParseError, 0, "File {s} does not exist", .{name});
@@ -6450,7 +6464,7 @@ fn contentsRouted(cx: ProcCtx, out: *std.ArrayList(u8), members: []const *Datase
     for (pos.other_paths) |p| if (sel.accepts(p))
         return failGap(cx.diags, 0, "ODS: listing the PROC CONTENTS object {s} is not implemented (only Position is)", .{p});
     if (!sel.accepts(pos.path)) return true; // e.g. SELECT NONE: nothing listed
-    // SAS 9.4M9 (dev3 probe, 2026-11-29): the POSITION option, with or
+    // SAS 9.4M9 (dev3 probe): the POSITION option, with or
     // without VARNUM, creates the same Position table as VARNUM.
     _ = position_opt;
     if (noprint or short or !varnum) {
@@ -7663,6 +7677,12 @@ fn compByRuns(arena: std.mem.Allocator, ds: *const Dataset, bycols: []const usiz
 /// A situation whose bits cannot be evaluated never publishes a smaller
 /// mask: either the step fails loud and &SYSINFO reads 32768, or (an
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
+/// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
+/// NOTSORTED, BY NOTSORTED, a BY variable missing from the comparison data
+/// set, OUT= with a character variable of unrecorded length. NOT changed: SAS
+/// resets &SYSINFO when the next step is read, opensas later; an unsorted BY
+/// leaves &SYSINFO 0 in SAS and 32768 here (never lower).
+/// Check: tests/corpus/compare_out_layout.sas, compare_by_id_order.sas.
 /// ponytail: the report is a compact summary, not SAS's full multi-panel
 /// listing — the QC signal (exactly-equal vs how many values differ) is complete.
 pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
@@ -8229,7 +8249,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // (PERCENT also when the base is 0); a character DIF / PERCENT marks each
     // position `.` equal or `X` different. OUTNOEQUAL drops the matched
     // observations judged all equal and writes the special missing .E in DIF /
-    // PERCENT for the values judged equal.
+    // PERCENT for the values judged equal. The option is OUTPERCENT, not
+    // OUTPCT; writing BASE rows by default was a silent difference.
     if (out_name) |on| {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, on);

@@ -1128,7 +1128,7 @@ pub fn unary(ev: *eval.Evaluator, name: []const u8, args: []const Value, op: Una
     return ovfVal(ev, name, switch (op) {
         .abs => @abs(x),
         // INT/CEIL/FLOOR fuzz, so FP noise like 0.3/0.1=2.9999…996 floors to
-        // 3. BUG-floorfuzz: SAS 9.4 (runs 2026-12-02, 70 boundary values)
+        // 3. BUG-floorfuzz: SAS 9.4 (runs, 70 boundary values)
         // behaves as floor(x + 1e-12) and ceil(x - 1e-12) with the sum taken
         // in double precision, INT as FLOOR for x >= 0 and CEIL below — not as
         // "snap when |x - round(x)| < 1e-12", which differs at the boundary:
@@ -3917,7 +3917,7 @@ pub fn catStr(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
 
 /// BUG-badaritywrongtype: a wrong-arity call is a SAS ERROR that aborts the
 /// step, not a NOTE-and-missing. Real SAS 9.4 rejects it at COMPILE time
-/// (SAS 9.4 reference, 2026-10-31): `x=abs(1,2);` → "ERROR 72-185: The ABS
+/// (SAS 9.4 reference): `x=abs(1,2);` → "ERROR 72-185: The ABS
 /// function call has too many arguments."; `x=abs();` → "ERROR 71-185: The ABS
 /// function call does not have enough arguments."; `x=substr('abc');` the
 /// too-few twin — the step never executes ("stopped processing this step
@@ -4871,6 +4871,8 @@ fn weekdayBucketFirst(b: i64, we: u8) i64 {
 // Every rule below was measured on SAS 9.4 M9 across intervals, multipliers,
 // shift indexes, weekend codes, alignments and fractional or extreme arguments;
 // tests/corpus/intnx_shift_same.sas and its siblings pin samples of each.
+// INTNX, INTCK and INTTEST share this one engine. Do not replace a rule by a
+// reading of the Functions Reference without a real-SAS case.
 //
 //  * An interval is `span` consecutive UNITS. The unit is the month for
 //    YEAR/SEMIYEAR/QTR/MONTH, the half month for SEMIMONTH, the ten-day period
@@ -4899,7 +4901,14 @@ const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekv
 // The names SAS 9.4 M9 takes, measured with INTNX/INTCK/INTTEST over about
 // 120 candidates (BUG-intervalnames). WEEKU, WEEKW and QTRV are NOT interval
 // names in SAS (missing with a note, INTTEST 0), nor are MO, WK, TENDAYS,
-// BIWEEKLY, FORTNIGHT, DECADE or the single letters.
+// BIWEEKLY, FORTNIGHT, DECADE or the single letters. (This reverses
+// GAP-weekuw and the QTRV part of doc-finder tick139.) Add a name only with a
+// SAS run. An invalid name is missing with a note and INTTEST 0; the
+// WEEKU/WEEKW FORMATS and WEEK(date,'U'/'W') are unaffected. Retail calendars
+// R445/R454/R544 YR/QTR/MON (`retailName`) follow the unit rules of the
+// engine. NOT done: OBS, DTOBS.
+// Check: test "BUG-intervalnames: ..."; tests/corpus/intnx_interval_names.sas,
+// intnx_weekuw.sas, dt_isoweek_intervals.sas.
 const iv_names = [_]struct { n: []const u8, b: IvBase }{
     .{ .n = "YEAR", .b = .year },           .{ .n = "YEARS", .b = .year },
     .{ .n = "YEARLY", .b = .year },         .{ .n = "ANNUAL", .b = .year },
@@ -5393,8 +5402,7 @@ pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
 // The Functions Reference (pp. 1460, 1564) gives only the argument list and
 // "simple interest is applied for partial periods". The method below was
 // measured on SAS 9.4 M9 (about 48,000 values over 30 intervals, start dates,
-// spans and rate schedules; tests/corpus/fin_timevalue_rules.sas pins a sample;
-// D-041 records the known residual with several rate changes):
+// spans and rate schedules; tests/corpus/fin_timevalue_rules.sas pins a sample):
 //
 //  * Compounding periods are the CALENDAR intervals (BEGINNING alignment), not
 //    periods counted from either date. A partial period at either end earns
@@ -5414,6 +5422,14 @@ pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
 //  * SAVINGS: ceil(number) deposits, the first on the initial date and the
 //    others at the start of the following deposit intervals; each is taken to
 //    the base date as by TIMEVALUE, deposits after the base date are left out.
+//
+// KNOWN RESIDUAL, accepted without a warning (coordinator's decision): with
+// TWO OR MORE rate changes SAS adds a whole period to the next rate's first
+// period at junctions not identified; this code compounds, so the result is
+// higher by at most rate1/N * rate2/N relative per junction (the manual's
+// five-rate SAVINGS example: 8665.5059376 in SAS, 8665.8051623 here). Do not
+// tune a constant to that example; replace the floating-point period count
+// only with an arithmetic that reproduces the structured probe.
 
 pub const TvErr = error{ BadInterval, Invalid };
 
@@ -5682,7 +5698,7 @@ test "BUG-badaritywrongtype: wrong arity is an ERROR that aborts the step — bo
     h.prime();
     var e = h.ev();
 
-    // SAS 9.4 reference (2026-10-31): `x=abs(1,2);` → "ERROR 72-185: The ABS
+    // SAS 9.4 reference: `x=abs(1,2);` → "ERROR 72-185: The ABS
     // function call has too many arguments."; `x=abs();` → "ERROR 71-185: The
     // ABS function call does not have enough arguments."; `x=substr('abc');`
     // the too-few twin — all COMPILE-time in SAS, the step never executes,
@@ -8460,7 +8476,7 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectEqual(@as(f64, 19), try intckValue("weekday", 21975.25, 22000.5, true));
     try t.expectError(error.OutOfRange, intckValue("day", 0, 6589336, false));
     try t.expectEqual(@as(f64, -4536), try intckValue("month", 0, -138061, true));
-    // D-037, fuzz: BEGINNING/END place the start with a fuzzed floor, SAME does not
+    // Fuzz: BEGINNING/END place the start with a fuzzed floor, SAME does not
     try t.expectEqual(@as(f64, 1), try intnxValue("day", -1e-12, 1, .begin));
     try t.expectEqual(@as(f64, 0), try intnxValue("day", -1e-11, 1, .begin));
     try t.expectEqual(@as(f64, 31), try intnxValue("month", -1e-13, 1, .begin));
@@ -8538,7 +8554,7 @@ test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-041)" {
     try t.expectApproxEqRel(@as(f64, 8458.79415896917), try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &ps), 1e-13);
     try t.expectError(error.Invalid, savingsValue(sasDate(2005, 1, 1), d2000, 300, 0, "MONTH", "QUARTER", &ps));
     try t.expectError(error.BadInterval, savingsValue(d2000, d2000, 300, 1, "MONTH", "bogus", &ps));
-    // KNOWN RESIDUAL (D-041): the manual's five-rate example is 8665.5059376 in
+    // KNOWN RESIDUAL (TIMEVALUE / SAVINGS block comment): the manual's five-rate example is 8665.5059376 in
     // SAS; six of its 24 deposits differ here by one cross term each.
     const p5 = mk.pairs(10, .{ @floatFromInt(d2000), 4, @floatFromInt(sasDate(2001, 1, 1)), 4.25, @floatFromInt(sasDate(2002, 1, 1)), 4.5, @floatFromInt(sasDate(2003, 1, 1)), 4.75, @floatFromInt(sasDate(2004, 1, 1)), 5 });
     const b5 = try savingsValue(sasDate(2005, 1, 1), d2000, 300, 24, "MONTH", "QUARTER", &p5);

@@ -1,6 +1,6 @@
 /* Power function fits with a supplied threshold and an estimated scale:
    SAS 9.4 M9 runs the beta iteration with the second shape held at one
-   (D-038).
+   (src/stat/univ_beta_threshold.zig header, "Power function").
    a: interior estimate far above the sample range (Sigma 10036.44); the
       earlier rule put the scale on the range (4562.679).
    b: no four-moment solution, shape estimated (Sigma 2.703099,

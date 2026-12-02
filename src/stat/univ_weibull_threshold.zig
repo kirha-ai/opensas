@@ -17,7 +17,7 @@
 //!   - when the likelihood rises without limit away from the data (the shape
 //!     grows indefinitely) there is no estimate.
 //! Every returned interior point satisfies the three likelihood equations.
-//! ponytail: D-033. M9 prints unconverged iterates where this returns the
+//! ponytail: M9 prints unconverged iterates where this returns the
 //! stationary point or nothing; replace with the M9 iteration when its start
 //! is identified.
 //! Measured against M9 on 239 invented samples with nothing supplied
@@ -27,7 +27,19 @@
 //! where M9 prints an unconverged iterate (63, typically data far from zero
 //! relative to their range), a fit of higher likelihood in 48 and no curve in
 //! 15. With C= supplied 95 of 100 identical; with SIGMA= supplied 73 of 100,
-//! 19 different (two local maxima). The user accepted these differences.
+//! 19 different (two local maxima).
+//!
+//! Accepted differences (user ruling: a completely wrong result must be
+//! fixed, a small deviation may stay with a warning; policy: docs/decisions.md
+//! D-046). Where M9 prints an unconverged iterate this module gives a better
+//! fit or no curve, and the choice between two local maxima can differ. These
+//! are not open defects: do not reopen them without a new user decision;
+//! replaying the M9 path is not pursued. Every request logs "WARNING:
+//! WEIBULL(THETA=EST): the estimates may differ from SAS 9.4." (`fitThreshold`
+//! in univ_distribution_fit.zig); no curve is a WARNING and a NOTE, rc 0.
+//! Do NOT pick between two maxima by tuning to samples, and do NOT print an
+//! unconverged point or the last point of a search.
+//! Check: tests/corpus/stat_univ_fit_weibull_threshold_profile.sas.
 const std = @import("std");
 
 pub const Status = enum { interior, bound, no_maximum, failed };

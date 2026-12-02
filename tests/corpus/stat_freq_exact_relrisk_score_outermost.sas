@@ -3,7 +3,7 @@
    the outermost boundary of the accepted set (pp. 189-190, 205). Six invented
    tables on which the boundary nearest the estimate is 16% to 37% away from
    the limit. Expected values are SAS 9.4 M9 BEST32 output; the tolerance
-   covers the documented search differences of D-034. */
+   covers the documented search differences (src/stat/freq_exact_public.zig `warnRelRiskLimits`). */
 options nodate nonumber linesize=120 pagesize=max nostimer nofullstimer;
 data sample;
   input g r c n;

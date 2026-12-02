@@ -282,7 +282,7 @@ pub fn create(cx: proc.ProcCtx, spec: Spec, req: anytype, input: *data.Dataset, 
         if (comor_written and req.exact.midp) return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact common odds ratio test with MIDP is not implemented", .{});
     }
     // The exact unconditional limits agree with SAS to four or five digits
-    // only (D-034): enough for the listing, not for a data set.
+    // only (freq_exact_public.zig `warnRelRiskLimits`): enough for the listing, not for a data set.
     if ((exact.contains(.riskdiff) and atoms.intersectWith(Atoms.initMany(&.{ .rdif1, .rdif2 })).count() != 0) or (exact.contains(.relrisk) and atoms.intersectWith(Atoms.initMany(&.{ .rrc1, .rrc2 })).count() != 0))
         return proc.failGap(cx.diags, 0, "PROC FREQ: OUTPUT of the exact RISKDIFF and RELRISK confidence limits is not implemented", .{});
     exact.remove(.comor);

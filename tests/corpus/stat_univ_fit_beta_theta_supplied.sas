@@ -1,5 +1,5 @@
 /* Beta fits with a supplied threshold, scale and second shape estimated
-   (SAS 9.4 M9 iteration with the threshold held, D-036).
+   (SAS 9.4 M9 iteration with the threshold held; src/stat/univ_beta_threshold.zig header).
    a: nothing else supplied; M9 gives a large second shape (Sigma 1.315983,
       Alpha 1.743593, Beta 90.21214).
    b: first shape supplied, interior estimate (Sigma 0.872067, Beta 2.763621).

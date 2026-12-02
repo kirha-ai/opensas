@@ -1,4 +1,4 @@
-/* D-034: exact relative risk limits are known to differ from SAS 9.4 and are
+/* Rule at src/stat/freq_exact_public.zig `warnRelRiskLimits`: exact relative risk limits are known to differ from SAS 9.4 and are
    announced in the log, once per step; values, listing and exit status are
    unchanged. Other exact requests stay quiet, including exact odds ratio and
    common odds ratio limits, whose small differences are accepted. */

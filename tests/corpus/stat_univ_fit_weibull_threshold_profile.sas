@@ -1,4 +1,4 @@
-/* WEIBULL(THETA=EST), decision D-033. Invented data.
+/* WEIBULL(THETA=EST); rule in the src/stat/univ_weibull_threshold.zig header. Invented data.
    a: interior estimate; b: the likelihood still rises at minimum - 0.001,
    so the threshold is that bound; c: supplied shape; d: supplied scale.
    For a-d the printed ParameterEstimates tables are those of SAS 9.4 M9.

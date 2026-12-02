@@ -2540,7 +2540,7 @@ test "CORR publishes the boundary value when rounding decides the last projectio
     var d = diag.Diagnostics.init(a);
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d };
     const spec = try parse(cx, try lex.tokenize(a, "proc corr polychoric(converge=1e-6);var x;with y;freq f;run;", &d));
-    // User ruling (D-035): publish what the iteration produced, no warning.
+    // User ruling (corr_polychoric.zig header): publish what the iteration produced, no warning.
     // SAS 9.4 M9: N 3792, Corr -0.99999, StdErr 0, LRChiSq 1529.01554311601.
     // Here the likelihood comparison of the first projection falls inside
     // its rounding, so the estimate stays at -0.999: the largest difference
@@ -2573,7 +2573,7 @@ test "CORR four-level staircase reports the iteration cap and then publishes its
     try std.testing.expect(!fit.converged and std.math.isNan(fit.r) and std.math.isNan(fit.se) and std.math.isNan(fit.lr));
     try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
     try std.testing.expectEqualStrings("The algorithm for polychoric correlation between y and x did not converge.", d.list.items[0].message);
-    // D-035. SAS 9.4 M9: Corr 0.999999, StdErr 0, LRChiSq 15356.3430903964;
+    // Rule: corr_polychoric.zig header. SAS 9.4 M9: Corr 0.999999, StdErr 0, LRChiSq 15356.3430903964;
     // rotating the input rows of this table makes M9 print 0.99999.
     const s = try parse(cx, try lex.tokenize(a, "proc corr polychoric(converge=1e-6); var x y; freq f; run;", &d));
     const published = (try compute(cx, s)).groups[0].polychoric[0].estimate;
@@ -3057,7 +3057,7 @@ test "CORR Hoeffding listing suppresses perfect self-dependence but shows distin
     const g = try Testing.analyze(a, ds, "proc corr hoeffding;var x clone tied;run;");
     var listing: std.ArrayList(u8) = .empty;
     try render(a, &listing, g);
-    // SAS 9.4 run of this exact data (STAT-CORRPRINT-001, 2026-11-29): the
+    // SAS 9.4 run of this exact data (STAT-CORRPRINT-001): the
     // perfect self-dependence of x and clone has a blank p-value, x with clone
     // shows <.0001, and the tied diagonal 0.87667 keeps its <.0001.
     const text = try Testing.lines(a, listing.items);

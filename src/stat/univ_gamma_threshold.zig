@@ -15,7 +15,7 @@
 //! by a bound, follow the rules verified for the beta scale iteration
 //! (univ_beta_fit.zig); for gamma they are not confirmed step by step.
 //!
-//! Default start (D-032). Without ALPHAINITIAL= M9 starts from a shape 0.2 to
+//! Default start. Without ALPHAINITIAL= M9 starts from a shape 0.2 to
 //! 0.9% above the conditional estimate, a function of the log-mean gap that
 //! is not identified (not Thom, Greenwood-Durand or the exact estimate); the
 //! caller passes Thom's value. The tolerance above is loose, so the start
@@ -25,6 +25,15 @@
 //! in 8, and 3 get the warning instead; of 47 samples where M9 warns, 28 warn
 //! here and 19 print a fit. ALPHADELTA= sweeps expose M9's successive iterates
 //! and are the probe for identifying its start.
+//!
+//! Accepted difference (user decision; policy: docs/decisions.md D-046).
+//! Every GAMMA(THETA=EST) request, whatever else is supplied, logs "WARNING:
+//! GAMMA(THETA=EST): the estimates may differ from SAS 9.4." (`fitThreshold`
+//! in univ_distribution_fit.zig); listing, values and rc are unchanged. Do NOT
+//! tune the start or a tolerance to one sample. Keep the warning until the M9
+//! default start and the unconfirmed step rules are identified, then replace
+//! the `ponytail:` line in univ_distribution_fit.zig.
+//! Check: tests/corpus/stat_univ_fit_gamma_threshold_iteration.sas.
 const std = @import("std");
 const f = @import("../functions.zig");
 

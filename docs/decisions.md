@@ -4,6 +4,10 @@ Grep this before touching a shared file. Manager appends when a reconcile
 settles something; devs may propose but the manager merges. Violating one of
 these caused real regressions (see D-001).
 
+Only project-wide decisions belong here. A rule that concerns one PROC or one
+function is written as a comment next to the code that implements it (module
+header or function comment), with its guard and its check.
+
 - D-001 `writeCsv` (io.zig) is SHARED by PROC EXPORT and the libname TARGET
   engine — scope any behavior change to the caller, never the shared writer
   (BUG-csvregress broke 18 programs by editing the writer for one caller).
@@ -489,176 +493,44 @@ these caused real regressions (see D-001).
   land, not as empty placeholders.
   Why: keep procedures maintainable while sharing algorithms.
 - D-030 **DISPLAYED NUMBERS ROUND A VALUE JUST BELOW A DECIMAL TIE UP**
-  (2026-11-30, FEAT-base-stat-results; live SAS 9.4 M9 reverses BUG-wdroundtie,
-  which rounded the exact stored double: `put(2.675,8.2)` is 2.68, not 2.67),
-  in w.d, COMMA, DOLLAR, Z and BEST alike. Rule, measurement and the known
-  d > 0 exception (`ponytail:`): comment of format.zig `scaledRoundExact`.
+  (FEAT-base-stat-results; SAS 9.4 M9 reverses BUG-wdroundtie, which rounded
+  the exact stored double: `put(2.675,8.2)` is 2.68, not 2.67), in w.d, COMMA,
+  DOLLAR, Z and BEST alike. Rule, measurement and the known d > 0 exception
+  (`ponytail:`): comment of format.zig `scaledRoundExact`.
   Check: format.zig test "w.d and BEST round a double just below a decimal tie
   up"; tests/corpus/fmt_round_below_tie.sas.
 - D-031 **PROC PRINT OF A DATA SET WITH NO OBSERVATIONS PRINTS NOTHING**
-  (2026-11-30, FEAT-base-stat-results; reverses the "tick155 0-obs" habit of
-  printing the bare column header). SAS 9.4 M9: no title, no header, with or
-  without NOOBS, and `NOTE: No observations in data set WORK.E.` in the log.
-  A misspelled VAR/ID/SUM name is still an ERROR. [files: src/main.zig]
+  (FEAT-base-stat-results; reverses the "tick155 0-obs" habit of printing the
+  bare column header). SAS 9.4 M9: no title, no header, with or without NOOBS,
+  and `NOTE: No observations in data set WORK.E.` in the log. A misspelled
+  VAR/ID/SUM name is still an ERROR. [files: src/main.zig]
   Check: tests/corpus/print_0obs_sum.sas, po_sort_empty.sas,
   supplemental/stat_results_univ_empty_output.sas.
-- D-032 **GAMMA(THETA=EST): SAS NEWTON ITERATION, BUT THOM'S VALUE AS DEFAULT
-  STARTING SHAPE — KNOWN DIVERGENCE, WARNED ALWAYS** (2026-12-01,
-  FEAT-univ-distributions; user decision). M9's default start is not
-  identified and its loose stopping tolerance lets the start show in the
-  results (rules, measured divergence: univ_gamma_threshold.zig header).
-  Every such request, whatever else is supplied, logs "WARNING:
-  GAMMA(THETA=EST): the estimates may differ from SAS 9.4."; listing, values
-  and rc are unchanged. Do NOT tune the start or a tolerance to one sample;
-  keep the warning until the M9 default start and the unconfirmed step rules
-  are identified, then replace the `ponytail:` line (univ_distribution_fit.zig).
-  Check: tests/corpus/stat_univ_fit_gamma_threshold_iteration.sas.
-- D-033 **WEIBULL(THETA=EST) RETURNS THE STATIONARY POINT UPHILL FROM THE SAS
-  START, OR THE SAS BOUND, OR NO CURVE — NEVER THE LAST POINT OF A SEARCH**
-  (2026-12-01, FEAT-univ-distributions; user ruling: completely wrong results
-  must be fixed, small deviations may stay with a warning). M9's path is not
-  reproduced (univ_weibull_threshold.zig header); every request logs the "may
-  differ from SAS 9.4" warning; no curve = WARNING + NOTE, rc 0. Do NOT pick
-  between two maxima by tuning to samples, do NOT print an unconverged point.
-  ACCEPTED (user decision 2026-12-01; not open defects, do not reopen without
-  a new user decision; replaying the M9 path is not pursued): where M9
-  prints an unconverged iterate opensas prints a better fit or no curve, and
-  the choice between two local maxima can differ.
-  Check: tests/corpus/stat_univ_fit_weibull_threshold_profile.sas.
-- D-034 **FREQ EXACT LIMITS DIFFER FROM SAS 9.4: RELRISK WARNS, OR AND COMOR ARE
-  ACCEPTED SILENTLY, HUGE COUNTS STAY AN ERROR** (2026-12-01/02,
-  FEAT-freq-exact; user decisions; values, listing and rc unchanged).
-  (a) EXACT RELRISK with a limit other than the structural 0 or infinity, or
-  a NOSCORE structural limit whose event count is positive, logs ONCE PER
-  STEP "... relative risk may differ from SAS 9.4." Do NOT silence it by
-  tuning a tolerance to one table, do NOT widen it to requests without
-  measured differences; remove it only when the M9 search is reproduced
-  (tests/corpus/pending/stat_freq_rr_antidiagonal_*). SCORE/SCORE2 and exact
-  RISKDIFF limits are the OUTERMOST accepted boundary (manual p. 190); M9
-  sometimes stops at an inner one: do not "fix" that by shortening the scan
-  (freq_exact_unconditional.zig `ReentryScan`). (b) Exact OR and COMOR limits
-  differ by at most 2.2e-7 relative: accepted, do not add a warning. (c) Exact
-  requests on counts beyond the supported range keep the ERROR (M9 warns).
-  Check: tests/corpus/stat_freq_exact_sas_divergence_warning.sas,
-  stat_freq_exact_*_outermost.sas, _relrisk_noscore_structural_warning.sas.
-- D-035 **POLYCHORIC: A SEPARATED TABLE PUBLISHES THE VALUE THE ITERATION ENDS
-  ON, NO WARNING; FIVE ROUNDING-DRIVEN DIFFERENCES FROM SAS ARE ACCEPTED**
-  (2026-12-01, FEAT-corr-advanced, EPIC-base-stat-complete; user rulings).
-  PROC CORR POLYCHORIC and PROC FREQ PLCORR share corr_polychoric.zig (its
-  header lists the five) and publish the converged iterate
-  (`publish_rounded_boundary`). Still loud: a projection that reaches exactly
-  +/-1, a step with no finite likelihood, ordinary nonconvergence. Do NOT fit
-  the number of nines, a tolerance or a cell probability to any table.
-  tests/corpus/pending/ holds only cases that must still be fixed, never an
-  accepted difference; a fixed one moves to supplemental/ (user, 2026-12-01).
-  Check: supplemental/stat_polychoric_boundary_published.sas,
-  stat_freq_plcorr_boundary_published.sas; corr.zig, freq_tests.zig "(D-035)".
-- D-036 **BETA(THETA=EST): SAS NEWTON/RIDGE ITERATION FROM THE FOUR-MOMENT START
-  — REPRODUCED IN PART, WARNED ALWAYS** (2026-12-01/02,
-  FEAT-univ-distributions; user ruling as D-033). All eight THETA=EST masks,
-  and a supplied threshold with scale and second shape estimated, go through
-  univ_beta_threshold.zig (rules in its header), not the simplex search. M9
-  printouts that are not stationary points are reproduced, not improved.
-  INFERRED from outcomes, marked in the module: the likelihood-pole rule, the
-  restart from the upper threshold bound (`ponytail:`), the 0.003 score bound
-  (`small_gain_score`, a stand-in for M9's unknown test). Do NOT tune or move
-  a constant for a sample; replace an inferred rule only with measured M9
-  behaviour. Every request logs the "may differ from SAS 9.4" warning; no
-  curve = M9's WARNING + NOTE, rc 0; an observation on or outside a supplied
-  endpoint = M9's ERROR for that curve only.
-  Check: tests/corpus/stat_univ_fit_beta_*.sas, stat_univ_fit_endpoint_support.sas.
-- D-037 **INTNX/INTCK/INTTEST USE ONE INTERVAL ENGINE BUILT ON UNITS COUNTED
-  FROM 01JAN1960** (2026-12-02, BUG-datefnshift), so QTR3, YEAR3 and WEEKDAY3
-  align to 1960. Shift index, SAME alignment, fractions, the fuzzed floor, the
-  range 01JAN1582..31DEC20000 and the continuous count follow rules measured
-  on SAS 9.4 M9, written in the engine's comments (functions.zig "interval
-  engine", `Iv`, `ivSameValue`, `intnxValue`, `intckValue`). Do not replace
-  one by a reading of the Functions Reference without a real-SAS case.
-  Check: functions.zig test "BUG-datefnshift: interval engine ... (D-037)";
-  tests/corpus/intnx_shift_same.sas, intnx_boundary_time.sas,
-  intnx_range_limits.sas.
-- D-038 **POWER WITH A SUPPLIED THRESHOLD AND AN ESTIMATED SCALE RUNS THE D-036
-  BETA ITERATION WITH THE SECOND SHAPE HELD AT ONE — WARNED ALWAYS**
-  (2026-12-02, FEAT-univ-distributions; user rule as D-033). POWER(THETA=v
-  SIGMA=EST [ALPHA=v]) and BETA(THETA=v SIGMA=EST BETA=1) use
-  univ_beta_threshold.zig with the D-036 start and bounds and log "WARNING:
-  POWER(SIGMA=EST): the estimates may differ from SAS 9.4." (BETA(SIGMA=EST)
-  for the beta spelling). Do NOT bring back the range-based scale rule (scale
-  = range + min(0.002, excess/10)) for a single sample: it omitted 58 of 211
-  M9 fits. PARETO(THETA= SIGMA=v) takes ridge steps, no simplex fallback.
-  Check: tests/corpus/stat_univ_fit_power_theta_supplied.sas;
-  univ_endpoint_fit.zig tests (testdata/univ_endpoint_power_dev3_cases.txt).
 - D-039 **ONE SAS CALENDAR (src/calendar.zig): GREGORIAN, WITHOUT 29 FEBRUARY
-  IN 4000, 8000, 12000, 16000 AND 20000** (2026-12-02, BUG-leap4000; measured
-  on SAS 9.4 M9). functions.zig, format.zig, io.zig and eval.zig all call
-  calendar.zig. Do NOT add another conversion. Kept as SAS has it: YRDIF and
-  DATDIF on the ACT bases count plain Gregorian days (4000 is a leap year).
-  NOT changed: outside 01JAN1582..31DEC20000 SAS returns missing or asterisks
-  and opensas computes; five-digit years in date formats; WEEK(date,'V') for
-  31DEC8000; the DATETIME18. year width.
+  IN 4000, 8000, 12000, 16000 AND 20000** (BUG-leap4000; measured on SAS 9.4
+  M9). functions.zig, format.zig, io.zig and eval.zig all call calendar.zig.
+  Do NOT add another conversion. Kept as SAS has it: YRDIF and DATDIF on the
+  ACT bases count plain Gregorian days (4000 is a leap year). NOT changed:
+  outside 01JAN1582..31DEC20000 SAS returns missing or asterisks and opensas
+  computes; five-digit years in date formats; WEEK(date,'V') for 31DEC8000;
+  the DATETIME18. year width.
   Check: calendar.zig test; tests/corpus/date_leap4000.sas.
-- D-040 **%SYSFUNC TYPES EACH ARGUMENT BY THE FUNCTION'S SIGNATURE: NUMERIC
-  ARGUMENTS ARE %SYSEVALF EXPRESSIONS, CHARACTER ARGUMENTS ARE LITERAL**
-  (2026-12-02, BUG-sysfuncifc, GAP-sysfuncmore; about 200 SAS 9.4 calls).
-  src/sysfunc_args.zig holds the signature table and the evaluator (rules in
-  its header); %SYSEVALF shares the evaluator (src/macro.zig). A function NOT
-  in the table keeps the old rule plus evaluation (no ERROR): add a row
-  rather than widening that default. A %PUT whose resolution raised an ERROR
-  still writes its line, and a failed %EVAL resolves to nothing, not 0
-  (replaces NOTE-puttevalpartial). Still different: a comma inside a quoted
-  string splits the argument list.
-  Check: tests/corpus/macro_sysfunc_*.sas, macro_sysevalf_shared.sas.
-- D-041 **TIMEVALUE AND SAVINGS USE THE METHOD MEASURED ON SAS 9.4 M9; ONE KNOWN
-  RESIDUAL WITH SEVERAL RATE CHANGES IS ACCEPTED** (2026-12-02,
-  BUG-datefnshift; coordinator's decision). The Functions Reference gives no
-  method; the measured one is in the comment above functions.zig `timeValue`.
-  KNOWN RESIDUAL, accepted, no warning: with TWO OR MORE rate changes SAS adds
-  a whole period to the next rate's first period at junctions not identified;
-  opensas compounds, so the result is higher by at most rate1/N * rate2/N
-  relative per junction (the manual's five-rate SAVINGS example: 8665.5059376
-  in SAS, 8665.8051623 here). Do not tune a constant to that example; replace
-  the floating-point period count only with an arithmetic that reproduces the
-  structured probe. Check: tests/corpus/fin_timevalue_rules.sas; "(D-041)" test.
-- D-042 **INTERVAL NAMES ARE THE ONES SAS 9.4 M9 TAKES; WEEKU, WEEKW AND QTRV
-  ARE NOT AMONG THEM** (2026-12-02, BUG-intervalnames; reverses GAP-weekuw and
-  the QTRV part of doc-finder tick139; about 120 candidates run on SAS). The
-  table is functions.zig `iv_names`. Add a name only with a SAS run. An
-  invalid name is missing with a note and INTTEST 0; the WEEKU/WEEKW FORMATS
-  and WEEK(date,'U'/'W') are unaffected. Retail calendars R445/R454/R544
-  YR/QTR/MON (`retailName`) follow the D-037 unit rules. NOT done: OBS, DTOBS.
-  Check: functions.zig test "BUG-intervalnames: ..."; tests/corpus/
-  intnx_interval_names.sas, intnx_weekuw.sas, dt_isoweek_intervals.sas.
-- D-043 **UNIVARIATE TRADITIONAL GRAPHS: ANNOTATE= IS NOT DRAWN, AND PROCEDURE
-  OUTPUT HAS NO PAGE MODEL** (2026-12-02, FEAT-base-stat-graphics). ANNOTATE=
-  is accepted, its data set must exist (rc 1), and it is unused without a
-  traditional graph, as in SAS; with one (ODS Graphics off, GOUT=) the step
-  is a loud gap (rc 2). Do NOT draw the annotation: no reference for the
-  annotate functions is in the tree and no SAS result could be checked.
-  PAGE MODEL: procedures write one continuous listing; a line printer plot
-  that SAS breaks across pages is a loud gap. Not built: (B) page breaks
-  inside the plot code only (silently wrong after other tables); (C) a page
-  model for every procedure's listing: a ticket of its own, a product goal.
-  Check: tests/corpus/stat_graphics_univ_annotate*.sas, stat_univ_plots_*gap*.sas.
-- D-044 **OUTPUT DATA SET ATTRIBUTES AND CHARACTER LENGTHS FOLLOW SAS 9.4 M9
-  RUNS, NOT THE STORED VALUES** (2026-12-02, GAP-sysinfometa,
-  GAP-charlenunknown). PROC COMPARE reads label, type, format, informat and
-  length (&SYSINFO bits), so a producer that drops one makes a comparison
-  read lower than SAS. Pinned against SAS PROC CONTENTS OUT= for MEANS/SUMMARY
-  OUTPUT, TRANSPOSE, RANK, APPEND, DATASETS MODIFY, the DATA step, ARRAY
-  `$[w]` and CONTENTS OUT= itself; a step without OUT= writes WORK.DATAn.
-  PROC SQL computed columns: `sqlExprLen` (src/sql.zig) lists the pinned
-  shapes; anything else stays unrecorded (COMPARE warns, bit 16). Never guess
-  a length from the stored values: a recorded length truncates. Unpinned
-  producer shapes stay fail-loud.
-  Check: tests/corpus/procout_attrs_*.sas, sql_computed_lengths.sas,
-  array_char_lengths.sas, datan_no_out.sas, contents_out_columns.sas.
-- D-045 **PROC COMPARE OUT=, BY AND ID ORDER FOLLOW SAS 9.4 M9 RUNS**
-  (2026-12-02, GAP-comparemore). OUT= is `_TYPE_`, `_OBS_`, BY, ID, then the
-  compared variables; DIF rows alone by default (it used to be BASE rows, a
-  silent difference); the option is OUTPERCENT, not OUTPCT. KEPT FAIL-LOUD on
-  purpose: unsorted ID input without NOTSORTED, BY NOTSORTED, a BY variable
-  missing from the comparison data set, OUT= with a character variable of
-  unrecorded length. NOT changed: SAS resets &SYSINFO when the next step is
-  read, opensas later; an unsorted BY leaves &SYSINFO 0 in SAS and 32768
-  here (never lower). [files: src/proc.zig, src/format.zig]
-  Check: tests/corpus/compare_out_layout.sas, compare_by_id_order.sas.
+- D-043 **PROCEDURE OUTPUT HAS NO PAGE MODEL** (FEAT-base-stat-graphics).
+  Procedures write one continuous listing; a plot that SAS breaks across pages
+  is a loud gap. Not built: (B) page breaks inside the plot code only
+  (silently wrong after other tables); (C) a page model for every procedure's
+  listing: a ticket of its own, a product goal.
+  Check: tests/corpus/stat_univ_plots_*gap*.sas.
+- D-046 **A RESULT THAT MAY DIFFER FROM SAS 9.4: FIX IT, OR WARN, OR RECORD THE
+  ACCEPTED DIFFERENCE NEXT TO ITS CODE** (user rulings). A completely wrong
+  result must be fixed. A small deviation may ship when the step logs a
+  WARNING ending "the estimates may differ from SAS 9.4."; values, listing and
+  rc stay as computed. A difference the user accepted, with or without that
+  warning, is recorded in a comment next to its code (what differs, how much,
+  the ruling, the "do not tune" guard), never as a program in
+  tests/corpus/pending/: that directory holds only cases that must still be
+  fixed, and a fixed one moves to supplemental/. Never tune a constant, a
+  tolerance or a starting value to one sample to hide a difference or silence
+  the warning; replace an inferred rule only with measured SAS behaviour.
+  Numbers D-032 to D-038, D-040 to D-042, D-044 and D-045 are not used: they
+  were rules of one PROC or function and are now comments in their modules.

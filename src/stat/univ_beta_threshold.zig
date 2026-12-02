@@ -2,14 +2,14 @@
 //! alpha, beta), each of the last three supplied or estimated.
 //! The same iteration with the threshold supplied serves beta fits with
 //! scale and second shape estimated, and power function fits (second shape
-//! held at one) with the scale estimated (D-038).
+//! held at one) with the scale estimated.
 //!
 //! The manual documents only "maximum likelihood estimates" (Base SAS 9.4
 //! Procedures Guide: Statistical Procedures, p. 359). The rules are those of
 //! the beta scale iteration (univ_beta_fit.zig) with the threshold added;
 //! with the start below they reproduce M9 ParameterEstimates to nine digits
 //! in about half of several hundred invented samples M9 fits, and M9's
-//! "cannot be estimated" outcome in most samples it does not fit (D-036):
+//! "cannot be estimated" outcome in most samples it does not fit:
 //!   - starting shapes: the supplied values, else the four-moment values;
 //!   - starting scale: the supplied value, else the four-moment width when
 //!     it exceeds the sample range, else the range + 0.1;
@@ -37,11 +37,36 @@
 //!   - a small-gain stop with the upper endpoint on the largest observation
 //!     (to rounding) is the likelihood pole of a second shape below one, not
 //!     an estimate: M9 printed no curve in all 88 such samples;
-//!   - ponytail: D-036. When the first-moment threshold is not below the
+//!   - ponytail: when the first-moment threshold is not below the
 //!     minimum and the iteration from the midpoint does not end at a
 //!     Newton-converged point or on a bound, M9 reports the upper threshold
 //!     bound (25 of 27 such samples); how it gets there is not identified, so
 //!     the iteration is repeated from that bound.
+//!
+//! Accepted difference (user ruling as for the Weibull threshold fit; policy:
+//! docs/decisions.md D-046). All eight THETA=EST masks, and a supplied
+//! threshold with scale and second shape estimated, go through this module,
+//! not the simplex search. M9 printouts that are not stationary points are
+//! reproduced, not improved. Inferred from outcomes: the likelihood-pole rule
+//! (`pole_margin`), the restart from the upper threshold bound, and the 0.003
+//! score bound (`small_gain_score`, a stand-in for M9's unknown test). Do NOT
+//! tune or move a constant for a sample; replace an inferred rule only with
+//! measured M9 behaviour. Every request logs "WARNING: BETA(THETA=EST): the
+//! estimates may differ from SAS 9.4." (univ_distribution_fit.zig); no curve
+//! is M9's WARNING and NOTE, rc 0; an observation on or outside a supplied
+//! endpoint is M9's ERROR for that curve only.
+//! Check: tests/corpus/stat_univ_fit_beta_*.sas,
+//! stat_univ_fit_endpoint_support.sas.
+//!
+//! Power function. POWER(THETA=v SIGMA=EST [ALPHA=v]) and BETA(THETA=v
+//! SIGMA=EST BETA=1) run this iteration with the same start and bounds and
+//! log "WARNING: POWER(SIGMA=EST): the estimates may differ from SAS 9.4."
+//! (BETA(SIGMA=EST) for the beta spelling). Do NOT bring back the range-based
+//! scale rule (scale = range + min(0.002, excess/10)) for a single sample: it
+//! omitted 58 of 211 M9 fits. PARETO(THETA= SIGMA=v) takes ridge steps, with
+//! no simplex fallback.
+//! Check: tests/corpus/stat_univ_fit_power_theta_supplied.sas;
+//! univ_endpoint_fit.zig tests (testdata/univ_endpoint_power_dev3_cases.txt).
 const std = @import("std");
 const f = @import("../functions.zig");
 
@@ -61,7 +86,7 @@ pub const Outcome = struct {
 pub const Request = struct {
     /// Supplied threshold, or null to estimate it. Supplied together with an
     /// estimated scale and second shape it runs the same iteration with the
-    /// threshold held (D-036); `sigma` must then be null.
+    /// threshold held; `sigma` must then be null.
     theta: ?f64 = null,
     /// Supplied scale, or null to estimate it.
     sigma: ?f64,
@@ -89,7 +114,7 @@ const pole_margin = 1e-6;
 /// stop the largest score is at most 0.0023 (53 samples, all with data of
 /// the order 1e6); at such stops where it prints no curve or goes on, 0.0037
 /// or more (mostly 0.01..25, tiny steps under a ridge of 1e3..1e8). The value
-/// is the middle of that gap, inferred, not documented (D-036).
+/// is the middle of that gap, inferred, not documented.
 const small_gain_score = 0.003;
 
 const Vec = [4]f64;

@@ -297,10 +297,19 @@ pub const StepWarnings = struct {
     fractional: bool = false,
     relrisk_sas: bool = false,
 };
-/// D-034: exact relative risk limits are known to differ from SAS 9.4. The
-/// values are unchanged; the log says so once per step. Exact odds ratio and
-/// common odds ratio limits also differ (below 2.2e-7 relative) and, by the
-/// user's decision, carry no warning.
+/// Exact relative risk limits are known to differ from SAS 9.4 (user
+/// decisions; policy: docs/decisions.md D-046). Values, listing and rc are
+/// unchanged; the log says so ONCE PER STEP, for EXACT RELRISK with a limit
+/// other than the structural 0 or infinity, or a NOSCORE structural limit
+/// whose event count is positive. Do NOT silence the warning by tuning a
+/// tolerance to one table, and do NOT widen it to requests without measured
+/// differences; remove it only when the M9 search is reproduced
+/// (tests/corpus/pending/stat_freq_rr_antidiagonal_*). Exact odds ratio and
+/// common odds ratio limits also differ (at most 2.2e-7 relative): accepted
+/// by the user, do not add a warning. Exact requests on counts beyond the
+/// supported range keep the ERROR where M9 warns.
+/// Check: tests/corpus/stat_freq_exact_sas_divergence_warning.sas,
+/// stat_freq_exact_relrisk_noscore_structural_warning.sas.
 /// Cause: M9 inverts with a bisection that stops within 1e-6 in probability
 /// and maximises the nuisance parameter with an undocumented search that
 /// falls back to a 0.001 grid value on parts of the range; this code
@@ -323,7 +332,7 @@ fn computedLimit(ci: anytype) bool {
 /// held-out tables at six alpha levels it printed a lower limit near 3e-6 in
 /// 127 of 456 such places and an upper limit between 1.0e5 and 4.6e5 in 45
 /// of 456. When the event count itself is zero both agree. Which of the
-/// places M9 fills is not reproduced (D-034), so all of them warn.
+/// places M9 fills is not reproduced, so all of them warn.
 fn noscoreStructuralDiffers(ci: anytype, row1_events: f64, row2_events: f64) bool {
     const lower_structural = if (ci.lower) |v| v == 0 else true;
     const upper_structural = if (ci.upper) |v| !std.math.isFinite(v) else true;

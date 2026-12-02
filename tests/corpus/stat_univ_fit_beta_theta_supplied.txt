@@ -1,7 +1,7 @@
 # corpus assertions
 # Expected: SAS 9.4 M9 listing and log for this program. opensas adds its
 # "may differ from SAS 9.4" warning to every beta request with a supplied
-# threshold and estimated scale and second shape (D-036).
+# threshold and estimated scale and second shape (src/stat/univ_beta_threshold.zig header).
 row Threshold Theta 0.25
 row Scale Sigma 1.315983
 row Shape Alpha 1.743593

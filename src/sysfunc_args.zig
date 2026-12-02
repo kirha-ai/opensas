@@ -1,6 +1,6 @@
 //! %SYSFUNC argument typing and evaluation (BUG-sysfuncifc).
 //!
-//! SAS 9.4 (runs 2026-12-02) treats each %SYSFUNC argument by the TYPE the
+//! SAS 9.4 treats each %SYSFUNC argument by the TYPE the
 //! function declares for that position:
 //!   * a NUMERIC argument is evaluated as a %SYSEVALF expression —
 //!     `%sysfunc(ifc(2=2,yes,no))` is `yes`, `%sysfunc(abs(1-3))` is `2`,
@@ -19,7 +19,13 @@
 //! ponytail: `signatures` lists the functions whose argument types are known
 //! here. A function not listed gets the old behaviour plus evaluation: a
 //! number when the text evaluates to one, the literal text otherwise, never
-//! the "not a number" ERROR. Add a row when a function needs the exact rule.
+//! the "not a number" ERROR. Add a row when a function needs the exact rule,
+//! rather than widening that default (the rules rest on about 200 SAS 9.4
+//! calls). %SYSEVALF shares the evaluator (src/macro.zig). A %PUT whose
+//! resolution raised an ERROR still writes its line, and a failed %EVAL
+//! resolves to nothing, not 0 (replaces NOTE-puttevalpartial). Still different
+//! from SAS: a comma inside a quoted string splits the argument list.
+//! Check: tests/corpus/macro_sysfunc_*.sas, macro_sysevalf_shared.sas.
 
 const std = @import("std");
 const eval = @import("eval.zig");
@@ -291,7 +297,7 @@ fn literalNumber(t: []const u8) ?f64 {
 /// %SYSEVALF carries the result of each arithmetic operation as text, and
 /// that text is the BEST32. rendering: at most 16 characters of a
 /// non-integer, cut rather than rounded (format.bestNumW, STAT-BEST-001).
-/// SAS runs 2026-12-02: `0.1+0.2=0.3`, `4.35*100=435`, `0.7+0.1=0.8` and
+/// SAS runs: `0.1+0.2=0.3`, `4.35*100=435`, `0.7+0.1=0.8` and
 /// `1.1*1.1=1.21` are 1; `1/3` is 0.33333333333333 and `2/3`
 /// 0.66666666666666, so `1/3*3=1` and `49*(1/49)=1` are 0; `1+1e-14=1` is 0
 /// while `1+1e-15=1` and `1+8e-15=1` are 1; `1/3e5` is 3.3333333333333E-6.
@@ -603,7 +609,7 @@ const Parser = struct {
 
 test "BUG-sysfuncifc: %SYSFUNC numeric arguments evaluate as %SYSEVALF expressions" {
     const t = std.testing;
-    // Every expected value is from SAS 9.4 runs of 2026-12-02.
+    // Every expected value is from SAS 9.4 runs.
     const one = [_][]const u8{
         "2=2",           "a=a",            "a<b",        "2 gt 1",          "2>1 or 3>4",   "not 0",
         "1.5>1.2",       "10>9",           "1<2<3",      "3<2<1",           ".<1",          "10<9a",

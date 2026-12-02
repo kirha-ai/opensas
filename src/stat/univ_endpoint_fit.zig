@@ -77,7 +77,7 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
         return powerLocation(x, fixed.sigma.?, fixed.alpha.?);
     if (family == .beta and fixed.theta == null) return betaThreshold(x, fixed);
     // Supplied threshold, estimated scale: M9 runs the beta iteration with
-    // the second shape held at one (D-038).
+    // the second shape held at one (univ_beta_threshold.zig header).
     if (power_curve and fixed.theta != null and fixed.sigma == null)
         return betaThreshold(x, .{ .theta = fixed.theta, .sigma = null, .alpha = fixed.alpha, .beta = 1 });
     if (power_curve and fixed.theta != null) {
@@ -108,7 +108,7 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
         if (fixed.alpha == null and beta < 1) return fail(.initialization_failed);
     }
     // Supplied threshold, scale and second shape estimated: the iteration of
-    // the estimated-threshold fit with the threshold held (D-036).
+    // the estimated-threshold fit with the threshold held (univ_beta_threshold.zig header).
     // Without four-moment values there is no curve (M9: fewer than four
     // observations, first shape supplied or not).
     if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.beta == null) return betaThreshold(x, fixed);
@@ -406,7 +406,7 @@ fn scaleMoments(x: []const f64) ?ScaleMoments {
 /// uses the same formulas with the absolute value of the total. Measured on
 /// M9 fits of such samples: threshold and both shapes supplied 55 of 55
 /// reproduced to nine digits; threshold and second shape supplied 30 of 36;
-/// estimated threshold 54 of 102, 42 more within 1e-3 (D-036).
+/// estimated threshold 54 of 102, 42 more within 1e-3.
 fn betaMoments(x: []const f64) ?ScaleMoments {
     var moments = scaleMoments(x) orelse return null;
     if (moments.pilot != null) return moments;
@@ -448,7 +448,7 @@ fn betaScaleStart(x: []const f64, theta: f64, fixed_alpha: ?f64) ?beta_solver.St
 
 /// BETA(THETA=EST), or a supplied threshold with scale and second shape
 /// estimated: the M9 iteration of univ_beta_threshold.zig, started from the
-/// supplied values or the four-moment values (D-036).
+/// supplied values or the four-moment values.
 fn betaThreshold(x: []const f64, fixed: Fixed) Result {
     if (fixed.sigma != null and fixed.sigma.? <= x[x.len - 1] - x[0]) return fail(.outside_support);
     var alpha = fixed.alpha;
@@ -1079,7 +1079,7 @@ test "endpoint fixed-theta power prospective oracle candidate and retained inadm
             continue;
         }
         // Row initial_edge_04 (no four-moment solution, free shape) has a
-        // curve in SAS; the absolute-total start reproduces it (D-038).
+        // curve in SAS; the absolute-total start reproduces it.
         _ = id;
         try std.testing.expectEqual(Reason.nonstationary_candidate, got.reason);
         const p = got.best.?.parameters;
@@ -1363,7 +1363,7 @@ fn expectBetaThreshold(expected: Parameters, on_bound: bool, x: []const f64, fix
 test "beta with supplied threshold, scale and second shape estimated, reproduces SAS M9" {
     // Invented samples generated after the rule was fixed; SAS 9.4 M9
     // ParameterEstimates (binary64) for HISTOGRAM / BETA(THETA=<value>
-    // SIGMA=EST [ALPHA=<value>]) (D-036). The simplex search used before gave
+    // SIGMA=EST [ALPHA=<value>]). The simplex search used before gave
     // no curve for b, c and e and a second shape of 1.6e7 for f.
     // Interior estimates.
     const a = [_]f64{ 0.06379878, 0.1999339, 0.2538249, 0.3112013, 0.3476621, 0.4366152, 0.4440561, 0.4498348, 0.7495027 };
@@ -1385,7 +1385,7 @@ test "beta with supplied threshold, scale and second shape estimated, reproduces
 }
 
 test "beta estimated threshold: a parameter held on its bound (SAS M9 fits)" {
-    // Invented samples generated after the rule was fixed (D-036). Each
+    // Invented samples generated after the rule was fixed. Each
     // iteration used to cycle to the limit: the threshold or scale landed on
     // its bound, was released because its score pointed inward, and the joint
     // step pushed it out again. SAS 9.4 M9 ParameterEstimates (binary64).
@@ -1400,7 +1400,7 @@ test "beta estimated threshold: a parameter held on its bound (SAS M9 fits)" {
 }
 
 test "beta iteration: a small-gain stop with a large score is not an estimate (SAS M9 prints no curve)" {
-    // Invented samples from batches not used to find the rule (D-036). The
+    // Invented samples from batches not used to find the rule. The
     // ridge of ||H||/32 is 1e5 or more in these data units, so a step gains
     // almost nothing although the scores are far from zero; opensas printed
     // that point (e.g. sigma 0.000930829, alpha 3.7, beta 2.43273 for the
@@ -1421,7 +1421,7 @@ test "beta estimated threshold reproduces SAS M9 estimates and dispositions" {
     // Invented samples, held out from the samples the rules were measured on.
     // SAS 9.4 M9 ParameterEstimates (binary64) for HISTOGRAM / BETA(THETA=EST
     // ...); "no curve" is M9's "One or more parameters for the beta
-    // distribution cannot be estimated." (D-036).
+    // distribution cannot be estimated.".
     // Scale supplied, Newton convergence at an interior point.
     const a = [_]f64{ 12.53955, 12.55238, 12.55554, 12.56982, 12.57123, 12.57394, 12.57855, 12.57897, 12.58195 };
     try expectBetaThreshold(.{ .theta = 12.52862135055024, .sigma = 0.0636, .alpha = 4.103618498130202, .beta = 3 }, false, &a, .{ .theta = null, .sigma = 0.0636, .beta = 3 });
