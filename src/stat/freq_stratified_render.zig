@@ -49,12 +49,16 @@ pub fn chiSquare(a: A, out: *Out, title: []const u8, result: ?k.Chi, restore: bo
         try text(a, out, "\n");
     }
 }
-pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool) Error!void {
+/// `exact` holds the rows of the exact test: SAS 9.4 M9 lists them in this
+/// table, the asymptotic p-values under "Asymptotic Test".
+pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool, exact: ?[]const u8) Error!void {
     try text(a, out, if (is_jt) "\nJonckheere-Terpstra Test\n" else "\nCochran-Armitage Trend Test\n");
-    if (is_jt) try pair(a, out, "Statistic", if (result) |r| r.statistic else null, false);
+    if (is_jt) try pair(a, out, if (exact != null) "Statistic (JT)" else "Statistic", if (result) |r| r.statistic else null, false);
     try pair(a, out, if (is_jt) "Z" else "Statistic (Z)", if (result) |r| r.z else null, false);
+    if (exact != null) try text(a, out, "\nAsymptotic Test\n");
     try pair(a, out, if (result != null and result.?.z > 0) "One-sided Pr > Z" else "One-sided Pr < Z", if (result) |r| r.p_one else null, true);
     try pair(a, out, "Two-sided Pr > |Z|", if (result) |r| r.p_two else null, true);
+    if (exact) |rows| try text(a, out, rows);
 }
 pub fn cmh(a: A, out: *Out, results: [3]?k.Chi, limit: u2, score_label: []const u8) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\nCochran-Mantel-Haenszel Statistics (Based on {s})\n", .{score_label}));

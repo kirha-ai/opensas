@@ -20,6 +20,10 @@ pub const Scope = struct {
     alpha: f64 = 0.05,
     tests: p.Tests = .{},
     inherited_risk_column: risk.Column = .first,
+    /// Rows of the exact trend and Jonckheere-Terpstra tests of the stratum
+    /// being rendered; they are listed inside the test tables.
+    exact_trend: ?[]const u8 = null,
+    exact_jt: ?[]const u8 = null,
 };
 pub const Stratum = struct {
     id: usize,
@@ -317,11 +321,11 @@ pub fn jointMatrices(a: A, report: Report) diag.Error![]@import("freq_tests.zig"
 pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Options, scope: Scope) diag.Error!void {
     if (s.total <= 0) return;
     if (options.trend and s.trend_eligible) {
-        try r.ordered(a, out, s.trend, false);
+        try r.ordered(a, out, s.trend, false, scope.exact_trend);
         try ods_marks.object(a, out, "TrendTest");
     }
     if (options.jt) {
-        try r.ordered(a, out, s.jt, true);
+        try r.ordered(a, out, s.jt, true, scope.exact_jt);
         try ods_marks.object(a, out, "JTTest");
     }
     if (!options.agreement.enabled or s.scored.matrix.rows != s.scored.matrix.cols or s.scored.matrix.rows < 2) return;

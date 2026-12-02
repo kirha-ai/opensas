@@ -1118,10 +1118,12 @@ fn routable(req: Request) bool {
     // lists the exact chi-square tables before the measures).
     if (req.exact.families.count() != 0) {
         const chi_family = exact_parse.Families.initMany(&.{ .chisq, .pchi, .lrchi, .mhchi, .fisher });
-        const rest = req.exact.families.differenceWith(chi_family);
+        // The exact trend and Jonckheere-Terpstra p-values are rows of
+        // their test tables.
+        const rest = req.exact.families.differenceWith(chi_family).differenceWith(exact_parse.Families.initMany(&.{ .trend, .jt }));
         const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
         if (req.exact.mc or (rest.count() != 0 and !odds_only)) return false;
-        if (rest.count() != req.exact.families.count() and (req.statistics.measures or req.statistics.plcorr)) return false;
+        if (req.exact.families.intersectWith(chi_family).count() != 0 and (req.statistics.measures or req.statistics.plcorr)) return false;
         // EXACT OR implies the plain relative risk table; with other risk
         // analyses the position of its limits is not verified.
         if (odds_only) {
@@ -2301,19 +2303,28 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         try stat_render.risks(a, &body, try stat_kernel.risks(scored.matrix.counts, req.statistics.alpha), req.statistics.alpha);
                     try risk_render.renderPart(a, &body, risk_report, true);
                     try body.appendSlice(a, limits.odds_listing);
+                    var inline_listed = false;
                     for (stratified.strata) |s| if (s.id == stratum) {
                         if (cx.capture) |capture| {
                             const table_name = try @import("ods_freq_exact_rows.zig").tableName(a, tab, number);
                             try @import("ods_freq_agreement.zig").publish(a, cx.diags, capture, source, by, by_row, table_name, s, req.stratified, stratScope(req, opts), req.exact, limits);
                         }
+                        // The exact trend and JT p-values are rows of the
+                        // test tables (SAS 9.4 M9 TrendTest, JTTest).
+                        var scope = stratScope(req, opts);
+                        scope.exact_trend = limits.inline_rows.get(.trend);
+                        scope.exact_jt = limits.inline_rows.get(.jt);
+                        inline_listed = s.total > 0 and (scope.exact_trend == null or (req.stratified.trend and s.trend_eligible)) and (scope.exact_jt == null or req.stratified.jt);
                         // The kappa weights are the same in every stratum;
                         // SAS 9.4 M9 lists them with the first one only.
                         var listed = s;
                         if (kappa_weights_listed) listed.weights = null;
-                        try strat_exec.renderStratum(a, &body, listed, req.stratified, stratScope(req, opts));
+                        try strat_exec.renderStratum(a, &body, listed, req.stratified, scope);
                         if (s.weights != null) kappa_weights_listed = true;
                         break;
                     };
+                    if (!inline_listed and (limits.inline_rows.get(.trend) != null or limits.inline_rows.get(.jt) != null))
+                        return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact trend or Jonckheere-Terpstra test has no table to be listed in", .{});
                 }
                 if (writer) |w| {
                     // The OUTPUT data set carries the exact results, listed or not.

@@ -299,6 +299,9 @@ pub const Tables = struct {
     difference: [2]?@import("freq_risk.zig").Interval = @splat(null),
     /// Exact binomial test of a one-way table.
     binomial: ?@import("freq_exact_distribution.zig").Probabilities = null,
+    /// Exact rows that belong inside the table of the asymptotic test
+    /// (trend, Jonckheere-Terpstra); the caller hands them to that table.
+    inline_rows: std.EnumArray(parse.Family, ?[]const u8) = .initFill(null),
 };
 /// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
 /// null when the exact computation produced none.
@@ -409,6 +412,8 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     // The caller lists a one-way exact p-value in the table
                     // of the asymptotic test (`oneWayRows`).
                     if (!one) try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                } else if (f == .trend or f == .jt) {
+                    limits.inline_rows.set(f, try renderers.inlineRows(a, p, if (f == .jt) "JT" else "Z", if (f == .jt) "|JT - Mean|" else "|Z|", options, 27, 10));
                 } else try renderers.testResult(a, out, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
                 // ODS objects of the exact chi-square tests (SAS 9.4 M9). A
                 // one-way exact test continues the table of its asymptotic test.

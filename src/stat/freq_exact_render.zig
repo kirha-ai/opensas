@@ -84,6 +84,27 @@ pub fn oddsRatio(a: A, out: *Out, estimate: @import("freq_risk.zig").Ratio, exac
     try nLine(a, out, try std.fmt.allocPrint(a, "{s}% Upper Conf Limit", .{level}), exact.upper);
 }
 
+/// Rows of a directional exact test listed inside the table of its
+/// asymptotic test, under "Exact Test" (SAS 9.4 M9 objects TrendTest and
+/// JTTest). `symbol` names the statistic and `two_sided` its two-sided form.
+pub fn inlineRows(a: A, p: dist.Probabilities, symbol: []const u8, two_sided: []const u8, options: parse.Options, label_width: usize, value_width: usize) Error![]const u8 {
+    var out: Out = .empty;
+    try out.appendSlice(a, "\nExact Test\n");
+    const Row = struct { show: bool, label: []const u8, value: f64 };
+    for ([_]Row{
+        .{ .show = true, .label = try std.fmt.allocPrint(a, "One-sided Pr {s}  {s}", .{ if (p.right_sided) ">=" else "<=", symbol }), .value = p.one_sided },
+        .{ .show = options.point, .label = try std.fmt.allocPrint(a, "Point     Pr  =  {s}", .{symbol}), .value = p.point },
+        .{ .show = options.midp, .label = "Mid p-Value", .value = @max(0, p.one_sided - p.point / 2) },
+        .{ .show = true, .label = try std.fmt.allocPrint(a, "Two-sided Pr >= {s}", .{two_sided}), .value = p.two_sided },
+    }) |row| if (row.show) {
+        const value = try probability(a, row.value, options.pformat);
+        try out.appendSlice(a, row.label);
+        try out.appendNTimes(a, ' ', (label_width -| row.label.len) + (value_width -| value.len));
+        try out.appendSlice(a, value);
+        try out.append(a, '\n');
+    };
+    return out.items;
+}
 pub const Test = struct { statistic: ?f64 = null, probabilities: dist.Probabilities, directional: bool = false, right_sided: bool = false, two_doubled: bool = false };
 pub const Result = union(enum) { complete: Test, exhausted, not_defined: ?bool };
 pub fn testResult(a: A, out: *Out, title: []const u8, result: Result, options: parse.Options) Error!void {
