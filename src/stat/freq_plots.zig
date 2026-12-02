@@ -1147,6 +1147,16 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
             if (p.kind == kind) break;
         } else try requested.append(cx.arena, .{ .kind = kind });
     }
+    // SAS 9.4M9 draws the plots in this order whatever the order of the
+    // requests (ODS TRACE: RiskDiffPlot, ORPlot, RelRiskPlot, KappaPlot).
+    std.mem.sort(Plot, requested.items, {}, struct {
+        fn position(kind: Kind) usize {
+            return std.mem.indexOfScalar(Kind, &defaults, kind) orelse defaults.len;
+        }
+        fn before(_: void, l: Plot, r: Plot) bool {
+            return position(l.kind) < position(r.kind);
+        }
+    }.before);
     // TABLES NOPRINT, which suppresses the frequency table, suppresses its
     // frequency, cumulative frequency and mosaic plots too (SAS 9.4M9).
     if (req.noprint) {
