@@ -43,7 +43,9 @@ fn factorialRemainder(n: u64) f64 {
     const x: f64 = @floatFromInt(n);
     if (n < 10) {
         var factorial: u64 = 1;
-        for (2..@as(usize, n) + 1) |i| factorial *= @intCast(i);
+        // u64 counter: usize is 32 bits on wasm32 and cannot hold a u64 bound.
+        var i: u64 = 2;
+        while (i <= n) : (i += 1) factorial *= i;
         return @log(@as(f64, @floatFromInt(factorial))) - (x + 0.5) * @log(x) + x - 0.5 * @log(@as(f64, 2 * std.math.pi));
     }
     // The first omitted term is bounded by 7/(1092*n^13) for n >= 10.
