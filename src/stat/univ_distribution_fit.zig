@@ -850,6 +850,8 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
     }
     // D-036 (user decision): the M9 iteration is reproduced only in part.
     if (r.family == .beta and r.theta == null) try d.warn(0, "BETA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
+    // The same iteration with the threshold held, scale and second shape free.
+    if (r.family == .beta and r.theta != null and r.sigma == null and r.beta == null) try d.warn(0, "BETA(SIGMA=EST BETA=EST): the estimates may differ from SAS 9.4.", .{});
     const result = endpoint.fit(family, x, .{ .theta = r.theta, .sigma = r.sigma, .alpha = r.alpha, .beta = r.beta }, .{});
     const success = switch (result) {
         .converged => |success| success,

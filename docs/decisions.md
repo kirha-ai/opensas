@@ -760,6 +760,22 @@ these caused real regressions (see D-001).
   zero); nearly all of those are reproduced. On an earlier held-out set one
   fit differed by 98%: M9 on the threshold bound with the higher likelihood,
   opensas at an interior local maximum.
+  Supplied threshold with scale and second shape estimated (ALPHA= supplied
+  or not; 2026-12-02): the same iteration with the threshold held, start
+  scale = four-moment width when it exceeds the range and the largest
+  offset maximum - theta, else max(range, offset) + 0.1; the simplex search
+  is no longer used for these two masks unless there is no four-moment start
+  at all (fewer than four observations; `ponytail:` in fit(), M9 start not
+  identified). The simplex gave second shapes of 2-10 where M9 gives 85-105.
+  Held-out, 300 invented samples generated after the change: of 77 M9 fits —
+  identical < 1e-6 in 61, < 1e-3 in 9, larger in none, no curve in 7; of 223
+  samples M9 does not fit — no curve in 209, a curve in 14. The simplex on
+  the same samples: identical 2, < 1e-3 34, larger 8, no curve 33; a curve
+  in 43 of the 223 (one with a second shape of 1.6e7). Each such request
+  writes "WARNING: BETA(SIGMA=EST BETA=EST): the estimates may differ from
+  SAS 9.4." Check: univ_endpoint_fit.zig test "beta with supplied threshold,
+  scale and second shape estimated, reproduces SAS M9";
+  tests/corpus/stat_univ_fit_beta_theta_supplied.sas.
   SIGMA= not above the sample range: two NOTEs ("The beta scale parameter
   (SIGMA) must be greater than <range, BEST12.>." and the not-drawn NOTE), no
   curve, step continues — as M9.

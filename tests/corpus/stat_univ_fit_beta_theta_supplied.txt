@@ -1,0 +1,27 @@
+# corpus assertions
+# Expected: SAS 9.4 M9 listing and log for this program. opensas adds its
+# "may differ from SAS 9.4" warning to every beta request with a supplied
+# threshold and estimated scale and second shape (D-036).
+row Threshold Theta 0.25
+row Scale Sigma 1.315983
+row Shape Alpha 1.743593
+row Shape Beta 90.21214
+row Mean 0.274953
+row Std Dev 0.018616
+row Threshold Theta 0.056942
+row Scale Sigma 0.872067
+row Shape Alpha 1.5
+row Shape Beta 2.763621
+row Mean 0.363747
+row Std Dev 0.181516
+row Threshold Theta 0.00025
+row Scale Sigma 0.002306
+row Shape Alpha 5.940285
+row Shape Beta 37.35503
+row Mean 0.000566
+row Std Dev 0.000119
+row-count 3 Fitted Beta Distribution for x
+stderr-count 1 WARNING: One or more parameters for the beta distribution cannot be estimated.
+stderr-count 1 NOTE: The beta curve was not drawn because estimates could not be computed for all parameters.
+stderr-count 4 WARNING: BETA(SIGMA=EST BETA=EST): the estimates may differ from SAS 9.4.
+stdout-count 1 step after the omitted curve

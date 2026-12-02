@@ -106,6 +106,13 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
         // beta >= 1; upgrade when that start is known.
         if (fixed.alpha == null and beta < 1) return fail(.initialization_failed);
     }
+    // Supplied threshold, scale and second shape estimated: the iteration of
+    // the estimated-threshold fit with the threshold held (D-036).
+    // ponytail: without four-moment values (fewer than four observations) the
+    // M9 start is not identified; the simplex search below stays for those.
+    if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.beta == null) {
+        if (betaMoments(x)) |moments| if (moments.pilot != null) return betaThreshold(x, fixed);
+    }
     if (family == .pareto and fixed.alpha != null and fixed.sigma == null) {
         if (paretoScale(x, fixed.theta.?, fixed.alpha.?, controls)) |curve| return .{ .converged = curve };
     }
@@ -456,8 +463,9 @@ fn betaScaleStart(x: []const f64, theta: f64, fixed_alpha: ?f64) ?beta_solver.St
     };
 }
 
-/// BETA(THETA=EST): the M9 iteration of univ_beta_threshold.zig, started
-/// from the supplied values or the four-moment values (D-036).
+/// BETA(THETA=EST), or a supplied threshold with scale and second shape
+/// estimated: the M9 iteration of univ_beta_threshold.zig, started from the
+/// supplied values or the four-moment values (D-036).
 fn betaThreshold(x: []const f64, fixed: Fixed) Result {
     if (fixed.sigma != null and fixed.sigma.? <= x[x.len - 1] - x[0]) return fail(.outside_support);
     var alpha = fixed.alpha;
@@ -471,7 +479,7 @@ fn betaThreshold(x: []const f64, fixed: Fixed) Result {
         width = pilot.sigma;
     }
     if (!(alpha.? > 0) or !(beta.? > 0)) return fail(.initialization_failed);
-    const outcome = beta_threshold.fit(x, .{ .sigma = fixed.sigma, .width = width, .alpha = alpha.?, .beta = beta.?, .estimate_alpha = fixed.alpha == null, .estimate_beta = fixed.beta == null });
+    const outcome = beta_threshold.fit(x, .{ .theta = fixed.theta, .sigma = fixed.sigma, .width = width, .alpha = alpha.?, .beta = beta.?, .estimate_alpha = fixed.alpha == null, .estimate_beta = fixed.beta == null });
     if (outcome.status == .failed) return fail(.iteration_limit);
     const curve: Curve = .{ .parameters = .{ .theta = outcome.theta, .sigma = outcome.sigma, .alpha = outcome.alpha, .beta = outcome.beta }, .log_likelihood = outcome.log_likelihood, .iterations = outcome.iterations };
     // On a bound the score of that parameter points outward: M9 reports the
@@ -1372,6 +1380,28 @@ fn expectBetaThreshold(expected: Parameters, on_bound: bool, x: []const f64, fix
     try std.testing.expectApproxEqRel(expected.sigma, curve.parameters.sigma, 1e-7);
     try std.testing.expectApproxEqRel(expected.alpha, curve.parameters.alpha, 1e-7);
     try std.testing.expectApproxEqRel(expected.beta, curve.parameters.beta, 1e-7);
+}
+
+test "beta with supplied threshold, scale and second shape estimated, reproduces SAS M9" {
+    // Invented samples generated after the rule was fixed; SAS 9.4 M9
+    // ParameterEstimates (binary64) for HISTOGRAM / BETA(THETA=<value>
+    // SIGMA=EST [ALPHA=<value>]) (D-036). The simplex search used before gave
+    // no curve for b, c and e and a second shape of 1.6e7 for f.
+    // Interior estimates.
+    const a = [_]f64{ 0.06379878, 0.1999339, 0.2538249, 0.3112013, 0.3476621, 0.4366152, 0.4440561, 0.4498348, 0.7495027 };
+    try expectBetaThreshold(.{ .theta = 0.05694174, .sigma = 0.8720670381337026, .alpha = 1.5, .beta = 2.763620972042345 }, false, &a, .{ .theta = 0.05694174, .alpha = 1.5 });
+    const b = [_]f64{ 26.77457, 30.07662, 41.81228, 50.20368, 52.10234, 68.21247, 85.47785, 91.64567, 111.4772, 123.7067, 161.53, 162.2858, 203.4489 };
+    try expectBetaThreshold(.{ .theta = 0, .sigma = 288.51098079969154, .alpha = 1.9282149193603135, .beta = 4.00365888223912 }, false, &b, .{ .theta = 0 });
+    // Scale on its lower bound, range + 0.002.
+    const c = [_]f64{ 0.0004201131, 0.0004508311, 0.0005806445, 0.0006553042, 0.0007264572 };
+    try expectBetaThreshold(.{ .theta = 0.00025, .sigma = 0.002306344099999997, .alpha = 5.940285240352842, .beta = 37.35503308824045 }, true, &c, .{ .theta = 0.00025 });
+    const e = [_]f64{ -2.999982, -2.999979, -2.999969, -2.99996, -2.999939, -2.999917, -2.999836, -2.999805, -2.999771, -2.999671, -2.999657, -2.999612, -2.999591 };
+    try expectBetaThreshold(.{ .theta = -3.000178, .sigma = 0.002391000000000029, .alpha = 1.1, .beta = 6.676012791960977 }, true, &e, .{ .theta = -3.000178, .alpha = 1.1 });
+    // No curve in M9.
+    const g = [_]f64{ 12.5011, 12.50244, 12.50248, 12.50819, 12.5103, 12.51906, 12.54799 };
+    const h = [_]f64{ 0.009514737, 0.01340487, 0.0181904, 0.01926058, 0.0216725, 0.02804529, 0.05907736 };
+    const none = [_]Result{ fit(.beta, &g, .{ .theta = 12.5 }, .{}), fit(.beta, &h, .{ .theta = 0, .alpha = 1.1 }, .{}) };
+    for (none) |result| try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
 }
 
 test "beta estimated threshold reproduces SAS M9 estimates and dispositions" {

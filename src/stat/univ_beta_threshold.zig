@@ -52,6 +52,10 @@ pub const Outcome = struct {
 };
 
 pub const Request = struct {
+    /// Supplied threshold, or null to estimate it. Supplied together with an
+    /// estimated scale and second shape it runs the same iteration with the
+    /// threshold held (D-036); `sigma` must then be null.
+    theta: ?f64 = null,
     /// Supplied scale, or null to estimate it.
     sigma: ?f64,
     /// Four-moment width; used only when the scale is estimated.
@@ -247,7 +251,7 @@ fn iterate(x: []const f64, start: Vec, bounds: Bounds, free: [4]bool) Outcome {
     var p = start;
     var at = evaluate(x, p) orelse return failed;
     // A parameter resting on its bound; it leaves when its score points inward.
-    var on_theta = p[0] == bounds.upper and at.g[0] > 0;
+    var on_theta = free[0] and p[0] == bounds.upper and at.g[0] > 0;
     var on_sigma = false;
     for (0..max_iterations) |iteration| {
         if (on_theta and at.g[0] < 0) on_theta = false;
@@ -372,6 +376,16 @@ pub fn fit(x: []const f64, r: Request) Outcome {
     } else {
         sigma = range + 0.1;
         floor = range + 2 * theta_margin;
+    }
+    if (r.theta) |theta| {
+        // Supplied threshold: the scale must also cover the largest offset
+        // (the start of the scale iteration, univ_beta_fit.zig).
+        const offset = maximum - theta;
+        if (!(sigma > offset)) sigma = @max(range, offset) + 0.1;
+        const bounds: Bounds = .{ .upper = theta, .lower = null, .floor = floor };
+        const result = iterate(x, .{ theta, sigma, r.alpha, r.beta }, bounds, .{ false, true, r.estimate_alpha, r.estimate_beta });
+        if (result.status == .converged and !result.newton and result.theta + result.sigma - maximum <= pole_margin * range) return failed;
+        return result;
     }
     const pole = maximum - sigma;
     const location = mean - sigma * r.alpha / (r.alpha + r.beta);
