@@ -2791,15 +2791,20 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
         };
         var res = try execQuery(arena, lib, diags, q);
         g_select_rows = if (res) |r| r.rows.len else 0;
-        if (q.into.len > 0) { // SELECT … INTO :mac — bind macro vars, suppress the print
-            // ponytail: SAS prints the listing too unless NOPRINT is set; this
-            // build has always suppressed it (pre-existing, not GH#64).
+        if (q.into.len > 0) { // SELECT … INTO :mac — bind macro vars
+            // BUG-sqlintoprint: INTO does not suppress the listing; only
+            // NOPRINT does. SAS 9.4 (2026-12-02) prints the ordinary query
+            // result for one target, several targets, a range, SEPARATED BY
+            // and fewer targets than columns alike, and nothing under
+            // NOPRINT. The caller prints `res` unless NOPRINT is in effect.
             if (res) |r| {
                 const fetched = try writeInto(arena, lib, diags, q, r);
                 // without NOPRINT SAS reads every row for the listing → &SQLOBS = all rows
-                if (g_opts.noprint) g_select_rows = fetched;
+                if (g_opts.noprint) {
+                    g_select_rows = fetched;
+                    return null;
+                }
             }
-            return null;
         }
         if (res) |*r| applyLens(r);
         return res;
