@@ -3651,6 +3651,13 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         try out.appendSlice(st.a, yield);
         return pa.end;
     }
+    // PUT, INPUT and SYMPUT do not exist for %SYSFUNC (PUTN/PUTC, INPUTN/
+    // INPUTC and %LET stand in): SAS 9.4 (2026-12-02) reports them as not
+    // found and the call yields nothing.
+    inline for (.{ "put", "input", "symput" }) |f| if (eqi(fname, f)) {
+        try st.diags.macroErr(0, "The {s} function referenced in the %SYSFUNC or %QSYSFUNC macro function is not found.", .{try upperDup(st.a, fname)});
+        return pa.end;
+    };
     // Optional %sysfunc output format after the call: `%sysfunc(fn(...), fmt.)`
     // (BUG-sysfuncfmt). Apply it to the result via putn/putc.
     var fmt: []const u8 = "";
@@ -3700,8 +3707,11 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         // ponytail: may also fire for a supported named numeric format (best8.)
         // whose output matches the raw digits; exact support-detection belongs to
         // part (b) in format.zig — this is a non-fatal log line, not behavior.
+        // $CHAR, $ and $F return the value itself: unchanged text is not a
+        // sign of an unsupported format there.
         const spec = format.parseSpec(fmt);
-        if (spec.name.len > 0 and
+        const identity = spec.is_char and (eqi(spec.name, "char") or eqi(spec.name, "f"));
+        if (spec.name.len > 0 and !identity and
             std.mem.eql(u8, std.mem.trim(u8, result, " "), std.mem.trim(u8, raw, " ")))
         {
             try st.diags.warn(0, "%sysfunc: format {s} not supported — using unformatted value", .{fmt});
@@ -3918,10 +3928,16 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     // steps would be syntax-check-skipped) and the yield is missing — the old
     // soft path's render (bestNum(NaN) = "."), which the oracle prints too.
     // OutOfMemory records no .err diagnostic; leave the list untouched for it.
+    const errs_before = diags.list.items.len;
     const r = functions.dispatch(&ev, fname, vals) catch |derr| {
         if (derr != error.OutOfMemory) diags.recoverLastErr();
         return ".";
     };
+    // A function opensas does not have yields nothing, as an unknown function
+    // does in SAS (`%put y=[%sysfunc(nosuchfn(1))];` is `y=[]`), not `.`.
+    for (diags.list.items[errs_before..]) |d| {
+        if (d.severity == .err and std.mem.endsWith(u8, d.message, "() is not supported yet")) return "";
+    }
     return switch (r) {
         .str => |s| s,
         // SAS default: a numeric %sysfunc result renders through BEST12. (its
@@ -7003,6 +7019,27 @@ test "NOTE-macroevalnonint: bare non-integer %eval leaf takes the SAME error pat
     try std.testing.expectEqualStrings("7", try expand(a, "%eval(3 + 4)", &d3));
     try std.testing.expectEqualStrings("3", try expand(a, "%eval(10 / 3)", &d3));
     try std.testing.expectEqualStrings("", try d3.render());
+}
+
+test "GAP-sysfuncmore: %sysfunc leftovers — PUT/INPUT not found, unknown function yields nothing, no false $char. warning" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4 (2026-12-02): [%sysfunc(put(1,8.))] is [] with this ERROR.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(put(1,8.))]", &d1));
+    try std.testing.expectEqualStrings("ERROR: The PUT function referenced in the %SYSFUNC or %QSYSFUNC macro function is not found.\n", try d1.render());
+    var d2 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(input(1,8.))]", &d2));
+    try std.testing.expect(d2.hasErrors());
+    // y=[%sysfunc(nosuchfn(1))] is y=[] in SAS.
+    var d3 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("y=[]", try expand(a, "y=[%sysfunc(nosuchfn(1))]", &d3));
+    try std.testing.expect(d3.hasErrors());
+    // $char. returns the value itself and is supported: no warning.
+    var d4 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[abc]", try expand(a, "[%sysfunc(ifc(1,abc,no),$char.)]", &d4));
+    try std.testing.expectEqualStrings("", try d4.render());
 }
 
 test "GAP-sysfuncmore: a %put whose own resolution ERRORs prints its line after the ERROR" {
