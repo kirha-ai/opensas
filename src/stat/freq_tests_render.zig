@@ -232,7 +232,7 @@ test "FEAT-freq-tests renderer retains automatic Fisher and requested TEST outpu
     const m = k.CountMatrix{ .rows = 2, .cols = 2, .counts = &.{ 1, 9, 11, 3 } };
     var out: Out = .empty;
     try contingency(a, &out, try k.contingency(a, m, null), .{ .chisq = true }, 1, false);
-    try measures(a, &out, try k.association(a, m, 0.05), try k.nominal(a, m, 0.05), try k.polychoric(a, m, .{}), true, .{ .measures = true, .cl = true }, .{ .gamma = true, .polychoric = true });
+    try measures(a, &out, try k.association(a, m, 0.05), try k.nominal(a, m, 0.05), try k.polychoric(a, m, .{}), true, .{ .measures = true, .cl = true }, .{ .gamma = true, .polychoric = true }, null, @splat(false));
     try risks(a, &out, try k.risks(m.counts, 0.05), 0.05);
     for ([_][]const u8{ "Fisher's Exact Test", "Two-sided Pr <= P", "ASE under H0", "Tetrachoric Correlation", "LR Chi-Square", "Uncertainty Coefficient Symmetric", "Relative Risk (Column 2)" }) |needle| try std.testing.expect(std.mem.indexOf(u8, out.items, needle) != null);
 }

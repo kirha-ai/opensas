@@ -1120,7 +1120,13 @@ fn routable(req: Request) bool {
         const chi_family = exact_parse.Families.initMany(&.{ .chisq, .pchi, .lrchi, .mhchi, .fisher });
         // The exact trend and Jonckheere-Terpstra p-values are rows of
         // their test tables.
-        const rest = req.exact.families.differenceWith(chi_family).differenceWith(exact_parse.Families.initMany(&.{ .trend, .jt, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr }));
+        var placed = exact_parse.Families.initMany(&.{ .trend, .jt, .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr });
+        // The exact agreement p-values are columns of their test tables,
+        // except in the layouts where they are still listed apart.
+        const ag = req.stratified.agreement;
+        if (!ag.restore and ag.null_ratio == 1)
+            placed.setUnion(exact_parse.Families.initMany(&.{ .agree, .mcnem, .symmetry, .kappa, .wtkappa }));
+        const rest = req.exact.families.differenceWith(chi_family).differenceWith(placed);
         const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
         if (req.exact.mc or (rest.count() != 0 and !odds_only)) return false;
         if (req.exact.families.intersectWith(chi_family).count() != 0 and (req.statistics.measures or req.statistics.plcorr)) return false;
@@ -2322,6 +2328,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     try risk_render.renderPart(a, &body, risk_report, true);
                     try body.appendSlice(a, limits.odds_listing);
                     var inline_listed = false;
+                    var agreement_listed = false;
                     for (stratified.strata) |s| if (s.id == stratum) {
                         if (cx.capture) |capture| {
                             const table_name = try @import("ods_freq_exact_rows.zig").tableName(a, tab, number);
@@ -2332,15 +2339,34 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         var scope = stratScope(req, opts);
                         scope.exact_trend = limits.inline_rows.get(.trend);
                         scope.exact_jt = limits.inline_rows.get(.jt);
+                        // The exact agreement p-values are columns of the
+                        // test tables (McNemarsTest, SymmetryTest, KappaTest,
+                        // WtKappaTest).
+                        var exact_used: [3]bool = @splat(false);
+                        scope.exact_symmetry = limits.inline_cols.get(.mcnem) orelse limits.inline_cols.get(.symmetry);
+                        scope.exact_kappa = limits.inline_cols.get(.kappa);
+                        scope.exact_wtkappa = limits.inline_cols.get(.wtkappa);
+                        scope.exact_used = &exact_used;
                         inline_listed = s.total > 0 and (scope.exact_trend == null or (req.stratified.trend and s.trend_eligible)) and (scope.exact_jt == null or req.stratified.jt);
                         // The kappa weights are the same in every stratum;
                         // SAS 9.4 M9 lists them with the first one only.
                         var listed = s;
                         if (kappa_weights_listed) listed.weights = null;
                         try strat_exec.renderStratum(a, &body, listed, req.stratified, scope);
+                        // A test without its table (WTKAPPA alone on a 2x2
+                        // table) keeps the separate listing.
+                        inline for (.{ exact_parse.Family.mcnem, exact_parse.Family.symmetry, exact_parse.Family.kappa, exact_parse.Family.wtkappa }, .{ 0, 0, 1, 2 }, .{ "McNemarsTest", "SymmetryTest", "KappaTest", "WtKappaTest" }) |f, slot, object| {
+                            const block = limits.apart.get(f);
+                            if (!exact_used[slot] and block.len > 0) {
+                                try body.appendSlice(a, block);
+                                try ods_marks.object(a, &body, object);
+                            }
+                        }
+                        agreement_listed = true;
                         if (s.weights != null) kappa_weights_listed = true;
                         break;
                     };
+                    if (!agreement_listed) for ([_]exact_parse.Family{ .mcnem, .symmetry, .kappa, .wtkappa }) |f| try body.appendSlice(a, limits.apart.get(f));
                     if (!inline_listed and (limits.inline_rows.get(.trend) != null or limits.inline_rows.get(.jt) != null))
                         return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact trend or Jonckheere-Terpstra test has no table to be listed in", .{});
                 }

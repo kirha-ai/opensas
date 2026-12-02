@@ -302,6 +302,11 @@ pub const Tables = struct {
     /// Exact rows that belong inside the table of the asymptotic test
     /// (trend, Jonckheere-Terpstra); the caller hands them to that table.
     inline_rows: std.EnumArray(parse.Family, ?[]const u8) = .initFill(null),
+    /// Exact p-values of the agreement tests (McNemar or symmetry, kappa,
+    /// weighted kappa) as columns of their test tables, with the separate
+    /// listing kept for a test whose table is not listed.
+    inline_cols: std.EnumArray(parse.Family, ?@import("freq_stratified_render.zig").ExactCols) = .initFill(null),
+    apart: std.EnumArray(parse.Family, []const u8) = .initFill(""),
 };
 /// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
 /// null when the exact computation produced none.
@@ -425,6 +430,19 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     // The caller lists a one-way exact p-value in the table
                     // of the asymptotic test (`oneWayRows`).
                     if (!one) try renderers.chiSquare(a, out, title(f), test_value, p, options);
+                } else if ((f == .mcnem or f == .symmetry or f == .kappa or f == .wtkappa) and !one) {
+                    const directional = f == .kappa or f == .wtkappa;
+                    const tail = if (directional) p.one_sided else p.two_sided;
+                    limits.inline_cols.set(f, .{
+                        .one_sided = if (directional) try renderers.probability(a, p.one_sided, options.pformat) else null,
+                        .right = p.right_sided,
+                        .point = if (options.point) try renderers.probability(a, p.point, options.pformat) else null,
+                        .midp = if (options.midp) try renderers.probability(a, @max(0, tail - p.point / 2), options.pformat) else null,
+                        .two_sided = try renderers.probability(a, p.two_sided, options.pformat),
+                    });
+                    var apart: Out = .empty;
+                    try renderers.testResult(a, &apart, title(f), .{ .complete = .{ .probabilities = p, .directional = parse.directionalSymbol(f) != null, .right_sided = p.right_sided } }, options);
+                    limits.apart.set(f, apart.items);
                 } else if (measureIndex(f) != null and !one) {
                     const symbol = parse.directionalSymbol(f).?;
                     limits.inline_rows.set(f, try renderers.inlineRows(a, p, symbol, try std.fmt.allocPrint(a, "|{s}|", .{symbol}), options, 25, 9));
@@ -634,11 +652,11 @@ test "STAT-FREQ-013 public JT ordering scores tails and captured inapplicability
             try std.testing.expectEqual(@as(usize, 0), d.list.items.len);
             const start = std.mem.indexOf(u8, out, "Jonckheere-Terpstra Test") orelse return error.TestExpectedEqual;
             const expected = if (std.mem.eql(u8, order, "data"))
-                "Jonckheere-Terpstra Test One-sided Pr >= Statistic 0.0500 Point Pr = Statistic 0.0500 Two-sided Pr >= |Statistic| 0.0667 " ++
-                    "Jonckheere-Terpstra Test Statistic 10.0000 Z 2.0074 One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 Sample Size = 6"
+                "Jonckheere-Terpstra Test Statistic (JT) 10.0000 Z 2.0074 Asymptotic Test One-sided Pr > Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
+                    "Exact Test One-sided Pr >= JT 0.0500 Point Pr = JT 0.0500 Two-sided Pr >= |JT - Mean| 0.0667 Sample Size = 6"
             else
-                "Jonckheere-Terpstra Test One-sided Pr <= Statistic 0.0500 Point Pr = Statistic 0.0500 Two-sided Pr >= |Statistic| 0.0667 " ++
-                    "Jonckheere-Terpstra Test Statistic 1.0000 Z -2.0074 One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 Sample Size = 6";
+                "Jonckheere-Terpstra Test Statistic (JT) 1.0000 Z -2.0074 Asymptotic Test One-sided Pr < Z 0.0224 Two-sided Pr > |Z| 0.0447 " ++
+                    "Exact Test One-sided Pr <= JT 0.0500 Point Pr = JT 0.0500 Two-sided Pr >= |JT - Mean| 0.0667 Sample Size = 6";
             try check(expected, out[start..]);
         }
     }
@@ -867,9 +885,11 @@ test "directional exact tests retain the sign of the statistic when inclusive ta
         var d = diag.Diagnostics.init(a);
         const out = try h.run("proc freq data=d; weight w / zeros; tables r*c / scores=table noprint; exact pcorr trend / point; run;", &d);
         try std.testing.expect(!d.hasErrors());
-        for ([_][]const u8{ "Cochran-Armitage Trend Test", "Pearson Correlation Coefficient" }, [_]bool{ above, !above }) |title_text, right| {
-            const label = try std.fmt.allocPrint(a, "{s}\n\nOne-sided Pr {s}= Statistic", .{ title_text, if (right) ">" else "<" });
-            const offset = std.mem.indexOf(u8, out, label) orelse return error.TestExpectedEqual;
+        // The exact rows are inside the test tables, named by the statistic.
+        for ([_][]const u8{ "Cochran-Armitage Trend Test", "Pearson Correlation Coefficient" }, [_][]const u8{ "Z", "r" }, [_]bool{ above, !above }) |title_text, symbol, right| {
+            const table = std.mem.indexOf(u8, out, title_text) orelse return error.TestExpectedEqual;
+            const label = try std.fmt.allocPrint(a, "One-sided Pr {s}=  {s}", .{ if (right) ">" else "<", symbol });
+            const offset = std.mem.indexOfPos(u8, out, table, label) orelse return error.TestExpectedEqual;
             const value = std.mem.sliceTo(out[offset + label.len ..], '\n');
             try std.testing.expectEqualStrings("0.6667", std.mem.trim(u8, value, " "));
         }

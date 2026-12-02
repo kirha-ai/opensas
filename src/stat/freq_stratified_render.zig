@@ -35,6 +35,76 @@ fn pair(a: A, out: *Out, label: []const u8, value: ?f64, p: bool) Error!void {
     if (p) try prob(a, out, value, 10) else if (std.mem.eql(u8, label, "DF") and value != null) try pad(a, out, try std.fmt.allocPrint(a, "{d}", .{value.?}), 10, true) else try num(a, out, value, 10);
     try text(a, out, "\n");
 }
+/// Formatted exact p-values that SAS 9.4 M9 lists as extra columns of an
+/// agreement test table, under an "Exact" heading (McNemarsTest,
+/// SymmetryTest, KappaTest, WtKappaTest).
+pub const ExactCols = struct {
+    /// One-sided p-value of a kappa test; null for a chi-square test.
+    one_sided: ?[]const u8 = null,
+    right: bool = true,
+    point: ?[]const u8 = null,
+    midp: ?[]const u8 = null,
+    two_sided: []const u8,
+};
+const ExactCol = struct { head: []const u8, value: []const u8 };
+/// Heading line over the exact columns, the header cells and the values.
+/// Every column is its header after a gap of four blanks.
+fn exactColumns(a: A, out: *Out, lead: []const u8, header: []const u8, values: []const u8, cols: []const ExactCol) Error!void {
+    var span: usize = 0;
+    for (cols) |c| span += c.head.len + 4;
+    span -= 4;
+    try text(a, out, lead);
+    try out.appendNTimes(a, ' ', header.len + 4);
+    if (cols.len == 1) {
+        try pad(a, out, "Exact", span, true);
+    } else {
+        const left = (span - 5 + 1) / 2;
+        try out.appendNTimes(a, '-', left);
+        try text(a, out, "Exact");
+        try out.appendNTimes(a, '-', span - 5 - left);
+    }
+    try text(a, out, "\n");
+    try text(a, out, header);
+    for (cols) |c| {
+        try text(a, out, "    ");
+        try text(a, out, c.head);
+    }
+    try text(a, out, "\n");
+    try text(a, out, values);
+    for (cols) |c| try pad(a, out, c.value, c.head.len + 4, true);
+    try text(a, out, "\n");
+}
+/// A chi-square agreement test with its exact p-value columns.
+pub fn chiSquareExact(a: A, out: *Out, title: []const u8, result: ?k.Chi, exact: ExactCols) Error!void {
+    try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{title}));
+    var values: Out = .empty;
+    try num(a, &values, if (result) |r| r.statistic else null, 10);
+    try pad(a, &values, if (result) |r| try std.fmt.allocPrint(a, "{d}", .{r.df}) else ".", 10, true);
+    try prob(a, &values, if (result) |r| r.p else null, 14);
+    var cols: std.ArrayList(ExactCol) = .empty;
+    try cols.append(a, .{ .head = "Pr >= ChiSq", .value = exact.two_sided });
+    if (exact.point) |v| try cols.append(a, .{ .head = "Pr = ChiSq", .value = v });
+    if (exact.midp) |v| try cols.append(a, .{ .head = "Mid p-Value", .value = v });
+    try exactColumns(a, out, "", "Chi-Square        DF    Pr > ChiSq", values.items, cols.items);
+}
+/// The test of H0: kappa = 0 with its exact p-value columns.
+pub fn kappaTestExact(a: A, out: *Out, name: []const u8, result: ?k.Kappa, exact: ExactCols) Error!void {
+    try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = 0\n", .{name}));
+    const test_result = if (result) |r| r.test_result else null;
+    const header = try std.fmt.allocPrint(a, "Estimate (K)    H0 Std Err           Z{s}    Pr > |Z|", .{if (test_result != null and test_result.?.z > 0) "    Pr > Z" else "    Pr < Z"});
+    var values: Out = .empty;
+    try num(a, &values, if (result) |r| r.coefficient.value else null, 12);
+    try num(a, &values, if (result) |r| @sqrt(r.null_variance) else null, 14);
+    try num(a, &values, if (test_result) |t| t.z else null, 12);
+    try prob(a, &values, if (test_result) |t| t.p_one else null, 10);
+    try prob(a, &values, if (test_result) |t| t.p_two else null, 12);
+    var cols: std.ArrayList(ExactCol) = .empty;
+    if (exact.one_sided) |v| try cols.append(a, .{ .head = if (exact.right) "Pr >= K" else "Pr <= K", .value = v });
+    if (exact.point) |v| try cols.append(a, .{ .head = "Pr = K", .value = v });
+    if (exact.midp) |v| try cols.append(a, .{ .head = "Mid p-Value", .value = v });
+    try cols.append(a, .{ .head = "Pr >= |K|", .value = exact.two_sided });
+    try exactColumns(a, out, "", header, values.items, cols.items);
+}
 pub fn chiSquare(a: A, out: *Out, title: []const u8, result: ?k.Chi, restore: bool) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n", .{title}));
     if (restore) {

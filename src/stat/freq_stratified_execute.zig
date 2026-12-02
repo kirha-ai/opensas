@@ -24,6 +24,13 @@ pub const Scope = struct {
     /// being rendered; they are listed inside the test tables.
     exact_trend: ?[]const u8 = null,
     exact_jt: ?[]const u8 = null,
+    /// Exact p-values of the symmetry (McNemar), kappa and weighted kappa
+    /// tests of the stratum being rendered, and which of them found their
+    /// table (the caller lists the others apart).
+    exact_symmetry: ?r.ExactCols = null,
+    exact_kappa: ?r.ExactCols = null,
+    exact_wtkappa: ?r.ExactCols = null,
+    exact_used: ?*[3]bool = null,
 };
 pub const Stratum = struct {
     id: usize,
@@ -331,7 +338,11 @@ pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Optio
     if (!options.agreement.enabled or s.scored.matrix.rows != s.scored.matrix.cols or s.scored.matrix.rows < 2) return;
     const ag = options.agreement;
     const two = s.scored.matrix.rows == 2;
-    if (two) try r.mcnemar(a, out, s.symmetry, ag.null_ratio, ag.restore) else try r.chiSquare(a, out, "Symmetry Test", s.symmetry, ag.restore);
+    const used: ?*[3]bool = if (ag.restore) null else scope.exact_used;
+    if (used != null and scope.exact_symmetry != null and s.symmetry != null and (!two or ag.null_ratio == 1)) {
+        try r.chiSquareExact(a, out, if (two) "McNemar's Test" else "Symmetry Test", s.symmetry, scope.exact_symmetry.?);
+        used.?[0] = true;
+    } else if (two) try r.mcnemar(a, out, s.symmetry, ag.null_ratio, ag.restore) else try r.chiSquare(a, out, "Symmetry Test", s.symmetry, ag.restore);
     try ods_marks.object(a, out, if (two) "McNemarsTest" else "SymmetryTest");
     if (ag.restore) {
         try r.kappa(a, out, "Simple Kappa Coefficient", if (s.simple) |v| v.coefficient else null, scope.alpha, true);
@@ -354,11 +365,17 @@ pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Optio
         if (out.items.len > start) try ods_marks.object(a, out, "WtKappaDetails");
     }
     if (scope.tests.kappa or ag.null_kappa != null) {
-        try r.kappaTest(a, out, "Kappa", s.simple, ag.null_kappa orelse 0);
+        if (used != null and scope.exact_kappa != null and ag.null_kappa == null) {
+            try r.kappaTestExact(a, out, "Kappa", s.simple, scope.exact_kappa.?);
+            used.?[1] = true;
+        } else try r.kappaTest(a, out, "Kappa", s.simple, ag.null_kappa orelse 0);
         try ods_marks.object(a, out, "KappaTest");
     }
     if (!two and (scope.tests.weighted_kappa or ag.null_weighted != null)) {
-        try r.kappaTest(a, out, "Weighted Kappa", s.weighted, ag.null_weighted orelse 0);
+        if (used != null and scope.exact_wtkappa != null and ag.null_weighted == null) {
+            try r.kappaTestExact(a, out, "Weighted Kappa", s.weighted, scope.exact_wtkappa.?);
+            used.?[2] = true;
+        } else try r.kappaTest(a, out, "Weighted Kappa", s.weighted, ag.null_weighted orelse 0);
         try ods_marks.object(a, out, "WtKappaTest");
     }
     if (ag.print_weights and !two and s.weights != null) {
