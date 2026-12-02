@@ -1060,7 +1060,11 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
             // hasStepErrors() is the per-step class the executor already spends
             // (D-024: main arms/spends it around steps, so here it reads as this
             // step's own errors) — not a new gate.
-            if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors()) {
+            // An empty result prints nothing, not even the titles; SAS 9.4
+            // writes "NOTE: No rows were selected." instead (2026-12-02).
+            if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors() and res.rows.len == 0) {
+                try diags.note(0, "No rows were selected.", .{});
+            } else if (!g_opts.noexec and !g_opts.noprint and !diags.hasStepErrors()) {
                 try titles.emitTitles(arena, out);
                 try report(arena, out, res);
                 try titles.emitFootnotes(arena, out);
@@ -6785,9 +6789,21 @@ fn feedbackEcho(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]const u8 {
     return buf.items;
 }
 
+/// The heading of a listing column: its label when it has a nonblank one —
+/// its own `label=` or the one inherited from the source variable, also under
+/// an `as` alias — else its name. SAS 9.4 (2026-12-02): with id labelled
+/// 'Subject ID', `select id as k` is headed Subject ID; `label=' '` gives the
+/// name back.
+/// ponytail: SAS breaks a long label over several heading lines within the
+/// column width; here it stays on one line and widens the column.
+fn heading(c: OutCol) []const u8 {
+    if (c.label) |l| if (std.mem.trim(u8, l, " ").len > 0) return l;
+    return c.name;
+}
+
 fn report(arena: std.mem.Allocator, out: *std.ArrayList(u8), res: Result) !void {
     var w = try arena.alloc(usize, res.cols.len);
-    for (res.cols, 0..) |c, i| w[i] = c.name.len;
+    for (res.cols, 0..) |c, i| w[i] = heading(c).len;
     for (res.rows) |row| for (row, 0..) |v, i| {
         w[i] = @max(w[i], (try cellFmt(arena, v, res.cols[i])).len);
     };
@@ -6800,7 +6816,7 @@ fn report(arena: std.mem.Allocator, out: *std.ArrayList(u8), res: Result) !void 
 
     line.clearRetainingCapacity();
     if (numbered) try reportCell(arena, &line, "Row", row_w, true, true);
-    for (res.cols, 0..) |c, i| try reportCell(arena, &line, c.name, w[i], c.type == .num, i == 0 and !numbered);
+    for (res.cols, 0..) |c, i| try reportCell(arena, &line, heading(c), w[i], c.type == .num, i == 0 and !numbered);
     try reportFlush(arena, out, &line);
 
     // STAT-SQL-001: SAS 9.4 underlines the heading with ONE continuous run of

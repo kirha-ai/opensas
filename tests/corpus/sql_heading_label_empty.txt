@@ -1,0 +1,29 @@
+T1 inherited labels
+Subject ID  grp  Value
+----------------------
+         1  a     10.5
+         2  b       20
+T2 alias keeps the label, label= replaces it
+Subject ID  Group     V   w
+---------------------------
+         1  a      10.5  21
+         2  b        20  40
+T3 blank label gives the name back
+id     v  Max V
+---------------
+ 1  10.5     20
+ 2    20     20
+T4 join and union
+Subject ID  Value
+-----------------
+         1   10.5
+         2     20
+T4 join and union
+Subject ID  Value
+-----------------
+         1   10.5
+         2     20
+T6 only the nonempty query prints
+x
+-----
+after
