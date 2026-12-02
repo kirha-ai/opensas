@@ -1846,11 +1846,8 @@ pub const Executor = struct {
                     } else if (bad_char) {
                         self.diags.report(.err, 0, "A character constant is not a valid initial value for the numeric array {s}.", .{decl.name}) catch {};
                     } else {
-                        // A `$` array makes its members character — define them so an
-                        // unassigned element reads/outputs as a blank char, not numeric.
-                        if (decl.type == .char) for (decl.elements) |e| {
-                            _ = try self.pdv.define(e, .char);
-                        };
+                        // A `$` array's members are defined by the declare walk, at
+                        // the statement's position (GAP-charlenunknown).
                         for (decl.inits, 0..) |init_expr, k| {
                             if (k >= decl.elements.len) break;
                             try self.retained.append(self.arena, decl.elements[k]);
@@ -2229,7 +2226,9 @@ pub const Executor = struct {
                 if (decl.range) |spec| {
                     try self.freezeRangeArray(decl.name, spec);
                 } else if (decl.special) |kind| try self.freezeSpecialArray(decl.name, kind);
-                for (decl.elements) |e| {
+                if (decl.type == .char and decl.special == null) {
+                    try self.defineCharArrayMembers(decl);
+                } else for (decl.elements) |e| {
                     _ = try self.pdv.declare(e, decl.type);
                 }
             },
@@ -2400,6 +2399,42 @@ pub const Executor = struct {
     fn declaredNumTyped(self: *Executor, name: []const u8) bool {
         for (self.declared) |dv| if (dv.type == .num and eqi(dv.name, name)) return true;
         return false;
+    }
+
+    /// GAP-charlenunknown: `array c{n} $[w] …;` defines its character members
+    /// at the statement's position with SAS 9.4's lengths (pinned on real SAS
+    /// runs): a member that already exists (SET column, LENGTH, an earlier
+    /// assignment) keeps its length; a new member gets `w`, or without `w` the
+    /// longest length among the existing members, or 8 when none exists
+    /// (`length a1 $3 a2 $12; array a{3} $ a1 a2 a3;` -> a3 $12; `array f{2} $
+    /// ('abcdefghijk','b');` -> $8, value abcdefgh). When an existing member's
+    /// length is not recorded the new members' default is unknown too, so
+    /// theirs stays unrecorded rather than guessed.
+    fn defineCharArrayMembers(self: *Executor, decl: ast.ArrayDecl) Error!void {
+        var def_len: usize = decl.char_len;
+        var def_known = true;
+        if (def_len == 0) {
+            var any = false;
+            for (decl.elements) |e| {
+                const i = self.pdv.indexOf(e) orelse continue;
+                const vr = self.pdv.vars.items[i];
+                if (vr.reserved) continue;
+                any = true;
+                var L = vr.len;
+                if (L == 0) for (self.desc_lens.items) |dl| if (eqi(dl.name, e)) {
+                    L = dl.len;
+                    break;
+                };
+                if (L == 0) def_known = false;
+                def_len = @max(def_len, L);
+            }
+            if (!any) def_len = 8;
+        }
+        for (decl.elements) |e| {
+            const existed = if (self.pdv.indexOf(e)) |i| !self.pdv.vars.items[i].reserved else false;
+            const i = try self.pdv.define(e, .char);
+            if (!existed and def_known) self.pdv.vars.items[i].len = def_len;
+        }
     }
 
     /// BUG-mixedtypearray: an ARRAY's elements must be ALL numeric or ALL
@@ -3600,10 +3635,13 @@ pub const Executor = struct {
             if (c.type == .char) if (c.len) |L| {
                 if (L > 0 and self.pdv.vars.items[di].len == 0) {
                     self.pdv.vars.items[di].len = L;
-                } else if (L > 0 and self.pdv.vars.items[di].len > 0 and L != self.pdv.vars.items[di].len) {
+                } else if (L > 0 and self.pdv.vars.items[di].len > 0 and L > self.pdv.vars.items[di].len) {
                     // GH#72: sources give the var DIFFERENT lengths — SAS keeps the
                     // FIRST (already carried, unchanged) and warns of possible
                     // truncation (default VARLENCHK=WARN, nonzero RC).
+                    // Only a LONGER incoming length can truncate, and only that
+                    // warns (VARLENCHK=; SAS 9.4 run: `array z{2} $ g k; set a;`
+                    // with a.g $2 keeps $8 silently).
                     self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{c.name}) catch {};
                 }
             };

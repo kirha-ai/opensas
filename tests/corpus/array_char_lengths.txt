@@ -1,0 +1,111 @@
+V b1 1 g 2 2
+V b1 2 h 2 10
+V b1 3 x 1 8
+V b1 4 f1 2 8
+V b1 5 f2 2 8
+D b1|[ab]|[hh]|[abcdefgh]|[b]
+V b2 1 g 2 2
+V b2 2 h 2 10
+V b2 3 x 1 8
+D b2|[wx]|[abcdefghij]
+V b3 1 e1 2 12
+V b3 2 e2 2 12
+D b3|[abcdefghijkl]|[abcdefghijkl]
+V b4 1 c1 2 12
+V b4 2 c2 2 12
+D b4|[abcdefghijkl]|[abcdefghijkl]
+V b5 1 c1 2 8
+V b5 2 c2 2 8
+D b5|[abcdefgh]|[abcdefgh]
+V b6 1 y 2 5
+V b6 2 z 2 8
+D b6|[abcde]|[abcdefgh]
+V b7 1 g 2 2
+V b7 2 h 2 10
+V b7 3 x 1 8
+V b7 4 c1 2 4
+V b7 5 c2 2 4
+V b7 6 n1 1 8
+V b7 7 n2 1 8
+V b7 8 e1 2 8
+V b7 9 e2 2 8
+V b7 10 f1 2 3
+V b7 11 f2 2 3
+D b7|[ab]|[hh]|[abcd]|[]|[abcdefgh]|[]|[a]|[b]
+V b8 1 c1 2 8
+V b8 2 c2 2 8
+V b8 3 d1 2 8
+V b8 4 d2 2 8
+V b8 5 d3 2 8
+V b8 6 q1 2 8
+V b8 7 q2 2 8
+D b8|[a]|[b]|[abcdefgh]|[x]|[y]|[abcdefgh]|[]
+V b9 1 c1 2 12
+V b9 2 c2 2 12
+V b9 3 c3 2 12
+V b9 4 w 2 13
+D b9|[abcdefghijkl]|[]|[]|[x]
+V c1 1 a1 2 3
+V c1 2 a2 2 12
+V c1 3 a3 2 12
+D c1|[]|[]|[abcdefghijkl]
+V c2 1 a2 2 12
+V c2 2 a1 2 12
+V c2 3 a3 2 12
+D c2|[]|[abcdefghijkl]|[abcdefghijkl]
+V c3 1 a1 2 12
+V c3 2 a2 2 5
+V c3 3 a3 2 5
+D c3|[]|[abcde]|[]
+V c4 1 g 2 2
+V c4 2 h 2 10
+V c4 3 x 1 8
+V c4 4 k 2 10
+D c4|[ab]|[hh]|[abcdefghij]
+V c5 1 g 2 2
+V c5 2 h 2 10
+V c5 3 x 1 8
+V c5 4 k 2 10
+D c5|[ab]|[hh]|[abcdefghij]
+V c7 1 a3 2 3
+V c7 2 a2 2 12
+V c7 3 a1 2 12
+D c7|[]|[]|[abcdefghijkl]
+V c8 1 a1 2 3
+V c8 2 a2 2 3
+D c8|[abc]|[abc]
+V c10 1 g 2 8
+V c10 2 k 2 8
+V c10 3 h 2 10
+V c10 4 x 1 8
+D c10|[ab]|[abcdefgh]|[hh]
+V c11 1 q1 2 3
+V c11 2 q2 2 3
+D c11|[]|[abc]
+V c12 1 y 2 8
+D c12|[abcdefgh]
+V c13 1 a1 2 12
+V c13 2 a2 2 3
+V c13 3 a3 2 12
+D c13|[]|[]|[abcdefghijkl]
+V c14 1 a1 2 3
+V c14 2 a2 2 3
+V c14 3 a3 2 3
+D c14|[]|[abc]|[]
+V c15 1 a1 2 30
+V c15 2 a2 2 30
+V c15 3 a3 2 30
+V c15 4 b 2 30
+D c15|[]|[abcdefghijklmnopq]|[]|[abcdefghijklmnopq]
+V c16 1 g 2 2
+V c16 2 h 2 10
+V c16 3 x 1 8
+V c16 4 zz 2 10
+D c16|[ab]|[hh]|[abcdefghij]
+V c17 1 g 2 2
+V c17 2 h 2 10
+V c17 3 x 1 8
+V c17 4 zz 2 8
+V c17 5 x2 2 8
+V c17 6 g2 1 8
+D c17|[ab]|[hh]|[abcdefgh]|[]

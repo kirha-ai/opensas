@@ -1891,7 +1891,7 @@ pub const Parser = struct {
                     _ = self.p.advance(); // the '*'
                 }
                 const val_line = self.p.peek().line;
-                var val = try self.p.parseInitValue();
+                const val = try self.p.parseInitValue();
                 if (self.initValueContinues())
                     return self.p.diags.fail(error.ParseError, val_line, "An expression is not a valid initial value for the array {s}; ARRAY initial values must be constants.", .{name});
                 // CONSTANTS ONLY (GH#81) — checked BEFORE the `$len` desugar below,
@@ -1901,12 +1901,9 @@ pub const Parser = struct {
                 // arity error the `n*value` repeat rule produced downstream.
                 if (try self.badInitValue(val)) |what|
                     return self.p.diags.fail(error.ParseError, val_line, "{s} is not a valid initial value for the array {s}; ARRAY initial values must be constants.", .{ what, name });
-                // An explicit `$len` is authoritative: an init constant longer than
-                // it is TRUNCATED (and a shorter one padded) to the declared length,
-                // exactly like an assignment through the array (BUG-arraycharinitlen).
-                // Without a `$len` the length is inferred from the constants — leave
-                // them raw. Reuses the assignment desugar so init and assignment agree.
-                if (is_char and char_len > 0) val = try self.truncate(val, char_len);
+                // The element's length (ARRAY `$w`, or the member's own when it
+                // already exists) truncates or pads the constant when the retained
+                // initial value is stored (exec applyRetainInits, GAP-charlenunknown).
                 var c: usize = 0;
                 while (c < count) : (c += 1) try inits.append(self.p.arena, val);
             }
@@ -1925,10 +1922,6 @@ pub const Parser = struct {
         }
         const elements = try elems.toOwnedSlice(self.p.arena);
 
-        // a declared `$ len` truncates assignments to each member, like `length`.
-        if (is_char and char_len > 0)
-            for (elements) |e| try self.char_lens.append(self.p.arena, .{ .name = e, .len = char_len });
-
         _ = try self.p.expect(.semicolon, "';' after array");
 
         // an inferred (`*`) 1-D size is the resolved member count (dim/hbound = it).
@@ -1940,7 +1933,7 @@ pub const Parser = struct {
             if (k >= elements.len) break;
             try self.explicit_init_vars.append(self.p.arena, elements[k]);
         }
-        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .special = special, .range = range_spec } };
+        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .char_len = char_len, .special = special, .range = range_spec } };
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {

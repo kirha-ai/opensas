@@ -107,6 +107,9 @@ pub const ArrayDecl = struct {
     inits: []const *const Expr,
     temporary: bool = false,
     type: VarType = .num, // `array a{n} $ …;` → .char members
+    /// `array a{n} $w …;` — the declared element length, 0 when `$` carries none.
+    /// It applies only to members the statement creates (GAP-charlenunknown).
+    char_len: usize = 0,
     special: ?SpecialArr = null, // `array v{*} _numeric_;` — members from the PDV (GH#48)
     /// STAT-NAMERANGE-001: `array v{*} a--b;` — `first\x00last\x00kind`; `special`
     /// is set too, so every reference treats the members as walk-frozen.
