@@ -139,8 +139,8 @@ test "FREQ019 RELRISKPLOT plots hand-derived stratum and Mantel-Haenszel relativ
     for ([_][]const u8{ ">3.0000<", ">0.5013<", ">17.9539<", ">2.0000<", ">0.3342<", ">11.9693<", ">2.5000<", ">0.7055<", ">8.8591<" }) |cell| try t.expect(std.mem.indexOf(u8, r.first, cell) != null);
     try t.expectEqual(@as(usize, 9), std.mem.count(u8, r.first, "class=\"stat\""));
     try t.expect(std.mem.indexOf(u8, r.first, ">95% Confidence Limits</text>") != null);
-    // Identity: documented graph name, label and table path; no invented template.
-    try t.expect(logged(r.d, "Name:       RelRiskPlot\nLabel:      Relative Risk Plot\nPath:       Freq.Table1.RelRiskPlot"));
+    // Identity: graph name, label, template and table path of SAS 9.4M9 ODS TRACE.
+    try t.expect(logged(r.d, "Name:       RelRiskPlot\nLabel:      Relative Risk Plot\nTemplate:   Base.Freq.Graphics.RelRiskPlot\nPath:       Freq.Table1.RelRiskPlot"));
     try t.expect(!logged(r.d, "ORPlot"));
 }
 
@@ -188,7 +188,7 @@ test "FREQ019 ODDSRATIOPLOT plots hand-derived stratum and Mantel-Haenszel odds 
     try t.expect(std.mem.startsWith(u8, r.first, "opensas-0001-oddsratioplot.svg\n"));
     try t.expect(std.mem.indexOf(u8, r.first, "<title>Odds Ratios with 95% Wald Confidence Limits</title>") != null);
     try expectGraph(a, r.first, &odds, .none, 0, 250, 300);
-    try t.expect(logged(r.d, "Name:       ORPlot\nLabel:      Odds Ratio Plot\nPath:       Freq.Table1.ORPlot"));
+    try t.expect(logged(r.d, "Name:       ORPlot\nLabel:      Odds Ratio Plot\nTemplate:   Base.Freq.Graphics.ORPlot\nPath:       Freq.Table1.ORPlot"));
     // OR and MEASURES are the other documented triggers; log base 10 spans 10^-1..10^3.
     r = try run(a, true, "or cmh noprint plots(only)=oddsratioplot(logbase=10)");
     try t.expectEqual(@as(usize, 1), r.files);
