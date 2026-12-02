@@ -8431,7 +8431,7 @@ test "STAT-RAND-001 RAND streams after CALL STREAMINIT match SAS 9.4 bit for bit
     try t.expect(@max(got, want) - @min(got, want) <= 1);
 }
 
-test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
+test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules" {
     // Every expected value is a SAS 9.4 M9 result (tests/corpus/intnx_shift_same).
     const d: f64 = 21929; // 15JAN2020
     // name validity: the shift index must fit inside the interval
@@ -8518,7 +8518,7 @@ test "BUG-datefnshift: interval engine follows the SAS 9.4 M9 rules (D-037)" {
     try t.expectError(error.OutOfRange, intckValue("year", 0, 6588971, true));
 }
 
-test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method (D-041)" {
+test "TIMEVALUE/SAVINGS follow the SAS 9.4 M9 method" {
     const mk = struct {
         fn pairs(comptime n: usize, v: [n]f64) [n]Value {
             var out: [n]Value = undefined;

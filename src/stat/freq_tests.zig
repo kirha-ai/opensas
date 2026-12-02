@@ -810,7 +810,7 @@ test "PLCORR reproduces SAS 9.4 M9 PROC FREQ iterates through the CORR scoring k
     try std.testing.expectApproxEqAbs(@as(f64, 0.10005101204), adjusted.coefficient.ase.?, 1e-11);
 }
 
-test "PLCORR publishes the boundary value when rounding decides the last projection (D-035)" {
+test "PLCORR publishes the boundary value when rounding decides the last projection" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

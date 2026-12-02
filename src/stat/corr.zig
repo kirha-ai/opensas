@@ -2527,7 +2527,7 @@ test "CORR resolves separated four-level projections with distinguishable likeli
     }
 }
 
-test "CORR publishes the boundary value when rounding decides the last projection (D-035)" {
+test "CORR publishes the boundary value when rounding decides the last projection" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
