@@ -18,10 +18,10 @@ with_len
        2
 computed
 --------
-       2
+       4
 aggregate
 ---------
-        2
+        4
 case_arm
 --------
        3

@@ -16,10 +16,10 @@
    BTRIM note: a length-10 variable holding 'xxabcxx' is stored "with three
    blanks after the last x"), so the width rides as the variable's own length.
 
-   The volume assigns NO width to a derived column, so none is invented here:
-   a computed expression, an aggregate, a CASE result and a literal are
-   DOC-SILENT and keep opensas's value-derived width. Each is pinned below so
-   the distinction is a decision, not a drift. */
+   The volume assigns no width to a derived column; SAS 9.4 M9 runs do
+   (GAP-charlenunknown): UPCASE(b) and MAX(b) keep b's length (4), a CASE is
+   its longest result (3) and a literal its own length (3). Each is pinned
+   below with the value SAS 9.4 prints. */
 
 data src;
   length a $3 b $4 c $10 n 8;
@@ -50,7 +50,7 @@ proc sql;
     (select b, b as bb from src);
   /* an explicit LENGTH= overrides the saved width — p.368: 2 */
   select lengthc(b) as with_len from (select b length=2 from src);
-  /* DOC-SILENT: computed / aggregate / CASE / literal keep the value width.
+  /* computed / aggregate / CASE / literal: the SAS 9.4 lengths (4 4 3 3).
      One query each — mixing an aggregate with a char expression takes the
      remerge path, whose char computed columns are typed numeric today (a
      separate pre-existing defect: it renders BEST12, filed not pinned). */

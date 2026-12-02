@@ -45,8 +45,8 @@ Variables      2
               Alphabetic List of Variables and Attributes
 
 #  Variable  Type  Len  Format  Informat  Label
-1  mg        Char    1
-2  mng       Char    1
+1  mg        Char    8
+2  mng       Char    8
                           The CONTENTS Procedure
 
 Data Set Name  cexpr

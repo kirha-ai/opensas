@@ -1,4 +1,4 @@
 LIBNAME   MEMNAME   MEMLABEL   TYPEMEM   NAME      TYPE   LENGTH   VARNUM   LABEL       FORMAT   FORMATL   FORMATD   INFORMAT   INFORML   INFORMD
 
 WORK      LB                             usubjid      2        3        1                              0         0                    0         0
-WORK      LB                             aval         1        8        2   Lab Value                  6         2                    0         0
+WORK      LB                             aval         1        8        2   Lab Value   F              6         2                    0         0
