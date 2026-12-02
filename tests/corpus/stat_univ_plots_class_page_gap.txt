@@ -1,3 +1,3 @@
 # corpus assertions
 stdout-count 0 Stem Leaf
-stderr-count 1 line printer plots of x1 need a page break (PAGESIZE=20 with CLASS)
+stderr-count 1 line printer plots of x1 need a page break (PAGESIZE=20 with CLASS

@@ -4942,7 +4942,6 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
     const side_by_side = extra.plots.requested and obcols.items.len > 0 and !extra.plots.nobyplot and
         (if (cx.listing) |listing| listing.accepts("Univariate.SSPlots") else true);
     if (side_by_side) {
-        if (wcol != null) return failGap(diags, 0, "PROC UNIVARIATE: side-by-side box plots with a WEIGHT statement are not supported; specify NOBYPLOT", .{});
         if (ccols.items.len > 0) return failGap(diags, 0, "PROC UNIVARIATE: side-by-side box plots with a CLASS statement are not supported; specify NOBYPLOT", .{});
     }
     const header_start = out.items.len;
@@ -5301,7 +5300,12 @@ fn emitUnivariate(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Datase
             try class_path.append(arena, '.');
             try class_path.appendSlice(arena, try @import("ods_listing.zig").pathPart(arena, std.mem.trim(u8, level, " ")));
         };
-        try @import("stat/univ_summary_plots.zig").emit(cx, out, opts.listing, extra.plots, ds.columns.items[col], col, .{ .sorted = vals, .mean = s.mean, .std_dev = s.std, .q1 = q1, .median = med, .q3 = q3 }, wcol != null, class_path.items, classcols.len, extra.plot_boxes);
+        var plot_weights: ?[]f64 = null;
+        if (wcol != null) {
+            plot_weights = try arena.alloc(f64, pairs.len);
+            for (pairs, plot_weights.?) |pair, *weight| weight.* = pair.w;
+        }
+        try @import("stat/univ_summary_plots.zig").emit(cx, out, opts.listing, extra.plots, ds.columns.items[col], col, .{ .sorted = vals, .mean = s.mean, .std_dev = s.std, .q1 = q1, .median = med, .q3 = q3, .weights = plot_weights, .slope = if (wcol != null and (vardef == .df or vardef == .n)) s.std / @sqrt(s.sumw / nf) else null }, class_path.items, classcols.len, extra.plot_boxes);
     }
     if (out.items.len == first) out.shrinkRetainingCapacity(head);
 }

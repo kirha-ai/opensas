@@ -105,6 +105,13 @@ pub const Sample = struct {
     q1: f64,
     median: f64,
     q3: f64,
+    /// WEIGHT statement: the weight of each sorted value (zero for a
+    /// nonpositive one). The statistics above are then the weighted ones.
+    weights: ?[]const f64 = null,
+    /// Slope of the weighted probability plot's reference line (p.422):
+    /// the standard deviation for VARDEF=WDF and WEIGHT, the standard
+    /// deviation over the root of the average weight for DF and N.
+    slope: ?f64 = null,
 
     fn drawable(self: Sample) bool {
         return self.sorted.len >= 2 and self.sorted[0] < self.sorted[self.sorted.len - 1];
@@ -218,7 +225,30 @@ fn pageRows(pagesize: usize, titles: usize, footnotes: usize, by: bool) ?usize {
     return if (page < used + 7) null else page - used;
 }
 
-pub const Unsupported = enum { tiny_scale, magnitude };
+pub const Unsupported = enum { tiny_scale, magnitude, zero_weight };
+
+/// Weighted count one star of the weighted bar chart stands for: the smallest
+/// unit that draws the largest row in 45 stars. Units are 1, 2, 5 x 10**j up
+/// to 1, every integer up to 10, then 1, 2, 5 x 10**j again, where a row of
+/// exactly 45 stars is refused for 2 x 10**j (SAS 9.4M9, 105 largest rows
+/// from 9E-7 to 9E13: 900 and 9000 take 50 and 500, 2250 takes 50).
+fn starUnit(most: f64) f64 {
+    const tolerance = 1e-12;
+    var j: i32 = @as(i32, @intFromFloat(@floor(@log10(most / 45)))) - 1;
+    while (true) : (j += 1) {
+        const decade = std.math.pow(f64, 10, @floatFromInt(@abs(j)));
+        for ([_]f64{ 1, 2, 5 }) |m| {
+            if (j == 0 and m > 1) break;
+            // m / 10**-j is the correctly rounded decimal fraction.
+            const unit = if (j >= 0) m * decade else m / decade;
+            if (if (m == 2 and j >= 1) most / unit < 45 * (1 - tolerance) else most / unit <= 45 * (1 + tolerance)) return unit;
+        }
+        if (j == 0) for (2..11) |k| {
+            const unit: f64 = @floatFromInt(k);
+            if (most / unit <= 45 * (1 + tolerance)) return unit;
+        };
+    }
+}
 
 pub const Panel = union(enum) {
     /// A single value or a constant sample: SAS creates no Plots table.
@@ -241,10 +271,12 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
     if (@max(@abs(x[0]), @abs(x[n - 1])) / scale.leaf_unit > 1e8) return .{ .unsupported = .magnitude };
 
     // A row with more than 48 leaves turns the stem-and-leaf plot into a
-    // horizontal bar chart, which counts unrounded values.
+    // horizontal bar chart, which counts unrounded values. A weighted panel
+    // always has the bar chart.
+    const weights = sample.weights;
     var top = scale.leafRow(x[n - 1]);
     var bottom = @min(scale.leafRow(x[0]), scale.rawRow(x[0]));
-    var bars = false;
+    var bars = weights != null;
     {
         var run: usize = 0;
         var previous: ?i64 = null;
@@ -260,7 +292,7 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
         bottom = scale.rawRow(x[0]);
     }
     const count: usize = @intCast(top - bottom + 1);
-    const Row = struct { leaves: std.ArrayList(u8) = .empty, n: usize = 0, box: Glyph = "       ".*, grid: [51]u8 = @splat(' ') };
+    const Row = struct { leaves: std.ArrayList(u8) = .empty, n: usize = 0, weight: f64 = 0, box: Glyph = "       ".*, grid: [51]u8 = @splat(' ') };
     const rows = try a.alloc(Row, count);
     for (rows) |*row| row.* = .{};
     const at = struct {
@@ -273,9 +305,10 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
             return if (as_bars) s.rawRow(v) else s.leafRow(v);
         }
     }.of;
-    for (x) |v| {
+    for (x, 0..) |v, k| {
         const row = &rows[at(top, boxRow(scale, bars, v))];
         row.n += 1;
+        if (weights) |w| row.weight += w[k];
         if (!bars) try row.leaves.append(a, '0' + @as(u8, @intFromFloat(@mod(scale.leaf(v), 10))));
     }
 
@@ -330,13 +363,30 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
     // Normal probability plot: 51 columns span -2.5..2.5 normal quantiles.
     // '+' traces mean + std z; '*' marks each ordered value at the quantile
     // of (i - 3/8) / (n + 1/4), in the row of its unrounded value.
+    // A weighted plot (p.421) draws one point per distinct value, at the
+    // quantile of (1 - 3/(8i)) W(i) / ((1 + 1/(4n)) W) for its last rank i
+    // and the weight W(i) summed through it (SAS 9.4M9 ODS OUTPUT Plots=).
     for (0..51) |c| {
-        const y = sample.mean + sample.std_dev * (@as(f64, @floatFromInt(c)) / 10 - 2.5);
+        const y = sample.mean + (sample.slope orelse sample.std_dev) * (@as(f64, @floatFromInt(c)) / 10 - 2.5);
         const r = scale.rawRow(y);
         if (r >= bottom and r <= top) rows[at(top, r)].grid[c] = '+';
     }
+    var total_weight: f64 = 0;
+    if (weights) |w| for (w) |v| {
+        total_weight += v;
+    };
+    var through: f64 = 0;
     for (x, 1..) |v, rank| {
-        const z = normalQuantile((@as(f64, @floatFromInt(rank)) - 0.375) / (@as(f64, @floatFromInt(n)) + 0.25));
+        var p = (@as(f64, @floatFromInt(rank)) - 0.375) / (@as(f64, @floatFromInt(n)) + 0.25);
+        if (weights) |w| {
+            through += w[rank - 1];
+            if (rank < n and x[rank] == v) continue;
+            p = (1 - 0.375 / @as(f64, @floatFromInt(rank))) * through / ((1 + 0.25 / @as(f64, @floatFromInt(n))) * total_weight);
+            // No quantile exists for a smallest value of weight zero, or
+            // when no weight is positive.
+            if (!(p > 0)) return .{ .unsupported = .zero_weight };
+        }
+        const z = normalQuantile(p);
         const c: usize = @intFromFloat(std.math.clamp(roundHalfEven(10 * (z + 2.5)), 0, 50));
         rows[at(top, std.math.clamp(scale.rawRow(v), bottom, top))].grid[c] = '*';
     }
@@ -346,7 +396,21 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
     const spacing = tickSpacing(count - 1);
     var width: usize = 20;
     var per_star: usize = 1;
-    if (bars) {
+    // Weighted bar chart: a star stands for `unit`; a row has the stars that
+    // cover its weighted count, at most 45; the count is written BEST8. in
+    // eight columns. The box plot stands two columns right of the wider of
+    // the rows and the line that explains the star.
+    var unit: f64 = 1;
+    var note: []const u8 = "";
+    var box_column: usize = 0;
+    if (weights != null) {
+        var most: f64 = 0;
+        for (rows) |r| most = @max(most, r.weight);
+        unit = starUnit(most);
+        width = @max(width, @min(45, @as(usize, @intFromFloat(@ceil(most / unit)))));
+        note = try std.fmt.allocPrint(a, "        * may represent up to a weighted count of {s}", .{try best(a, unit, "BEST8.")});
+        box_column = @max(16 + width, note.len) + 2;
+    } else if (bars) {
         var most: usize = 0;
         for (rows) |r| most = @max(most, r.n);
         per_star = (most + 47) / 48;
@@ -356,12 +420,21 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
     }
     {
         var line: std.ArrayList(u8) = .empty;
-        if (bars) {
-            try line.appendNTimes(a, ' ', 7 + (width - 9) / 2);
-            try line.appendSlice(a, "Histogram");
-        } else try line.appendSlice(a, "   Stem Leaf");
-        try line.appendNTimes(a, ' ', 13 + width - line.items.len);
-        try line.appendSlice(a, "#  Boxplot");
+        if (weights != null) {
+            try line.appendNTimes(a, ' ', 7 + (width - 18) / 2);
+            try line.appendSlice(a, "Weighted Histogram");
+            try line.appendNTimes(a, ' ', 15 + width - line.items.len);
+            try line.append(a, '#');
+            try line.appendNTimes(a, ' ', box_column - line.items.len);
+            try line.appendSlice(a, "Boxplot");
+        } else {
+            if (bars) {
+                try line.appendNTimes(a, ' ', 7 + (width - 9) / 2);
+                try line.appendSlice(a, "Histogram");
+            } else try line.appendSlice(a, "   Stem Leaf");
+            try line.appendNTimes(a, ' ', 13 + width - line.items.len);
+            try line.appendSlice(a, "#  Boxplot");
+        }
         try left.append(a, line.items);
     }
     for (rows, 0..) |r, k| {
@@ -373,7 +446,7 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
                 try line.append(a, '+');
             } else try line.appendSlice(a, "       .");
             const before = line.items.len;
-            try line.appendNTimes(a, '*', (r.n + per_star - 1) / per_star);
+            try line.appendNTimes(a, '*', if (weights != null) @min(45, @as(usize, @intFromFloat(@ceil(r.weight / unit)))) else (r.n + per_star - 1) / per_star);
             try line.appendNTimes(a, ' ', width - (line.items.len - before));
         } else {
             const magnitude: f64 = @floatFromInt(if (this < 0) -this - 1 else this);
@@ -385,8 +458,14 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
             try line.append(a, ' ');
             try pad(a, &line, r.leaves.items, width, false);
         }
-        try pad(a, &line, if (r.n == 0) "" else try std.fmt.allocPrint(a, "{d}", .{r.n}), 6, true);
-        try line.appendSlice(a, "  ");
+        if (weights != null) {
+            // A row without positive weight shows no count.
+            try pad(a, &line, if (r.weight > 0) try best(a, r.weight, "BEST8.") else "", 8, true);
+            try line.appendNTimes(a, ' ', box_column - line.items.len);
+        } else {
+            try pad(a, &line, if (r.n == 0) "" else try std.fmt.allocPrint(a, "{d}", .{r.n}), 6, true);
+            try line.appendSlice(a, "  ");
+        }
         try line.appendSlice(a, &r.box);
         try left.append(a, line.items);
     }
@@ -396,7 +475,9 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
         try ruler(a, &line, width);
         try left.append(a, line.items);
     }
-    try left.append(a, if (bars)
+    try left.append(a, if (weights != null)
+        note
+    else if (bars)
         try std.fmt.allocPrint(a, "        * may represent up to {d} counts", .{per_star})
     else if (scale.exponent != 0)
         try std.fmt.allocPrint(a, "    Multiply Stem.Leaf by 10**{s}{d}", .{ if (scale.exponent > 0) "+" else "", scale.exponent })
@@ -404,7 +485,7 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
         "");
 
     var right: std.ArrayList([]const u8) = .empty;
-    try right.append(a, (" " ** 23) ++ "Normal Probability Plot");
+    try right.append(a, if (weights != null) (" " ** 18) ++ "Weighted Normal Probability Plot" else (" " ** 23) ++ "Normal Probability Plot");
     for (rows, 0..) |*r, k| {
         var line: std.ArrayList(u8) = .empty;
         const this: i64 = top - @as(i64, @intCast(k));
@@ -419,15 +500,17 @@ pub fn linePrinter(a: A, sample: Sample, linesize: usize, page_rows: ?usize, plo
     try right.append(a, (" " ** 13) ++ "-2        -1         0        +1        +2");
 
     // The plots sit side by side when LINESIZE holds both (84 columns plus
-    // the leaf field), else the probability plot follows the footnote line
-    // and one blank line.
+    // the leaf field; a weighted probability plot starts in the second
+    // column after the box plot), else the probability plot follows the
+    // footnote line and one blank line.
     var out: std.ArrayList(u8) = .empty;
-    const beside = linesize >= 84 + width;
+    const right_column = if (weights != null) box_column + 8 else 24 + width;
+    const beside = linesize >= right_column + 60;
     for (left.items, 0..) |line, k| {
         var joined: std.ArrayList(u8) = .empty;
         try joined.appendSlice(a, line);
         if (beside) {
-            try joined.appendNTimes(a, ' ', (24 + width) -| line.len);
+            try joined.appendNTimes(a, ' ', right_column -| line.len);
             try joined.appendSlice(a, right.items[k]);
         }
         try out.appendSlice(a, std.mem.trimEnd(u8, joined.items, " "));
@@ -542,16 +625,53 @@ pub fn panel(a: A, d: *diag.Diagnostics, column: Column, sample: Sample, request
     const x = sample.sorted;
     const plan = try binning.determine(a, d, &.{.{ .sorted = x }}, .{});
     const bins = try histogram.bins(a, d, x, plan.endpoints, .{ .bin_width = plan.width, .clipped = plan.clipped }, null);
+    // Bar lengths: the observations of each bin, or their summed weights
+    // (SAS 9.4M9 ODS OUTPUT Plots= column BinCount).
+    const counts = try a.alloc(f64, bins.len);
+    var taken: usize = 0;
+    for (bins, counts) |bin, *count| {
+        count.* = @floatFromInt(bin.count);
+        if (sample.weights) |w| {
+            if (taken + bin.count > w.len) return proc.failGap(d, 0, "PROC UNIVARIATE: the weighted histogram of {s} could not be binned", .{column.name});
+            count.* = 0;
+            for (w[taken .. taken + bin.count]) |weight| count.* += weight;
+        }
+        taken += bin.count;
+    }
+    if (sample.weights != null and taken != x.len) return proc.failGap(d, 0, "PROC UNIVARIATE: the weighted histogram of {s} could not be binned", .{column.name});
     const box = try Boxplot.of(a, sample);
     var out: W.Allocating = .init(a);
-    draw(a, &out.writer, column, sample, request, global_title, bins, box) catch return error.OutOfMemory;
+    // Points of the probability plot: every value at the quantile of its
+    // rank, or (WEIGHT, p.421) every distinct value at the quantile of
+    // (1 - 3/(8i)) W(i) / ((1 + 1/(4n)) W), i its last rank and W(i) the
+    // weight summed through it (SAS 9.4M9 ODS OUTPUT Plots= column Quantile).
+    var points: std.ArrayList([2]f64) = .empty;
+    const n: f64 = @floatFromInt(x.len);
+    var total: f64 = 0;
+    if (sample.weights) |w| for (w) |weight| {
+        total += weight;
+    };
+    var through: f64 = 0;
+    for (x, 1..) |v, index| {
+        const rank: f64 = @floatFromInt(index);
+        var p = (rank - 0.375) / (n + 0.25);
+        if (sample.weights) |w| {
+            through += w[index - 1];
+            if (index < x.len and x[index] == v) continue;
+            p = (1 - 0.375 / rank) * through / ((1 + 0.25 / n) * total);
+            if (!(p > 0)) return proc.failGap(d, 0, "PROC UNIVARIATE: the weighted probability plot of {s} is not supported when the smallest value has no positive weight", .{column.name});
+        }
+        try points.append(a, .{ normalQuantile(p), v });
+    }
+    draw(a, &out.writer, column, sample, request, global_title, bins, counts, points.items, box) catch return error.OutOfMemory;
     return out.written();
 }
 
-fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_title: ?[]const u8, bins: []const values.Bin, box: Boxplot) !void {
+fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_title: ?[]const u8, bins: []const values.Bin, counts: []const f64, points: []const [2]f64, box: Boxplot) !void {
     const x = sample.sorted;
     const n = x.len;
-    const title = try request.title.value(a, global_title, "Distribution and Probability Plot", column);
+    // Default titles of SAS template base.univariate.Graphics.Plots.
+    const title = try request.title.value(a, global_title, if (sample.weights != null) "Weighted Distribution and Probability Plot" else "Distribution and Probability Plot", column);
     const axis_label = column.label orelse column.name;
     try heading(w, "summary", title, 700, 640, request);
 
@@ -563,10 +683,10 @@ fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_ti
     range.add(x[0]);
     range.add(x[n - 1]);
     const padded = range.padded();
-    var most: usize = 1;
-    for (bins) |bin| most = @max(most, bin.count);
-    const count_step = @max(1, niceStep(@floatFromInt(most), 5));
-    const count_hi = @ceil(@as(f64, @floatFromInt(most)) / count_step) * count_step;
+    var most: f64 = if (sample.weights != null) 0 else 1;
+    for (counts) |count| most = @max(most, count);
+    const count_step = if (sample.weights != null) niceStep(most, 5) else @max(1, niceStep(most, 5));
+    const count_hi = @ceil(most / count_step) * count_step;
 
     // Horizontal histogram.
     const hist: Frame = .{ .x0 = 88, .x1 = 520, .y0 = 60, .y1 = 300, .lo = padded.lo, .hi = padded.hi };
@@ -579,9 +699,9 @@ fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_ti
         try w.print("<path d=\"M{d:.2} {d:.2}v5\"/><text x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"middle\">{s}</text>", .{ px, hist.y1, px, hist.y1 + 19, try svg.label(a, c) });
     }
     try w.writeAll("</g>");
-    for (bins) |bin| {
-        const length = (hist.x1 - hist.x0) * @as(f64, @floatFromInt(bin.count)) / (count_hi * 1.02);
-        try w.print("<rect class=\"bar\" data-midpoint=\"{d}\" data-count=\"{d}\" x=\"{d:.2}\" y=\"{d:.2}\" width=\"{d:.2}\" height=\"{d:.2}\"/>", .{ bin.midpoint, bin.count, hist.x0, hist.py(bin.upper), length, hist.py(bin.lower) - hist.py(bin.upper) });
+    for (bins, counts) |bin, count| {
+        const length = (hist.x1 - hist.x0) * count / (count_hi * 1.02);
+        try w.print("<rect class=\"bar\" data-midpoint=\"{d}\" data-count=\"{d}\" x=\"{d:.2}\" y=\"{d:.2}\" width=\"{d:.2}\" height=\"{d:.2}\"/>", .{ bin.midpoint, count, hist.x0, hist.py(bin.upper), length, hist.py(bin.lower) - hist.py(bin.upper) });
     }
     try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">Count</text><text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(22 {d}) rotate(-90)\">", .{ (hist.x0 + hist.x1) / 2, hist.y1 + 38, (hist.y0 + hist.y1) / 2 });
     try svg.escaped(w, axis_label);
@@ -598,9 +718,10 @@ fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_ti
     prob_range.add(x[n - 1]);
     const prob_padded = prob_range.padded();
     const prob: Frame = .{ .x0 = 88, .x1 = 660, .y0 = 360, .y1 = 570, .lo = prob_padded.lo, .hi = prob_padded.hi };
-    const quantiles = try a.alloc(f64, n);
-    for (quantiles, 1..) |*q, rank| q.* = normalQuantile((@as(f64, @floatFromInt(rank)) - 0.375) / (@as(f64, @floatFromInt(n)) + 0.25));
-    const reach = @max(2.2, @ceil(quantiles[n - 1] * 1.1 * 5) / 5);
+    var widest: f64 = 0;
+    for (points) |point| widest = @max(widest, @abs(point[0]));
+    const reach = @max(2.2, @ceil(widest * 1.1 * 5) / 5);
+    const slope = sample.slope orelse sample.std_dev;
     const qx = struct {
         fn at(frame: Frame, limit: f64, z: f64) f64 {
             return frame.x0 + (frame.x1 - frame.x0) * (z + limit) / (2 * limit);
@@ -614,8 +735,8 @@ fn draw(a: A, w: *W, column: Column, sample: Sample, request: Request, global_ti
         try w.print("<path d=\"M{d:.2} {d:.2}v5\"/><text x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"middle\">{s}</text>", .{ qx(prob, reach, z), prob.y1, qx(prob, reach, z), prob.y1 + 19, try svg.label(a, z) });
     }
     try w.print("</g><clipPath id=\"probability\"><rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/></clipPath>", .{ prob.x0, prob.y0, prob.x1 - prob.x0, prob.y1 - prob.y0 });
-    try w.print("<path class=\"reference\" clip-path=\"url(#probability)\" data-intercept=\"{d}\" data-slope=\"{d}\" d=\"M{d:.2} {d:.2}L{d:.2} {d:.2}\"/>", .{ sample.mean, sample.std_dev, prob.x0, prob.py(sample.mean - reach * sample.std_dev), prob.x1, prob.py(sample.mean + reach * sample.std_dev) });
-    for (x, quantiles) |v, q| try w.print("<circle class=\"point\" data-quantile=\"{d:.5}\" data-value=\"{d}\" cx=\"{d:.2}\" cy=\"{d:.2}\" r=\"2.5\"/>", .{ q, v, qx(prob, reach, q), prob.py(v) });
+    try w.print("<path class=\"reference\" clip-path=\"url(#probability)\" data-intercept=\"{d}\" data-slope=\"{d}\" d=\"M{d:.2} {d:.2}L{d:.2} {d:.2}\"/>", .{ sample.mean, slope, prob.x0, prob.py(sample.mean - reach * slope), prob.x1, prob.py(sample.mean + reach * slope) });
+    for (points) |point| try w.print("<circle class=\"point\" data-quantile=\"{d:.5}\" data-value=\"{d}\" cx=\"{d:.2}\" cy=\"{d:.2}\" r=\"2.5\"/>", .{ point[0], point[1], qx(prob, reach, point[0]), prob.py(point[1]) });
     try w.print("<text class=\"axis-x\" text-anchor=\"middle\" x=\"{d}\" y=\"{d}\">Normal Quantiles</text><text class=\"axis-y\" text-anchor=\"middle\" transform=\"translate(22 {d}) rotate(-90)\">", .{ (prob.x0 + prob.x1) / 2, prob.y1 + 38, (prob.y0 + prob.y1) / 2 });
     try svg.escaped(w, axis_label);
     try w.writeAll("</text></g></svg>");
@@ -625,15 +746,15 @@ pub const Group = struct { label: []const u8, box: Boxplot };
 
 /// Side-by-side box plots of one analysis variable across BY groups on a
 /// common scale (p.422).
-pub fn sideBySide(a: A, column: Column, by_label: []const u8, groups: []const Group, request: Request) diag.Error![]const u8 {
+pub fn sideBySide(a: A, column: Column, by_label: []const u8, groups: []const Group, request: Request, weighted: bool) diag.Error![]const u8 {
     var out: W.Allocating = .init(a);
-    drawSideBySide(a, &out.writer, column, by_label, groups, request) catch return error.OutOfMemory;
+    drawSideBySide(a, &out.writer, column, by_label, groups, request, weighted) catch return error.OutOfMemory;
     return out.written();
 }
 
-fn drawSideBySide(a: A, w: *W, column: Column, by_label: []const u8, groups: []const Group, request: Request) !void {
-    // Default title of SAS template base.univariate.Graphics.SSPlots.
-    const title = request.side_title orelse try std.fmt.allocPrint(a, "Distribution of {s} by BY Group", .{column.name});
+fn drawSideBySide(a: A, w: *W, column: Column, by_label: []const u8, groups: []const Group, request: Request, weighted: bool) !void {
+    // Default titles of SAS template base.univariate.Graphics.SSPlots.
+    const title = request.side_title orelse try std.fmt.allocPrint(a, "{s} of {s} by BY Group", .{ if (weighted) "Weighted Distribution" else "Distribution", column.name });
     const width: f64 = @max(700, 140 + 70 * @as(f64, @floatFromInt(groups.len)));
     try heading(w, "ssplots", title, width, 420, .{ .title2 = request.side_title2, .footnote = request.side_footnote, .footnote2 = request.side_footnote2 });
     var range: svg.Range = .{};
@@ -668,17 +789,14 @@ pub const BoxRecord = struct { column: usize, by_number: usize, sample: Sample }
 
 /// Emit the PLOTS panel of one analysis cell after its tables: an SVG when
 /// ODS Graphics delivers to a plot consumer, else the line printer panel.
-pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_listing.zig").Tables, request: Request, column: Column, column_index: usize, sample: Sample, weighted: bool, class_path: []const u8, class_count: usize, boxes: ?*std.ArrayList(BoxRecord)) diag.Error!void {
+pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_listing.zig").Tables, request: Request, column: Column, column_index: usize, sample: Sample, class_path: []const u8, class_count: usize, boxes: ?*std.ArrayList(BoxRecord)) diag.Error!void {
     const a = cx.arena;
     if (!request.requested or sample.sorted.len == 0) return;
-    if (boxes) |list| if (request.by_number) |number| if (!weighted) try list.append(a, .{ .column = column_index, .by_number = number, .sample = sample });
+    if (boxes) |list| if (request.by_number) |number| try list.append(a, .{ .column = column_index, .by_number = number, .sample = sample });
     const graphics = if (cx.univariate_plot_sink != null and cx.univariate_plot_sink.?.enabled) cx.graphics else null;
     const by_prefix = if (request.by_number) |number| try std.fmt.allocPrint(a, "Univariate.ByGroup{d}", .{number}) else "Univariate";
     const path = try std.fmt.allocPrint(a, "{s}.{s}{s}.Plots", .{ by_prefix, try @import("../ods_listing.zig").pathPart(a, column.name), class_path });
     if (listing.selection) |selection| if (!selection.accepts(path)) return;
-    // SAS draws a weighted histogram and a weighted probability plot (p.421);
-    // neither is implemented.
-    if (weighted) return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: PLOTS with a WEIGHT statement is not supported", .{});
     if (graphics) |session| {
         // SAS 9.4M9 creates no panel for a single or constant value.
         if (!sample.drawable()) return;
@@ -709,13 +827,17 @@ pub fn emit(cx: proc.ProcCtx, out: *std.ArrayList(u8), listing: @import("../ods_
         .unsupported => |why| return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: line printer plots for {s} are not supported for {s}", .{ column.name, switch (why) {
             .tiny_scale => "a range below 1E-7",
             .magnitude => "values this large relative to their range",
+            .zero_weight => "a smallest value without positive weight",
         } }),
         .text => |text| {
             // CLASS does not shorten the plot: each CLASS variable adds a
             // line above it, and SAS breaks the page inside a plot that no
             // longer fits (SAS 9.4M9, one and two CLASS variables).
-            if (page_rows) |free| if (text.rows + class_count > free)
-                return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the line printer plots of {s} need a page break (PAGESIZE={d} with CLASS), which is not supported; specify a longer page or enable ODS Graphics", .{ column.name, pagesize });
+            // The two lines that name the WEIGHT variable count likewise
+            // (SAS 9.4M9, PAGESIZE 20..40).
+            const above = class_count + if (sample.weights != null) @as(usize, 2) else 0;
+            if (page_rows) |free| if (text.rows + above > free)
+                return proc.failGap(cx.diags, 0, "PROC UNIVARIATE: the line printer plots of {s} need a page break (PAGESIZE={d} with CLASS or WEIGHT), which is not supported; specify a longer page or enable ODS Graphics", .{ column.name, pagesize });
             try out.append(a, '\n');
             try out.appendSlice(a, text.bytes);
             if (listing.selection) |selection| if (selection.trace) |trace|
@@ -745,7 +867,7 @@ pub fn emitSideBySide(cx: proc.ProcCtx, out: *std.ArrayList(u8), request: Reques
             for (groups, samples.items, numbers.items) |*group, sample, number| group.* = .{ .label = try std.mem.join(a, " ", by_values[number - 1]), .box = try Boxplot.of(a, sample) };
             var names: std.ArrayList([]const u8) = .empty;
             for (by) |by_column| try names.append(a, by_column.label orelse by_column.name);
-            const bytes = try sideBySide(a, column, try std.mem.join(a, " ", names.items), groups, request);
+            const bytes = try sideBySide(a, column, try std.mem.join(a, " ", names.items), groups, request, samples.items[0].weights != null);
             // SAS 9.4M9 ODS TRACE: Name SSPlots, Label "Panel 1", Path Univariate.SSPlots.
             try session.queue(1, "ssplots", bytes, .{ .name = .SSPlots, .label = "Panel 1", .template = "base.univariate.Graphics.SSPlots", .path = "Univariate.SSPlots" });
             continue;
@@ -986,6 +1108,18 @@ test "tick spacing follows the observed SAS label rule" {
     // intervals -> rows per label, SAS 9.4M9 (FEAT-base-stat-graphics probes).
     const observed = [_]struct { usize, ?usize }{ .{ 1, null }, .{ 2, 2 }, .{ 3, 3 }, .{ 4, 2 }, .{ 9, 3 }, .{ 10, 5 }, .{ 15, 3 }, .{ 19, 19 }, .{ 20, 2 }, .{ 21, 7 }, .{ 25, 5 }, .{ 26, 13 }, .{ 27, 3 }, .{ 45, 9 }, .{ 49, 7 }, .{ 63, 7 }, .{ 105, 21 }, .{ 195, 39 } };
     for (observed) |case| try std.testing.expectEqual(case[1], tickSpacing(case[0]));
+}
+
+test "weighted star unit follows SAS 9.4M9" {
+    // Largest weighted row -> "* may represent up to a weighted count of".
+    const cases = [_][2]f64{
+        .{ 0.0000009, 0.00000002 }, .{ 0.009, 0.0002 }, .{ 0.46, 0.02 }, .{ 1, 0.05 },    .{ 2.25, 0.05 }, .{ 2.26, 0.1 },
+        .{ 9, 0.2 },                .{ 9.02, 0.5 },     .{ 22.6, 1 },    .{ 45, 1 },      .{ 45.1, 2 },    .{ 90, 2 },
+        .{ 91, 3 },                 .{ 106, 3 },        .{ 136, 4 },     .{ 450, 10 },    .{ 451, 20 },    .{ 899, 20 },
+        .{ 900, 50 },               .{ 2250, 50 },      .{ 2251, 100 },  .{ 4500, 100 },  .{ 4501, 200 },  .{ 9000, 500 },
+        .{ 22500, 500 },            .{ 22501, 1000 },   .{ 9e6, 5e5 },   .{ 9e13, 5e12 },
+    };
+    for (cases) |case| try std.testing.expectEqual(case[1], starUnit(case[0]));
 }
 
 test "row limit follows PLOTSIZE, sample size and page size" {

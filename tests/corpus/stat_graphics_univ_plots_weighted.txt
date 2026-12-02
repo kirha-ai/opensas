@@ -1,0 +1,27 @@
+# corpus assertions
+svg-count 5
+svg-has 1 <title>Weighted Distribution and Probability Plot for x</title>
+svg-has 1 data-midpoint="4" data-count="7"
+svg-has 1 data-midpoint="12" data-count="12"
+svg-has 1 data-midpoint="20" data-count="5"
+svg-has 1 data-midpoint="28" data-count="7"
+svg-has 1 data-midpoint="36" data-count="1"
+svg-has 1 data-min="3" data-q1="8.5" data-median="13" data-mean="15.875" data-q3="23.5" data-max="38"
+svg-has 1 data-quantile="-2.06864" data-value="3"
+svg-has 1 data-quantile="-1.43790" data-value="5"
+svg-has 1 data-quantile="1.86824" data-value="38"
+svg-has 2 data-midpoint="12" data-count="9.5"
+svg-has 2 data-midpoint="28" data-count="3.75"
+svg-has 2 data-intercept="16.279279279
+svg-has 2 data-slope="9.629623934
+svg-has 2 data-quantile="-2.28617" data-value="3"
+svg-has 2 data-quantile="-0.00381" data-value="15"
+svg-has 3 data-slope="9.5596222222
+svg-count-text 4 7 class="point"
+svg-has 4 data-midpoint="3" data-count="8.5"
+svg-has 4 data-quantile="-1.81394" data-value="1"
+svg-has 4 data-quantile="-0.30832" data-value="2"
+svg-has 4 data-quantile="1.54664" data-value="7"
+svg-has 5 <title>Weighted Distribution of x by BY Group</title>
+svg-has 5 data-min="3" data-q1="6" data-median="9" data-mean="8.4339622641
+svg-has 5 data-min="15" data-q1="17" data-median="22" data-mean="23.448275862
