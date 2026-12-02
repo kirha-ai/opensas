@@ -1,0 +1,3 @@
+# corpus assertions
+row Skewness 0 Kurtosis -1.2
+stdout-count 0 -0 

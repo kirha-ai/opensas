@@ -4617,18 +4617,6 @@ fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []co
 // omitted SILENTLY — the report stopped after Quantiles.
 // ponytail: no plots or BY; values match SAS, column widths are house-clean.
 
-/// Documented SAS 9.4 PROC UNIVARIATE statement options opensas does NOT
-/// implement — the catch-all's gap arm (rc 2); anything else is the user's
-/// typo (rc 1). The set is CLOSED by the PROC UNIVARIATE Statement dictionary
-/// (Base SAS 9.4 Procedures Guide: Statistical Procedures, printed
-/// pp. 300-306, === pdf 303…309 ===); DATA=/VARDEF=/PCTLDEF=/MU0=/NOPRINT are
-/// handled upstream (their aliases LOCATION=/DEF= are not → gap).
-fn isUnivGapOption(kw: []const u8) bool {
-    inline for (.{ "all", "alpha", "cibasic", "cipctldf", "ciquantdf", "cipctlnormal", "ciquantnormal", "forceqn", "forcesn", "loccount", "location", "normal", "normaltest", "robustscale", "trimmed", "trim", "winsorized", "winsor" }) |opt|
-        if (eqi(kw, opt)) return true;
-    return false;
-}
-
 /// Documented PROC UNIVARIATE OUTPUT keywords opensas doesn't implement,
 /// two doc-closed sets (Statistical Procedures): the percentile-options
 /// (printed pp. 356-358, === pdf 359…361 ===) and the Table 4.14 statistical
@@ -4714,13 +4702,9 @@ pub fn runUnivariate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) 
             // valid SAS.
             i = skipParen(toks, i);
         } else {
-            // ROOT-CAUSE: silently dropping an unrecognized option (NORMAL,
-            // ROBUSTSCALE, TRIMMED=, WINSORIZED=, CIBASIC, ALPHA=, ROUND=, …)
-            // no-op'd a requested computation. Fail loud, as VAR/ID/HISTOGRAM do.
-            // SPLIT: the doc's closed option dictionary names every valid one
-            // (rc 2); any other name is the user's typo (rc 1).
-            if (isUnivGapOption(toks[i].text))
-                return failGap(diags, toks[i].line, "PROC UNIVARIATE: option {s} is not supported", .{toks[i].text});
+            // Every option of the PROC UNIVARIATE statement dictionary
+            // (Statistical Procedures pp.300-306) is handled above, so any
+            // other name is the user's typo (rc 1). Fail loud.
             return diags.fail(error.ParseError, toks[i].line, "PROC UNIVARIATE: option {s} is not supported", .{toks[i].text});
         }
     }
@@ -5552,8 +5536,10 @@ fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
     if (x == @trunc(x) and @abs(x) < 1e15)
         return std.fmt.allocPrint(arena, "{d}", .{@as(i64, @intFromFloat(x))});
     const s = try std.fmt.allocPrint(arena, "{d:.8}", .{x});
-    const trimmed = std.mem.trimEnd(u8, s, "0");
-    return std.mem.trimEnd(u8, trimmed, ".");
+    const trimmed = std.mem.trimEnd(u8, std.mem.trimEnd(u8, s, "0"), ".");
+    // A negative value that rounds to zero prints 0 (SAS 9.4M9: the skewness
+    // of 1, 2, ..., 12 is 0, not -0).
+    return if (std.mem.eql(u8, trimmed, "-0")) "0" else trimmed;
 }
 
 // ── PROC RANK ────────────────────────────────────────────────────────────────
