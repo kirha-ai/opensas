@@ -787,6 +787,20 @@ these caused real regressions (see D-001).
   omitted, the step goes on, the run ends with a non-zero rc (recoverable
   error). Before, opensas stopped the step with its own text. Check:
   tests/corpus/stat_univ_fit_endpoint_support.sas.
+  Hold on a bound (2026-12-02): a threshold or scale resting on its bound
+  whose step would point outward stays held and the step is solved again
+  without it. Before, such a parameter was released whenever its score
+  pointed inward, the joint step pushed it out again, and the iteration
+  cycled to the limit (the main cause of M9 fits opensas omitted). Fresh
+  held-out batch, 800 invented samples over the eight masks generated after
+  the rule was fixed: of 327 M9 fits, no curve in 25 -> 17, identical 191 ->
+  195, < 1e-3 107 -> 111, larger 4 -> 4 (same four samples); of 473 samples
+  M9 does not fit, a curve in 52 -> 54; no curve with an endpoint beyond 100
+  ranges or a shape above 1000 before or after. What separates the extra
+  curves from the recovered fits is not identified.
+  A fitted endpoint that lies on an observation to rounding is the pole: no
+  curve with M9's WARNING and NOTE (opensas stopped the step with an error;
+  tests/corpus/stat_univ_fit_beta_endpoint_pole.sas, M9 prints no curve).
   Every BETA(THETA=EST) request writes one log line
   "WARNING: BETA(THETA=EST): the estimates may differ from SAS 9.4."
   No curve = M9's own WARNING "One or more parameters for the beta
@@ -860,3 +874,41 @@ these caused real regressions (see D-001).
   identical to SAS); tests/corpus/intnx_boundary_time.sas (rules 10-12,
   62 lines identical to SAS).
   [files: src/functions.zig `Iv`/`intnxValue`/`intckValue`, src/datefns.zig]
+
+- D-038 **POWER WITH A SUPPLIED THRESHOLD AND AN ESTIMATED SCALE RUNS THE
+  D-036 BETA ITERATION WITH THE SECOND SHAPE HELD AT ONE — REPRODUCED IN
+  PART, WARNED ALWAYS** (2026-12-02, FEAT-univ-distributions; user rule:
+  grossly wrong results are fixed, small deviations carry a warning).
+  POWER(THETA=<value> SIGMA=EST [ALPHA=<value>]) and BETA(THETA=<value>
+  SIGMA=EST BETA=1 ...) go through univ_beta_threshold.zig with the
+  threshold supplied and beta = 1 fixed: four-moment start with the
+  absolute-total rule, scale start and lower scale bound as D-036. The
+  earlier rule (scale = range + min(0.002, excess/10) always, shape from the
+  closed form, an admissibility test on the moment start) was verified only
+  on well-behaved samples. Measured against SAS 9.4 M9 on 460 invented
+  heavy-tailed samples (160 used to find the rule, 300 generated after it):
+  of 211 M9 fits the earlier rule omitted 58 and had 5 with the scale 2-30
+  times off; now 209 agree to the printed digits or within 1e-3 and 2 get
+  no curve (M9 on the scale bound where this iteration is still moving with
+  a constant ridge at iteration 50). Of 249 samples M9 does not fit, the
+  earlier rule printed a curve in 56, now in 12. The 85-row oracle file
+  src/stat/testdata/univ_endpoint_power_dev3_cases.txt now matches in all
+  rows (the one row marked unresolved had no four-moment solution).
+  No curve = M9's "WARNING: One or more parameters for the power function
+  distribution cannot be estimated." + the not-drawn NOTE, step continues.
+  Every such request writes "WARNING: POWER(SIGMA=EST): the estimates may
+  differ from SAS 9.4." (BETA(SIGMA=EST) for the beta spelling). A scale on
+  its bound is printed without comment, as M9. Do NOT bring back the
+  range-based scale rule for a single sample.
+  Also here: PARETO(THETA= SIGMA=<value>), shape estimated — the shape
+  Newton iteration no longer gives up when the curvature at an iterate is
+  non-negative (it takes its ridge steps); the simplex fallback used there
+  was accurate to six digits only. On 384 M9 fits (two batches) differences
+  of 1e-6 or more went from 11 to 2 (one of 1e-6..1e-5, where M9 is at the
+  root and this iteration stops a step early; one shape near zero that
+  differs by 2e-6 absolute before and after); none became a no-fit.
+  Check: univ_endpoint_fit.zig tests "endpoint fixed-theta power prospective
+  oracle ...", "Pareto shape with supplied scale: non-negative curvature at
+  the start"; tests/corpus/stat_univ_fit_power_theta_supplied.sas.
+  [files: src/stat/univ_endpoint_fit.zig, src/stat/univ_beta_threshold.zig,
+  src/stat/univ_distribution_fit.zig]

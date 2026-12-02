@@ -76,17 +76,18 @@ pub fn fit(family: Family, x: []const f64, fixed: Fixed, controls: Controls) Res
         fixed.alpha != null and fixed.alpha.? > 0 and fixed.alpha.? < 1)
         return powerLocation(x, fixed.sigma.?, fixed.alpha.?);
     if (family == .beta and fixed.theta == null) return betaThreshold(x, fixed);
+    // Supplied threshold, estimated scale: M9 runs the beta iteration with
+    // the second shape held at one (D-038).
+    if (power_curve and fixed.theta != null and fixed.sigma == null)
+        return betaThreshold(x, .{ .theta = fixed.theta, .sigma = null, .alpha = fixed.alpha, .beta = 1 });
     if (power_curve and fixed.theta != null) {
-        const sigma = fixed.sigma orelse (powerScaleStart(x, fixed.theta.?, fixed.alpha == null) orelse return fail(.initialization_failed));
+        const sigma = fixed.sigma.?;
         if (!std.math.isFinite(sigma) or !(sigma > x[x.len - 1] - fixed.theta.?)) return fail(.initialization_failed);
         var sum: f64 = 0;
         for (x) |v| sum += @log((v - fixed.theta.?) / sigma);
         const p: Parameters = .{ .theta = fixed.theta.?, .sigma = sigma, .alpha = fixed.alpha orelse (-@as(f64, @floatFromInt(x.len)) / sum) };
         const curve: Curve = .{ .parameters = p, .log_likelihood = logLikelihood(family, x, p) };
-        // This reproduces SAS's finite returned candidate, not a stationary
-        // maximum in the documented parameter domain. Keep that distinction
-        // explicit for the adapter even when all parameters match the oracle.
-        return if (fixed.sigma == null) .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } } else .{ .converged = curve };
+        return .{ .converged = curve };
     }
     if (family == .beta and fixed.theta != null and fixed.sigma == null and fixed.beta != null) {
         const theta = fixed.theta.?;
@@ -285,9 +286,9 @@ fn paretoNewton(x: []const f64, initial: Parameters, axis: ParetoAxis, controls:
         const probe = paretoPoint(p, axis, high);
         const curvature = (paretoScore(x, probe, axis) - score) / (high - coordinate);
         if (!std.math.isFinite(curvature)) return null;
-        // A positive shape curvature can lead to an unbounded boundary
-        // likelihood. Keep that case in the existing constrained search.
-        if (axis == .shape and curvature >= 0) return null;
+        // A non-negative shape curvature takes ridge steps below, as the
+        // scale does. M9 fits these samples to nine digits; the simplex
+        // search used for them before was accurate to six.
         for (0..64) |_| {
             if (ridge > curvature) {
                 const delta = score / (ridge - curvature);
@@ -350,8 +351,7 @@ fn powerLocation(x: []const f64, sigma: f64, alpha: f64) Result {
     return .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = .{ .parameters = p, .log_likelihood = ll } } };
 }
 
-/// M9 fixed-theta power scale initializer, prospectively verified on fresh
-/// shapes/n, fixed alpha, affine changes and inadmissible moment regions.
+/// Four-moment values of the sample scaled to its range.
 /// Samples are normalized before forming central moments to avoid overflow
 /// and loss of precision from translating observations far from zero.
 const ScaleMoments = struct {
@@ -365,21 +365,6 @@ const ScaleMoments = struct {
     /// Sum of the two four-moment shapes and the denominator it came from.
     total: f64 = 0,
     denominator: f64 = 0,
-
-    fn admissibleWidth(self: ScaleMoments, x: []const f64, theta: f64, estimate_alpha: bool) ?f64 {
-        if (estimate_alpha and self.pilot == null) return null;
-        const span = x[x.len - 1] - x[0];
-        const sigma = self.floor;
-        if (!(sigma > x[x.len - 1] - theta) or !std.math.isFinite(sigma)) return null;
-        if (estimate_alpha) {
-            // The shape start must also be admissible for the actual fixed
-            // endpoints, not just for the four-moment distribution's endpoints.
-            const ymean = (x[0] - theta) / sigma + (span / sigma) * self.mean;
-            const yvariance = self.variance * (span / sigma) * (span / sigma);
-            if (!(ymean * (1 - ymean) > yvariance)) return null;
-        }
-        return sigma;
-    }
 };
 
 fn scaleMoments(x: []const f64) ?ScaleMoments {
@@ -483,11 +468,6 @@ fn betaThreshold(x: []const f64, fixed: Fixed) Result {
     // On a bound the score of that parameter points outward: M9 reports the
     // curve, but it is not a stationary likelihood maximum.
     return if (outcome.status == .bound) .{ .nonconverged = .{ .reason = .nonstationary_candidate, .best = curve } } else .{ .converged = curve };
-}
-
-fn powerScaleStart(x: []const f64, theta: f64, estimate_alpha: bool) ?f64 {
-    const moments = scaleMoments(x) orelse return null;
-    return moments.admissibleWidth(x, theta, estimate_alpha);
 }
 
 const Problem = struct {
@@ -1002,10 +982,18 @@ test "beta with fixed second shape one reproduces SAS power endpoint fits" {
             try std.testing.expectApproxEqAbs(@as(f64, 0.97169696969696), fitted.sigma, 1e-12);
             try std.testing.expectApproxEqAbs(@as(f64, 0.51716509792299), fitted.alpha, 1e-6);
         } else {
-            try std.testing.expectEqual(Reason.initialization_failed, scale.nonconverged.reason);
             try std.testing.expect(scale.nonconverged.best == null);
         }
     }
+}
+
+test "Pareto shape with supplied scale: non-negative curvature at the start" {
+    // SAS 9.4 M9, HISTOGRAM / PARETO(THETA=0 SIGMA=1), invented sample:
+    // alpha = 0.764170856613 (binary64 ParameterEstimates). The simplex
+    // search used before gave 0.764169646.
+    const sample = [_]f64{ 0.101929, 0.176689, 0.282729, 0.34651, 0.479273, 0.557496, 0.715157, 0.793488, 0.856814, 0.870843, 1.03403, 1.27015 };
+    const curve = fit(.pareto, &sample, .{ .theta = 0, .sigma = 1 }, .{}).converged;
+    try std.testing.expectApproxEqRel(@as(f64, 0.764170856613), curve.parameters.alpha, 1e-7);
 }
 
 test "endpoint positive Pareto is a reflected power likelihood with analytic scores" {
@@ -1070,7 +1058,6 @@ test "endpoint fixed-theta power prospective oracle candidate and retained inadm
     defer arena.deinit();
     var rows = std.mem.tokenizeScalar(u8, @embedFile("testdata/univ_endpoint_power_dev3_cases.txt"), '\n');
     var matched: usize = 0;
-    var unresolved: usize = 0;
     while (rows.next()) |row| {
         if (row[0] == '#') continue;
         var fields = std.mem.splitScalar(u8, row, '|');
@@ -1091,15 +1078,9 @@ test "endpoint fixed-theta power prospective oracle candidate and retained inadm
             matched += 1;
             continue;
         }
-        if (got.best == null) {
-            // This invalid-four-moment/free-alpha case returns a curve in SAS.
-            // Keep the mismatch visible, not silently converted to a golden
-            // failure or hidden by dropping the row from the oracle corpus.
-            try std.testing.expectEqualStrings("initial_edge_04", id);
-            try std.testing.expectEqual(Reason.initialization_failed, got.reason);
-            unresolved += 1;
-            continue;
-        }
+        // Row initial_edge_04 (no four-moment solution, free shape) has a
+        // curve in SAS; the absolute-total start reproduces it (D-038).
+        _ = id;
         try std.testing.expectEqual(Reason.nonstationary_candidate, got.reason);
         const p = got.best.?.parameters;
         try std.testing.expectEqual(theta, p.theta);
@@ -1111,8 +1092,7 @@ test "endpoint fixed-theta power prospective oracle candidate and retained inadm
         try std.testing.expect(std.math.isFinite(got.best.?.log_likelihood));
         matched += 1;
     }
-    try std.testing.expectEqual(@as(usize, 84), matched);
-    try std.testing.expectEqual(@as(usize, 1), unresolved);
+    try std.testing.expectEqual(@as(usize, 85), matched);
 }
 
 test "endpoint dev5 fixed-sigma fixed-alpha power location all retained and prospective M9 cases" {
@@ -1402,6 +1382,21 @@ test "beta with supplied threshold, scale and second shape estimated, reproduces
     const few = [_]f64{ 1, 2, 4 };
     const none = [_]Result{ fit(.beta, &g, .{ .theta = 12.5 }, .{}), fit(.beta, &h, .{ .theta = 0, .alpha = 1.1 }, .{}), fit(.beta, &few, .{ .theta = 0 }, .{}), fit(.beta, &few, .{ .theta = 0, .alpha = 2 }, .{}) };
     for (none) |result| try std.testing.expect(result == .nonconverged and result.nonconverged.best == null);
+}
+
+test "beta estimated threshold: a parameter held on its bound (SAS M9 fits)" {
+    // Invented samples generated after the rule was fixed (D-036). Each
+    // iteration used to cycle to the limit: the threshold or scale landed on
+    // its bound, was released because its score pointed inward, and the joint
+    // step pushed it out again. SAS 9.4 M9 ParameterEstimates (binary64).
+    const a = [_]f64{ 0.02258137, 0.1056463, 0.1448037, 0.1699468, 0.1756989, 0.2756268, 0.2841974, 0.4061457, 0.4412332, 0.4622218, 0.4738755, 0.639875, 0.836531 };
+    try expectBetaThreshold(.{ .theta = 0.021581369999999996, .sigma = 0.8953446, .alpha = 0.7412426925470336, .beta = 1.35 }, true, &a, .{ .theta = null, .sigma = 0.8953446, .beta = 1.35 });
+    const b = [_]f64{ -2.528069, -2.512346, -2.413879, -2.402754, -2.384554, -2.381075, -2.241633, -2.166471, -2.082524 };
+    const fitted = fit(.beta, &b, .{ .theta = null }, .{}).nonconverged.best.?.parameters;
+    try std.testing.expectApproxEqAbs(@as(f64, -2.529069), fitted.theta, 1e-12);
+    try std.testing.expectApproxEqRel(@as(f64, 0.4475450000000001), fitted.sigma, 1e-12);
+    try std.testing.expectApproxEqRel(@as(f64, 0.45399473060772394), fitted.alpha, 1e-5);
+    try std.testing.expectApproxEqRel(@as(f64, 0.5603122885129554), fitted.beta, 1e-5);
 }
 
 test "beta estimated threshold reproduces SAS M9 estimates and dispositions" {

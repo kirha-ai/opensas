@@ -99,22 +99,22 @@ test "UNIVARIATE endpoint adapter reports finite power candidates and warns on f
     try std.testing.expect(!report.converged and !report.no_fit);
     try std.testing.expectEqualStrings("nonstationary_candidate", report.reason.?);
     try std.testing.expectApproxEqAbs(@as(f64, 0.9716969696969697), curve.p.sigma, 1e-12);
+    // The scale rests on its lower bound: M9 prints the curve without comment.
     try std.testing.expectEqual(@as(usize, 1), d.list.items.len);
-    try std.testing.expect(d.list.items[0].severity == .note);
-    try std.testing.expect(std.mem.indexOf(u8, d.list.items[0].message, "retained the finite fallback curve") != null);
+    try std.testing.expectEqualStrings("POWER(SIGMA=EST): the estimates may differ from SAS 9.4.", d.list.items[0].message);
 
     var beta_diag = diagnostics.Diagnostics.init(arena.allocator());
     _ = try adapter.fit(&beta_diag, &x, .{ .family = .beta, .theta = 0, .sigma = null, .beta = 0.9, .report = &report });
     try std.testing.expect(!report.converged and !report.no_fit);
-    try std.testing.expectEqual(diagnostics.Severity.note, beta_diag.list.items[0].severity);
+    try std.testing.expectEqual(@as(usize, 0), beta_diag.list.items.len);
 
     var failed = diagnostics.Diagnostics.init(arena.allocator());
     try std.testing.expectError(error.ParseError, adapter.fit(&failed, &.{ 0.1, 0.2, 0.8 }, .{ .family = .power, .theta = 0, .sigma = null, .report = &report }));
     try std.testing.expect(!report.converged and report.no_fit);
     try std.testing.expectEqualStrings("initialization_failed", report.reason.?);
-    try std.testing.expectEqual(@as(usize, 1), failed.list.items.len);
-    try std.testing.expect(failed.list.items[0].severity == .warning);
-    try std.testing.expect(std.mem.indexOf(u8, failed.list.items[0].message, "no fitted curve is available") != null);
+    try std.testing.expectEqual(@as(usize, 3), failed.list.items.len);
+    try std.testing.expectEqualStrings("One or more parameters for the power function distribution cannot be estimated.", failed.list.items[1].message);
+    try std.testing.expectEqualStrings("The power function curve was not drawn because estimates could not be computed for all parameters.", failed.list.items[2].message);
 }
 
 pub const Request = struct {
@@ -874,6 +874,9 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
     if (r.family == .beta and r.theta == null) try d.warn(0, "BETA(THETA=EST): the estimates may differ from SAS 9.4.", .{});
     // The same iteration with the threshold held, scale and second shape free.
     if (r.family == .beta and r.theta != null and r.sigma == null and r.beta == null) try d.warn(0, "BETA(SIGMA=EST BETA=EST): the estimates may differ from SAS 9.4.", .{});
+    // D-038: the same iteration with the second shape held at one.
+    if (r.theta != null and r.sigma == null and (r.family == .power or (r.family == .beta and r.beta != null and r.beta.? == 1)))
+        try d.warn(0, "{s}(SIGMA=EST): the estimates may differ from SAS 9.4.", .{if (r.family == .power) "POWER" else "BETA"});
     const result = endpoint.fit(family, x, .{ .theta = r.theta, .sigma = r.sigma, .alpha = r.alpha, .beta = r.beta }, .{});
     const success = switch (result) {
         .converged => |success| success,
@@ -883,7 +886,7 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
                 else => {},
             }
             if (r.report) |report| report.* = .{ .converged = false, .no_fit = failure.best == null, .reason = @tagName(failure.reason) };
-            if (r.family == .beta and r.theta == null and failure.best != null and failure.reason == .nonstationary_candidate) {
+            if (((r.family == .beta and r.theta == null) or r.sigma == null) and failure.best != null and failure.reason == .nonstationary_candidate) {
                 // A parameter on its bound: M9 prints the curve without comment.
             } else if ((r.family == .power or r.family == .beta) and failure.best != null and failure.reason == .nonstationary_candidate) {
                 try d.note(0, "UNIVARIATE: {s} fit retained the finite fallback curve ({s}).", .{ @tagName(r.family), @tagName(failure.reason) });
@@ -892,6 +895,9 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
             } else if (r.family == .beta and failure.best == null) {
                 try d.warn(0, "One or more parameters for the beta distribution cannot be estimated.", .{});
                 try d.note(0, "The beta curve was not drawn because estimates could not be computed for all parameters.", .{});
+            } else if (r.family == .power and failure.best == null and r.theta != null and r.sigma == null) {
+                try d.warn(0, "One or more parameters for the power function distribution cannot be estimated.", .{});
+                try d.note(0, "The power function curve was not drawn because estimates could not be computed for all parameters.", .{});
             } else try d.warn(0, "UNIVARIATE: {s} fit did not converge ({s}); {s}", .{ @tagName(r.family), @tagName(failure.reason), if (failure.best != null) "retaining the finite fallback curve" else "no fitted curve is available" });
             break :blk failure.best orelse return error.ParseError;
         },
@@ -900,7 +906,18 @@ fn fitEndpoint(d: *diag.Diagnostics, x: []const f64, r: Request) diag.Error!dist
     const p = success.parameters;
     const fitted: dist.Distribution = .{ .family = r.family, .closed_upper = (r.family == .pareto and p.alpha == 1) or (r.family != .pareto and r.sigma == null and p.beta == 1), .p = .{ .theta = p.theta, .sigma = p.sigma, .alpha = p.alpha, .beta = p.beta } };
     try fitted.validate(d);
-    for (x) |v| if (!std.math.isFinite(fitted.logPdf(v))) return support(d);
+    for (x) |v| if (!std.math.isFinite(fitted.logPdf(v))) {
+        // An endpoint of the iterated fit on an observation to rounding is
+        // the likelihood pole, not an estimate: no curve, as M9 (D-036).
+        if ((r.family == .beta or r.family == .power) and (r.theta == null or r.sigma == null)) {
+            const name = if (r.family == .beta) "beta" else "power function";
+            try d.warn(0, "One or more parameters for the {s} distribution cannot be estimated.", .{name});
+            try d.note(0, "The {s} curve was not drawn because estimates could not be computed for all parameters.", .{name});
+            if (r.report) |report| report.* = .{ .converged = false, .no_fit = true, .reason = "endpoint_on_observation" };
+            return error.ParseError;
+        }
+        return support(d);
+    };
     return fitted;
 }
 

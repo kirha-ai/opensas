@@ -1,5 +1,8 @@
 //! BETA(THETA=EST): the SAS 9.4 M9 likelihood iteration in (theta, sigma,
 //! alpha, beta), each of the last three supplied or estimated.
+//! The same iteration with the threshold supplied serves beta fits with
+//! scale and second shape estimated, and power function fits (second shape
+//! held at one) with the scale estimated (D-038).
 //!
 //! The manual documents only "maximum likelihood estimates" (Base SAS 9.4
 //! Procedures Guide: Statistical Procedures, p. 359). The rules are those of
@@ -23,6 +26,9 @@
 //!     or its condition number exceeds 1e6;
 //!   - a step covers at most half the distance to a bound, but a parameter
 //!     moves onto its bound when that point is at least as likely;
+//!   - a threshold or scale resting on its bound leaves it when its score
+//!     points inward, unless the step would then point outward again: it
+//!     stays held and the step is solved without it;
 //!   - convergence when the Newton decrement is at most 1e-8 max(1,|logL|),
 //!     or the gain of a step from an indefinite point is at most 1e-7 of it;
 //!   - no estimate after 50 iterations or when no step improves.
@@ -256,44 +262,62 @@ fn iterate(x: []const f64, start: Vec, bounds: Bounds, free: [4]bool) Outcome {
     for (0..max_iterations) |iteration| {
         if (on_theta and at.g[0] < 0) on_theta = false;
         if (on_sigma and at.g[1] > 0) on_sigma = false;
-        const status: Status = if (on_theta or on_sigma) .bound else .converged;
-        var index: [4]usize = undefined;
-        var system: Reduced = .{ .k = 0, .h = undefined, .g = undefined };
-        for (0..4) |i| if (free[i] and !(i == 0 and on_theta) and !(i == 1 and on_sigma)) {
-            index[system.k] = i;
-            system.k += 1;
-        };
-        if (system.k == 0) return outcome(.bound, p, at.likelihood, iteration, true);
-        for (0..system.k) |i| {
-            system.g[i] = at.g[index[i]];
-            for (0..system.k) |j| system.h[i][j] = at.h[index[i]][index[j]];
-        }
-        var reduced: Vec = undefined;
-        var regular = false;
-        const plain = system.cholesky(0);
-        const definite = plain != null;
-        if (plain) |l| {
-            reduced = system.solve(l);
-            var decrement: f64 = 0;
-            for (0..system.k) |i| decrement += system.g[i] * reduced[i];
-            if (decrement <= tolerance(1e-8, at.likelihood)) return outcome(status, p, at.likelihood, iteration, true);
-            const ends = system.spectrum();
-            regular = @max(1, ends[1]) <= 1e6 * @min(1, ends[0]);
-        }
-        if (!regular) {
-            var ridge = system.firstRidge();
-            var growth: usize = 0;
-            const l = while (true) : (growth += 1) {
-                if (system.cholesky(ridge)) |l| break l;
-                if (growth == 64) return failed;
-                ridge *= 4;
+        var delta: Vec = undefined;
+        var definite = false;
+        while (true) {
+            var index: [4]usize = undefined;
+            var system: Reduced = .{ .k = 0, .h = undefined, .g = undefined };
+            for (0..4) |i| if (free[i] and !(i == 0 and on_theta) and !(i == 1 and on_sigma)) {
+                index[system.k] = i;
+                system.k += 1;
             };
-            reduced = system.solve(l);
-        }
-        var delta: Vec = .{ 0, 0, 0, 0 };
-        for (0..system.k) |i| {
-            if (!std.math.isFinite(reduced[i])) return failed;
-            delta[index[i]] = reduced[i];
+            if (system.k == 0) return outcome(.bound, p, at.likelihood, iteration, true);
+            for (0..system.k) |i| {
+                system.g[i] = at.g[index[i]];
+                for (0..system.k) |j| system.h[i][j] = at.h[index[i]][index[j]];
+            }
+            var reduced: Vec = undefined;
+            var regular = false;
+            var converged = false;
+            const plain = system.cholesky(0);
+            definite = plain != null;
+            if (plain) |l| {
+                reduced = system.solve(l);
+                var decrement: f64 = 0;
+                for (0..system.k) |i| decrement += system.g[i] * reduced[i];
+                converged = decrement <= tolerance(1e-8, at.likelihood);
+                const ends = system.spectrum();
+                regular = @max(1, ends[1]) <= 1e6 * @min(1, ends[0]);
+            }
+            if (!regular and !converged) {
+                var ridge = system.firstRidge();
+                var growth: usize = 0;
+                const l = while (true) : (growth += 1) {
+                    if (system.cholesky(ridge)) |l| break l;
+                    if (growth == 64) return failed;
+                    ridge *= 4;
+                };
+                reduced = system.solve(l);
+            }
+            delta = .{ 0, 0, 0, 0 };
+            for (0..system.k) |i| {
+                if (!std.math.isFinite(reduced[i])) return failed;
+                delta[index[i]] = reduced[i];
+            }
+            // A parameter resting on its bound whose step points outward
+            // stays there, and the step is taken again without it.
+            var held = false;
+            if (free[0] and !on_theta and p[0] == bounds.upper and delta[0] > 0) {
+                on_theta = true;
+                held = true;
+            }
+            if (free[1] and !on_sigma and p[1] == bounds.floor and delta[1] < 0) {
+                on_sigma = true;
+                held = true;
+            }
+            if (held) continue;
+            if (converged) return outcome(if (on_theta or on_sigma) .bound else .converged, p, at.likelihood, iteration, true);
+            break;
         }
         var fraction: f64 = 1;
         for (2..4) |i| {
