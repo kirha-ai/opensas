@@ -149,8 +149,17 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             midpercents = true;
             continue;
         }
-        if (eq(key, "cprop") and t[i.*].tag != .eq) {
+        if (eq(key, "cprop")) {
+            // CPROP, CPROP=EMPTY and CPROP=color all draw the proportion
+            // bars n(cell)/N (SAS 9.4M9 ODS OUTPUT Histogram= column Cprop);
+            // EMPTY leaves them unfilled, and a color belongs to the
+            // traditional graph only (pp.340, 423).
             layout.proportions = true;
+            if (t[i.*].tag == .eq) {
+                if (t[i.* + 1].tag != .name) return d.fail(error.ParseError, t[i.*].line, "UNIVARIATE: CPROP= requires a color or EMPTY", .{});
+                if (eq(t[i.* + 1].text, "empty")) layout.proportions_empty = true else try traditional_only.append(a, "cprop");
+                i.* += 2;
+            }
             continue;
         }
         if (eq(key, "rtinclude")) {
@@ -162,7 +171,6 @@ pub fn parseStatement(a: std.mem.Allocator, d: *diag.Diagnostics, t: []const Tok
             if (t[i.*].tag != .eq) continue;
         }
         if (try hist_options.consume(a, d, t, i, key, &layout)) continue;
-        if (@import("univ_traditional_options.zig").documentedHistogramGap(key)) return proc.failGap(d, 0, "UNIVARIATE: HISTOGRAM option {s} is not supported", .{key});
         if (t[i.*].tag != .eq) return d.fail(error.ParseError, 0, "UNIVARIATE: unsupported HISTOGRAM option {s}", .{key});
         i.* += 1;
         if (try layout.text(d, t, i, key)) continue;

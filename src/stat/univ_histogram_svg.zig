@@ -44,6 +44,8 @@ pub const Layout = struct {
     columns: ?usize = null,
     ticks: []const f64 = &.{},
     proportions: bool = false,
+    /// CPROP=EMPTY: the proportion bars are outlines.
+    proportions_empty: bool = false,
     traditional_spacing: ?f64 = null,
     /// General options that shape the ODS graph (Table 4.8).
     grid: bool = false,
@@ -231,7 +233,7 @@ fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes
         try w.writeAll("</text>");
         if (opt.layout.proportions) {
             const share = @as(f64, @floatFromInt(p.n)) / axes.total;
-            try w.print("<rect class=\"proportion-bar\" data-proportion=\"{d}\" x=\"{d}\" y=\"{d}\" width=\"{d:.2}\" height=\"6\" fill=\"#728ba5\"/>", .{ share, svg.Bounds.left, top - 9, (svg.Bounds.right - svg.Bounds.left) * share });
+            try w.print("<rect class=\"proportion-bar\" data-proportion=\"{d}\" x=\"{d}\" y=\"{d}\" width=\"{d:.2}\" height=\"6\" fill=\"{s}\" stroke=\"#728ba5\"/>", .{ share, svg.Bounds.left, top - 9, (svg.Bounds.right - svg.Bounds.left) * share, if (opt.layout.proportions_empty) "none" else "#728ba5" });
         }
         try w.print("<g class=\"axes\"><path d=\"M{d} {d}V{d}H{d}\"/>", .{ svg.Bounds.left, top, b.bottom, svg.Bounds.right });
         var marks: std.ArrayList(f64) = .empty;
