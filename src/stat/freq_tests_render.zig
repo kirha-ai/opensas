@@ -47,14 +47,16 @@ fn warningFootnote(a: A, out: *Out, percent: ?u8, exact_comparison: bool) Error!
 
 /// Exact p-value rows of a one-way chi-square test, already formatted with
 /// the PFORMAT= of the EXACT statement.
-pub const ExactRows = struct { p: []const u8, point: ?[]const u8 = null, midp: ?[]const u8 = null };
+/// `p` is null for a Monte Carlo test: the table names its p-value
+/// "Asymptotic" and `estimates` follow it as the table `<name>MC`.
+pub const ExactRows = struct { p: ?[]const u8, point: ?[]const u8 = null, midp: ?[]const u8 = null, estimates: []const u8 = "" };
 fn oneWayTest(a: A, out: *Out, result: k.Test, exact: ?ExactRows) Error!void {
     try pair(a, out, "Chi-Square", result.statistic, false);
     try pair(a, out, "DF", result.df, false);
     const rows = exact orelse return pair(a, out, "Pr > ChiSq", result.p, true);
     // SAS 9.4 M9 lists the exact p-value in the table of the asymptotic test.
-    try pair(a, out, "Asymptotic Pr >  ChiSq", result.p, true);
-    inline for (.{ "Exact      Pr >= ChiSq", "Exact      Pr  = ChiSq", "Exact Mid p-Value" }, .{ @as(?[]const u8, rows.p), rows.point, rows.midp }) |label, value| if (value) |v| {
+    try pair(a, out, if (rows.p == null) "Asymptotic Pr > ChiSq" else "Asymptotic Pr >  ChiSq", result.p, true);
+    inline for (.{ "Exact      Pr >= ChiSq", "Exact      Pr  = ChiSq", "Exact Mid p-Value" }, .{ rows.p, rows.point, rows.midp }) |label, value| if (value) |v| {
         try pad(a, out, label, 25, false);
         try pad(a, out, v, 9, true);
         try text(a, out, "\n");
@@ -73,10 +75,20 @@ pub fn goodnessOfFit(a: A, out: *Out, result: k.GoodnessOfFit, opts: parse.Optio
     if (result.sparse and opts.warn.display) try warningFootnote(a, out, result.small_percent, if (opts.lrchi) exact_pearson != null else exact_comparison);
     if (opts.lrchi) {
         try ods_marks.object(a, out, "OneWayChiSq");
+        try simulated(a, out, exact_pearson, "OneWayChiSqMC");
         try text(a, out, try std.fmt.allocPrint(a, "\nLikelihood Ratio Chi-Square Test\nfor {s}\n\n", .{hypothesis}));
         try oneWayTest(a, out, result.likelihood_ratio, exact_lr);
+        try ods_marks.object(a, out, "OneWayLRChiSq");
+        return simulated(a, out, exact_lr, "OneWayLRChiSqMC");
     }
-    try ods_marks.object(a, out, if (opts.lrchi) "OneWayLRChiSq" else "OneWayChiSq");
+    try ods_marks.object(a, out, "OneWayChiSq");
+    try simulated(a, out, exact_pearson, "OneWayChiSqMC");
+}
+fn simulated(a: A, out: *Out, rows: ?ExactRows, object: []const u8) Error!void {
+    const r = rows orelse return;
+    if (r.estimates.len == 0) return;
+    try text(a, out, r.estimates);
+    try ods_marks.object(a, out, object);
 }
 fn chiRow(a: A, out: *Out, label: []const u8, result: k.Test) Error!void {
     try pad(a, out, label, 30, false);
@@ -132,8 +144,8 @@ fn measureRow(a: A, out: *Out, label: []const u8, m: k.Measure, cl: bool) Error!
 /// Titles and row labels are those of SAS 9.4 M9: `row` names the estimate
 /// ("Tau-b", "Correlation"; "Tau-b (t)" when an exact test follows) and `h0`
 /// the hypothesis ("Test of H0: Tau-b = 0"). `end` receives the offset where
-/// the test table ends.
-fn testMeasure(a: A, out: *Out, label: []const u8, row: []const u8, h0: []const u8, object: []const u8, m: k.Measure, alpha: f64, poly: bool, lr: ?k.Test, end: ?*?usize) Error!void {
+/// the test table ends, `object_end` the one after its ODS object.
+fn testMeasure(a: A, out: *Out, label: []const u8, row: []const u8, h0: []const u8, object: []const u8, m: k.Measure, alpha: f64, poly: bool, lr: ?k.Test, end: ?*?usize, object_end: ?*?usize) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\n{s}\n----------------------------------\n", .{label}));
     try pair(a, out, row, m.estimate, false);
     try pair(a, out, "ASE", m.ase, false);
@@ -153,11 +165,12 @@ fn testMeasure(a: A, out: *Out, label: []const u8, row: []const u8, h0: []const 
     if (end) |e| e.* = out.items.len;
     const test_object = try std.fmt.allocPrint(a, "{s}Test", .{object});
     if (poly) try ods_marks.objectLabeled(a, out, test_object, try std.fmt.allocPrint(a, "{s} Test", .{label})) else try ods_marks.object(a, out, test_object);
+    if (object_end) |e| e.* = out.items.len;
 }
 pub fn correlationNonconvergence(two: bool) []const u8 {
     return if (two) "Tetrachoric correlation computations did not converge." else "Polychoric correlation computations did not converge.";
 }
-pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, poly: ?k.Polychoric, two: bool, opts: parse.Options, tests: parse.Tests, test_ends: ?*[7]?usize, exact: [7]bool) Error!void {
+pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, poly: ?k.Polychoric, two: bool, opts: parse.Options, tests: parse.Tests, test_ends: ?*[7]?usize, object_ends: ?*[7]?usize, exact: [7]bool) Error!void {
     if (opts.cl) try text(a, out, try std.fmt.allocPrint(a, "\nStatistic                              Value       ASE     {d}% Confidence Limits\n", .{100 * (1 - opts.alpha)})) else try text(a, out, "\nStatistic                              Value       ASE\n");
     try text(a, out, "----------------------------------------------------------------------------\n");
     const pearson_name: []const u8 = switch (opts.score_type) {
@@ -191,11 +204,11 @@ pub fn measures(a: A, out: *Out, ordinal: k.Association, nominal: k.Nominal, pol
     const rows = [_][]const u8{ "Gamma", "Tau-b", "Tau-c", "Somers' D C|R", "Somers' D R|C", "Correlation", "Correlation" };
     const symbols = [_][]const u8{ "", " (t)", " (t)", "", "", " (r)", " (r)" };
     for (titles, rows, symbols, objects, ms, selected, 0..) |title, row, symbol, object, m, selected_test, i| if (selected_test) {
-        try testMeasure(a, out, title, if (exact[i]) try std.fmt.allocPrint(a, "{s}{s}", .{ row, symbol }) else row, row, object, m, opts.alpha, false, null, if (test_ends) |ends| &ends[i] else null);
+        try testMeasure(a, out, title, if (exact[i]) try std.fmt.allocPrint(a, "{s}{s}", .{ row, symbol }) else row, row, object, m, opts.alpha, false, null, if (test_ends) |ends| &ends[i] else null, if (object_ends) |ends| &ends[i] else null);
         last_test = object;
     };
     if (poly) |p| {
-        if (tests.polychoric) try testMeasure(a, out, poly_name, "Correlation", "Correlation", "PlCorr", p.coefficient, opts.alpha, true, p.likelihood_ratio, null);
+        if (tests.polychoric) try testMeasure(a, out, poly_name, "Correlation", "Correlation", "PlCorr", p.coefficient, opts.alpha, true, p.likelihood_ratio, null, null);
         if (!p.converged) {
             try out.append(a, '\n');
             try text(a, out, correlationNonconvergence(two));
@@ -232,7 +245,7 @@ test "FEAT-freq-tests renderer retains automatic Fisher and requested TEST outpu
     const m = k.CountMatrix{ .rows = 2, .cols = 2, .counts = &.{ 1, 9, 11, 3 } };
     var out: Out = .empty;
     try contingency(a, &out, try k.contingency(a, m, null), .{ .chisq = true }, 1, false);
-    try measures(a, &out, try k.association(a, m, 0.05), try k.nominal(a, m, 0.05), try k.polychoric(a, m, .{}), true, .{ .measures = true, .cl = true }, .{ .gamma = true, .polychoric = true }, null, @splat(false));
+    try measures(a, &out, try k.association(a, m, 0.05), try k.nominal(a, m, 0.05), try k.polychoric(a, m, .{}), true, .{ .measures = true, .cl = true }, .{ .gamma = true, .polychoric = true }, null, null, @splat(false));
     try risks(a, &out, try k.risks(m.counts, 0.05), 0.05);
     for ([_][]const u8{ "Fisher's Exact Test", "Two-sided Pr <= P", "ASE under H0", "Tetrachoric Correlation", "LR Chi-Square", "Uncertainty Coefficient Symmetric", "Relative Risk (Column 2)" }) |needle| try std.testing.expect(std.mem.indexOf(u8, out.items, needle) != null);
 }

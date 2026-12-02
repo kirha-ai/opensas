@@ -31,6 +31,15 @@ pub const Scope = struct {
     exact_kappa: ?r.ExactCols = null,
     exact_wtkappa: ?r.ExactCols = null,
     exact_used: ?*[3]bool = null,
+    /// Monte Carlo estimates of the exact trend, Jonckheere-Terpstra,
+    /// symmetry, kappa and weighted kappa tests: SAS 9.4 M9 lists them after
+    /// the test table (TrendTestMC, JTTestMC, SymmetryMC, KappaMC,
+    /// WtKappaMC). `exact_used` records the agreement ones that were listed.
+    mc_trend: ?[]const u8 = null,
+    mc_jt: ?[]const u8 = null,
+    mc_symmetry: ?[]const u8 = null,
+    mc_kappa: ?[]const u8 = null,
+    mc_wtkappa: ?[]const u8 = null,
 };
 pub const Stratum = struct {
     id: usize,
@@ -328,12 +337,20 @@ pub fn jointMatrices(a: A, report: Report) diag.Error![]@import("freq_tests.zig"
 pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Options, scope: Scope) diag.Error!void {
     if (s.total <= 0) return;
     if (options.trend and s.trend_eligible) {
-        try r.ordered(a, out, s.trend, false, scope.exact_trend);
+        try r.ordered(a, out, s.trend, false, scope.exact_trend, scope.mc_trend != null);
         try ods_marks.object(a, out, "TrendTest");
+        if (scope.mc_trend) |estimates| {
+            try out.appendSlice(a, estimates);
+            try ods_marks.object(a, out, "TrendTestMC");
+        }
     }
     if (options.jt) {
-        try r.ordered(a, out, s.jt, true, scope.exact_jt);
+        try r.ordered(a, out, s.jt, true, scope.exact_jt, scope.mc_jt != null);
         try ods_marks.object(a, out, "JTTest");
+        if (scope.mc_jt) |estimates| {
+            try out.appendSlice(a, estimates);
+            try ods_marks.object(a, out, "JTTestMC");
+        }
     }
     if (!options.agreement.enabled or s.scored.matrix.rows != s.scored.matrix.cols or s.scored.matrix.rows < 2) return;
     const ag = options.agreement;
@@ -344,6 +361,11 @@ pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Optio
         used.?[0] = true;
     } else if (two) try r.mcnemar(a, out, s.symmetry, ag.null_ratio, ag.restore) else try r.chiSquare(a, out, "Symmetry Test", s.symmetry, ag.restore);
     try ods_marks.object(a, out, if (two) "McNemarsTest" else "SymmetryTest");
+    if (used != null and !two) if (scope.mc_symmetry) |estimates| {
+        try out.appendSlice(a, estimates);
+        try ods_marks.object(a, out, "SymmetryMC");
+        used.?[0] = true;
+    };
     if (ag.restore) {
         try r.kappa(a, out, "Simple Kappa Coefficient", if (s.simple) |v| v.coefficient else null, scope.alpha, true);
         if (!two) try r.kappa(a, out, "Weighted Kappa Coefficient", if (s.weighted) |v| v.coefficient else null, scope.alpha, true);
@@ -368,15 +390,25 @@ pub fn renderStratum(a: A, out: *std.ArrayList(u8), s: Stratum, options: p.Optio
         if (used != null and scope.exact_kappa != null and ag.null_kappa == null) {
             try r.kappaTestExact(a, out, "Kappa", s.simple, scope.exact_kappa.?);
             used.?[1] = true;
-        } else try r.kappaTest(a, out, "Kappa", s.simple, ag.null_kappa orelse 0);
+        } else try r.kappaTest(a, out, "Kappa", s.simple, ag.null_kappa orelse 0, used != null and scope.mc_kappa != null);
         try ods_marks.object(a, out, "KappaTest");
+        if (used != null) if (scope.mc_kappa) |estimates| {
+            try out.appendSlice(a, estimates);
+            try ods_marks.object(a, out, "KappaMC");
+            used.?[1] = true;
+        };
     }
     if (!two and (scope.tests.weighted_kappa or ag.null_weighted != null)) {
         if (used != null and scope.exact_wtkappa != null and ag.null_weighted == null) {
             try r.kappaTestExact(a, out, "Weighted Kappa", s.weighted, scope.exact_wtkappa.?);
             used.?[2] = true;
-        } else try r.kappaTest(a, out, "Weighted Kappa", s.weighted, ag.null_weighted orelse 0);
+        } else try r.kappaTest(a, out, "Weighted Kappa", s.weighted, ag.null_weighted orelse 0, used != null and scope.mc_wtkappa != null);
         try ods_marks.object(a, out, "WtKappaTest");
+        if (used != null) if (scope.mc_wtkappa) |estimates| {
+            try out.appendSlice(a, estimates);
+            try ods_marks.object(a, out, "WtKappaMC");
+            used.?[2] = true;
+        };
     }
     if (ag.print_weights and !two and s.weights != null) {
         const labels = try a.alloc([]const u8, s.scored.col_levels.len);

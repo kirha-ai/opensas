@@ -1130,7 +1130,7 @@ fn routable(req: Request) bool {
         if (req.risk.binomial == null or !req.risk.binomial.?.tests()) placed.insert(.binomial);
         const rest = req.exact.families.differenceWith(chi_family).differenceWith(placed);
         const odds_only = rest.count() == 1 and rest.contains(.oddsratio);
-        if (req.exact.mc or (rest.count() != 0 and !odds_only)) return false;
+        if (rest.count() != 0 and !odds_only) return false;
         // EXACT OR implies the plain relative risk table; with other risk
         // analyses the position of its limits is not verified.
         if (odds_only) {
@@ -2268,7 +2268,8 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                 var measure_test_ends: [7]?usize = @splat(null);
                 var exact_measures: [7]bool = @splat(false);
                 var chisq_end: ?usize = null;
-                if (!req.exact.mc) {
+                var measure_object_ends: [7]?usize = @splat(null);
+                {
                     var exact_families = req.exact.expanded(false).iterator();
                     while (exact_families.next()) |f| if (exact_public.measureIndex(f)) |slot| {
                         exact_measures[slot] = true;
@@ -2285,6 +2286,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                     .defer_relative_risks = req.risk.difference != null or req.risk.senspec,
                     .measure_test_ends = &measure_test_ends,
                     .chisq_end = &chisq_end,
+                    .measure_object_ends = &measure_object_ends,
                     .exact_measures = exact_measures,
                 }, req.statistics, requested_tests, .equal, opts.noprint);
                 var exact_tables: ?exact_public.Tables = null;
@@ -2332,7 +2334,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         const at = chisq_end orelse exact_at;
                         try body.replaceRange(a, exact_at, limits.chi_len, "");
                         try body.insertSlice(a, at, chi_tables.items);
-                        for (&measure_test_ends) |*end| if (end.*) |*offset| {
+                        inline for (.{ &measure_test_ends, &measure_object_ends }) |ends| for (ends) |*end| if (end.*) |*offset| {
                             offset.* += chi_tables.items.len;
                         };
                     }
@@ -2341,6 +2343,22 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         const at = measure_test_ends[exact_public.measureIndex(f).?] orelse
                             return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact test of a measure has no table to be listed in", .{});
                         try body.insertSlice(a, at, rows);
+                    } else if (limits.mc.get(f)) |estimates| {
+                        // Monte Carlo estimates follow the test table, as a
+                        // table of their own (TauBMC, PearsonCorrMC...).
+                        const at = measure_object_ends[exact_public.measureIndex(f).?] orelse
+                            return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact test of a measure has no table to be listed in", .{});
+                        var table: std.ArrayList(u8) = .empty;
+                        try table.appendSlice(a, estimates);
+                        try ods_marks.object(a, &table, switch (f) {
+                            .scorr => "SpearmanCorrMC",
+                            .pcorr => "PearsonCorrMC",
+                            .smdrc => "SomersDRCMC",
+                            .smdcr => "SomersDCRMC",
+                            .stutc => "TauCMC",
+                            else => "TauBMC",
+                        });
+                        try body.insertSlice(a, at, table.items);
                     };
                     if (cx.capture) |capture| try @import("ods_freq_tests.zig").publish(a, cx.diags, capture, source, by, by_row, tab, number, req, result, null, null);
                     if (cx.capture) |capture| {
@@ -2374,7 +2392,12 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         scope.exact_kappa = limits.inline_cols.get(.kappa);
                         scope.exact_wtkappa = limits.inline_cols.get(.wtkappa);
                         scope.exact_used = &exact_used;
-                        inline_listed = s.total > 0 and (scope.exact_trend == null or (req.stratified.trend and s.trend_eligible)) and (scope.exact_jt == null or req.stratified.jt);
+                        scope.mc_trend = limits.mc.get(.trend);
+                        scope.mc_jt = limits.mc.get(.jt);
+                        scope.mc_symmetry = limits.mc.get(.symmetry);
+                        scope.mc_kappa = limits.mc.get(.kappa);
+                        scope.mc_wtkappa = limits.mc.get(.wtkappa);
+                        inline_listed = s.total > 0 and ((scope.exact_trend == null and scope.mc_trend == null) or (req.stratified.trend and s.trend_eligible)) and ((scope.exact_jt == null and scope.mc_jt == null) or req.stratified.jt);
                         // The kappa weights are the same in every stratum;
                         // SAS 9.4 M9 lists them with the first one only.
                         var listed = s;
@@ -2382,11 +2405,11 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         try strat_exec.renderStratum(a, &body, listed, req.stratified, scope);
                         // A test without its table (WTKAPPA alone on a 2x2
                         // table) keeps the separate listing.
-                        inline for (.{ exact_parse.Family.mcnem, exact_parse.Family.symmetry, exact_parse.Family.kappa, exact_parse.Family.wtkappa }, .{ 0, 0, 1, 2 }, .{ "McNemarsTest", "SymmetryTest", "KappaTest", "WtKappaTest" }) |f, slot, object| {
+                        inline for (.{ exact_parse.Family.mcnem, exact_parse.Family.symmetry, exact_parse.Family.kappa, exact_parse.Family.wtkappa }, .{ 0, 0, 1, 2 }, .{ "McNemarsTest", "SymmetryTest", "KappaTest", "WtKappaTest" }, .{ "", "SymmetryMC", "KappaMC", "WtKappaMC" }) |f, slot, object, simulated| {
                             const block = limits.apart.get(f);
                             if (!exact_used[slot] and block.len > 0) {
                                 try body.appendSlice(a, block);
-                                try ods_marks.object(a, &body, object);
+                                try ods_marks.object(a, &body, if (limits.mc.get(f) != null) simulated else object);
                             }
                         }
                         agreement_listed = true;
@@ -2394,7 +2417,7 @@ fn analyzeTable(cx: ProcCtx, out: *std.ArrayList(u8), tab: *Table, req: Request,
                         break;
                     };
                     if (!agreement_listed) for ([_]exact_parse.Family{ .mcnem, .symmetry, .kappa, .wtkappa }) |f| try body.appendSlice(a, limits.apart.get(f));
-                    if (!inline_listed and (limits.inline_rows.get(.trend) != null or limits.inline_rows.get(.jt) != null))
+                    if (!inline_listed and (limits.inline_rows.get(.trend) != null or limits.inline_rows.get(.jt) != null or limits.mc.get(.trend) != null or limits.mc.get(.jt) != null))
                         return cx.diags.fail(error.ExecError, 0, "PROC FREQ: an exact trend or Jonckheere-Terpstra test has no table to be listed in", .{});
                 }
                 if (writer) |w| {

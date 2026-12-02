@@ -1,0 +1,806 @@
+Chi-square tests
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      5 |      3 |      2 |     10
+                       |  15.15 |   9.09 |   6.06 |  30.30
+                       |  50.00 |  30.00 |  20.00 |
+                       |  62.50 |  25.00 |  15.38 |
+              ---------+--------+--------+--------+
+              2        |      2 |      6 |      4 |     12
+                       |   6.06 |  18.18 |  12.12 |  36.36
+                       |  16.67 |  50.00 |  33.33 |
+                       |  25.00 |  50.00 |  30.77 |
+              ---------+--------+--------+--------+
+              3        |      1 |      3 |      7 |     11
+                       |   3.03 |   9.09 |  21.21 |  33.33
+                       |   9.09 |  27.27 |  63.64 |
+                       |  12.50 |  25.00 |  53.85 |
+              ---------+--------+--------+--------+
+              Total           8       12       13       33
+                          24.24    36.36    39.39   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       4      7.7452    0.1014
+Likelihood Ratio Chi-Square      4      7.3859    0.1168
+Mantel-Haenszel Chi-Square       1      5.9025    0.0151
+Phi Coefficient                         0.4845
+Contingency Coefficient                 0.4360
+Cramer's V                              0.3426
+
+WARNING: 100% of the cells have expected counts less than 5.
+         (Asymptotic) Chi-Square may not be a valid test.
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        7.7452
+DF                                4
+Asymptotic Pr >  ChiSq            0.1014
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.1120
+99% Lower Conf Limit              0.0938
+99% Upper Conf Limit              0.1302
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Likelihood Ratio Chi-Square Test
+----------------------------------
+Chi-Square                        7.3859
+DF                                4
+Asymptotic Pr >  ChiSq            0.1168
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.1865
+99% Lower Conf Limit              0.1641
+99% Upper Conf Limit              0.2089
+
+Number of Samples                 2000
+Initial Seed                      1112018040
+
+Mantel-Haenszel Chi-Square Test
+----------------------------------
+Chi-Square                        5.9025
+DF                                1
+Asymptotic Pr >  ChiSq            0.0151
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.0170
+99% Lower Conf Limit              0.0096
+99% Upper Conf Limit              0.0244
+
+Number of Samples                 2000
+Initial Seed                      628976408
+
+Sample Size = 33
+Fisher test without CHISQ
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      5 |      3 |      2 |     10
+                       |  15.15 |   9.09 |   6.06 |  30.30
+                       |  50.00 |  30.00 |  20.00 |
+                       |  62.50 |  25.00 |  15.38 |
+              ---------+--------+--------+--------+
+              2        |      2 |      6 |      4 |     12
+                       |   6.06 |  18.18 |  12.12 |  36.36
+                       |  16.67 |  50.00 |  33.33 |
+                       |  25.00 |  50.00 |  30.77 |
+              ---------+--------+--------+--------+
+              3        |      1 |      3 |      7 |     11
+                       |   3.03 |   9.09 |  21.21 |  33.33
+                       |   9.09 |  27.27 |  63.64 |
+                       |  12.50 |  25.00 |  53.85 |
+              ---------+--------+--------+--------+
+              Total           8       12       13       33
+                          24.24    36.36    39.39   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       4      7.7452    0.1014
+Likelihood Ratio Chi-Square      4      7.3859    0.1168
+Mantel-Haenszel Chi-Square       1      5.9025    0.0151
+Phi Coefficient                         0.4845
+Contingency Coefficient                 0.4360
+Cramer's V                              0.3426
+
+WARNING: 100% of the cells have expected counts less than 5. Chi-Square may not be a valid test.
+
+Fisher's Exact Test
+----------------------------------
+Table Probability (P)             0.0006
+
+Monte Carlo Estimate for the Exact Test
+
+Pr <= P                           0.1700
+99% Lower Conf Limit              0.1484
+99% Upper Conf Limit              0.1916
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Sample Size = 33
+One-way: only the Pearson test is simulated
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             10       30.30             10        30.30
+              2             12       36.36             22        66.67
+              3             11       33.33             33       100.00
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.1818
+DF                               2
+Asymptotic Pr > ChiSq       0.9131
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.9730
+99% Lower Conf Limit              0.9637
+99% Upper Conf Limit              0.9823
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Likelihood Ratio Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.1821
+DF                               2
+Pr > ChiSq                  0.9130
+
+Sample Size = 33
+One-way likelihood ratio test
+                                      The FREQ Procedure
+
+                                          Cumulative    Cumulative
+              a      Frequency     Percent     Frequency      Percent
+              -------------------------------------------------------
+              1             10       30.30             10        30.30
+              2             12       36.36             22        66.67
+              3             11       33.33             33       100.00
+
+Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.1818
+DF                               2
+Pr > ChiSq                  0.9131
+
+Likelihood Ratio Chi-Square Test
+for Equal Proportions
+
+Chi-Square                  0.1821
+DF                               2
+Asymptotic Pr > ChiSq       0.9130
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.9730
+99% Lower Conf Limit              0.9637
+99% Upper Conf Limit              0.9823
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Sample Size = 33
+Every simulated test of a 3x3 table
+                        The FREQ Procedure
+
+                        Table of a by b
+
+              a         b
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      5 |      3 |      2 |     10
+                       |  15.15 |   9.09 |   6.06 |  30.30
+                       |  50.00 |  30.00 |  20.00 |
+                       |  62.50 |  25.00 |  15.38 |
+              ---------+--------+--------+--------+
+              2        |      2 |      6 |      4 |     12
+                       |   6.06 |  18.18 |  12.12 |  36.36
+                       |  16.67 |  50.00 |  33.33 |
+                       |  25.00 |  50.00 |  30.77 |
+              ---------+--------+--------+--------+
+              3        |      1 |      3 |      7 |     11
+                       |   3.03 |   9.09 |  21.21 |  33.33
+                       |   9.09 |  27.27 |  63.64 |
+                       |  12.50 |  25.00 |  53.85 |
+              ---------+--------+--------+--------+
+              Total           8       12       13       33
+                          24.24    36.36    39.39   100.00
+
+Statistics for Table of a by b
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       4      7.7452    0.1014
+Likelihood Ratio Chi-Square      4      7.3859    0.1168
+Mantel-Haenszel Chi-Square       1      5.9025    0.0151
+Phi Coefficient                         0.4845
+Contingency Coefficient                 0.4360
+Cramer's V                              0.3426
+
+WARNING: 100% of the cells have expected counts less than 5.
+         (Asymptotic) Chi-Square may not be a valid test.
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        7.7452
+DF                                4
+Asymptotic Pr >  ChiSq            0.1014
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.1120
+99% Lower Conf Limit              0.0938
+99% Upper Conf Limit              0.1302
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Likelihood Ratio Chi-Square Test
+----------------------------------
+Chi-Square                        7.3859
+DF                                4
+Asymptotic Pr >  ChiSq            0.1168
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.1865
+99% Lower Conf Limit              0.1641
+99% Upper Conf Limit              0.2089
+
+Number of Samples                 2000
+Initial Seed                      1112018040
+
+Mantel-Haenszel Chi-Square Test
+----------------------------------
+Chi-Square                        5.9025
+DF                                1
+Asymptotic Pr >  ChiSq            0.0151
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.0170
+99% Lower Conf Limit              0.0096
+99% Upper Conf Limit              0.0244
+
+Number of Samples                 2000
+Initial Seed                      628976408
+
+Fisher's Exact Test
+----------------------------------
+Table Probability (P)             0.0006
+
+Monte Carlo Estimate for the Exact Test
+
+Pr <= P                           0.1640
+99% Lower Conf Limit              0.1427
+99% Upper Conf Limit              0.1853
+
+Number of Samples                 2000
+Initial Seed                      1433188961
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.5600    0.1857
+Kendall's Tau-b                         0.3900    0.1440
+Stuart's Tau-c                          0.3857    0.1438
+Somers' D C|R                           0.3867    0.1435
+Somers' D R|C                           0.3933    0.1447
+Pearson Correlation                     0.4295    0.1548
+Spearman Correlation                    0.4260    0.1553
+Lambda Asymmetric C|R                   0.2500    0.1785
+Lambda Asymmetric R|C                   0.2857    0.1707
+Lambda Symmetric                        0.2683    0.1583
+Uncertainty Coefficient C|R             0.1038    0.0743
+Uncertainty Coefficient R|C             0.1021    0.0733
+Uncertainty Coefficient Symmetric       0.1029    0.0738
+
+Kendall's Tau-b
+----------------------------------
+Tau-b (t)                   0.3900
+ASE                         0.1440
+95% Lower Conf Limit        0.1078
+95% Upper Conf Limit        0.6722
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1454
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  t
+Estimate                          0.0045
+99% Lower Conf Limit              0.0006
+99% Upper Conf Limit              0.0084
+
+Two-sided Pr >= |t|
+Estimate                          0.0095
+99% Lower Conf Limit              0.0039
+99% Upper Conf Limit              0.0151
+
+Number of Samples                 2000
+Initial Seed                      1987426561
+
+Stuart's Tau-c
+----------------------------------
+Tau-c (t)                   0.3857
+ASE                         0.1438
+95% Lower Conf Limit        0.1039
+95% Upper Conf Limit        0.6675
+
+Test of H0: Tau-c = 0
+
+ASE under H0                0.1438
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  t
+Estimate                          0.0045
+99% Lower Conf Limit              0.0006
+99% Upper Conf Limit              0.0084
+
+Two-sided Pr >= |t|
+Estimate                          0.0095
+99% Lower Conf Limit              0.0039
+99% Upper Conf Limit              0.0151
+
+Number of Samples                 2000
+Initial Seed                      1987426561
+
+Somers' D C|R
+----------------------------------
+Somers' D C|R               0.3867
+ASE                         0.1435
+95% Lower Conf Limit        0.1055
+95% Upper Conf Limit        0.6680
+
+Test of H0: Somers' D C|R = 0
+
+ASE under H0                0.1442
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  D
+Estimate                          0.0045
+99% Lower Conf Limit              0.0006
+99% Upper Conf Limit              0.0084
+
+Two-sided Pr >= |D|
+Estimate                          0.0095
+99% Lower Conf Limit              0.0039
+99% Upper Conf Limit              0.0151
+
+Number of Samples                 2000
+Initial Seed                      1987426561
+
+Somers' D R|C
+----------------------------------
+Somers' D R|C               0.3933
+ASE                         0.1447
+95% Lower Conf Limit        0.1096
+95% Upper Conf Limit        0.6769
+
+Test of H0: Somers' D R|C = 0
+
+ASE under H0                0.1466
+Z                           2.6823
+One-sided Pr > Z            0.0037
+Two-sided Pr > |Z|          0.0073
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  D
+Estimate                          0.0045
+99% Lower Conf Limit              0.0006
+99% Upper Conf Limit              0.0084
+
+Two-sided Pr >= |D|
+Estimate                          0.0095
+99% Lower Conf Limit              0.0039
+99% Upper Conf Limit              0.0151
+
+Number of Samples                 2000
+Initial Seed                      1987426561
+
+Pearson Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4295
+ASE                         0.1548
+95% Lower Conf Limit        0.1262
+95% Upper Conf Limit        0.7328
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1704
+Z                           2.5207
+One-sided Pr > Z            0.0059
+Two-sided Pr > |Z|          0.0117
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  r
+Estimate                          0.0085
+99% Lower Conf Limit              0.0032
+99% Upper Conf Limit              0.0138
+
+Two-sided Pr >= |r|
+Estimate                          0.0175
+99% Lower Conf Limit              0.0099
+99% Upper Conf Limit              0.0251
+
+Number of Samples                 2000
+Initial Seed                      1273815245
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4260
+ASE                         0.1553
+95% Lower Conf Limit        0.1216
+95% Upper Conf Limit        0.7304
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1564
+Z                           2.7235
+One-sided Pr > Z            0.0032
+Two-sided Pr > |Z|          0.0065
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  r
+Estimate                          0.0080
+99% Lower Conf Limit              0.0029
+99% Upper Conf Limit              0.0131
+
+Two-sided Pr >= |r|
+Estimate                          0.0140
+99% Lower Conf Limit              0.0072
+99% Upper Conf Limit              0.0208
+
+Number of Samples                 2000
+Initial Seed                      1487291415
+
+Jonckheere-Terpstra Test
+Statistic (JT)               251.0000
+Z                              2.4730
+One-sided Pr > Z               0.0067
+Two-sided Pr > |Z|             0.0134
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  JT
+Estimate                          0.0055
+99% Lower Conf Limit              0.0012
+99% Upper Conf Limit              0.0098
+
+Two-sided Pr >= |JT|
+Estimate                          0.0125
+99% Lower Conf Limit              0.0061
+99% Upper Conf Limit              0.0189
+
+Number of Samples                 2000
+Initial Seed                      679483101
+
+Symmetry Test
+Chi-Square        DF    Pr > ChiSq
+    0.6762         3        0.8788
+
+Monte Carlo Exact Symmetry Test
+
+Probability    Estimate    99% Confidence Limits     Samples          Seed
+
+Pr >= ChiSq      1.0000     0.9977         1.0000        2000     599765993
+
+Kappa Statistics
+                              Standard
+Statistic         Estimate       Error    95% Confidence Limits
+Simple Kappa        0.3144      0.1309      0.0579       0.5709
+Weighted Kappa      0.3681      0.1333      0.1069       0.6293
+
+Test of H0: Kappa = 0
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|
+      0.3144        0.1228      2.5597    0.0052      0.0105
+
+Monte Carlo Exact Kappa Test
+
+Probability    Estimate    99% Confidence Limits     Samples          Seed
+
+Pr >=  K         0.0085     0.0032         0.0138        2000    1808130368
+Pr >= |K|        0.0115     0.0054         0.0176
+
+Test of H0: Weighted Kappa = 0
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|
+      0.3681        0.1345      2.7374    0.0031      0.0062
+
+Monte Carlo Exact Weighted Kappa Test
+
+Probability    Estimate    99% Confidence Limits     Samples          Seed
+
+Pr >=  K         0.0045     0.0006         0.0084        2000     411076115
+Pr >= |K|        0.0055     0.0012         0.0098
+
+Sample Size = 33
+Trend and JT after the measures
+                        The FREQ Procedure
+
+                        Table of r by d
+
+              r         d
+
+              Frequency|
+              Percent  |
+              Row Pct  |
+              Col Pct  |1       |2       |3       |  Total
+              ---------+--------+--------+--------+
+              1        |      9 |      7 |      3 |     19
+                       |  20.93 |  16.28 |   6.98 |  44.19
+                       |  47.37 |  36.84 |  15.79 |
+                       |  69.23 |  46.67 |  20.00 |
+              ---------+--------+--------+--------+
+              2        |      4 |      8 |     12 |     24
+                       |   9.30 |  18.60 |  27.91 |  55.81
+                       |  16.67 |  33.33 |  50.00 |
+                       |  30.77 |  53.33 |  80.00 |
+              ---------+--------+--------+--------+
+              Total          13       15       15       43
+                          30.23    34.88    34.88   100.00
+
+Statistics for Table of r by d
+
+Statistic                     DF       Value      Prob
+------------------------------------------------------
+Chi-Square                       2      6.9017    0.0317
+Likelihood Ratio Chi-Square      2      7.2399    0.0268
+Mantel-Haenszel Chi-Square       1      6.7249    0.0095
+Phi Coefficient                         0.4006
+Contingency Coefficient                 0.3719
+Cramer's V                              0.4006
+
+Pearson Chi-Square Test
+----------------------------------
+Chi-Square                        6.9017
+DF                                2
+Asymptotic Pr >  ChiSq            0.0317
+
+Monte Carlo Estimate for the Exact Test
+
+Pr >= ChiSq                       0.0285
+99% Lower Conf Limit              0.0189
+99% Upper Conf Limit              0.0381
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Fisher's Exact Test
+----------------------------------
+Table Probability (P)             0.0026
+
+Monte Carlo Estimate for the Exact Test
+
+Pr <= P                           0.0345
+99% Lower Conf Limit              0.0240
+99% Upper Conf Limit              0.0450
+
+Number of Samples                 2000
+Initial Seed                      409745490
+
+Statistic                              Value       ASE
+----------------------------------------------------------------------------
+Gamma                                   0.6098    0.1727
+Kendall's Tau-b                         0.3777    0.1263
+Stuart's Tau-c                          0.4327    0.1454
+Somers' D C|R                           0.4386    0.1466
+Somers' D R|C                           0.3252    0.1091
+Pearson Correlation                     0.4001    0.1341
+Spearman Correlation                    0.4005    0.1339
+Lambda Asymmetric C|R                   0.2143    0.1899
+Lambda Asymmetric R|C                   0.2632    0.1629
+Lambda Symmetric                        0.2340    0.1557
+Uncertainty Coefficient C|R             0.0768    0.0536
+Uncertainty Coefficient R|C             0.1227    0.0856
+Uncertainty Coefficient Symmetric       0.0944    0.0660
+
+Kendall's Tau-b
+----------------------------------
+Tau-b (t)                   0.3777
+ASE                         0.1263
+95% Lower Conf Limit        0.1302
+95% Upper Conf Limit        0.6252
+
+Test of H0: Tau-b = 0
+
+ASE under H0                0.1269
+Z                           2.9751
+One-sided Pr > Z            0.0015
+Two-sided Pr > |Z|          0.0029
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  t
+Estimate                          0.0070
+99% Lower Conf Limit              0.0022
+99% Upper Conf Limit              0.0118
+
+Two-sided Pr >= |t|
+Estimate                          0.0130
+99% Lower Conf Limit              0.0065
+99% Upper Conf Limit              0.0195
+
+Number of Samples                 2000
+Initial Seed                      590169632
+
+Pearson Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4001
+ASE                         0.1341
+95% Lower Conf Limit        0.1372
+95% Upper Conf Limit        0.6631
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1401
+Z                           2.8555
+One-sided Pr > Z            0.0021
+Two-sided Pr > |Z|          0.0043
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  r
+Estimate                          0.0075
+99% Lower Conf Limit              0.0025
+99% Upper Conf Limit              0.0125
+
+Two-sided Pr >= |r|
+Estimate                          0.0145
+99% Lower Conf Limit              0.0076
+99% Upper Conf Limit              0.0214
+
+Number of Samples                 2000
+Initial Seed                      479477214
+
+Spearman Correlation Coefficient
+----------------------------------
+Correlation (r)             0.4005
+ASE                         0.1339
+95% Lower Conf Limit        0.1380
+95% Upper Conf Limit        0.6630
+
+Test of H0: Correlation = 0
+
+ASE under H0                0.1346
+Z                           2.9751
+One-sided Pr > Z            0.0015
+Two-sided Pr > |Z|          0.0029
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  r
+Estimate                          0.0040
+99% Lower Conf Limit              0.0004
+99% Upper Conf Limit              0.0076
+
+Two-sided Pr >= |r|
+Estimate                          0.0090
+99% Lower Conf Limit              0.0036
+99% Upper Conf Limit              0.0144
+
+Number of Samples                 2000
+Initial Seed                      1850590001
+
+Cochran-Armitage Trend Test
+Statistic (Z)                 -2.6239
+One-sided Pr < Z               0.0043
+Two-sided Pr > |Z|             0.0087
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr <=  Z
+Estimate                          0.0085
+99% Lower Conf Limit              0.0032
+99% Upper Conf Limit              0.0138
+
+Two-sided Pr >= |Z|
+Estimate                          0.0140
+99% Lower Conf Limit              0.0072
+99% Upper Conf Limit              0.0208
+
+Number of Samples                 2000
+Initial Seed                      1450808628
+
+Jonckheere-Terpstra Test
+Statistic (JT)               328.0000
+Z                              2.5953
+One-sided Pr > Z               0.0047
+Two-sided Pr > |Z|             0.0095
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  JT
+Estimate                          0.0035
+99% Lower Conf Limit              <.0001
+99% Upper Conf Limit              0.0069
+
+Two-sided Pr >= |JT|
+Estimate                          0.0075
+99% Lower Conf Limit              0.0025
+99% Upper Conf Limit              0.0125
+
+Number of Samples                 2000
+Initial Seed                      1030647927
+
+Sample Size = 43
+ODS SELECT of Monte Carlo tables
+                        The FREQ Procedure
+
+Statistics for Table of a by b
+
+Monte Carlo Estimates for the Exact Test
+
+One-sided Pr >=  t
+Estimate                          0.0090
+99% Lower Conf Limit              0.0036
+99% Upper Conf Limit              0.0144
+
+Two-sided Pr >= |t|
+Estimate                          0.0130
+99% Lower Conf Limit              0.0065
+99% Upper Conf Limit              0.0195
+
+Number of Samples                 2000
+Initial Seed                      7
+
+Test of H0: Kappa = 0
+Estimate (K)    H0 Std Err           Z    Pr > Z    Pr > |Z|
+      0.3144        0.1228      2.5597    0.0052      0.0105
+
+Monte Carlo Exact Kappa Test
+
+Probability    Estimate    99% Confidence Limits     Samples          Seed
+
+Pr >=  K         0.0120     0.0057         0.0183        2000     628976408
+Pr >= |K|        0.0160     0.0088         0.0232

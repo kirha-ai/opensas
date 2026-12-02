@@ -60,12 +60,16 @@ fn nLine(a: A, out: *Out, label: []const u8, value: f64) Error!void {
     try line(a, out, label, if (std.math.isFinite(value)) try std.fmt.allocPrint(a, "{d:.4}", .{value}) else if (value == std.math.inf(f64)) "Infinity" else ".");
 }
 
-pub fn chiSquare(a: A, out: *Out, title: []const u8, asymptotic: @import("freq_tests.zig").Test, exact: dist.Probabilities, options: parse.Options) Error!void {
+/// `exact_p` is null for a Monte Carlo test: the table then ends with the
+/// asymptotic p-value and the estimates follow as a table of their own
+/// (SAS 9.4 M9 objects PearsonChiSq and PearsonChiSqMC).
+pub fn chiSquare(a: A, out: *Out, title: []const u8, asymptotic: @import("freq_tests.zig").Test, exact_p: ?dist.Probabilities, options: parse.Options) Error!void {
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n----------------------------------\n", .{title}));
     try nLine(a, out, "Chi-Square", asymptotic.statistic);
     try line(a, out, "DF", try std.fmt.allocPrint(a, "{d}", .{asymptotic.df}));
     // PFORMAT controls exact probabilities, not the asymptotic comparison.
     try line(a, out, "Asymptotic Pr >  ChiSq", try probability(a, asymptotic.p, .default));
+    const exact = exact_p orelse return;
     try pLine(a, out, "Exact      Pr >= ChiSq", exact.two_sided, options);
     // Row labels of SAS 9.4 M9 (Fisher's table says "Mid p-Value").
     if (options.point) try pLine(a, out, "Exact      Pr  = ChiSq", exact.point, options);
@@ -184,6 +188,20 @@ fn agreementSimulation(a: A, out: *Out, family: parse.Family, sample: Sample, se
     }
 }
 
+/// The opening of the Fisher table of a Monte Carlo test: the estimates
+/// follow as a table of their own (SAS 9.4 M9 FishersExact, FishersExactMC).
+pub fn fisherSimulated(a: A, out: *Out, table_probability: ?f64, opt: parse.Options) Error!void {
+    try out.appendSlice(a, "\nFisher's Exact Test\n----------------------------------\n");
+    if (table_probability) |p| try pLine(a, out, "Table Probability (P)", p, opt);
+}
+/// The Monte Carlo estimates alone, as SAS 9.4 M9 lists them after the table
+/// of the asymptotic test (objects `<name>MC`).
+pub fn monteCarloTable(a: A, out: *Out, family: parse.Family, sample: Sample, seed: u64, opt: parse.Options, restore: bool) Error!void {
+    if (!restore and (family == .kappa or family == .wtkappa or family == .symmetry))
+        return agreementSimulation(a, out, family, sample, seed, try @import("freq_risk_render.zig").confidence(a, opt.alpha), opt);
+    try out.append(a, '\n');
+    try simulationRows(a, out, family, sample, seed, opt);
+}
 pub fn monteCarlo(a: A, out: *Out, family: parse.Family, title: []const u8, table_probability: ?f64, sample: ?Sample, seed: u64, opt: parse.Options, restore: bool) Error!void {
     const level = try @import("freq_risk_render.zig").confidence(a, opt.alpha);
     if (sample) |s| {
@@ -192,6 +210,10 @@ pub fn monteCarlo(a: A, out: *Out, family: parse.Family, title: []const u8, tabl
     }
     try out.appendSlice(a, try std.fmt.allocPrint(a, "\n{s}\n", .{title}));
     if (table_probability) |p| try pLine(a, out, "Table Probability (P)", p, opt);
+    try simulationRows(a, out, family, sample, seed, opt);
+}
+fn simulationRows(a: A, out: *Out, family: parse.Family, sample: ?Sample, seed: u64, opt: parse.Options) Error!void {
+    const level = try @import("freq_risk_render.zig").confidence(a, opt.alpha);
     const symbol_for_sample = if (sample != null) parse.directionalSymbol(family) else null;
     if (symbol_for_sample) |symbol| {
         const completed = sample.?;

@@ -121,9 +121,11 @@ pub fn chiSquare(a: A, out: *Out, title: []const u8, result: ?k.Chi, restore: bo
 }
 /// `exact` holds the rows of the exact test: SAS 9.4 M9 lists them in this
 /// table, the asymptotic p-values under "Asymptotic Test".
-pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool, exact: ?[]const u8) Error!void {
+/// `simulated`: Monte Carlo estimates of the exact test follow the table,
+/// which then names its statistic as with an exact test.
+pub fn ordered(a: A, out: *Out, result: ?k.Normal, is_jt: bool, exact: ?[]const u8, simulated: bool) Error!void {
     try text(a, out, if (is_jt) "\nJonckheere-Terpstra Test\n" else "\nCochran-Armitage Trend Test\n");
-    if (is_jt) try pair(a, out, if (exact != null) "Statistic (JT)" else "Statistic", if (result) |r| r.statistic else null, false);
+    if (is_jt) try pair(a, out, if (exact != null or simulated) "Statistic (JT)" else "Statistic", if (result) |r| r.statistic else null, false);
     try pair(a, out, if (is_jt) "Z" else "Statistic (Z)", if (result) |r| r.z else null, false);
     if (exact != null) try text(a, out, "\nAsymptotic Test\n");
     try pair(a, out, if (result != null and result.?.z > 0) "One-sided Pr > Z" else "One-sided Pr < Z", if (result) |r| r.p_one else null, true);
@@ -293,13 +295,15 @@ pub fn kappaStatistics(a: A, out: *Out, simple: ?k.Kappa, weighted: ?k.Kappa, in
         try text(a, out, "\n");
     }
 }
-pub fn kappaTest(a: A, out: *Out, name: []const u8, result: ?k.Kappa, null_value: f64) Error!void {
+/// `simulated`: Monte Carlo estimates of the exact test follow the table,
+/// which then names its statistic "Estimate (K)" as with an exact test.
+pub fn kappaTest(a: A, out: *Out, name: []const u8, result: ?k.Kappa, null_value: f64, simulated: bool) Error!void {
     try text(a, out, try std.fmt.allocPrint(a, "\nTest of H0: {s} = {s}\n", .{ name, try format.bestNumW(a, null_value, 12) }));
     const test_result = if (result) |r| r.test_result else null;
-    try text(a, out, if (null_value == 0) "Estimate    H0 Std Err           Z" else "Estimate     Std Err            Z");
+    try text(a, out, if (simulated) "Estimate (K)    H0 Std Err           Z" else if (null_value == 0) "Estimate    H0 Std Err           Z" else "Estimate     Std Err            Z");
     try text(a, out, if (test_result != null and test_result.?.z > 0) "    Pr > Z" else "    Pr < Z");
     try text(a, out, "    Pr > |Z|\n");
-    try num(a, out, if (result) |r| r.coefficient.value else null, 8);
+    try num(a, out, if (result) |r| r.coefficient.value else null, if (simulated) 12 else 8);
     try num(a, out, if (result) |r| @sqrt(if (null_value == 0) r.null_variance else r.coefficient.variance) else null, 14);
     try num(a, out, if (test_result) |t| t.z else null, 12);
     try prob(a, out, if (test_result) |t| t.p_one else null, 10);
@@ -334,7 +338,7 @@ test "STAT-FREQ-001 complete Kappa fields match SkinCondition oracle" {
     const weighted = try k.kappa(a, matrix, .cicchetti_allison, 0.05, 0);
     var out: Out = .empty;
     try kappaStatistics(a, &out, simple, weighted, true, 0.05);
-    try kappaTest(a, &out, "Kappa", simple, 0);
+    try kappaTest(a, &out, "Kappa", simple, 0, false);
     const expected =
         "Kappa Statistics Standard Statistic Estimate Error 95% Confidence Limits " ++
         "Simple Kappa 0.3449 0.0724 0.2030 0.4868 " ++
@@ -372,7 +376,7 @@ test "stratified rendering keeps SAS values missing markers and selection" {
     out.clearRetainingCapacity();
     try common(a, &out, &.{.{ .method = .mantel_haenszel, .result = result }}, .{ .limits = .{} }, 0.1, "Column 1");
     try std.testing.expectEqual(@as(usize, 0), out.items.len);
-    try ordered(a, &out, .{ .statistic = 1720.5, .z = 6.443, .p_one = 0.0000001, .p_two = 0.0000002 }, true, null);
+    try ordered(a, &out, .{ .statistic = 1720.5, .z = 6.443, .p_one = 0.0000001, .p_two = 0.0000002 }, true, null, false);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "1720.5000") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "<.0001") != null);
     out.clearRetainingCapacity();
@@ -429,7 +433,7 @@ test "stratified renderer exercises typed summaries weights and agreement detail
     const m: k.Matrix = .{ .rows = 3, .cols = 3, .counts = &.{ 18, 3, 1, 7, 12, 4, 2, 9, 24 } };
     const kap = (try k.kappa(a, m, .simple, 0.05, 0)).?;
     const weighted = (try k.kappa(a, m, .cicchetti_allison, 0.05, 0)).?;
-    try kappaTest(a, &out, "Kappa", kap, 0);
+    try kappaTest(a, &out, "Kappa", kap, 0, false);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "6.4731") != null);
     try agreementDetails(a, &out, (try k.agreementDetails(a, m, 0.05)).?, weighted, true, true);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "0.8868") != null);

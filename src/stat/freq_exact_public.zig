@@ -320,6 +320,11 @@ pub const Tables = struct {
     /// listing kept for a test whose table is not listed.
     inline_cols: std.EnumArray(parse.Family, ?@import("freq_stratified_render.zig").ExactCols) = .initFill(null),
     apart: std.EnumArray(parse.Family, []const u8) = .initFill(""),
+    /// Monte Carlo estimates of a test whose table the caller lists (the
+    /// measures, trend, Jonckheere-Terpstra, agreement and one-way
+    /// chi-square tests): SAS lists them after that table, as `<name>MC`.
+    /// `apart` holds the titled listing for a test without its table.
+    mc: std.EnumArray(parse.Family, ?[]const u8) = .initFill(null),
     /// Length of the exact chi-square tables (Pearson, likelihood ratio,
     /// Mantel-Haenszel, Fisher), which open the text `render` appends: SAS
     /// lists them after the chi-square table, before the measures.
@@ -328,7 +333,10 @@ pub const Tables = struct {
 /// Rows of the exact p-value of a one-way chi-square test (PCHI or LRCHI),
 /// null when the exact computation produced none.
 pub fn oneWayRows(a: A, tables: Tables, family: parse.Family, options: parse.Options) diag.Error!?@import("freq_tests_render.zig").ExactRows {
-    const p = tables.exact_tests.get(family) orelse return null;
+    const p = tables.exact_tests.get(family) orelse {
+        // A Monte Carlo test: the estimates follow the table.
+        return if (tables.mc.get(family)) |estimates| .{ .p = null, .estimates = estimates } else null;
+    };
     return .{
         .p = try renderers.probability(a, p.two_sided, options.pformat),
         .point = if (options.point) try renderers.probability(a, p.point, options.pformat) else null,
@@ -355,14 +363,16 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
     for (scored.matrix.counts) |v| total += v;
     if (total == 0) return limits;
     const m = matrix(scored, one);
-    // M9 advances a single stream between distinct simulated tests. The four
-    // concordance coefficients have the same conditional ordering at fixed
-    // margins and reuse one sample. PCORR and SCORR follow it. A combined
-    // MHCHI/PCORR/TREND request visits the correlation before the trend test.
+    // M9 advances a single stream between distinct simulated tests, in the
+    // order of its listing: the chi-square tests, Fisher, the measures, the
+    // trend and Jonckheere-Terpstra tests, then the agreement tests (displayed
+    // seeds of ten combined SAS 9.4 M9 requests). The four concordance
+    // coefficients have the same conditional ordering at fixed margins and
+    // reuse one sample.
     const mc_order = [_]parse.Family{
-        .pchi,    .lrchi, .mhchi, .fisher, .jt,    .mcnem,    .symmetry, .kappa,    .wtkappa,   .kentb,
-        .stutc,   .smdcr, .smdrc, .pcorr,  .scorr, .trend,    .barnard,  .binomial, .oddsratio, .riskdiff,
-        .relrisk, .comor, .eqor,  .agree,  .chisq, .measures,
+        .pchi,    .lrchi, .mhchi, .fisher,   .kentb, .stutc,    .smdcr,   .smdrc,    .pcorr,     .scorr,
+        .trend,   .jt,    .mcnem, .symmetry, .kappa, .wtkappa,  .barnard, .binomial, .oddsratio, .riskdiff,
+        .relrisk, .comor, .eqor,  .agree,    .chisq, .measures,
     };
     const order = &mc_order;
     var concordance_seed: ?u64 = null;
@@ -527,7 +537,48 @@ pub fn render(a: A, d: *diag.Diagnostics, out: *Out, scored: model.ScoredMatrix,
                     simulation_seed.* = final_seed;
                     if (concordance) concordance_seed = family_seed;
                 }
-                try renderers.monteCarlo(a, out, f, title(f), simulation.table_probability, report, displayed_seed, options, req.stratified.agreement.restore);
+                // SAS 9.4 M9 lists the estimates after the table of the
+                // asymptotic test, as an object of their own (`<name>MC`).
+                const restore = req.stratified.agreement.restore;
+                const ods_marks = @import("../ods_listing.zig");
+                var estimates: Out = .empty;
+                try renderers.monteCarloTable(a, &estimates, f, report, displayed_seed, options, restore);
+                const comparison: ?@import("freq_tests.zig").Test = if (one) null else if (asymptotic.chi_square) |g| switch (f) {
+                    .pchi => g.pearson,
+                    .lrchi => g.likelihood_ratio,
+                    .mhchi => g.mantel_haenszel,
+                    else => null,
+                } else null;
+                const hosted = switch (f) {
+                    .pchi, .lrchi => one and asymptotic.goodness_of_fit != null,
+                    .kentb, .stutc, .smdcr, .smdrc, .pcorr, .scorr, .trend, .jt => !one,
+                    .kappa, .wtkappa, .symmetry => !one and !restore,
+                    else => false,
+                };
+                if (comparison) |test_value| {
+                    try renderers.chiSquare(a, out, title(f), test_value, null, options);
+                    try ods_marks.object(a, out, switch (f) {
+                        .pchi => "PearsonChiSq",
+                        .lrchi => "LRChiSq",
+                        else => "MHChiSq",
+                    });
+                    try out.appendSlice(a, estimates.items);
+                    try ods_marks.object(a, out, switch (f) {
+                        .pchi => "PearsonChiSqMC",
+                        .lrchi => "LRChiSqMC",
+                        else => "MHChiSqMC",
+                    });
+                } else if (f == .fisher and !one) {
+                    try renderers.fisherSimulated(a, out, simulation.table_probability, options);
+                    try ods_marks.object(a, out, "FishersExact");
+                    try out.appendSlice(a, estimates.items);
+                    try ods_marks.object(a, out, "FishersExactMC");
+                } else if (hosted) {
+                    limits.mc.set(f, estimates.items);
+                    var apart: Out = .empty;
+                    try renderers.monteCarlo(a, &apart, f, title(f), simulation.table_probability, report, displayed_seed, options, restore);
+                    limits.apart.set(f, apart.items);
+                } else try renderers.monteCarlo(a, out, f, title(f), simulation.table_probability, report, displayed_seed, options, restore);
             },
             .binomial => |b| {
                 limits.binomial = .{ .one_sided = b.one_sided, .two_sided = b.two_sided, .point = b.tails.point, .left = b.tails.left, .right = b.tails.right, .right_sided = b.one_sided == b.tails.right, .tables = 0 };

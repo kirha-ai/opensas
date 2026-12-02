@@ -19,6 +19,9 @@ pub const Table = struct { suppress_fisher: bool = false, defer_fisher: bool = f
     /// Somers' D and the two correlations end: the caller adds the rows of
     /// an exact test there (SAS lists them inside the test table).
     measure_test_ends: ?*[7]?usize = null,
+    /// Listing offsets after the ODS objects of those test tables: the
+    /// caller lists the Monte Carlo estimates of an exact test there.
+    measure_object_ends: ?*[7]?usize = null,
     /// Listing offset where the chi-square table (with its Fisher test)
     /// ends: the caller lists the exact chi-square tables there.
     chisq_end: ?*?usize = null,
@@ -185,7 +188,7 @@ pub fn execute(a: std.mem.Allocator, d: *diag.Diagnostics, out: *std.ArrayList(u
             try d.report(.note, 0, "{s}", .{render.correlationNonconvergence(m.rows == 2 and m.cols == 2)});
         };
         if (!proc_noprint) {
-            try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests, table.measure_test_ends, table.exact_measures);
+            try render.measures(a, out, ordinal, nominal, poly, m.rows == 2 and m.cols == 2, options, applicable_tests, table.measure_test_ends, table.measure_object_ends, table.exact_measures);
             if (m.rows == 2 and m.cols == 2 and !options.measures_only_implied and !table.defer_relative_risks) try render.risks(a, out, try k.risks(m.counts, options.alpha), options.alpha);
         }
     }
