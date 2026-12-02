@@ -23,6 +23,7 @@
 //! fill — add both when a corpus fixture pins the exact SAS output.
 
 const std = @import("std");
+const calendar = @import("calendar.zig");
 const assert = std.debug.assert;
 const Value = @import("value.zig").Value;
 const pdv = @import("pdv.zig"); // sasParseFloat (import cycle is fine — Zig is lazy)
@@ -1170,8 +1171,7 @@ fn parseJulian(field: []const u8) ?i64 {
     };
     const year = expandYear(std.fmt.parseInt(i64, s[0..split], 10) catch return null);
     const doy = std.fmt.parseInt(i64, s[split..], 10) catch return null;
-    const leap = @rem(year, 4) == 0 and (@rem(year, 100) != 0 or @rem(year, 400) == 0);
-    if (doy < 1 or doy > (if (leap) @as(i64, 366) else 365)) return null;
+    if (doy < 1 or doy > (if (calendar.isLeap(year)) @as(i64, 366) else 365)) return null;
     const jan1 = sasDayChecked(year, 1, 1) orelse return null;
     return jan1 + doy - 1;
 }
@@ -1434,17 +1434,9 @@ fn startsWithCI(s: []const u8, prefix: []const u8) bool {
 
 const sas_epoch_days: i64 = 3653; // 1970-01-01 is SAS day 3653
 
-/// Days from 1970-01-01 for a proleptic-Gregorian date (Hinnant; the inverse of
+/// Days from 1970-01-01 in the SAS calendar (calendar.zig; the inverse of
 /// `civilFromDays`). SAS day = this + `sas_epoch_days`.
-fn daysFromCivil(y_in: i64, m: i64, d: i64) i64 {
-    const y = if (m <= 2) y_in - 1 else y_in;
-    const era = @divFloor(if (y >= 0) y else y - 399, 400);
-    const yoe = y - era * 400;
-    const mp = if (m > 2) m - 3 else m + 9;
-    const doy = @divTrunc(153 * mp + 2, 5) + d - 1;
-    const doe = yoe * 365 + @divTrunc(yoe, 4) - @divTrunc(yoe, 100) + doy;
-    return era * 146097 + doe - 719468;
-}
+const daysFromCivil = calendar.daysFromCivil;
 
 /// Render `v` per `spec_text` into an arena-owned string.
 /// BUG-unknownfmtsilent: applying an unrecognized/unsupported format is a SAS
@@ -4219,18 +4211,10 @@ const full_months = [_][]const u8{ "January", "February", "March", "April", "May
 
 const Ymd = struct { y: i64, m: u32, d: u32 };
 
-/// Howard Hinnant's civil-from-days: `z` = days since 1970-01-01 → Y/M/D.
-fn civilFromDays(z_in: i64) Ymd {
-    const z = z_in + 719468;
-    const era = @divFloor(if (z >= 0) z else z - 146096, 146097);
-    const doe = z - era * 146097; // [0, 146096]
-    const yoe = @divTrunc(doe - @divTrunc(doe, 1460) + @divTrunc(doe, 36524) - @divTrunc(doe, 146096), 365);
-    const y = yoe + era * 400;
-    const doy = doe - (365 * yoe + @divTrunc(yoe, 4) - @divTrunc(yoe, 100)); // [0, 365]
-    const mp = @divTrunc(5 * doy + 2, 153); // [0, 11]
-    const d = doy - @divTrunc(153 * mp + 2, 5) + 1; // [1, 31]
-    const m = if (mp < 10) mp + 3 else mp - 9; // [1, 12]
-    return .{ .y = if (m <= 2) y + 1 else y, .m = @intCast(m), .d = @intCast(d) };
+/// `z` = days since 1970-01-01 → Y/M/D in the SAS calendar (calendar.zig).
+fn civilFromDays(z: i64) Ymd {
+    const c = calendar.civilFromDays(z);
+    return .{ .y = c.y, .m = @intCast(c.m), .d = @intCast(c.d) };
 }
 
 // ── tests ────────────────────────────────────────────────────────────────

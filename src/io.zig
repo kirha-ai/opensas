@@ -1310,16 +1310,8 @@ fn monthNum(abbr: []const u8) ?i64 {
     return null;
 }
 
-/// Days from 1970-01-01 for a proleptic-Gregorian date (Hinnant's algorithm).
-fn daysFromCivil(y_in: i64, m: i64, d: i64) i64 {
-    const y = if (m <= 2) y_in - 1 else y_in;
-    const era = @divFloor(if (y >= 0) y else y - 399, 400);
-    const yoe = y - era * 400; // [0, 399]
-    const mp = if (m > 2) m - 3 else m + 9; // [0, 11]
-    const doy = @divTrunc(153 * mp + 2, 5) + d - 1; // [0, 365]
-    const doe = yoe * 365 + @divTrunc(yoe, 4) - @divTrunc(yoe, 100) + doy; // [0, 146096]
-    return era * 146097 + doe - 719468;
-}
+/// Days from 1970-01-01 in the SAS calendar (calendar.zig).
+const daysFromCivil = @import("calendar.zig").daysFromCivil;
 
 /// Read-side char-field blank rule (BUG-charwleadblank), mirroring the INPUT()
 /// function path: $CHARw. KEEPS leading blanks (trailing trimmed only); plain

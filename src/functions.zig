@@ -15,6 +15,7 @@
 //! the format engine (F1); `input(x,informat)` still ignores its informat.
 
 const std = @import("std");
+const calendar = @import("calendar.zig");
 const eval = @import("eval.zig");
 const pdv_mod = @import("pdv.zig");
 const diag = @import("diag.zig");
@@ -3962,18 +3963,11 @@ fn prxId(v: Value) ?u32 {
 /// 1970-01-01 expressed as a SAS date. 1960→1970 spans 3653 days (10y, 3 leaps).
 pub const sas_epoch_days: i64 = 3653;
 
-pub const Civil = struct { y: i64, m: i64, d: i64 };
+pub const Civil = calendar.Civil;
 
-/// (year, month, day) → days since 1970-01-01. `m`/`d` assumed already in range.
-pub fn daysFromCivil(y: i64, m: i64, d: i64) i64 {
-    const yy = y - @as(i64, @intFromBool(m <= 2)); // Jan/Feb belong to the prior year
-    const era = @divFloor(yy, 400);
-    const yoe = yy - era * 400; // [0, 399]
-    const mp = @mod(m + 9, 12); // Mar=0 … Feb=11
-    const doy = @divFloor(153 * mp + 2, 5) + d - 1; // [0, 365]
-    const doe = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
-    return era * 146097 + doe - 719468;
-}
+/// (year, month, day) → days since 1970-01-01 in the SAS calendar
+/// (calendar.zig: Gregorian, without 29 February in 4000, 8000, …).
+pub const daysFromCivil = calendar.daysFromCivil;
 
 fn monWeekday(wd: i64) i64 { // Sun=1..Sat=7  →  Mon=1..Sun=7
     return if (wd == 1) 7 else wd - 1;
@@ -3982,8 +3976,7 @@ fn monWeekday(wd: i64) i64 { // Sun=1..Sat=7  →  Mon=1..Sun=7
 fn isoHas53(y: i64) bool {
     const jan1 = daysFromCivil(y, 1, 1) + sas_epoch_days;
     const wmon = monWeekday(weekdayOf(jan1));
-    const leap = (@mod(y, 4) == 0 and @mod(y, 100) != 0) or @mod(y, 400) == 0;
-    return wmon == 4 or (leap and wmon == 3); // Jan 1 is Thursday, or leap-year Wednesday
+    return wmon == 4 or (isLeap(y) and wmon == 3); // Jan 1 is Thursday, or leap-year Wednesday
 }
 
 /// WEEK(date, descriptor): U (Sunday-first, 0–53, default), W (Monday-first, 0–53),
@@ -4308,26 +4301,9 @@ fn numFromSpec(s0: []const u8, w: usize, d: usize) Value {
     return numVal(x);
 }
 
-/// days since 1970-01-01 → (year, month, day).
-fn civilFromDays(z0: i64) Civil {
-    const z = z0 + 719468;
-    const era = @divFloor(z, 146097);
-    const doe = z - era * 146097; // [0, 146096]
-    const yoe = @divFloor(doe - @divFloor(doe, 1460) + @divFloor(doe, 36524) - @divFloor(doe, 146096), 365);
-    const y = yoe + era * 400;
-    const doy = doe - (365 * yoe + @divFloor(yoe, 4) - @divFloor(yoe, 100)); // [0, 365]
-    const mp = @divFloor(5 * doy + 2, 153); // [0, 11]
-    const d = doy - @divFloor(153 * mp + 2, 5) + 1; // [1, 31]
-    const m = if (mp < 10) mp + 3 else mp - 9; // [1, 12]
-    return .{ .y = y + @as(i64, @intFromBool(m <= 2)), .m = m, .d = d };
-}
-
-pub fn sasDate(y: i64, m: i64, d: i64) i64 {
-    return daysFromCivil(y, m, d) + sas_epoch_days;
-}
-pub fn civilFromSas(n: i64) Civil {
-    return civilFromDays(n - sas_epoch_days);
-}
+const civilFromDays = calendar.civilFromDays;
+pub const sasDate = calendar.sasDate;
+pub const civilFromSas = calendar.civilFromSas;
 
 /// The interval spanning two dates as (base, multiple): whole months on the same
 /// day-of-month → MONTH/YEAR; otherwise DAY. For INTGET/INTFIT. ponytail: no
@@ -4598,9 +4574,7 @@ pub fn haversineKm(lat1: f64, lon1: f64, lat2: f64, lon2: f64) f64 {
     return 6371.0 * 2 * std.math.atan2(@sqrt(a), @sqrt(1 - a));
 }
 
-fn isLeap(y: i64) bool {
-    return (@mod(y, 4) == 0 and @mod(y, 100) != 0) or @mod(y, 400) == 0;
-}
+const isLeap = calendar.isLeap;
 
 /// Fractional years between SAS dates `d1` and `d2` under `basis`:
 ///   ACT/365   actual days / 365
@@ -4667,7 +4641,8 @@ pub fn datdif(d1: i64, d2: i64, basis: []const u8) Value {
     }
     if (b.len != 0 and !eqi(b, "ACT/ACT") and !eqi(b, "ACTUAL"))
         return badBasis("DATDIF", b); // e.g. ACT/360 is a YRDIF basis, not DATDIF
-    return numVal(@floatFromInt(d2 - d1)); // ACT/ACT / ACTUAL
+    // SAS counts these days on the plain Gregorian calendar (calendar.zig)
+    return numVal(@floatFromInt(calendar.gregorianDay(d2) - calendar.gregorianDay(d1))); // ACT/ACT / ACTUAL
 }
 
 /// Anniversary date (m/d in year y), clamping Feb-29 to Feb-28 in non-leap
@@ -4679,8 +4654,13 @@ fn annivDate(y: i64, m: i64, d: i64) i64 {
 
 pub fn yrdif(d1: i64, d2: i64, basis: []const u8) Value {
     const b = std.mem.trim(u8, basis, " ");
-    if (eqi(b, "ACT/365")) return numVal(@as(f64, @floatFromInt(d2 - d1)) / 365.0);
-    if (eqi(b, "ACT/360")) return numVal(@as(f64, @floatFromInt(d2 - d1)) / 360.0);
+    // The ACT bases count days on the plain Gregorian calendar, with 4000 a leap
+    // year (SAS 9.4 M9: yrdif('01JAN4000'd, '31DEC4000'd, 'act/act') is 365/366);
+    // AGE and 30/360 work on the SAS calendar dates.
+    const g1 = calendar.gregorianDay(d1);
+    const g2 = calendar.gregorianDay(d2);
+    if (eqi(b, "ACT/365")) return numVal(@as(f64, @floatFromInt(g2 - g1)) / 365.0);
+    if (eqi(b, "ACT/360")) return numVal(@as(f64, @floatFromInt(g2 - g1)) / 360.0);
 
     // AGE: whole anniversary years plus the fraction of the current
     // anniversary-to-anniversary span. Exact anniversaries return integers.
@@ -4717,11 +4697,11 @@ pub fn yrdif(d1: i64, d2: i64, basis: []const u8) Value {
     // end year, each year weighted by its own length (365 or 366).
     const y1 = civilFromSas(d1).y;
     const y2 = civilFromSas(d2).y;
-    const len1: f64 = if (isLeap(y1)) 366 else 365;
-    if (y1 == y2) return numVal(@as(f64, @floatFromInt(d2 - d1)) / len1);
-    const len2: f64 = if (isLeap(y2)) 366 else 365;
-    const frac_start = @as(f64, @floatFromInt(sasDate(y1 + 1, 1, 1) - d1)) / len1;
-    const frac_end = @as(f64, @floatFromInt(d2 - sasDate(y2, 1, 1))) / len2;
+    const len1: f64 = if (calendar.isLeapGregorian(y1)) 366 else 365;
+    if (y1 == y2) return numVal(@as(f64, @floatFromInt(g2 - g1)) / len1);
+    const len2: f64 = if (calendar.isLeapGregorian(y2)) 366 else 365;
+    const frac_start = @as(f64, @floatFromInt(calendar.gregorianDay(sasDate(y1 + 1, 1, 1)) - g1)) / len1;
+    const frac_end = @as(f64, @floatFromInt(g2 - calendar.gregorianDay(sasDate(y2, 1, 1)))) / len2;
     return numVal(frac_start + @as(f64, @floatFromInt(y2 - y1 - 1)) + frac_end);
 }
 
@@ -4772,10 +4752,7 @@ pub fn expandYear(yy: i64) i64 {
     return format.expandYear(yy);
 }
 
-pub fn daysInMonth(y: i64, m: i64) i64 {
-    const next = if (m == 12) daysFromCivil(y + 1, 1, 1) else daysFromCivil(y, m + 1, 1);
-    return next - daysFromCivil(y, m, 1);
-}
+pub const daysInMonth = calendar.daysInMonth;
 
 /// Clamp a float to the i64 range before @intFromFloat (which panics on overflow).
 /// NaN would slip through @min/@max unchanged, so map it to 0 first.

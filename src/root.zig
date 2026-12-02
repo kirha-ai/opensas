@@ -348,6 +348,7 @@ test {
     _ = @import("sas7bcat.zig");
     _ = @import("eval.zig");
     _ = @import("functions.zig");
+    _ = @import("calendar.zig");
     _ = @import("format.zig");
     _ = @import("exec.zig");
     _ = @import("proc.zig");

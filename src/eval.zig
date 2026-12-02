@@ -851,17 +851,8 @@ fn monthNum(abbr: []const u8) ?i64 {
     return null;
 }
 
-/// Days from 1970-01-01 (Hinnant) then shifted to the SAS epoch (1960-01-01 is
-/// SAS day 0; 1970-01-01 is SAS day 3653).
-fn sasDate(y: i64, m: i64, d: i64) i64 {
-    const yy = if (m <= 2) y - 1 else y;
-    const era = @divFloor(if (yy >= 0) yy else yy - 399, 400);
-    const yoe = yy - era * 400;
-    const mp = if (m > 2) m - 3 else m + 9;
-    const doy = @divTrunc(153 * mp + 2, 5) + d - 1;
-    const doe = yoe * 365 + @divTrunc(yoe, 4) - @divTrunc(yoe, 100) + doy;
-    return era * 146097 + doe - 719468 + 3653;
-}
+/// SAS day number of a calendar date (calendar.zig: the one SAS calendar).
+const sasDate = @import("calendar.zig").sasDate;
 
 /// `ddMMMyyyy` → SAS date (days since 1960-01-01).
 pub fn dateConst(s: []const u8) ?f64 {

@@ -912,3 +912,26 @@ these caused real regressions (see D-001).
   the start"; tests/corpus/stat_univ_fit_power_theta_supplied.sas.
   [files: src/stat/univ_endpoint_fit.zig, src/stat/univ_beta_threshold.zig,
   src/stat/univ_distribution_fit.zig]
+- D-039 **ONE SAS CALENDAR (src/calendar.zig): GREGORIAN, WITHOUT 29 FEBRUARY IN
+  4000, 8000, 12000, 16000 AND 20000** (2026-12-02, BUG-leap4000). Measured on
+  SAS 9.4 M9: mdy(2,29,4000) is missing, '01MAR4000'd - '28FEB4000'd is 1,
+  31DEC20000 is day 6589335 (Gregorian count 6589340); functions, informats,
+  date literals, formats, datetimes and INTNX/INTCK agree. functions.zig,
+  format.zig, io.zig and eval.zig each had a copy of the Gregorian conversion;
+  all four now call calendar.zig. Do NOT add another conversion.
+  Exception kept as SAS has it: YRDIF and DATDIF on the ACT bases count the
+  plain Gregorian days and take 4000 as a leap year
+  (datdif('01JAN4000'd, '01JAN4001'd, 'act/act') is 366, the dates are 365
+  apart); AGE and 30/360 use the SAS calendar dates.
+  DATEJUL now returns missing for a day number the year does not have
+  (datejul(1900366), datejul(4000366)), as SAS does.
+  NOT changed, seen in the same probes: SAS returns missing or asterisks
+  outside 01JAN1582..31DEC20000 (year(6589336), mdy(12,31,1581), input of
+  '01JAN20001'), opensas computes them; the date formats print a five-digit
+  year as asterisks in SAS and as the raw number here; WEEK(date,'V') for
+  31DEC8000 is 53 in SAS and 52 here; DATETIME18. prints a two-digit year in
+  SAS and a four-digit one here.
+  Check: calendar.zig test "SAS calendar: Gregorian, except no 29 February in
+  4000, 8000, ..."; tests/corpus/date_leap4000.sas (31 lines identical to SAS).
+  [files: src/calendar.zig, src/functions.zig, src/format.zig, src/io.zig,
+  src/eval.zig, src/datefns.zig]

@@ -370,6 +370,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         var y = @divFloor(jn, 1000);
         const doy = @mod(jn, 1000);
         if (y < 100) y = expandYear(y); // 2-digit year → full via YEARCUTOFF
+        // BUG-leap4000: day 366 exists only in a leap year of the SAS calendar
+        // (SAS 9.4 M9: datejul(1900366) and datejul(4000366) are missing).
+        const year_days = daysFromCivil(y + 1, 1, 1) - daysFromCivil(y, 1, 1);
+        if (doy < 1 or doy > year_days) return domErr(ev, "DATEJUL");
         return numVal(@floatFromInt(daysFromCivil(y, 1, 1) + sas_epoch_days + doy - 1));
     }
     if (eqi(name, "nwkdom")) {
