@@ -864,6 +864,13 @@ pub const Parser = struct {
             _ = try self.p.expect(.semicolon, "';'");
             return .{ .substr_assign = .{ .target = v, .pos = pos, .len = len, .value = value } };
         }
+        // BUG-arraynameassign: an array name without a subscript is not a
+        // variable. SAS 9.4 (2026-12-02): `array r[3] r1-r3; r = 1;` is
+        // "ERROR: Illegal reference to the array r." and the step does not
+        // run; opensas used to create a variable `r` silently. (`do over r;`
+        // bodies were already rewritten to subscripted references.)
+        if (!self.p.check(.lbrace) and !self.p.check(.lparen) and self.p.lookupArray(target) != null)
+            return self.p.diags.fail(error.ParseError, self.p.peek().line, "Illegal reference to the array {s}.", .{target});
         // Sum statement `var + expr;` — an accumulator. Desugar to
         // `var = sum(var, expr)` (sum() treats a missing addend as 0) and record
         // `var` so parseProgram prepends `retain var 0;`.
@@ -945,8 +952,13 @@ pub const Parser = struct {
             _ = try self.p.expect(.semicolon, "';' after _new_ hash()/hiter()");
             return .{ .hash_decl = .{ .name = target, .args = args } };
         }
+        const value_line = self.p.peek().line;
         var value = try self.p.parseExpr();
         _ = try self.p.expect(.semicolon, "';'");
+        // The same rule on the right-hand side: `x = r;` and `x = r + 1;` are
+        // the SAS ERROR too (BUG-arraynameassign).
+        if (self.bareArrayName(value)) |an|
+            return self.p.diags.fail(error.ParseError, value_line, "Illegal reference to the array {s}.", .{an});
         // A `length v $ n;` variable truncates every char assignment to n bytes.
         // Desugar to `__assignc(rhs, n)` (functions.zig) — char truncates like
         // substr(rhs,1,n) did, but a NUMERIC rhs renders BESTn. right-justified
@@ -2399,6 +2411,26 @@ pub const Parser = struct {
 
     fn parseDatalines(self: *Parser) Error!ast.Stmt {
         _ = self.p.advance(); // datalines / cards / lines
+    /// The first array name `e` uses as if it were a variable, or null. A bare
+    /// name that is itself a function argument is not reported: `dim(r)`,
+    /// `hbound(r)` and friends take the array.
+    fn bareArrayName(self: *Parser, e: *const ast.Expr) ?[]const u8 {
+        return switch (e.*) {
+            .num, .str, .missing => null,
+            .variable => |v| if (self.p.lookupArray(v) != null) v else null,
+            .unary => |u| self.bareArrayName(u.operand),
+            .binary => |b| self.bareArrayName(b.lhs) orelse self.bareArrayName(b.rhs),
+            .array_ref => |r| self.bareArrayName(r.index),
+            .call => |c| blk: {
+                for (c.args) |*arg| {
+                    if (arg.* == .variable) continue;
+                    if (self.bareArrayName(arg)) |n| break :blk n;
+                }
+                break :blk null;
+            },
+        };
+    }
+
         _ = try self.p.expect(.semicolon, "';' after datalines");
         var lines: std.ArrayList([]const u8) = .empty;
         while (self.p.check(.data_line)) try lines.append(self.p.arena, self.p.advance().text);
@@ -3818,6 +3850,30 @@ test "array/retain initial values are CONSTANTS ONLY — a variable or expressio
         // rider (ii): the RETAIN paren list, same rule, same file.
         .{ .src = "retain x (a);", .needle = "The variable a is not a valid initial value in the RETAIN statement" },
         .{ .src = "retain x y (1 z);", .needle = "The variable z is not a valid initial value in the RETAIN statement" },
+test "BUG-arraynameassign: an array name without a subscript is an illegal reference" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4 (2026-12-02): each of these is "ERROR: Illegal reference to the
+    // array r." and the step does not run.
+    const bad = [_][]const u8{
+        "array r[3] r1-r3; r = 1;",
+        "array r[3] r1-r3; x = r;",
+        "array r[3] r1-r3; x = r + 1;",
+        "array r[3] r1-r3; r + 1;",
+        "array r[3] r1-r3; x = r1 * (2 - r);",
+    };
+    for (bad) |src| {
+        var d = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &d, src));
+        try testing.expectEqualStrings("Illegal reference to the array r.", d.list.items[0].message);
+    }
+    // the array itself as a function argument, and subscripted uses, stay legal
+    var d = diag.Diagnostics.init(a);
+    _ = try prog(a, &d, "array r[3] r1-r3; n = dim(r); r[1] = 2; r(2) = r{1} + 1; x = r1;");
+    try testing.expect(!d.hasErrors());
+}
+
     };
     for (bad) |c| {
         diag.resetGap();
