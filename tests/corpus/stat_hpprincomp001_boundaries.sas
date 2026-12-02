@@ -9,7 +9,7 @@
    WARNING with N=1), and a FORMAT statement on the BY variable (1.2 and 1.4
    under format 1. form the single group g=1, also in the BY NOTE).
    Expected listing: SAS 9.4 / SAS/STAT 15.4 output of this program
-   (sasrun, 2026-11-29), except "Number of Threads": SAS reports one thread
+   (sasrun), except "Number of Threads": SAS reports one thread
    per host CPU (2 there); opensas computes on one thread and reports 1
    (STAT-HP-002). The blank line SAS writes before the title of each new
    page is not kept (opensas page separation). Data invented (D-011). */

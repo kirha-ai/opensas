@@ -4,7 +4,7 @@
    DROP and a bare `put _all_` see the whole step. Assignments, SET, MERGE,
    INPUT, LENGTH-first, RETAIN, FORMAT, LABEL and ARRAY members before and
    after the list. Expected lines are the real SAS 9.4 PUT output of these
-   exact steps (three batched sasrun runs, 2026-11-29, invented data). */
+   exact steps (three batched sasrun runs, invented data). */
 data one; x1=1; x2=2; s1='p'; output; run;
 data two; y1=5; s2='q'; output; run;
 data _null_; a=1; b=2; array nn{*} _numeric_; c=3; n=dim(nn); put 'A1 ' n= ; do i=1 to dim(nn); v=vname(nn{i}); put 'A1E ' i= v=; end; run;

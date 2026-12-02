@@ -1,6 +1,6 @@
 /* expect-rc: 2
    STAT-GEE-001 boundary: TITLE1 and TITLE3 without TITLE2 under BY groups.
-   A real SAS 9.4 run (2026-11-29) prints a blank line for the unset
+   A real SAS 9.4 run prints a blank line for the unset
    TITLE2 on every BY page; the shared title lines drop it, so the step
    must fail visibly (D-009 gap) and print no
    table. TITLE lines alone repeat per BY page (stat_gee001_by_titles.sas).

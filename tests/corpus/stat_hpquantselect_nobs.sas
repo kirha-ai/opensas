@@ -3,7 +3,7 @@
  * input data set): the pre-fit tables print with Used 0, then the SAS error
  * 'No valid observations ...' (user error, rc 1).
  * Invented data; expected listing verified against a SAS 9.4 run of the same
- * program (2026-11-28); Number of Threads is opensas's truthful 1.
+ * program; Number of Threads is opensas's truthful 1.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 data d;

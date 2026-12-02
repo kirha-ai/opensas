@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-CAUSALGRAPH-009 (Limitations, p.2329): requests that cannot form a
- * DAG, with no listing. Message texts of SAS 9.4 reference runs
- * (2026-11-28): a self-loop edge; a directed cycle under NOPRINT (one error
+ * DAG, with no listing. Message texts of SAS 9.4 reference runs:
+ * a self-loop edge; a directed cycle under NOPRINT (one error
  * per cyclic model) and under PSUMMARY (the tables go, the error stays); an
  * outcome missing from a later model wins over a cycle in an earlier one,
  * after its warning. Invented graphs.

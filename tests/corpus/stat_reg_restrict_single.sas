@@ -1,5 +1,5 @@
-/* S154 physical pp.8593–8595. Single RESTRICT z=0 (real SAS 9.4 listing verified
-   2026-11-28: identical to the hand values below, z shown as roundoff -4.9343E-18). Independent calculation in reg_restrict_tests:
+/* S154 physical pp.8593–8595. Single RESTRICT z=0 (real SAS 9.4 listing verified:
+   identical to the hand values below, z shown as roundoff -4.9343E-18). Independent calculation in reg_restrict_tests:
    X'X slopes=[[10,8],[8,10]], unrestricted beta=(10,3,-1).
    z=0 implies beta=(10,11/5,0), SSE=38/5, df=2, MSE=19/5.
    Covariance=diag(19/20,19/50,0). */

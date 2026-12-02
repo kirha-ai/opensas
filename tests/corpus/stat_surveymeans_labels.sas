@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: variable labels (Label columns). Invented data.
- * Expected listing: SAS 9.4 output of this exact program (2026-11-29;
- * blank lines at step boundaries dropped). A label of any analysis variable
+ * Expected listing: SAS 9.4 output of this exact program
+ * (blank lines at step boundaries dropped). A label of any analysis variable
  * adds a 20-wide Label column to Statistics (every row of the variable) and
  * Stratum Information (first row); a categorical variable's label also to
  * Class Level Information. Labels wrap at word boundaries in 20; a single

@@ -1,6 +1,6 @@
 /* STAT-KEEPEND-001: a POINT= variable named in KEEP is not written, so a
-   later PROC PRINT VAR naming it fails. SAS 9.4 run of this program
-   (2026-11-29): PICKED has 2 observations and 2 variables; PROC PRINT stops
+   later PROC PRINT VAR naming it fails. SAS 9.4 run of this program:
+   PICKED has 2 observations and 2 variables; PROC PRINT stops
    with "ERROR: Variable I not found." and prints nothing. The values read
    through POINT= are compared in sdtm_point_access.sas.
    Invented data.

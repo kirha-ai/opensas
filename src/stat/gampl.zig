@@ -2,8 +2,8 @@
 //! SAS/STAT 15.4 Chapter 49 physical pp.3356-3362 (PROC GAMPL statement),
 //! p.3363 (FREQ, ID), p.3374 (WEIGHT, Missing Values). STAT-GAMPL-001.
 //!
-//! Verified against a batched SAS 9.4 run of invented data (2026-11-28,
-//! recorded in gampl_tests.zig):
+//! Verified against a batched SAS 9.4 run of invented data
+//! (recorded in gampl_tests.zig):
 //!   - the option list of ERROR 22-322, the ALPHA= / NAMELEN= range messages,
 //!     the FREQ/WEIGHT type and duplicate messages, "Only one MODEL statement
 //!     can be specified.", "Invalid or missing MODEL statement." and BY as an
@@ -63,7 +63,7 @@ pub const Spec = struct {
 };
 
 /// SAS 9.4 ERROR 22-322 text for an unknown PROC GAMPL option (batched run,
-/// 2026-11-28, `order=data`).
+/// `order=data`).
 const proc_options_expected = "Syntax error, expecting one of the following: ;, (, ALPHA, DATA, FMTLIBXML, ITDETAIL, ITDETAILS, NAMELEN, NOCLPRINT, NOPRINT, PLIKEOPTIONS, " ++
     "PLOTS, SEED, SINGCHOL, SINGSWEEP, SINGULAR, SMOOTHOPTIONS, XMLFORMAT.";
 
@@ -92,7 +92,7 @@ fn column(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: usize) 
 }
 fn numericColumn(cx: proc.ProcCtx, data_name: []const u8, ds: *const Dataset, t: []const lex.Token, i: usize, role: []const u8) diag.Error!usize {
     const c = try column(cx, ds, t, i);
-    // SAS 9.4 (batched run, 2026-11-28).
+    // SAS 9.4 (batched run).
     if (ds.columns.items[c].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "The variable '{s}' from data source {s}.DATA has been specified in the {s} statement but is not a numeric variable.", .{ t[i].text, data_name, role });
     return c;
 }

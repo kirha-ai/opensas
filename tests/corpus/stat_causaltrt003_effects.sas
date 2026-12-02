@@ -6,7 +6,7 @@
  * ORDER= (+DESC) for the treatment and outcome, PSMODEL ALPHA=/WGTFLAG=,
  * MODEL effects and ALPHA= with IPWR (no outcome model fitted), DIST=POISSON
  * and DIST=GAMMA LINK=LOG (Number of Invalid Responses).
- * Invented data. Expected listing: SAS 9.4 (batched real-SAS run 2026-11-28,
+ * Invented data. Expected listing: SAS 9.4 (batched real-SAS run,
  * each case titled; the title line and its blank line removed, as with TITLE;).
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

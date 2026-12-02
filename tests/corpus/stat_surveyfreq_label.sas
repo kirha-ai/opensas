@@ -5,8 +5,8 @@
    without blanks, widens its unformatted column) and in the BY line, where a
    data set label shows too; with the default VARHEADER=NAME the listing is
    unchanged; a label for an unknown variable is a WARNING (exit 1).
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (2026-11-29). Data: invented. */
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program.
+   Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

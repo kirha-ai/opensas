@@ -4,7 +4,7 @@
 //! H0 defaults to 1 for lognormal data (physical p.10605). CI=EQUAL only.
 //! Nonpositive responses are omitted with a warning; missing responses are
 //! omitted separately. Confirmed with live SAS 9.4 on invented inputs, as are
-//! all-omitted output and zero-variance t/CV-CI conventions (2026-11-25).
+//! all-omitted output and zero-variance t/CV-CI conventions.
 const std = @import("std");
 const diag = @import("../diag.zig");
 const normal = @import("ttest_fit.zig");

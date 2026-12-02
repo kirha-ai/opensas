@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STEPDISC-001 close-out 2: an incomplete TYPE=CSSCP input data set is
- * an ERROR with no listing (batched SAS 9.4 run, 2026-11-29, case E1):
+ * an ERROR with no listing (batched SAS 9.4 run, case E1):
  * WEIGHT without VAR leaves the extra numeric variable f in the analysis: N not equal WARNINGs for every level, then its CSSCP rows are missing (level 1 first).
  * Invented data.
  */

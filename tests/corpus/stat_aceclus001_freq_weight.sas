@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-ACECLUS-001: FREQ and WEIGHT statements and the SHORT option, checked against a
- * batched SAS 9.4 run (2026-11-28) on SASHELP.IRIS (public data).
+ * batched SAS 9.4 run on SASHELP.IRIS (public data).
  * FREQ: 1.5/2.5 truncate to 1/2, observation 5 has FREQ 0.5 (< 1, not used):
  * Observations = sum of frequencies = 199, the threshold uses n = 199, and
  * pairs within an observation's replicates count at distance 0. This run

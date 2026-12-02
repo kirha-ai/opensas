@@ -1,6 +1,6 @@
 /* expect-rc: 1
- * STAT-HPLOGISTIC-003: CLASS option user errors (SAS 9.4 batched run
- * 2026-11-29): PARAM=EFFECT is a syntax error ("expecting one of the
+ * STAT-HPLOGISTIC-003: CLASS option user errors (SAS 9.4 batched run):
+ * PARAM=EFFECT is a syntax error ("expecting one of the
  * following: GLM, REF, REFERENCE.", no listing); a REF= level matching no
  * CLASS level lists the two HP tables, then "ERROR: The chosen event or
  * reference level 'zz' for variable g is not valid." Published Getting

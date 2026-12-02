@@ -4,7 +4,7 @@
 //! Overall F: F(G-1, N-G, lambda), lambda = sum n_i (mu_i - mubar)^2 / sigma^2
 //! with mubar the n-weighted mean. Contrast: delta = (sum c_i mu_i - c0) /
 //! (sigma sqrt(sum c_i^2 / n_i)); two-sided uses F(1, N-G, delta^2), one-sided
-//! the noncentral t(N-G, delta). Listing shapes from SAS 9.4 runs (2026-11-29).
+//! the noncentral t(N-G, delta). Listing shapes from SAS 9.4 runs.
 //! ponytail: scenario lists (several values, several CONTRAST= sets), the
 //! NFRACTIONAL NTOTAL table, OUTPUTORDER=, Invalid-input rows (STAT-POWER-016)
 //! and nominal/actual total adjustment (STAT-POWER-010) stay loud gaps.
@@ -328,7 +328,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
     try out.appendSlice(a, if (contrast) "Single DF Contrast in One-Way ANOVA\n" else "Overall F Test for One-Way ANOVA\n");
     try out.appendSlice(a, "\nFixed Scenario Elements\n\nMethod Exact\n");
     // Supplied parameters before defaults, each in internal order
-    // (S154 OUTPUTORDER=INTERNAL list; SAS 9.4 runs C1-C15 of 2026-11-29).
+    // (S154 OUTPUTORDER=INTERNAL list; SAS 9.4 runs C1-C15).
     const Field = enum { contrast, sides, null_value, alpha, means, sigma, weights, ntotal, npergroup, groupns, power };
     for ([_]bool{ true, false }) |pass| for (std.enums.values(Field)) |item| {
         const supplied = switch (item) {
@@ -459,7 +459,7 @@ test "STAT-POWER-005 one-sided ONESAMPLEMEANS tails add up to the two-sided F ke
         one.sides = 1;
         try t.expectEqual(if (mean > 0) up.power(n) else low.power(n), one.power(n));
     };
-    // SAS 9.4 listings (2026-11-29): mean 8, sd 40, N 150 -> U 0.786, L <.001.
+    // SAS 9.4 listings: mean 8, sd 40, N 150 -> U 0.786, L <.001.
     const sas: m.Design = .{ .kind = .one_sample, .difference = 8, .sigma = 40, .sides = 3 };
     try t.expect(@abs(sas.power(150) - 0.786) < 0.0005);
 }

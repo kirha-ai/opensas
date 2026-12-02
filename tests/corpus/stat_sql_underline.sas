@@ -1,7 +1,7 @@
 /* STAT-SQL-001 part 1 — the PROC SQL listing underlines the column headings
    with ONE continuous run of dashes from the first column's start to the last
    column's end (gutters included). Expected output: a real SAS 9.4 run of this
-   program (2026-11-28), token for token (opensas omits the blank lines SAS
+   program, token for token (opensas omits the blank lines SAS
    prints around each listing — a separate layout gap). The cases keep every column as wide
    in opensas as in SAS (header-wide or format-wide), so the dash count is
    pinned exactly: a single column, two numeric columns with explicit format

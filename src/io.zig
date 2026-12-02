@@ -544,7 +544,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             const rend = if (dash) |d| std.fmt.parseInt(usize, inf[1..][d + 1 ..], 10) catch 0 else 0;
             const rstart = std.fmt.parseInt(usize, if (dash) |d| inf[1..][0..d] else inf[1..], 10) catch 0;
             // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn),
-            // STAT-INPUT-001 real SAS 9.4 2026-11-29: a range that does not FIT
+            // STAT-INPUT-001 real SAS 9.4: a range that does not FIT
             // in the record (its end is past the record end) goes to the next
             // record and reads the range's WIDTH from column 1 (external file
             // `12345`/`67890abcd` with `x 1-2 y $ 3-7` → y=67890, pointer 6;
@@ -982,7 +982,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         if (item.informat) |inf| if (!item.list_mod and inf.len > 0 and inf[0] != '@') {
             const w = format.parseSpec(inf).w;
             if (w > 0) {
-                // FLOWOVER (real SAS 9.4, 2026-11-29): a field STARTING past the
+                // FLOWOVER (real SAS 9.4): a field STARTING past the
                 // record end flows, DATALINES included (`1,2` / `3,4,ABCDE` →
                 // role=`3,4,A`). A field starting inside the record but running
                 // past its end flows for an EXTERNAL file (`1,2,AB` / `3,4,ABCDE`
@@ -2377,7 +2377,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
     // source dataset, output opts against the finalized one. (Statement RENAME
     // is validated in exec; the tokens it hands here only name present columns.)
     //
-    // STAT-KEEPDROP-001 (SAS 9.4 runs, 2026-11-29): keep= and drop= combine as
+    // STAT-KEEPDROP-001 (SAS 9.4 runs): keep= and drop= combine as
     // keep AND NOT drop in either order, on input and output alike, and keep=/
     // drop= see the OLD names whatever the rename= position. What differs is the
     // log: on a DATA-step OUTPUT set every keep= name that drop= also names

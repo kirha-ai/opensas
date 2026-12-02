@@ -1,7 +1,7 @@
 /* STAT-SURVEYMEANS-001: NOSPARSE (physical p.9915) leaves out an analysis
  * variable without nonmissing values; otherwise no effect. Invented data.
- * Expected listing: SAS 9.4 output of this exact program (2026-11-29;
- * blank lines at step boundaries dropped).
+ * Expected listing: SAS 9.4 output of this exact program
+ * (blank lines at step boundaries dropped).
  */
 options nodate nonumber nocenter linesize=160;
 data ns; input y x; datalines;

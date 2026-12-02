@@ -1,6 +1,6 @@
 # corpus assertions
 # All five VARDEF= cases: SAS 9.4 listing, run of this exact program
-# (2026-11-29; N, WEIGHT and WGT re-pinned by STAT-CORRPRINT-001 the same day).
+# (N, WEIGHT and WGT re-pinned by STAT-CORRPRINT-001).
 row Case corr_vardef_df
 row The CORR Procedure
 row 1 With Variables: y

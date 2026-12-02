@@ -5,7 +5,7 @@
 //! forward power, and inverse NTOTAL for METHOD=NORMAL (smallest whole N).
 //! Listing layout and the fixed-element order (supplied before defaults in
 //! the internal order VAREST, SIDES, NULLP, ALPHA, P, NTOTAL, POWER, after
-//! Method) follow a batched SAS 9.4 run of 20 scenarios (2026-11-29).
+//! Method) follow a batched SAS 9.4 run of 20 scenarios.
 //! ponytail: equivalence tests (TEST=EQUIV_*), CI= precision analyses,
 //! MARGIN=, NFRACTIONAL, OUTPUTORDER=, lists outside POWER=/NTOTAL= and
 //! SIDES=1 with a zero effect under an exact method stay loud gaps.
@@ -285,7 +285,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         try rows.append(a, row);
     }
 
-    // SAS 9.4 (2026-11-29 run): these forward scenarios print the power plus
+    // SAS 9.4: these forward scenarios print the power plus
     // a WARNING (rc 1).
     if (!solving and ((sides == .upper and p < p0) or (sides == .lower and p > p0)))
         try cx.diags.warnStatus(s.line, "The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.", .{});

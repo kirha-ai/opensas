@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-CAUSALMED-001: SAS 9.4 (verified 2026-11-28) rejects ALPHA=10 and
+ * STAT-CAUSALMED-001: SAS 9.4 (verified) rejects ALPHA=10 and
  * NAMELEN=19 ("The parameter value 10 is not within the required range of 0
  * and 1."), although p.2374 reads ALPHA= values above 1 as percentages.
  * Invented data.

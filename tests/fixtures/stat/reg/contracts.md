@@ -215,7 +215,7 @@ freedom; durable tests verify both rescalings. The CLI fixture
 `stat_reg_restrict_single.sas` asserts the complete coefficient/covariance output
 at five decimal places from these hand-calculated values.
 
-Real SAS 9.4 (probe 2026-11-28) contradicts the guide's "each RESTRICT replaces
+Real SAS 9.4 (probe) contradicts the guide's "each RESTRICT replaces
 any previous RESTRICT" within one RUN group: `restrict x=0; restrict z=0;`
 applies both, exactly as `restrict x=0, z=0;`. Replacement is only observed
 across RUN groups (interactive RESTRICT, still a loud gap). With x=z=0 the model
@@ -237,7 +237,7 @@ after RUN replaces the earlier restrictions, prints nothing at RUN and is listed
 by PRINT; DELETE of an unrestricted variable keeps the remaining restriction
 (`stat_reg_restrict_interactive.sas`).
 
-Aliased models (SAS 9.4 probes 2026-11-28, `stat_reg_restrict_aliased.sas`).
+Aliased models (SAS 9.4 probes, `stat_reg_restrict_aliased.sas`).
 The applied set is chosen by the same in-order scan of H=RGR' with the
 generalized inverse G (zero rows for aliased columns), so equations that only
 involve aliased parameters (`w=1, u=0`) are listed `RESTRICT 0 0 0 . .` and a

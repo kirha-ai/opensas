@@ -4,7 +4,7 @@
 //! WEIGHT observation selection, response level ordering, and the exact
 //! Modeling Information / Item Information layouts. Data are invented (D-011).
 //! The 15 rows below are the data set of two batched SAS 9.4 / STAT 15.4
-//! probes (2026-11-28; the second probe has WEIGHT -1 in observation 14 and a
+//! probes (the second probe has WEIGHT -1 in observation 14 and a
 //! 1..15 counter k instead of c). Every count, level order, listing line and
 //! quoted message below is that run's output or log text, never opensas output.
 const std = @import("std");

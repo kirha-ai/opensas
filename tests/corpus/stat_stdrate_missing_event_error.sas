@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STDRATE-001: a study stratum whose only observation has a missing
- * EVENT= value stops the step. SAS 9.4 reference run (2026-11-28) logs
+ * EVENT= value stops the step. SAS 9.4 reference run logs
  * "ERROR: The population rate is missing in the stratum age=young." and
  * prints no listing. Invented data.
  */

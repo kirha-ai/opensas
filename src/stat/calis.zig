@@ -24,7 +24,7 @@
 //! an earlier one, and TYPE=COV (N/MEAN/COV) and TYPE=CORR (N/MEAN/STD/CORR)
 //! input without record counts.
 //!
-//! Second close-out (reference runs 2026-11-29): NOBS=, VARDEF=, NOPRINT,
+//! Second close-out (reference runs): NOBS=, VARDEF=, NOPRINT,
 //! COV/CORR (correlation analysis with its Raw Residual Matrix), data set
 //! options on DATA=, TYPE=UCOV/UCORR/SSCP/FACTOR input, TYPE= sets without
 //! N/MEAN/STD rows or with half-stored matrices, FREQ/WEIGHT (ignored) and
@@ -33,13 +33,13 @@
 //! variable in the model (ERROR), exact zero estimates printed as 0.
 //!
 //! STAT-CALIS-006 (MODEL statement pp.1605-1607, naming pp.1728-1729,
-//! reference runs 2026-11-29): `MODEL i < / LABEL=|NAME= >` in a
+//! reference runs): `MODEL i < / LABEL=|NAME= >` in a
 //! single-group analysis (titles, Modeling Information rows, the range,
 //! several-model and GROUP= ERRORs), PATH parameter names (named, root__,
 //! __, shorter lists, the 32-character ERROR, a wider Parameter column).
 //!
-//! STAT-CALIS-004 (PVAR pp.1641-1643, PCOV pp.1638-1641, reference runs
-//! 2026-11-29): free, named or unnamed variances of the model variables
+//! STAT-CALIS-004 (PVAR pp.1641-1643, PCOV pp.1638-1641, reference runs):
+//! free, named or unnamed variances of the model variables
 //! and covariances between two exogenous variables of that saturated
 //! model (layout(): names, Optimization Start order, table rows, the
 //! shorter-list NOTE, the duplicate-PVAR ERROR). Fixed/initial values,
@@ -201,7 +201,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             i += 1;
         } else {
             // ponytail: the other options of Table 33.1 belong to their
-            // feature tickets (user decision 2026-11-29): METHOD= to
+            // feature tickets (user decision): METHOD= to
             // STAT-CALIS-014, optimization to -017, OUT*=/IN*= to -028,
             // print controls to -029; each stays loud until verified there.
             return gap(cx, t[i].line, "PROC CALIS statement option {s} is not implemented (later STAT-CALIS tickets)", .{t[i].text});

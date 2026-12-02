@@ -3,7 +3,7 @@
  * SAS 9.4's batch startup options (CENTER, LINESIZE=132; opensas prints no
  * date or page number). Expected output: a SAS 9.4M9 run of these steps
  * preceded by `options linesize=132 pagesize=60 center nodate nonumber;`
- * (the startup values `getoption(...,'startupvalue')` reports), 2026-11-29;
+ * (the startup values `getoption(...,'startupvalue')` reports);
  * the leading page-start blank line is dropped. */
 title 'Coal Seam Thickness Data';
 proc contents data=sashelp.Thick varnum;

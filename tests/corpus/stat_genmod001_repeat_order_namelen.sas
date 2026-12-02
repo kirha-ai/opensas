@@ -1,7 +1,7 @@
 /* STAT-GENMOD-001 close-out: repeated ORDER= and NAMELEN= on the PROC
    statement (the LAST value is in effect) and the NAMELEN= truncation of
-   parameter names (default 20). SAS 9.4 (SAS/STAT 15.4), batched run
-   2026-11-29: ORDER=DATA ORDER=INTERNAL prints the CLASS levels A B C D E,
+   parameter names (default 20). SAS 9.4 (SAS/STAT 15.4), batched run:
+   ORDER=DATA ORDER=INTERNAL prints the CLASS levels A B C D E,
    ORDER=INTERNAL ORDER=DATA prints E C A B D (data order); a 25-character
    regressor prints as its first 20 characters by default and its first 22
    with NAMELEN=30 NAMELEN=22; the parameter-table title centres over the

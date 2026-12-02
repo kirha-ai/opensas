@@ -1,6 +1,6 @@
 /* STAT-GENMOD-001 close-out: a BY group without valid observations.
    expect-rc: 1
-   SAS 9.4 (SAS/STAT 15.4), captured 2026-11-28: group g=1 is fitted and
+   SAS 9.4 (SAS/STAT 15.4), captured: group g=1 is fitted and
    printed; group g=2 (every response missing) prints nothing and the log gets
    "ERROR: No valid observations due to invalid or missing values in the
    response, explanatory, offset, frequency, or weight variable." followed by

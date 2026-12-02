@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CALIS-001 edge cases, each compared with a SAS 9.4 / SAS/STAT 15.4
- * listing of this invented data (batched reference run 2026-11-29): N = 3
+ * listing of this invented data (batched reference run): N = 3
  * and 4 (ECVI and its limits missing), N = 2 (WARNING, two pages, ERROR),
  * a record both incomplete and badly weighted (joins the weight count),
  * VAR order of exogenous variables, a BY variable in the model (ERROR), an

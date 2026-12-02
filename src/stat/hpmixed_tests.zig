@@ -1,5 +1,5 @@
 //! STAT-HPMIXED-001 permanent tests. Expected counts are the SAS 9.4 listing
-//! (run 2026-11-28) of the invented rows below, the same rows as
+//! of the invented rows below, the same rows as
 //! tests/corpus/stat_hpmixed001_nofit.sas. No test reads tests/STAT15.4-oracle/.
 const std = @import("std");
 const hpmixed = @import("hpmixed.zig");

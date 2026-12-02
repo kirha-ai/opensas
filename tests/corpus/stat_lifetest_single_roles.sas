@@ -1,6 +1,6 @@
 /* STAT-LIFETEST-001: analyses without STRATA: FREQ (15 units, 10-99 Number layout with Freq column), WEIGHT, ID (10 observations), NOTABLE and BY groups; titles repeat on every page.
  * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (batched reference run, 2026-11-28), not opensas output.
+ * (batched reference run), not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

@@ -4,7 +4,7 @@
    lone operand returned as written, INTEGER/CEIL/FLOOR with the 1e-12 fuzz.
    Also: a blank quoted by %STR stays in a %SYSFUNC argument, and an output
    format without a width uses the format's default width.
-   Every expected value is from SAS 9.4 (runs of 2026-12-02). */
+   Every expected value is from SAS 9.4. */
 data _null_;
   put "01 [%sysevalf(1/3)] [%sysevalf(2/3)] [%sysevalf(-1/3)] [%sysevalf(22/7)] [%sysevalf(1000/3)]";
   put "02 [%sysevalf(1e15/3)] [%sysevalf(1e16/3)] [%sysevalf(1e20/3)] [%sysevalf(2**60)] [%sysevalf(1e300*10)]";

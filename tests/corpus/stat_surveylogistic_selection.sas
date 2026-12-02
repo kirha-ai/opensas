@@ -12,7 +12,7 @@
  * Q2 also pins the rank-correlation intervals of length 1/500 (p.9872) and
  * five-decimal estimates below 0.01 in magnitude (Q, Q2).
  * Expected output is the SAS 9.4 listing of this exact program (one real-SAS
- * run, 2026-11-29); the blank page-start line before each new page's title
+ * run); the blank page-start line before each new page's title
  * is dropped as in every titled corpus fixture. Data: invented design; the
  * 0/1 responses are the SAS draws for streaminit 722,
  * rand('bernoulli',0.3), written literally. */

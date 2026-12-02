@@ -1,6 +1,6 @@
 /* STAT-RMSTREG-001 close-out: data input, BY, FREQ and PROC options against
  * the SAS 9.4 listing of this exact program (invented deterministic data,
- * 2026-11-28 batch): an input data set without observations (NOTE, no
+ * one batch): an input data set without observations (NOTE, no
  * listing); a WHERE statement selecting nothing (NOTE, no listing); two FREQ statements (the first is used); BY DESCENDING; BY
  * NOTSORTED; two BY statements (the last is used); DATA= omitted (the most
  * recent data set); a WHERE statement; PROC ALPHA=0 (100% limits, z =

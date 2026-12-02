@@ -865,7 +865,7 @@ pub const Parser = struct {
             return .{ .substr_assign = .{ .target = v, .pos = pos, .len = len, .value = value } };
         }
         // BUG-arraynameassign: an array name without a subscript is not a
-        // variable. SAS 9.4 (2026-12-02): `array r[3] r1-r3; r = 1;` is
+        // variable. SAS 9.4: `array r[3] r1-r3; r = 1;` is
         // "ERROR: Illegal reference to the array r." and the step does not
         // run; opensas used to create a variable `r` silently. (`do over r;`
         // bodies were already rewritten to subscripted references.)
@@ -2224,7 +2224,7 @@ pub const Parser = struct {
                     break :blk .{ .literal = s };
                 },
                 // GAP-puttrailingat: `@@` holds the output line exactly as `@`
-                // does (SAS 9.4, 2026-12-02: `set a; put n @;` and `put n @@;`
+                // does (SAS 9.4: `set a; put n @;` and `put n @@;`
                 // both write the two observations on one line).
                 .atat => blk: {
                     _ = self.p.advance();
@@ -3851,7 +3851,7 @@ test "BUG-arraynameassign: an array name without a subscript is an illegal refer
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // SAS 9.4 (2026-12-02): each of these is "ERROR: Illegal reference to the
+    // SAS 9.4: each of these is "ERROR: Illegal reference to the
     // array r." and the step does not run.
     const bad = [_][]const u8{
         "array r[3] r1-r3; r = 1;",
@@ -3876,7 +3876,7 @@ test "GAP-arrayinitneg: a sign starts the next initial value" {
     defer arena.deinit();
     const a = arena.allocator();
     var d = diag.Diagnostics.init(a);
-    // SAS 9.4 (2026-12-02): (1 -2 +3 -.5) is the four values 1 -2 3 -0.5.
+    // SAS 9.4: (1 -2 +3 -.5) is the four values 1 -2 3 -0.5.
     const p = try prog(a, &d, "array v[4] (1 -2 +3 -.5);");
     const inits = p[0].array.inits;
     try testing.expectEqual(@as(usize, 4), inits.len);

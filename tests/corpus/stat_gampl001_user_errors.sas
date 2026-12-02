@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-GAMPL-001: documented invalid declarations stop the PROC GAMPL step
- * with the SAS 9.4 messages (batched SAS run, 2026-11-28): BY (GAMPL has no
+ * with the SAS 9.4 messages (batched SAS run): BY (GAMPL has no
  * BY statement: ERROR 180-322), duplicate FREQ / WEIGHT / MODEL, ORDER= (not
  * a GAMPL option: ERROR 22-322), character FREQ and WEIGHT variables,
  * ALPHA= and NAMELEN= out of range, and no MODEL statement. Nothing is

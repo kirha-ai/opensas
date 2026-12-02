@@ -3,8 +3,8 @@
    published SAS/STAT Example 51.1 (drug data). Every expected table is the
    SAS 9.4 (SAS/STAT 15.4) listing of these same steps, except that design
    cells whose true value is exactly zero, which SAS prints as floating-point
-   residue (-9E-17, 15E-17, ...), are written as 0 (user decision 2026-11-29);
-   captured 2026-11-29 with real SAS; only the blank line SAS writes at
+   residue (-9E-17, 15E-17, ...), are written as 0 (user decision);
+   captured with real SAS; only the blank line SAS writes at
    each new page is not reproduced. Nothing is regenerated from opensas. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;

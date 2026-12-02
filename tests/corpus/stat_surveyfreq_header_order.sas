@@ -2,7 +2,7 @@
    the valid count), ORDER=DATA, VARHEADER=LABEL and NAMELABEL column
    headers, character TABLES variables (width = variable length).
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   (batched reference run). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

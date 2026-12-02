@@ -38,7 +38,7 @@ pub const Spec = struct {
     /// class summaries from `candisc.typedResult`, no resubstitution.
     typed: bool = false,
     /// FORMAT statement or attached format of the CLASS variable: levels are
-    /// the formatted values (SAS 9.4 run 2026-11-29: ordered, grouped and
+    /// the formatted values (SAS 9.4 run: ordered, grouped and
     /// shown left-aligned by formatted value).
     class_fmt: ?[]const u8 = null,
 };
@@ -136,7 +136,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     }
     if (!at(t, i, .semicolon)) return invalid(cx, t, i);
     // DATA= omitted (p.2654): the most recently created data set (SAS 9.4
-    // run 2026-11-29).
+    // run).
     const raw = (if (data) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse
         return user(cx, lineOf(t, 0), "File {s} does not exist.", .{try std.ascii.allocUpperString(a, data orelse "_last_")});
     const name = data orelse raw.name;
@@ -160,7 +160,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // type this procedure reads; SAS warns and analyses the rows as raw data.
     const ucov = if (s.ds.ds_type) |ty| std.ascii.eqlIgnoreCase(ty, "UCOV") else false;
     if (ucov) try @import("dataset_ucov.zig").treatAsOrdinary(cx.diags, lineOf(t, 0), s.ds);
-    // SAS 9.4 runs (2026-11-29): TYPE=CSSCP, CORR (+STD), COV, pooled PSSCP
+    // SAS 9.4 runs: TYPE=CSSCP, CORR (+STD), COV, pooled PSSCP
     // and SSCP input give the raw-data listing without the observations
     // table and without the resubstitution summary. TYPE=LINEAR/QUAD/MIXED
     // calibration input belongs to STAT-DISCRIM-006 and stays a gap.
@@ -189,26 +189,26 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (!at(t, end, .semicolon)) return invalid(cx, t, i);
         if (kw(t, i, "class")) {
             if (end != i + 2 or !at(t, i + 1, .name)) return user(cx, lineOf(t, i + 2), "Expecting ;.", .{});
-            // SAS 9.4 run (2026-11-29): with two CLASS statements the first
+            // SAS 9.4 run: with two CLASS statements the first
             // one is used.
             const c = try column(cx, s.ds, t[i + 1]);
             if (class == null) class = c;
         } else if (kw(t, i, "var")) {
-            // SAS 9.4 run (2026-11-29): VAR statements accumulate.
+            // SAS 9.4 run: VAR statements accumulate.
             var names: std.ArrayList([]const u8) = var_names orelse .empty;
             const before = names.items.len;
             try varlist.append(a, s.ds, t[i + 1 .. end], &names, cx.diags);
             if (names.items.len == before) return invalid(cx, t, end);
             var_names = names;
         } else if (kw(t, i, "by")) {
-            // SAS 9.4 run (2026-11-29): with two BY statements the last one
+            // SAS 9.4 run: with two BY statements the last one
             // is used (the sort check names only its variables).
             var fresh: by.Statements = .{};
             var j = i;
             try fresh.read(a, t, &j);
             bys = fresh;
         } else if (kw(t, i, "freq")) {
-            // SAS 9.4 run (2026-11-29): with two FREQ statements the first
+            // SAS 9.4 run: with two FREQ statements the first
             // one is used.
             if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
             const c = try column(cx, s.ds, t[i + 1]);
@@ -216,7 +216,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (!freq_seen) s.freq = c;
             freq_seen = true;
         } else if (kw(t, i, "weight")) {
-            // SAS 9.4 run (2026-11-29): with two WEIGHT statements the first
+            // SAS 9.4 run: with two WEIGHT statements the first
             // one is used.
             if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
             const c = try column(cx, s.ds, t[i + 1]);
@@ -226,7 +226,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "id")) {
             // ID (p.2662) labels LIST/LISTERR rows only; it changes nothing
             // in the default listing.
-            // SAS 9.4 run (2026-11-29): a second ID statement changes nothing
+            // SAS 9.4 run: a second ID statement changes nothing
             // in the default listing; the first one is kept.
             if (end != i + 2 or !at(t, i + 1, .name)) return invalid(cx, t, if (end == i + 1) end else i + 2);
             const c = try column(cx, s.ds, t[i + 1]);
@@ -300,12 +300,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         }
     }
     if (vars.items.len == 0) return gap(cx, lineOf(t, 0), "an analysis without quantitative variables is not verified", .{});
-    // SAS 9.4 run (2026-11-29): 17 variables, no limit in this listing.
+    // SAS 9.4 run: 17 variables, no limit in this listing.
     if (std.mem.indexOfScalar(usize, vars.items, s.class) != null) return gap(cx, lineOf(t, 0), "the CLASS variable in the VAR list is not verified", .{});
     s.vars = vars.items;
     if (s.typed) {
         const ty = s.ds.ds_type.?;
-        // SAS 9.4 run (2026-11-29): without VAR the numeric variables of a
+        // SAS 9.4 run: without VAR the numeric variables of a
         // TYPE=CSSCP set are analysed; FREQ and WEIGHT are ignored with a
         // WARNING; BY groups are analysed separately.
         // SAS 9.4 runs: without VAR the FREQ/WEIGHT variable is still left
@@ -415,7 +415,7 @@ fn analyzeFrom(a: A, s: Spec, base: candisc.Result, rows_opt: ?[]const []const V
     // left out of the calibration but still classified; the SAS 9.4
     // reference lists it as an unlabeled first row of the resubstitution
     // table; for a numeric CLASS variable the row is labeled "." (SAS 9.4
-    // run 2026-11-29).
+    // run).
     const p = b.p;
     const c = b.levels.len;
     const dfe = b.nfreq - @as(f64, @floatFromInt(c));
@@ -921,7 +921,7 @@ fn warnings(cx: proc.ProcCtx, r: candisc.Result) !void {
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
-    // SAS 9.4 run (2026-11-29): an empty input data set gives this NOTE and
+    // SAS 9.4 run: an empty input data set gives this NOTE and
     // no listing.
     if (s.ds.rows.items.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try varlist.datasetName(a, s.ds)});
     const slices = try by.checkedSlices(a, s.ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
@@ -938,7 +938,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     for (results) |r| if (tinyCoef(r)) return gap(cx, 0, "a linear discriminant coefficient below 1E-4 in magnitude (listing format not verified) is not implemented", .{});
     for (slices, results) |slice, r| {
-        // SAS 9.4 runs (2026-11-29): a level with one observation is
+        // SAS 9.4 runs: a level with one observation is
         // analysed with two WARNINGs (also with BY, FREQ, WEIGHT, a CLASS
         // format); the exclusion WARNINGs come first.
         try warnings(cx, r.base);

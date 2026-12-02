@@ -10,7 +10,7 @@
    group's information tables, the ERROR, the BY NOTE, then g=3; without BY
    the step stops after the information tables.
    Expected listing: SAS 9.4 / SAS/STAT 15.4 output of this program
-   (sasrun, 2026-11-29), except "Number of Threads" (SAS: one per host CPU,
+   (sasrun), except "Number of Threads" (SAS: one per host CPU,
    2 there; opensas: its 1 thread, STAT-HP-002). The blank line SAS writes
    before the title of each new page is not kept. Data invented (D-011). */
 options nocenter linesize=160 pagesize=500 nosyntaxcheck;

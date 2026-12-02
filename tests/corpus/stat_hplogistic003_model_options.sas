@@ -2,7 +2,7 @@
  * RESIDUAL (t tests with n - rank DF, alone and with CL), STB and NOCHECK
  * (pp.4744-4746). Published Getting Started data (Chapter 61, first 47 rows)
  * with a derived invented CLASS variable. Expected = the SAS 9.4 listing of
- * a batched run of these steps (2026-11-29), "Number of Threads" 1 for the
+ * a batched run of these steps, "Number of Threads" 1 for the
  * machine-specific 2.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

@@ -1,7 +1,7 @@
 /* STAT-SURVEYFREQ-001: BY-group processing: one Data Summary and table per BY group, the title
    repeated before each group, the BY line flush left (NOCENTER).
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   (batched reference run). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

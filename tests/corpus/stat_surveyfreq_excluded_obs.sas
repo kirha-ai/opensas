@@ -2,7 +2,7 @@
    value (Data Summary Used / Nonpositive rows) and one missing TABLES value
    (excluded from the table and its variances, Frequency Missing below it).
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   (batched reference run). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

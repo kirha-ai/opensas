@@ -1,8 +1,8 @@
 /* STAT-HPLOGISTIC-003: MODEL response options (DESCENDING, EVENT=, REF=,
  * ORDER=), a character response (also listed in CLASS), an unused CLASS
  * variable and a repeated main effect. Published Getting Started data
- * (Chapter 61). Expected = SAS 9.4 listing of this program (batched run
- * 2026-11-29) with "Number of Threads" 1 for the machine-specific 2.
+ * (Chapter 61). Expected = SAS 9.4 listing of this program (batched run)
+ * with "Number of Threads" 1 for the machine-specific 2.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

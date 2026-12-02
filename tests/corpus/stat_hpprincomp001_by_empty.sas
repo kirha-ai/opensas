@@ -5,7 +5,7 @@
    of weights or frequencies is nonpositive.", the BY NOTE for g=2, prints
    no page for that group, and continues with g=3 and the next step.
    Expected listing: SAS 9.4 / SAS/STAT 15.4 output of this program
-   (sasrun, 2026-11-29), except "Number of Threads" (SAS: one per host CPU,
+   (sasrun), except "Number of Threads" (SAS: one per host CPU,
    2 there; opensas: its 1 thread, STAT-HP-002). The blank line SAS writes
    before the title of each new page is not kept. Data invented (D-011). */
 options nocenter linesize=160 pagesize=500;

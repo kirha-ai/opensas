@@ -1,6 +1,6 @@
 /* expect-rc: 2
    STAT-GEE-001 boundary: FOOTNOTE lines with BY groups. A real SAS 9.4 run
-   (2026-11-29, PAGESIZE=MAX) closes every BY page with the footnotes at the
+   (PAGESIZE=MAX) closes every BY page with the footnotes at the
    page bottom (the page filled with blank lines); that placement is not
    implemented, so the step must fail visibly (D-009 gap) and print no
    table. TITLE lines alone repeat per BY page (stat_gee001_by_titles.sas).

@@ -295,7 +295,7 @@ test "REG007 precision weights and replicated frequencies rescale restricted cov
     try std.testing.expect(!d.hasErrors());
 }
 
-// Real SAS 9.4 listings for the 4-row fixture (REG-007 probe, 2026-11-28).
+// Real SAS 9.4 listings for the 4-row fixture (REG-007 probe).
 // Hand check: x=z=0 leaves the mean model, SSE=SST=56, df 3, MSE 56/3; the
 // multipliers solve X'(y-Xb)=R'lambda: X'r=(0,22,14), so lambda=(22,14),
 // var(lambda)=MSE*(R G R')^-1 = (56/3)*diag(10,10) -> SE sqrt(560/3)=13.66260.

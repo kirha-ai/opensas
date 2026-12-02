@@ -5,7 +5,7 @@
    decimals, and under BEST, E, date and time formats, it is right-justified.
    PROC PRINT places it under the decimal point of the column as well.
    opensas right-justified all of them.
-   Expected lines are SAS 9.4 M9 output (runs of 2026-12-02); the PROC PRINT
+   Expected lines are SAS 9.4 M9 output; the PROC PRINT
    column spacing is opensas's own listing layout. */
 data _null_; m=.; a=.a; u=._;
  put '01[' m 8. '][' m 8.2 '][' m 12.8 '][' m 5.3 '][' m 3.2 '][' m 2.1 '][' m 1. '][' m 10.1 '][' m 4.3 ']';

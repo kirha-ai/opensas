@@ -5,8 +5,8 @@
  * data published in the User's Guide (ch.59 "Getting Started") with a user
  * format in a FORMAT statement merging numeric levels, a format attached in a
  * DATA step, and a character user format; then invented data for HPREG.
- * Expected words: the SAS 9.4 listing of this program (sasrun probe,
- * 2026-11-29), page-break blank lines removed.
+ * Expected words: the SAS 9.4 listing of this program (sasrun probe),
+ * page-break blank lines removed.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max; title; footnote;
 proc format; value lvl 0='zero' 1-2='pos' other='big'; value $xg 'A','B'='AB' other='rest'; run;

@@ -4,7 +4,7 @@
  * headings of names with '_' (up to 9 characters) or one case boundary (up
  * to 12 characters). Data: the Fitness1 sample published in the SAS/STAT
  * 15.4 guide, chapter 82, scaled and renamed. Expected listing: SAS 9.4
- * output of this program (run 2026-11-29).
+ * output of this program.
  */
 options nodate nonumber linesize=160 pagesize=max;
 data Fitness1;

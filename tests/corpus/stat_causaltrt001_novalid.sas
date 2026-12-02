@@ -2,7 +2,7 @@
  * STAT-CAUSALTRT-001: empty input, a BY group without usable observations, all FREQ values 0, and a repeated DATA= (the second is ignored with a warning): SAS prints Model Information, then ERROR No valid observations; other BY groups are still analysed.
  * Trial rows: the SAS 9.4 output of the invented generator in
  * stat_causaltrt001_ipwr.sas. Expected listing: SAS 9.4 (batched real-SAS
- * runs, 2026-11-28), titles name each case.
+ * runs), titles name each case.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

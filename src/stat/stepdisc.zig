@@ -147,7 +147,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             has_var = true;
         };
         const ty = s.base.ds.ds_type.?;
-        // SAS 9.4 runs (2026-11-29): without VAR the numeric variables other
+        // SAS 9.4 runs: without VAR the numeric variables other
         // than CLASS, BY, FREQ and WEIGHT are analysed, for TYPE=SSCP without the Intercept
         // column; FREQ and WEIGHT are ignored with a WARNING; BY groups are
         // analysed separately.
@@ -424,7 +424,7 @@ pub fn select(a: A, c: Ctx, s: Spec) SelectError!Selection {
             if (best != null and cands.items[best.?].prob <= s.slentry) {
                 const best_k = best.?;
                 const v = cands.items[best_k].v;
-                // SAS 9.4 run (2026-11-29): when the variable just removed
+                // SAS 9.4 run: when the variable just removed
                 // would enter again, the removal page ends "No further steps
                 // are possible." without the model and its statistics, and
                 // the summary row has no multivariate statistics.
@@ -810,8 +810,8 @@ fn warnings(cx: proc.ProcCtx, r: candisc.Result) !void {
     if (excluded > 0) try cx.diags.warnStatus(0, "A total of {d} of the {d} observations in the DATA= data set were excluded (frequency sum = {s}).", .{ excluded, r.n_read, std.mem.trim(u8, try format.apply(cx.arena, .{ .num = r.freq_used }, "best12."), " ") });
 }
 
-/// TYPE=CSSCP rows of one BY group, checked as SAS 9.4 does (runs of
-/// 2026-11-29): an N row whose variables disagree gives a WARNING per level
+/// TYPE=CSSCP rows of one BY group, checked as SAS 9.4 does (runs):
+/// an N row whose variables disagree gives a WARNING per level
 /// and the first variable's N is used; a level without its N row, MEAN row or
 /// complete CSSCP matrix (when there are no pooled PSSCP rows) is an ERROR.
 /// The WARNINGs for all levels come before the first ERROR (level order).
@@ -941,7 +941,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     try macroVars(cx, s, sels);
     for (slices, results, sels, ctxs) |slice, r, sel, c| {
-        // SAS 9.4 runs (2026-11-29): a level with one observation still
+        // SAS 9.4 runs: a level with one observation still
         // enters the analysis; the exclusion WARNINGs come first (also with
         // BY, FREQ, WEIGHT). The covariance WARNING needs a frequency of 1:
         // one observation with FREQ 2 gives only the first WARNING.

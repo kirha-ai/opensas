@@ -1,6 +1,6 @@
 /* expect-rc: 1
- * STAT-STEPDISC-001 close-out: expected listing from a batched SAS 9.4 run
- * (2026-11-29), minus the blank line SAS writes before each procedure's first
+ * STAT-STEPDISC-001 close-out: expected listing from a batched SAS 9.4 run,
+ * minus the blank line SAS writes before each procedure's first
  * page (opensas convention).
  * A3/A4: MAXSTEP= ends the selection after an entry step ("The number of
  *     steps equals MAXSTEP=k.").

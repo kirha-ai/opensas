@@ -369,7 +369,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
     }
     // Fixed elements: supplied options in the documented OUTPUTORDER=INTERNAL
     // order, then defaults (sides, sub-intervals, loss hazards, alpha,
-    // weights); SAS 9.4 runs of 2026-11-29.
+    // weights); SAS 9.4 runs.
     const a = cx.arena;
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(a, switch (rank) {
@@ -377,7 +377,7 @@ pub fn statement(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token
         .gehan => "The POWER Procedure\nGehan Rank Test for Two Survival Curves\n\nFixed Scenario Elements\n\nMethod Lakatos normal approximation\n",
         .taroneware => "The POWER Procedure\nTarone-Ware Rank Test for Two Survival Curves\n\nFixed Scenario Elements\n\nMethod Lakatos normal approximation\n",
     });
-    // SAS 9.4 (2026-11-29 run) lists the exponential forms first for
+    // SAS 9.4 lists the exponential forms first for
     // GROUPMEDSURVTIMES=, as the derived elements precede supplied ones.
     if (form == .medians) try text.appendSlice(a, "Form of Survival Curve 1 Exponential\nForm of Survival Curve 2 Exponential\n");
     if (sides_explicit) try field(a, &text, "Number of Sides", d_sides);

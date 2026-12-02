@@ -5,7 +5,7 @@
  * Information), and a crossed factor that is also nesting, k*h(h g), named
  * h*k(g*h) (S154 pp.4239-4240, GLM pp.4095-4096).
  * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of these steps (same data and
- * statements), 2026-11-28, compared token by token (whitespace-normalised).
+ * statements), compared token by token (whitespace-normalised).
  * Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

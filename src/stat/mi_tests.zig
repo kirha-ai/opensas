@@ -153,7 +153,7 @@ test "STAT-MI-001 invalid declarations are user errors and unimplemented ones ar
         .{ "proc mi seed=1 nimpute=0; em bogus;", 1 },
         .{ "proc mi seed=1 nimpute=0; bogus Height;", 1 },
         .{ "proc mi seed=1 nimpute=0; var Height Weight; by descending g;", 1 }, // not sorted descending
-        // SAS 9.4 (2026-11-29): ERROR: Duplicate variable name in VAR statement.
+        // SAS 9.4: ERROR: Duplicate variable name in VAR statement.
         .{ "proc mi seed=1 nimpute=0; var Height Height;", 1 },
         // Valid SAS that is not implemented must fail as a gap.
         .{ "proc mi seed=1; var Height Weight;", 2 }, // default NIMPUTE imputes
@@ -367,7 +367,7 @@ test "STAT-MI-001 listing display rule for any magnitude matches SAS samples" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Values and texts from SAS 9.4 listings (2026-11-29): w=12/d=6 columns
+    // Values and texts from SAS 9.4 listings: w=12/d=6 columns
     // (group means, EM estimates, iteration history) and w=10/d=5 columns
     // (univariate statistics).
     for ([_]struct { f64, usize, usize, []const u8 }{

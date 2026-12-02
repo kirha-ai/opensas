@@ -1,6 +1,6 @@
 /* STAT-BOXPLOT-001: the oracle program's PROC BOXPLOT step on the
  * Origin and MPG_City columns of SASHELP.CARS (public SAS sample data,
- * all 428 rows in SASHELP order, exported 2026-11-28 from SAS 9.4 M9 by a
+ * all 428 rows in SASHELP order, exported from SAS 9.4 M9 by a
  * DATA _NULL_ PUT of Origin $CHAR6. and MPG_City HEX16.; every value is an
  * integer; label from PROC CONTENTS). The expected listing follows the SAS
  * reference: the box plot is an ODS graph and prints nothing; the run must

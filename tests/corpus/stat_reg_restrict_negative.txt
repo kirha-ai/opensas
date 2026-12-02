@@ -1,5 +1,5 @@
 # corpus assertions
-# Real SAS 9.4 listing (2026-11-28), token-identical except exactly-zero
+# Real SAS 9.4 listing, token-identical except exactly-zero
 # fixed slopes and zero model SS, which SAS shows as roundoff.
 words The REG Procedure Model: MODEL1 Dependent Variable: y NOTE: Restrictions have been applied to parameter estimates. Number of Observations Read 4 Number of Observations Used 4 Analysis of Variance Sum of Mean Source DF Squares Square F Value Pr > F Model 1 . . . . Error 2 7956.40000 3978.20000 Corrected Total 3 56.00000 Root MSE 63.07297 R-Square . Dependent Mean 10.00000 Adj R-Sq . Coeff Var 630.72974 Parameter Estimates Parameter Standard Variable DF Estimate Error t Value Pr > |t| Intercept 1 10.00000 31.53649 0.32 0.7812 x 1 50.00000 0 Infty <.0001 z 1 -38.60000 19.94543 -1.94 0.1926 RESTRICT -1 -169.20000 119.67255 -1.41 0.0143* * Probability computed using beta distribution.
 stderr-count 0 ERROR:

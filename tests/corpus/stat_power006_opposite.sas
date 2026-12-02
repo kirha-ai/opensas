@@ -1,5 +1,5 @@
 /* STAT-POWER-006: one-sided tests whose effect is against the alternative
-   (PAIREDMEANS, TWOSAMPLEMEANS and TWOSAMPLEFREQ). SAS 9.4 (2026-11-29 run) prints the power
+   (PAIREDMEANS, TWOSAMPLEMEANS and TWOSAMPLEFREQ). SAS 9.4 prints the power
    and the log WARNING "The effect is in the opposite direction from the
    alternative hypothesis in one of the scenarios in the output table." once
    per step; reversing the pair order (13 10) vs (10 13) reverses the direction.

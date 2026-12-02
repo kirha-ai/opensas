@@ -4,7 +4,7 @@
    missing an IDENTITY value: SAS logs "ERROR: Too few observations." for
    each, prints nothing for them and analyses g=1, 4 and 5 (the last two
    with the few-observation warnings). Expected listing: a SAS 9.4 run of
-   this exact program (2026-11-28); BY lines start in column 1 under
+   this exact program; BY lines start in column 1 under
    NOCENTER. The OUT= rows are checked in src/stat/prinqual_tests.zig. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title;

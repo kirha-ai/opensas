@@ -1,6 +1,6 @@
 /* STAT-KEEPDROP-001: KEEP=/DROP=/RENAME= data set options on output and input
  * sets, alone and with KEEP/DROP/RENAME statements, in either order. Column
- * sets and log-line counts come from SAS 9.4 runs (2026-11-29): keep= AND NOT
+ * sets and log-line counts come from SAS 9.4 runs: keep= AND NOT
  * drop= on both sides, keep=/drop= see the old names; on a DATA-step output set
  * a keep= name drop= also lists warns once per occurrence, and so does a
  * rename= of a variable the set does not carry (also PROC SORT OUT=) or a name

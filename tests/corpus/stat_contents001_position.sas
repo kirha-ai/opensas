@@ -1,6 +1,6 @@
 /* STAT-CONTENTS-001: ODS SELECT POSITION routes the PROC CONTENTS listing to
  * the "Variables in Creation Order" (Position) table. Expected output is a
- * SAS 9.4M9 run of this program (2026-11-29), not opensas output. Covers the
+ * SAS 9.4M9 run of this program, not opensas output. Covers the
  * selection lifetime (before or inside the step, ended by RUN or QUIT,
  * repeated, path form, LISTING-specific), VARNUM / ORDER=VARNUM, the forms
  * that create no Position table (no VARNUM, SHORT, NOPRINT), DATA=_ALL_

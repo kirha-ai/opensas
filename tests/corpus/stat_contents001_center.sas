@@ -1,5 +1,5 @@
 /* STAT-CONTENTS-001: ODS SELECT POSITION under OPTIONS CENTER (the SAS
- * default). Expected output is a SAS 9.4M9 run of this program (2026-11-29),
+ * default). Expected output is a SAS 9.4M9 run of this program,
  * not opensas output; the listing's leading page-start blank line is dropped.
  * SAS centres each title, the procedure title and the table on LINESIZE with
  * the left margin floor((LINESIZE - width) / 2); the table title is centred

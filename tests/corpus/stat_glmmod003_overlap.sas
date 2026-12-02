@@ -3,7 +3,7 @@
  * itself survives), with a covariate (x*h(h g) -> x*h(g*h)), beside an effect
  * with the same columns (both kept), and nested within all of its own factors
  * (g(g)) (GLM pp.4095-4097 rules).
- * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of this program, 2026-11-28,
+ * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of this program,
  * compared token by token (whitespace-normalised). Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

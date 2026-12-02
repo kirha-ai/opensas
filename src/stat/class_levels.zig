@@ -2,7 +2,7 @@
 //! S154 physical pp.411-413: formatted membership, raw numeric membership when
 //! no explicit format exists, ORDER=, and caller-controlled missing levels.
 //! One build call is one analysis/BY slice: no global level state is retained.
-//! Live SAS GLM probes (2026-11-25) verify minimum-raw representatives, internal
+//! Live SAS GLM probes verify minimum-raw representatives, internal
 //! tie order for ORDER=FREQ, significant leading label blanks, and raw missing
 //! exclusion even when a user format maps a missing value to a nonblank label.
 const std = @import("std");
@@ -17,7 +17,7 @@ pub const Order = enum { data, internal, formatted, freq };
 pub const Missing = enum { exclude, include };
 /// Tie order for ORDER=FREQ. `internal` (default) is the SAS GLM and PROC FREQ
 /// order: ties ascend by internal value. `shell_formatted` is the SAS GENMOD
-/// order (STAT-GENMOD-001, 2026-11-29 probes of 4-16 levels, data orders and
+/// order (STAT-GENMOD-001, probes of 4-16 levels, data orders and
 /// a reversing format): the levels start in ORDER=FORMATTED order and are then
 /// sorted by descending frequency with Shell's original gap sequence
 /// (n/2, n/4, ..., 1), which is unstable for ties.
@@ -403,7 +403,7 @@ test "CLASS_LEVELS formatted character frequency ties use raw order" {
 }
 
 test "STAT-GENMOD-001 CLASS_LEVELS ORDER=FREQ shell tie order (SAS GENMOD) and internal ties (SAS GLM)" {
-    // SAS 9.4 GENMOD Class Level Information, 2026-11-29 runs: each row is the
+    // SAS 9.4 GENMOD Class Level Information, runs: each row is the
     // CLASS value sequence in data order and the printed level order. The
     // 3- and 5-level rows fitted the rule; the 4-16-level rows were predicted
     // before they were run.

@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: display boundaries and degenerate designs.
  * Invented data. Expected listing: SAS 9.4 output of this exact program
- * (2026-11-29; blank lines at step boundaries dropped). Negative limits
+ * (blank lines at step boundaries dropped). Negative limits
  * below -10 and a negative upper limit (column decimals rule); an analysis
  * variable without nonmissing values (N 0, missing statistics); a single
  * cluster (df 0: missing standard error and limits, no log NOTE).

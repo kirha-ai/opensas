@@ -1,8 +1,8 @@
 /* STAT-GEE-001: TITLE lines repeat on every BY page: each BY group starts a
    page with the titles (one title; title + title2), a blank
    line and the BY line. The Getting Started Children data sorted by City.
-   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (2026-11-29), blank lines at step boundaries dropped per corpus
+   Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program,
+   blank lines at step boundaries dropped per corpus
    convention. FOOTNOTE lines with BY groups stay a loud gap
    (stat_gee001_by_footnote_gap.sas), as does an unset lower-numbered TITLE
    (SAS prints a blank line for it; stat_gee001_by_title_gap.sas). */

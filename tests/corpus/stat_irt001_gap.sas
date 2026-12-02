@@ -1,6 +1,6 @@
 /* expect-rc: 2
- * STAT-IRT-001: invented rows of the batched SAS 9.4 / STAT 15.4 probe
- * (2026-11-28). Parse, BY/FREQ/WEIGHT/missing selection and the level checks
+ * STAT-IRT-001: invented rows of the batched SAS 9.4 / STAT 15.4 probe.
+ * Parse, BY/FREQ/WEIGHT/missing selection and the level checks
  * complete (SAS lists group A: 8 read / 7 used, group B: 7 / 7), then the step
  * fails visibly (D-009 gap) and prints nothing: the marginal-likelihood fit
  * behind every later table belongs to STAT-IRT-002/-007/-008. The Modeling

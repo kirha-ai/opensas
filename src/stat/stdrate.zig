@@ -275,7 +275,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (!at(t, i, .semicolon)) return invalid(cx, t, i);
     s.method = method orelse return user(cx, lineOf(t, 0), "the METHOD= option is required", .{});
     // An omitted DATA= reads the most recently created data set (SAS 9.4
-    // reference run, 2026-11-28: the listing names that data set).
+    // reference run: the listing names that data set).
     const raw = if (data) |name| cx.lib.find(name) orelse return user(cx, 0, "input data set {s} not found", .{name}) else proc.lastDataset(cx.lib) orelse return user(cx, 0, "there is no most recently created data set for DATA=", .{});
     s.study_name = data orelse raw.name;
     // The global OBS=/FIRSTOBS= window and the WHERE statement apply to the
@@ -345,7 +345,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             }
         } else if (kw(t, i, "reference")) {
             // The first REFERENCE statement is used; a later one, identical
-            // or not, is ignored (SAS 9.4 reference runs, 2026-11-28/29:
+            // or not, is ignored (SAS 9.4 reference runs:
             // `reference total=a; reference total=b;` uses a).
             if (s.reference_statement) {
                 i = end + 1;
@@ -396,7 +396,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 while (k < strata_tokens.len and strata_tokens[k].tag != .slash) k += 1;
                 const first_opts = strata_tokens[k..];
                 // MISSING in any STRATA statement applies to every STRATA
-                // variable (SAS 9.4 reference runs S01/S02, 2026-11-29:
+                // variable (SAS 9.4 reference runs S01/S02:
                 // `strata age; strata site / missing;` and `strata age /
                 // missing; strata site;` both keep the missing site level).
                 var only_missing = mine.len > 1;
@@ -573,7 +573,7 @@ const KeyOrder = struct {
 /// between the study and reference data sets by unformatted value and
 /// returned in ORDER=INTERNAL order unless ORDER=DATA (study order, then
 /// reference-only levels). Rules verified by SAS 9.4 reference runs
-/// (2026-11-28, invented data): several study observations in one stratum
+/// (invented data): several study observations in one stratum
 /// add up their events and population-times, and several reference
 /// observations their population-times (verified without STRATA variables); a study stratum whose only
 /// observation has a missing EVENT= value is an ERROR ("The population rate
@@ -620,7 +620,7 @@ pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value, ref_
                 try list.append(a, .{ .key = key });
                 break :blk &list.items[list.items.len - 1];
             };
-            // SAS 9.4 reference runs (2026-11-29): a zero or negative TOTAL=
+            // SAS 9.4 reference runs: a zero or negative TOTAL=
             // or a negative EVENT= value stops the step with these ERRORs; a
             // missing value adds nothing to its own sum while the other
             // variable of the observation still counts (a missing reference
@@ -663,7 +663,7 @@ pub fn select(cx: proc.ProcCtx, s: Spec, study_rows: []const []const Value, ref_
     }
     // A REFDATA=-only stratum whose TOTAL= values are all missing stops the
     // step after the WARNINGs with an empty stratum label (SAS 9.4 reference
-    // runs R01/R02, 2026-11-29: "... missing in the stratum .").
+    // runs R01/R02: "... missing in the stratum .").
     if (ref_only_missing) return cx.diags.fail(error.ParseError, 0, "The reference total is missing in the stratum .", .{});
     const checked = try a.dupe(Stratum, list.items);
     std.mem.sort(Stratum, checked, KeyOrder{ .n = s.strata.len }, KeyOrder.less);
@@ -763,7 +763,7 @@ pub fn direct(strata: []const Stratum) Direct {
     r.estimate = r.expected / r.ref_time;
     r.se = @sqrt(variance);
     // A negative lower limit is printed as 0 (SAS 9.4 reference runs with
-    // few events, 2026-11-29: "0" beside an upper limit of 345.4).
+    // few events: "0" beside an upper limit of 345.4).
     r.lower = @max(0, r.estimate - z975 * r.se);
     r.upper = r.estimate + z975 * r.se;
     return r;
@@ -803,7 +803,7 @@ fn footnoteLines(cx: proc.ProcCtx) usize {
 }
 
 /// FOOTNOTE lines close every page at its bottom: SAS 9.4 reference runs
-/// (2026-11-29, PAGESIZE=20 and PAGESIZE=MAX) fill the page with " " lines
+/// (PAGESIZE=20 and PAGESIZE=MAX) fill the page with " " lines
 /// so the last footnote is line PAGESIZE of the page. A page without titles
 /// starts with the page-break line, which opensas writes as its leading
 /// blank, so that blank is not counted. `outside` counts the title lines
@@ -841,8 +841,8 @@ fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
     const rounded = @round(x * scale) / scale;
     return std.fmt.allocPrint(a, "{d:.[1]}", .{ rounded, decimals });
 }
-/// Decimals by magnitude band, as observed in SAS 9.4 reference listings
-/// (2026-11-28/29); a value in no verified band is a loud gap. Exact zero
+/// Decimals by magnitude band, as observed in SAS 9.4 reference listings;
+/// a value in no verified band is a loud gap. Exact zero
 /// prints `0` in every column.
 const Band = struct { lo: f64, hi: f64, decimals: usize };
 fn banded(cx: proc.ProcCtx, x: f64, bands: []const Band, what: []const u8) diag.Error![]const u8 {
@@ -977,7 +977,7 @@ fn typeWord(t: anytype) []const u8 {
 }
 
 /// REFDATA= BY variables are matched on their internal values. Verified by
-/// SAS 9.4 reference runs (2026-11-29): an unformatted sorted REFDATA=, and
+/// SAS 9.4 reference runs: an unformatted sorted REFDATA=, and
 /// one carrying the same one-to-one format as DATA= (B02s). SAS reads the
 /// REFDATA= BY groups in sequence (formatted groups, sort ERROR raised late:
 /// B02, B03, B03s), so an unsorted REFDATA= (non-contiguous groups under NOTSORTED), a format that only one
@@ -1040,7 +1040,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // BY groups split the study data set. A reference data set without the
     // BY variables serves every group; one with all of them is split too and
     // each study group uses the reference observations of the same BY values
-    // (SAS 9.4 reference runs, 2026-11-28/29; no matching reference group =
+    // (SAS 9.4 reference runs; no matching reference group =
     // "ERROR: The REFDATA= data set does not have matched BY group.").
     const ref_by = try cx.arena.alloc(usize, s.by_cols.len);
     var in_ref: usize = 0;
@@ -1054,7 +1054,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     // SAS 9.4 reference runs X09 (`by site age`, only age in REFDATA=), B01
     // (`by g h k`, only g) and B04 (numeric g in DATA=, character g in
-    // REFDATA=), 2026-11-29: one ERROR per unmatched BY variable, then the
+    // REFDATA=): one ERROR per unmatched BY variable, then the
     // summary ERROR.
     if (in_ref != 0 and (in_ref != s.by_cols.len or mismatched)) {
         const ref_text = try displayName(cx.arena, s.reference_name.?);
@@ -1088,7 +1088,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var first = true;
     // An empty REFDATA= data set without STRATA variables prints nothing
     // (SAS 9.4 reference run X08: "NOTE: No observations in data set ...").
-    // With STRATA variables too (SAS 9.4 reference run E01, 2026-11-29).
+    // With STRATA variables too (SAS 9.4 reference run E01).
     if (all_ref.len == 0) return cx.diags.note(0, "No observations in data set {s}.", .{try displayName(cx.arena, s.reference_name.?)});
     if (slices.len == 0) {
         return render(cx, out, &first, "", s, try select(cx, s, &.{}, all_ref));

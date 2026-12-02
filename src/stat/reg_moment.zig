@@ -3,7 +3,7 @@
 //! reg_typed.zig cannot represent: non-integer N, N below the number of
 //! variables plus one, an indefinite (pairwise) matrix, and zero means with
 //! N = 2k whose anchored mean is inexact. A separate path: reg_fit.zig and
-//! every set the expansion handles are untouched (user decision 2026-11-29).
+//! every set the expansion handles are untouched (user decision).
 //!
 //! With CSSCP S, means m and N (SAS 9.4 runs, STAT-REG-001 close-out
 //! evidence b4 S1/S5/S5b): b = Sxx^-1 Sxy, b0 = m_y - b'm_x, SSR = b'Sxy,

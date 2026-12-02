@@ -1,7 +1,7 @@
 /* expect-rc: 1
    STAT-GENMOD-004: RORDER= outside the binary model and a non-binary
    response with DIST=BINOMIAL (SAS/STAT 15.4 ch.51 p.3511 RORDER=,
-   pp.3603-3604). Verified with SAS 9.4 (2026-11-29): RORDER= with
+   pp.3603-3604). Verified with SAS 9.4: RORDER= with
    DIST=NORMAL only logs "The RORDER= option is appropriate only for ...
    The option is not used." and the listing is unchanged (expected table:
    the SAS reference listing of the Getting Started Normal/log model on the

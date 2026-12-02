@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CAUSALMED-004: the mediator main effect is required (user error).
- * Invented data; SAS 9.4 behaviour verified 2026-11-29.
+ * Invented data; SAS 9.4 behaviour verified.
  */
 options nodate nonumber nocenter;
 title; footnote;

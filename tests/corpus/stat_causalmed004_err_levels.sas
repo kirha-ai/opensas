@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-CAUSALMED-004: a CLASS outcome with more than two levels is a user error (SAS also prints Model and Class Level Information first; only the error is reproduced).
- * Invented data; SAS 9.4 behaviour verified 2026-11-29.
+ * Invented data; SAS 9.4 behaviour verified.
  */
 options nodate nonumber nocenter;
 title; footnote;

@@ -6,7 +6,7 @@
  * field covariates (Read/Used counts, a covariate outside the window), and
  * missing coordinates, duplicate events, a missing and a non 0/1 EVENT=
  * value and a point outside the window. Invented data. The expected .txt is
- * the SAS 9.4 listing of these exact steps (batched run, 2026-11-28).
+ * the SAS 9.4 listing of these exact steps (batched run).
  * Hand check, step 1: 12 distinct events in the window, 100 quadrats,
  * expected 0.12; 12 single-point quadrats give chi-square
  * (12*0.88^2 + 88*0.12^2)/0.12 = 104.67 on 99 DF.

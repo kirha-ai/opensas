@@ -1,5 +1,5 @@
 /* STAT-GENMOD-001 close-out: a FORMAT statement inside the step.
-   SAS 9.4 (SAS/STAT 15.4), batched run 2026-11-29: `format drug $dfmt.;`
+   SAS 9.4 (SAS/STAT 15.4), batched run: `format drug $dfmt.;`
    under the default ORDER=FORMATTED orders and prints the CLASS levels by
    the formatted value (vE wD xC yB zA, the reference level is zA) and the
    parameter rows carry the formatted labels; formats on a Normal model's

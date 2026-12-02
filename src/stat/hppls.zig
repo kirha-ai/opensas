@@ -18,7 +18,7 @@
 //! point in the printed digits); pls.zig is only borrowed for its types.
 //! Layouts, log texts and user-error wordings come from SAS 9.4 / STAT 15.4
 //! listings (the chapter's spectra example and one batched run on invented
-//! data, 2026-11-28).
+//! data).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const hp = @import("hp_shared.zig");

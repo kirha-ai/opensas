@@ -2,7 +2,7 @@
  * variables, ORDER=FORMATTED, the fractional-frequency Data Summary, WHERE
  * (statement and WHERE= data set option) and the single-character data set
  * name layout. Every listing below is the SAS 9.4 reference output of this
- * same program (batched real-SAS run, 2026-11-28; trailing blanks trimmed).
+ * same program (batched real-SAS run; trailing blanks trimmed).
  * Data: invented. */
 options nodate nonumber nocenter linesize=160;
 title;

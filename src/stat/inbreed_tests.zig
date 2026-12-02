@@ -223,7 +223,7 @@ test "STAT-INBREED-001 invalid input is a user error (rc 1)" {
         .{ .src = "proc inbreed data=nosuch; run;", .msg = "not found" },
         .{ .src = "proc inbreed data=ped init=abc; run;", .msg = "INIT=" },
         .{ .src = "proc inbreed data=ped bogus; run;", .msg = "invalid" },
-        // SAS 9.4 reference run (2026-11-28): NOPRINT without OUTCOV= is an
+        // SAS 9.4 reference run: NOPRINT without OUTCOV= is an
         // ERROR and nothing is computed.
         .{ .src = "proc inbreed data=ped matrix ind noprint; run;", .msg = "NOPRINT option was specified without OUTCOV=" },
         .{ .src = "proc inbreed data=gen matrixl noprint; class gen; run;", .msg = "without OUTCOV=" },
@@ -414,7 +414,7 @@ test "STAT-INBREED-001 CLASS nonoverlapping generations" {
     try expect(has(e.lastError(), "not an integer") and !diag.gapHit());
     const rep = try e.parse("proc inbreed data=genrep; class gen; run;");
     // A recurring generation number starts a new generation (SAS 9.4
-    // reference run, 2026-11-28): three generations labelled 1, 2, 1.
+    // reference run): three generations labelled 1, 2, 1.
     const rg = try inbreed.buildGenerations(e.cx(), rep, rep.input.ds.rows.items, 0);
     try expectEqual(@as(usize, 3), rg.len);
     try std.testing.expectEqualStrings(rg[0].label, rg[2].label);
@@ -429,7 +429,7 @@ test "STAT-INBREED-001 recurring generation numbers, MATRIXL / INDL and non-dyad
     defer e.arena.deinit();
     try e.init();
     const a = e.arena.allocator();
-    // SAS 9.4 reference run (2026-11-28): generation 1 recurs after 2 and is
+    // SAS 9.4 reference run: generation 1 recurs after 2 and is
     // a new generation whose parents are the previous run's C and D.
     try put(a, &e.lib, "rgen", &.{ "id", "p1", "p2", "#gen" }, &.{
         &.{ str("A"), str(""), str(""), num(1) },

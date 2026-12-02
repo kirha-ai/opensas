@@ -1,5 +1,5 @@
 # corpus assertions
-# Real SAS 9.4 listing (2026-11-28), token-identical except floating-point
+# Real SAS 9.4 listing, token-identical except floating-point
 # residue: exactly-zero fixed parameters print 0 0 . . (SAS e.g. -4.9343E-17 0
 # -Infty <.0001) and identically-zero multipliers print 0 . . . (SAS e.g.
 # -6.2172E-16 . . . or 9.2855E-16 1.851004E-7 0.00 1.0000*).

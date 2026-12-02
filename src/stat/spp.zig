@@ -7,7 +7,7 @@
 //! chi-square quadrat test for CSR (p.9410).
 //!
 //! Every rule below that the guide does not state was established on SAS 9.4
-//! in two batched runs (2026-11-28) on invented data:
+//! in two batched runs on invented data:
 //! - an event is a row whose EVENT= value is non-missing and non-zero; with
 //!   no EVENT= every row is an event;
 //! - a row with a missing coordinate is skipped (one WARNING);

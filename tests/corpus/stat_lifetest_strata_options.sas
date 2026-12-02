@@ -1,6 +1,6 @@
 /* STAT-LIFETEST-001: STRATA / ORDER=INTERNAL keeps the unformatted level order of a formatted variable, ORDER=FORMATTED is the default; a repeated FREQ or WEIGHT statement is ignored (the first one wins, no message).
  * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (reference run, 2026-11-29), not opensas output.
+ * (reference run), not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

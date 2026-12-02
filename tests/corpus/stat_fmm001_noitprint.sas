@@ -7,7 +7,7 @@
  * without its iteration history), K=1 without SEED=, the same K=2 model in
  * two BY groups (statement_by shape), and two invented data sets (H with
  * FREQ, G with varying trials and missing rows). The last step is NOPRINT.
- * Expected listing: batched SAS 9.4 run of this program (2026-11-29);
+ * Expected listing: batched SAS 9.4 run of this program;
  * Number of Threads is opensas's truthful 1 (SAS: 2).
  */
 title;

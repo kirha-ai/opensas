@@ -3,7 +3,7 @@
 //! MISSING=CCMODELY / MISSING=CC (pp.1315, 1323), BY boundaries, the start
 //! tables and the execution boundary. Expected listings are copied from the
 //! SAS 9.4 reference listing of this ticket (MultiCenter, the published
-//! Chapter 31 example data) and from SAS 9.4 probes run on 2026-11-28 on the
+//! Chapter 31 example data) and from SAS 9.4 probes run on the
 //! invented data below; error wording is the SAS 9.4 log wording. No opensas
 //! output was used as an expected value.
 const std = @import("std");

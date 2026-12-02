@@ -736,7 +736,7 @@ pub const Executor = struct {
     put_cursor: ?usize = null,
     /// GAP-puttrailingat: the buffer whose last line a trailing `@`/`@@` left
     /// open, and whether the last item on it still owes its separator blank.
-    /// SAS 9.4 (2026-12-02) releases the line only at the next PUT without a
+    /// SAS 9.4 releases the line only at the next PUT without a
     /// hold or at the end of the step, for `@` and `@@` alike.
     put_held: ?*std.ArrayList(u8) = null,
     put_held_owes: bool = false,
@@ -2025,7 +2025,7 @@ pub const Executor = struct {
             const vr = self.pdv.vars.items[i];
             const clash = !vr.guessed and vr.type != dv.type;
             if (clash) {
-                // SAS 9.4 (run 2026-11-29): `set a; length i $3;` with i numeric
+                // SAS 9.4: `set a; length i $3;` with i numeric
                 // and `set a; length c 4;` with c character both stop the step.
                 if (dv.type == .char)
                     self.diags.report(.err, 0, "Character length cannot be used with numeric variable {s}.", .{dv.name}) catch {}
@@ -8128,7 +8128,7 @@ pub const Executor = struct {
         // carry this — it is set after formatted values too — so owe_blank
         // tracks "the previous item was list-style"; the literal arm is its
         // only new consumer (value arms keep their putfmtblank rules verbatim).
-        // GAP-putlistblank — SAS 9.4 M9 (51 shapes run 2026-12-02): the blank
+        // GAP-putlistblank — SAS 9.4 M9 (51 shapes run): the blank
         // belongs to the LIST item that was just written and to nothing else.
         // `put a n 8.` is `ab` + blank + an 8-column field (`ab        5`), and
         // a list item after a formatted one starts right at the end of the
@@ -8340,7 +8340,7 @@ pub const Executor = struct {
                         const pa = peelAlign(n.fmt);
                         // BUG-leadingblanks: named output writes the formatted
                         // value with leading and trailing blanks removed. SAS
-                        // 9.4 (2026-12-02), y='   2' in $10: `put y= $char10.;`
+                        // 9.4, y='   2' in $10: `put y= $char10.;`
                         // is `y=2`, `put y=;` is `y=2`, `put y= $char5. '|';`
                         // is `y=2 |`; x=5: `put x= 8.;` is `x=5`; w=-3.5:
                         // `put w= 10.3 '|';` is `w=-3.500 |`.

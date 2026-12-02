@@ -245,7 +245,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         if (kw(t, i, "time")) {
             // TIME (left, right); p.5170. SAS 9.4 also accepts the boundaries
             // without the comma, and with several TIME statements warns and
-            // keeps the first (batched SAS run, 2026-11-28).
+            // keeps the first (batched SAS run).
             if (!at(t, i + 1, .lparen)) return invalid(cx, t, i + 1);
             const left = try numericColumn(cx, ds, t, i + 2, "TIME");
             const k: usize = if (at(t, i + 3, .comma)) i + 4 else i + 3;
@@ -261,7 +261,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             time_seen = true;
         } else if (kw(t, i, "strata")) {
             // Several STRATA statements accumulate their variables, and a
-            // repeated variable stays a separate key (SAS run, 2026-11-28:
+            // repeated variable stays a separate key (SAS run:
             // `strata g; strata h;` crosses g*h, `strata g g;` lists g twice).
             var cols: std.ArrayList(usize) = .empty;
             try cols.appendSlice(cx.arena, s.strata);
@@ -277,8 +277,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "freq")) {
             if (end != i + 2) return invalid(cx, t, i + 2);
             const c = try numericColumn(cx, ds, t, i + 1, "FREQ");
-            // A second FREQ statement is ignored without a message (SAS run,
-            // 2026-11-28: "Frequency Variable" names the first).
+            // A second FREQ statement is ignored without a message (SAS run:
+            // "Frequency Variable" names the first).
             if (s.frequency == null) s.frequency = c;
         } else if (kw(t, i, "test")) {
             // p.5166: exactly one variable; options after the slash belong
@@ -337,8 +337,8 @@ pub const Selected = struct {
     read: usize,
     by_row: ?[]const Value = null,
 
-    /// "Number of Observations Used": rows, not FREQ replicates (SAS run,
-    /// 2026-11-28: FREQ 2.9 on one row leaves the count at 7 while the
+    /// "Number of Observations Used": rows, not FREQ replicates (SAS run:
+    /// FREQ 2.9 on one row leaves the count at 7 while the
     /// censoring summary totals 8).
     pub fn usedCount(self: Selected) usize {
         return self.obs.len;
@@ -380,7 +380,7 @@ pub fn classifyRow(s: Spec, row: []const Value) Status {
     }
     // p.5170: only nonnegative boundaries with Left <= Right are used; SAS
     // drops the others without a message, and a missing Left with Right = 0
-    // is an exact event at 0 (SAS run, 2026-11-28: rows (5,3) and (-1,3)
+    // is an exact event at 0 (SAS run: rows (5,3) and (-1,3)
     // dropped, (.,0) counted Uncensored).
     if (missingNum(r)) return if (l.num < 0) .{ .excluded = .bad_bounds } else .{ .used = .right };
     const lower: f64 = if (missingNum(l)) 0 else l.num;
@@ -461,7 +461,7 @@ pub fn plan(cx: proc.ProcCtx, s: Spec) diag.Error![]Selected {
 /// imputation path: labels left, values right-aligned in a column as wide as
 /// the widest value, four spaces apart; the title is centred over the table
 /// (floor). Layout from the SAS 9.4 listings of this ticket (BCS, widths 53
-/// and 57) and of the 2026-11-28 batched run (width 51). Rows that no listing
+/// and 57) and of the batched run (width 51). Rows that no listing
 /// shows yet (bootstrap, non-EMICM method names, random seeds) are refused
 /// with error.Unverified for the caller to gap on.
 pub fn renderDataInfo(a: A, out: *Out, s: Spec, data_name: []const u8, ds: *const Dataset, read: usize, used: usize, weight_function: ?[]const u8) error{ OutOfMemory, Unverified }!void {

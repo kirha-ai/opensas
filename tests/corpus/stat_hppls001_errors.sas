@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-HPPLS-001: documented invalid input stops PROC HPPLS with the SAS 9.4
- * wording (batched SAS run 2026-11-28, invented data): unknown ID / MODEL
+ * wording (batched SAS run, invented data): unknown ID / MODEL
  * variable, missing MODEL, NFAC=0, two MODEL statements, a character
  * predictor without CLASS, BY data out of order, an empty data set, NAMELEN=
  * below 20, a response used as a predictor, and no valid observations. SAS

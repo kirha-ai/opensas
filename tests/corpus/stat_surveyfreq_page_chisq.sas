@@ -1,7 +1,7 @@
 /* STAT-SURVEYFREQ-001: PAGE with CHISQ on the table whose design correction
    is not positive (test not computable): the Rao-Scott table starts a page
    headed by the table's name. Expected listing: real SAS 9.4 / SAS/STAT 15.4
-   run of this program (batched reference run, 2026-11-29). Data: invented,
+   run of this program (batched reference run). Data: invented,
    generated in the step. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

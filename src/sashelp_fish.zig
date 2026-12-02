@@ -1,6 +1,6 @@
 //! SASHELP.FISH input observations (SAS/STAT 15.4 Appendix B, "Finland's Lake Laengelmaevesi Fish Catch Data",
 //! physical PDF pp.10910-10911). Public sample data SAS ships as SASHELP.FISH.
-//! Provenance: exported 2026-11-28 from SASHELP.FISH of SAS 9.4 (release
+//! Provenance: exported from SASHELP.FISH of SAS 9.4 (release
 //! 9.0401M9, Linux) with a DATA _NULL_ PUT of every numeric field in HEX16.
 //! (bit-exact) and every character field; 159 observations in SASHELP order.
 //! Each literal below is the shortest decimal that round-trips to the exported

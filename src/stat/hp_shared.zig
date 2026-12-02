@@ -10,7 +10,7 @@
 //!   what opensas does and is accepted. DETAILS prints the Procedure Task
 //!   Timing table in the procedures whose SAS task rows are verified
 //!   (`details_procs`; seconds and percents are opensas's own measurements,
-//!   user decision 2026-11-29) and gaps elsewhere. Every other thread count
+//!   user decision) and gaps elsewhere. Every other thread count
 //!   and BPC= belong to STAT-HP-002; distributed / alongside-the-database
 //!   execution options (SAS High-Performance Analytics grid) are an execution
 //!   mode opensas does not have. All of those are D-009 gaps (rc 2) raised

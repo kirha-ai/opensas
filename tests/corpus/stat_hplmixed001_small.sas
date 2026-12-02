@@ -3,7 +3,7 @@
  * observations; subject G has only missing responses, the last row a missing
  * subject). MAXCLPRINT=2, ID, character and numeric SUBJECT=, NOCLPRINT,
  * explicit METHOD=REML and NAMELEN=20, MODEL with and without SOLUTION.
- * Expected words: SAS 9.4 listing of this exact program (run 2026-11-28),
+ * Expected words: SAS 9.4 listing of this exact program,
  * Number of Threads replaced by opensas's 1 and the Iteration History
  * tables removed (loud gap, one ERROR per step, rc 2).
  */

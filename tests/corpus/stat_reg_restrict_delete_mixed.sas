@@ -1,6 +1,6 @@
 /* expect-rc: 1 */
 /* S154 physical pp.8593-8595 with interactive DELETE. Real SAS 9.4
-   (2026-11-28, probes M1/M2): DELETE scans its list in order. "delete x z"
+   (probes M1/M2): DELETE scans its list in order. "delete x z"
    with z restricted logs "NOTE: Variable x is deleted." then "ERROR: Variable
    z cannot be deleted because it is used in a RESTRICT statement.", relabels
    MODEL1.1 and refits without x keeping z=0; "delete z x" stops at z, so x

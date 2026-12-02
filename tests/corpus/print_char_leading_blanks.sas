@@ -1,6 +1,6 @@
 /* BUG-leadingblanks (PROC PRINT half): the leading blanks that every nonblank
    value of a character column shares are not printed; blanks that are not
-   shared stay. SAS 9.4 (2026-12-02): y = '       2', '      10', ' ',
+   shared stay. SAS 9.4: y = '       2', '      10', ' ',
    '  abc' lists with two blanks removed from each value (the 2 five columns
    right of where abc starts); per BY group the count is taken again (g=1:
    ` 2` and `10`; g=2: `abc`); a single '       2' lists as `2`; under

@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STEPDISC-001 close-out 2: expected listing = SAS 9.4 output of this
- * program (batched runs, 2026-11-29), minus the blank line SAS writes before
+ * program (batched runs), minus the blank line SAS writes before
  * each procedure's first page (opensas convention).
  * T1: TYPE=CSSCP without VAR (numeric variables). T2: FREQ with TYPE=CSSCP
  *     (WARNING, ignored). T4: TYPE=CSSCP with BY (per group). T5: TYPE=SSCP

@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STDRATE-001: a study stratum absent from the REFDATA= data set stops
- * the step. SAS 9.4 reference run (2026-11-28) logs "ERROR: The reference
+ * the step. SAS 9.4 reference run logs "ERROR: The reference
  * total is missing in the stratum age=mid." and prints no listing.
  * Invented data.
  */

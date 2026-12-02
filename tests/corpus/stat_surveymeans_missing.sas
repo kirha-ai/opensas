@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: Missing Values (physical pp.9934-9935). Invented
  * data. Expected listing and log NOTEs are the SAS 9.4 (SAS/STAT 15.4)
- * output of this exact program (reference run 2026-11-28):
+ * output of this exact program (reference run):
  * - A: missing/zero weights drop 2 observations; the Data Summary shows
  *   read, used and nonpositive-weight counts; each analysis variable uses
  *   only its nonmissing observations (y 6, z 5).

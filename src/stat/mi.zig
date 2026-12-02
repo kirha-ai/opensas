@@ -148,7 +148,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         while (end < t.len and !at(t, end, .semicolon) and !at(t, end, .eof)) end += 1;
         if (!at(t, end, .semicolon)) return invalid(cx, t, i);
         if (kw(t, i, "var")) {
-            // SAS 9.4 (2026-11-29): VAR statements accumulate (VAR a; VAR b;
+            // SAS 9.4: VAR statements accumulate (VAR a; VAR b;
             // analyses a and b, not every numeric variable).
             const later = var_seen;
             var_seen = true;
@@ -251,8 +251,8 @@ pub const Selected = struct {
     x: []const []const f64,
     w: []const f64,
     /// Observations whose analysis variables are all missing: kept out of
-    /// `x` (SAS leaves them out of every statistic and of EM, reference run
-    /// 2026-11-29) but counted in the pattern table and the missing counts.
+    /// `x` (SAS leaves them out of every statistic and of EM, reference run)
+    /// but counted in the pattern table and the missing counts.
     empty: usize,
     empty_freq: f64 = 0,
 };
@@ -541,7 +541,7 @@ fn spanner(a: A, out: *Out, text: []const u8, width: usize) !void {
     try out.appendNTimes(a, '-', room / 2);
 }
 /// The display rule of the MI listing columns, derived from batched SAS 9.4
-/// runs (2026-11-29: Fitness1 columns scaled by 1e-9 to 1e15, both signs,
+/// runs (Fitness1 columns scaled by 1e-9 to 1e15, both signs,
 /// BY groups of different magnitude; held-out values predicted first). A
 /// column has a width `w` and `d` decimals (12/6 for group means, EM
 /// estimates and the iteration history, 10/5 for the univariate statistics):
@@ -599,7 +599,7 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
     const sel = try select(a, s, rows);
     if (sel.x.len == 0) return gap(cx, 0, "the result for a group without usable observations is not verified", .{});
     var pats: std.ArrayList(Pattern) = .fromOwnedSlice(try patterns(a, s.vars.len, sel));
-    // SAS 9.4 (2026-11-29): without a partially observed observation the step
+    // SAS 9.4: without a partially observed observation the step
     // stops with this ERROR and prints nothing (with or without EM/SIMPLE,
     // also with all-missing observations added). Under BY the other groups
     // are still printed; that per-group continuation is not implemented.
@@ -615,7 +615,7 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
     for (sel.w) |f| c.total += f;
     if (sel.empty > 0) {
         // The all-missing group is listed last with O markers and no means
-        // (reference run 2026-11-29); mask 0 cannot arise otherwise.
+        // (reference run); mask 0 cannot arise otherwise.
         const means = try a.alloc(f64, s.vars.len);
         @memset(means, 0);
         try pats.append(a, .{ .mask = 0, .freq = sel.empty_freq, .means = means });
@@ -631,7 +631,7 @@ fn compute(cx: proc.ProcCtx, s: Spec, rows: []const []const Value) diag.Error!Co
     return c;
 }
 
-/// Column widths settled by batched SAS 9.4 runs (2026-11-29, names of 1 to
+/// Column widths settled by batched SAS 9.4 runs (names of 1 to
 /// 32 characters, held-out lengths 13, 14 and 17 predicted before the run): a
 /// numeric column is max(16, name length + 4) wide; a name (row label) column
 /// is max(8, longest name) wide, except in Pairwise Correlations where it is
@@ -674,8 +674,8 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
         h.* = heading(n.*) orelse return gap(cx, 0, "the Missing Data Patterns heading for variable {s} is not verified", .{n.*});
         // ponytail: SAS splits a long column heading at '_' or a case
         // boundary (base_value -> base_ / value); the line-breaking rule for
-        // the longer shapes is not derived. Verified by SAS 9.4 runs
-        // (2026-11-29): names with '_' of at most 9 characters stay on one
+        // the longer shapes is not derived. Verified by SAS 9.4 runs:
+        // names with '_' of at most 9 characters stay on one
         // line (base_val, RUN_PULSE, A_B_C_D), one case boundary in at most
         // 12 characters splits there only (abcdefgHi, BaseVal_X,
         // OxygenUptake), and beyond 12 characters only names without '_' or
@@ -686,7 +686,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, c: Computed) diag.Error!void {
     }
     const nw = @max(8, longest);
     const data_set = try lists.datasetName(a, ds);
-    // SAS 9.4 (2026-11-29, names of 6 to 32 characters): the value column is
+    // SAS 9.4 (names of 6 to 32 characters): the value column is
     // max(23, name) wide; a longer name is cut, which is a gap.
     if (data_set.len > 32) return gap(cx, 0, "the Model Information layout for a data set name longer than 32 characters is not verified", .{});
     const info_width = @max(23, data_set.len);
@@ -841,7 +841,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (ds.rows.items.len == 0 and s.by_cols.len == 0 and !s.data_options and !io.globalObsActive()) {
-        // SAS 9.4 (2026-11-29): no listing, rc 0, and one of these notes.
+        // SAS 9.4: no listing, rc 0, and one of these notes.
         const dn = try lists.datasetName(a, ds);
         if (s.where_statement) return cx.diags.note(0, "No observations were selected from data set {s}.", .{dn});
         return cx.diags.note(0, "No observations in data set {s}.", .{dn});

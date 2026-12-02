@@ -1,6 +1,6 @@
 /* expect-rc: 1
- * STAT-CALIS-003: GROUP/MODEL scoping errors. SAS 9.4 (reference run
- * 2026-11-29) stops each step with an ERROR and lists nothing:
+ * STAT-CALIS-003: GROUP/MODEL scoping errors. SAS 9.4 (reference run)
+ * stops each step with an ERROR and lists nothing:
  * "Group 1. Multiple definitions. Use a distinct number for each group.",
  * "The parameter value 0 is not within the required range of 1 and 9999.",
  * "Group 2 is not fitted by any model." (twice), "PROC CALIS does not

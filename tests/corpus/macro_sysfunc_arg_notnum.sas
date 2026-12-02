@@ -1,6 +1,6 @@
 /* BUG-sysfuncifc: a NUMERIC %SYSFUNC argument that does not evaluate to a
    number is an ERROR and the call yields `.` (nothing for a character
-   function); later steps still run. SAS 9.4 (2026-12-02) logs for each:
+   function); later steps still run. SAS 9.4 logs for each:
      ERROR: Argument 1 to function ABS referenced by the %SYSFUNC or %QSYSFUNC
             macro function is not a number.
      ERROR: Invalid arguments detected in %SYSCALL, %SYSFUNC, or %QSYSFUNC

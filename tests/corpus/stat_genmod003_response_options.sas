@@ -3,7 +3,7 @@
    (SAS/STAT 15.4 ch.51 p.3545); NOINT with a binary response and a CLASS
    effect; CLASS MISSING (variable and global) with blank character levels
    (p.3514). Data: invented. Every expected table is the SAS 9.4 (SAS/STAT
-   15.4) listing of these same steps, captured 2026-11-29 with real SAS; only
+   15.4) listing of these same steps, captured with real SAS; only
    the blank line SAS writes at each new page is not reproduced. Nothing is
    regenerated from opensas. */
 options nodate nonumber nocenter linesize=160 pagesize=max;

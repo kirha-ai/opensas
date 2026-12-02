@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: Missing Values of categorical analysis variables
  * (physical pp.9934-9935). Invented data. Expected listing: SAS 9.4 output
- * of this exact program (2026-11-29; blank lines at step boundaries
+ * of this exact program (blank lines at step boundaries
  * dropped). Without MISSING each categorical variable uses its nonmissing
  * observations and Class Level Information gains a Missing column; with
  * MISSING the missing value is the first level. Proportion limits are

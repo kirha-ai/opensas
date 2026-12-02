@@ -227,7 +227,7 @@ test "STAT-LIFETEST-001 empty input forms" {
     try miss.appendRow(&.{ .{ .num = 1 }, .{ .str = "" } });
     try lib.put("miss", miss);
     const Case = struct { source: []const u8, rc: u8, severity: ?diag.Severity, text: []const u8 };
-    // SAS runs (2026-11-29): an input data set without observations and a
+    // SAS runs: an input data set without observations and a
     // lone WHERE= option selecting nothing give NOTEs and exit 0; dropping
     // every observation for missing values is an ERROR; DATA= omitted and
     // WHERE= beside other options stay gaps.
@@ -237,7 +237,7 @@ test "STAT-LIFETEST-001 empty input forms" {
         .{ .source = "proc lifetest data=miss(where=(t > 100)); time t; strata g;", .rc = 0, .severity = .note, .text = "No observations were selected from data set WORK.MISS." },
         .{ .source = "proc lifetest data=miss; time t; strata g;", .rc = 1, .severity = .err, .text = "No valid observations in the input data." },
         .{ .source = "proc lifetest data=miss(where=(t > 100) keep=t g); time t; strata g;", .rc = 2, .severity = null, .text = "" },
-        // SAS runs (dev1 probe, 2026-11-29): NOTABLE, FREQ and WEIGHT give
+        // SAS runs (dev1 probe): NOTABLE, FREQ and WEIGHT give
         // the same ERROR, the NOTE naming the roles present.
         .{ .source = "proc lifetest data=miss notable; time t; strata g;", .rc = 1, .severity = .err, .text = "No valid observations in the input data." },
         .{ .source = "proc lifetest data=miss; time t; freq t; strata g;", .rc = 1, .severity = .note, .text = "4 observations with invalid time, frequency, or strata values were deleted." },

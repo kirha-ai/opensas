@@ -5,8 +5,8 @@
  * Data: the published PLS chapter sample (S154 ch.95, Getting Started).
  * Expected listing: the SAS 9.4 reference listing of
  * tests/STAT15.4-oracle/STAT-PLS-001 for the default and BY steps; this
- * exact program (with ODS GRAPHICS OFF) was also run on SAS 9.4 on
- * 2026-11-28 and its listing is token-identical to this .txt, which
+ * exact program (with ODS GRAPHICS OFF) was also run on SAS 9.4
+ * and its listing is token-identical to this .txt, which
  * confirms the NFAC=3, explicit METHOD=PLS MISSING=NONE + ID and NOPRINT
  * steps.
  */

@@ -2,10 +2,10 @@
  * Parameter field (9, 12 and 31 characters; mixed case kept as typed) widen
  * the PATH List and Optimization Start tables, also under a MODEL label;
  * a `root__` prefix-name generating 9-character names. Expected listing =
- * SAS 9.4 / SAS/STAT 15.4 run of this program (2026-11-29), except the
+ * SAS 9.4 / SAS/STAT 15.4 run of this program, except the
  * Optimization Start gradients and Max Abs Gradient Element (SAS prints
- * ~1e-15 residue; the exact saturated-model value is 0, user decision
- * 2026-11-29). Invented data.
+ * ~1e-15 residue; the exact saturated-model value is 0, user decision).
+ * Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 data sample;

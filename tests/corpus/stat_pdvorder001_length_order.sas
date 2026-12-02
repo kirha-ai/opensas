@@ -5,7 +5,7 @@
  * first-definition length (a later char LENGTH is ignored with a WARNING),
  * char vs numeric, SET-sourced lengths (LENGTH after SET keeps the source
  * length, LENGTH before SET wins).
- * Every expected line comes from real SAS 9.4 runs (2026-11-29) of programs
+ * Every expected line comes from real SAS 9.4 runs of programs
  * containing exactly these steps (invented data). Not covered here (disclosed):
  * `x=1; length q $3; y=q;` gives y length 3 in SAS, opensas 0; RETAIN without
  * an initial value still outputs the variable. */

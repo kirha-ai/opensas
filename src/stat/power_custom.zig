@@ -8,7 +8,7 @@
 //! COXREG (Hsieh-Lavori): A = sigma (E (1-R^2))^1/2 log(hr), E =
 //! N EVENTPROB or EVENTSTOTAL; upper (hr < 1) Phi(-z_{1-a} - A), lower
 //! 1 - Phi(z_{1-a} - A), two-sided both tails at a/2.
-//! Listings, field order and messages follow SAS 9.4 runs of 2026-11-29.
+//! Listings, field order and messages follow SAS 9.4 runs.
 //! ponytail: LOGISTIC, OUTPUTORDER=, NFRACTIONAL, fractional NTOTAL, DIST=CORR, lists in more than one option or in options other than
 //! PRIMNC/NTOTAL/POWER/HAZARDRATIO, and wide Primary NC columns (SAS joins the
 //! header onto one line) stay loud gaps.
@@ -339,8 +339,8 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         if ((dist == .corr or dist == .f or dist == .t) and !has(s, .modeldf)) return invalid(cx, s.line, "PROC POWER: The MODELDF option is required for DIST={s}.", .{name});
         if (dist != .corr and !has(s, .primnc)) return invalid(cx, s.line, "PROC POWER: The PRIMNC option is required for DIST={s}.", .{name});
         if (dist == .corr and !has(s, .corr)) return invalid(cx, s.line, "PROC POWER: The CORR option is required for DIST=CORR.", .{});
-        // SAS 9.4 prints 0.935 for CORR=0.3 MODELDF=3 TESTDF=1 NTOTAL=130
-        // (2026-11-29 run); random-X MULTREG with two predictors gives
+        // SAS 9.4 prints 0.935 for CORR=0.3 MODELDF=3 TESTDF=1 NTOTAL=130;
+        // random-X MULTREG with two predictors gives
         // 0.9367, so the DIST=CORR law is not settled.
         if (dist == .corr) return gap(cx, s.line, "CUSTOM DIST=CORR");
         custom = .{ .dist = dist, .sides = s.sides, .testdf = try single(cx, s, .testdf, 1), .modeldf = try single(cx, s, .modeldf, 0), .pncmult = try single(cx, s, .pncmult, 1), .critmult = try single(cx, s, .critmult, 1), .alpha = alpha };
@@ -360,7 +360,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         const x = v orelse return invalid(cx, s.line, "PROC POWER: {s} must be nonmissing", .{label(effect_slot)});
         if (s.cox and !(x > 0)) return invalid(cx, s.line, "PROC POWER: HAZARDRATIO values must be positive", .{});
         if (!s.cox and (custom.dist == .chisquare or custom.dist == .f) and !(x > 0)) {
-            // SAS 9.4 (2026-11-29 run, PRIMNC=0 with DIST=CHISQUARE).
+            // SAS 9.4 (run, PRIMNC=0 with DIST=CHISQUARE).
             return invalid(cx, s.line, "Values for the PRIMNC option must be greater than 0 when TEST=TEST and DIST={s}.", .{if (custom.dist == .f) "F" else "CHISQUARE"});
         }
     }
@@ -541,7 +541,7 @@ test "STAT-POWER-011 CUSTOM kernels against SAS 9.4 values and independent ident
     try t.expectApproxEqAbs(@as(f64, 0.60452), wald.power(100), 5e-6);
     const lr: Custom = .{ .dist = .chisquare, .primnc = 0.0513961 };
     try t.expectApproxEqAbs(@as(f64, 0.62063), lr.power(100), 5e-5);
-    // SAS 9.4 batched run (2026-11-29).
+    // SAS 9.4 batched run.
     try close(0.103, (Custom{ .dist = .chisquare, .primnc = 0.23, .testdf = 2, .pncmult = 0.5, .critmult = 1.2, .alpha = 0.01 }).power(30));
     try close(0.293, (Custom{ .dist = .chisquare, .primnc = 0.04 }).power(50));
     try close(0.710, (Custom{ .dist = .f, .primnc = 0.04, .modeldf = 5, .testdf = 2 }).power(200));
@@ -567,7 +567,7 @@ test "STAT-POWER-011 CUSTOM kernels against SAS 9.4 values and independent ident
 
 test "STAT-POWER-011 COXREG Hsieh-Lavori kernel against SAS 9.4 values and the closed-form inverse" {
     const t = std.testing;
-    // SAS 9.4 batched run (2026-11-29): 0.846 / 0.986 at N 80, EVENTPROB 0.8.
+    // SAS 9.4 batched run: 0.846 / 0.986 at N 80, EVENTPROB 0.8.
     const d: Cox = .{ .hr = 1.4, .rsquare = 0.15, .sigma = 1.2 };
     try t.expect(@abs(d.power(64) - 0.846) < 0.0005);
     try t.expect(@abs((Cox{ .hr = 1.6, .rsquare = 0.15, .sigma = 1.2 }).power(64) - 0.986) < 0.0005);

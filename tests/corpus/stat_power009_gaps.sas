@@ -1,5 +1,5 @@
 /* STAT-POWER-009: valid grouped-number-list forms that opensas does not
-   implement. SAS 9.4 behaviour from the runs of 2026-11-29 is noted per step;
+   implement. SAS 9.4 behaviour from the runs is noted per step;
    each step must fail visibly with no listing.
    expect-rc: 2 (each step is a recognized, unimplemented feature) */
 options nosyntaxcheck;

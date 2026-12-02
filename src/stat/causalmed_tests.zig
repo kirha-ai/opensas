@@ -17,7 +17,7 @@ const expectEqual = std.testing.expectEqual;
 
 const nan = std.math.nan(f64);
 // columns: 0 g, 1 t, 2 m, 3 y, 4 c, 5 f, 6 w, 7 s. The 18 numeric rows are
-// the invented data set of a batched SAS 9.4 probe (2026-11-28); the counts
+// the invented data set of a batched SAS 9.4 probe; the counts
 // asserted below are that run's "Number of Observations" listing values.
 const Row = struct { g: f64, t: f64, m: f64, y: f64, c: f64, f: f64, w: f64, s: []const u8 };
 const sample = [_]Row{
@@ -293,7 +293,7 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     // ALPHA=, DECOMP=2, CASECONTROL, non-default DIST=, EVALUATE covariate
     // assignments and options, COVAR interactions.
     // A continuous treatment is implemented by STAT-CAUSALMED-003 (SAS 9.4
-    // probe 2026-11-29, binary outcome and mediator: every token matches);
+    // probe, binary outcome and mediator: every token matches);
     // with DECOMP it stays a gap.
     try env.runGap("proc causalmed data=s decomp; class m y;" ++ tail);
     // (CLASS variable options are implemented by STAT-CAUSALMED-003; PARAM=
@@ -303,13 +303,13 @@ test "STAT-CAUSALMED-001 paths outside the implemented binary-logit default stay
     try env.runGap("proc causalmed data=s alpha=0.025; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s decomp=2; class t m y;" ++ tail);
     try env.runGap("proc causalmed data=s casecontrol; class t m y;" ++ tail);
-    // SAS 9.4 probe 2026-11-29 (STAT-CAUSALMED-004): a CLASS outcome with
+    // SAS 9.4 probe (STAT-CAUSALMED-004): a CLASS outcome with
     // DIST=NORMAL is a user error, not a gap.
     try env.runFails("proc causalmed data=s; class t m y; mediator m=t; model y=t|m / dist=normal; covar c; run;");
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c; evaluate 'x' c=2; run;");
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c; evaluate 'x' m='1' / pshort; run;");
     try env.runGap("proc causalmed data=s; class t m y; mediator m=t; model y=t|m; covar c*c; run;");
-    // SAS 9.4 probe 2026-11-29 (STAT-CAUSALMED-004): a CLASS outcome with
+    // SAS 9.4 probe (STAT-CAUSALMED-004): a CLASS outcome with
     // more than two levels is a user error.
     try env.runFails("proc causalmed data=s; class t m c; mediator m=t; model c=t|m; run;");
 }
@@ -383,7 +383,7 @@ test "STAT-CAUSALMED-004 MODEL terms: SAS user errors and loud gaps" {
     try expect(!(try env.parse("proc causalmed data=s; mediator m=t; model y=m t; run;")).interaction);
     try expect((try env.parse("proc causalmed data=s; mediator m=t; model y=t m t*m; run;")).interaction);
     try expect((try env.parse("proc causalmed data=s; mediator m=t; model y=m|t; run;")).interaction);
-    // SAS 9.4 messages (probe 2026-11-29).
+    // SAS 9.4 messages (probe).
     try env.fails("proc causalmed data=s; mediator m=t; model y=t m*t; run;", false);
     try expect(hasMsg(&env, "You cannot specify a model that has an interaction effect between the treatment and mediator variables without also specifying the corresponding main effects in the MODEL statement."));
     try env.fails("proc causalmed data=s; mediator m=t; model y=t; run;", false);

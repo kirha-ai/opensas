@@ -1,5 +1,5 @@
 /* STAT-POWER-010: an input total that the sample-size adjustment rounds to the
-   minimum or below. SAS 9.4 (2026-11-29 runs) prints Nominal/Actual Total
+   minimum or below. SAS 9.4 prints Nominal/Actual Total
    Sample Size, a row with Error = Invalid input, the adjustment NOTE and the
    WARNING "The actual sample size is less than the minimum required value in
    one of the scenarios in the output table." That row belongs to

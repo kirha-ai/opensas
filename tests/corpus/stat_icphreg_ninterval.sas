@@ -4,7 +4,7 @@
  * right-censored rows (lower bounds 20 and 21, so every hazard interval is
  * reached by a lower bound); INV is invented. NINTERVAL=3 on HIV2 exercises
  * the integer-quantile midpoint rule (M=24: breaks 7.25 and 13.5). Expected
- * listing: real SAS 9.4 / SAS/STAT 15.4 output of this program (2026-11-29).
+ * listing: real SAS 9.4 / SAS/STAT 15.4 output of this program.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

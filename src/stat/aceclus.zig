@@ -439,7 +439,7 @@ pub fn analyze(a: A, s: Spec, rows: []const []const Value) AnalysisError!Result 
             total += @as(f128, fs.items[i] * fs.items[h] * ws.items[i] * ws.items[h]) * q;
             k += 1;
         };
-        // WEIGHT (calibrated on a batched SAS 9.4 run, 2026-11-28, all ten
+        // WEIGHT (calibrated on a batched SAS 9.4 run, all ten
         // iterations reproduced): pair products w_i*w_h weight the squared
         // distances and the A numerator; the RMS denominator is #pairs times
         // wbar^2 and the A divisor 2 * #pairs-within * wbar, wbar = sum w / n

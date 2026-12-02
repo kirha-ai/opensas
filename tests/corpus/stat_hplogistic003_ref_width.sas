@@ -2,7 +2,7 @@
  * parameterization) and a Reference Value longer than 9 characters (the
  * column widens). Published Getting Started data (Chapter 61, first 47 rows)
  * with derived invented variables. Expected = the SAS 9.4 listing of this
- * program (batched run 2026-11-29), "Number of Threads" 1 for the
+ * program (batched run), "Number of Threads" 1 for the
  * machine-specific 2.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

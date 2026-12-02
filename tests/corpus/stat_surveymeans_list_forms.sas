@@ -2,7 +2,7 @@
  * CLUSTER (Clus column), several and character STRATA variables, a
  * formatted STRATA variable (values left-aligned, internal order), STRATA /
  * NOCOLLAPSE (accepted by SAS), ALPHA=0.123 (heading 87.7%). Invented data.
- * Expected listing: SAS 9.4 output of this exact program (2026-11-29; blank
+ * Expected listing: SAS 9.4 output of this exact program (blank
  * lines at step boundaries dropped).
  */
 options nodate nonumber nocenter linesize=160;

@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-STDRATE-001 close-out: PROC STDRATE direct rate standardization rules
- * settled by SAS 9.4 (SAS/STAT 15.4) reference runs (2026-11-29). Expected
+ * settled by SAS 9.4 (SAS/STAT 15.4) reference runs. Expected
  * text is the SAS listing of this program; the log WARNINGs for reference
  * strata absent from the study (C16-C19, X06) make SAS exit 1. Invented
  * data.

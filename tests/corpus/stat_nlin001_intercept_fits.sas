@@ -1,7 +1,7 @@
 /* STAT-NLIN-001: PROC NLIN a model with an intercept (corrected-total ANOVA) under the
    default METHOD=GAUSS and under METHOD=MARQUARDT HOUGAARD.
    Expected: the listing of this program from a SAS 9.4 (SAS/STAT 15.4) run
-   on 2026-11-29, title lines dropped. Data: the chapter's Getting Started
+  , title lines dropped. Data: the chapter's Getting Started
    enzyme sample or invented. */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

@@ -2,7 +2,7 @@
    parameterization, identity link; SAS/STAT 15.4 ch.51 CLASS and MODEL
    statements). Data: published SAS/STAT Example 51.1 (drug data). The
    expected listing is the SAS 9.4 (SAS/STAT 15.4) output of this same step,
-   captured 2026-11-29 with real SAS. Nothing is regenerated from opensas. */
+   captured with real SAS. Nothing is regenerated from opensas. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;
 data drug;

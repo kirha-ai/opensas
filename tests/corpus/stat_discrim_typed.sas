@@ -1,6 +1,6 @@
 /* expect-rc: 1
- * STAT-DISCRIM-001 close-out 3: TYPE= input shapes settled by a SAS 9.4 run
- * (2026-11-29). Expected listing: SAS output of this program, minus the
+ * STAT-DISCRIM-001 close-out 3: TYPE= input shapes settled by a SAS 9.4 run.
+ * Expected listing: SAS output of this program, minus the
  * blank line SAS writes at the top of each page (opensas page convention).
  * K1/K2 TYPE=CSSCP without VAR with FREQ/WEIGHT: WARNING, statement ignored,
  *    the FREQ/WEIGHT variable is not analysed. K3/K4 formatted CLASS (FORMAT

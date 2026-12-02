@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-CAUSALMED-001: SAS 9.4 (verified 2026-11-28 with these invented data):
+ * STAT-CAUSALMED-001: SAS 9.4 (verified with these invented data):
  * when no observation is usable (here WHERE selects none) PROC CAUSALMED
  * prints nothing and issues "ERROR: No valid observations due to invalid or
  * missing values in the outcome, mediator, treatment, explanatory, weight, or

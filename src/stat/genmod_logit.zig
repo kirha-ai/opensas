@@ -238,7 +238,7 @@ const Result = struct {
 };
 
 /// GLM Class Level Information (levels and values), shared with the Normal
-/// model (SAS 9.4 verified 2026-11-29: same layout for DIST=NORMAL).
+/// model (SAS 9.4 verified: same layout for DIST=NORMAL).
 pub fn classTable(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, marks: *ods.Marks) !void {
     const ds = s.input.ds;
     var name_width: usize = 5;
@@ -274,11 +274,11 @@ fn fullRank(s: genmod.Spec, sel: genmod.Selection) bool {
     return false;
 }
 
-/// A decimal design value as SAS 9.4 prints it (verified 2026-11-29): 0 as
+/// A decimal design value as SAS 9.4 prints it (verified): 0 as
 /// "0"; 3 decimals below 10, 2 below 100, 1 below 1000, none below 1E6.
 /// Null (not verified): larger values (SAS switches to E notation) and
 /// nonzero values that round to zero. |v| < 1E-9 is a true zero carrying
-/// rounding residue (accepted: user decision 2026-11-29).
+/// rounding residue (accepted: user decision).
 pub fn designNumber(a: A, v: f64) !?[]const u8 {
     const m = @abs(v);
     if (m < 1e-9) return "0";
@@ -288,7 +288,7 @@ pub fn designNumber(a: A, v: f64) !?[]const u8 {
 }
 
 /// Class Level Information with design variables (full-rank PARAM=). SAS 9.4
-/// (verified 2026-11-29: 1, 2, 3 and 4 integer design columns, class names
+/// (verified: 1, 2, 3 and 4 integer design columns, class names
 /// of 3–9 and values of 1–7 characters): only the CLASS variables in the
 /// MODEL are listed, in CLASS order; the name field is max(5, name) + 5, the
 /// value field max(5, value), each design column 7 wide (one column alone:
@@ -362,7 +362,7 @@ fn designTable(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, marks: *o
     try out.appendSlice(a, "\n\n");
 }
 
-/// SAS 9.4 (verified, STAT-GENMOD-003 2026-11-29 runs): with NOINT the
+/// SAS 9.4 (verified, STAT-GENMOD-003 runs): with NOINT the
 /// listing adds a "Lagrange Multiplier Statistics" table for the intercept,
 /// the score statistic U0^2 / (I00 - I0R I_RR^-1 I_R0) at the NOINT fit.
 fn lagrange(a: A, x: []const f64, r: []const f64, n: []const f64, f: kernel.Fit) error{OutOfMemory}!?f64 {
@@ -414,7 +414,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
         value_width = @max(value_width, row[1].len);
         label_width = @max(label_width, row[0].len);
     }
-    // SAS 9.4 (verified, STAT-GENMOD-001 2026-11-29, width 38 and 39; binary
+    // SAS 9.4 (verified, STAT-GENMOD-001, width 38 and 39; binary
     // response widths 30 and 31, STAT-GENMOD-004): the Model Information
     // title puts an odd remainder's extra blank on the right.
     try centeredFloor(a, out, "Model Information", label_width + 4 + value_width);
@@ -483,7 +483,7 @@ fn render(a: A, out: *Out, s: genmod.Spec, sel: genmod.Selection, limits: Limits
     const aic = -2 * f.full_loglik + 2 * k;
     for ([_][]const u8{ "Log Likelihood", "Full Log Likelihood", "AIC (smaller is better)", "AICC (smaller is better)", "BIC (smaller is better)" }, [_]f64{ f.loglik, f.full_loglik, aic, aic + 2 * k * (k + 1) / (n - k - 1), -2 * f.full_loglik + k * @log(n) }) |label, value| {
         try padRight(a, out, label, 32);
-        // SAS 9.4 (verified, STAT-GENMOD-001 2026-11-29: 6 observations, 5
+        // SAS 9.4 (verified, STAT-GENMOD-001: 6 observations, 5
         // parameters): AICC with n - k - 1 = 0 prints a missing value.
         if (std.math.isFinite(value)) try number(a, out, value, 4, 16) else {
             try padLeft(a, out, ".", 12);
@@ -592,7 +592,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Selection, r
 /// by RORDER= (default FORMATTED), reversed by PROC DESCENDING or the
 /// response option DESCENDING (both together reverse once); EVENT='c' puts
 /// that level first, REF='c' the other. The first ordered level is the event.
-/// SAS 9.4 (verified, 2026-11-29 runs): Model Information shows "Dependent
+/// SAS 9.4 (verified, runs): Model Information shows "Dependent
 /// Variable", the Response Profile lists the two levels, the modeling NOTE is
 /// printed (with the DESCENDING advice unless PROC DESCENDING or RORDER= was
 /// given), and the fit statistics omit the deviance and Pearson rows.
@@ -610,7 +610,7 @@ pub fn runBinary(cx: proc.ProcCtx, out: *Out, s: genmod.Spec, sel: genmod.Select
         return cx.diags.fail(error.ParseError, l0, "No valid observations due to invalid or missing values in the response, explanatory, offset, frequency, or weight variable.", .{});
     }
     if (levels.levels.len < 2) return proc.failGap(cx.diags, l0, "PROC GENMOD: a binary response with a single level is not verified (STAT-GENMOD-004)", .{});
-    // SAS 9.4 (verified, STAT-GENMOD-003 2026-11-29): the response option
+    // SAS 9.4 (verified, STAT-GENMOD-003): the response option
     // ORDER= overrides RORDER=; DESCENDING reverses that order; EVENT=/REF=
     // FIRST/LAST then name a position of the reversed order (PROC DESCENDING
     // with y(EVENT=LAST) models the formatted-first level).

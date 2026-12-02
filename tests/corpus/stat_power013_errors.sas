@@ -1,4 +1,4 @@
-/* STAT-POWER-013: PAIREDFREQ user errors. SAS 9.4 (2026-11-29 batched run)
+/* STAT-POWER-013: PAIREDFREQ user errors. SAS 9.4 (batched run)
    rejects METHOD=MIETTINEN with NULLDISCPROPRATIO=1.5 with an ERROR and no
    listing; the other steps are invalid per S154 pp.7780-7784 (NPAIRS is not
    a result option for METHOD=EXACT; CONNOR/MIETTINEN need DIST=NORMAL; one

@@ -1,7 +1,7 @@
 /* STAT-ODSSEL-001: ODS SELECT/EXCLUDE of PROC GENMOD objects for a binary
    response (the modeling note is omitted under SELECT, kept after the Response
    Profile under EXCLUDE) and DIST=NORMAL. Invented data. Expected listing: a
-   real SAS 9.4 run of this program (2026-11-29), each page's leading blank
+   real SAS 9.4 run of this program, each page's leading blank
    line and the blank before each page dropped (opensas prints neither). */
 options nocenter linesize=132;
 data y; input c $ y x; datalines;

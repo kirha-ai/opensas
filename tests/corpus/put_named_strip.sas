@@ -1,7 +1,7 @@
 /* BUG-leadingblanks (PUT half): named output writes the formatted value with
    its leading and trailing blanks removed, whatever the format or -L/-R/-C;
    a blank value is one blank. opensas kept the blanks (`y=   2`).
-   Expected lines are the SAS 9.4 log (runs of 2026-12-02). */
+   Expected lines are the SAS 9.4 log. */
 data _null_;
   length y $10 z $10 e $3;
   y='   2'; z='  ab c'; x=5; e=' '; m=.; w=-3.5; d='01jan2020'd;

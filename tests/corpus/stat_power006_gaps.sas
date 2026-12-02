@@ -1,5 +1,5 @@
 /* STAT-POWER-006: PAIREDMEANS / TWOSAMPLEFREQ parts that stay loud gaps
-   (rc 2, no listing). SAS 9.4 (2026-11-29 run) tabulates the PAIREDMEANS
+   (rc 2, no listing). SAS 9.4 tabulates the PAIREDMEANS
    scenario list below as a four-row Index/Mean Diff/Corr table; TWOSAMPLEFREQ
    TEST=FM and PAIREDMEANS TEST=EQUIV_RATIO are not implemented (TEST=RATIO
    is implemented under STAT-POWER-014: SAS 9.4 prints 0.857 for the former

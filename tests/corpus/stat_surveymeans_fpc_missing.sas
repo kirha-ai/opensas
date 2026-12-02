@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: TOTAL= and RATE= (value and data set) with a
  * missing analysis value (physical pp.9916, 9934-9935). Invented data.
- * Expected listing: SAS 9.4 output of this exact program (2026-11-29; blank
+ * Expected listing: SAS 9.4 output of this exact program (blank
  * lines at step boundaries dropped). The nonmissing subset keeps the
  * sampling rates of the whole sample's strata (z: f_h = 3/50 and 4/50 give
  * SE 0.384708, by hand). RATE= data set: _RATE_ as proportion or

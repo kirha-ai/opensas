@@ -1,7 +1,7 @@
 /* BUG-floorfuzz: FLOOR, CEIL and INT behave as floor(x+1e-12) and
    ceil(x-1e-12) computed in double precision (INT: FLOOR for x>=0, CEIL
    below). opensas snapped when |x-round(x)|<1e-12, which differs at the
-   boundary. Expected lines are the SAS 9.4 log (run of 2026-12-02). */
+   boundary. Expected lines are the SAS 9.4 log. */
 data _null_;
  a=floor(-1e-12); b=floor(1000-1.01e-12); c=floor(1-1e-12); d=floor(1-1.01e-12); e=floor(1-0.99e-12);
  put a= b= c= d= e=;

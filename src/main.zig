@@ -728,7 +728,7 @@ fn parseLibnames(a: std.mem.Allocator, diags: ?*sas.diag.Diagnostics, toks: []co
             } else if (toks[j].tag == .name and eqi(toks[j].text, "sqlgeneration")) {
                 // STAT-FREQ-020: the chapter names LIBNAME as a place for
                 // SQLGENERATION=; SAS 9.4M9 assigns `libname bx base "…"
-                // sqlgeneration=dbms;` clean (2026-11-28 probe). Inert for the
+                // sqlgeneration=dbms;` clean (probe). Inert for the
                 // same reason as the OPTIONS arm: no DBMS tables exist here.
                 // An invalid value is SAS's `ERROR 23-7: Invalid value for the
                 // SQLGENERATION option.` + `Error in the LIBNAME statement.`
@@ -1937,7 +1937,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // default) is opensas's existing redefine-allows behavior;
                 // NOMREPLACE makes a REdefinition ERROR in SAS's own wording and
                 // keeps the original definition (macro.zig handleMacro; oracle
-                // probe 2026-10-31: the second %macro errors, a following
+                // probe: the second %macro errors, a following
                 // invocation runs the FIRST body, execution continues). Same
                 // read-time + flush-time pair as MAUTOSOURCE.
                 session.setMreplace(eqi(t.text, "mreplace"));
@@ -2027,7 +2027,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // MACRO is valid only at startup of the SAS System or startup of
                 // a SAS process. The SAS option is ignored.` (BLOTKEYWORDS draws
                 // the same shape, WARNING 30-12) and the run continues with the
-                // macro facility still on (oracle probes 2026-10-31). opensas
+                // macro facility still on (oracle probes). opensas
                 // honours that exact shape: warn, ignore, keep expanding. NOT a
                 // D-018 rc-2 gap — real SAS ignores the runtime form too, so
                 // there is no unimplemented behavior to gap.
@@ -2085,7 +2085,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // procedure reads is a SAS data set, where the option has no
                 // effect in SAS either: INERT, results equivalent. The value
                 // grammar is validated (sqlgenerationValue); what it accepts
-                // and rejects was read off a SAS 9.4M9 run (2026-11-28).
+                // and rejects was read off a SAS 9.4M9 run.
                 switch (sqlgenerationValue(toks, i + 1)) {
                     .ok => |n| i += 1 + n,
                     .missing => {
@@ -2356,7 +2356,7 @@ const SqlGenValue = union(enum) { ok: usize, missing, invalid: struct { start: u
 /// STAT-FREQ-020: the `= value` of SQLGENERATION, `j` pointing just past the
 /// option name. `.ok` carries the token count consumed (the `=` included);
 /// `.invalid` the value's token range [start, end).
-/// Observed on SAS 9.4M9 (two 2026-11-28 runs, OPTIONS statement): NONE,
+/// Observed on SAS 9.4M9 (two runs, OPTIONS statement): NONE,
 /// DBMS, `''` (reset to the default), `(NONE DBMS='TERADATA')`,
 /// `(DBMS EXCLUDEDB='ORACLE' EXCLUDEPROC="teradata='freq'")` are accepted;
 /// `bogus`, `'bogus'`, `(bogus)`, `(dbms foo='x')` are each
@@ -4270,7 +4270,7 @@ const PrintOpts = struct {
         };
         if (fmt == null) if (self.auto_dec) |ad| if (ad[cj]) |d| switch (v) {
             // GAP-missingalign: in a column printed with decimals the missing
-            // value sits under the decimal point (SAS 9.4, 2026-12-02: x =
+            // value sits under the decimal point (SAS 9.4: x =
             // 1.5, ., 2.25 lists as `1.50`, ` .  `, `2.25`).
             .num => |x| if (std.math.isNan(x) and d > 0) {
                 const m = try fmtValue(a, v);
@@ -5019,7 +5019,7 @@ fn printIgnoredValue(x: f64, cap: usize) bool {
 /// not fit loses its leading zero (`-.002` above `0.001`). Fitted to batched
 /// SAS 9.4 probes on invented data; 0 = no limit (the cell prints whole).
 /// BUG-leadingblanks: PROC PRINT does not print the leading blanks that ALL
-/// nonblank values of a character column share. SAS 9.4 (2026-12-02): a $10
+/// nonblank values of a character column share. SAS 9.4: a $10
 /// column holding '       2' and '      10' lists as ` 2` and `10` under a
 /// left-aligned heading, and a single '       2' as `2`; a column holding
 /// '   lead' and 'x' keeps the three blanks (nothing is shared). A blank
@@ -6090,7 +6090,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     const a = arena.allocator();
 
     // DATA step: the reproducer shape — `x=abs(1,2)` then two PUTs. Real SAS
-    // rejects the call at COMPILE time (oracle 2026-10-31: "ERROR 72-185: The
+    // rejects the call at COMPILE time (oracle: "ERROR 72-185: The
     // ABS function call has too many arguments.", step never runs). opensas
     // checks at runtime dispatch, so the settled shape is the BUG-arrayoorerror
     // one: ERROR on the FIRST bad call, step output withheld (the aborting
@@ -6105,7 +6105,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     try std.testing.expect(std.mem.indexOf(u8, out.items, "skipped") == null); // BUG-errhalt: post-error step skipped
 
     // %SYSFUNC boundary: the SAME abort must not poison later steps — oracle
-    // (SAS 9.4 reference, 2026-10-31): `%put x=%sysfunc(abs(1,2));` then a DATA step → the
+    // (SAS 9.4 reference): `%put x=%sysfunc(abs(1,2));` then a DATA step → the
     // step RAN ("stepran y=1"), rc 2. The hard step error dispatch recorded is
     // downgraded to recoverable at the boundary, so the syntax-check gate stays
     // open. The %PUT line itself is suppressed by NOTE-puttevalpartial (its own
@@ -8469,7 +8469,7 @@ test "GAP-macrooptfamily: documented-but-absent macro options are rc-2 gaps that
     try std.testing.expectEqual(@as(u8, 2), testRc(&d));
 
     // MACRO/NOMACRO/BLOTKEYWORDS: Valid-in EXCLUDES the OPTIONS statement and
-    // real SAS warns + ignores (oracle probes 2026-10-31) — warn, keep the
+    // real SAS warns + ignores (oracle probes) — warn, keep the
     // macro facility on, rc 0.
     resetRcSignals();
     out.clearRetainingCapacity();
@@ -9367,7 +9367,7 @@ test "GH#65 NOCARDIMAGE is inert; CARDIMAGE and ERRORABEND are loud gaps" {
 }
 
 // STAT-FREQ-020: SQLGENERATION= (OPTIONS and LIBNAME). Accepted forms and the
-// two rejection messages are those of a SAS 9.4M9 run (2026-11-28); the option
+// two rejection messages are those of a SAS 9.4M9 run; the option
 // is inert because no DBMS table can exist in opensas (test above).
 test "STAT-FREQ-020 SQLGENERATION option forms, user errors and unverified gaps" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

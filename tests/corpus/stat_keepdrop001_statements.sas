@@ -1,5 +1,5 @@
 /* STAT-KEEPDROP-001: KEEP, DROP and RENAME statements naming the same
- * variables. Every result and log line comes from SAS 9.4 runs (2026-11-29):
+ * variables. Every result and log line comes from SAS 9.4 runs:
  * DROP applies before KEEP in either order, so a literal KEEP name a DROP
  * removes "has never been referenced" (once per distinct name, in the KEEP
  * spelling); special lists, name ranges, numbered ranges and pfx: in KEEP are

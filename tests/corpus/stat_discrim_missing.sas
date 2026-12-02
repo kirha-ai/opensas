@@ -4,7 +4,7 @@
  *     left out of the calibration but classified, in a first row labeled
  *     "." (two WARNINGs).
  * M2: a CLASS level with one observation is analysed (two WARNINGs).
- * Expected listing: SAS 9.4 output (batched run 2026-11-29) of this
+ * Expected listing: SAS 9.4 output (batched run) of this
  * program, minus the blank line SAS writes at the top of each page
  * (opensas page convention). Invented data.
  */

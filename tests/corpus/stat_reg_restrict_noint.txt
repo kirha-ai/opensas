@@ -1,5 +1,5 @@
 # corpus assertions
-# Real SAS 9.4 listing (2026-11-28), token-identical except floating-point
+# Real SAS 9.4 listing, token-identical except floating-point
 # residue: the fixed z=0 prints 0 0 . . (SAS 1.90614E-17 0 Infty <.0001);
 # values that are exactly zero for this data (z in the x=1 fit, the z
 # multiplier) are checked as 0 within tolerance (SAS -9.0206E-17, -0.00).

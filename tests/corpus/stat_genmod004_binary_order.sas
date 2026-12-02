@@ -1,7 +1,7 @@
 /* STAT-GENMOD-004: Response Level Ordering for a binary response with
    DIST=BINOMIAL (SAS/STAT 15.4 ch.51 pp.3603-3604, response variable options
    p.3545). Invented data. Every expected table is the SAS 9.4 (SAS/STAT 15.4)
-   listing of the same steps (titles removed), captured 2026-11-29 with real
+   listing of the same steps (titles removed), captured with real
    SAS; none is regenerated from opensas.
    Verified rules: levels ascend (ORDER=FORMATTED) by default and the first
    ordered level is the event; PROC DESCENDING and MODEL y(DESCENDING) reverse

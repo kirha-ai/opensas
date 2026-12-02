@@ -1,6 +1,6 @@
 /* STAT-LIFETEST-001: MISSING with a numeric STRATA variable: the missing level prints as '.', is ordered first, and noninteger levels print in BEST12. (1.5, 2.25); one stratum has a single event (mean standard error missing); a repeated STRATA statement replaces the earlier one.
  * Invented data. Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (batched reference run, 2026-11-28), not opensas output.
+ * (batched reference run), not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

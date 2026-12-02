@@ -1,7 +1,7 @@
 //! STAT-CONTENTS-001: the PROC CONTENTS `Position` output object ("Variables
 //! in Creation Order") as SAS 9.4 lists it when an ODS SELECT/EXCLUDE list
-//! routes the CONTENTS listing. Layout rules come from batched SAS 9.4M9 runs
-//! (2026-11-29), never from opensas output:
+//! routes the CONTENTS listing. Layout rules come from batched SAS 9.4M9 runs,
+//! never from opensas output:
 //! - columns #, Variable, Type, Len always; Format / Informat / Label only when
 //!   at least one variable carries one; # and Len right-aligned, others left;
 //!   each column as wide as its widest cell or heading; 4-blank gutters, or
@@ -11,7 +11,7 @@
 //!   data rows keep the padded width of the last column;
 //! - every member (DATA=_ALL_) is its own page with the titles repeated;
 //!   a blank line ends each page.
-//! - OPTIONS CENTER (the SAS default; batched SAS 9.4M9 runs, 2026-11-29):
+//! - OPTIONS CENTER (the SAS default; batched SAS 9.4M9 runs):
 //!   every title, the procedure title and the table start at
 //!   floor((LINESIZE - width) / 2), a title's leading blanks counted in its
 //!   width; the table title is centred over the table as above, the blank

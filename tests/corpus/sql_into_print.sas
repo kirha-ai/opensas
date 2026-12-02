@@ -1,5 +1,5 @@
 /* BUG-sqlintoprint: SELECT ... INTO does not suppress the query listing;
-   only NOPRINT does. SAS 9.4 (2026-12-02) prints the ordinary result for one
+   only NOPRINT does. SAS 9.4 prints the ordinary result for one
    target, several targets, SEPARATED BY, ranges and fewer targets than
    columns, prints nothing under NOPRINT, and prints again after RESET PRINT.
    opensas printed nothing for any INTO query. The column layout below is

@@ -4,7 +4,7 @@
  * the Variance Estimation table (Taylor Series / NOMCAR) is shown even
  * without missing values and follows Stratum Information; no Missing column
  * for categorical variables. Invented data. Expected listing: SAS 9.4
- * output of this exact program (2026-11-29; blank lines at step boundaries
+ * output of this exact program (blank lines at step boundaries
  * dropped).
  */
 options nodate nonumber nocenter linesize=160;

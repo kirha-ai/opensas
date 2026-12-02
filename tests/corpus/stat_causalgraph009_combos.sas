@@ -6,7 +6,7 @@
  * PSUMMARY print nothing; TESTID, METHOD=IV, NOLIST, COMPACT, DISCONNECTED
  * and a missing IDENTIFY change nothing; an outcome missing from a later
  * model is reported instead of the cycle. Expected listing: SAS 9.4
- * reference run of these steps (2026-11-28). Invented graphs.
+ * reference run of these steps. Invented graphs.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title 'D01'; proc causalgraph ordermodels; model 'Z' X ==> Y ==> X; model 'A' X ==> Y, Y ==> Z ==> X; identify X ==> Y; run;

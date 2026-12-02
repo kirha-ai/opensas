@@ -4,7 +4,7 @@
  * repeated on every page.
  * Data: the published rat carcinogen sample printed in the guide (PDF p. 5642).
  * Expected output: SAS 9.4 / SAS/STAT 15.4 listing of this exact program
- * (batched reference run, 2026-11-28), not opensas output.
+ * (batched reference run), not opensas output.
  */
 options nosyntaxcheck obs=max firstobs=1 nodate nonumber nocenter linesize=160 pagesize=max nostimer nofullstimer validvarname=v7 validmemname=compatible locale=en_US;
 title; footnote;

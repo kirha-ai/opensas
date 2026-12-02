@@ -1,5 +1,5 @@
 /* BUG-arraynameassign: an array name used without a subscript is not a
-   variable. SAS 9.4 (2026-12-02) reports
+   variable. SAS 9.4 reports
      ERROR: Illegal reference to the array r.
    for `r = 1;` (also for `x = r;` and `x = r + 1;`, pinned by the parser
    test of the same name) and does not run the step. opensas silently

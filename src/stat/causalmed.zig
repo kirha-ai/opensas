@@ -100,7 +100,7 @@ pub const MStar = union(enum) { default, first, last, level: []const u8 };
 pub const Evaluate = struct { label: []const u8, mstar: MStar = .default, mstar_key: ?[]const u8 = null, nodecomp: bool = false, line: usize = 0 };
 pub const Unsupported = struct { line: usize, what: []const u8 };
 /// REF= (p.2383): the reference level is moved to the end of the ordered
-/// levels (SAS 9.4 probe 2026-11-29: Class Level Information lists g(ref='2')
+/// levels (SAS 9.4 probe: Class Level Information lists g(ref='2')
 /// as 3 1 2 and ref=FIRST of 1 2 3 as 2 3 1; for a binary role the first
 /// ordered level stays the modeled event, so yy(ref=first) models yy='1').
 pub const Ref = union(enum) { last, first, level: []const u8 };
@@ -493,7 +493,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
             const is_freq = eq(word, "freq");
             if (end != i + 2 or !at(t, i + 1, .name)) return userErr(cx, l, "the {s} statement takes exactly one variable", .{word});
             // SAS 9.4 (verified): "Only one FREQ statement is allowed." and
-            // "Only one WEIGHT statement is allowed." (probe 2026-11-29).
+            // "Only one WEIGHT statement is allowed." (probe).
             if (is_freq and s.freq != null) return cx.diags.fail(error.ParseError, l, "Only one FREQ statement is allowed.", .{});
             if (!is_freq and s.weight != null) return cx.diags.fail(error.ParseError, l, "Only one WEIGHT statement is allowed.", .{});
             const role: []const u8 = if (is_freq) "FREQ" else "WEIGHT";
@@ -517,7 +517,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const Token) diag.Error!Spec {
     if (!model_seen) return userErr(cx, l0, "a MODEL statement is required", .{});
     // p.2389: the MODEL effects are the treatment and the mediator, consistent
     // with the MEDIATOR statement; covariates belong in COVAR.
-    // SAS 9.4 messages (probe 2026-11-29): another variable, an interaction
+    // SAS 9.4 messages (probe): another variable, an interaction
     // without both main effects (checked before the main effects), a missing
     // mediator main effect.
     const dcols = ds.columns.items;
@@ -575,7 +575,7 @@ pub const Counts = struct { read: usize = 0, used: usize = 0, freq_read: f64 = 0
 /// of the weights (not multiplied by the frequencies).
 /// A missing value drops the observation unless the variable is a CLASS
 /// variable with the MISSING option (p.2382: then it is a valid level; SAS
-/// 9.4 probe 2026-11-29: gm(missing) used 400 of 400, without it 383).
+/// 9.4 probe: gm(missing) used 400 of 400, without it 383).
 fn dropMissing(s: *const Spec, row: []const Value, ci: usize) bool {
     if (!selection.missing(row[ci])) return false;
     if (std.mem.indexOfScalar(usize, s.class, ci)) |k| if (k < s.class_opts.len and s.class_opts[k].missing) return false;
@@ -622,16 +622,16 @@ fn fixed(a: A, x: f64, decimals: usize) ![]const u8 {
     return text;
 }
 /// The D-style estimate / standard error / limit columns. SAS 9.4 reference
-/// (this ticket's listings and the 2026-11-29 probe): four significant digits
+/// (this ticket's listings and the probe): four significant digits
 /// below 1 (0.03432, 0.08810, -0.04688), four decimals in [1, 100) (48.7165,
 /// -30.7615), two decimals in [100, 1000) (167.58, -397.04, -374.60).
 fn dfmt(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
     const ax = @abs(x);
-    // SAS 9.4 probe 2026-11-29: -7.549E-5 prints -0.00008 (width-limited).
+    // SAS 9.4 probe: -7.549E-5 prints -0.00008 (width-limited).
     // ponytail: other values below 0.001 (positive ones, or negatives below
     // 0.000005), |x| >= 1000 and 0 are not verified against SAS.
     if (x < 0 and ax < 0.001 and ax >= 0.000005) return fixed(cx.arena, x, 5);
-    // SAS 9.4 probe 2026-11-29 (STAT-CAUSALMED-003): 1000 <= |x| < 10000
+    // SAS 9.4 probe (STAT-CAUSALMED-003): 1000 <= |x| < 10000
     // prints two decimals (3513.41, -6344.57, -1209.20, 1042.82).
     if (!(ax >= 0.001 and ax < 9999.995)) return gap(cx, 0, "displaying an effect estimate, standard error or limit of {d} (outside 0.001 <= |x| < 10000) is not verified", .{x});
     if (ax >= 99.99995) return fixed(cx.arena, x, 2);
@@ -642,7 +642,7 @@ fn dfmt(cx: proc.ProcCtx, x: f64) diag.Error![]const u8 {
         const r = @round(ax * std.math.pow(f64, 10, @floatFromInt(d))) / std.math.pow(f64, 10, @floatFromInt(d));
         if (r >= lim) d -= 1;
     }
-    // SAS 9.4 probe 2026-11-29: -0.007263 prints -0.00726 (an 8-wide value).
+    // SAS 9.4 probe: -0.007263 prints -0.00726 (an 8-wide value).
     if (x < 0 and d == 6) d = 5;
     return fixed(cx.arena, x, d);
 }
@@ -748,7 +748,7 @@ fn renderProfile(cx: proc.ProcCtx, out: *Out, title: []const u8, name: []const u
 
 /// Start-of-page marker in the listing body: the caller (src/main.zig)
 /// replaces it with a blank line plus the TITLE lines, or removes it when no
-/// title is set. SAS 9.4 (probe 2026-11-29, titled steps) repeats the titles
+/// title is set. SAS 9.4 (probe, titled steps) repeats the titles
 /// at the top of every CAUSALMED page.
 pub const page_mark = "\x0c";
 fn heading(a: A, out: *Out) !void {
@@ -806,7 +806,7 @@ fn renderEffects(cx: proc.ProcCtx, out: *Out, s: *const Spec, ds: *const Dataset
     const v = eff.computeDesign(q, design, mstar, scale);
     const flat = v.flat();
     const se = eff.standardErrorsDesign(q, design, mstar, cov, scale);
-    // Row labels (SAS 9.4 probe 2026-11-29): the Poisson outcome reads
+    // Row labels (SAS 9.4 probe): the Poisson outcome reads
     // "Mean Ratio" / "Excess Mean Ratio"; the normal outcome has seven rows.
     const labels: []const []const u8 = switch (kind) {
         .binary => &eff.summary_labels,
@@ -1065,7 +1065,7 @@ fn outcomeKind(cx: proc.ProcCtx, s: *const Spec, l0: usize) diag.Error!Kind {
     const name = s.input.ds.columns.items[s.outcome].name;
     const link_msg = "The specified link function in the MODEL statement is not currently supported for the distribution family specified.";
     if (classIndex(s, s.outcome) != null) {
-        // SAS 9.4 messages (probe 2026-11-29).
+        // SAS 9.4 messages (probe).
         if (s.dist != null and s.dist.? != .binary) return cx.diags.fail(error.ParseError, l0, "Because you declare {s} as a classification variable in the CLASS statement, the DISTRIBUTION= option you specify must be either BINARY or BINOMIAL.", .{name});
         if (s.link != null and s.link.? == .identity) return gap(cx, l0, "LINK=IDENTITY for a binary outcome is not verified (STAT-CAUSALMED-004)", .{});
         if (s.link != null and s.link.? == .log) return gap(cx, l0, "LINK=LOG for a binary outcome (risk ratio scale) is not implemented (STAT-CAUSALMED-004)", .{});
@@ -1148,7 +1148,7 @@ pub fn fitNormal(a: A, x: []const f64, y: []const f64, n: usize, p: usize, f: []
         for (0..p) |j| e -= x[r * p + j] * b[j];
         sse += f[r] * e * e;
     }
-    // SAS 9.4 probe 2026-11-29: the standard errors match the maximum
+    // SAS 9.4 probe: the standard errors match the maximum
     // likelihood variance SSE / sum f (the CDE SE ratio to the DF version is
     // sqrt((n - p) / n) in both probe models), not SSE / (n - p).
     // ponytail: `vardef_n` false (the documented VARDEF=DF default) still
@@ -1250,7 +1250,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     if (s.pall or s.pmedmod or s.poutcomemod or s.pshort or s.psummary) return gap(cx, l0, "the PALL, PMEDMOD, POUTCOMEMOD, PSHORT and PSUMMARY displays are not implemented (STAT-CAUSALMED-008)", .{});
     // VARDEF= (variances of continuous models), SINGULAR= (rank tolerance)
     // and NAMELEN= (effect names of the parameter tables) do not change the
-    // binary-logit listing (SAS 9.4 probe 2026-11-29: VARDEF=N SINGULAR=1E-10
+    // binary-logit listing (SAS 9.4 probe: VARDEF=N SINGULAR=1E-10
     // NAMELEN=40 gave the default listing).
     if (kind != .binary) {
         if (cols[s.outcome].type != .num) return gap(cx, l0, "a character outcome variable that is not a CLASS variable is not verified", .{});
@@ -1261,7 +1261,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     }
     // Continuous mediator (normal-identity mediator model, p.2388) and
     // continuous treatment (t1/t0 = mean +- 0.5, p.2389): verified against
-    // SAS 9.4 (probe 2026-11-29) with the plain PROC statement only.
+    // SAS 9.4 (probe) with the plain PROC statement only.
     const m_cont = classIndex(&s, s.mediator) == null;
     const t_cont = classIndex(&s, s.treatment) == null;
     if (m_cont or t_cont) {
@@ -1293,7 +1293,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         }
         const counts = select(&s, rows);
         if (counts.used == 0) {
-            // SAS 9.4 (probe 2026-11-29, BY group whose outcome is all
+            // SAS 9.4 (probe, BY group whose outcome is all
             // missing) prints self-contradictory tables (0 outcome levels yet
             // 200 observations used) and then stops with "ERROR: Insufficient
             // memory to complete the CAUSALMED procedure.". That output is not
@@ -1306,7 +1306,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
         for (s.class, 0..) |ci, k| {
             // ORDER= (RORDER= for the outcome, p.2378), then CLASS /DESCENDING;
             // the PROC DESCENDING option reverses the outcome and mediator
-            // again (SAS 9.4 probe 2026-11-29: both listed 1 0, the treatment
+            // again (SAS 9.4 probe: both listed 1 0, the treatment
             // and covariates kept 0 1 / 1 2 3).
             // CLASS ORDER= overrides PROC ORDER=; then DESCENDING (variable or
             // global), then REF= moves the reference level to the end.
@@ -1317,7 +1317,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             // TRUNCATE only changes levels whose formatted value is longer
             // than n characters; that merging is not implemented.
             if (s.class_truncate) |tn| for (lv.levels) |l| if (levelLabel(l).len > tn) return gap(cx, l0, "CLASS TRUNCATE= with a formatted value longer than {d} characters is not implemented", .{tn});
-            // DESCENDING with ORDER=FREQ (SAS 9.4 probes 2026-11-29): ascending
+            // DESCENDING with ORDER=FREQ (SAS 9.4 probes): ascending
             // frequency with tied levels kept in ascending internal order
             // (counts 133/134/133 for 1/2/3 list 1 3 2; four tied levels
             // list 1 2 3 4 with and without DESCENDING).
@@ -1337,7 +1337,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                     for (lv.levels, 0..) |l, j| if (std.mem.eql(u8, levelLabel(l), std.mem.trim(u8, want, " "))) {
                         found = j;
                     };
-                    // SAS 9.4 probe 2026-11-29 (g(ref='9')).
+                    // SAS 9.4 probe (g(ref='9')).
                     if (found == null) return cx.diags.fail(error.ParseError, l0, "Invalid reference value for {s}.", .{cols[ci].name});
                     try moveToEnd(a, &lv, found.?);
                 },
@@ -1352,7 +1352,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
                 continue;
             }
             const lv = class_lv[classIndex(&s, ci).?];
-            // SAS 9.4 (probe 2026-11-29) prints Model Information and Class
+            // SAS 9.4 (probe) prints Model Information and Class
             // Level Information before these errors; only the error is kept.
             const role_name = [_][]const u8{ "response", "mediator", "treatment" };
             if (lv.levels.len > 2) return cx.diags.fail(error.ParseError, l0, "PROC CAUSALMED does not support categorical {s} variable ({s}) with more than 2 class levels.", .{ role_name[k], cols[ci].name });
@@ -1364,7 +1364,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             };
         }
         // Covariate means c0 (p.2387): weighted by FREQ x WEIGHT (SAS 9.4
-        // probe 2026-11-29: unweighted means missed the WEIGHT run in the
+        // probe: unweighted means missed the WEIGHT run in the
         // fourth digit; FREQ*WEIGHT means match every digit).
         // Design: event indicators (first level = event / treatment t1, p.2389),
         // then the covariates (CLASS: reference coding, last level dropped; the
@@ -1510,7 +1510,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
             }
             if (m_cont) {
                 mstar0 = msum / fsum;
-                // SAS 9.4 probe 2026-11-29: the ML variance SSE / n with
+                // SAS 9.4 probe: the ML variance SSE / n with
                 // Var = 2 s2^2 / n matched every token of two binary-outcome
                 // runs; SSE / (n - p) or a fixed s2 did not.
                 design.s2 = sse / fsum;

@@ -6,7 +6,7 @@
    the BUG-sqlconstraints unit tests in src/sql.zig.
    BUG-sqlreportnotgated re-derived this golden: the four `select *` listings
    it used to pin were printed WITH step errors live — a wrong baseline.
-   Oracle (real SAS 9.4, 2026-10-31, /tmp probe dev1-cons3.sas): after the
+   Oracle (real SAS 9.4, /tmp probe dev1-cons3.sas): after the
    duplicate-PK INSERT ERROR the whole PROC SQL step halts ("NOTE: The SAS
    System stopped processing this step because of errors."), the following
    SELECT never runs, and stdout carries NO listing at all (SAS exits 2 by
@@ -18,13 +18,13 @@
    ERROR 22-322 + "ERROR 76-322: Syntax error, statement will be ignored." — so
    as written the fixture could never reach the enforcement path it claims to
    test. The SQL Procedure User's Guide ch.4 p.143 writes a table constraint as
-   `constraint prim_key primary key(state)`; oracle 2026-11-01 (/tmp probes
+   `constraint prim_key primary key(state)`; oracle (/tmp probes
    p1/p2) confirms the bare form errors with the table NOT created and the named
    one logs "NOTE: Table WORK.T2 created". Column-level `not null` / `unique`
    stay UNNAMED below — oracle p3/p4 confirm SAS accepts those unnamed. Both the
    expected stdout (still EMPTY) and the expected return code are unchanged: the
    rewrite restores the intended path rather than changing the outcome. Re-oracled
-   2026-11-01 on the rewritten text — SAS creates PK, inserts one row, refuses the
+   on the rewritten text — SAS creates PK, inserts one row, refuses the
    duplicate ("…do not comply with integrity constraint pk_pk"), halts the step,
    and writes nothing to stdout.
    expect-rc: 1 */

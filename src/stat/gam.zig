@@ -9,7 +9,7 @@
 //! Guide (one-based physical PDF pages): syntax and PROC GAM statement
 //! pp.3296-3298, BY pp.3298-3299, CLASS pp.3299-3300, FREQ p.3300, MODEL
 //! pp.3300-3305, Missing Values p.3307. Messages quoted below were verified
-//! against SAS 9.4 / STAT 15.4 with invented data (batched probe 2026-11-28).
+//! against SAS 9.4 / STAT 15.4 with invented data (batched probe).
 //!
 //! ponytail: no listing yet. Every table of the default listing after the
 //! input summary depends on the backfitting / smoothing-spline fit (default

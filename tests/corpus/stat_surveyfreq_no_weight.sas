@@ -1,7 +1,7 @@
 /* STAT-SURVEYFREQ-001: no WEIGHT statement: every weight is one, the Data Summary has no Sum of
    Weights row and the table no weighted-frequency columns.
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   (batched reference run). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

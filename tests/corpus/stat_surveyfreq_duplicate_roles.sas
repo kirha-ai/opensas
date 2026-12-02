@@ -2,7 +2,7 @@
    all single-cluster design gives missing variances); only the first WEIGHT
    statement is used; the table without ROW.
    Expected listing: real SAS 9.4 / SAS/STAT 15.4 run of this program
-   (batched reference run, 2026-11-28). Data: invented. */
+   (batched reference run). Data: invented. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;
 data survey;

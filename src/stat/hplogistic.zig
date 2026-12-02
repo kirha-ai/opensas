@@ -13,10 +13,10 @@
 //! than NOINT, nested/polynomial effects, multinomial responses, the other
 //! optimization options) is a D-009 gap (rc 2) raised before any listing text.
 //! STAT-HPLOGISTIC-003 (CLASS p.4752, MODEL pp.4753-4760), settled by batched
-//! SAS 9.4 runs (2026-11-29): response options DESCENDING / EVENT= / REF= /
+//! SAS 9.4 runs: response options DESCENDING / EVENT= / REF= /
 //! ORDER=, character responses, NOINT, CLASS*continuous and CLASS*CLASS
 //! interactions, unused CLASS variables and repeated main effects.
-//! Settled by a batched SAS 9.4 run (2026-11-29): a missing FREQ value or one
+//! Settled by a batched SAS 9.4 run: a missing FREQ value or one
 //! below 1 leaves the row read but unused and outside both frequency sums;
 //! an input with no usable observation lists the two HP tables, then
 //! "ERROR: Invalid or missing data." (rc 1), and such a BY group gets no
@@ -1499,8 +1499,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 } else {
                     se[j] = @sqrt(res.cov[c * rank + c]);
                     // A true zero estimate (balanced cells; SAS prints
-                    // residue such as -107E-18) prints as 0 (user decision
-                    // 2026-11-29: exact zeros accepted).
+                    // residue such as -107E-18) prints as 0 (user decision:
+                    // exact zeros accepted).
                     beta[j] = if (@abs(res.beta[c]) < 1e-12 * se[j]) 0 else res.beta[c];
                     c += 1;
                 }
@@ -1729,7 +1729,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             for (ft.names) |nm| nw = @max(nw, nm.len);
             // ponytail: SAS widens the Estimate column by one in its 11-, 12-
             // and 21-row tables with an aliased row, not in 7-, 8-, 9- or
-            // 10-row ones (2026-11-29 batched run: 9 and 10 aliased rows stay
+            // 10-row ones (batched run: 9 and 10 aliased rows stay
             // 8 wide, 11 aliased rows widen), nor in an 11-row table without
             // aliasing. A later run (g|h: 12 aliased rows, at most 6 columns
             // per effect) stays 8 wide: every widened table has an effect of

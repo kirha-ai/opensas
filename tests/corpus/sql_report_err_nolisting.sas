@@ -3,8 +3,8 @@
    Value.missing (a fabricated value) while the ERROR goes to the log — the
    old gate (NOEXEC/NOPRINT only) printed the fabricated table on stdout
    beside the stderr ERROR: a clean-looking listing for a step that failed,
-   the worst failure class for clinical output. Oracle (real SAS 9.4,
-   2026-10-31): this exact program prints NO listing (stdout empty), three
+   the worst failure class for clinical output. Oracle (real SAS 9.4):
+   this exact program prints NO listing (stdout empty), three
    ERROR lines in the log, and the step stops ("NOTE: The SAS System stopped
    processing this step because of errors."); SAS exits 2 by its own rc
    convention, opensas 1 per D-009 (user-program error). The clean SELECT

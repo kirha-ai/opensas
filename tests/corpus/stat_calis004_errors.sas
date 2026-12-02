@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-CALIS-004: a second PVAR statement. SAS (reference run 2026-11-29):
+ * STAT-CALIS-004: a second PVAR statement. SAS (reference run):
  * "ERROR: You cannot use the PVAR statement more than once.", no listing.
  * Invented data.
  */

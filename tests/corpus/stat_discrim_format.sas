@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-DISCRIM-001 close-out 2: formatted CLASS variable (CLASS p.2661) and
  * the remaining roles/Input Data Sets cases. Expected listing: the SAS 9.4
- * output of this program (batched run 2026-11-29), minus the blank line SAS
+ * output of this program (batched run), minus the blank line SAS
  * writes at the top of each page (opensas page convention).
  * F1 FORMAT statement (numeric): levels ordered and shown left-aligned by
  *    formatted value. F2 a grouping format merges levels 1 and 2. F3 a

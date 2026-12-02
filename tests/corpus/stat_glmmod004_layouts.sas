@@ -17,7 +17,7 @@
  * length, WORDS. 10, BEST. 12, DATE. 7, COMMA. 6, DOLLAR. 6, Z. 1, F. 1,
  * PERCENT. 6, E. 12, YYMMDD. 8 (the SAS run wrote k1-k12 as a list in
  * CLASS/MODEL; spelled out here). Expected listing: nine SAS 9.4 (SAS/STAT 15.4) runs of exactly these
- * steps, 2026-11-29, compared token by token (whitespace-normalised).
+ * steps, compared token by token (whitespace-normalised).
  * Invented data.
  */
 options nodate nonumber nocenter linesize=120 pagesize=max;

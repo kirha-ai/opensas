@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-GAM-001: SAS 9.4 / STAT 15.4 (verified 2026-11-28 with these invented
+ * STAT-GAM-001: SAS 9.4 / STAT 15.4 (verified with these invented
  * rows): when every observation has a missing response (Missing Values,
  * p.3307) the step fails with "Not enough observations in the input data
  * set." and prints nothing.

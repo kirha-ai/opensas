@@ -101,7 +101,7 @@ fn lastMessage(d: *diag.Diagnostics, sev: diag.Severity) []const u8 {
     return "";
 }
 
-// Error texts are the SAS 9.4 log lines of the 2026-11-29 reference runs
+// Error texts are the SAS 9.4 log lines of the reference runs
 // (invented data); parameter names follow pp.1728-1729 and those runs.
 test "STAT-CALIS-006 MODEL statement and PATH parameter names" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -160,7 +160,7 @@ test "STAT-CALIS-006 MODEL statement and PATH parameter names" {
 }
 
 // PVAR/PCOV parameter layout (pp.1638-1643) as in the SAS 9.4 reference
-// runs of 2026-11-29: names, Optimization Start order, table rows.
+// runs: names, Optimization Start order, table rows.
 test "STAT-CALIS-004 PVAR and PCOV parameter layout" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

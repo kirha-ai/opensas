@@ -5,7 +5,7 @@
    (`put n 3. n` is `  55`). A blank character value is one blank. An array
    element takes a format like a variable (`put r[i] 8.;` printed `2 8`).
    A held line (trailing @) continues by the same rule.
-   Expected lines are the SAS 9.4 log (run of 2026-12-02). */
+   Expected lines are the SAS 9.4 log. */
 data _null_; length a $2 c $4 e $3; a='ab'; c='xy'; e=' '; n=5; m=.; d='01jan2020'd;
  array r[3] (1 2 3); array q[2] $3 ('p' 'qq'); i=2;
  put '01|' a n 8. '|';

@@ -3,7 +3,7 @@
    argument is a number when it evaluates to one. opensas used to pass every
    non-number through as text, so `%sysfunc(ifc(2=2,yes,no))` was `no` with
    only a conversion NOTE.
-   Every expected value is from SAS 9.4 (runs of 2026-12-02). */
+   Every expected value is from SAS 9.4. */
 %let e=;
 data _null_;
   put "01 [%sysfunc(ifc(2=2,yes,no))] [%sysfunc(ifc(2=3,yes,no))] [%sysfunc(ifn(2=2,10,20))] [%sysfunc(ifn(1+1,10,20))]";

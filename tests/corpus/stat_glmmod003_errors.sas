@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-GLMMOD-003: invalid MODEL statements, each a visible ERROR with no
- * listing (messages as SAS 9.4 words them, live run 2026-11-28): a character
+ * listing (messages as SAS 9.4 words them, live run): a character
  * non-CLASS effect, a continuous nesting variable, a MODEL without "=", an
  * unknown MODEL option, a character dependent. Invented data.
  */

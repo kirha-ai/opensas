@@ -1,6 +1,6 @@
 /* STAT-POWER-001 / STAT-POWER-002: valid SAS 9.4 that opensas does not implement.
    Every step must fail visibly and print no listing (SAS behaviour from the
-   runs of 2026-11-29 is noted per group).
+   runs is noted per group).
    expect-rc: 2 (each step is a recognized, unimplemented feature) */
 options nosyntaxcheck;
 /* 1: PLOT statement and graph (STAT-POWER-017) */

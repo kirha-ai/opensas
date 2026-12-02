@@ -5,7 +5,7 @@
    executor flush, which happens AFTER a following %MACRO in the same chunk has
    already compiled.
 
-   Oracle probes (real SAS 9.4, 2026-11-01):
+   Oracle probes (real SAS 9.4):
      - `%let mode=all; options mcompilenote=&mode; %macro q; %put hello; %mend
        q; %q` logs "NOTE: The macro Q completed compilation without errors."
        BEFORE `hello` (ch.20 p.454). Log-only, so it rides along here and is

@@ -9,7 +9,7 @@
    it fetched.
 
    SAS 9.4 rules, every line of the expected output taken from a real SAS 9.4 run
-   of this file (2026-11-30):
+   of this file:
      :v [TRIMMED]                      first row; PADDED (BEST8. / the column
                                        format / the character length) unless TRIMMED
      :v1-:vn | :v1- [NOTRIM]           one row per variable, trimmed unless NOTRIM;

@@ -2,7 +2,7 @@
  * effects, incomplete blocks (Model capped at the corrected total), INT with
  * nesting, character REF=, INTERCEPT, nested bar operands, saturated three-way,
  * CLASS-missing rows dropped. Invented data; tokens checked in order against a
- * SAS 9.4 run of this program (2026-11-28). */
+ * SAS 9.4 run of this program. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;
 data n; input A B C y x @@; datalines;

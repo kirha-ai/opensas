@@ -1,6 +1,6 @@
 //! STAT-HPQUANTSELECT-001 permanent tests. Error wordings, the repeated
 //! ALPHA= rule and the NAMELEN= range come from a batched SAS 9.4 probe
-//! (2026-11-28) of invented data; defaults come from the chapter (pp.4985-
+//! of invented data; defaults come from the chapter (pp.4985-
 //! 4995). No test reads tests/STAT15.4-oracle/.
 const std = @import("std");
 const hpqs = @import("hpquantselect.zig");

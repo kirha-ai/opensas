@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-CAUSALMED-003: SAS 9.4 (verified 2026-11-29): the mediator variable
+ * STAT-CAUSALMED-003: SAS 9.4 (verified): the mediator variable
  * in the COVAR statement is a user error ("You cannot specify the mediator
  * variable, me, in the COVAR statement.") with no output. Invented data.
  */

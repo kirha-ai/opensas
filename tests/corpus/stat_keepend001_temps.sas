@@ -1,7 +1,7 @@
 /* STAT-KEEPEND-001: KEEP, KEEP=, RENAME and RENAME= naming DATA step
  * temporaries (SET END=/IN=/NOBS=/POINT=, MERGE and UPDATE IN=, FIRST./LAST.,
  * _N_/_ERROR_). Listing and log counts come from one SAS 9.4 run of this
- * program (2026-11-29): a temporary is never written, even when KEEP names it
+ * program: a temporary is never written, even when KEEP names it
  * or the step assigns it; the KEEP statement is silent, while an output KEEP=
  * or a RENAME (statement or option) of a temporary warns "has never been
  * referenced". opensas prints the message without the final period.

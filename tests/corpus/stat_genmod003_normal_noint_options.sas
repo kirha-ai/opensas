@@ -2,7 +2,7 @@
    (Lagrange row "."), CLASS DESCENDING, REF='level' and MISSING (blank
    levels). Data: published SAS/STAT Example 51.1 (drug data).
    Every expected table is the SAS 9.4 (SAS/STAT 15.4) listing of these same
-   steps, captured 2026-11-29 with real SAS; only the blank line SAS writes at
+   steps, captured with real SAS; only the blank line SAS writes at
    each new page is not reproduced. Nothing is regenerated from opensas. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;

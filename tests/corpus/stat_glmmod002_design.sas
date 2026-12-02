@@ -14,7 +14,7 @@
  * Then the Design Points precision convention: each column gets the w.d
  * format whose d is the most decimals any value asks for (exact, but at most
  * three significant digits) and whose w is the widest value; w > 8 gives E8.2.
- * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of these steps, 2026-11-28,
+ * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of these steps,
  * compared token by token (whitespace-normalised). Invented data.
  */
 options nodate nonumber nocenter linesize=200 pagesize=max;

@@ -1,5 +1,5 @@
 //! STAT-CENTER-001: OPTIONS CENTER (the SAS default) for procedure listings.
-//! Rules from batched SAS 9.4 runs (2026-11-29, invented data; PROC CANCORR,
+//! Rules from batched SAS 9.4 runs (invented data; PROC CANCORR,
 //! SURVEYFREQ, NLIN and PRINT at LINESIZE=100, 101, 132, 171, 200, with and
 //! without NOCENTER), never from opensas output:
 //! - every TITLE line starts at floor((LINESIZE - length) / 2);
@@ -65,7 +65,7 @@ pub const Layout = struct {
 };
 
 /// Statistical procedures whose listing does not yet place its blocks under
-/// OPTIONS CENTER (surveyed 2026-11-29: every SAS/STAT procedure opensas
+/// OPTIONS CENTER (surveyed: every SAS/STAT procedure opensas
 /// dispatches except HPNLMOD, which honours CENTER and LINESIZE).
 const nocenter_only = [_][]const u8{
     "aceclus",    "adaptivereg", "anova",       "bchoice",        "bglimm",        "boxplot",     "calis",

@@ -1,7 +1,7 @@
 //! STAT-SPP-001 permanent checks: PROC SPP declarations, user errors and
 //! loud boundaries (S154 ch.114, physical pp.9391-9398, 9404-9410). Data are
 //! invented; every error text and listing value below was produced by SAS
-//! 9.4 on the same program (batched runs, 2026-11-28), and the quadrat
+//! 9.4 on the same program (batched runs), and the quadrat
 //! statistics are also hand-derived in the comments.
 const std = @import("std");
 const t = std.testing;

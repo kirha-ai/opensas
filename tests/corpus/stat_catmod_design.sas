@@ -4,7 +4,7 @@
    nested effect under maximum likelihood, and MODEL / DESIGN under maximum
    likelihood with 1, 2 and 3 response functions per population (only the
    shared submatrix is shown, p. 2226). Expected listing: SAS 9.4 reference
-   runs of this program (2026-11-28). Data: invented (t, f4), the guide's
+   runs of this program. Data: invented (t, f4), the guide's
    Getting Started cold and school data (colds, school; c2 is colds with
    periods 0 and 1 only). */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;

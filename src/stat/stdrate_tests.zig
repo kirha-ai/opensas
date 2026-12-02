@@ -212,7 +212,7 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         .{ head ++ body ++ " / stats(cl=gamma);", 1 },
         .{ head ++ body ++ "; by nosuch;", 1 },
         .{ head ++ body ++ "; bogus age;", 1 },
-        // SAS 9.4 reference runs (2026-11-29): REFDATA= options act on the
+        // SAS 9.4 reference runs: REFDATA= options act on the
         // reference, so `old` has no reference total (ERROR); a second STRATA
         // statement adds its variables, and `b` is not in the reference.
         .{ "proc stdrate data=study refdata=reference(obs=1) method=direct" ++ body ++ ";", 1 },
@@ -252,7 +252,7 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         };
         try expectEqual(@as(usize, 0), result.out.len);
     }
-    // Declarations settled by SAS 9.4 reference runs (2026-11-28): each
+    // Declarations settled by SAS 9.4 reference runs: each
     // runs and prints both tables (rc 0, or rc 1 after a WARNING), or is the
     // documented ERROR (rc 1, no listing).
     for ([_]Case{
@@ -269,7 +269,7 @@ test "STAT-STDRATE-001 invalid declarations are user errors and unimplemented on
         .{ head ++ "; population event=event total=total; population event=event total=total; reference total=total; strata age;", 1 },
         .{ head ++ body ++ "; where grp = 'A';", 1 }, // WHERE variable absent from REFDATA=
         .{ "proc stdrate data=study(where=(age='young')) refdata=reference method=direct" ++ body ++ ";", 1 }, // DATA= options; WARNING for `old`
-        // SAS 9.4 reference runs (2026-11-29).
+        // SAS 9.4 reference runs.
         .{ head ++ body ++ " / order=formatted;", 0 },
         .{ head ++ body ++ "; by n;", 0 }, // BY variable also in REFDATA=: matched groups
         .{ head ++ body ++ "; by n notsorted;", 0 },
@@ -440,7 +440,7 @@ test "STAT-STDRATE-001 close-out ERROR and WARNING texts match SAS" {
     defer fx.arena.deinit();
     try fx.init(closeout);
     const roles = " method=direct stat=rate; population event=event total=total; reference total=total;";
-    // SAS 9.4 reference runs (2026-11-29), each logging exactly these lines
+    // SAS 9.4 reference runs, each logging exactly these lines
     // and printing no listing.
     const Case = struct { []const u8, []const []const u8 };
     for ([_]Case{
@@ -479,7 +479,7 @@ test "STAT-STDRATE-001 close-out 3 ERROR and WARNING texts match SAS" {
     defer fx.arena.deinit();
     try fx.init(closeout);
     const roles = " method=direct stat=rate; population event=event total=total; reference total=total;";
-    // SAS 9.4 reference runs R02, B01 and B04 (2026-11-29, invented data),
+    // SAS 9.4 reference runs R02, B01 and B04 (invented data),
     // each logging exactly these lines and printing no listing.
     const Case = struct { []const u8, []const []const u8 };
     for ([_]Case{

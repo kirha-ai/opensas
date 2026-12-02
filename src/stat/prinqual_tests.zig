@@ -338,7 +338,7 @@ test "STAT-PRINQUAL-001 invalid input is a user error and unimplemented valid sy
     }
 }
 
-/// Invented data of a SAS 9.4 probe run (2026-11-28): columns g x y z f w id.
+/// Invented data of a SAS 9.4 probe run: columns g x y z f w id.
 fn buildProbe(a: A, lib: *Library) !void {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, "p");

@@ -5,7 +5,7 @@
      WARNING 11-12: SAS option MACRO is valid only at startup of the SAS
      System or startup of a SAS process. The SAS option is ignored.
    (BLOTKEYWORDS draws the same shape, WARNING 30-12) and the run continues
-   with the macro facility still on — oracle probes 2026-10-31 (`options
+   with the macro facility still on — oracle probes (`options
    nomacro;` then a step: warning, step ran, macro still expanding). opensas
    honours that exact shape: warn, ignore, keep expanding. NOT a D-018 rc-2
    gap — real SAS ignores the runtime form too, so there is no unimplemented

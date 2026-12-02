@@ -5,8 +5,8 @@
  * table per cyclic model (case-insensitively alphabetically first node on
  * a cycle, first such successor leading back; mixed-case steps E01-E07),
  * then one error per cyclic model and no
- * adjustment sets. Expected listing: SAS 9.4 reference run of these steps
- * (2026-11-28). Invented graphs.
+ * adjustment sets. Expected listing: SAS 9.4 reference run of these steps.
+ * Invented graphs.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 title 'C01'; proc causalgraph; model 'A' B ==> C ==> A ==> B; identify A ==> C; run;

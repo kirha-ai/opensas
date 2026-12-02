@@ -1,7 +1,7 @@
 /* BUG-flowovercolumn + NOTE-flowovernote (Language Reference: Concepts p.171):
    FLOWOVER — the DEFAULT short-record mode — flows for LIST input when a
    DATALINES record runs out of values. STAT-INPUT-001 corrected the COLUMN and
-   FORMATTED cases with real SAS 9.4 (2026-11-29): DATALINES records are
+   FORMATTED cases with real SAS 9.4: DATALINES records are
    80-column card images, so `b $ 3-4` / `b $2.` past the text of `AB` read
    BLANKS from the padding — no new line, two observations (n=1 b blank, n=2
    reads CDEFGH: b=EF). The earlier expected flowed (one observation, b=EF /

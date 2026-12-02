@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: FORMAT statement and attached formats on
  * categorical variables (physical p.9924). Invented data. Expected listing:
- * SAS 9.4 output of this exact program (2026-11-29; blank lines at step
+ * SAS 9.4 output of this exact program (blank lines at step
  * boundaries dropped). Levels are formatted values (a grouping format
  * merges values), in internal-value order (one two many).
  */

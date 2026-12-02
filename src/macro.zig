@@ -329,7 +329,7 @@ const State = struct {
     mlogic: bool = false,
     /// MREPLACE | NOMREPLACE (Macro Ref ch.20 p.478, default MREPLACE):
     /// NOMREPLACE refuses to REDEFINE an already-compiled macro — the original
-    /// definition stays in effect (oracle probe 2026-10-31: the second `%macro`
+    /// definition stays in effect (oracle probe: the second `%macro`
     /// ERRORs, a following invocation runs the FIRST body).
     mreplace: bool = true,
     /// MCOMPILENOTE= NONE | NOAUTOCALL | ALL (ch.20 p.454, default NONE): NOTE
@@ -2452,8 +2452,8 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
         st.returning = true;
     };
     // GAP-sysfuncmore: SAS writes the line all the same, after the ERROR,
-    // with the failed call resolved to its error value (2026-12-02:
-    // `%put A=[%eval(3.5)];` logs the ERROR then `A=[]`). So the line joins
+    // with the failed call resolved to its error value
+    // (`%put A=[%eval(3.5)];` logs the ERROR then `A=[]`). So the line joins
     // the diagnostics here, where it renders in order after its ERROR.
     var own_error = false;
     for (st.diags.list.items[diags_before..]) |d| {
@@ -2755,7 +2755,7 @@ fn handleMacro(st: *State, src: []const u8, from: usize) Error!usize {
     //
     // NOMREPLACE (ch.20 p.478, GAP-macrooptfamily): redefining an
     // already-compiled macro is REFUSED — SAS's own wording, oracle probe
-    // 2026-10-31 ("ERROR: The macro M1 will not be compiled because the
+    // ("ERROR: The macro M1 will not be compiled because the
     // NOMREPLACE option is set.  Source code will be discarded until a
     // corresponding %MEND statement is encountered.") — the ORIGINAL definition
     // stays in effect and execution continues (macroErr = recoverable, so a
@@ -3638,21 +3638,21 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     // every other function gets blanks stripped per arg (SAS strips unquoted
     // argument blanks — and keyword args like attrn's attr-name need it).
     // GAP-sysfuncmore: stripped BEFORE unmasking, so a blank quoted by %str
-    // stays: SAS 9.4 (2026-12-02) `%sysfunc(scan(a+b c+d,2,%str( )))` is c+d,
+    // stays: SAS 9.4 `%sysfunc(scan(a+b c+d,2,%str( )))` is c+d,
     // `%sysfunc(upcase(%str( ab )))` is ` AB `, `%sysfunc(length(%str( ab )))`
     // is 4 while `%sysfunc(length( ab ))` is 2.
     if (!wsSignificant(fname)) for (fargs.items) |*arg| {
         arg.* = std.mem.trim(u8, arg.*, " \t");
     };
     for (fargs.items) |*arg| arg.* = try unmaskTriggers(st.a, arg.*);
-    // Functions SAS does not allow through %SYSFUNC (runs of 2026-12-02).
+    // Functions SAS does not allow through %SYSFUNC.
     if (sysfuncForbidden(fname)) |yield| {
         try st.diags.macroErr(0, "The function {s} referenced by %SYSFUNC, %QSYSFUNC, or %SYSCALL cannot be used within the MACRO function/call-routine interfaces.", .{try upperDup(st.a, fname)});
         try out.appendSlice(st.a, yield);
         return pa.end;
     }
     // PUT, INPUT and SYMPUT do not exist for %SYSFUNC (PUTN/PUTC, INPUTN/
-    // INPUTC and %LET stand in): SAS 9.4 (2026-12-02) reports them as not
+    // INPUTC and %LET stand in): SAS 9.4 reports them as not
     // found and the call yields nothing.
     inline for (.{ "put", "input", "symput" }) |f| if (eqi(fname, f)) {
         try st.diags.macroErr(0, "The {s} function referenced in the %SYSFUNC or %QSYSFUNC macro function is not found.", .{try upperDup(st.a, fname)});
@@ -3735,7 +3735,7 @@ fn sysfuncForbidden(fname: []const u8) ?[]const u8 {
 }
 
 /// %SYSFUNC applies an output format at the format's DEFAULT width when none
-/// is written, not at the value's length: SAS 9.4 (2026-12-02)
+/// is written, not at the value's length: SAS 9.4
 /// `%sysfunc(ifc(1,yes,no),$upcase.)` is `YES     `, a 12-character value
 /// under `$upcase.` is cut to 8, `$quote.` gives `"abc"   `, and `$.`,
 /// `$revers.`, `$reverj.` give one character; `$char.` keeps the value.
@@ -3920,7 +3920,7 @@ fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []cons
     }
     // BUG-badaritywrongtype: dispatch now aborts the DATA step on a wrong-arity
     // call, but the %SYSFUNC boundary must keep real SAS's macro semantics —
-    // SAS 9.4 reference (2026-10-31): `%put x=%sysfunc(abs(1,2));` logs "ERROR: The
+    // SAS 9.4 reference: `%put x=%sysfunc(abs(1,2));` logs "ERROR: The
     // function ABS referenced by the %SYSFUNC or %QSYSFUNC macro function has
     // too many arguments." and STILL runs later steps (`data _null_; put
     // 'stepran';` printed, rc 2). So the swallow stays, but the hard step error
@@ -3979,7 +3979,7 @@ fn handleSysevalf(st: *State, src: []const u8, from: usize, out: *std.ArrayList(
         return pa.end;
     }
     // GAP-sysfuncmore: one evaluator for %SYSEVALF and %SYSFUNC numeric
-    // arguments (sysfunc_args.zig). SAS 9.4 runs of 2026-12-02 for everything
+    // arguments (sysfunc_args.zig). SAS 9.4 runs for everything
     // below. An operand that stands alone comes back as written
     // (`%sysevalf(1e-7)` is 1e-7, `%sysevalf(005.50)` is 005.50).
     const expr = std.mem.trim(u8, try unmaskTriggers(st.a, resolved), " \t\r\n");
@@ -4515,7 +4515,7 @@ fn handleEval(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8))
     }
     const resolved = try resolveText(st, src[cs..i]);
     // GAP-sysfuncmore: a %EVAL that raises an ERROR resolves to nothing, not
-    // 0 (SAS 9.4, 2026-12-02: `%put A=[%eval(3.5)];` is `A=[]`, likewise
+    // 0 (SAS 9.4: `%put A=[%eval(3.5)];` is `A=[]`, likewise
     // `%eval(abc+1)` and `%eval(1/0)`).
     const errs_before = st.diags.list.items.len;
     const value = try evalResolvedInt(st, resolved);
@@ -5616,8 +5616,8 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // MCOMPILENOTE=&mode — the ticket's repro. Oracle (real SAS 9.4, probe
-    // 2026-11-01): `%let mode=all; options mcompilenote=&mode; %macro q; %put
+    // MCOMPILENOTE=&mode — the ticket's repro. Oracle (real SAS 9.4, probe):
+    // `%let mode=all; options mcompilenote=&mode; %macro q; %put
     // hello; %mend q; %q` logs "NOTE: The macro Q completed compilation without
     // errors." BEFORE `hello`. Before the fix the value only reached main.zig's
     // flush-time handleGlobal, i.e. AFTER %macro Q had already compiled, so the
@@ -5654,7 +5654,7 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
         );
     }
     // BUG-macrooptescapedquotealias: a word after a SAS doubled-quote escape
-    // is still option VALUE text, not a new option. Oracle probe 2026-11-01:
+    // is still option VALUE text, not a new option. Oracle probe:
     // `options sysparm="a""nomreplace";` does not set NOMREPLACE.
     {
         var d = diag.Diagnostics.init(a);
@@ -5679,7 +5679,7 @@ test "BUG-mcompilenotevarlate: a MACRO-VARIABLE-valued ch.20 option takes effect
     }
     // NOMREPLACE through `options &rep;` — the SAME timing, on another family
     // member: the refusal must fire for the NEXT %macro in the chunk, and the
-    // ORIGINAL body must still answer the call. Oracle probe 2026-11-01 logs the
+    // ORIGINAL body must still answer the call. Oracle probe logs the
     // ERROR between the two definitions and runs the first body.
     {
         var d = diag.Diagnostics.init(a);
@@ -6340,7 +6340,7 @@ test "QA-tick377-F3: an operator %sysevalf cannot evaluate is LOUD, never silent
 }
 
 test "GAP-sysfuncmore: %sysevalf shares the %sysfunc evaluator" {
-    // Every expected value is from SAS 9.4 runs of 2026-12-02.
+    // Every expected value is from SAS 9.4 runs.
     try expectExpand("%sysevalf(1.5 and 2.5)|%sysevalf(2>1 and 3>4)|%sysevalf(not 0)|%sysevalf(a=a)|%sysevalf(a<b)", "1|0|1|1|1");
     try expectExpand("%sysevalf(1/3)|%sysevalf(2/3)|%sysevalf(-1/3)|%sysevalf(1000/3)", "0.33333333333333|0.66666666666666|-0.33333333333333|333.333333333333");
     try expectExpand("%sysevalf(1e15/3)|%sysevalf(1e16/3)|%sysevalf(1e20/3)|%sysevalf(2**70)", "333333333333333|3333333333333334|33333333333333331968|1180591620717411303424");
@@ -7025,7 +7025,7 @@ test "GAP-sysfuncmore: %sysfunc leftovers — PUT/INPUT not found, unknown funct
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // SAS 9.4 (2026-12-02): [%sysfunc(put(1,8.))] is [] with this ERROR.
+    // SAS 9.4: [%sysfunc(put(1,8.))] is [] with this ERROR.
     var d1 = diag.Diagnostics.init(a);
     try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(put(1,8.))]", &d1));
     try std.testing.expectEqualStrings("ERROR: The PUT function referenced in the %SYSFUNC or %QSYSFUNC macro function is not found.\n", try d1.render());
@@ -7044,7 +7044,7 @@ test "GAP-sysfuncmore: %sysfunc leftovers — PUT/INPUT not found, unknown funct
 
 test "GAP-sysfuncmore: a %put whose own resolution ERRORs prints its line after the ERROR" {
     // Was NOTE-puttevalpartial (line suppressed because it rendered AHEAD of
-    // the ERROR with a substituted 0). SAS 9.4 (2026-12-02) writes the ERROR,
+    // the ERROR with a substituted 0). SAS 9.4 writes the ERROR,
     // then the line with the failed %EVAL resolved to nothing: `A=`.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

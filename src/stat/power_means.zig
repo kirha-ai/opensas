@@ -72,7 +72,7 @@ pub const Design = struct {
     pub fn sampleSize(d: Design, target: f64) solver.Result {
         // SAS 9.4 searches fractional totals down to 0.9 error degrees of
         // freedom: a huge effect reports Fractional N Total 1.900000 (one
-        // sample) or 2.900000 (two samples) (2026-11-29 runs). A target met
+        // sample) or 2.900000 (two samples). A target met
         // at this bound is `target_below_range` with x at the bound.
         const minimum: f64 = if (d.kind == .one_sample) 1.9 else 2.9;
         if (!d.valid() or !std.math.isFinite(target) or target <= 0 or target >= 1) return .{ .status = .invalid_input, .x = minimum, .value = std.math.nan(f64), .lower = minimum, .upper = minimum, .iterations = 0 };
@@ -211,7 +211,7 @@ test "STAT-POWER-002 small unequal-allocation and one-sample cases agree with in
     // noncentral F series: condition on the chi variate and integrate two
     // normal tails (conditionalPower). SAS 9.4 prints 0.537 for
     // twosamplemeans meandiff=2 stddev=1 groupweights=(1 3) ntotal=8 and
-    // 0.179 for onesamplemeans mean=1 stddev=1 ntotal=3 (2026-11-29 run).
+    // 0.179 for onesamplemeans mean=1 stddev=1 ntotal=3.
     const Case = struct { d: Design, n: f64, printed: f64 };
     for ([_]Case{
         .{ .d = .{ .difference = 2, .sigma = 1, .weight1 = 0.25, .multiple = 4 }, .n = 8, .printed = 0.537 },

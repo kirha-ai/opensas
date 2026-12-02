@@ -1,5 +1,5 @@
 /* STAT-GENMOD-001 close-out: an input emptied by OBS= / FIRSTOBS=.
-   SAS 9.4 (SAS/STAT 15.4), batched run 2026-11-29: DATA=NOR(OBS=0),
+   SAS 9.4 (SAS/STAT 15.4), batched run: DATA=NOR(OBS=0),
    DATA=NOR(FIRSTOBS=20) (16 rows; first "WARNING: FIRSTOBS option > number
    of observations in WORK.NOR.") and OPTIONS OBS=0 each log
    "NOTE: No observations in data set WORK.NOR.", print nothing and leave the

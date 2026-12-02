@@ -1,6 +1,6 @@
 # corpus assertions
 # Listing re-pinned line by line from a SAS 9.4 run of this exact program
-# (STAT-CORRPRINT-001, 2026-11-29).
+# (STAT-CORRPRINT-001).
 stderr-count 0 WARNING:
 next The CORR Procedure
 next 2 Variables: x y

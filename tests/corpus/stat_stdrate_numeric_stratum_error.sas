@@ -1,5 +1,5 @@
 /* expect-rc: 1
- * STAT-STDRATE-001: SAS 9.4 reference run (2026-11-28) logs
+ * STAT-STDRATE-001: SAS 9.4 reference run logs
  * "ERROR: The reference total is missing in the stratum n=               3." and prints no listing. Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;

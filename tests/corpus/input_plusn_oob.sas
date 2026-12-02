@@ -22,7 +22,7 @@
    flow2: `a +99 b` on "12 34" / "88"           → a=12, b=88 (flowed).
    ctrl: `a +2 b` on "1  22" (in range)          → a=1, b=2 (normal skip).
    STAT-INPUT-001 corrected ctrl: list input leaves the pointer one column PAST
-   the delimiter (col 3), +2 → col 5, so b reads "2" — real SAS 9.4 2026-11-29
+   the delimiter (col 3), +2 → col 5, so b reads "2" — real SAS 9.4
    prints a=1 b=2 with COLUMN= 7; the earlier expected b=22 had the pointer ON
    the delimiter. */
 data oob1;

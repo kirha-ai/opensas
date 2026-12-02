@@ -1,6 +1,6 @@
 //! STAT-ODSSEL-001: ODS SELECT/EXCLUDE routing of the PROC GENMOD listing.
 //! The renderers mark where each output object starts; `apply` keeps the
-//! accepted objects. Rules from real SAS 9.4 runs (2026-11-29, invented data):
+//! accepted objects. Rules from real SAS 9.4 runs (invented data):
 //! the procedure title prints once before the first kept object, kept objects
 //! are concatenated with their usual two blank lines between them, and the
 //! listing ends right after the last kept object's last line. Object names are

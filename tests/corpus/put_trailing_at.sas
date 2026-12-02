@@ -1,7 +1,7 @@
 /* GAP-puttrailingat: a trailing @ (or @@) keeps the output line open for the
    next PUT; the line ends at the next PUT without a hold or at the end of
    the step. It failed loud before. Expected lines are the SAS 9.4 log and
-   listing (runs of 2026-12-02); `@` and `@@` behave alike, across
+   listing; `@` and `@@` behave alike, across
    iterations too. */
 data a; n=1; output; n=2; output; run;
 data _null_; x=1; y=2;

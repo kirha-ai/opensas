@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-HPLOGISTIC-001: an empty input, an input whose every FREQ value is
  * below 1, and a middle BY group with no usable observation. SAS 9.4
- * (batched run 2026-11-29) lists the two HP tables then
+ * (batched run) lists the two HP tables then
  * "ERROR: Invalid or missing data."; the empty BY group gets no page and the
  * other groups are analyzed. Invented data; expected = that SAS listing with
  * "Number of Threads" 1 for the machine-specific 2 (STAT-HP-002).

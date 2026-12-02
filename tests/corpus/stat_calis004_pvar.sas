@@ -5,10 +5,10 @@
  * come first in the variance table and the Optimization Start order, PCOV
  * pairs keep their written Var1/Var2 order; the _Add NOTE appears only
  * for a table with an _Add row. Expected listing = SAS 9.4 / SAS/STAT 15.4
- * run of this program (2026-11-29), except the Optimization Start
+ * run of this program, except the Optimization Start
  * gradients and Max Abs Gradient Element, where SAS prints rounding
  * residue (about 1E-15) of a true zero and opensas the exact 0 (accepted,
- * user decision 2026-11-29). Invented data.
+ * user decision). Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 data s;

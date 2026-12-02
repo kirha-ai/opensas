@@ -1,5 +1,5 @@
 /* expect-rc: 1
-   STAT-CATMOD-003 DIRECT user errors (SAS reference run, 2026-11-28; SAS
+   STAT-CATMOD-003 DIRECT user errors (SAS reference run; SAS
    prints no listing for any of them): a character DIRECT variable is
    "Variable a in list does not match type prescribed for this list.", an
    unknown one "Variable NOSUCH not found.", and a DIRECT after the MODEL

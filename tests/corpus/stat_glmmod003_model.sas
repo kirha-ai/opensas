@@ -4,7 +4,7 @@
  * intercept-only and NOINT-without-effects designs, a CLASS response,
  * nested, continuous-nesting and @2 bar effects (S154 pp.4238-4240, GLM pp.4095-4097).
  * Expected listing: SAS 9.4 (SAS/STAT 15.4) run of these steps (same data and statements),
- * 2026-11-28, compared token by token (whitespace-normalised). Invented data.
+ * compared token by token (whitespace-normalised). Invented data.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title;

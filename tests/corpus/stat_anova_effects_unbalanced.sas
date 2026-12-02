@@ -1,7 +1,7 @@
 /* STAT-ANOVA-003: unbalanced one-way (no warning) and two-way models with two
  * responses (one WARNING per step, SS from cell totals); numeric REF= level and
  * global REF=FIRST with a per-variable override. Invented data; tokens checked
- * in order against SAS 9.4 runs of this program (2026-11-28); last two steps:
+ * in order against SAS 9.4 runs of this program; last two steps:
  * one-level CLASS effects (DF 0, `.` tests). */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 ods graphics off;

@@ -1,6 +1,6 @@
 /* STAT-GENMOD-001 close-out: FIRSTOBS= greater than OBS= on DATA=.
    expect-rc: 1
-   SAS 9.4 (SAS/STAT 15.4), batched run 2026-11-29: the log gets
+   SAS 9.4 (SAS/STAT 15.4), batched run: the log gets
    "ERROR: FIRSTOBS option > OBS option - no data to read from file WORK.NOR."
    and "ERROR: No data set open to look up variables."; nothing is printed.
    Data: the published Getting Started Normal data. */

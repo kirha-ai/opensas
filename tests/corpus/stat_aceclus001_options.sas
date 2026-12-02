@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * STAT-ACECLUS-001: PREFIX=, CONVERGE=, MAXITER= and the unlabeled listing
  * layout on SASHELP.IRIS (public data), checked token for token against a
- * batched SAS 9.4 run (2026-11-28): Converge 0.0100, three iterations then
+ * batched SAS 9.4 run: Converge 0.0100, three iterations then
  * "WARNING: Iteration limit exceeded.", per-column coefficient decimals
  * (0.03993, -10.8172), canonical names abc1-abc4; without labels the Label
  * columns are omitted.

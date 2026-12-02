@@ -5,7 +5,7 @@
  * repeated ID statements. Each step then fails as the D-009 gap for the fit
  * (STAT-HPQUANTSELECT-002), so only the first BY group is listed.
  * Invented data; expected listing verified against a SAS 9.4 run of the same
- * program (2026-11-28); Number of Threads is opensas's truthful 1.
+ * program; Number of Threads is opensas's truthful 1.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 data d;

@@ -347,7 +347,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         try rows.append(a, row);
     }
 
-    // SAS 9.4 (2026-11-29 run): a forward one-sided scenario against its
+    // SAS 9.4: a forward one-sided scenario against its
     // effect prints the power plus this WARNING (rc 1).
     if (!solving and s.kind == .onecorr and ((fz.sides == .upper and rho < fz.rho0) or (fz.sides == .lower and rho > fz.rho0)))
         try cx.diags.warnStatus(s.line, "The effect is in the opposite direction from the alternative hypothesis in one of the scenarios in the output table.", .{});
@@ -373,7 +373,7 @@ pub fn evaluate(cx: proc.ProcCtx, s: Statement) diag.Error![]const u8 {
         }
     } else if (s.dist_t) {
         try out.appendSlice(a, "t Test for Pearson Correlation\n\nFixed Scenario Elements\n\nDistribution t transformation of r\nMethod Exact\n");
-        // Internal order (SAS 9.4 2026-11-29 run): MODEL, SIDES, ALPHA,
+        // Internal order (SAS 9.4 run): MODEL, SIDES, ALPHA,
         // NPVARS, CORR, NTOTAL, POWER; supplied parameters before defaults.
         for ([_]bool{ true, false }) |pass| {
             if ((s.random != null) == pass) try out.appendSlice(a, if (tc.random) "Model Random X\n" else "Model Fixed X\n");
@@ -482,7 +482,7 @@ test "STAT-POWER-004 random-X MULTREG matches the exact density of the sample co
 
 test "STAT-POWER-012 ONECORR DIST=T one-sided powers against SAS 9.4 and the two-sided exact law" {
     const t = std.testing;
-    // SAS 9.4 (2026-11-29 batched run): fixed X upper, corr 0.3, N 60 ->
+    // SAS 9.4 (batched run): fixed X upper, corr 0.3, N 60 ->
     // 0.777; random X SIDES=1 -> 0.763; random two-sided, 4 partialled,
     // corr 0.45, N 40 -> 0.807.
     const fixed: TCorr = .{ .random = false, .sides = .upper, .rho = 0.3 };

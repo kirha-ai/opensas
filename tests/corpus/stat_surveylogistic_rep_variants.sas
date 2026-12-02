@@ -10,7 +10,7 @@
  * and C3 two CLUSTER statements accumulate; C4 estimates and standard errors
  * below 0.01 in magnitude print five decimals.
  * Expected output is the SAS 9.4 listing of this exact program (one real-SAS
- * run, 2026-11-29); the blank page-start line before each new page's title
+ * run); the blank page-start line before each new page's title
  * is dropped as in every titled corpus fixture. Data: invented design; the
  * 0/1 responses are the SAS draws for streaminit 722,
  * rand('bernoulli',0.3), written literally. */

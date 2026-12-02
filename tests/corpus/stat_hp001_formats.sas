@@ -5,7 +5,7 @@
  * in a FORMAT statement merges raw values into one level, a format attached in
  * a DATA step behaves the same as the FORMAT statement, and two formatted CLASS
  * variables work together. Invented data. Expected words: the SAS 9.4 listing
- * of this program (sasrun probe, 2026-11-29) with the machine-specific
+ * of this program (sasrun probe) with the machine-specific
  * "Number of Threads" value 2 replaced by the requested NTHREADS=1, which is
  * what opensas truthfully computes on.
  */

@@ -2,7 +2,7 @@
    the fitted Normal model (SAS/STAT 15.4 ch.51: FREQ p.3541, WEIGHT p.3567,
    Missing Values p.3616). Invented data. Every expected table below is the
    SAS 9.4 (SAS/STAT 15.4) listing of the same program (titles removed),
-   captured 2026-11-28; none is regenerated from opensas.
+   captured; none is regenerated from opensas.
    Verified rules: a dropped observation adds "Missing Values" (read - used);
    FREQ < 1 or missing and WEIGHT <= 0 or missing drop the observation; FREQ
    adds "Frequency Weight Variable" and the frequency sums (n = sum of FREQ);

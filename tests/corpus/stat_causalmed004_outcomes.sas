@@ -1,8 +1,8 @@
 /* STAT-CAUSALMED-004: MODEL outcome types (p.2389, Tables 38.3/38.4).
  * Continuous outcome (default NORMAL/IDENTITY, T|M with a covariate, and
  * M T / DIST=NORMAL), count outcome DIST=POISSON (default LOG link, with a
- * covariate). Invented data; expected listing from SAS 9.4
- * (2026-11-29).
+ * covariate). Invented data; expected listing from
+ * SAS 9.4.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title;

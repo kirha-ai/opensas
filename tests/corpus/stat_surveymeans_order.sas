@@ -2,7 +2,7 @@
  * ORDER=FORMATTED sorts formatted texts (many one two) and character values,
  * ORDER=DATA keeps first appearance, ORDER=INTERNAL (the default) the
  * internal values. Invented data. Expected listing: SAS 9.4 output of this
- * exact program (2026-11-29; blank lines at step boundaries dropped).
+ * exact program (blank lines at step boundaries dropped).
  */
 options nodate nonumber nocenter linesize=160;
 proc format; value kf 1='one' 2='two' other='many'; run;

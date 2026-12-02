@@ -834,7 +834,7 @@ fn group(cx: proc.ProcCtx, out: *Out, s: Spec, rep: ?[]const Value, rows: []cons
         try out.appendSlice(a, "\n\n");
     }
     // Without CLASS variables real SAS still leaves the two blank lines of
-    // the (absent) Class Level Information block (verified 2026-11-29).
+    // the (absent) Class Level Information block (verified).
     if (sel.classes.len == 0) try out.appendSlice(a, "\n\n");
     // Constant Hazard Time Intervals.
     try out.appendSlice(a, "  Constant Hazard Time Intervals\n \n      Interval          Hazard\n  [Lower      Upper)    Parameter\n\n");

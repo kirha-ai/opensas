@@ -139,7 +139,7 @@ pub fn groups(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error!Grou
             i.* += 1;
             if (first.items.len == maximum_scenarios) return proc.failGap(cx.diags, 0, "PROC POWER: scenario list exceeds the implemented size limit", .{});
             try first.append(cx.arena, try scalar(cx, t, i));
-            if (at(t, i.*, .comma)) i.* += 1; // SAS 9.4 accepts `(13, 14)` (2026-11-29 run)
+            if (at(t, i.*, .comma)) i.* += 1; // SAS 9.4 accepts `(13, 14)`
             try second.append(cx.arena, try scalar(cx, t, i));
             if (!at(t, i.*, .rparen)) return invalid(cx, t, i.*, "a two-group analysis needs exactly two values in each parenthesized group");
             i.* += 1;

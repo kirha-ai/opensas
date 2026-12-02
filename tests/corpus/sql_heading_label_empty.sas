@@ -1,4 +1,4 @@
-/* PROC SQL listing, two rules run on SAS 9.4 (2026-12-02):
+/* PROC SQL listing, two rules run on SAS 9.4:
    1. A column is headed by its label when it has a nonblank one — its own
       label= or the label inherited from the source variable, also under an
       AS alias (`select id as k` is headed Subject ID); label=' ' gives the

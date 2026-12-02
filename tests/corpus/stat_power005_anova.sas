@@ -6,7 +6,7 @@
    reduced weight sum: (2 4 6) allocates like (1 2 3)), GROUPNS=,
    NULLCONTRAST=, ALPHA= and NFRACTIONAL (NPERGROUP solution). C1-C4 are the
    documented examples of S154 physical pp.7790-7791. Every listing below is
-   the SAS 9.4 listing of the same statements (batched runs of 2026-11-29,
+   the SAS 9.4 listing of the same statements (batched runs,
    titles removed); H1-H7 were predicted by opensas before the SAS run.
    Fixed elements list supplied parameters before defaults in the documented
    internal order. */

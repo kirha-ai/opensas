@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * STAT-KEEPDROP-001: DKROCOND=/DKRICOND= over KEEP/DROP/RENAME overlap, from
- * SAS 9.4 runs (2026-11-29). NOWARN silences the overlap messages and keeps the
+ * SAS 9.4 runs. NOWARN silences the overlap messages and keeps the
  * same column sets; at the DKRICOND=ERROR default an input rename= of a
  * variable keep= removed is "ERROR: Variable a is not on file WORK.SRC." plus
  * "ERROR: Invalid DROP, KEEP, or RENAME option on file WORK.SRC." and the step

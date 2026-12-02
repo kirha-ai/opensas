@@ -1,14 +1,14 @@
 /* expect-rc: 1
  * STAT-CALIS-001 basic PROC CALIS options, each compared with a SAS 9.4 /
- * SAS/STAT 15.4 listing of this invented data (batched reference run
- * 2026-11-29): NOBS= (N Obs in Dataset / N Obs Used, n = NOBS - 1, also
+ * SAS/STAT 15.4 listing of this invented data (batched reference run):
+ * NOBS= (N Obs in Dataset / N Obs Used, n = NOBS - 1, also
  * with FREQ and BY), VARDEF=N / WDF / WGT / DF (divisors N, sum of weights
  * - 1, sum of weights; fit multiplier N - 1 for DF/WDF, N for N/WGT),
  * NOPRINT (no listing), COVARIANCE, CORR (correlation analysis with the
  * Raw Residual Matrix page), COV with CORR (SAS WARNING, CORR wins), data
  * set options on DATA= (WHERE=/KEEP=, FIRSTOBS=/OBS=/RENAME=). Where the
  * true gradient is exactly zero SAS prints residue (about 1E-15); the
- * exact 0 is accepted (user decision 2026-11-29). Expected = SAS listing
+ * exact 0 is accepted (user decision). Expected = SAS listing
  * with those tokens set to 0 and without the step-separator blank lines.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;

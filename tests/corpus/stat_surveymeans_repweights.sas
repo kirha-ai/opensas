@@ -1,6 +1,6 @@
 /* STAT-SURVEYMEANS-001: REPWEIGHTS statement (physical pp.9931-9932).
  * Invented data. Expected listing: SAS 9.4 (SAS/STAT 15.4) output of this
- * exact program (2026-11-29; blank lines at step boundaries dropped).
+ * exact program (blank lines at step boundaries dropped).
  * Default VARMETHOD=JACKKNIFE with alpha_r=(R-1)/R and df=R; no WEIGHT uses
  * the average replicate weight; VARMETHOD=BRR alpha_r=1/R; DF= and
  * JKCOEFS= value / list; REPCOEFS=; categorical items with truncated

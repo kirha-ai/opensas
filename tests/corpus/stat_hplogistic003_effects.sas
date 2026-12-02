@@ -4,7 +4,7 @@
  * CLASS-statement order, first level slowest), NOINT, repeated CLASS effect.
  * Published Getting Started data (Chapter 61) with derived invented CLASS
  * variables. Expected = sections of SAS 9.4 batched runs of these steps
- * (2026-11-29) with "Number of Threads" 1 for the machine-specific 2.
+ * with "Number of Threads" 1 for the machine-specific 2.
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

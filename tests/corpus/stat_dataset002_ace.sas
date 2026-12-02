@@ -6,7 +6,7 @@
  * being dropped by a DATA step copy, PROC SCORE reading the _TYPE_=SCORE rows
  * of a TYPE=ACE set, and the PROPORTION=/Threshold display for several P=
  * (SHORT: no coefficient tables). Expected output = a SAS 9.4 run of this
- * exact program (2026-11-29). rc 1: SAS warns "Iteration limit exceeded."
+ * exact program. rc 1: SAS warns "Iteration limit exceeded."
  */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title; footnote;

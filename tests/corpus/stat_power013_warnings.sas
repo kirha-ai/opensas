@@ -1,5 +1,5 @@
-/* STAT-POWER-013: PAIREDFREQ forward scenarios that SAS 9.4 (2026-11-29
-   batched run) answers with the power and a log WARNING: a one-sided test
+/* STAT-POWER-013: PAIREDFREQ forward scenarios that SAS 9.4
+   (batched run) answers with the power and a log WARNING: a one-sided test
    against the direction of the effect (reversed pair order with SIDES=U, and
    SIDES=L with ALPHA=0.1), and a zero effect (equal discordant proportions).
    expect-rc: 1 */
