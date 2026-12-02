@@ -6,7 +6,7 @@
 data _null_;
   /* column-pointer branch: both vars read cols 1-5 = "  XY " */
   input @1 a $char5. @1 b $5.;
-  put "[" a "]" / "[" b "]";
+  put "[" a $char5. "]" / "[" b $char5. "]"; /* $CHAR: list output strips leading blanks (GAP-putlistblank) */
   datalines;
   XY ZZZ
 ;
@@ -16,7 +16,7 @@ run;
 data _null_;
   /* non-pointer formatted branch: c reads cols 1-4 = "  XY", d cols 5-8 = " ZZZ" */
   input c $char4. d $4.;
-  put "[" c "]" / "[" d "]";
+  put "[" c $char4. "]" / "[" d $char4. "]";
   datalines;
   XY ZZZ
 ;
