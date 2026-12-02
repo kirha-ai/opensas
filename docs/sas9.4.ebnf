@@ -1089,8 +1089,24 @@ proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" } "
                  other proc-statement option (HEADLINE/HEADSKIP/NOCENTER/…)
                  FAILS LOUD *)
                  { "COLUMN" { var } ";"
-                 | "DEFINE" var "/" { report_usage } [ string ] ";" }
+                 | "DEFINE" var "/" { report_usage } [ string ] ";"
+                 | report_compute }
                  step_boundary ;
+report_compute = "COMPUTE" ( var | ( "BEFORE" | "AFTER" ) [ var ] ) ";" (* opensas *)
+                 { compute_stmt } "ENDCOMP" ";" ;
+compute_stmt   = var "=" expression ";"
+               | "IF" expression "THEN" compute_stmt [ "ELSE" compute_stmt ] ; (* opensas:
+                 a report-item block runs on detail rows and on BREAK/RBREAK SUMMARIZE
+                 lines, in COLUMN order, then the block attached to the break; the
+                 target is a computed column, a character data set column or a numeric
+                 DISPLAY column; the value is arithmetic over numeric columns, or one
+                 string literal / character variable (truncated to the target's
+                 length); the automatic _BREAK_ is blank on a detail row, _RBREAK_ on
+                 an RBREAK line and the break variable's name on a BREAK line
+                 (report_rbreak_compute_label, report_break_var_compute).
+                 FAILS LOUD: CALL DEFINE, DO groups, functions and concatenation,
+                 compound names (x.sum), an IF directly inside THEN, a plain compute
+                 block in a GROUP report, COMPUTE var "/" CHARACTER *)
 report_usage   = "DISPLAY"|"ANALYSIS"|"GROUP"|"ORDER"|"ACROSS"|"SUM"|"MEAN" ; (* opensas: GROUP
                  collapses rows; SUM/MEAN pick the analysis stat (SUM default for a
                  numeric); DISPLAY/ANALYSIS shown as-is (ANALYSIS is the usage

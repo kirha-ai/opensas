@@ -1,0 +1,7 @@
+grp  tag      pts    dbl
+
+     all       40     80
+G1   small     10     20
+     small      5     10
+G2   big       25     50
+     all       40     80

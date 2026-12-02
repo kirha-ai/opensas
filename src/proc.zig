@@ -3644,8 +3644,16 @@ fn nameIndex(list: []const []const u8, name: []const u8) ?usize {
 // `define`'s quoted string is used as the column header; WIDTH= fixes the column
 // width, FORMAT= the cell format, ORDER sorts the rows and blanks repeats.
 // ponytail: the numeric width `+2` matches SAS's default here but is a heuristic,
-// not its exact format-driven width; ACROSS/COMPUTED/BREAK/RBREAK/BY and proc options
-// beyond NOWD fail loud (D-002) until their increments land.
+// not its exact format-driven width; ACROSS/BY and proc options beyond NOWD fail
+// loud (D-002) until their increments land.
+//
+// COMPUTE blocks: `compute <col>` (report item) runs on every detail row and on
+// every BREAK/RBREAK SUMMARIZE line, in COLUMN order; `compute after|before
+// [<var>]` runs on its summary line after them. Statements: assignment and
+// IF/THEN/ELSE (parseComputeStmt); the automatic _BREAK_ is blank on a detail
+// row, `_RBREAK_` on an RBREAK line and the break variable's name on a BREAK
+// line. CALL DEFINE, DO groups, functions, compound names (x.sum) and a
+// report-item block in a GROUP report fail loud.
 
 /// One `define VAR / …;` — its header label and REPORT usage (GROUP collapses to
 /// one row per level; a stat marks an analysis column aggregated over the group).
@@ -3884,17 +3892,25 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
 
     // Output columns in COLUMN order. `src[j]` is the source ds index, or null for
-    // a COMPUTED column (`define / computed`, or the target of a `compute` block) —
-    // its value is filled per row from the compute expression below (FEAT-procreport-2).
+    // a COMPUTED column (`define / computed`, or a `compute` target that is not a
+    // data set variable) — its value is filled per row from the compute expression
+    // below (FEAT-procreport-2). A data set variable named in `compute <col>` keeps
+    // its source value and the block may change it (Procedures Guide, PROC REPORT,
+    // "Using Compute Blocks" p.2100: a report-item block can "define or change the
+    // value for a report item"; COMPUTE report-item p.2151 may be a data set
+    // variable).
     var src: std.ArrayList(?usize) = .empty;
     var onames: std.ArrayList([]const u8) = .empty; // output column name (headers + compute refs)
     if (cols.items.len > 0) {
         for (cols.items) |c| {
-            if (defFor(defs.items, c).computed or isComputeTarget(computes.items, c)) {
+            if (defFor(defs.items, c).computed) {
                 try src.append(arena, null);
                 try onames.append(arena, c);
             } else if (ds.indexOf(c)) |ix| {
                 try src.append(arena, ix);
+                try onames.append(arena, c);
+            } else if (isComputeTarget(computes.items, c)) {
+                try src.append(arena, null);
                 try onames.append(arena, c);
             }
             // else: a COLUMN name that is neither a source var nor computed is
@@ -3934,19 +3950,28 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     for (src.items) |maybe_ix| {
         if (maybe_ix == null) has_computed = true;
     }
-    // A compute block that ASSIGNS a computed column not in the COLUMN list would
-    // be a silent no-op — fail loud. A `compute after|before` that only holds LINE
-    // statements (no `=` assignment) needs no computed column, so it is allowed.
-    var assigns_a_col = computes.items.len > 0;
-    for (after_computes.items) |ac| {
-        for (ac.body) |tok| if (tok.tag == .eq) {
-            assigns_a_col = true;
-            break;
-        };
-    }
-    if (assigns_a_col and !has_computed) {
+    // A `compute <col>` block whose target is not a report column would be a
+    // silent no-op — fail loud. (An assignment inside a block is checked against
+    // the report columns when the block is parsed, see parseComputeStmt.)
+    for (computes.items) |cb| if (colPosReport(onames.items, cb.col) >= onames.items.len) {
         unsupported("PROC REPORT COMPUTE names a column not in the COLUMN list");
         return;
+    };
+    // _BREAK_ on a `BREAK <var>` line holds the NAME of the break variable (real
+    // SAS 9.4 run: `break after grp / summarize;` gives `grp`, and the comparison
+    // with a literal is case-sensitive). Which spelling SAS keeps when the data
+    // set, COLUMN and BREAK statements differ in letter case is not determined,
+    // so that shape fails loud rather than compare against a guessed case.
+    if (computeRefsBreak(computes.items, after_computes.items)) {
+        for ([_]?[]const u8{ break_after, break_before }) |maybe_bv| if (maybe_bv) |bv| {
+            const bj = colPosReport(onames.items, bv);
+            const same = bj < onames.items.len and std.mem.eql(u8, onames.items[bj], bv) and
+                (src.items[bj] == null or std.mem.eql(u8, ds.columns.items[src.items[bj].?].name, bv));
+            if (!same) {
+                unsupported("PROC REPORT: _BREAK_ with a BREAK variable spelled in different letter case in the data set, COLUMN and BREAK statements");
+                return;
+            }
+        };
     }
 
     // per-column metadata: header label, numeric?, and its define (GROUP / stat).
@@ -3979,7 +4004,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // later increment (fail loud). A break-attached `compute after` is allowed: it
     // fills the SUMMARIZE rows only, handled below (compute-at-break).
     const any_break = break_after != null or rbreak_after or break_before != null or rbreak_before;
-    if (has_computed and gcols.items.len > 0 and (computes.items.len > 0 or !any_break)) {
+    if (gcols.items.len > 0 and (computes.items.len > 0 or (has_computed and !any_break))) {
         unsupported("PROC REPORT COMPUTE with GROUP");
         return;
     }
@@ -4025,15 +4050,13 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             return;
         }
     }
-    if (needs_break and has_computed) {
-        // compute-at-break: a computed column on a break/rbreak report is supported
-        // ONLY via `compute after|before` blocks that fill the SUMMARIZE rows. A
-        // plain per-row COMPUTE alongside a break, or a computed column with no
-        // `compute after|before` to drive it, is a later increment — fail loud.
-        if (computes.items.len > 0 or after_computes.items.len == 0) {
-            unsupported("PROC REPORT BREAK/RBREAK with a plain COMPUTE or an undriven computed column");
-            return;
-        }
+    if (needs_break and has_computed and computes.items.len == 0 and after_computes.items.len == 0) {
+        // A computed column on a break/rbreak report with no compute block at all
+        // to drive it — fail loud. (A report-item `compute <col>` block runs on the
+        // detail rows AND on the summary lines; a `compute after|before` block runs
+        // on its summary line after them.)
+        unsupported("PROC REPORT BREAK/RBREAK with an undriven computed column");
+        return;
     }
     if (needs_break and gcols.items.len == 0 and okeys.items.len == 0) {
         unsupported("PROC REPORT BREAK/RBREAK requires a GROUP or ORDER column");
@@ -4044,6 +4067,52 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // stay null when that placement isn't used, so the interleave skips it.
     const after_bk = if (break_after) |bv| (try breakKey(arena, onames.items, meta, src.items, n, bv)) orelse return else null;
     const before_bk = if (break_before) |bv| (try breakKey(arena, onames.items, meta, src.items, n, bv)) orelse return else null;
+
+    // One compute PDV for the whole report: the report-item blocks are parsed ONCE
+    // here and run on every detail row and every summary line; temporary variables
+    // keep their value from one block execution to the next (Procedures Guide,
+    // "How PROC REPORT Builds a Report" p.2196).
+    var pdv = Pdv.init(arena);
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags };
+    const run_computes = has_computed or computes.items.len > 0;
+    const cenv: CompEnv = .{
+        .pdv_names = try pdvColNames(arena, src.items, onames.items, ds),
+        .onames = onames.items,
+        .src = src.items,
+        .meta = meta,
+        .ds = ds,
+    };
+    const assigns = if (run_computes)
+        (try parseComputes(arena, diags, &pdv, computes.items, cenv)) orelse return // null → unsupported already reported
+    else
+        &[_]Assign{};
+    // The `compute after|before` blocks, parsed ONCE too; each runs on its summary
+    // line after the report-item blocks (the break guards above pinned every block
+    // to a declared break).
+    const after_blocks: []const AfterBlock = if (after_computes.items.len > 0)
+        (try parseAfterComputes(arena, diags, &pdv, after_computes.items, cenv)) orelse return
+    else
+        &[_]AfterBlock{};
+    // Blocks whose assignments reach no report column at all would change nothing
+    // in the report (a COLUMN name that is neither a data set variable nor
+    // computed is dropped above, so `tot = a + b;` would land in a temporary
+    // variable) — fail loud rather than print a report without the value.
+    {
+        var n_stmts = assigns.len;
+        var hits = false;
+        for (after_blocks) |ab| n_stmts += ab.assigns.len;
+        for (onames.items) |on| {
+            if (assignsCol(assigns, on)) hits = true;
+            for (after_blocks) |ab| if (assignsCol(ab.assigns, on)) {
+                hits = true;
+            };
+        }
+        if (n_stmts > 0 and !hits) {
+            unsupported("PROC REPORT COMPUTE assigns no column of the COLUMN list (only temporary variables)");
+            return;
+        }
+    }
+    const touched = try arena.alloc(bool, n); // columns a compute statement assigned on the current row
 
     var body: std.ArrayList(Row) = .empty; // each detail/group row = .cells; LINE rows added to `final` on interleave
     var body_under: std.ArrayList([]const []const Value) = .empty; // raw rows behind each body row (break sums)
@@ -4167,33 +4236,42 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             }
             try body.append(arena, .{ .cells = texts });
         } else {
-            // Detail listing — the one path that carries COMPUTED columns. Parse the
-            // compute blocks ONCE (arithmetic over displayed numeric columns), then
-            // per row bind the source values into a PDV and evaluate (FEAT-procreport-2).
-            var pdv = Pdv.init(arena);
-            var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags };
-            const assigns = if (has_computed)
-                (try parseComputes(arena, diags, &pdv, computes.items, src.items, onames.items, ds)) orelse return // null → unsupported already reported
-            else
-                &[_]Assign{};
-
+            // Detail listing — the one path that runs report-item COMPUTE blocks per
+            // row: bind the row's source values into the PDV, then evaluate the
+            // blocks in COLUMN order (FEAT-procreport-2).
+            const repeat = try arena.alloc(bool, n); // a repeated ORDER value, printed blank
             var prev: ?[]const Value = null;
             for (rows) |row| {
                 const texts = try arena.alloc([]const u8, n);
                 // An ORDER column's value prints only when it or an ORDER column to
                 // its LEFT changes — SAS listing blanks the repeats (doc, above).
                 var changed = prev == null;
-                if (has_computed) {
-                    // bind this row's source columns, then run each `col = expr;`
+                for (src.items, 0..) |maybe_ix, j| {
+                    repeat[j] = false;
+                    const ix = maybe_ix orelse continue;
+                    if (!meta[j].order) continue;
+                    if (!changed and cmpValue(row[ix], prev.?[ix]) != .eq) changed = true;
+                    repeat[j] = !changed;
+                }
+                @memset(touched, false);
+                if (run_computes) {
+                    // bind this row's source columns, then run the blocks. A repeated
+                    // character ORDER value is already blank when the block runs (SAS
+                    // 9.4 run: `compute grp; grp = 'd' || grp;` prints `d` on the
+                    // repeat rows). ponytail: a repeated NUMERIC order value stays
+                    // bound to its row value, unverified.
                     for (src.items, 0..) |maybe_ix, j| if (maybe_ix) |ix| {
-                        if (is_num[j]) try pdv.set(ds.columns.items[ix].name, row[ix]);
+                        const col = ds.columns.items[ix];
+                        if (col.type == .num) try pdv.set(col.name, row[ix]) else try pdv.set(col.name, if (repeat[j]) Value{ .str = "" } else row[ix]);
                     };
-                    for (assigns) |asg| try pdv.set(asg.lhs, try ev.eval(asg.expr));
+                    try pdv.set("_BREAK_", .{ .str = "" }); // blank on a line that is not part of a break (p.2106)
+                    for (assigns) |*asg| try runAssign(&pdv, &ev, asg, onames.items, touched);
                 }
                 for (src.items, 0..) |maybe_ix, j| {
                     if (maybe_ix) |ix| {
-                        if (meta[j].order and !changed and cmpValue(row[ix], prev.?[ix]) != .eq) changed = true;
-                        texts[j] = if (meta[j].order and !changed) "" else try rptCell(arena, row[ix], meta[j], ds.columns.items[ix]);
+                        texts[j] = if (touched[j])
+                            try rptCell(arena, pdv.get(ds.columns.items[ix].name) orelse Value.missing, meta[j], ds.columns.items[ix])
+                        else if (repeat[j]) "" else try rptCell(arena, row[ix], meta[j], ds.columns.items[ix]);
                     } else {
                         // COMPUTED column: its bound value (numeric-only) through the define's FORMAT=
                         texts[j] = try rptCell(arena, pdv.get(onames.items[j]) orelse Value.missing, meta[j], .{ .name = onames.items[j], .type = .num });
@@ -4216,24 +4294,23 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // line falls before the run's first detail row; the grand total sums the whole
     // report (FEAT-procreport-2; BEFORE + LINE added in rest3).
     if (needs_break) {
-        // compute-at-break: parse the `compute after` blocks ONCE against a PDV of
-        // the referenceable numeric names, then evaluate them on each SUMMARIZE row
-        // (below) over that row's aggregated values. Null pdv/ev = a plain break
-        // with no computes → reportSummary skips all compute work (byte-identical).
-        var s_pdv = Pdv.init(arena);
-        var s_ev: eval.Evaluator = .{ .arena = arena, .pdv = &s_pdv, .diags = diags };
-        const after_blocks: []const AfterBlock = if (after_computes.items.len > 0)
-            (try parseAfterComputes(arena, diags, &s_pdv, after_computes.items, src.items, onames.items, ds)) orelse return
-        else
-            &[_]AfterBlock{};
-        const pdv_p: ?*Pdv = if (after_computes.items.len > 0) &s_pdv else null;
-        const ev_p: ?*eval.Evaluator = if (after_computes.items.len > 0) &s_ev else null;
+        // compute-at-break: on each SUMMARIZE row (below) bind that row's
+        // aggregated values, run the report-item blocks in COLUMN order and then
+        // the block attached to the break (SAS 9.4 run: `compute after; label =
+        // 'AFTER';` wins over a `compute label` block on the same line). Null `sc`
+        // = a plain break with no computes → reportSummary skips all compute work
+        // (byte-identical).
+        const item_lhs = try arena.alloc(bool, n); // computed columns a report-item block assigns
+        for (0..n) |j| item_lhs[j] = assignsCol(assigns, onames.items[j]);
+        var sc_v: SumCompute = .{ .pdv = &pdv, .ev = &ev, .items = assigns, .item_lhs = item_lhs, .touched = touched };
+        const sc: ?*SumCompute = if (after_computes.items.len > 0 or computes.items.len > 0) &sc_v else null;
+        const pdv_p: ?*Pdv = if (sc != null) &pdv else null;
 
         var final: std.ArrayList(Row) = .empty;
         var accum: std.ArrayList([]const Value) = .empty; // raw rows since the last break line
         // RBREAK BEFORE: grand total (and its LINE lines) before all detail rows.
         if (rbreak_before and body.items.len > 0) {
-            try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, rows, null, null, afterAssigns(after_blocks, null, true), pdv_p, ev_p) });
+            try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, rows, null, null, afterAssigns(after_blocks, null, true), "_RBREAK_", sc) });
             for (afterLines(after_blocks, null, true)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
         }
         for (body.items, 0..) |texts, a| {
@@ -4245,7 +4322,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     var b = a;
                     while (b < body.items.len and byEqual(body_rep.items[a], body_rep.items[b], bk.key)) : (b += 1)
                         try run_rows.appendSlice(arena, body_under.items[b]);
-                    try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, run_rows.items, src.items[bk.j].?, body_rep.items[a], afterAssigns(after_blocks, break_before, true), pdv_p, ev_p) });
+                    try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, run_rows.items, src.items[bk.j].?, body_rep.items[a], afterAssigns(after_blocks, break_before, true), break_before.?, sc) });
                     for (afterLines(after_blocks, break_before, true)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
                 }
             }
@@ -4254,7 +4331,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             if (after_bk) |bk| {
                 const boundary = a + 1 == body.items.len or !byEqual(body_rep.items[a], body_rep.items[a + 1], bk.key);
                 if (boundary) {
-                    try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, accum.items, src.items[bk.j].?, body_rep.items[a], afterAssigns(after_blocks, break_after, false), pdv_p, ev_p) });
+                    try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, accum.items, src.items[bk.j].?, body_rep.items[a], afterAssigns(after_blocks, break_after, false), break_after.?, sc) });
                     for (afterLines(after_blocks, break_after, false)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
                     accum.clearRetainingCapacity();
                 }
@@ -4264,7 +4341,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         // rbreakemptybody: an empty (zero-obs / WHERE-filtered) report is header-only —
         // skip the grand total rather than emit a spurious line of missings.
         if (rbreak_after and body.items.len > 0) {
-            try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, rows, null, null, afterAssigns(after_blocks, null, false), pdv_p, ev_p) });
+            try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, rows, null, null, afterAssigns(after_blocks, null, false), "_RBREAK_", sc) });
             for (afterLines(after_blocks, null, false)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
         }
         body = final;
@@ -4318,42 +4395,63 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     };
 }
 
+/// Compute state of a summary line: the shared PDV/evaluator, the report-item
+/// assignments (run on every summary line, in COLUMN order) and scratch flags.
+const SumCompute = struct { pdv: *Pdv, ev: *eval.Evaluator, items: []const Assign, item_lhs: []const bool, touched: []bool };
+
 /// One BREAK/RBREAK SUMMARIZE line: numeric ANALYSIS columns show their stat
 /// (SUM default, or the DEFINE's `analysis <stat>`) over `accum` (the break group's
 /// raw detail rows, or the whole report for a grand total); the break variable
 /// shows its value (`bix`/`rep`, both null for RBREAK); every other column is blank
-/// — SAS's summary-line layout (FEAT-procreport-2).
-fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const Define, onames: []const []const u8, is_num: []const bool, ds: *Dataset, accum: []const []const Value, bix: ?usize, rep: ?[]const Value, assigns: []const Assign, pdv: ?*Pdv, ev: ?*eval.Evaluator) diag.Error![]const []const u8 {
+/// — SAS's summary-line layout (FEAT-procreport-2; Procedures Guide, RBREAK
+/// SUMMARIZE pp.2175-2176). With compute blocks (`sc`), that preliminary line is
+/// bound into the PDV, `_BREAK_` is set to `brk` (`_RBREAK_`, or the break
+/// variable's name), the report-item blocks run, then the block attached to the
+/// break (`assigns`); a cell a statement assigned shows the assigned value
+/// ("Construction of Summary Lines" p.2197).
+fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const Define, onames: []const []const u8, is_num: []const bool, ds: *Dataset, accum: []const []const Value, bix: ?usize, rep: ?[]const Value, assigns: []const Assign, brk: []const u8, sc: ?*SumCompute) diag.Error![]const []const u8 {
     const texts = try arena.alloc([]const u8, src.len);
-    // Reset the compute PDV so a numeric column absent from THIS summary row
-    // (blank cell) can't leak its prior row's value into a `compute after` expr.
-    if (pdv) |p| for (src, 0..) |maybe_ix, j| {
-        if (maybe_ix) |ix| {
-            if (ds.columns.items[ix].type == .num) try p.set(ds.columns.items[ix].name, Value.missing);
-        } else try p.set(onames[j], Value.missing);
-    };
+    const pdv: ?*Pdv = if (sc) |c| c.pdv else null;
+    // Reset the compute PDV so a column absent from THIS summary row (blank cell)
+    // can't leak its prior row's value into a compute expression: report variables
+    // start each row missing (p.2196).
+    if (pdv) |p| {
+        for (src, 0..) |maybe_ix, j| {
+            if (maybe_ix) |ix| {
+                const col = ds.columns.items[ix];
+                try p.set(col.name, if (col.type == .num) Value.missing else Value{ .str = "" });
+            } else try p.set(onames[j], Value.missing);
+        }
+        try p.set("_BREAK_", .{ .str = brk });
+    }
     for (src, 0..) |maybe_ix, j| {
         const ix = maybe_ix orelse {
-            texts[j] = ""; // COMPUTED column: filled by the compute-after eval below (else blank)
+            texts[j] = ""; // COMPUTED column: filled by the compute eval below (else blank)
             continue;
         };
         if (is_num[j] and !meta[j].group and !meta[j].order and !meta[j].display) {
             const v = Value{ .num = statValue(meta[j].stat orelse .sum, computeStats(accum, ix, null)) };
             texts[j] = try rptCell(arena, v, meta[j], ds.columns.items[ix]);
-            if (pdv) |p| if (ds.columns.items[ix].type == .num) try p.set(ds.columns.items[ix].name, v);
+            if (pdv) |p| try p.set(ds.columns.items[ix].name, v);
         } else if (bix != null and ix == bix.? and rep != null) {
             texts[j] = try rptCell(arena, rep.?[ix], meta[j], ds.columns.items[ix]);
-            if (pdv) |p| if (ds.columns.items[ix].type == .num) try p.set(ds.columns.items[ix].name, rep.?[ix]);
+            if (pdv) |p| try p.set(ds.columns.items[ix].name, rep.?[ix]);
         } else texts[j] = "";
     }
-    // compute-at-break: eval each `col = <arithmetic>;` over the aggregated summary
-    // values just bound, then fill the computed columns ON this SUMMARIZE line.
-    if (assigns.len > 0) {
-        const p = pdv.?;
-        for (assigns) |asg| try p.set(asg.lhs, try ev.?.eval(asg.expr));
-        for (src, 0..) |maybe_ix, j| if (maybe_ix == null) {
-            texts[j] = try rptCell(arena, p.get(onames[j]) orelse Value.missing, meta[j], .{ .name = onames[j], .type = .num });
-        };
+    // Run the blocks over the values just bound, then fill the cells they assigned.
+    if (sc) |c| {
+        @memset(c.touched, false);
+        for (c.items) |*asg| try runAssign(c.pdv, c.ev, asg, onames, c.touched);
+        for (assigns) |*asg| try runAssign(c.pdv, c.ev, asg, onames, c.touched);
+        for (src, 0..) |maybe_ix, j| {
+            if (maybe_ix) |ix| {
+                if (c.touched[j]) texts[j] = try rptCell(arena, c.pdv.get(ds.columns.items[ix].name) orelse Value.missing, meta[j], ds.columns.items[ix]);
+            } else if (assigns.len > 0 or c.item_lhs[j]) {
+                // a computed column some block drives shows its value, `.` when the
+                // block left it missing; one no block drives on this line stays blank
+                texts[j] = try rptCell(arena, c.pdv.get(onames[j]) orelse Value.missing, meta[j], .{ .name = onames[j], .type = .num });
+            }
+        }
     }
     return texts;
 }
@@ -4408,8 +4506,47 @@ fn resolveCn(text: []const u8, pdvNames: []const []const u8) ?[]const u8 {
     return if (nm.len == 0) null else nm;
 }
 
-// A parsed compute assignment: `lhs = <arithmetic expr>` (FEAT-procreport-2).
-const Assign = struct { lhs: []const u8, expr: *const ast.Expr };
+// A parsed compute statement: `lhs = <expr>;`, optionally under
+// `IF <cond> THEN … [ELSE …]` — `els` is the ELSE statement (itself possibly
+// conditional, an ELSE IF chain). Procedures Guide, "The Contents of Compute
+// Blocks" p.2100 lists assignment and IF-THEN/ELSE among the legal statements.
+const Assign = struct { lhs: []const u8, expr: *const ast.Expr, cond: ?*const ast.Expr = null, els: ?*const Assign = null };
+
+/// What the compute parser knows about the report columns (parallel slices in
+/// COLUMN order; `pdv_names` as built by pdvColNames).
+const CompEnv = struct { pdv_names: []const []const u8, onames: []const []const u8, src: []const ?usize, meta: []const Define, ds: *Dataset };
+
+/// Execute one compute statement against the PDV; flags the report column it
+/// assigned in `touched` (a temporary variable flags nothing).
+fn runAssign(pdv: *Pdv, ev: *eval.Evaluator, asg: *const Assign, onames: []const []const u8, touched: []bool) diag.Error!void {
+    var cur: ?*const Assign = asg;
+    while (cur) |a| {
+        if (a.cond) |c| if (!(try ev.eval(c)).truthy()) {
+            cur = a.els;
+            continue;
+        };
+        try pdv.set(a.lhs, try ev.eval(a.expr));
+        const j = colPosReport(onames, a.lhs);
+        if (j < touched.len) touched[j] = true;
+        return;
+    }
+}
+
+/// True when some statement of `assigns` (any IF/ELSE arm) assigns `name`.
+fn assignsCol(assigns: []const Assign, name: []const u8) bool {
+    for (assigns) |*asg| {
+        var cur: ?*const Assign = asg;
+        while (cur) |a| : (cur = a.els) if (eqi(a.lhs, name)) return true;
+    }
+    return false;
+}
+
+/// True when any compute block mentions the automatic variable _BREAK_.
+fn computeRefsBreak(computes: []const Compute, afters: []const AfterSrc) bool {
+    for (computes) |c| for (c.body) |tok| if (tok.tag == .name and eqi(tok.text, "_break_")) return true;
+    for (afters) |c| for (c.body) |tok| if (tok.tag == .name and eqi(tok.text, "_break_")) return true;
+    return false;
+}
 
 // A parsed `compute after|before [<var>]` block (compute-at-break): the break
 // variable it attaches to (null = RBREAK grand total), whether it is a BEFORE
@@ -4435,26 +4572,40 @@ fn breakKey(arena: std.mem.Allocator, onames: []const []const u8, meta: []const 
     return .{ .j = bj, .key = key.items };
 }
 
-/// Pre-load `pdv` with a numeric slot for every referenceable name: each source
-/// numeric column by its stored name + every computed column. Shared by plain
-/// COMPUTE and compute-after so a compute expression can `set`/`eval` by name.
+/// Pre-load `pdv` with a slot for every referenceable name: each source column by
+/// its stored name (a character one at its data set length, so an assignment is
+/// truncated to it), every computed column (numeric), and the automatic character
+/// variable _BREAK_ (p.2106). Shared by report-item and break compute blocks.
 fn loadComputePdv(pdv: *Pdv, src: []const ?usize, onames: []const []const u8, ds: *Dataset) !void {
     for (src, 0..) |maybe_ix, j| {
         if (maybe_ix) |ix| {
-            if (ds.columns.items[ix].type == .num) _ = try pdv.define(ds.columns.items[ix].name, .num);
+            const col = ds.columns.items[ix];
+            const slot = try pdv.define(col.name, col.type);
+            // ponytail: a character column with no recorded length is not truncated
+            if (col.type == .char) pdv.vars.items[slot].len = col.len orelse 0;
         } else _ = try pdv.define(onames[j], .num);
     }
+    _ = try pdv.define("_BREAK_", .char);
 }
 
-/// Parse one compute block body into `col = <arithmetic>;` assignments (appended
-/// to `out`). Supports simple arithmetic (`+ - * / ( )`, numeric literals),
-/// referenceable column names, and `_c<n>_` absolute column refs (rewritten to
-/// the Nth column's PDV name via `pdvNames`; FEAT-procreport rest4). Anything
-/// else — IF/THEN, CALL DEFINE, functions, character ops, a `.stat` aggregate
-/// ref, an unresolvable reference — fails LOUD via `unsupported()` and returns
-/// false (no partial/wrong report). LINE is allowed only in after/before blocks
+/// True when `name` is a numeric variable of the compute PDV.
+fn pdvIsNum(pdv: *const Pdv, name: []const u8) bool {
+    const i = pdv.indexOf(name) orelse return false;
+    return pdv.vars.items[i].type == .num;
+}
+
+fn isCmpWord(text: []const u8) bool {
+    inline for (.{ "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not" }) |w| if (eqi(text, w)) return true;
+    return false;
+}
+
+/// Parse one compute block body into statements (appended to `out`): `col =
+/// <expr>;` and `IF <cond> THEN col = <expr>; [ELSE …]` (see parseComputeStmt).
+/// Anything else — CALL DEFINE, DO groups, functions, a `.stat` aggregate ref,
+/// an unresolvable reference — fails LOUD via `unsupported()` and returns false
+/// (no partial/wrong report). LINE is allowed only in after/before blocks
 /// (out_lines non-null). The parser/evaluator are the shared DATA-step stack.
-fn parseComputeBody(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, pdvNames: []const []const u8, body: []const Token, out: *std.ArrayList(Assign), out_lines: ?*std.ArrayList(LineSpec)) diag.Error!bool {
+fn parseComputeBody(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, env: CompEnv, body: []const Token, out: *std.ArrayList(Assign), out_lines: ?*std.ArrayList(LineSpec)) diag.Error!bool {
     var k: usize = 0;
     while (k < body.len) {
         if (body[k].tag == .semicolon) {
@@ -4470,62 +4621,163 @@ fn parseComputeBody(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pd
             try out_lines.?.append(arena, spec);
             continue;
         }
-        // Every compute statement in increment-1 must be `name = <expr>;`.
-        if (body[k].tag != .name or !atTag(body, k + 1, .eq)) {
-            unsupported("PROC REPORT COMPUTE: only simple `col = <arithmetic>;` assignments (no IF/CALL DEFINE, only LINE in after/before)");
-            return false;
+        const st = (try parseComputeStmt(arena, diags, pdv, env, body, &k)) orelse return false;
+        try out.append(arena, st);
+    }
+    return true;
+}
+
+/// Parse one compute statement starting at `body[k]`, leaving `k` past its `;`
+/// (and past a following ELSE statement). Returns null after reporting an
+/// unsupported form.
+///   - `IF <cond> THEN <assignment>; [ELSE <assignment or IF…>;]` — the condition
+///     is comparisons (= ne < <= > >= and their mnemonics, AND/OR/NOT) over
+///     numbers, string literals and PDV variables.
+///   - `name = <arithmetic>;` over displayed numeric columns (`_c<n>_` rewritten
+///     to the Nth column's PDV name; FEAT-procreport rest4), or
+///     `name = '<literal>'|<character variable>;` for a character target.
+/// The target is a computed column, a character data set column, a numeric
+/// DISPLAY column, or a temporary variable; the type of the right-hand side must
+/// match it (no implicit conversion).
+fn parseComputeStmt(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, env: CompEnv, body: []const Token, k: *usize) diag.Error!?Assign {
+    if (body[k.*].tag == .name and eqi(body[k.*].text, "if") and !atTag(body, k.* + 1, .eq)) {
+        const cstart = k.* + 1;
+        var ce = cstart;
+        while (ce < body.len and body[ce].tag != .semicolon and !(body[ce].tag == .name and eqi(body[ce].text, "then"))) ce += 1;
+        if (ce >= body.len or body[ce].tag == .semicolon or ce == cstart) {
+            unsupported("PROC REPORT COMPUTE: IF without a condition and THEN (a subsetting IF is unsupported)");
+            return null;
         }
-        const lhs = body[k].text;
-        k += 2; // past `name =`
-        const estart = k;
-        while (k < body.len and body[k].tag != .semicolon) k += 1;
-        if (k == estart) {
-            unsupported("PROC REPORT COMPUTE: empty right-hand side");
-            return false;
+        const ctoks = try arena.dupe(Token, body[cstart..ce]);
+        for (ctoks) |*tok| switch (tok.tag) {
+            .number, .string, .plus, .minus, .star, .slash, .lparen, .rparen, .eq, .ne, .lt, .le, .gt, .ge, .amp, .pipe, .caret => {},
+            .name => if (!isCmpWord(tok.text) and pdv.indexOf(tok.text) == null) {
+                if (resolveCn(tok.text, env.pdv_names)) |nm| {
+                    tok.text = nm;
+                } else {
+                    unsupported("PROC REPORT COMPUTE: IF condition references a name that is not a report column, _BREAK_ or a temporary variable assigned earlier");
+                    return null;
+                }
+            },
+            else => {
+                unsupported("PROC REPORT COMPUTE: IF condition supports only comparisons, AND/OR/NOT, literals and arithmetic (no functions, IN, concatenation)");
+                return null;
+            },
+        };
+        var cp = pe.Parser.init(arena, try withReportEof(arena, ctoks), diags);
+        const cond = cp.parseExpr() catch {
+            unsupported("PROC REPORT COMPUTE: could not parse the IF condition");
+            return null;
+        };
+        k.* = ce + 1; // past THEN
+        if (k.* < body.len and body[k.*].tag == .name and eqi(body[k.*].text, "if") and !atTag(body, k.* + 1, .eq)) {
+            unsupported("PROC REPORT COMPUTE: an IF nested directly in THEN is unsupported");
+            return null;
         }
-        // Mutable copy so `_c<n>_` refs can be rewritten to the real column name
-        // in place before parsing (the shared evaluator has no notion of _cN_).
-        const etoks = try arena.dupe(Token, body[estart..k]);
+        if (k.* >= body.len) {
+            unsupported("PROC REPORT COMPUTE: THEN without a statement");
+            return null;
+        }
+        var st = (try parseComputeStmt(arena, diags, pdv, env, body, k)) orelse return null;
+        st.cond = cond;
+        while (k.* < body.len and body[k.*].tag == .semicolon) k.* += 1;
+        if (k.* < body.len and body[k.*].tag == .name and eqi(body[k.*].text, "else") and !atTag(body, k.* + 1, .eq)) {
+            k.* += 1;
+            if (k.* >= body.len) {
+                unsupported("PROC REPORT COMPUTE: ELSE without a statement");
+                return null;
+            }
+            const els = try arena.create(Assign);
+            els.* = (try parseComputeStmt(arena, diags, pdv, env, body, k)) orelse return null;
+            st.els = els;
+        }
+        return st;
+    }
+    if (body[k.*].tag == .name and eqi(body[k.*].text, "call")) {
+        unsupported("PROC REPORT COMPUTE: CALL statements (CALL DEFINE, …) are unsupported");
+        return null;
+    }
+    if (body[k.*].tag != .name or !atTag(body, k.* + 1, .eq)) {
+        unsupported("PROC REPORT COMPUTE: only `col = <expr>;` assignments and IF/THEN/ELSE around them (no DO/CALL DEFINE/sum statements; LINE only in after/before)");
+        return null;
+    }
+    const lhs = body[k.*].text;
+    k.* += 2; // past `name =`
+    const estart = k.*;
+    while (k.* < body.len and body[k.*].tag != .semicolon) k.* += 1;
+    if (k.* == estart) {
+        unsupported("PROC REPORT COMPUTE: empty right-hand side");
+        return null;
+    }
+    // Mutable copy so `_c<n>_` refs can be rewritten to the real column name
+    // in place before parsing (the shared evaluator has no notion of _cN_).
+    const etoks = try arena.dupe(Token, body[estart..k.*]);
+    if (k.* < body.len) k.* += 1; // consume the `;`
+
+    // The target and its type. A numeric data set column that is not DISPLAY is a
+    // statistic in the report: SAS addresses it by a compound name (`pts.sum`,
+    // "Four Ways to Reference Report Items" p.2101), which is not implemented, and
+    // assigning the bare name would silently change nothing.
+    if (eqi(lhs, "_break_")) {
+        unsupported("PROC REPORT COMPUTE: assignment to the automatic variable _BREAK_");
+        return null;
+    }
+    const lj = colPosReport(env.onames, lhs);
+    if (lj < env.onames.len) if (env.src[lj]) |ix| {
+        if (env.ds.columns.items[ix].type == .num and !env.meta[lj].display) {
+            unsupported("PROC REPORT COMPUTE: assignment to a numeric analysis/order/group variable (compound name such as x.sum) is unsupported");
+            return null;
+        }
+    };
+    const lhs_slot = pdv.indexOf(lhs);
+
+    // Character right-hand side: one string literal or one character variable.
+    const rhs_char = etoks.len == 1 and (etoks[0].tag == .string or
+        (etoks[0].tag == .name and pdv.indexOf(etoks[0].text) != null and !pdvIsNum(pdv, etoks[0].text)));
+    if (!rhs_char) {
         // Arithmetic-only guard: reject anything that isn't a number, a
         // + - * / ( ) operator, or a name that resolves to a referenceable
         // numeric column — this is what makes an unresolvable reference or an
         // unsupported form fail LOUD rather than bind to silent missing.
         for (etoks) |*tok| switch (tok.tag) {
             .number, .plus, .minus, .star, .slash, .lparen, .rparen => {},
-            .name => if (pdv.indexOf(tok.text) == null) {
+            .name => if (!pdvIsNum(pdv, tok.text)) {
                 // `_c<n>_` absolute column ref → the Nth COLUMN's numeric value
                 // (FEAT-procreport rest4). Rewrite to that column's PDV name so
                 // the shared evaluator resolves it like any other column.
-                if (resolveCn(tok.text, pdvNames)) |nm| {
+                if (resolveCn(tok.text, env.pdv_names)) |nm| {
                     tok.text = nm;
                 } else {
                     unsupported("PROC REPORT COMPUTE: expression references a name that is not a displayed numeric column");
-                    return false;
+                    return null;
                 }
             },
             else => {
-                unsupported("PROC REPORT COMPUTE: only arithmetic (+ - * / parens, numeric literals, _cN_) over displayed numeric columns");
-                return false;
+                unsupported("PROC REPORT COMPUTE: only arithmetic (+ - * / parens, numeric literals, _cN_) over displayed numeric columns, or a single string literal / character variable");
+                return null;
             },
         };
-        var p = pe.Parser.init(arena, try withReportEof(arena, etoks), diags);
-        const e = p.parseExpr() catch {
-            unsupported("PROC REPORT COMPUTE: could not parse the arithmetic expression");
-            return false;
-        };
-        try out.append(arena, .{ .lhs = lhs, .expr = e });
     }
-    return true;
+    if (lhs_slot) |slot| {
+        if ((pdv.vars.items[slot].type == .char) != rhs_char) {
+            unsupported("PROC REPORT COMPUTE: character/numeric mismatch between an assignment target and its value (no implicit conversion)");
+            return null;
+        }
+    } else _ = try pdv.define(lhs, if (rhs_char) .char else .num); // a temporary variable, typed by its first assignment
+    var p = pe.Parser.init(arena, try withReportEof(arena, etoks), diags);
+    const e = p.parseExpr() catch {
+        unsupported("PROC REPORT COMPUTE: could not parse the expression");
+        return null;
+    };
+    return .{ .lhs = lhs, .expr = e };
 }
 
-/// Parse every plain `compute <col>` block into a flat, ordered list of `col = expr;`
-/// assignments over the report's displayed numeric columns. `pdv` is pre-loaded
-/// here with the referenceable names (see loadComputePdv), so the row loop can
-/// `set`/`eval` against it. Returns null (unsupported already reported) on any
-/// non-arithmetic form.
-fn parseComputes(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, computes: []const Compute, src: []const ?usize, onames: []const []const u8, ds: *Dataset) diag.Error!?[]const Assign {
-    try loadComputePdv(pdv, src, onames, ds);
-    const pdv_names = try pdvColNames(arena, src, onames, ds);
+/// Parse every plain `compute <col>` block into a flat, ordered list of statements
+/// over the report's columns. `pdv` is pre-loaded here with the referenceable
+/// names (see loadComputePdv), so the row loop can `set`/`eval` against it.
+/// Returns null (unsupported already reported) on any unsupported form.
+fn parseComputes(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, computes: []const Compute, env: CompEnv) diag.Error!?[]const Assign {
+    try loadComputePdv(pdv, env.src, env.onames, env.ds);
     // SAS 9.4 runs COMPUTE blocks in COLUMN order (left-to-right in the COLUMN
     // statement), NOT source-text order — a block for a later column can be
     // physically written before the block it depends on and must still see that
@@ -4534,28 +4786,27 @@ fn parseComputes(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, 
     // forward/circular ref that column order still can't resolve stays unresolved
     // (missing + the usual NOTE), never masked.
     const ordered = try arena.dupe(Compute, computes);
-    std.sort.block(Compute, ordered, onames, struct {
+    std.sort.block(Compute, ordered, env.onames, struct {
         fn less(names: []const []const u8, a: Compute, b: Compute) bool {
             return colPosReport(names, a.col) < colPosReport(names, b.col);
         }
     }.less);
     var assigns: std.ArrayList(Assign) = .empty;
-    for (ordered) |cb| if (!try parseComputeBody(arena, diags, pdv, pdv_names, cb.body, &assigns, null)) return null;
+    for (ordered) |cb| if (!try parseComputeBody(arena, diags, pdv, env, cb.body, &assigns, null)) return null;
     return assigns.items;
 }
 
 /// Parse each `compute after [<var>]` block into an AfterBlock keyed by its break
-/// variable (compute-at-break). Same PDV/arithmetic rules as parseComputes; the
+/// variable (compute-at-break). Same PDV/expression rules as parseComputes; the
 /// summary-row evaluator (reportSummary) binds the aggregated values, then runs
-/// these assignments to fill the computed columns on that SUMMARIZE line.
-fn parseAfterComputes(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, blocks: []const AfterSrc, src: []const ?usize, onames: []const []const u8, ds: *Dataset) diag.Error!?[]const AfterBlock {
-    try loadComputePdv(pdv, src, onames, ds);
-    const pdv_names = try pdvColNames(arena, src, onames, ds);
+/// these statements on that SUMMARIZE line.
+fn parseAfterComputes(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pdv, blocks: []const AfterSrc, env: CompEnv) diag.Error!?[]const AfterBlock {
+    try loadComputePdv(pdv, env.src, env.onames, env.ds);
     var out: std.ArrayList(AfterBlock) = .empty;
     for (blocks) |b| {
         var assigns: std.ArrayList(Assign) = .empty;
         var lines: std.ArrayList(LineSpec) = .empty;
-        if (!try parseComputeBody(arena, diags, pdv, pdv_names, b.body, &assigns, &lines)) return null;
+        if (!try parseComputeBody(arena, diags, pdv, env, b.body, &assigns, &lines)) return null;
         try out.append(arena, .{ .bvar = b.bvar, .before = b.before, .assigns = assigns.items, .lines = lines.items });
     }
     return out.items;
@@ -4609,7 +4860,7 @@ fn parseLine(arena: std.mem.Allocator, pdv: *Pdv, body: []const Token, k: *usize
             },
             .name => {
                 const nm = tk.text;
-                if (pdv.indexOf(nm) == null) {
+                if (!pdvIsNum(pdv, nm)) {
                     unsupported("PROC REPORT LINE: variable is not a displayed numeric column (char/unknown refs unsupported)");
                     return null;
                 }
@@ -15837,6 +16088,79 @@ test "proc report: COMPUTE with an unresolvable reference fails loud (FEAT-procr
 
     try t.expectEqualStrings("", out.items);
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not a displayed numeric column") != null);
+}
+
+/// Run a PROC REPORT over a small invented table (grp $8, label $12, pts) and
+/// return the captured `unsupported()` message ("" when the step ran).
+fn testReportUnsup(a: std.mem.Allocator, out: *std.ArrayList(u8), stmts: []const u8) ![]const u8 {
+    var diags = diag.Diagnostics.init(a);
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("grp", .char);
+    _ = try ds.addColumn("label", .char);
+    _ = try ds.addColumn("pts", .num);
+    ds.columns.items[0].len = 8;
+    ds.columns.items[1].len = 12;
+    try ds.appendRow(&.{ strV("G1"), strV("Alpha"), numV(10) });
+    try ds.appendRow(&.{ strV("G2"), strV("Beta"), numV(25) });
+    try lib.put("d", ds);
+    g_test_last_unsup = "";
+    const src = try std.fmt.allocPrint(a, "proc report data=d nowd; column grp label pts; {s} run;", .{stmts});
+    const toks = try lex.tokenize(a, src, &diags);
+    try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, out, toks);
+    return g_test_last_unsup;
+}
+
+test "proc report: compute on a DISPLAY character column labels the RBREAK line" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    const msg = try testReportUnsup(a, &out, "define grp / order; define pts / analysis sum; rbreak after / summarize; " ++
+        "compute label; if _break_ = '_RBREAK_' then label = 'A total that is too long'; endcomp;");
+    try t.expectEqualStrings("", msg);
+    // truncated to the $12 length of label; detail rows keep the data set value
+    try t.expectEqualStrings("grp  label           pts\n" ++
+        "\n" ++
+        "G1   Alpha            10\n" ++
+        "G2   Beta             25\n" ++
+        "     A total that     35\n", out.items);
+}
+
+test "proc report: compute shapes that stay unsupported fail loud" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { stmts: []const u8, want: []const u8 };
+    const cases = [_]Case{
+        // CALL DEFINE sets display attributes (Procedures Guide p.2143) — not modelled
+        .{ .stmts = "define grp / order; rbreak after / summarize; compute pts; if _break_ ne ' ' then call define(_col_,'format','dollar11.2'); endcomp;", .want = "CALL statements" },
+        .{ .stmts = "define grp / order; compute label; call define(_row_,'style','x'); endcomp;", .want = "CALL statements" },
+        // a GROUP report runs the block over consolidated rows — not modelled
+        .{ .stmts = "define grp / group; rbreak after / summarize; compute label; if _break_ = '_RBREAK_' then label = 'TOTAL'; endcomp;", .want = "COMPUTE with GROUP" },
+        // _BREAK_ holds the break variable's NAME; its letter case is unknown when the spellings differ
+        .{ .stmts = "define grp / order; break after GRP / summarize; compute label; if _break_ = 'GRP' then label = 'Sub'; endcomp;", .want = "_BREAK_ with a BREAK variable spelled" },
+        .{ .stmts = "define grp / order; rbreak after / summarize; compute label; label = 5; endcomp;", .want = "character/numeric mismatch" },
+        .{ .stmts = "define grp / order; rbreak after / summarize; compute label; label = 'a' || 'b'; endcomp;", .want = "only arithmetic" },
+        .{ .stmts = "define grp / order; rbreak after / summarize; compute after; pts = 1; endcomp;", .want = "numeric analysis/order/group variable" },
+        .{ .stmts = "define grp / order; rbreak after / summarize; compute label; _break_ = 'x'; endcomp;", .want = "automatic variable _BREAK_" },
+        .{ .stmts = "define grp / order; compute label; if pts > 1 then if pts > 2 then label = 'x'; endcomp;", .want = "IF nested directly in THEN" },
+        .{ .stmts = "define grp / order; compute label; if pts > 1; endcomp;", .want = "IF without a condition and THEN" },
+        .{ .stmts = "define grp / order; compute label; if upcase(grp) = 'G1' then label = 'x'; endcomp;", .want = "IF condition" },
+        .{ .stmts = "define grp / order; compute label; do; label = 'x'; end; endcomp;", .want = "only `col = <expr>;` assignments" },
+        .{ .stmts = "define grp / order; compute zzz; label = 'x'; endcomp;", .want = "COMPUTE names a column not in the COLUMN list" },
+        .{ .stmts = "define grp / order; rbreak after / summarize; compute after; zzz = 1; endcomp;", .want = "assigns no column of the COLUMN list" },
+    };
+    for (cases) |c| {
+        var out: std.ArrayList(u8) = .empty;
+        const msg = try testReportUnsup(a, &out, c.stmts);
+        try t.expectEqualStrings("", out.items); // nothing printed, never a partial report
+        if (std.mem.indexOf(u8, msg, c.want) == null) {
+            std.debug.print("case `{s}`: got `{s}`\n", .{ c.stmts, msg });
+            return error.TestExpectedEqual;
+        }
+    }
 }
 
 test "proc transpose: var → wide with prefix (matches transpose.sas)" {

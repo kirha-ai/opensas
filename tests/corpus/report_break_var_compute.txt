@@ -1,0 +1,8 @@
+Group  Label    Points
+
+d      Alpha        10
+d      Gamma         5
+G1     ITEM         15
+d      Beta         25
+G2     ITEM         25
+Total  AFTER        40
