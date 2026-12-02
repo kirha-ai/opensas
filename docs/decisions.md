@@ -508,3 +508,12 @@ header or function comment), with its guard and its check.
   fixed, and a fixed one moves to supplemental/. Never tune a constant, a
   tolerance or a starting value to one sample to hide a difference or silence
   the warning; replace an inferred rule only with measured SAS behaviour.
+- D-034 **AFTER A STEP ERROR THE SKIPPING IS WIDER THAN THE MANUAL'S SYNTAX CHECK
+  MODE, ON PURPOSE** (user ruling; extends D-024). Language Reference: Concepts
+  ch. 8 (pp. 177-178) lets PROC DATASETS and PROC CONTENTS still run in syntax
+  check mode, and says an error inside DATA _NULL_ does not enter the mode, so
+  later steps run. opensas skips every later step in both cases, as in D-024:
+  a step that fails must not be followed by steps that build on its missing
+  output and look like normal results. `options nosyntaxcheck;` is the way to
+  keep going. The reference SAS server used for comparisons is not batch mode:
+  never use it to settle a difference of this kind.
