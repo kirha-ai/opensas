@@ -142,16 +142,21 @@ fn queue(cx: proc.ProcCtx, spec: parse.Spec, model: parse.Model, name: svg.graph
     const bytes = render(cx.arena, title, panels, columns, metadata) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else cx.diags.fail(error.ExecError, 0, "PROC REG: undefined graph coordinates", .{});
     try session.queue(order, kind, bytes, .{ .name = name, .label = title, .template = null, .path = try std.fmt.allocPrint(cx.arena, "Reg.{s}.{s}.{s}", .{ model.label, spec.ds.columns.items[model.dependent].name, @tagName(name) }) });
 }
+/// RIDGE= draws these by default under ODS Graphics; PLOTS= asks by name (D-035).
+fn unavailable(cx: proc.ProcCtx, spec: parse.Spec, comptime message: []const u8) diag.Error!void {
+    if (spec.ridge_plots.requested) return proc.failGap(cx.diags, 0, message, .{});
+    return proc.missingDefaultGraph(cx.diags, 0, message, .{});
+}
 pub fn execute(cx: proc.ProcCtx, spec: parse.Spec, model: parse.Model, path: ridge.Path, x: []const f64, y: []const f64, fit: Fit) diag.Error!void {
     if (spec.noprint or spec.ridge_plots.disabled) return;
     const g = cx.graphics orelse return;
-    if (g.enabled == false) return;
-    if (spec.by.len > 0) return proc.failGap(cx.diags, 0, "PROC REG: ridge graphs with BY groups are not implemented", .{});
+    if (g.ods == .off) return;
+    if (spec.by.len > 0) return unavailable(cx, spec, "PROC REG: ridge graphs with BY groups are not implemented");
     const a = cx.arena;
     const p = model.regressors.len;
     const n = y.len;
-    if (!spec.ridge_plots.only and (p == 1 or spec.weight != null or spec.freq != null)) return proc.failGap(cx.diags, 0, "PROC REG: these default diagnostics are not implemented; request PLOTS(ONLY)=RIDGE", .{});
-    if (p > 10) return proc.failGap(cx.diags, 0, "PROC REG: ridge graphs with more than ten predictors are not implemented", .{});
+    if (!spec.ridge_plots.only and (p == 1 or spec.weight != null or spec.freq != null)) return unavailable(cx, spec, "PROC REG: these default diagnostics are not implemented; request PLOTS(ONLY)=RIDGE");
+    if (p > 10) return unavailable(cx, spec, "PROC REG: ridge graphs with more than ten predictors are not implemented");
     const ks = try a.alloc(f64, path.points.len);
     const vs = try a.alloc(Series, p);
     const bs = try a.alloc(Series, p);

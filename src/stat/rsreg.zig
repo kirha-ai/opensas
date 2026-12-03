@@ -104,7 +104,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 i += 1;
                 if (at(t, i, .lparen)) i = proc.skipParen(t, i);
             }
-            if (!none) if (cx.graphics) |g| if (g.enabled == true)
+            if (!none and cx.graphsOn())
                 return gap(cx, line, "PLOTS= graphs under ODS GRAPHICS are not implemented (STAT-RSREG-008)", .{});
             continue;
         }

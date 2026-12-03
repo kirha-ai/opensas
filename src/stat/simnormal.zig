@@ -477,7 +477,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const l = cholesky(cx, a, mo.cov, p, s.singular1) catch |e| {
             // Verified (SAS 9.4): the step stops; OUT= keeps its variables
             // and the rows written so far, with this WARNING.
-            if (diag.gapHit()) return e;
+            if (diag.stepGapHit()) return e;
             if (s.out_opts.len > 0) try @import("../io.zig").applyDatasetOptions(a, o, s.out_opts, cx.diags, false);
             try cx.lib.put(s.out.?, o);
             try cx.diags.warn(0, "The data set {s} may be incomplete.  When this step was stopped there were {d} observations and {d} variables.", .{ out_q, o.rows.items.len, o.columns.items.len });

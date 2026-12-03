@@ -1463,7 +1463,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 /// it on, the applicability checks run and the FIT data is computed, but no
 /// graph is rendered: that stays a D-009 gap (STAT-GENMOD-020).
 fn graphicsOn(cx: proc.ProcCtx) bool {
-    return if (cx.graphics) |g| g.enabled == true else false;
+    return cx.graphsOn();
 }
 
 fn covariateNames(cx: proc.ProcCtx, s: Spec) ![]const []const u8 {

@@ -1005,7 +1005,7 @@ fn analyze(cx: proc.ProcCtx, out: *Out, s: Spec, rows: []const []const Value, re
 }
 
 fn graphicsOff(cx: proc.ProcCtx) bool {
-    return if (cx.graphics) |g| g.enabled == false else false;
+    return cx.graphsOff();
 }
 
 /// Data Summary means and sums (SAS-verified): five decimals below 1000

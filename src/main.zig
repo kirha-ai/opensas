@@ -4075,7 +4075,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
             // The BY groups listed before a failing group stay printed
             // (STAT-STDRATE-001, SAS 9.4 reference run: unmatched REFDATA= group);
             // a loud gap prints no partial listing.
-            if (body.items.len > 0 and !sas.diag.gapHit()) {
+            if (body.items.len > 0 and !sas.diag.stepGapHit()) {
                 try g.emitTitles(a, out);
                 try out.appendSlice(a, body.items);
             }
@@ -8858,6 +8858,47 @@ test "interpretEmbedded keeps the plots drawn before a step that stops the run" 
     try std.testing.expect(d.hasErrors());
     try std.testing.expectEqual(@as(usize, 1), svgs.items.len);
     try std.testing.expectEqualStrings("histogram", svgs.items[0].kind);
+}
+
+test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
+    const data =
+        \\data d; do i = 1 to 24; g = ifc(i < 13, 'a', 'b'); x = mod(i*7, 11) + i/10;
+        \\y = mod(i*5, 13) + i/7; z = mod(i*3, 17) + x/3; w = i + mod(i, 4); t = i; output; end; run;
+        \\
+    ;
+    const after =
+        \\
+        \\proc print data=d(obs=1); var w; run;
+    ;
+    for ([_][]const u8{
+        "proc reg data=d; model y=x; run; quit;",
+        "proc glm data=d; class g; model y=g; run; quit;",
+        "proc ttest data=d; class g; var y; run;",
+        "proc lifetest data=d; time t; run;",
+        "proc factor data=d; var x y z w; run;",
+        "proc princomp data=d; var x y z; run;",
+        "proc pls data=d; model y=x z w; run;",
+        "proc hpreg data=d; model y=x z; run;",
+        "proc varclus data=d; var x y z w; run;",
+    }) |step| {
+        var listings: [2][]const u8 = undefined;
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, 0..) |ods, i| {
+            var d = sas.diag.Diagnostics.init(a);
+            var out: std.ArrayList(u8) = .empty;
+            var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+            try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, data, step, after }), &svgs);
+            listings[i] = out.items;
+            errdefer std.debug.print("{s}\n{s}\n", .{ step, d.render() catch "" });
+            try std.testing.expect(!d.hasErrors());
+            try std.testing.expectEqual(@as(u8, if (i == 0) 0 else 2), processExitCode(&d));
+        }
+        errdefer std.debug.print("{s}\n", .{step});
+        try std.testing.expectEqualStrings(listings[0], listings[1]);
+    }
+    sas.diag.resetGap();
 }
 
 test "comparative histogram aligns class bars and renders a kernel grid" {

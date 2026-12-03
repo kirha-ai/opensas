@@ -36,7 +36,7 @@ pub fn fitDesign(cx: proc.ProcCtx, spec: Spec, d: design.Design) diag.Error!math
         // Keep unsupported singular coefficient displays and graphs explicit.
         const needs_iii_iv = spec.defaultSumsOfSquares() or spec.ss3 or spec.ss4;
         if ((needs_iii_iv and !(empty_iii and result.model.fit.rank == 3)) or spec.classes.len == 0) return proc.failGap(cx.diags, 0, "PROC GLM: rank-deficient parameter displays or Type III/IV hypotheses are not implemented", .{});
-        if (cx.graphics) |g| if (g.enabled == true and !spec.plots_none and !spec.noprint) return proc.failGap(cx.diags, 0, "PROC GLM: rank-deficient model graphics are not implemented; specify PLOTS=NONE", .{});
+        if (cx.graphsOn() and !spec.plots_none and !spec.noprint) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: rank-deficient model graphics are not implemented; specify PLOTS=NONE", .{});
     }
     try type34.prepare(cx, spec, d, factors, &result);
     return result;
@@ -78,9 +78,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
                     try @import("glm_estimate.zig").renderResults(cx, out, estimates);
                 }
                 try @import("glm_means.zig").execute(cx, out, spec, d);
-                if (!spec.noprint and !spec.plots_none) if (cx.graphics) |g| {
-                    if (g.enabled == true) return proc.failGap(cx.diags, 0, "PROC GLM: default graphics with ABSORB are not implemented; use PLOTS=NONE", .{});
-                };
+                if (!spec.noprint and !spec.plots_none and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: default graphics with ABSORB are not implemented; use PLOTS=NONE", .{});
                 continue;
             }
             var result = try fitDesign(cx, spec, d);

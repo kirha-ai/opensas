@@ -309,7 +309,7 @@ test "FREQ005 original 27 records independent GOF residual metadata and SVG coor
     var dir = t.tmpDir(.{});
     defer dir.cleanup();
     var listing = @import("../ods_listing.zig").Listing{};
-    var graphs = @import("graphics_svg.zig").Session{ .arena = a, .io = t.io, .diags = &diagnostics, .enabled = true, .listing = &listing, .gpath = try dir.dir.realPathFileAlloc(t.io, ".", a) };
+    var graphs = @import("graphics_svg.zig").Session{ .arena = a, .io = t.io, .diags = &diagnostics, .ods = .on, .listing = &listing, .gpath = try dir.dir.realPathFileAlloc(t.io, ".", a) };
     var output: std.ArrayList(u8) = .empty;
     const program = "proc freq data=Color order=data; by Region; weight Count; tables Hair / nocum chisq testp=(30 12 30 25 3) plots(only)=deviationplot(type=dotplot); run;";
     try @import("freq.zig").runFreq(.{ .arena = a, .lib = &lib, .diags = &diagnostics, .graphics = &graphs, .listing = &listing }, &output, try @import("../lexer.zig").tokenize(a, program, &diagnostics));

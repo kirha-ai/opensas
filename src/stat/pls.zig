@@ -363,7 +363,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     };
     // p.7690: under ODS GRAPHICS ON the default correlation loading plot is
     // produced (STAT-PLS-008); NOPRINT disables ODS.
-    if (!s.noprint) if (cx.graphics) |g| if (g.enabled == true) return gap(cx.diags, l0, "PROC PLS: the default plots under ODS GRAPHICS ON are not implemented (STAT-PLS-008)", .{});
+    if (!s.noprint and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC PLS: the default plots under ODS GRAPHICS ON are not implemented (STAT-PLS-008)", .{});
     const p = s.predictors.len;
     const q = s.responses.len;
     const upper = try std.ascii.allocUpperString(a, ds.name);

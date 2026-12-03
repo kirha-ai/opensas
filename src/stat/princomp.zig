@@ -598,7 +598,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
     // Boundaries owned by later PRINCOMP tickets: fail visibly, print nothing.
     if (s.plots) return gap(cx.diags, l0, "PROC PRINCOMP: PLOTS= graphs are not implemented (STAT-PRINCOMP-006)", .{});
-    if (!s.noprint) if (cx.graphics) |g| if (g.enabled == true) return gap(cx.diags, l0, "PROC PRINCOMP: the default scree plot under ODS GRAPHICS is not implemented (STAT-PRINCOMP-006)", .{});
+    if (!s.noprint and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC PRINCOMP: the default scree plot under ODS GRAPHICS is not implemented (STAT-PRINCOMP-006)", .{});
     if (s.partial.len > 0) return gap(cx.diags, l0, "PROC PRINCOMP: the PARTIAL statement is not implemented (STAT-PRINCOMP-003)", .{});
     if (s.outstat != null) return gap(cx.diags, l0, "PROC PRINCOMP: the OUTSTAT= data set is not implemented (STAT-PRINCOMP-004)", .{});
     if (s.cov) return gap(cx.diags, l0, "PROC PRINCOMP: the COV analysis and its listing are not verified against SAS output (STAT-PRINCOMP-002)", .{});

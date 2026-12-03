@@ -255,8 +255,7 @@ fn parsePlot(cx: proc.ProcCtx, ds: *const Dataset, source: Source, b: []const le
 }
 
 fn graphicsOn(cx: proc.ProcCtx) bool {
-    const g = cx.graphics orelse return false;
-    return g.enabled == true;
+    return cx.graphsOn();
 }
 
 fn missing(v: Value) bool {

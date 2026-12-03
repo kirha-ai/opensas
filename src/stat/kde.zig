@@ -547,8 +547,7 @@ fn byLine(a: A, out: *Out, ds: *Dataset, row: []const Value, cols: []const usize
 }
 
 fn graphicsOn(cx: proc.ProcCtx) bool {
-    const g = cx.graphics orelse return false;
-    return g.enabled orelse false;
+    return cx.graphsOn();
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
@@ -564,8 +563,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     for (s.stmts) |st| {
         // pp.5384, 5391: plots need ODS Graphics; with it enabled the
         // statement draws a default plot unless PLOTS=NONE.
-        if (graphicsOn(cx) and (st.plots or !st.plots_none))
-            return gap(cx.diags, st.line, "PROC KDE: ODS Graphics plots are not implemented (STAT-KDE-009); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        if (graphicsOn(cx) and st.plots)
+            return gap(cx.diags, st.line, "PROC KDE: PLOTS= graphs are not implemented (STAT-KDE-009); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        if (graphicsOn(cx) and !st.plots_none)
+            try proc.missingDefaultGraph(cx.diags, st.line, "PROC KDE: ODS Graphics plots are not implemented (STAT-KDE-009); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
         if (!st.bivar and st.method == null) {
             for (st.vars) |ci| if (st.opts(ci).bw == null)
                 return gap(cx.diags, st.line, "PROC KDE: the default UNIVAR bandwidth (METHOD=SJPI, Sheather-Jones plug-in) is not implemented (STAT-KDE-006); specify BW= or METHOD=SNR|OS", .{});

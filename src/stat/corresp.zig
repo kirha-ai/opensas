@@ -37,6 +37,7 @@ pub const Spec = struct {
     mininertia: f64 = 0.8,
     singular: f64 = 1e-8,
     plots_none: bool = false,
+    plots_requested: bool = false,
     /// NOROW= / NOCOLUMN= (p.2572): suppress the listing and/or the OUTC=
     /// observations of the rows or columns.
     norow: Suppress = .{},
@@ -154,8 +155,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 s.plots_none = true;
                 j += 1;
             } else if (at(t, j, .lparen)) {
+                s.plots_requested = true;
                 j = proc.skipParen(t, j);
             } else if (at(t, j, .name)) {
+                s.plots_requested = true;
                 j += 1;
                 if (at(t, j, .lparen)) j = proc.skipParen(t, j);
             } else return invalid(cx, t, j);
@@ -627,7 +630,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (c.wants(tbl)) return gap(cx.diags, l0, "PROC CORRESP: ODS OUTPUT {s}= is not implemented", .{tbl});
     };
     if (s.id) |ci| if (ds.columns.items[ci].type != .char and s.out != null) return gap(cx.diags, l0, "PROC CORRESP: OUTC= with a numeric ID variable is not verified", .{});
-    const graphs = !s.noprint and !s.plots_none and if (cx.graphics) |g| g.enabled == true else false;
+    const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
 
     const col_names = try a.alloc([]const u8, nc);
     for (s.vars, col_names) |ci, *n| {
@@ -777,10 +780,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     try out.appendSlice(a, body.items);
     if (graphs) {
-        // The tables above are complete; the plots that SAS adds to them are
-        // not, so the step still ends with a visible D-009 gap.
-        diag.markGap();
-        try cx.diags.recoverableErr(l0, "PROC CORRESP: the ODS Graphics inertia chart and configuration plot are not implemented (STAT-CORRESP-008); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        // The tables above are complete; the plots SAS adds are not.
+        // Plots asked for by name stay an error (D-035).
+        const message = "PROC CORRESP: the ODS Graphics inertia chart and configuration plot are not implemented (STAT-CORRESP-008); specify PLOTS=NONE or ODS GRAPHICS OFF";
+        if (s.plots_requested) {
+            diag.markGap();
+            try cx.diags.recoverableErr(l0, message, .{});
+        } else try proc.missingDefaultGraph(cx.diags, l0, message, .{});
     }
 }
 

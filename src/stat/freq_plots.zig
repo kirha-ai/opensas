@@ -1082,7 +1082,7 @@ pub fn impliedRisk(a: A, cx: proc.ProcCtx, req: freq.Request) !@import("freq_ris
     const parse_risk = @import("freq_risk_parse.zig");
     var options = req.risk;
     const session = cx.graphics orelse return options;
-    if (session.enabled == false) return options;
+    if (session.ods == .off) return options;
     const measures = req.statistics.measures and !req.statistics.measures_only_implied;
     for (req.plots.plots) |p| {
         // Exact limits are listed by the EXACT statement that computes them.
@@ -1252,7 +1252,7 @@ pub fn execute(cx: proc.ProcCtx, tab: *tm.Table, req: freq.Request, by: []const 
         if (opt.plots.len > 0) return proc.failGap(cx.diags, 0, "PROC FREQ: PLOTS requires a graphics consumer", .{});
         return;
     };
-    if (session.enabled == false or tab.negative or !(tab.total > 0)) return;
+    if (session.ods == .off or tab.negative or !(tab.total > 0)) return;
     var requested: std.ArrayList(Plot) = .empty;
     try requested.appendSlice(cx.arena, opt.plots);
     // Without ONLY every plot of a requested analysis is drawn (p.127; the

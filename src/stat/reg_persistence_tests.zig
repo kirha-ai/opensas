@@ -497,7 +497,7 @@ test "REG005 persistence original ridge OUTEST rows and five graph data objects"
         try ds.appendRow(&row);
     }
     try lib.put("acetyl", &ds);
-    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     var listing: std.ArrayList(u8) = .empty;
     var cursor: usize = 0;
     for (0..2) |run| {

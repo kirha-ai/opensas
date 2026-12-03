@@ -725,7 +725,7 @@ pub fn render(cx: proc.ProcCtx, out: *Out, s: Spec, level_rows: []const []const 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
-    if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, 0, "graphs under ODS GRAPHICS are not implemented", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC HPLMIXED: graphs under ODS GRAPHICS are not implemented", .{});
     if (!s.random_seen) return gap(cx, 0, "a model without a RANDOM statement is not implemented", .{});
     const rows = try usedRows(a, s, false);
     const level_rows = try usedRows(a, s, true);

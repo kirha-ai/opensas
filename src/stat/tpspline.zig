@@ -332,8 +332,7 @@ fn parseOutput(cx: proc.ProcCtx, s: *Spec, t: []const lex.Token, start: usize, e
 }
 
 fn graphicsOn(cx: proc.ProcCtx) bool {
-    const g = cx.graphics orelse return false;
-    return g.enabled orelse false;
+    return cx.graphsOn();
 }
 
 /// Plot requests of the PLOTS option (pp.10298-10302) with the aliases the
@@ -443,7 +442,10 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     // Graphics enabled, the default plots and every request but NONE are
     // ODS Graphics output (STAT-TPSPLINE-008).
     if (graphicsOn(cx)) {
-        if (!plots_none) return gap(cx, if (plots_seen) plots_line else l0, "ODS Graphics plots are not implemented (STAT-TPSPLINE-008); use PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        if (!plots_none) {
+            if (plots_seen) return gap(cx, plots_line, "PLOTS= graphs are not implemented (STAT-TPSPLINE-008); use PLOTS=NONE or ODS GRAPHICS OFF", .{});
+            try proc.missingDefaultGraph(cx.diags, l0, "PROC TPSPLINE: ODS Graphics plots are not implemented (STAT-TPSPLINE-008); use PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        }
     } else if (plots_seen) try cx.diags.warn(plots_line, "You must enable ODS graphics before requesting plots.", .{});
     const raw = if (data) |name|
         cx.lib.find(name) orelse return user(cx, l0, "input data set {s} not found", .{name})

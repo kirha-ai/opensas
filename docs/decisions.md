@@ -517,3 +517,15 @@ header or function comment), with its guard and its check.
   output and look like normal results. `options nosyntaxcheck;` is the way to
   keep going. The reference SAS server used for comparisons is not batch mode:
   never use it to settle a difference of this kind.
+- D-035 **缺默认图不丢表：警告、退出码 2、后续步骤照跑；点名要的图仍然报错**
+  （用户裁定；补充 D-002 和 D-009）。[files: src/stat/graphics_svg.zig,
+  src/proc.zig, src/diag.zig] 两类缺图分开处理。只因 ODS Graphics 打开、SAS
+  默认带出而 opensas 画不了的图，走 `proc.missingDefaultGraph`：写 WARNING，
+  表照常输出，步骤不算失败，运行以 2 结束，缺图不会被静默吞掉。程序点名要的
+  图（`PLOTS=` 请求、画图语句）仍然是 `failGap`。命令行和嵌入（wasm）接口用
+  同一套规则，不按环境分叉。PROC 不直接读状态，只问两个有名字的函数：
+  `cx.graphsOn()`（程序写了 `ods graphics on;`），或
+  `cx.graphsOnOrDestination()`（再加上没说过而给了 `--graphics-dir` /
+  `LISTING GPATH=`；REG、TTEST、MIXED、LOGISTIC、NPAR1WAY 一直如此）。两者是否
+  合并尚未裁定：`--graphics-dir` 本身是输出目录。控制流需要区分“缺口”和用户
+  错误时用 `diag.stepGapHit()`，它不包含缺默认图。

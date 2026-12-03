@@ -492,7 +492,7 @@ pub fn boundary(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     if (s.plots and !s.plots_none) return gap(cx, 0, "PLOTS= requests are not implemented", .{});
     // The CLI always carries a graphics session; only ODS GRAPHICS ON makes
     // SAS draw the default stratum-specific rate plot.
-    if (!s.plots_none) if (cx.graphics) |g| if (g.enabled == true) return gap(cx, 0, "stratum-specific rate plots under ODS GRAPHICS are not implemented", .{});
+    if (!s.plots_none and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC STDRATE: stratum-specific rate plots under ODS GRAPHICS are not implemented", .{});
     if (s.group != null) return gap(cx, 0, "POPULATION GROUP= (several study populations) is not implemented", .{});
     if (s.popevent != null) return gap(cx, 0, "POPULATION POPEVENT= is not implemented", .{});
     if (s.population.rate != null or s.population.risk != null) return gap(cx, 0, "POPULATION RATE= and RISK= input is not implemented", .{});

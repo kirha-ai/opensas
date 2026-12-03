@@ -101,7 +101,7 @@ pub fn effective(a: A, o: Options, residual: bool) ![]const Request {
 }
 pub fn active(cx: proc.ProcCtx) bool {
     const g = cx.graphics orelse return false;
-    return g.enabled != false and (g.enabled == true or g.cli_dir != null or g.gpath != null);
+    return g.active();
 }
 pub fn validate(cx: proc.ProcCtx, s: anytype, m: anytype) diag.Error!void {
     if (!active(cx) or s.options.plots_none) return;

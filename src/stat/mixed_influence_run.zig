@@ -55,7 +55,7 @@ pub fn validate(cx: proc.ProcCtx, s: anytype, m: anytype) diag.Error!void {
     if (s.options.method != .reml) return proc.failGap(cx.diags, options.line, "PROC MIXED: influence for this estimation method is not implemented", .{});
     for (options.effect) |ci| if (std.mem.indexOfScalar(usize, m.matrix.classes, ci) == null) return cx.diags.fail(error.ParseError, options.line, "PROC MIXED: INFLUENCE EFFECT requires CLASS variables", .{});
     if (options.iterations > 0 and (m.has_random or m.has_repeated)) return proc.failGap(cx.diags, options.line, "PROC MIXED: iterative covariance-parameter influence refits are not implemented", .{});
-    if (@import("mixed_plots.zig").active(cx) and !s.options.plots_none) return proc.failGap(cx.diags, options.line, "PROC MIXED: influence graphics are not implemented; specify PLOTS=NONE", .{});
+    if (cx.graphsOnOrDestination() and !s.options.plots_none) try proc.missingDefaultGraph(cx.diags, options.line, "PROC MIXED: influence graphics are not implemented; specify PLOTS=NONE", .{});
     if (cx.capture) |capture| if (capture.wants("Influence")) return proc.failGap(cx.diags, options.line, "PROC MIXED: typed Influence output schema is not verified", .{});
 }
 fn number(a: std.mem.Allocator, out: *std.ArrayList(u8), value: ?f64) !void {
@@ -187,12 +187,15 @@ test "MIXED013 influence unsupported refits capture and graph requests are loud"
         try std.testing.expectError(error.ParseError, @import("mixed.zig").run(cx, &out, try lex.tokenize(a, source, &d)));
         try std.testing.expect(diag.gapHit());
     }
-    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     var gcx = cx;
     gcx.graphics = &graphics;
     diag.resetGap();
     defer diag.resetGap();
-    try std.testing.expectError(error.ParseError, @import("mixed.zig").run(gcx, &out, try lex.tokenize(a, "proc mixed;model y= / influence;run;", &d)));
+    // Influence graphs are a default (D-035): the step runs, the gap is marked.
+    out.clearRetainingCapacity();
+    try @import("mixed.zig").run(gcx, &out, try lex.tokenize(a, "proc mixed;model y= / influence;run;", &d));
     try std.testing.expect(diag.gapHit());
+    try std.testing.expect(out.items.len > 0);
     try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);
 }

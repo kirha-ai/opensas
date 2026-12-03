@@ -301,9 +301,10 @@ test "GLM010 singular residuals low DF and unsupported combinations fail visibly
         try t.expect(diagnostics.hasErrors());
     }
     var graphics_diagnostics = diag.Diagnostics.init(a);
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = t.io, .diags = &graphics_diagnostics, .enabled = true };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = t.io, .diags = &graphics_diagnostics, .ods = .on };
     const graphics_cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &graphics_diagnostics, .graphics = &graphics };
-    try t.expectError(error.ParseError, compute(graphics_cx, try parse(graphics_cx, "proc glm; class g; model y1-y3=g / nouni; repeated time; run;")));
+    _ = try compute(graphics_cx, try parse(graphics_cx, "proc glm; class g; model y1-y3=g / nouni; repeated time; run;"));
+    try t.expect(diag.gapHit());
     try t.expect(std.mem.indexOf(u8, try graphics_diagnostics.render(), "PLOTS=NONE") != null);
     _ = try compute(graphics_cx, try parse(graphics_cx, "proc glm plots=none; class g; model y1-y3=g / nouni; repeated time; run;"));
     // All responses identical: within-subject covariance has zero rank.

@@ -288,15 +288,28 @@ pub const Diagnostics = struct {
 /// UNSUPPORTED path — main.failLoud and proc.unsupported — so `exitCode` can tell
 /// an opensas defect (2) from the user's own error (1).
 var g_gap: bool = false;
+var g_missing_graph: bool = false;
 pub fn markGap() void {
     g_gap = true;
 }
+/// D-035: a default graph was not drawn. It counts for the exit code but not
+/// for `stepGapHit`, so it never changes what a step does.
+pub fn markMissingGraph() void {
+    g_missing_graph = true;
+}
+/// Any gap this run, for the exit code.
 pub fn gapHit() bool {
+    return g_gap or g_missing_graph;
+}
+/// A gap that stops or alters a step, for code that must tell a gap from a
+/// user error.
+pub fn stepGapHit() bool {
     return g_gap;
 }
 /// Clear the per-run gap flag (main calls it before each interpret; tests use it).
 pub fn resetGap() void {
     g_gap = false;
+    g_missing_graph = false;
 }
 
 /// The D-009 exit code from the two run signals: `gap` (any UNSUPPORTED/defect) →

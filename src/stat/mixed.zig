@@ -342,7 +342,7 @@ test "MIXED017 real residual panels match manual studentized statistics and actu
     const a = arena.allocator();
     const h = try Testing.init(a);
     _ = try h.heights(1);
-    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = h.d, .enabled = true };
+    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = h.d, .ods = .on };
     var cx = h.cx;
     cx.graphics = &graphics;
     var out: std.ArrayList(u8) = .empty;
@@ -370,10 +370,10 @@ test "MIXED017 real residual panels match manual studentized statistics and actu
     }
     graphics.clear();
     out.clearRetainingCapacity();
-    graphics.enabled = false;
+    graphics.ods = .off;
     try run(cx, &out, try lex.tokenize(a, code, h.d));
     try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);
-    graphics.enabled = true;
+    graphics.ods = .on;
     out.clearRetainingCapacity();
     try run(cx, &out, try lex.tokenize(a, "proc mixed plots=none;class Family Gender;model Height=Gender / residual;random Family Family*Gender;run;", h.d));
     try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);

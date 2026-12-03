@@ -51,7 +51,21 @@ pub const OdsListing = @import("ods_listing.zig").Listing;
 pub const native_graphics = @import("stat/graphics_svg.zig");
 pub const univariate_plot = @import("stat/univ_plot_data.zig");
 pub const univariate_edf = @import("stat/univ_edf_inference.zig");
-pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, page_titles: ?*const @import("sql.zig").Titles = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null };
+pub const ProcCtx = struct { resolve_fileref: ?*const fn ([]const u8) ?[]const u8 = null, arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, capture: ?*ods.Capture = null, listing: ?*const OdsListing = null, listing_titles: ?*const @import("sql.zig").Titles = null, univariate_plot_sink: ?univariate_plot.Sink = null, graphics: ?*native_graphics.Session = null, graph_title: ?[]const u8 = null, page_titles: ?*const @import("sql.zig").Titles = null, univariate_edf_sampler: ?univariate_edf.AccountedSimulator = null,
+    /// Did the program say `ods graphics on;` (D-035)?
+    pub fn graphsOn(cx: @This()) bool {
+        return if (cx.graphics) |g| g.ods == .on else false;
+    }
+    /// ON, or nothing said and a graphics destination named: the wider rule of
+    /// the procedures that also draw for `--graphics-dir` alone (D-035).
+    pub fn graphsOnOrDestination(cx: @This()) bool {
+        return if (cx.graphics) |g| g.active() else false;
+    }
+    /// Did the program say `ods graphics off;`?
+    pub fn graphsOff(cx: @This()) bool {
+        return if (cx.graphics) |g| g.ods == .off else false;
+    }
+};
 
 const SortKey = struct { idx: usize, desc: bool };
 
@@ -10995,6 +11009,14 @@ pub var g_test_last_unsup: []const u8 = "";
 /// matching a SPECIFIC valid construct (a named keyword/option) — a catch-all
 /// that also swallows typos stays a plain user-error `fail`
 /// (audit-exitcodecontract.md §5b).
+/// D-035: a graph SAS draws by default under ODS Graphics that opensas does not
+/// draw. The tables print and later steps run; the run still exits 2 (D-002,
+/// D-009). A graph the program asks for by name stays `failGap`.
+pub fn missingDefaultGraph(diags: *diag.Diagnostics, line_no: usize, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+    diag.markMissingGraph();
+    try diags.warn(line_no, fmt, args);
+}
+
 pub fn failGap(diags: *diag.Diagnostics, line_no: usize, comptime fmt: []const u8, args: anytype) diag.Error {
     diag.markGap();
     return diags.fail(error.ParseError, line_no, fmt, args);
