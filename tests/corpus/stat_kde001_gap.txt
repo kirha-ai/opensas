@@ -1,0 +1,21 @@
+
+The KDE Procedure
+
+                      Inputs
+
+Data Set                          WORK.T           
+Number of Observations Used       10               
+Variable 1                        x                
+Variable 2                        y                
+Bandwidth Method                  Simple Normal    
+                                  Reference        
+
+
+                  Controls
+ 
+                                  x         y
+
+Grid Points                      60        60
+Lower Grid Limit               -4.5      -4.5
+Upper Grid Limit               13.5      13.5
+Bandwidth Multiplier              1         1

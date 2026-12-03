@@ -1,9 +1,8 @@
 /* expect-rc: 2
- * STAT-KDE-001: ODS Graphics plots of PROC KDE (owned by STAT-KDE-009) are a
- * loud D-009 gap: with ODS GRAPHICS ON the BIVAR statement draws a default
- * contour plot, so the step fails visibly and prints nothing. The default
- * UNIVAR bandwidth (Sheather-Jones plug-in, STAT-KDE-006) is a gap as well.
- * Invented data.
+ * STAT-KDE-001, D-035: with ODS GRAPHICS ON the BIVAR statement draws a
+ * default contour plot (STAT-KDE-009): the tables print as with graphics off,
+ * the log warns and the run exits 2. The default UNIVAR bandwidth
+ * (Sheather-Jones plug-in, STAT-KDE-006) is still an error. Invented data.
  */
 options nosyntaxcheck nodate nonumber nocenter linesize=160 pagesize=max;
 data t;

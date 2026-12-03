@@ -1,8 +1,8 @@
 /* expect-rc: 2
- * STAT-STDRATE-001: under ODS GRAPHICS ON the default direct rate analysis
- * also draws the stratum-specific rate plot, which is not implemented; the
- * step must fail visibly (D-009 gap) instead of printing tables without
- * the graph. Invented data.
+ * STAT-STDRATE-001, D-035: under ODS GRAPHICS ON the default direct rate
+ * analysis also draws the stratum-specific rate plot, which is not
+ * implemented. The tables print as with ODS GRAPHICS OFF, the log warns and
+ * the run exits 2. Invented data.
  */
 data study;
 input age $ event total;
