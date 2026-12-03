@@ -4,8 +4,8 @@
        python3 -m http.server -d web
      Everything runs client-side: the interpreter is the real opensas binary
      compiled to wasm32-wasi, with a ~20-line WASI shim below (fd_write → the
-     log pane; every other syscall stubbed — the demo runs interpret(io=null),
-     the pure in-memory path, so no filesystem is ever touched). -->
+     log pane; every other syscall stubbed — the demo runs interpretEmbedded,
+     so ODS GRAPHICS ON keeps SVGs in memory and no filesystem is touched). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -78,6 +78,21 @@
   #status { font-family: var(--mono); }
   #status.ok { color: var(--ok); } #status.err { color: var(--err); }
   #status.gap { color: var(--warn); }
+  #graphics-panel { display: none; flex-direction: column; min-height: 0; }
+  #graphics-panel.show { display: flex; }
+  #graphics {
+    display: flex; flex-direction: column; gap: .8rem;
+    padding: .9rem; overflow: auto; max-height: 28rem;
+    background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  #graphics figure {
+    margin: 0; padding: .6rem; background: #fff; border-radius: 6px;
+    border: 1px solid var(--border); overflow: auto;
+  }
+  #graphics figcaption {
+    margin: 0 0 .4rem; color: var(--dim); font: .75rem var(--mono);
+  }
+  #graphics svg { display: block; max-width: 100%; height: auto; }
   footer {
     padding: .7rem 1.5rem; border-top: 1px solid var(--border);
     color: var(--dim); font-size: .8rem;
@@ -102,6 +117,10 @@
   <section>
     <div class="bar">listing <span id="status"></span></div>
     <pre id="out"></pre>
+    <div id="graphics-panel">
+      <div class="bar">graphics</div>
+      <div id="graphics"></div>
+    </div>
     <div class="bar">log</div>
     <pre id="log"></pre>
   </section>
@@ -175,10 +194,25 @@ quit;`,
   put "comma:     " x comma12.2;
   put "dollar:    " x dollar12.;
 run;`,
+  "UNIVARIATE histogram (SVG)": `data strength;
+  input x @@;
+  datalines;
+0.12 0.23 0.31 0.48 0.52 0.76 0.87 1.03
+1.29 1.36 1.70 2.28 2.74 3.52 4.85 6.21
+;
+run;
+
+ods graphics on;
+proc univariate data=strength noprint;
+  var x;
+  histogram x / endpoints=0 to 8 by 2 barlabel=count;
+run;`,
 };
 
 const src = document.getElementById("src"), out = document.getElementById("out"),
       log = document.getElementById("log"), status = document.getElementById("status"),
+      graphicsPanel = document.getElementById("graphics-panel"),
+      graphics = document.getElementById("graphics"),
       btn = document.getElementById("runbtn"), sel = document.getElementById("example");
 
 for (const name of Object.keys(EXAMPLES)) sel.add(new Option(name, name));
@@ -234,6 +268,19 @@ function runProgram() {
   const ms = (performance.now() - t0).toFixed(1);
   out.textContent = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.outPtr(), wasm.outLen()));
   const diags = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.logPtr(), wasm.logLen()));
+  graphics.innerHTML = "";
+  const nSvg = wasm.svgCount ? wasm.svgCount() : 0;
+  for (let i = 0; i < nSvg; i++) {
+    const figure = document.createElement("figure");
+    const caption = document.createElement("figcaption");
+    caption.textContent = `opensas-${String(i + 1).padStart(4, "0")}.svg`;
+    figure.appendChild(caption);
+    const wrap = document.createElement("div");
+    wrap.innerHTML = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.svgPtr(i), wasm.svgLen(i)));
+    figure.appendChild(wrap);
+    graphics.appendChild(figure);
+  }
+  graphicsPanel.classList.toggle("show", nSvg > 0);
   log.innerHTML = "";
   const span = document.createElement("span");
   span.className = rc ? "e" : "";
@@ -244,7 +291,7 @@ function runProgram() {
   // `abort return n` as a missing feature, misrouting the ABORT exception
   // (and it never showed, because run() used to return 1 there).
   const label = rc === 0 ? "ok" : rc === 1 ? "program error" : rc === 2 ? "unsupported feature" : `ABORT rc ${rc}`;
-  status.textContent = `· ${label} · ${ms} ms`;
+  status.textContent = `· ${label} · ${ms} ms` + (nSvg ? ` · ${nSvg} svg` : "");
   status.className = rc === 0 ? "ok" : rc === 2 ? "gap" : "err";
 }
 
