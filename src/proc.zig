@@ -4264,6 +4264,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                         const col = ds.columns.items[ix];
                         if (col.type == .num) try pdv.set(col.name, row[ix]) else try pdv.set(col.name, if (repeat[j]) Value{ .str = "" } else row[ix]);
                     };
+                    // Each row starts with every COMPUTED report variable missing
+                    // (Procedures Guide, "How PROC REPORT Builds a Report" p.2196);
+                    // only temporary variables (not in COLUMN) are retained.
+                    for (src.items, 0..) |maybe_ix, j| if (maybe_ix == null) try pdv.set(onames.items[j], Value.missing);
                     try pdv.set("_BREAK_", .{ .str = "" }); // blank on a line that is not part of a break (p.2106)
                     for (assigns) |*asg| try runAssign(&pdv, &ev, asg, onames.items, touched);
                 }
