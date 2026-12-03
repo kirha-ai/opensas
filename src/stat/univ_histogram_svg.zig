@@ -219,7 +219,9 @@ fn draw(a: A, w: *W, panels: []const Panel, page: Page, opt: Options, axes: Axes
     const width: f64 = 690 * @as(f64, @floatFromInt(page.columns));
     try w.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" viewBox=\"0 0 {d} {d}\" role=\"img\" data-kind=\"histogram\"><title>", .{ width, height, width, height });
     try svg.escaped(w, opt.title);
-    try w.writeAll("</title><style>text{font:12px system-ui,sans-serif;fill:#1d2935}.heading{font-size:18px;font-weight:600}.facet{font-weight:600}.axes path{stroke:#75808a;fill:none}.bar{fill:#dce9f5;stroke:#6d8298}.density,.kernel{stroke-width:1.8;fill:none}.bar-label{font-size:11px}</style>");
+    // Bar fill matches the first overlay swatch (#829dc5): the old #dce9f5 washed
+    // out on white so only the stroke read, and columns looked like they floated.
+    try w.writeAll("</title><style>text{font:12px system-ui,sans-serif;fill:#1d2935}.heading{font-size:18px;font-weight:600}.facet{font-weight:600}.axes path{stroke:#75808a;fill:none}.bar{fill:#829dc5;stroke:#6d8298}.density,.kernel{stroke-width:1.8;fill:none}.bar-label{font-size:11px}</style>");
     try w.print("<rect width=\"100%\" height=\"{d}\" fill=\"white\"/><text class=\"heading\" x=\"{d}\" y=\"25\" text-anchor=\"middle\">", .{ height, width / 2 });
     try svg.escaped(w, opt.title);
     try w.writeAll("</text><text x=\"88\" y=\"45\">");
