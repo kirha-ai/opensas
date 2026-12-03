@@ -648,7 +648,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     _ = out;
     const s = try parse(cx, t);
     const l0 = lineOf(t, 0);
-    if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, l0, "graphs under ODS GRAPHICS are not implemented (STAT-NLMIXED-013)", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC NLMIXED: graphs under ODS GRAPHICS are not implemented (STAT-NLMIXED-013)", .{});
     if (s.later.len > 0) return gap(cx, l0, "the {s} statement is not implemented (STAT-NLMIXED-004/005/011/012)", .{s.later[0]});
     if (s.gap_options.len > 0) return gap(cx, l0, "PROC statement option {s} is not implemented (STAT-NLMIXED-002/005/007/008/013)", .{s.gap_options[0]});
     const ds = s.input.ds;

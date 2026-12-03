@@ -392,7 +392,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     const l0 = line(t, 0);
-    if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, l0, "graphs under ODS GRAPHICS are not implemented", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC HPQUANTSELECT: graphs under ODS GRAPHICS are not implemented", .{});
     // Bare NOCLPRINT with CLASS variables: the surrounding layout is not verified.
     if (s.noclprint and s.noclprint_n == null and s.classes.len > 0) return gap(cx, l0, "NOCLPRINT without a number together with CLASS variables is not verified", .{});
     for (s.classes) |c| {

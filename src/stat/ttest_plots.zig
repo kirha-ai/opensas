@@ -80,13 +80,14 @@ pub fn parse(a: A, d: *diag.Diagnostics, t: []const lex.Token, i: *usize) diag.E
 }
 
 pub fn active(cx: proc.ProcCtx) bool {
-    const g = cx.graphics orelse return false;
-    return g.enabled != false and (g.enabled == true or g.cli_dir != null or g.gpath != null);
+    return cx.graphsOnOrDestination();
 }
 pub fn validate(cx: proc.ProcCtx, s: decl.Spec) diag.Error!void {
     const o = s.options.plots;
     if (!active(cx) or o.none or s.options.plots_none or s.summary != null) return;
-    if (!o.explicit or !o.only) return proc.failGap(cx.diags, s.line, "TTEST default SummaryPanel graphics are not implemented; explicit PLOTS(ONLY)=INTERVAL or QQ is supported", .{});
+    const unsupported = "TTEST default SummaryPanel graphics are not implemented; explicit PLOTS(ONLY)=INTERVAL or QQ is supported";
+    if (!o.explicit) return proc.missingDefaultGraph(cx.diags, s.line, unsupported, .{});
+    if (!o.only) return proc.failGap(cx.diags, s.line, unsupported, .{});
     if (s.crossover != null or s.options.distribution != .normal) return proc.failGap(cx.diags, s.line, "TTEST crossover/lognormal graphics are not implemented", .{});
     for (o.requests) |request| switch (request) {
         .qq => if (s.roles.weight != null) return proc.failGap(cx.diags, s.line, "TTEST weighted Q-Q plotting positions are not verified", .{}),
@@ -514,7 +515,7 @@ test "TTEST GRAPHICS ODS OFF NONE selection and reference TRACE identities" {
     var lib = @import("../exec.zig").Library.init(a);
     try lib.put("sample", try Testing.sample(a));
     var listing: proc.OdsListing = .{ .trace = &d };
-    var session: svg.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true, .listing = &listing };
+    var session: svg.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on, .listing = &listing };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &session, .listing = &listing };
     const code = try lex.tokenize(a, "proc ttest plots(only)=(interval qq); class group; var x; run;", &d);
     var out: std.ArrayList(u8) = .empty;
@@ -532,13 +533,13 @@ test "TTEST GRAPHICS ODS OFF NONE selection and reference TRACE identities" {
     try std.testing.expect(std.mem.indexOf(u8, log, "Name:       QQPlot\nLabel:      Q-Q Plots\nTemplate:   Stat.TTest.Graphics.QQ2\nPath:       Ttest.x.QQPlot") != null);
     try std.testing.expectEqual(@as(usize, 12), std.mem.count(u8, session.prepared.items[1].bytes, "data-observed="));
     session.clear();
-    session.enabled = false;
+    session.ods = .off;
     out.clearRetainingCapacity();
     try tt.runTtest(cx, &out, code);
     try std.testing.expectEqual(@as(usize, 0), session.prepared.items.len);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "Analysis") == null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "Pooled") != null);
-    session.enabled = true;
+    session.ods = .on;
     out.clearRetainingCapacity();
     try tt.runTtest(cx, &out, try lex.tokenize(a, "proc ttest plots=none; class group; var x; run;", &d));
     try std.testing.expectEqual(@as(usize, 0), session.prepared.items.len);
@@ -589,10 +590,12 @@ test "TTEST GRAPHICS unsupported defaults and invalid plot options fail visibly"
     diag.resetGap();
     defer diag.resetGap();
     var d = diag.Diagnostics.init(a);
-    var session: svg.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var session: svg.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &session };
     var out: std.ArrayList(u8) = .empty;
-    try std.testing.expectError(error.ParseError, tt.runTtest(cx, &out, try lex.tokenize(a, "proc ttest; class group; var x; run;", &d)));
-    try std.testing.expect(diag.gapHit());
+    // The default SummaryPanel is missing (D-035): the tables still print.
+    try tt.runTtest(cx, &out, try lex.tokenize(a, "proc ttest; class group; var x; run;", &d));
+    try std.testing.expect(diag.gapHit() and !d.hasErrors());
+    try std.testing.expect(out.items.len > 0);
     try std.testing.expectEqual(@as(usize, 0), session.prepared.items.len);
 }

@@ -1292,9 +1292,10 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
         var s = spec;
         s.input.ds = &ds;
         const result = try analyze(cx, s);
-        const graphics_active = !s.noprint and !s.plots_none and (if (cx.graphics) |g| (g.enabled == true or (g.enabled != false and g.cli_dir != null)) else false);
-        if (graphics_active and s.influence) return proc.failGap(cx.diags, 0, "PROC LOGISTIC: INFLUENCE plots are not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
-        if (graphics_active and (s.clodds != null or s.units_present)) return proc.failGap(cx.diags, 0, "PROC LOGISTIC: plots for customized odds-ratio intervals are not implemented; use PLOTS=NONE", .{});
+        const graphics_active = !s.noprint and !s.plots_none and cx.graphsOnOrDestination();
+        if (graphics_active and s.influence) try proc.missingDefaultGraph(cx.diags, 0, "PROC LOGISTIC: INFLUENCE plots are not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        const custom_odds = s.clodds != null or s.units_present;
+        if (graphics_active and custom_odds) try proc.missingDefaultGraph(cx.diags, 0, "PROC LOGISTIC: plots for customized odds-ratio intervals are not implemented; use PLOTS=NONE", .{});
         var body: std.ArrayList(u8) = .empty;
         if ((s.link != .logit and s.link != .alogit) and (s.odds_requests.len > 0 or s.units_present or s.clodds != null)) return proc.failGap(cx.diags, 0, "PROC LOGISTIC: odds ratios for nonlogit links are not implemented", .{});
         var profile_requested = s.clodds != null and s.clodds.? != .wald;
@@ -1327,14 +1328,18 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
                 };
                 if (!s.noprint) try oddsTable(a, &body, profile_rows, s.alpha, .pl);
             }
-            if (!s.noprint and !s.plots_none) if (cx.graphics) |g| if (g.enabled == true or (g.enabled != false and g.cli_dir != null)) {
+            if (graphics_active and !custom_odds) draw: {
+                const g = cx.graphics.?;
                 const unit_values = unitsFor(s, request.variable);
-                if (request.at_variable == null or request.label != null or request.confidence != .wald or unit_values.len != 1 or unit_values[0] != 1 or result.ordinal_fit != null) return proc.failGap(cx.diags, 0, "PROC LOGISTIC: plots for these odds-ratio options are not implemented; use PLOTS=NONE", .{});
+                if (request.at_variable == null or request.label != null or request.confidence != .wald or unit_values.len != 1 or unit_values[0] != 1 or result.ordinal_fit != null) {
+                    try proc.missingDefaultGraph(cx.diags, 0, "PROC LOGISTIC: plots for these odds-ratio options are not implemented; use PLOTS=NONE", .{});
+                    break :draw;
+                }
                 const title = try std.fmt.allocPrint(a, "Odds Ratios for {s} ({s}% Wald CI)", .{ ds.columns.items[request.variable].name, try number(a, 100 * (1 - s.alpha), "best8.") });
                 const bytes = plots.render(a, rows, title, std.mem.trim(u8, by_text.items, " \r\n")) catch return error.OutOfMemory;
                 const path = if (s.by_columns.len > 0) try std.fmt.allocPrint(a, "Logistic.ByGroup{d}.OddsRatioPlot", .{group_index + 1}) else "Logistic.OddsRatioPlot";
                 try g.queue(group_index * s.odds_requests.len + request_index, "logistic-oddsratio", bytes, .{ .name = .OddsRatioPlot, .label = title, .template = "Stat.Logistic.Graphics.OddsRatioPlot", .path = path });
-            };
+            }
         }
         try @import("logistic_code.zig").publish(cx, out, s, result);
         try @import("logistic_score.zig").publish(cx, s, result);
@@ -2051,7 +2056,7 @@ test "LOGISTIC013 unsupported new odds graphics are visible and PLOTS NONE enabl
     for ([_]bool{ false, true }) |suppressed| {
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+        var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
         const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
         diag.resetGap();
         const program = try std.fmt.allocPrint(a, "proc logistic {s}; model disease/n=age / clodds=pl; units age=10; run;", .{if (suppressed) "plots=none" else ""});
@@ -2061,21 +2066,23 @@ test "LOGISTIC013 unsupported new odds graphics are visible and PLOTS NONE enabl
             try std.testing.expect(!d.hasErrors());
             try std.testing.expect(std.mem.indexOf(u8, out.items, "age 10.0000 7.892 3.881 21.406") != null);
         } else {
-            try std.testing.expectError(error.ParseError, run(cx, &out, tokens));
+            // D-035: the tables print, the missing default graph marks the gap.
+            try run(cx, &out, tokens);
+            try std.testing.expect(!d.hasErrors());
             try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-            try std.testing.expectEqual(@as(usize, 0), out.items.len);
+            try std.testing.expect(std.mem.indexOf(u8, out.items, "age 10.0000 7.892 3.881 21.406") != null);
         }
         try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);
     }
     // Exercise the separate ODDSRATIO plot producer without UNITS/CLODDS.
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     diag.resetGap();
-    try std.testing.expectError(error.ParseError, run(cx, &out, try lex.tokenize(a, "proc logistic; model disease/n=age; oddsratio age; run;", &d)));
+    try run(cx, &out, try lex.tokenize(a, "proc logistic; model disease/n=age; oddsratio age; run;", &d));
     try std.testing.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-    try std.testing.expectEqual(@as(usize, 0), out.items.len);
+    try std.testing.expect(out.items.len > 0);
     try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);
 }
 

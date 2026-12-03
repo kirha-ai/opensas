@@ -471,7 +471,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var head: Out = .empty;
     if (!s.noprint) try header(a, &head, data);
     const slices = by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags) catch |e| {
-        if (!diag.gapHit()) try flushHead(cx, out, head.items);
+        if (!diag.stepGapHit()) try flushHead(cx, out, head.items);
         return e;
     };
     const groups = try a.alloc(Group, slices.len);

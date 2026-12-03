@@ -50,7 +50,7 @@ pub fn subset(a: A, d: design.Design, terms: []const []const usize) diag.Error!d
 pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: logistic.Spec) diag.Error!void {
     const a = cx.arena;
     if (logistic.diagnosticOptions(s) or s.by_columns.len > 0 or s.model.classes.len > 0 or s.link != .logit or s.clodds != null or s.units_present or s.odds_requests.len > 0) return proc.failGap(cx.diags, 0, "PROC LOGISTIC: this combination with ROC analysis is not implemented", .{});
-    const active_graphics = !s.noprint and !s.plots_none and (s.roc_plot or s.roc_models.len > 0) and (if (cx.graphics) |g| (g.enabled == true or (g.enabled != false and g.cli_dir != null)) else false);
+    const active_graphics = !s.noprint and !s.plots_none and (s.roc_plot or s.roc_models.len > 0) and cx.graphsOnOrDestination();
     if (active_graphics) {
         // S154 physical p.5844 gives these macro variables observable plot
         // effects. Until supported, an override must not silently show defaults.
@@ -206,7 +206,8 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: logistic.Spec) diag.Err
             }
         }
     }
-    if (!s.noprint and !s.plots_none) if (cx.graphics) |graphics| if (graphics.enabled == true or (graphics.enabled != false and graphics.cli_dir != null)) {
+    if (!s.noprint and !s.plots_none and cx.graphsOnOrDestination()) {
+        const graphics = cx.graphics.?;
         const render = @import("logistic_roc_plot.zig");
         for (result.curves, labels.items, 0..) |curve, label, i| {
             const bytes = render.svg(a, &.{curve}, &.{label}, s.roc_id_probability, false) catch return error.OutOfMemory;
@@ -216,7 +217,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), s: logistic.Spec) diag.Err
             const bytes = render.svg(a, result.curves, labels.items, false, true) catch return error.OutOfMemory;
             try graphics.queue(k, "logistic-roc-overlay", bytes, .{ .name = .ROCOverlay, .label = "ROC Curves", .template = null, .path = "Logistic.ROCOverlay" });
         }
-    };
+    }
     try out.appendSlice(a, body.items);
 }
 
@@ -245,7 +246,7 @@ test "LOGISTIC012 complete original listing ROC identities and every plotted coo
     try lib.put("roc", &fixture.ds);
     var d = diag.Diagnostics.init(a);
     var listing: @import("../ods_listing.zig").Listing = .{ .trace = &d };
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true, .listing = &listing };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on, .listing = &listing };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     const program = fixture.source[std.mem.indexOf(u8, fixture.source, "proc logistic data=roc").?..];
     const tokens = try @import("../lexer.zig").tokenize(a, program, &d);
@@ -317,7 +318,7 @@ test "LOGISTIC012 plot suppression selection and NODETAILS retain documented con
         var d = diag.Diagnostics.init(a);
         var listing: @import("../ods_listing.zig").Listing = .{ .trace = &d };
         if (mode == 2) _ = try listing.parse(a, &d, try @import("../lexer.zig").tokenize(a, "ods select ROCOverlay;", &d));
-        var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = mode != 0, .listing = &listing };
+        var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .of(mode != 0), .listing = &listing };
         const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
         const source = try std.fmt.allocPrint(a, "proc logistic data=roc {s} rocoptions(nodetails alpha=0.1); model popind(event='0')=alb tp totscore / nofit; roc 'Albumin' alb; roc 'K-G Score' totscore; roc 'Total Protein' tp; roccontrast adjacentpairs / estimate=allpairs e; run;", .{if (mode == 1) "plots=none" else "plots=roc(id=prob)"});
         var out: std.ArrayList(u8) = .empty;
@@ -390,7 +391,7 @@ test "LOGISTIC012 macro graph overrides fail visibly only when graphs are reques
     for ([_]usize{ 0, 1, 2 }) |mode| {
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = mode != 2 };
+        var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .of(mode != 2) };
         const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
         const source = try std.fmt.allocPrint(a, "proc logistic data=roc plots={s}; model popind(event='0')=alb / nofit; roc 'Albumin' alb; run;", .{if (mode == 1) "none" else "roc"});
         const tokens = try @import("../lexer.zig").tokenize(a, source, &d);

@@ -468,7 +468,7 @@ const clover_groups = [_]usize{ 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 4, 
 fn graphEnv(a: std.mem.Allocator, ds: *Dataset, enabled: ?bool) !struct { e: *Env, session: *proc.native_graphics.Session } {
     const e = try env(a, ds);
     const session = try a.create(proc.native_graphics.Session);
-    session.* = .{ .arena = a, .io = t.io, .diags = &e.diags, .enabled = enabled };
+    session.* = .{ .arena = a, .io = t.io, .diags = &e.diags, .ods = .of(enabled) };
     return .{ .e = e, .session = session };
 }
 /// Kinds of the graphs a program queues, in order, joined by spaces.
@@ -612,15 +612,27 @@ test "ANOVA010 graph triggers and suppression: one-way model, MEANS, PLOTS=NONE,
     try has(out.items, "Tukey's Studentized Range (HSD) Test for y\n");
     try has(out.items, "Error Degrees of Freedom 3\nError Mean Square 2.000000\n");
     try t.expect(std.mem.indexOf(u8, out.items, "Level of") == null);
-    // Loud gaps (exit 2): LINES table without graphics, other comparison
-    // options, FREQ-weighted box plots; unknown options stay user errors.
+    // FREQ-weighted box plots are a default graph (D-035): tables, no plot.
+    {
+        const weighted = try table(a, "s", &.{ "g", "y", "x" }, &.{ .{ 1, 1, 1 }, .{ 1, 3, 2 }, .{ 2, 5, 3 }, .{ 2, 7, 5 } });
+        const ge = try graphEnv(a, weighted, true);
+        var gcx = ge.e.cx(a);
+        gcx.graphics = ge.session;
+        diag.resetGap();
+        defer diag.resetGap();
+        var listed: std.ArrayList(u8) = .empty;
+        try anova.run(gcx, &listed, try lex.tokenize(a, "proc anova; class g; model x=g; freq y; run;", &ge.e.diags));
+        try t.expect(diag.gapHit() and !ge.e.diags.hasErrors() and listed.items.len > 0);
+        try t.expectEqual(@as(usize, 0), ge.session.prepared.items.len);
+    }
+    // Loud gaps (exit 2): LINES table without graphics and other comparison
+    // options; unknown options stay user errors.
     for ([_]struct { code: u8, enabled: ?bool, text: []const u8 }{
         .{ .code = 2, .enabled = false, .text = "proc anova; class g; model y=g; means g / tukey; run;" },
         .{ .code = 2, .enabled = true, .text = "proc anova plots=none; class g; model y=g; means g / tukey; run;" },
         .{ .code = 2, .enabled = true, .text = "proc anova; class g; model y=g; means g / tukey lines; run;" },
         .{ .code = 2, .enabled = true, .text = "proc anova; class g; model y=g; means g / tukey cldiff; run;" },
         .{ .code = 2, .enabled = true, .text = "proc anova plots(maxpoints=none); class g; model y=g; run;" },
-        .{ .code = 2, .enabled = true, .text = "proc anova; class g; model x=g; freq y; run;" },
         .{ .code = 1, .enabled = true, .text = "proc anova plots=bogus; class g; model y=g; run;" },
         .{ .code = 1, .enabled = true, .text = "proc anova; class g; model y=g; means g / tukeyplot; run;" },
     }) |case| {

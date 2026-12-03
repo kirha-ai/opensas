@@ -160,12 +160,16 @@ test "COMMON010 missing-cell Type I matrices are estimable and use rank incremen
     try testing.expectError(error.ParseError, glm.fitDesign(cx, defaults, r.data));
     try testing.expect(diagnostics.hasErrors());
     // An SS1 table does not make predictions in a missing cell estimable.
-    var graphs = @import("graphics_svg.zig").Session{ .arena = a, .io = testing.io, .diags = &diagnostics, .enabled = true };
+    var graphs = @import("graphics_svg.zig").Session{ .arena = a, .io = testing.io, .diags = &diagnostics, .ods = .on };
     var graph_cx = cx;
     graph_cx.graphics = &graphs;
     var graph_spec = r.spec;
     graph_spec.plots_none = false;
-    try testing.expectError(error.ParseError, glm.fitDesign(graph_cx, graph_spec, r.data));
+    diag.resetGap();
+    defer diag.resetGap();
+    var graphed = try glm.fitDesign(graph_cx, graph_spec, r.data);
+    graphed.deinit(a);
+    try testing.expect(diag.gapHit());
     try testing.expect(std.mem.indexOf(u8, diagnostics.list.items[diagnostics.list.items.len - 1].message, "PLOTS=NONE") != null);
 }
 

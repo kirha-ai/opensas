@@ -736,7 +736,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
     if (s.freq != null or s.weight != null) return gap(cx.diags, l0, "PROC FACTOR: the FREQ/WEIGHT analysis and its listing are not verified against SAS output", .{});
     if (s.mineigen) |v| if (v < 0) return cx.diags.fail(error.ParseError, l0, "PROC FACTOR: negative values of MINEIGEN= are not allowed", .{});
-    if (!s.noprint) if (cx.graphics) |g| if (g.enabled == true) return gap(cx.diags, l0, "PROC FACTOR: ODS GRAPHICS output is not implemented", .{});
+    if (!s.noprint and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC FACTOR: ODS GRAPHICS output is not implemented", .{});
     if (cx.capture) |c| for ([_][]const u8{ "StdScoreCoef", "FactorPattern", "Eigenvalues", "FinalCommun", "VarExplain", "Corr", "SimpleStats", "NObs" }) |table| {
         if (c.wants(table)) return gap(cx.diags, l0, "PROC FACTOR: ODS OUTPUT {s}= is not implemented", .{table});
     };

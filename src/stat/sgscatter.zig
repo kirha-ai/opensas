@@ -71,7 +71,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 }
 
 /// The dispatcher clears/flushes the graphics session as for other procedures.
-/// Supply cx.graphics for SG procedures regardless of Session.enabled/sink().
+/// Supply cx.graphics for SG procedures regardless of Session.active()/sink().
 pub fn run(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!void {
     const spec = try parse(cx, tokens);
     // This minimal path does not claim SAS ODS TRACE metadata compatibility.
@@ -79,7 +79,7 @@ pub fn run(cx: proc.ProcCtx, tokens: []const lex.Token) diag.Error!void {
     const bytes = try render(cx.arena, cx.diags, spec, cx.graph_title);
     if (cx.listing) |dest| if (!dest.accepts("SGScatter.ScatterPlot")) return;
     const session = cx.graphics orelse return proc.failGap(cx.diags, 0, "PROC SGSCATTER: requires a native graphics consumer", .{});
-    // Deliberately do not test session.enabled: OFF does not disable SG procs.
+    // Deliberately do not test session.active(): OFF does not disable SG procs.
     try session.queue(0, "sgscatter", bytes, .{ .name = .ScatterPlot, .label = "Scatter Plot", .template = null, .path = "SGScatter.ScatterPlot" });
 }
 
@@ -157,7 +157,7 @@ test "SGSCATTER original iron data publishes native graph with ODS GRAPHICS OFF"
     var dir = testing.tmpDir(.{});
     defer dir.cleanup();
     var listing = @import("../ods_listing.zig").Listing{};
-    var session = svg.Session{ .arena = a, .io = testing.io, .diags = &d, .enabled = false, .listing = &listing, .gpath = try dir.dir.realPathFileAlloc(testing.io, ".", a) };
+    var session = svg.Session{ .arena = a, .io = testing.io, .diags = &d, .ods = .off, .listing = &listing, .gpath = try dir.dir.realPathFileAlloc(testing.io, ".", a) };
     const cx = proc.ProcCtx{ .arena = a, .diags = &d, .lib = &lib, .graphics = &session, .listing = &listing, .graph_title = "Regression in PROC GLM" };
     try run(cx, try lex.tokenize(a, "proc sgscatter data=work.IRON; plot LOSS*FE; run;", &d));
     try session.flush();
@@ -169,7 +169,7 @@ test "SGSCATTER original iron data publishes native graph with ODS GRAPHICS OFF"
     try testing.expect(std.mem.indexOf(u8, bytes, ">fe</text>") != null);
     try testing.expect(std.mem.indexOf(u8, bytes, ">loss</text>") != null);
     try testing.expect(std.mem.indexOf(u8, bytes, "Regression in PROC GLM") != null);
-    session.enabled = null;
+    session.ods = .unset;
     try run(cx, try lex.tokenize(a, "proc sgscatter; plot loss*fe; run;", &d));
     try session.flush();
     try testing.expectEqualStrings(bytes, try dir.dir.readFileAlloc(testing.io, "opensas-0002-sgscatter.svg", a, .limited(1 << 20)));

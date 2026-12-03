@@ -567,7 +567,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const l0 = line(t, 0);
     if (!s.distance) return gap(cx, l0, "coordinate input (a data set that is not TYPE=DISTANCE) is not implemented (STAT-CLUSTER-002)", .{});
-    if (!s.noprint and !s.plots_none) if (cx.graphics) |g| if (g.enabled == true) return gap(cx, l0, "the default dendrogram under ODS GRAPHICS is not implemented (STAT-CLUSTER-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+    if (!s.noprint and !s.plots_none and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the default dendrogram under ODS GRAPHICS is not implemented (STAT-CLUSTER-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (groups.len == 0) return gap(cx, l0, "an input data set without observations is not verified against SAS output", .{});
     try cx.diags.note(l0, "The input data set is a TYPE=DISTANCE data set. For such a data set, the procedure requires that the order of the rows match the order of the variables.", .{});

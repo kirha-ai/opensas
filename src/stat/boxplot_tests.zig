@@ -30,7 +30,7 @@ fn data(a: std.mem.Allocator) !*Dataset {
 fn env(a: std.mem.Allocator, enabled: ?bool) !*Env {
     const e = try a.create(Env);
     e.* = .{ .lib = Library.init(a), .diags = diag.Diagnostics.init(a), .session = undefined };
-    e.session = .{ .arena = a, .io = t.io, .diags = &e.diags, .enabled = enabled };
+    e.session = .{ .arena = a, .io = t.io, .diags = &e.diags, .ods = .of(enabled) };
     const ds = try data(a);
     try e.lib.put(ds.name, ds);
     return e;

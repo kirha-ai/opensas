@@ -163,10 +163,15 @@ pub fn interactionSvg(a: A, spec: parse.Spec, d: design.Design, result: math.Res
 }
 pub fn emit(cx: proc.ProcCtx, spec: parse.Spec, d: design.Design, result: math.Result, order: usize) diag.Error!void {
     const session = cx.graphics orelse return;
-    if (session.enabled != true or spec.plots_none or spec.noprint) return;
+    if (!cx.graphsOn() or spec.plots_none or spec.noprint) return;
+    // A rank-deficient model was already reported where it was fitted.
+    if (result.model.fit.rank < d.p) return;
     const is_fit = predictor(spec) != null;
-    if (!is_fit and d.classes.len != 2) return proc.failGap(cx.diags, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
-    const bytes = if (is_fit) try fitSvg(cx.arena, spec, d, result, cx.graph_title) else interactionSvg(cx.arena, spec, d, result, cx.graph_title) catch return proc.failGap(cx.diags, 0, "PROC GLM: this interaction graph is not implemented", .{});
+    if (!is_fit and d.classes.len != 2) return proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
+    const bytes = if (is_fit) try fitSvg(cx.arena, spec, d, result, cx.graph_title) else interactionSvg(cx.arena, spec, d, result, cx.graph_title) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        return proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this interaction graph is not implemented", .{});
+    };
     const name: svg.graph_ods.Name = if (is_fit) .FitPlot else .IntPlot;
     try session.queue(order, if (is_fit) "glm-fit" else "glm-interaction", bytes, .{ .name = name, .label = if (is_fit) "Fit Plot" else "Interaction Plot", .template = null, .path = try std.fmt.allocPrint(cx.arena, "GLM.{s}.{s}", .{ spec.input.ds.columns.items[d.response].name, @tagName(name) }) });
 }

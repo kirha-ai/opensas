@@ -14,6 +14,15 @@ const eq = std.ascii.eqlIgnoreCase;
 /// them in `Session.retained` and export the bytes to the page.
 pub const Graphic = struct { order: usize, kind: []const u8, bytes: []const u8 };
 const Artifact = Graphic;
+/// What the program has said with `ods graphics on|off;`.
+pub const Ods = enum {
+    unset,
+    on,
+    off,
+    pub fn of(said: ?bool) Ods {
+        return if (said) |on| (if (on) .on else .off) else .unset;
+    }
+};
 pub const Session = struct {
     arena: A,
     /// Null for embedded/wasm hosts: flush retains SVGs instead of writing files.
@@ -21,7 +30,7 @@ pub const Session = struct {
     diags: *diag.Diagnostics,
     cli_dir: ?[]const u8 = null,
     gpath: ?[]const u8 = null,
-    enabled: ?bool = null,
+    ods: Ods = .unset,
     listing: ?*const @import("../ods_listing.zig").Listing = null,
     count: usize = 0,
     pending: std.ArrayList(Plot) = .empty,
@@ -56,7 +65,7 @@ pub const Session = struct {
             if (eq(toks[2].text, "on") or eq(toks[2].text, "off")) {
                 if (toks.len > 3 and toks[3].tag != .semicolon and toks[3].tag != .eof)
                     return self.diags.fail(error.ParseError, toks[3].line, "ODS GRAPHICS: unsupported graphics setting {s}", .{toks[3].text});
-                self.enabled = eq(toks[2].text, "on");
+                self.ods = if (eq(toks[2].text, "on")) .on else .off;
             }
         } else if (eq(sub, "listing")) {
             for (toks[2..], 2..) |t, i| if (eq(t.text, "gpath")) {
@@ -66,9 +75,20 @@ pub const Session = struct {
             };
         }
     }
+    /// ODS GRAPHICS ON, or nothing said and a destination named (--graphics-dir,
+    /// LISTING GPATH=). An embedded host has no destination, so there only ON
+    /// counts. See D-035 for who asks this and who asks for ON alone.
+    pub fn active(self: *const Session) bool {
+        return switch (self.ods) {
+            .on => true,
+            .off => false,
+            .unset => self.cli_dir != null or self.gpath != null,
+        };
+    }
+    /// Null when nobody asked for graphics at all; disabled after OFF.
     pub fn sink(self: *Session) ?plot_data.Sink {
-        if (self.enabled == null and self.cli_dir == null and self.gpath == null) return null;
-        return .{ .context = self, .emit = collect, .enabled = self.enabled orelse true };
+        if (self.ods != .off and !self.active()) return null;
+        return .{ .context = self, .emit = collect, .enabled = self.active() };
     }
     fn collect(raw: ?*anyopaque, plot: Plot) diag.Error!void {
         const self: *Session = @ptrCast(@alignCast(raw.?));

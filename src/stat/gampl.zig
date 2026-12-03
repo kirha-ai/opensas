@@ -56,6 +56,7 @@ pub const Spec = struct {
     noprint: bool = false,
     noclprint: bool = false,
     plots: bool = false,
+    plots_none: bool = false,
     singchol: ?f64 = null,
     singsweep: ?f64 = null,
     singular: ?f64 = null,
@@ -173,6 +174,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (at(t, i, .lparen)) i = proc.skipParen(t, i);
             if (at(t, i, .eq)) {
                 i += 1;
+                if (at(t, i, .name) and std.ascii.eqlIgnoreCase(t[i].text, "none")) s.plots_none = true;
                 if (at(t, i, .lparen)) i = proc.skipParen(t, i) else {
                     if (!at(t, i, .name)) return invalid(cx, t, i);
                     i += 1;
@@ -580,7 +582,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // The fixed relative pivot tolerance of `fitNormal` is not SAS's
     // singularity rule, so an explicit criterion would be silently ignored.
     if (s.singchol != null or s.singsweep != null or s.singular != null) return gap(cx, 0, "explicit SINGCHOL= / SINGSWEEP= / SINGULAR= singularity criteria are not implemented", .{});
-    if (cx.graphics) |graphics| if (graphics.enabled == true and !s.noprint) return gap(cx, 0, "ODS graphics (STAT-GAMPL-010) are not implemented", .{});
+    if (cx.graphsOn() and !s.noprint and !s.plots_none) {
+        if (s.plots) return gap(cx, 0, "PLOTS= graphs (STAT-GAMPL-010) are not implemented", .{});
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC GAMPL: ODS graphics (STAT-GAMPL-010) are not implemented", .{});
+    }
     try hp.noteSingleMachine(cx.diags, "GAMPL");
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, &.{}, &.{}, false, cx.diags);

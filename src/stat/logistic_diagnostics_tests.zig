@@ -260,15 +260,17 @@ test "LOGISTIC017 implicit influence graphics never silently disappear" {
     var lib = Library.init(a);
     try lib.put("vaso", &ds);
     var d = diag.Diagnostics.init(a);
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = t.io, .diags = &d, .enabled = true };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = t.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     var out: std.ArrayList(u8) = .empty;
     diag.resetGap();
     defer diag.resetGap();
-    try t.expectError(error.ParseError, l.run(cx, &out, try lex.tokenize(a, "proc logistic; model Response=LogRate LogVolume / influence; run;", &d)));
+    // D-035: the diagnostics table prints; the missing plots warn and exit 2.
+    try l.run(cx, &out, try lex.tokenize(a, "proc logistic; model Response=LogRate LogVolume / influence; run;", &d));
     try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     try t.expect(std.mem.indexOf(u8, try d.render(), "INFLUENCE plots are not implemented") != null);
-    try t.expectEqual(@as(usize, 0), out.items.len);
+    try t.expect(std.mem.indexOf(u8, out.items, "Regression Diagnostics") != null);
+    out.clearRetainingCapacity();
     try l.run(cx, &out, try lex.tokenize(a, "proc logistic plots=none; model Response=LogRate LogVolume / influence; run;", &d));
     try t.expect(std.mem.indexOf(u8, out.items, "Regression Diagnostics") != null);
     try t.expectEqual(@as(usize, 0), graphics.prepared.items.len);

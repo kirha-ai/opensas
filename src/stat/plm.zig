@@ -537,8 +537,12 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
     // (pp.7636, 7643); those graphs are not produced, so the step is refused
     // rather than silently printing tables only.
     for (o.statements) |statement| switch (statement) {
-        .lsmeans, .slice => if (cx.graphics) |g| if (g.enabled == true and (o.plots == null or o.plots.? != .none))
-            return proc.failGap(cx.diags, o.line, "PROC PLM: LSMEANS / SLICE graphics under ODS GRAPHICS ON are not implemented; specify ODS GRAPHICS OFF", .{}),
+        .lsmeans, .slice => if (cx.graphsOn() and (o.plots == null or o.plots.? != .none)) {
+            const message = "PROC PLM: LSMEANS / SLICE graphics under ODS GRAPHICS ON are not implemented; specify ODS GRAPHICS OFF";
+            if (o.plots != null) return proc.failGap(cx.diags, o.line, message, .{});
+            try proc.missingDefaultGraph(cx.diags, o.line, message, .{});
+            break;
+        },
         else => {},
     };
     for (o.statements) |statement| analysis(cx.arena, &body, m, statement, o.alpha orelse 0.05) catch |err| switch (err) {

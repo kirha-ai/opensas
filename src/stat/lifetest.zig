@@ -1704,7 +1704,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
 fn renderLifeTable(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!void {
     // The CLI always carries a graphics session; only ODS GRAPHICS ON makes
     // SAS draw the default life-table survival plot.
-    if (cx.graphics) |g| if (g.enabled == true) return gap(cx, 0, "life-table graphs under ODS GRAPHICS are not implemented", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: life-table graphs under ODS GRAPHICS are not implemented", .{});
     if (s.by_cols.len > 0) return gap(cx, 0, "BY-group listing layout is not verified", .{});
     if (s.strata.len > 0) return gap(cx, 0, "life-table listing with STRATA is not implemented", .{});
     if (s.weight != null) return gap(cx, 0, "WEIGHT with the life-table method is not verified", .{});
@@ -1761,9 +1761,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (cx.listing_titles) |titles| try titles.emitTitles(cx.arena, &all);
     } else s.titles = cx.listing_titles;
     // With ODS GRAPHICS ON SAS also draws the default survival plot
-    // (physical p.5642); graphs belong to STAT-LIFETEST-010, so the step must
-    // not list the tables as if the analysis were complete.
-    if (s.method != .lt) if (cx.graphics) |g| if (g.enabled == true) return gap(cx, 0, "the default survival plot under ODS GRAPHICS ON is not implemented", .{});
+    // (physical p.5642); graphs belong to STAT-LIFETEST-010 (D-035).
+    if (s.method != .lt and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: the default survival plot under ODS GRAPHICS ON is not implemented", .{});
     for (groups) |group| {
         if (s.method == .lt) try renderLifeTable(cx, &all, s, group) else try render(cx, &all, s, group);
     }

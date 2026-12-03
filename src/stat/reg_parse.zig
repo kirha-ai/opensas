@@ -205,7 +205,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
                 i += 5;
             } else return proc.failGap(cx.diags, t[i].line, "PROC REG: this PLOTS request is not implemented", .{});
             if (cx.graphics) |g| {
-                if (g.enabled != false) return proc.failGap(cx.diags, t[start].line, "PROC REG: graphical output is not implemented", .{});
+                if (g.ods != .off) return proc.failGap(cx.diags, t[start].line, "PROC REG: graphical output is not implemented", .{});
             } else return proc.failGap(cx.diags, t[start].line, "PROC REG: PLOTS requires a graphics consumer", .{});
             try cx.diags.warnStatus(0, "You must enable ODS graphics before requesting plots with the PLOTS option in the PROC REG statement.", .{});
         } else if (kw(t, i, "alpha")) {
@@ -218,9 +218,8 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         } else return unsupported(cx, t[i], &.{ "all", "corr", "covout", "edf", "outest", "outsscp", "outseb", "outstb", "outvif", "pcomit", "plots", "press", "ridge", "rsquare", "simple", "tableout", "usscp" });
     }
     if (!at(t, i, .semicolon)) return cx.diags.fail(error.ParseError, 0, "PROC REG: expected semicolon", .{});
-    if (!noprint and !plots_none and ridge.len == 0) if (cx.graphics) |g| {
-        if (g.enabled != false) return proc.failGap(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
-    };
+    if (!noprint and !plots_none and ridge.len == 0 and cx.graphsOnOrDestination())
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     ridge_plots.disabled = plots_none;
     if (ridge.len > 0 and outest == null) return cx.diags.fail(error.ParseError, 0, "PROC REG RIDGE requires OUTEST=", .{});
     if (ridge.len == 0 and ((pcomit.len == 0 and outvif) or ridge_plots.requested)) return cx.diags.fail(error.ParseError, 0, "PROC REG: OUTVIF and ridge plots require RIDGE=", .{});

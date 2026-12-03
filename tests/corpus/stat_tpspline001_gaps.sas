@@ -1,12 +1,12 @@
 /* expect-rc: 2
  * STAT-TPSPLINE-001: valid PROC TPSPLINE requests outside the verified scope
- * fail visibly with no listing (the MODEL options and forms once listed
- * here are implemented by STAT-TPSPLINE-003): SCORE (STAT-TPSPLINE-005), the
- * COEF output keyword (STAT-TPSPLINE-006), ODS Graphics plots with ODS Graphics
- * on, by default or by request, and an unverified plot suboption
- * (STAT-TPSPLINE-008), and OUTPUT rows for observations excluded by a
- * missing response or a FREQ value below one (STAT-TPSPLINE-006).
- * Invented data.
+ * fail visibly (the MODEL options and forms once listed here are implemented
+ * by STAT-TPSPLINE-003): SCORE (STAT-TPSPLINE-005), the COEF output keyword
+ * (STAT-TPSPLINE-006), a PLOTS= request with ODS Graphics on and an unverified
+ * plot suboption (STAT-TPSPLINE-008), and OUTPUT rows for observations
+ * excluded by a missing response or a FREQ value below one (STAT-TPSPLINE-006).
+ * A step that only lacks its default ODS plots lists its tables (D-035); it
+ * is the one listing here. Invented data.
  */
 options nosyntaxcheck;
 data pts;

@@ -632,7 +632,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
     const ds = s.input.ds;
     if (s.var_cols.len == 0) return cx.diags.fail(error.ParseError, line(t, 0), "PROC VARIOGRAM: there are no analysis variables", .{});
     if (s.var_cols.len > 1 and s.by_cols.len > 0) return proc.failGap(cx.diags, line(t, 0), "PROC VARIOGRAM: BY groups with more than one analysis variable are not implemented (output order not verified)", .{});
-    const graphics_on = if (cx.graphics) |g| g.enabled == true else false;
+    const graphics_on = cx.graphsOn();
     // Reference run (SAS 9.4): PLOTS= without ODS Graphics warns; the
     // Pairs Information threshold rows appear only when the plot is drawn.
     if (s.plots_requested and !graphics_on) try cx.diags.warn(0, "You must enable ODS graphics before requesting plots.", .{});
@@ -660,10 +660,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
         try group(a, cx, out, s, g, &first);
     }
     if (graphs) {
-        // The tables above are complete; the plots SAS adds are not drawn,
-        // so the step ends with a visible D-009 gap (as PROC KRIGE2D does).
-        diag.markGap();
-        try cx.diags.recoverableErr(0, "PROC VARIOGRAM: ODS Graphics plots are not implemented (STAT-VARIOGRAM-016); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        // The tables above are complete; the plots SAS adds are not drawn.
+        // Plots asked for by name stay an error (D-035).
+        const message = "PROC VARIOGRAM: ODS Graphics plots are not implemented (STAT-VARIOGRAM-016); specify PLOTS=NONE or ODS GRAPHICS OFF";
+        if (s.plots_requested) {
+            diag.markGap();
+            try cx.diags.recoverableErr(0, message, .{});
+        } else try proc.missingDefaultGraph(cx.diags, 0, message, .{});
     }
 }
 

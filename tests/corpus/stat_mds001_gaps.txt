@@ -1,6 +1,6 @@
 # corpus assertions
 empty-listing
-stderr-count 2 the SAS initial configuration is not established for general data
+stderr-count 3 the SAS initial configuration is not established for general data
 stderr-count 1 the default fit and configuration plots under ODS GRAPHICS are not implemented
 stderr-count 1 the default LEVEL=ORDINAL (nonmetric) fit is not implemented
 stderr-count 1 LEVEL=RATIO is not implemented

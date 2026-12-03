@@ -531,7 +531,7 @@ fn byLine(a: A, out: *Out, ds: *const Dataset, row: []const Value, cols: []const
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
-    if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, 0, "graphs under ODS GRAPHICS are not implemented", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC HPMIXED: graphs under ODS GRAPHICS are not implemented", .{});
     const ds = s.input.ds;
     if (ds.rows.items.len == 0) {
         // SAS 9.4 (module comment): WARNING, no listing, step stopped.

@@ -681,7 +681,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, toks: []const Token) diag.Error!void {
     for (groups) |grp| {
         // ponytail: an empty BY group's SAS behaviour is unverified.
         const g = analyse(cx, s, grp.rows) catch |e| {
-            if (s.by_cols.len > 0 and !diag.gapHit()) return gap(cx, l0, "an error inside one BY group is not verified against SAS (the other groups' behaviour is unknown)", .{});
+            if (s.by_cols.len > 0 and !diag.stepGapHit()) return gap(cx, l0, "an error inside one BY group is not verified against SAS (the other groups' behaviour is unknown)", .{});
             return e;
         };
         var by_line: Out = .empty;

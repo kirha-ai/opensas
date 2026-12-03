@@ -517,3 +517,19 @@ header or function comment), with its guard and its check.
   output and look like normal results. `options nosyntaxcheck;` is the way to
   keep going. The reference SAS server used for comparisons is not batch mode:
   never use it to settle a difference of this kind.
+- D-035 **A MISSING DEFAULT GRAPH KEEPS THE TABLES: WARNING, EXIT CODE 2, LATER
+  STEPS RUN; A GRAPH ASKED FOR BY NAME IS STILL AN ERROR** (user ruling; adds to
+  D-002 and D-009). [files: src/stat/graphics_svg.zig, src/proc.zig,
+  src/diag.zig] A graph SAS draws by default only because ODS Graphics is on,
+  and that opensas cannot draw, goes through `proc.missingDefaultGraph`: it
+  writes a WARNING, the tables print, the step does not fail and the run ends
+  with 2, so the missing graph is never silent. A graph the program asks for by
+  name (a `PLOTS=` request, a plot statement) stays `failGap`. The CLI and the
+  embedded (wasm) entry point follow the same rule. Procedures do not read the
+  state themselves; they ask `cx.graphsOn()` (the program said
+  `ods graphics on;`) or `cx.graphsOnOrDestination()` (also when nothing was
+  said and `--graphics-dir` or `LISTING GPATH=` was given; REG, TTEST, MIXED,
+  LOGISTIC and NPAR1WAY have always done this). Whether to merge the two is not
+  ruled yet: `--graphics-dir` by itself names an output directory. Control flow
+  that must tell a gap from a user error uses `diag.stepGapHit()`, which does
+  not count a missing default graph.

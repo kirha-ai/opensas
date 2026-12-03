@@ -42,7 +42,7 @@ fn run(a: std.mem.Allocator, enabled: bool, options: []const u8) !Run {
     var dir = t.tmpDir(.{ .iterate = true });
     defer dir.cleanup();
     var listing = @import("../ods_listing.zig").Listing{ .trace = &d };
-    var graphs = svg.Session{ .arena = a, .io = t.io, .diags = &d, .enabled = enabled, .listing = &listing, .gpath = try dir.dir.realPathFileAlloc(t.io, ".", a) };
+    var graphs = svg.Session{ .arena = a, .io = t.io, .diags = &d, .ods = .of(enabled), .listing = &listing, .gpath = try dir.dir.realPathFileAlloc(t.io, ".", a) };
     var output: std.ArrayList(u8) = .empty;
     const program = try std.fmt.allocPrint(a, "proc freq data=t; weight n; tables s*r*c / {s}; run;", .{options});
     diag.resetGap();

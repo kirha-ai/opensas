@@ -536,7 +536,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
     // p.5433: with ODS Graphics enabled SAS adds a default prediction plot.
-    const graphs = !s.noprint and !s.plots_none and if (cx.graphics) |g| g.enabled == true else false;
+    const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     var est: ?*Dataset = null;
     if (s.outest) |_| {
@@ -668,10 +668,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
     }
     if (graphs) {
         // The tables above are complete; the plot SAS adds to them is not
-        // drawn (nor its implicit DATAn prediction data set), so the step
-        // still ends with a visible D-009 gap (as PROC CORRESP does).
-        diag.markGap();
-        try cx.diags.recoverableErr(0, "PROC KRIGE2D: the default ODS Graphics prediction plot is not implemented (STAT-KRIGE2D-013); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        // drawn, nor its implicit DATAn prediction data set (D-035).
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC KRIGE2D: the default ODS Graphics prediction plot is not implemented (STAT-KRIGE2D-013); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
     }
 }
 

@@ -1,11 +1,12 @@
 /* expect-rc: 2
  * STAT-MDS-001: valid PROC MDS requests outside the verified scope fail
  * visibly with no listing: the Getting Started step itself (the SAS initial
- * configuration is not established for general data, STAT-MDS-002), the same
- * step under ODS GRAPHICS (default plots, STAT-MDS-008), NOPHIST, the default
- * LEVEL=ORDINAL, LEVEL=RATIO, COEF=DIAGONAL, DIMENSION=3, SHAPE=SQUARE, FIT=2,
- * a WEIGHT statement, a missing dissimilarity, unequal triangles, two
- * matrices in one group, OUT=, the MATRIX statement and PLOTS= requests.
+ * configuration is not established for general data, STAT-MDS-002), NOPHIST,
+ * the default LEVEL=ORDINAL, LEVEL=RATIO, COEF=DIAGONAL, DIMENSION=3,
+ * SHAPE=SQUARE, FIT=2, a WEIGHT statement, a missing dissimilarity, unequal
+ * triangles, two matrices in one group, OUT=, the MATRIX statement and PLOTS=
+ * requests. The same step under ODS GRAPHICS also warns that its default plots
+ * are missing (D-035, STAT-MDS-008) and then hits the same configuration gap.
  * Published SASHELP.MILEAGES data.
  */
 options nosyntaxcheck;

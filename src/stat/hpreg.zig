@@ -561,7 +561,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // its presence under NOPRINT are not, so those stay loud gaps.
     if (s.performance.details and s.by_cols.len > 0) return gap(cx, 0, "PERFORMANCE DETAILS with a BY statement is not verified", .{});
     if (s.performance.details and s.noprint) return gap(cx, 0, "PERFORMANCE DETAILS with NOPRINT is not verified", .{});
-    if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, 0, "graphs under ODS GRAPHICS are not implemented", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC HPREG: graphs under ODS GRAPHICS are not implemented", .{});
     if (s.effects.len == 0) return gap(cx, 0, "an intercept-only MODEL statement is not verified", .{});
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);

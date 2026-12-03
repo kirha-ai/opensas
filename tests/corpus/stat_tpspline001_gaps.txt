@@ -1,7 +1,8 @@
 # corpus assertions
-empty-listing
+stdout-count 1 The TPSPLINE Procedure
 stderr-count 1 the SCORE statement is not implemented
 stderr-count 1 the OUTPUT keyword COEF is not implemented
-stderr-count 2 ODS Graphics plots are not implemented (STAT-TPSPLINE-008)
+stderr-count 1 PLOTS= graphs are not implemented (STAT-TPSPLINE-008)
+stderr-count 1 ODS Graphics plots are not implemented (STAT-TPSPLINE-008)
 stderr-count 1 the plot suboption bogus is not verified (STAT-TPSPLINE-008)
 stderr-count 2 OUTPUT values for observations excluded by missing values or FREQ are not verified (STAT-TPSPLINE-006)

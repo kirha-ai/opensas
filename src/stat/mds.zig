@@ -353,8 +353,8 @@ pub fn checkModel(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     if (s.ridge == 0) return gap(cx, 0, "RIDGE=0 (Gauss-Newton steps) is not implemented (STAT-MDS-002)", .{});
     if (s.maxiter == 0) return gap(cx, 0, "MAXITER=0 is not verified (STAT-MDS-002)", .{});
     if (s.weights.len > 0) return gap(cx, 0, "the WEIGHT statement is not implemented: SAS also weights the initial configuration by a rule that is not established (STAT-MDS-002)", .{});
-    if (!s.plots_none) if (cx.graphics) |g| if (g.enabled == true)
-        return gap(cx, 0, "the default fit and configuration plots under ODS GRAPHICS are not implemented (STAT-MDS-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+    if (!s.plots_none and cx.graphsOn())
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC MDS: the default fit and configuration plots under ODS GRAPHICS are not implemented (STAT-MDS-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
 }
 
 pub const Step = struct { crit: f64, change: ?f64, measure: f64, measure_alt: ?f64 = null };

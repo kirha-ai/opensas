@@ -790,16 +790,23 @@ pub fn executeAll(cx: proc.ProcCtx, out: *std.ArrayList(u8), parsed: Parsed, mea
     const spec = parsed.spec;
     const a = cx.arena;
     patterns_differ = false;
-    const graphs = !spec.noprint and !spec.plots_none and if (cx.graphics) |g| g.enabled == true else false;
+    const graphs = !spec.noprint and !spec.plots_none and cx.graphsOn();
     // ponytail: with ODS Graphics the Tukey grouping is the LinesPlot graph
     // (STAT-ANOVA-010). The listing LINES table printed otherwise has no SAS
     // layout reference and stays a loud gap.
     for (parsed.means) |request| if (request.tukey and !graphs and !spec.noprint) return proc.failGap(cx.diags, request.line, "PROC ANOVA: the MEANS TUKEY LINES table is not implemented without ODS Graphics", .{});
     // ponytail: box plots of FREQ-weighted data are not validated.
-    if (graphs and spec.freq != null and (parsed.means.len != 0 or oneWay(spec))) return proc.failGap(cx.diags, 0, "PROC ANOVA: ODS Graphics box plots with a FREQ statement are not implemented; specify PLOTS=NONE", .{});
     const options = parsed.options;
+    var boxes = graphs;
+    if (boxes and spec.freq != null and (parsed.means.len != 0 or oneWay(spec))) {
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: ODS Graphics box plots with a FREQ statement are not implemented; specify PLOTS=NONE", .{});
+        boxes = false;
+    }
     // ponytail: NOUNI with ODS Graphics has no SAS reference here.
-    if (options.nouni and graphs and (parsed.means.len != 0 or oneWay(spec))) return proc.failGap(cx.diags, 0, "PROC ANOVA: MODEL NOUNI with ODS Graphics is not implemented; specify PLOTS=NONE", .{});
+    if (boxes and options.nouni and (parsed.means.len != 0 or oneWay(spec))) {
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: MODEL NOUNI with ODS Graphics is not implemented; specify PLOTS=NONE", .{});
+        boxes = false;
+    }
     var warned = false;
     var order: usize = 0;
     const view = try selection.View.init(a, spec.input, .{ .by = spec.by, .frequency = spec.freq });
@@ -882,14 +889,14 @@ pub fn executeAll(cx: proc.ProcCtx, out: *std.ArrayList(u8), parsed: Parsed, mea
                 if (spec.noprint or means_only or options.nouni) continue;
                 try anovaPage(cx, out, spec, options, group, d, result);
                 // pp.1116, 1143: default grouped box plot of a one-way model.
-                if (graphs and oneWay(spec)) {
+                if (boxes and oneWay(spec)) {
                     const model = try fTest(cx, result.model_ss / result.model_df, result.model_df, result);
                     try boxPlot(cx, spec, d, 0, .model, by, .{ .f = model.value, .p = model.p }, &order);
                 }
             }
             if (!spec.noprint) for (parsed.means) |request| {
                 // pp.1116, 1143: every MEANS effect gets a box plot per response.
-                if (graphs) for (members.items) |d| try boxPlot(cx, spec, d, request.effect, .means, by, null, &order);
+                if (boxes) for (members.items) |d| try boxPlot(cx, spec, d, request.effect, .means, by, null, &order);
                 if (request.tukey) {
                     for (members.items, terms.items) |d, term| try tukeyPage(cx, out, spec, group, d, term, request, by, &order);
                 } else try renderMeans(cx, out, spec, group, members.items, request);
@@ -1116,7 +1123,7 @@ fn boxPlot(cx: proc.ProcCtx, spec: Spec, d: Design, effect: usize, kind: plots.K
     const name = spec.input.ds.columns.items[column].name;
     const bytes = plots.boxSvg(a, kind, d.y[0..d.n], groups, labels, response, name, inset) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return proc.failGap(cx.diags, 0, "PROC ANOVA: the box plot for {s} by {s} cannot be drawn (empty level or non-finite value)", .{ response, name }),
+        else => return proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: the box plot for {s} by {s} cannot be drawn (empty level or non-finite value)", .{ response, name }),
     };
     try plots.queue(session, order.*, try plots.boxObject(a, kind, by, response, name), bytes);
     order.* += 1;

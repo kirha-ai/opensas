@@ -581,7 +581,7 @@ fn finishTable(cx: proc.ProcCtx, out: *std.ArrayList(u8), start: usize, s: Spec,
 }
 fn queuePlot(cx: proc.ProcCtx, s: Spec, input: Input, values: []const f64, kind: graph_kinds.Kind, p: ?f64, v: usize, rep: ?[]const Value, order: *usize) diag.Error!void {
     const graphics = cx.graphics orelse return;
-    if (s.noprint or s.plots_none or graphics.enabled == false or (graphics.enabled == null and graphics.cli_dir == null and graphics.gpath == null)) return;
+    if (s.noprint or s.plots_none or !graphics.active()) return;
     if (s.plots_only and !s.plot_requests[@intFromEnum(kind)] and !(kind == .wilcoxon and s.plots_wilcoxon) and !(kind == .fp and s.plots_fp) and !(kind == .edf and s.plots_edf)) return;
     const show = s.plot_overrides[@intFromEnum(kind)] orelse (switch (kind) {
         .wilcoxon => s.wilcoxon_plot_stats,
@@ -597,7 +597,11 @@ fn queuePlot(cx: proc.ProcCtx, s: Spec, input: Input, values: []const f64, kind:
     const class = s.input.ds.columns.items[s.class].name;
     const bytes = (if (kind == .edf) edf_plot.render(cx.arena, values, input.groups, input.labels, variable, class, by_label, if (show) p else null) else if (kind == .median) graph_kinds.median(cx.arena, values, input.groups, input.labels, variable, class, by_label, if (show) p else null) else plots.renderNamed(cx.arena, values, input.groups, input.labels, variable, class, if (show) p else null, by_label, d.kind, try std.fmt.allocPrint(cx.arena, "Distribution of {s}", .{d.title}), if (kind == .anova) "Value" else if (kind == .fp) "Placement" else "Score", if (kind == .anova) "Pr > F" else if (kind == .fp) "Pr > |Z|" else "Pr > ChiSq")) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return proc.failGap(cx.diags, 0, "PROC NPAR1WAY: graph unavailable ({s})", .{@errorName(err)}),
+        else => {
+            const message = "PROC NPAR1WAY: graph unavailable ({s})";
+            if (s.plots_only or s.plot_requests[@intFromEnum(kind)]) return proc.failGap(cx.diags, 0, message, .{@errorName(err)});
+            return proc.missingDefaultGraph(cx.diags, 0, message, .{@errorName(err)});
+        },
     };
     var object = try graph_kinds.object(cx.arena, kind, s.by_number, variable);
     if (kind == .fp) {
@@ -1102,12 +1106,12 @@ test "STAT-NPAR1WAY-001 graph requests honor OFF ONLY and NONE" {
     try lib.put("sample", try testData(a));
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = false };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .off };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     const source = "proc npar1way wilcoxon plots(only)=wilcoxonboxplot; class group; var x; run;";
     try run(cx, &out, try lex.tokenize(a, source, &d));
     try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);
-    graphics.enabled = true;
+    graphics.ods = .on;
     try run(cx, &out, try lex.tokenize(a, source, &d));
     try std.testing.expectEqual(@as(usize, 1), graphics.prepared.items.len);
     graphics.clear();
@@ -1251,7 +1255,7 @@ test "NPAR005 FP EDF consumer flags graph ONLY OFF and reference orientation" {
     try lib.put("sample", ds);
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     const source = "proc npar1way fp(refclass='A') d plots(only)=(fpboxplot edfplot); class g; var x; run;";
     try run(cx, &out, try lex.tokenize(a, source, &d));
@@ -1276,7 +1280,7 @@ test "NPAR005 FP EDF consumer flags graph ONLY OFF and reference orientation" {
     try std.testing.expectEqual(@as(usize, 1), graphics.prepared.items.len);
     try std.testing.expectEqualStrings("EDFPlot", graphics.prepared.items[0].kind);
     graphics.clear();
-    graphics.enabled = false;
+    graphics.ods = .off;
     try run(cx, &out, try lex.tokenize(a, source, &d));
     try std.testing.expectEqual(@as(usize, 0), graphics.prepared.items.len);
 }
@@ -1322,7 +1326,7 @@ test "NPAR005 selected tests retain BY context and native identities without pla
     var listing: @import("../ods_listing.zig").Listing = .{};
     _ = try listing.parse(a, &d, try lex.tokenize(a, "ods select FPTest KS2Stats FPBoxPlot EDFPlot;", &d));
     listing.trace = &d;
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true, .listing = &listing };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on, .listing = &listing };
     try run(.{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics, .listing = &listing }, &out, try lex.tokenize(a, "proc npar1way fp(refclass=1) d plots(only)=(fpboxplot edfplot); class g; var x; by b; run;", &d));
     try std.testing.expectEqual(@as(usize, 4), graphics.prepared.items.len);
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.items, "b=1"));
@@ -1350,7 +1354,7 @@ test "NPAR005 per-plot STATS overrides global NOSTATS independently" {
     try lib.put("sample", ds);
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     try run(cx, &out, try lex.tokenize(a, "proc npar1way fp d plots(only nostats)=(fpboxplot(stats) edfplot); class g; var x; run;", &d));
     try std.testing.expectEqual(@as(usize, 2), graphics.prepared.items.len);
@@ -1372,7 +1376,7 @@ test "NPAR010 all available graph producers ALL ONLY aliases and NONE" {
     try lib.put("sample", ds);
     var d = diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics: proc.native_graphics.Session = .{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     try run(cx, &out, try lex.tokenize(a, "proc npar1way anova wilcoxon median vw savage ab st klotz mood conover scores=data fp edf plots=all; class g; var x; run;", &d));
     try std.testing.expectEqual(graph_kinds.size, graphics.prepared.items.len);

@@ -854,7 +854,7 @@ test "REG empty and all-excluded inputs report captured errors" {
     try std.testing.expectEqual(@as(usize, 0), out.items.len);
 }
 
-test "REG default enabled graphics fail loudly and PLOTS NONE disables them" {
+test "REG default graphs warn and mark the gap; PLOTS=NONE disables them" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -864,11 +864,13 @@ test "REG default enabled graphics fail loudly and PLOTS NONE disables them" {
     _ = try ds.addColumn("x", .num);
     _ = try ds.addColumn("y", .num);
     try lib.put("sample", &ds);
-    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = &d, .enabled = true };
+    var graphics = @import("graphics_svg.zig").Session{ .arena = a, .io = std.testing.io, .diags = &d, .ods = .on };
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &lib, .diags = &d, .graphics = &graphics };
     const lex = @import("../lexer.zig");
     defer diag.resetGap();
-    try std.testing.expectError(error.ParseError, parse(cx, try lex.tokenize(a, "proc reg;model y=x;run;", &d)));
+    diag.resetGap();
+    _ = try parse(cx, try lex.tokenize(a, "proc reg;model y=x;run;", &d));
+    try std.testing.expect(diag.gapHit() and !d.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, d.list.items[d.list.items.len - 1].message, "default ODS graphics") != null);
     _ = try parse(cx, try lex.tokenize(a, "proc reg plots=none;model y=x;run;", &d));
 }

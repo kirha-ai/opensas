@@ -4,7 +4,7 @@ description: >-
   Pre-merge code review of the accumulated working-branch diff for the opensas
   SAS interpreter. Use this whenever a batch of tickets has landed on the
   working branch and the human wants the PR reviewed before opening or merging
-  it — e.g. "review the PR", "run a PR review round", "审核这个 PR", "is the
+  it — e.g. "review the PR", "run a PR review round", "check this PR", "is the
   branch clean to merge", "pre-merge review". The skill reviews the FULL
   cumulative diff (merge-base..HEAD) against the house checklist, CONFIRMS each
   candidate finding with a failure scenario or a violated decisions.md rule,

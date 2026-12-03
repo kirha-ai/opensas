@@ -839,7 +839,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
     // Execution boundary of this ticket.
-    if (cx.graphics) |graphics| if (graphics.enabled == true) return gap(cx, 0, "graphs under ODS GRAPHICS are not implemented", .{});
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLMSELECT: graphs under ODS GRAPHICS are not implemented", .{});
     if (s.frequency != null) return gap(cx, 0, "FREQ-weighted selection is not implemented", .{});
     if (s.weight != null) return gap(cx, 0, "WEIGHT-weighted selection is not implemented", .{});
     if (s.effects.len == 0) return gap(cx, 0, "a MODEL statement without effects is not verified", .{});

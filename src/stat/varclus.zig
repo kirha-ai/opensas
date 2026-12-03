@@ -864,7 +864,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const gap = proc.failGap;
     if (s.unsupported) |what| return gap(cx.diags, s.unsupported_line, "PROC VARCLUS: {s} is not implemented", .{what});
     if (s.plots) return gap(cx.diags, l0, "PROC VARCLUS: PLOTS= graphs are not implemented (STAT-VARCLUS-007)", .{});
-    if (!s.noprint) if (cx.graphics) |g| if (g.enabled == true) return gap(cx.diags, l0, "PROC VARCLUS: the default dendrogram under ODS GRAPHICS is not implemented (STAT-VARCLUS-007)", .{});
+    if (!s.noprint and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC VARCLUS: the default dendrogram under ODS GRAPHICS is not implemented (STAT-VARCLUS-007)", .{});
     // p.10686: DATA= may be TYPE=CORR, COV, UCORR, UCOV, FACTOR, SSCP; opensas
     // keeps no data set TYPE= attribute, so such input is not read as a matrix.
     if (ds.indexOf("_type_") != null) return gap(cx.diags, l0, "PROC VARCLUS: input data sets with a _TYPE_ variable (TYPE=CORR, COV, UCORR, UCOV, FACTOR, SSCP) are not implemented", .{});

@@ -364,7 +364,7 @@ pub fn execute(cx: proc.ProcCtx, r: corr.Result) diag.Error!void {
     const opt = s.options.plots;
     if (opt.requests.len == 0 or s.options.noprint) return;
     const session = cx.graphics orelse return proc.failGap(cx.diags, 0, "PROC CORR: PLOTS requires a graphics consumer", .{});
-    if (session.enabled == false) return;
+    if (session.ods == .off) return;
     var warned = false;
     for (r.groups, 1..) |g, by_number| for (opt.requests) |req| {
         const by = if (s.by.len > 0) by_number else null;

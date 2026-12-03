@@ -723,13 +723,20 @@ test "STAT-PLM-007 unfinished requests are loud gaps and invalid requests are us
         try blockFit(&s);
         diag.resetGap();
         defer diag.resetGap();
-        var graphs: proc.native_graphics.Session = .{ .arena = s.arena.allocator(), .io = t.io, .diags = &s.d, .enabled = true };
+        var graphs: proc.native_graphics.Session = .{ .arena = s.arena.allocator(), .io = t.io, .diags = &s.d, .ods = .on };
         var out: std.ArrayList(u8) = .empty;
         var c = s.cx();
         if (case[2]) c.graphics = &graphs;
         const result = plm.run(c, &out, try lex.tokenize(c.arena, case[0], c.diags));
-        try t.expect(std.meta.isError(result));
-        try t.expectEqual(@as(usize, 0), out.items.len);
+        // With graphics on, LSMEANS / SLICE only lack their default plot
+        // (D-035): the tables print and the run exits 2.
+        if (case[2]) {
+            try result;
+            try t.expect(out.items.len > 0);
+        } else {
+            try t.expect(std.meta.isError(result));
+            try t.expectEqual(@as(usize, 0), out.items.len);
+        }
         try t.expectEqual(case[1], diag.exitCode(diag.gapHit(), s.d.hasErrors()));
     }
 }
