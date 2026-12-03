@@ -15,7 +15,7 @@ A standalone binary that runs SAS everywhere for you or your coding agents.
 
 <br>
 
-<a href="https://kirha.com/playground/opensas"><img src="docs/web-demo.png" alt="OpenSAS running a DATA step and PROC MEANS in the playground" width="880"></a>
+<a href="https://kirha.com/playground/opensas"><img src="docs/web-demo.png" alt="OpenSAS running PROC UNIVARIATE with ODS GRAPHICS and an SVG histogram in the playground" width="880"></a>
 
 </div>
 
@@ -110,7 +110,9 @@ program, 2 is our gap.
 ## In the browser
 
 The interpreter compiles to `wasm32-wasi` and runs in the page. Programs and
-data never leave your machine. The hosted version is at
+data never leave your machine. With `ODS GRAPHICS ON`, statistical plots such as
+`PROC UNIVARIATE` histograms render as SVG in the page (no files written). The
+hosted version is at
 [kirha.com/playground/opensas](https://kirha.com/playground/opensas); to serve
 it yourself:
 
