@@ -189,8 +189,10 @@ pub fn interpretEmbedded(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *
     var graphics = sas.proc.native_graphics.Session{ .arena = a, .diags = diags, .listing = &ods_listing };
     native_graphics_session = &graphics;
     defer native_graphics_session = null;
+    // Hand over what was drawn even when the run stops with an error: the
+    // listing of the earlier steps is shown, so their plots must be too.
+    defer svgs.appendSlice(a, graphics.retained.items) catch {};
     try interpret(a, out, diags, src, null);
-    try svgs.appendSlice(a, graphics.retained.items);
 }
 
 /// Run a whole `.sas` source, appending all program output to `out`. `io` is
@@ -8835,6 +8837,27 @@ test "interpretEmbedded retains histogram SVG without a filesystem" {
     try std.testing.expect(std.mem.indexOf(u8, svgs.items[0].bytes, "<svg") != null);
     try std.testing.expect(std.mem.indexOf(u8, svgs.items[0].bytes, "data-kind=\"histogram\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, try d.render(), "SVG graphic retained (histogram)") != null);
+}
+
+test "interpretEmbedded keeps the plots drawn before a step that stops the run" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+    const source =
+        \\data d; input x @@; datalines;
+        \\1 2 2 3 5
+        \\; run;
+        \\ods graphics on;
+        \\proc univariate data=d noprint; var x; histogram x; run;
+        \\proc sort data=d; bogus x; run;
+    ;
+    interpretEmbedded(a, &out, &d, source, &svgs) catch {};
+    try std.testing.expect(d.hasErrors());
+    try std.testing.expectEqual(@as(usize, 1), svgs.items.len);
+    try std.testing.expectEqualStrings("histogram", svgs.items[0].kind);
 }
 
 test "comparative histogram aligns class bars and renders a kernel grid" {

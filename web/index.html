@@ -44,9 +44,9 @@
   }
   @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
   section { background: var(--bg); display: flex; flex-direction: column; min-height: 0; }
-  /* Toolbar chrome — NOT named `.bar`: inline SVGs use class="bar" on
-     histogram rects, and a page rule would steal their height (2.9rem bands
-     floating at each column's top). */
+  /* Toolbar chrome. Plots are shown as <img> (see run()), so their own <style>
+     blocks cannot reach the page; keep generic class names like `.bar` out of
+     the page CSS anyway. */
   .toolbar {
     /* fixed height so the example row (with its button) and the listing row align */
     display: flex; align-items: center; gap: .6rem; height: 2.9rem;
@@ -95,7 +95,7 @@
   #graphics figcaption {
     margin: 0 0 .4rem; color: var(--dim); font: .75rem var(--mono);
   }
-  #graphics svg { display: block; max-width: 100%; height: auto; }
+  #graphics img { display: block; max-width: 100%; height: auto; }
   footer {
     padding: .7rem 1.5rem; border-top: 1px solid var(--border);
     color: var(--dim); font-size: .8rem;
@@ -230,6 +230,7 @@ const src = document.getElementById("src"), out = document.getElementById("out")
       graphicsPanel = document.getElementById("graphics-panel"),
       graphics = document.getElementById("graphics"),
       btn = document.getElementById("runbtn"), sel = document.getElementById("example");
+let svgUrls = []; // blob: URLs of the plots on screen, revoked on the next run
 
 for (const name of Object.keys(EXAMPLES)) sel.add(new Option(name, name));
 sel.onchange = () => { src.value = EXAMPLES[sel.value]; runProgram(); };
@@ -284,6 +285,8 @@ function runProgram() {
   const ms = (performance.now() - t0).toFixed(1);
   out.textContent = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.outPtr(), wasm.outLen()));
   const diags = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.logPtr(), wasm.logLen()));
+  for (const u of svgUrls) URL.revokeObjectURL(u);
+  svgUrls = [];
   graphics.innerHTML = "";
   const nSvg = wasm.svgCount ? wasm.svgCount() : 0;
   for (let i = 0; i < nSvg; i++) {
@@ -291,9 +294,17 @@ function runProgram() {
     const caption = document.createElement("figcaption");
     caption.textContent = `opensas-${String(i + 1).padStart(4, "0")}.svg`;
     figure.appendChild(caption);
-    const wrap = document.createElement("div");
-    wrap.innerHTML = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.svgPtr(i), wasm.svgLen(i)));
-    figure.appendChild(wrap);
+    // An <img> keeps each SVG's own <style> (generic selectors like `text`,
+    // `.bar`, `.box`) inside that image: with inline SVG they apply to the
+    // whole page and to the other plots. Copy the bytes out of wasm memory:
+    // the view is invalidated when memory grows.
+    const bytes = new Uint8Array(wasm.memory.buffer, wasm.svgPtr(i), wasm.svgLen(i)).slice();
+    const url = URL.createObjectURL(new Blob([bytes], { type: "image/svg+xml" }));
+    svgUrls.push(url);
+    const img = document.createElement("img");
+    img.alt = caption.textContent;
+    img.src = url;
+    figure.appendChild(img);
     graphics.appendChild(figure);
   }
   graphicsPanel.classList.toggle("show", nSvg > 0);
