@@ -173,13 +173,26 @@ fn userErr(diags: *sas.diag.Diagnostics, comptime fmt: []const u8, args: anytype
     diags.report(.err, 0, fmt, args) catch {};
 }
 
-/// Native CLI graphics sessions are scoped to one interpretation. The existing
-/// in-memory/wasm entry point keeps its explicit numerical-consumer contract.
+/// Native CLI graphics sessions are scoped to one interpretation. The bare
+/// `interpret` path (unit tests / corpus) keeps its numerical-consumer contract.
 fn interpretNative(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag.Diagnostics, src: []const u8, io: Io, graphics_dir: ?[]const u8) !void {
     var graphics = sas.proc.native_graphics.Session{ .arena = a, .io = io, .diags = diags, .cli_dir = graphics_dir, .listing = &ods_listing };
     native_graphics_session = &graphics;
     defer native_graphics_session = null;
     try interpret(a, out, diags, src, io);
+}
+
+/// Embedded/wasm graphics: same ODS GRAPHICS ON/OFF gating as the CLI, but SVGs
+/// stay in memory (`svgs`) instead of being written under a directory. D-022's
+/// "embedded interpreters supply their own plot consumer".
+pub fn interpretEmbedded(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag.Diagnostics, src: []const u8, svgs: *std.ArrayList(sas.proc.native_graphics.Graphic)) !void {
+    var graphics = sas.proc.native_graphics.Session{ .arena = a, .diags = diags, .listing = &ods_listing };
+    native_graphics_session = &graphics;
+    defer native_graphics_session = null;
+    // Hand over what was drawn even when the run stops with an error: the
+    // listing of the earlier steps is shown, so their plots must be too.
+    defer svgs.appendSlice(a, graphics.retained.items) catch {};
+    try interpret(a, out, diags, src, null);
 }
 
 /// Run a whole `.sas` source, appending all program output to `out`. `io` is
@@ -8801,6 +8814,50 @@ test "native histogram counts fit panels insets and suppression follow the publi
     try std.testing.expect(std.mem.indexOf(u8, cdf, ">1.77</text>") != null);
     try std.testing.expect(std.mem.indexOf(u8, cdf, ">1.76</text>") != null);
     try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "opensas-0003-histogram.svg", .{}));
+}
+
+test "interpretEmbedded retains histogram SVG without a filesystem" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+    const source =
+        \\data d; input x @@; datalines;
+        \\1 2 2 3 5
+        \\; run;
+        \\ods graphics on;
+        \\proc univariate data=d noprint; var x; histogram x; run;
+    ;
+    try interpretEmbedded(a, &out, &d, source, &svgs);
+    try std.testing.expect(!d.hasErrors());
+    try std.testing.expectEqual(@as(usize, 1), svgs.items.len);
+    try std.testing.expectEqualStrings("histogram", svgs.items[0].kind);
+    try std.testing.expect(std.mem.indexOf(u8, svgs.items[0].bytes, "<svg") != null);
+    try std.testing.expect(std.mem.indexOf(u8, svgs.items[0].bytes, "data-kind=\"histogram\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try d.render(), "SVG graphic retained (histogram)") != null);
+}
+
+test "interpretEmbedded keeps the plots drawn before a step that stops the run" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+    const source =
+        \\data d; input x @@; datalines;
+        \\1 2 2 3 5
+        \\; run;
+        \\ods graphics on;
+        \\proc univariate data=d noprint; var x; histogram x; run;
+        \\proc sort data=d; bogus x; run;
+    ;
+    interpretEmbedded(a, &out, &d, source, &svgs) catch {};
+    try std.testing.expect(d.hasErrors());
+    try std.testing.expectEqual(@as(usize, 1), svgs.items.len);
+    try std.testing.expectEqualStrings("histogram", svgs.items[0].kind);
 }
 
 test "comparative histogram aligns class bars and renders a kernel grid" {

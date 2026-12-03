@@ -598,7 +598,7 @@ pub const Boxplot = struct {
     }
 };
 
-const style = "<style>text{font:12px system-ui,sans-serif;fill:#1d2935}.heading{font-size:18px;font-weight:600}.axes path,.frame{stroke:#75808a;fill:none}.bar{fill:#dce9f5;stroke:#6d8298}.box{fill:#dce9f5;stroke:#355d88}.whisker,.median{stroke:#355d88;fill:none}.mean{fill:none;stroke:#355d88}.outlier,.point{fill:none;stroke:#355d88}.reference{stroke:#6d8298;stroke-width:1.8;fill:none}</style>";
+const style = "<style>text{font:12px system-ui,sans-serif;fill:#1d2935}.heading{font-size:18px;font-weight:600}.axes path,.frame{stroke:#75808a;fill:none}.bar{fill:#829dc5;stroke:#6d8298}.box{fill:#a8c4de;stroke:#355d88}.whisker,.median{stroke:#355d88;fill:none}.mean{fill:none;stroke:#355d88}.outlier,.point{fill:none;stroke:#355d88}.reference{stroke:#6d8298;stroke-width:1.8;fill:none}</style>";
 
 fn heading(w: *W, kind: []const u8, title: []const u8, width: f64, height: f64, request: Request) !void {
     try w.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" viewBox=\"0 0 {d} {d}\" role=\"img\" data-kind=\"{s}\"><title>", .{ width, height, width, height, kind });

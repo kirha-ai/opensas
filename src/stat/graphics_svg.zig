@@ -10,10 +10,14 @@ const A = std.mem.Allocator;
 const W = std.Io.Writer;
 const eq = std.ascii.eqlIgnoreCase;
 
-const Artifact = struct { order: usize, kind: []const u8, bytes: []const u8 };
+/// One rendered SVG. The CLI writes these to disk; embedded hosts (wasm) keep
+/// them in `Session.retained` and export the bytes to the page.
+pub const Graphic = struct { order: usize, kind: []const u8, bytes: []const u8 };
+const Artifact = Graphic;
 pub const Session = struct {
     arena: A,
-    io: std.Io,
+    /// Null for embedded/wasm hosts: flush retains SVGs instead of writing files.
+    io: ?std.Io = null,
     diags: *diag.Diagnostics,
     cli_dir: ?[]const u8 = null,
     gpath: ?[]const u8 = null,
@@ -22,6 +26,8 @@ pub const Session = struct {
     count: usize = 0,
     pending: std.ArrayList(Plot) = .empty,
     prepared: std.ArrayList(Artifact) = .empty,
+    /// SVGs kept across PROC flushes when `io` is null (D-022 embedded consumer).
+    retained: std.ArrayList(Graphic) = .empty,
     /// As `queue` for a graph whose ODS TRACE record its procedure places
     /// among its tables; false when the selection drops the graph.
     pub fn queueUntraced(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !bool {
@@ -101,30 +107,41 @@ pub const Session = struct {
             try self.queue(p.statement_index, @tagName(p.kind), bytes, object);
         }
         std.mem.sort(Artifact, self.prepared.items, {}, byOrder);
-        for (self.prepared.items) |g| try self.save(g.kind, g.bytes);
+        for (self.prepared.items) |g| {
+            if (self.io != null) {
+                try self.save(g.kind, g.bytes);
+            } else {
+                // Embedded host: keep the SVG bytes; the wasm/page layer reads
+                // `retained` after interpret returns. clear() does not touch it.
+                self.count += 1;
+                try self.retained.append(self.arena, g);
+                try self.diags.report(.note, 0, "SVG graphic retained ({s}).", .{g.kind});
+            }
+        }
     }
     fn byOrder(_: void, a: Artifact, b: Artifact) bool {
         return a.order < b.order;
     }
     fn save(self: *Session, kind: []const u8, bytes: []const u8) diag.Error!void {
+        const io = self.io.?;
         const path = self.cli_dir orelse self.gpath orelse ".";
         const cwd = std.Io.Dir.cwd();
         // Existing directory symlinks (notably macOS /tmp) are valid GPATHs.
         // createDirPath rejects a symlink component, so open existing directories
         // first and create only when the target does not exist.
-        if (cwd.openDir(self.io, path, .{})) |directory| {
-            directory.close(self.io);
+        if (cwd.openDir(io, path, .{})) |directory| {
+            directory.close(io);
         } else |open_error| {
             if (open_error != error.FileNotFound) return self.diags.fail(error.ExecError, 0, "Cannot open graphics directory {s}: {t}", .{ path, open_error });
-            cwd.createDirPath(self.io, path) catch |e| return self.diags.fail(error.ExecError, 0, "Cannot create graphics directory {s}: {t}", .{ path, e });
+            cwd.createDirPath(io, path) catch |e| return self.diags.fail(error.ExecError, 0, "Cannot create graphics directory {s}: {t}", .{ path, e });
         }
         while (true) {
             self.count += 1;
             const name = try std.fmt.allocPrint(self.arena, "{s}/opensas-{d:0>4}-{s}.svg", .{ path, self.count, kind });
-            var tmp = cwd.createFileAtomic(self.io, name, .{}) catch |e| return self.diags.fail(error.ExecError, 0, "Cannot create graphic {s}: {t}", .{ name, e });
-            defer tmp.deinit(self.io);
-            tmp.file.writeStreamingAll(self.io, bytes) catch |e| return self.diags.fail(error.ExecError, 0, "Cannot write graphic {s}: {t}", .{ name, e });
-            tmp.link(self.io) catch |e| {
+            var tmp = cwd.createFileAtomic(io, name, .{}) catch |e| return self.diags.fail(error.ExecError, 0, "Cannot create graphic {s}: {t}", .{ name, e });
+            defer tmp.deinit(io);
+            tmp.file.writeStreamingAll(io, bytes) catch |e| return self.diags.fail(error.ExecError, 0, "Cannot write graphic {s}: {t}", .{ name, e });
+            tmp.link(io) catch |e| {
                 if (e == error.PathAlreadyExists) continue;
                 return self.diags.fail(error.ExecError, 0, "Cannot publish graphic {s}: {t}", .{ name, e });
             };

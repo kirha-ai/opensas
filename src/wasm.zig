@@ -1,16 +1,17 @@
 //! WASM entry — the web-demo build (`zig build wasm`). A reactor module (no
 //! main): JS calls `alloc` to place the SAS source in linear memory, then `run`,
-//! then reads program output via `outPtr`/`outLen` and rendered diagnostics via
-//! `logPtr`/`logLen`. `run` returns the CLI exit-code contract (D-009): normally
-//! 0/1/2, overridden by an executed `ABORT ABEND n` / `ABORT RETURN n`, whose rc
-//! need not be in {0,1,2}. That i32 return IS the exit-code channel on this
-//! surface; there is no process to exit, so a caller must route on it exactly as
-//! a shell routes on `$?` (see web/index.html's status line).
+//! then reads program output via `outPtr`/`outLen`, rendered diagnostics via
+//! `logPtr`/`logLen`, and retained SVGs via `svgCount`/`svgPtr`/`svgLen`.
+//! `run` returns the CLI exit-code contract (D-009): normally 0/1/2, overridden
+//! by an executed `ABORT ABEND n` / `ABORT RETURN n`, whose rc need not be in
+//! {0,1,2}. That i32 return IS the exit-code channel on this surface; there is
+//! no process to exit, so a caller must route on it exactly as a shell routes
+//! on `$?` (see web/index.html's status line).
 //!
-//! Reuses main.zig's `interpret` with `io = null` — the pure in-memory path the
-//! unit tests already exercise — so there is no filesystem to shim. The stray
-//! `std.debug.print` fail-loud lines (UNSUPPORTED:/ERROR:) go to WASI fd 2,
-//! which web/index.html's ~20-line shim captures into the log pane.
+//! Graphics use `interpretEmbedded`: ODS GRAPHICS ON enables plots, and SVGs
+//! stay in linear memory (no filesystem). The stray `std.debug.print` fail-loud
+//! lines (UNSUPPORTED:/ERROR:) go to WASI fd 2, which web/index.html's ~20-line
+//! shim captures into the log pane.
 //!
 //! ponytail: one global arena reset per run, no datasets persist across runs —
 //! the demo is one program in, one listing out. Sessions if anyone asks.
@@ -22,6 +23,7 @@ const sas = @import("sas");
 var arena_state = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
 var g_out: []const u8 = "";
 var g_log: []const u8 = "";
+var g_svgs: []const sas.proc.native_graphics.Graphic = &.{};
 
 export fn alloc(len: usize) [*]u8 {
     const buf = arena_state.allocator().alloc(u8, len) catch @trap();
@@ -42,15 +44,19 @@ export fn run(src_ptr: [*]const u8, src_len: usize) i32 {
     // and `g_nofmterr` came to leak across programs here: one list, one place.
     var diags = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    cli.interpret(a, &out, &diags, src, null) catch |e| {
+    var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+    g_svgs = &.{};
+    cli.interpretEmbedded(a, &out, &diags, src, &svgs) catch |e| {
         if (!diags.hasErrors()) {
             g_out = out.items;
             g_log = std.fmt.allocPrint(a, "ERROR: {t}\n", .{e}) catch "ERROR\n";
+            g_svgs = svgs.items;
             return 2;
         }
     };
     g_out = out.items;
     g_log = diags.render() catch "";
+    g_svgs = svgs.items;
     // BUG-wasmignoresabortrc: this used to open-code `diag.exitCode` over the two
     // D-009 signals, which silently DROPPED the ABORT override that sits above them
     // in `main` — so `abort return 3` came back 1 here and 3 on the CLI. The rc is
@@ -71,4 +77,15 @@ export fn logPtr() [*]const u8 {
 }
 export fn logLen() usize {
     return g_log.len;
+}
+export fn svgCount() usize {
+    return g_svgs.len;
+}
+export fn svgPtr(i: usize) [*]const u8 {
+    if (i >= g_svgs.len) @trap();
+    return g_svgs[i].bytes.ptr;
+}
+export fn svgLen(i: usize) usize {
+    if (i >= g_svgs.len) @trap();
+    return g_svgs[i].bytes.len;
 }
