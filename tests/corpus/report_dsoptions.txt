@@ -1,0 +1,42 @@
+where=
+grp    val
+
+B       20
+C       30
+D       40
+where= with IN
+grp    val
+
+A       10
+D       40
+obs=
+grp    val
+
+A       10
+B       20
+firstobs=
+grp    val
+
+C       30
+D       40
+keep=
+grp    val
+
+A       10
+B       20
+C       30
+D       40
+drop=
+grp    val
+
+A       10
+B       20
+C       30
+D       40
+rename=
+grp    Renamed
+
+A           10
+B           20
+C           30
+D           40
