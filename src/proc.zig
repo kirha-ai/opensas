@@ -4763,7 +4763,26 @@ fn parseComputeStmt(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pd
             unsupported("PROC REPORT COMPUTE: character/numeric mismatch between an assignment target and its value (no implicit conversion)");
             return null;
         }
-    } else _ = try pdv.define(lhs, if (rhs_char) .char else .num); // a temporary variable, typed by its first assignment
+    } else {
+        // A temporary variable, typed and (if character) sized by its first
+        // assignment in the block TEXT (Procedures Guide, PROC REPORT example
+        // `compute after manager;`: the LENGTH statement for TEXT "is unnecessary
+        // because the longest version appears in the first IF/THEN statement").
+        var clen: usize = 0;
+        if (rhs_char) {
+            if (etoks[0].tag == .string) {
+                clen = etoks[0].text.len;
+            } else {
+                clen = pdv.vars.items[pdv.indexOf(etoks[0].text).?].len;
+                if (clen == 0) {
+                    unsupported("PROC REPORT COMPUTE: a character temporary variable's first assignment must be a string literal or a character variable of known length (its length cannot be determined)");
+                    return null;
+                }
+            }
+        }
+        const slot = try pdv.define(lhs, if (rhs_char) .char else .num);
+        if (rhs_char) pdv.vars.items[slot].len = clen;
+    }
     var p = pe.Parser.init(arena, try withReportEof(arena, etoks), diags);
     const e = p.parseExpr() catch {
         unsupported("PROC REPORT COMPUTE: could not parse the expression");
@@ -15762,6 +15781,28 @@ test "proc report: COMPUTED column fails loud, no silently-dropped column (BUG-r
     // The derived column c can't be honored → emit nothing (UNSUPPORTED to stderr),
     // never an a/b table with c silently dropped.
     try t.expectEqualStrings("", out.items);
+}
+
+test "proc report: character temporary fails loud when its first assignment has no determinable length (BUG-reportcomputetemplen)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("s", .char); // no recorded length
+    _ = try ds.addColumn("lab", .char);
+    try ds.appendRow(&.{ strV("abcdef"), strV("x") });
+    try lib.put("d", ds);
+
+    var out: std.ArrayList(u8) = .empty;
+    const toks = try lex.tokenize(a,
+        "proc report data=d nowd; column s lab; define s / display; define lab / display; compute lab; t = s; lab = t; endcomp; run;", &diags);
+    try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+    try t.expectEqualStrings("", out.items);
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "temporary variable's first assignment") != null);
 }
 
 test "proc report: DEFINE options — GROUP DESC / ORDER=FREQ / NOPRINT + fail-loud (tick240)" {
