@@ -44,24 +44,27 @@
   }
   @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
   section { background: var(--bg); display: flex; flex-direction: column; min-height: 0; }
-  .bar {
-    /* fixed height so the example bar (with its button) and the listing bar align */
+  /* Toolbar chrome — NOT named `.bar`: inline SVGs use class="bar" on
+     histogram rects, and a page rule would steal their height (2.9rem bands
+     floating at each column's top). */
+  .toolbar {
+    /* fixed height so the example row (with its button) and the listing row align */
     display: flex; align-items: center; gap: .6rem; height: 2.9rem;
     flex: none; padding: 0 .9rem;
     background: var(--panel); border-bottom: 1px solid var(--border);
     font-size: .82rem; color: var(--dim);
   }
-  .bar select {
+  .toolbar select {
     background: var(--bg); color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; padding: .25rem .4rem; font-size: .82rem;
   }
-  .bar button {
+  .toolbar button {
     margin-left: auto; background: #238636; color: #fff; border: 0;
     border-radius: 6px; padding: .35rem 1.1rem; font-size: .85rem;
     font-weight: 600; cursor: pointer;
   }
-  .bar button:hover { background: #2ea043; }
-  .bar button:disabled { background: var(--border); cursor: wait; }
+  .toolbar button:hover { background: #2ea043; }
+  .toolbar button:disabled { background: var(--border); cursor: wait; }
   kbd {
     font: .75rem var(--mono); border: 1px solid var(--border);
     border-radius: 4px; padding: 0 .3rem; color: var(--dim);
@@ -106,7 +109,7 @@
 </header>
 <main>
   <section>
-    <div class="bar">
+    <div class="toolbar">
       <label for="example">example</label>
       <select id="example"></select>
       <button id="runbtn" disabled>Run</button>
@@ -115,13 +118,13 @@
     <textarea id="src" spellcheck="false" autocomplete="off"></textarea>
   </section>
   <section>
-    <div class="bar">listing <span id="status"></span></div>
+    <div class="toolbar">listing <span id="status"></span></div>
     <pre id="out"></pre>
     <div id="graphics-panel">
-      <div class="bar">graphics</div>
+      <div class="toolbar">graphics</div>
       <div id="graphics"></div>
     </div>
-    <div class="bar">log</div>
+    <div class="toolbar">log</div>
     <pre id="log"></pre>
   </section>
 </main>
