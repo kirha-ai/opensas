@@ -18,7 +18,7 @@ Variables      9
 9  site      Char    6
 id        visit       refdt       mon                  dtm         tm   slashdt      mixed        site
 
- 1   2024-03-05   05MAR2024   MAR2024   06JAN2016:10:04:26   10:30:00   03/05/2024   2024-03-05   Site A
- 2   2024-12-31   10MAY2014   JAN2001   07FEB2017:23:59:59    9:05:00   11/12/2024   not a date   Site B
+ 1   2024-03-05   05MAR2024   MAR2024     06JAN16:10:04:26   10:30:00   03/05/2024   2024-03-05   Site A
+ 2   2024-12-31   10MAY2014   JAN2001     07FEB17:23:59:59    9:05:00   11/12/2024   not a date   Site B
 2024-03-06 64
 2025-01-01 365
