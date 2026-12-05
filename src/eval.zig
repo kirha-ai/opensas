@@ -865,8 +865,10 @@ pub fn dateConst(s: []const u8) ?f64 {
     const year = std.fmt.parseInt(i64, str[i + 3 ..], 10) catch return null;
     // BUG-date-literal-2digityear: a 2-digit year windows through the shared
     // YEARCUTOFF span (expandYear passes ≥100 through verbatim), matching the
-    // informat readers — `'26oct02'd` is 26OCT2002, never year 2.
-    return @floatFromInt(sasDate(format.expandYear(year), mon, day));
+    // informat readers — `'26oct02'd` is 26OCT2002, never year 2. A day that
+    // does not exist ('30feb2020'd) or lies outside 01JAN1582..31DEC20000 is
+    // not a date constant, as in SAS 9.4 M9 (ERROR).
+    return @floatFromInt(format.sasDayChecked(format.expandYear(year), mon, day) orelse return null);
 }
 
 /// `HH:MM[:SS][ ]?(AM|PM)?` → seconds since midnight (a SAS time value).
@@ -930,6 +932,10 @@ test "typed-constant conversions (G-const)" {
     try t.expectEqual(@as(f64, 60), datetimeConst("01JAN1960:00:01:00").?);
     try t.expectEqual(@as(f64, 10), bitConst("1010").?);
     try t.expect(dateConst("nope") == null);
+    // SAS 9.4 M9: ERROR, invalid date constant
+    try t.expect(dateConst("30feb2020") == null and dateConst("31dec1581") == null and dateConst("01jan20001") == null);
+    try t.expectEqual(@as(f64, -138061), dateConst("01jan1582").?);
+    try t.expectEqual(@as(f64, 6589335), dateConst("31dec20000").?);
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -1075,6 +1075,8 @@ fn parseUtcOffsetBasic(text: []const u8) ?f64 {
 /// e.g. `31FEB2020` must NOT roll over to 02Mar (BUG-infdate-stmt). Mirrors the
 /// INPUT-function validation by round-tripping through civilFromDays.
 pub fn sasDayChecked(y: i64, m: i64, d: i64) ?i64 {
+    // no date outside 01JAN1582..31DEC20000 is read (SAS 9.4 M9)
+    if (y < 1582 or y > 20000) return null;
     const civ = daysFromCivil(y, m, d); // days since 1970-01-01
     const c = civilFromDays(civ);
     if (c.y != y or @as(i64, c.m) != m or @as(i64, c.d) != d) return null;

@@ -4249,7 +4249,7 @@ fn dateFromParts(s: []const u8, order: DateOrder) Value {
 }
 
 fn dateFrom(y: i64, m: i64, d: i64) Value {
-    if (m < 1 or m > 12 or d < 1 or d > 31) return Value.missing;
+    if (y < 1582 or y > 20000 or m < 1 or m > 12 or d < 1 or d > 31) return Value.missing;
     const n = sasDate(y, m, d);
     const c = civilFromSas(n); // reject an invalid day that rolled over (e.g. 31FEB → Mar 2)
     if (c.y != y or c.m != m or c.d != d) return Value.missing;
@@ -5602,12 +5602,46 @@ pub fn savingsValue(base: i64, init: i64, amount: f64, count: f64, dep_spec: []c
     return total;
 }
 
+// A function that takes a DATE, a DATETIME or a year is missing, with a note,
+// outside 01JAN1582..31DEC20000 (SAS 9.4 M9; tests/corpus/date_range_functions).
+// ponytail: SAS 9.4 M9 returns weekday() from -1 to -6 or 0 for the first nine
+// days of 1582 (and the week and weekday names that follow from it); opensas
+// gives the true weekday there.
+
+/// The day of SAS date value `x` (cut down to a whole day), or null outside the range.
+pub fn sasDayOf(x: f64) ?i64 {
+    const d = floorI64(x);
+    return if (inDateRange(d)) d else null;
+}
+
+/// Whether datetime value `x` falls on a day inside the range.
+pub fn datetimeInRange(x: f64) bool {
+    return x >= @as(f64, min_sas_date) * 86400 and x < @as(f64, max_sas_date + 1) * 86400;
+}
+
+/// A year argument of MDY, YYQ and their family: 0..99 is a two-digit year
+/// (YEARCUTOFF window), any other must be in 1582..20000 once cut to a whole
+/// number (SAS 9.4 M9: mdy(1,1,50) is 01JAN1950 under YEARCUTOFF=1940;
+/// mdy(1,1,99.5), mdy(1,1,-1) and mdy(1,1,1581) are missing). HOLIDAY,
+/// HOLIDAYNY and NWKDOM drop the fraction first (holiday('christmas', -0.5) is
+/// in 2000).
+pub fn dateYear(y: f64) ?i64 {
+    if (y >= 0 and y <= 99) return expandYear(floorI64(y));
+    const w = floorI64(y);
+    return if (w >= 1582 and w <= 20000) w else null;
+}
+
 /// `eval.Error!Value` for the same reason as `unary`: the arity guard aborts
 /// the step (BUG-badaritywrongtype).
 pub fn dateField(ev: *eval.Evaluator, name: []const u8, args: []const Value, comptime f: fn (i64) i64) eval.Error!Value {
     if (args.len != 1) return badArity(ev, name, "1", args.len);
     const x = toNum(args[0]);
     if (isMiss(x)) return Value.missing;
+    const of_datetime = eqi(name, "hour") or eqi(name, "minute") or eqi(name, "second") or
+        eqi(name, "datepart") or eqi(name, "timepart");
+    if (!(if (of_datetime) datetimeInRange(x) else sasDayOf(x) != null)) return domErr(ev, name);
+    // TIMEPART of a negative value is the one SAS takes inside INTNX (`ivTimepart`)
+    if (eqi(name, "timepart") and x < 0) return numVal(ivTimepart(x));
     const whole = floorI64(x);
     var r: f64 = @floatFromInt(f(whole));
     // SECOND/TIMEPART preserve fractional seconds (SAS time values carry them);
@@ -6915,7 +6949,7 @@ test "date: mdy anchors on the SAS 1960 epoch; year/month/day/qtr/weekday extrac
 
     // guard: absurd date arg saturates in floorI64 instead of panicking on
     // @intFromFloat overflow / downstream calendar-math i64 overflow.
-    try t.expect(!std.math.isNan((try dispatch(&e, "year", &.{numV(1e300)})).num));
+    try t.expect((try dispatch(&e, "year", &.{numV(1e300)})).isMissing());
     // BUG-datefnshift: a start outside 01JAN1582..31DEC20000 is missing in SAS 9.4 M9.
     try t.expect((try dispatch(&e, "intnx", &.{ strV("year"), numV(1e300), numV(5) })).isMissing());
 }

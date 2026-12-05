@@ -220,7 +220,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             return Value.missing;
         }
         if (isMiss(d)) return Value.missing;
-        return numVal(@floatFromInt(weekNumber(toInt(@floor(d)) orelse return Value.missing, desc)));
+        return numVal(@floatFromInt(weekNumber(fns.sasDayOf(d) orelse return domErr(ev, "WEEK"), desc)));
     }
 
     // ── bitwise logical ops: args are 32-bit unsigned ints; missing propagates
