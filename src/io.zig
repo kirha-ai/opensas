@@ -2588,7 +2588,7 @@ fn whereVarOnDataset(e: *const ast.Expr, ds: *const Dataset, rn_new: []const []c
 /// Collect the `rename=(old=new …)` pairs from a dataset-option token slice, so a
 /// WHERE that references a renamed name can be evaluated against it. Mirrors the
 /// rename parse in applyDatasetOptions (kept separate so the WHERE runs first).
-fn extractRenames(a: std.mem.Allocator, opt_toks: []const lex.Token, rn_old: *std.ArrayList([]const u8), rn_new: *std.ArrayList([]const u8)) !void {
+pub fn extractRenames(a: std.mem.Allocator, opt_toks: []const lex.Token, rn_old: *std.ArrayList([]const u8), rn_new: *std.ArrayList([]const u8)) !void {
     var i: usize = 0;
     while (i < opt_toks.len) {
         if (!(opt_toks[i].tag == .name and eqiTok(opt_toks[i].text, "rename") and

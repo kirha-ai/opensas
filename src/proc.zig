@@ -116,8 +116,13 @@ pub const ProcInput = struct { ds: *Dataset, srcobs: ?[]const usize = null };
 /// position in the input dataset, not its index among the printed rows.
 /// `srcobs` is null when nothing filtered (Obs = 1..n, byte-identical).
 pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diags: *diag.Diagnostics) diag.Error!ProcInput {
-    const opts = dataOptionToks(toks);
-    const wstmt = try whereStmtToks(arena, toks);
+    return procInputWith(arena, ds, dataOptionToks(toks), try whereStmtToks(arena, toks), diags, false);
+}
+
+/// `procInputObs` over explicit data set option and WHERE statement tokens.
+/// `strict` keeps what a PROC input otherwise drops: option warnings and the
+/// "never been referenced" error (PROC APPEND DATA=, a SAS 9.4 run).
+fn procInputWith(arena: std.mem.Allocator, ds: *Dataset, opts: []const Token, wstmt: ?[]const Token, diags: *diag.Diagnostics, strict: bool) diag.Error!ProcInput {
     if (opts.len == 0 and wstmt == null and !io.globalObsActive()) return .{ .ds = ds };
     const copy = try dupDataset(arena, ds);
     copy.ds_type = ds.ds_type; // STAT-DATASET-001: the filtered copy keeps the member's TYPE=
@@ -147,10 +152,10 @@ pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token,
     // ponytail: message-text filter — the only other `.err` this sink can hold;
     // a severity/sink split in io.zig would touch exec.zig's paths for no gain.
     for (optdiags.list.items) |d|
-        if (d.severity == .err and std.mem.indexOf(u8, d.message, "never been referenced") == null) {
+        if (d.severity == .err and (strict or std.mem.indexOf(u8, d.message, "never been referenced") == null)) {
             try diags.report(.err, d.line, "{s}", .{d.message});
             return error.ParseError;
-        };
+        } else if (strict) try diags.report(d.severity, d.line, "{s}", .{d.message});
     // WHERE STATEMENT (BUG-procwherestmtsilent): a malformed predicate must fail
     // LOUD and ABORT the step, never silently run on the full table. io.applyWhere
     // records the parse error but swallows the Zig error, so we route it through
@@ -7232,7 +7237,7 @@ fn appendTarget(cx: ProcCtx, bn: []const u8, data: *const Dataset) diag.Error!*D
 /// column can carry len null), so a stored value never disagrees with its own
 /// descriptor (2a4a2b6a) and PRINT/EXPORT/ODS/read-back are right by
 /// construction, like the SQL twin 1ab28654.
-fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, data: *const Dataset, force: bool, ln: usize) diag.Error!void {
+fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, view: ?[]const ?[]const u8, data: *const Dataset, force: bool, ln: usize) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
     const diags = cx.diags;
@@ -7240,8 +7245,12 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
     // whether the value may cross (same type).
     const map = try arena.alloc(?usize, base.columns.items.len);
     const compat = try arena.alloc(bool, base.columns.items.len);
+    // `seen[k]`: the name BASE column k goes by for this APPEND (BASE= keep=/
+    // drop=/rename=), null when those options hide it.
+    const seen = try arena.alloc(?[]const u8, base.columns.items.len);
+    for (base.columns.items, seen, 0..) |bc, *s, k| s.* = if (view) |v| v[k] else bc.name;
     for (base.columns.items, 0..) |bc, k| {
-        map[k] = data.indexOf(bc.name);
+        map[k] = if (seen[k]) |nm| data.indexOf(nm) else null;
         compat[k] = false;
         if (map[k]) |di| {
             const dc = data.columns.items[di];
@@ -7267,7 +7276,9 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
             }
         }
     }
-    for (data.columns.items) |dc| if (base.indexOf(dc.name) == null) {
+    for (data.columns.items) |dc| if (!for (seen) |nm| {
+        if (nm != null and eqi(nm.?, dc.name)) break true;
+    } else false) {
         if (!force)
             return diags.fail(error.ExecError, ln, "{s}: variable {s} is in DATA= but not in BASE= (use FORCE to drop it)", .{ proc, dc.name });
         diags.warn(ln, "{s}: variable {s} not in BASE= dropped (FORCE)", .{ proc, dc.name }) catch {};
@@ -7322,6 +7333,196 @@ fn isAppendGapOption(kw: []const u8) bool {
     return false;
 }
 
+/// The arguments of PROC APPEND and of PROC DATASETS' APPEND statement:
+/// BASE=/DATA=, each with an optional data set option group, and FORCE.
+const AppendArgs = struct {
+    base: ?[]const u8 = null,
+    data: ?[]const u8 = null,
+    base_opts: []const Token = &.{},
+    data_opts: []const Token = &.{},
+    force: bool = false,
+};
+
+/// Parse `toks` up to its `;` (or the end of the slice).
+fn appendArgs(arena: std.mem.Allocator, diags: *diag.Diagnostics, proc: []const u8, toks: []const Token) diag.Error!AppendArgs {
+    var a: AppendArgs = .{};
+    var i: usize = 0;
+    while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+        if (tkKw(toks[i], "force")) {
+            a.force = true;
+        } else if ((tkKw(toks[i], "base") or tkKw(toks[i], "data")) and
+            atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .name))
+        {
+            const is_base = tkKw(toks[i], "base");
+            var v = toks[i + 2].text;
+            // undeclared two-level `libref . member` stays three tokens; fold it
+            // (declared librefs are already one token via coalesceLibrefs).
+            if (atTag(toks, i + 3, .dot) and atTag(toks, i + 4, .name)) {
+                v = try std.fmt.allocPrint(arena, "{s}.{s}", .{ v, toks[i + 4].text });
+                i += 2;
+            }
+            i += 2;
+            var opts: []const Token = &.{};
+            if (atTag(toks, i + 1, .lparen)) {
+                const open = i + 1;
+                const after = skipParen(toks, open);
+                var bad = toks[after - 1].tag != .rparen;
+                for (toks[open..after]) |tk| bad = bad or tk.tag == .semicolon;
+                if (bad) return diags.fail(error.ParseError, toks[open].line, "{s}: unbalanced parenthesis in the data set options", .{proc});
+                opts = toks[open + 1 .. after - 1];
+                i = after - 1;
+            }
+            if (is_base) {
+                a.base = v;
+                a.base_opts = opts;
+            } else {
+                a.data = v;
+                a.data_opts = opts;
+            }
+        } else if (toks[i].tag == .name) {
+            // SPLIT: the PROC APPEND syntax diagram closes the option set at
+            // seven (printed p. 110, === pdf 159 ===): BASE=/DATA=/FORCE are
+            // handled, so APPENDVER=/ENCRYPTKEY=/GETSORT/NOWARN are the
+            // recognized gaps (rc 2); any other name is the user's typo (rc 1).
+            if (isAppendGapOption(toks[i].text))
+                return failGap(diags, toks[i].line, "{s} option {s} is not supported", .{ proc, toks[i].text });
+            return diags.fail(error.ExecError, toks[i].line, "{s} option {s} is not supported", .{ proc, toks[i].text });
+        }
+    }
+    return a;
+}
+
+/// The key of the data set option starting at `opts[i]`, and the index past its
+/// value — a parenthesised group is stepped over whole.
+fn dsoptKey(opts: []const Token, i: usize) ?struct { key: []const u8, end: usize } {
+    if (opts[i].tag != .name or !atTag(opts, i + 1, .eq)) return null;
+    return .{ .key = opts[i].text, .end = if (atTag(opts, i + 2, .lparen)) skipParen(opts, i + 2) else i + 3 };
+}
+
+/// Apply BASE= data set options to `ds` as OUTPUT options, where= LAST (a
+/// where= sees the names keep=/drop=/rename= leave: SAS 9.4 runs). Their
+/// diagnostics are passed on; an error stops the step.
+fn applyBaseOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, opts: []const Token) diag.Error!void {
+    var rest: std.ArrayList(Token) = .empty;
+    var wher: std.ArrayList(Token) = .empty;
+    var i: usize = 0;
+    while (i < opts.len) {
+        const o = dsoptKey(opts, i) orelse {
+            try rest.append(arena, opts[i]);
+            i += 1;
+            continue;
+        };
+        const end = @min(o.end, opts.len);
+        try (if (eqi(o.key, "where")) &wher else &rest).appendSlice(arena, opts[i..end]);
+        i = end;
+    }
+    for ([_][]const Token{ rest.items, wher.items }) |part| {
+        if (part.len == 0) continue;
+        var local = diag.Diagnostics.init(arena);
+        try io.applyDatasetOptions(arena, ds, part, &local, false);
+        var failed = false;
+        for (local.list.items) |d| {
+            try diags.report(d.severity, d.line, "{s}", .{d.message});
+            failed = failed or d.severity == .err;
+        }
+        if (failed) return error.ParseError;
+    }
+}
+
+/// The names an EXISTING BASE= goes by under its keep=/drop=/rename= options,
+/// per column (null = hidden). "The options affect ONLY the APPEND processing
+/// and does not change the variables in the appended BASE= data set" (Procedures
+/// Guide, APPEND, printed p.110). where= is checked but filters nothing, and
+/// obs=/firstobs=/label= change nothing (SAS 9.4 runs).
+fn appendBaseView(arena: std.mem.Allocator, diags: *diag.Diagnostics, base: *const Dataset, opts: []const Token, ln: usize) diag.Error![]const ?[]const u8 {
+    var old: std.ArrayList([]const u8) = .empty;
+    var new: std.ArrayList([]const u8) = .empty;
+    try io.extractRenames(arena, opts, &old, &new);
+    for (old.items) |o| if (base.indexOf(o) == null) {
+        const q = if (std.mem.indexOfScalar(u8, base.name, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{base.name}) else base.name;
+        return diags.fail(error.ParseError, ln, "Variable {s} is not on file {s}.", .{ o, try std.ascii.allocUpperString(arena, q) });
+    };
+    // Run the options over a one-row copy whose cells are the column numbers.
+    const probe = try arena.create(Dataset);
+    probe.* = Dataset.init(arena, base.name);
+    for (base.columns.items) |c| try probe.columns.append(arena, c);
+    const ids = try arena.alloc(Value, base.columns.items.len);
+    for (ids, 0..) |*v, k| v.* = .{ .num = @floatFromInt(k) };
+    try probe.rows.append(arena, ids);
+    // where= must not filter the probe row: check it against the columns alone.
+    var rest: std.ArrayList(Token) = .empty;
+    var wher: std.ArrayList(Token) = .empty;
+    var i: usize = 0;
+    while (i < opts.len) {
+        const o = dsoptKey(opts, i) orelse {
+            try rest.append(arena, opts[i]);
+            i += 1;
+            continue;
+        };
+        const end = @min(o.end, opts.len);
+        try (if (eqi(o.key, "where")) &wher else &rest).appendSlice(arena, opts[i..end]);
+        i = end;
+    }
+    try applyBaseOptions(arena, diags, probe, rest.items);
+    const names = try arena.alloc(?[]const u8, base.columns.items.len);
+    @memset(names, null);
+    if (probe.rows.items.len > 0) for (probe.columns.items, probe.rows.items[0]) |c, id| {
+        names[@intFromFloat(id.num)] = c.name;
+    };
+    probe.rows = .empty;
+    try applyBaseOptions(arena, diags, probe, wher.items);
+    return names;
+}
+
+/// The body PROC APPEND and PROC DATASETS APPEND share once DATA= is found:
+/// data set options on both sides (Procedures Guide, APPEND, printed p.110:
+/// "You can use data set options with the BASE= and DATA= options"), then the
+/// row append. `wstmt` is the WHERE statement, which restricts DATA= only.
+fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args: AppendArgs, wstmt: ?[]const Token, ln: usize) diag.Error!void {
+    const arena = cx.arena;
+    const diags = cx.diags;
+    var i: usize = 0;
+    while (i < args.data_opts.len) {
+        const o = dsoptKey(args.data_opts, i) orelse {
+            i += 1;
+            continue;
+        };
+        if (eqi(o.key, "in")) return diags.fail(error.ParseError, ln, "Invalid option name IN.", .{});
+        i = o.end;
+    }
+    if (args.base_opts.len > 0 and dsoptKey(args.base_opts, 0) == null)
+        return diags.fail(error.ParseError, ln, "{s}: unrecognized BASE= data set option syntax", .{proc});
+    i = 0;
+    while (i < args.base_opts.len) {
+        const o = dsoptKey(args.base_opts, i) orelse {
+            i += 1; // the rest of a name list
+            continue;
+        };
+        // whereup=, sortedby=, compress=, …: effect on APPEND not established
+        for ([_][]const u8{ "keep", "drop", "rename", "where", "obs", "firstobs", "label" }) |k| {
+            if (eqi(o.key, k)) break;
+        } else return failGap(diags, ln, "{s}: data set option {s}= on BASE= is not supported", .{ proc, o.key });
+        i = o.end;
+    }
+    const data = (try procInputWith(arena, raw, args.data_opts, wstmt, diags, true)).ds;
+    if (data != raw) data.label = raw.label; // a filtered copy keeps the member's label
+    if (cx.lib.find(bn)) |base| {
+        const view: ?[]const ?[]const u8 = if (args.base_opts.len > 0) try appendBaseView(arena, diags, base, args.base_opts, ln) else null;
+        return appendRows(cx, proc, bn, base, view, data, args.force, ln);
+    }
+    // A new BASE= takes its options as an output data set does: keep=/drop=/
+    // rename=/where=/label= apply, obs=/firstobs= do not (SAS 9.4 runs).
+    var src = data;
+    if (args.base_opts.len > 0) {
+        src = try dupDataset(arena, data);
+        src.label = data.label;
+        src.ds_type = data.ds_type;
+        try applyBaseOptions(arena, diags, src, args.base_opts);
+    }
+    const base = try appendTarget(cx, bn, src);
+    try appendRows(cx, proc, bn, base, null, src, args.force, ln);
+}
+
 /// PROC APPEND BASE=b DATA=d [FORCE]; — add DATA='s rows to BASE= IN PLACE; the
 /// step itself lists nothing (FEAT-procappend). SAS 9.4 "PROC APPEND" doc:
 /// without FORCE a DATA= variable absent from BASE=, or type-incompatible with
@@ -7337,45 +7538,13 @@ pub fn runAppend(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
     const diags = cx.diags;
-    var base_name: ?[]const u8 = null;
-    var data_name: ?[]const u8 = null;
-    var force = false;
-    var i: usize = 2; // past `proc append`
-    while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-        if (tkKw(toks[i], "force")) {
-            force = true;
-        } else if ((tkKw(toks[i], "base") or tkKw(toks[i], "data")) and
-            atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .name))
-        {
-            const is_base = tkKw(toks[i], "base");
-            var v = toks[i + 2].text;
-            // undeclared two-level `libref . member` stays three tokens; fold it
-            // (declared librefs are already one token via coalesceLibrefs).
-            if (atTag(toks, i + 3, .dot) and atTag(toks, i + 4, .name)) {
-                v = try std.fmt.allocPrint(arena, "{s}.{s}", .{ v, toks[i + 4].text });
-                i += 2;
-            }
-            if (is_base) base_name = v else data_name = v;
-            i += 2;
-        } else if (toks[i].tag == .name) {
-            // SPLIT: the PROC APPEND syntax diagram closes the option set at
-            // seven (printed p. 110, === pdf 159 ===): BASE=/DATA=/FORCE are
-            // handled, so APPENDVER=/ENCRYPTKEY=/GETSORT/NOWARN are the
-            // recognized gaps (rc 2); any other name is the user's typo (rc 1).
-            if (isAppendGapOption(toks[i].text))
-                return failGap(diags, toks[i].line, "PROC APPEND option {s} is not supported", .{toks[i].text});
-            return diags.fail(error.ExecError, toks[i].line, "PROC APPEND option {s} is not supported", .{toks[i].text});
-        }
-    }
-    const bn = base_name orelse
+    const args = try appendArgs(arena, diags, "PROC APPEND", toks[@min(2, toks.len)..]); // past `proc append`
+    const bn = args.base orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND requires BASE= (the table that gains the rows)", .{});
-    const data = if (data_name) |dn| lib.find(dn) orelse
+    const raw = if (args.data) |dn| lib.find(dn) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: DATA= dataset {s} not found", .{dn}) else lastDataset(lib) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: no DATA= dataset to append", .{});
-    // BASE= absent → SAS auto-creates it as a copy of DATA= (BUG-datasetschange F3).
-    const base = try appendTarget(cx, bn, data);
-
-    try appendRows(cx, "PROC APPEND", bn, base, data, force, toks[1].line);
+    try appendRun(cx, "PROC APPEND", bn, raw, args, try whereStmtToks(arena, toks), toks[1].line);
 }
 
 /// GAP-sysinfometa: PROC DATASETS MODIFY stores a nameless numeric `w.d`
@@ -7593,31 +7762,19 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 } else break;
             }
         } else if (tkKw(kw, "append")) {
-            var base: ?[]const u8 = null;
-            var data: ?[]const u8 = null;
-            var force = false;
-            var k: usize = 1;
-            while (k < stmt.len) : (k += 1) {
-                if (tkKw(stmt[k], "force")) {
-                    force = true;
-                } else if (k + 2 < stmt.len and stmt[k].tag == .name and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .name) {
-                    if (eqi(stmt[k].text, "base")) base = stmt[k + 2].text;
-                    if (eqi(stmt[k].text, "data")) data = stmt[k + 2].text;
-                }
-            }
-            if (base == null or data == null) {
+            const args = try appendArgs(arena, diags, "PROC DATASETS: APPEND", stmt[1..]);
+            if (args.base == null or args.data == null) {
                 unsupported("PROC DATASETS: APPEND needs BASE= and DATA=");
                 continue;
             }
             // BUG-datasetsappendtype: same body as PROC APPEND — type check +
             // FORCE gate; the old dsAppend copied by name, silent corruption.
-            const bn = try dsQualify(arena, libname, base.?);
-            const dn = try dsQualify(arena, libname, data.?);
+            const bn = try dsQualify(arena, libname, args.base.?);
+            const dn = try dsQualify(arena, libname, args.data.?);
             const d = lib.find(dn) orelse
                 return diags.fail(error.ExecError, stmt[0].line, "PROC DATASETS: APPEND DATA= dataset {s} not found", .{dn});
             // BASE= absent → SAS auto-creates it as a copy of DATA= (BUG-datasetschange F3).
-            const b = try appendTarget(cx, bn, d);
-            try appendRows(cx, "PROC DATASETS", bn, b, d, force, stmt[0].line);
+            try appendRun(cx, "PROC DATASETS", bn, d, args, null, stmt[0].line);
         } else if (tkKw(kw, "rename") or tkKw(kw, "format") or tkKw(kw, "informat") or tkKw(kw, "label")) {
             const ds = cur orelse {
                 unsupported("PROC DATASETS: attribute statement outside MODIFY");
@@ -12067,6 +12224,48 @@ test "PROC APPEND: in-place append, FORCE reconcile, loud mismatch (FEAT-procapp
     const toks5 = try lex.tokenize(a, "proc append base=base data=clash; run;", &diags4);
     try t.expectError(error.ExecError, runAppend(.{ .arena = a, .lib = &lib, .diags = &diags4 }, toks5));
     try t.expectEqual(@as(usize, 4), lib.find("base").?.rows.items.len);
+}
+
+test "PROC APPEND data set options on DATA= and BASE= (GAP-appenddsoptions)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "d");
+    _ = try d.addColumn("x", .num);
+    _ = try d.addColumn("y", .num);
+    try d.appendRow(&.{ numV(1), numV(10) });
+    try d.appendRow(&.{ numV(2), numV(20) });
+    try lib.put("d", d);
+
+    var ok = diag.Diagnostics.init(a);
+    inline for (.{
+        "proc append base=b data=d(obs=1); run;",
+        // where= on an existing BASE= filters nothing, obs= neither
+        "proc append base=b(where=(x>9) obs=1) data=d(where=(x=2)); run;",
+        // BASE= rename=: the stored name stays
+        "proc append base=b(rename=(y=w)) data=d(rename=(y=w) firstobs=2); run;",
+    }) |src| try runAppend(.{ .arena = a, .lib = &lib, .diags = &ok }, try lex.tokenize(a, src, &ok));
+    const b = lib.find("b").?;
+    try t.expectEqual(@as(usize, 3), b.rows.items.len);
+    try t.expectEqualStrings("y", b.columns.items[1].name);
+    try t.expectEqual(@as(f64, 20), b.rows.items[2][1].num);
+
+    inline for (.{
+        .{ "proc append base=b data=d(keep=x nosuch); run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced" },
+        .{ "proc append base=b data=d(in=k); run;", "Invalid option name IN." },
+        .{ "proc append base=b(rename=(nosuch=q)) data=d; run;", "Variable nosuch is not on file WORK.B." },
+        .{ "proc append base=b(drop=y) data=d; run;", "PROC APPEND: variable y is in DATA= but not in BASE= (use FORCE to drop it)" },
+        .{ "proc append base=b(sortedby=x) data=d; run;", "PROC APPEND: data set option sortedby= on BASE= is not supported" },
+        .{ "proc append base=b data=d(obs=1; run;", "PROC APPEND: unbalanced parenthesis in the data set options" },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        const r = runAppend(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, case[0], &diags));
+        try t.expect(std.meta.isError(r));
+        try t.expectEqualStrings(case[1], diags.list.items[diags.list.items.len - 1].message);
+        try t.expectEqual(@as(usize, 3), lib.find("b").?.rows.items.len); // nothing appended
+    }
 }
 
 test "PROC APPEND length mismatch: no-FORCE ERROR, FORCE reconciles at the store (BUG-appendcharwidth)" {

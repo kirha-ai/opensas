@@ -1,0 +1,15 @@
+Obs   c    x    y
+
+  1   bb   2   20
+Obs   c      x      y
+
+  1   zz   100   1000
+  2   bb     2     20
+  3          1      .
+  4   aa     1      .
+  5   cc     3     30
+  6   bb     2      .
+Obs   c     w
+
+  1   bb   20
+  2   cc   30
