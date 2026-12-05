@@ -23,8 +23,10 @@
 //! rather than widening that default (the rules rest on about 200 SAS 9.4
 //! calls). %SYSEVALF shares the evaluator (src/macro.zig). A %PUT whose
 //! resolution raised an ERROR still writes its line, and a failed %EVAL
-//! resolves to nothing, not 0 (replaces NOTE-puttevalpartial). Still different
-//! from SAS: a comma inside a quoted string splits the argument list.
+//! resolves to nothing, not 0 (replaces NOTE-puttevalpartial). Commas and
+//! parentheses inside quotes belong to the argument; quotes written `%'` `%"`
+//! or left without a partner by %BQUOTE/%SUPERQ do not pair (macro.zig
+//! mask_squote).
 //! Check: tests/corpus/macro_sysfunc_*.sas, macro_sysevalf_shared.sas.
 
 const std = @import("std");
