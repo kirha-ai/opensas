@@ -4895,9 +4895,14 @@ fn weekdayBucketFirst(b: i64, we: u8) i64 {
 //    offset from the interval start instead.
 //  * A date interval works only inside 01JAN1582..31DEC20000 (datetimes: the
 //    same days in seconds); outside it the result is missing with a note.
+//    NOT done: a backward INTNX that lands in a year below 100 is a number in
+//    SAS 9.4 M9, which reads that year as a two-digit year (YEARCUTOFF=1940:
+//    intnx('month', '31DEC20000'd, -240000) is 01DEC2000, -240012 is
+//    01DEC1999, a target in the years 100..1581 is missing); opensas stays
+//    missing with the note.
 
-pub const min_sas_date: i64 = -138061; // 01JAN1582
-pub const max_sas_date: i64 = 6589335; // 31DEC20000
+pub const min_sas_date = calendar.min_day; // 01JAN1582
+pub const max_sas_date = calendar.max_day; // 31DEC20000
 
 pub const IvErr = error{ BadInterval, OutOfRange };
 

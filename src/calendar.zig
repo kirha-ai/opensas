@@ -15,6 +15,10 @@ const std = @import("std");
 /// 1970-01-01 as a SAS date (1960-01-01 is day 0).
 pub const sas_epoch_days: i64 = 3653;
 
+/// The first and last SAS date: 01JAN1582 and 31DEC20000.
+pub const min_day: i64 = -138061;
+pub const max_day: i64 = 6589335;
+
 pub const Civil = struct { y: i64, m: i64, d: i64 };
 
 /// Is `y` a leap year in the SAS calendar?
