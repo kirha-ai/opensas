@@ -5446,6 +5446,13 @@ pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
 //    others at the start of the following deposit intervals; each is taken to
 //    the base date as by TIMEVALUE, deposits after the base date are left out.
 //
+// What is known about it: the junctions are those where the next segment ends
+// exactly on a period boundary, and SAS's whole-period count there falls one
+// short in floating point. Counting each segment as the difference of two
+// positions measured in periods from the earlier date reproduces the manual
+// example and about 98 in 100 random schedules, but not all of them, and is
+// wrong on some where this code is right, so it is NOT used.
+//
 // KNOWN RESIDUAL, accepted without a warning (coordinator's decision): with
 // TWO OR MORE rate changes SAS adds a whole period to the next rate's first
 // period at junctions not identified; this code compounds, so the result is
