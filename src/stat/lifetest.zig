@@ -15,6 +15,7 @@ const fns = @import("../functions.zig");
 const by = @import("by_groups.zig");
 const survival = @import("survival_data.zig");
 const lt = @import("lifetest_lt.zig");
+const splot = @import("survival_plot.zig");
 const format = @import("../format.zig");
 const A = std.mem.Allocator;
 const eq = std.ascii.eqlIgnoreCase;
@@ -45,6 +46,8 @@ pub const Spec = struct {
     strata_cuts: ?[]const f64 = null,
     noprint: bool = false,
     notable: bool = false,
+    /// PLOTS=NONE: no graph (SAS run); every other PLOTS= request is a gap.
+    plots_none: bool = false,
     method: Method = .km,
     /// Life-table interval starts, ascending and beginning at 0 (INTERVALS=).
     intervals: ?[]const f64 = null,
@@ -140,6 +143,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(word, "notable")) {
             s.notable = true;
             i += 1;
+        } else if (eq(word, "plots") and at(t, i + 1, .eq) and kw(t, i + 2, "none") and !at(t, i + 3, .lparen)) {
+            s.plots_none = true;
+            i += 3;
         } else if (eq(word, "method") and at(t, i + 1, .eq)) {
             if (!at(t, i + 2, .name)) return invalid(cx, t, i + 2);
             const m = t[i + 2].text;
@@ -1427,6 +1433,156 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
     return .{ .index = v, .name = info.name, .labels = labels, .formatted = formatted, .numeric = numeric, .is_num = info.type == .num, .width = w };
 }
 
+/// ORDER=FORMATTED: the strata (as indexes into `levels`) ordered by their
+/// formatted values, unformatted variables by value, variable by variable in
+/// statement order.
+fn formattedOrder(a: A, cols: []const StrataCol, levels: []const []const Value) ![]usize {
+    const order = try a.alloc(usize, levels.len);
+    for (order, 0..) |*o, k| o.* = k;
+    const Ctx = struct {
+        cols: []const StrataCol,
+        levels: []const []const Value,
+        fn less(c: @This(), x: usize, y: usize) bool {
+            for (c.cols) |col| {
+                const ord = if (col.formatted) std.mem.order(u8, col.labels[x], col.labels[y]) else rawOrder(c.levels[x][col.index], c.levels[y][col.index]);
+                if (ord != .eq) return ord == .lt;
+            }
+            return false;
+        }
+    };
+    std.mem.sort(usize, order, Ctx{ .cols = cols, .levels = levels }, Ctx.less);
+    return order;
+}
+
+/// Two strata with the same labels (neighbours in `order`).
+fn sharedLabel(cols: []const StrataCol, order: []const usize) bool {
+    if (order.len < 2) return false;
+    for (order[1..], order[0 .. order.len - 1]) |x, y| {
+        var same = true;
+        for (cols) |col| same = same and std.mem.eql(u8, col.labels[x], col.labels[y]);
+        if (same) return true;
+    }
+    return false;
+}
+
+const Graph = union(enum) {
+    plot: struct { data: splot.Plot, axis: splot.Axis },
+    unverified: []const u8,
+};
+
+/// A STRATA variable's legend text for each level (SAS graphs: formatted
+/// value; BEST12. number, `.` when missing; character value, blank when
+/// missing; interval lists `<20`, the midpoint, `>=40`). Null: not measured.
+fn graphLabels(a: A, s: Spec, sel: Selected, v: usize) !?[][]const u8 {
+    const info = s.input.ds.columns.items[v];
+    const multi = s.strata.len > 1;
+    const labels = try a.alloc([]const u8, sel.levels.len);
+    if (s.strata_cuts) |cuts| {
+        if (info.format != null or sel.levels.len != cuts.len + 1) return null;
+        for (sel.levels, labels) |row, *label| {
+            if (std.math.isNan(row[v].num)) return null;
+            const idx: usize = @intFromFloat(row[v].num);
+            const value = if (idx == 0) cuts[0] else if (idx == cuts.len) cuts[cuts.len - 1] else (cuts[idx - 1] + cuts[idx]) / 2;
+            if (!(@abs(value) < 1e8)) return null;
+            label.* = try std.fmt.allocPrint(a, "{s}{s}", .{ if (idx == 0) "<" else if (idx == cuts.len) ">=" else "", std.mem.trim(u8, try format.bestNum(a, value), " ") });
+        }
+        return labels;
+    }
+    for (sel.levels, labels) |row, *label| {
+        const val = row[v];
+        const missing = if (val == .num) std.math.isNan(val.num) else std.mem.trim(u8, val.str, " ").len == 0;
+        if (info.format) |spec| {
+            if (missing or (multi and info.type != .num)) return null;
+            label.* = std.mem.trim(u8, try format.apply(a, val, spec), " ");
+        } else if (val == .num) {
+            if (!missing and !(@abs(val.num) < 1e8)) return null;
+            label.* = if (missing) "." else std.mem.trim(u8, try format.bestNum(a, val.num), " ");
+        } else {
+            if (multi and missing) return null;
+            label.* = std.mem.trimEnd(u8, val.str, " ");
+        }
+    }
+    return labels;
+}
+
+/// The data of one BY group's default survival plot. It checks only what the
+/// graph shows: NOPRINT draws it too (SAS run), whatever the listing could do.
+fn survivalPlot(a: A, s: Spec, sel: Selected) !Graph {
+    const ds = s.input.ds;
+    const weighted = s.weight != null;
+    if (sel.obs.len == 0) return .{ .unverified = "of a BY group without usable observations" };
+    if (weighted and (isFractional(sel) or (s.frequency != null and s.strata.len > 0))) return .{ .unverified = "of a WEIGHT analysis with STRATA and FREQ or with noninteger FREQ values" };
+    var top: f64 = 0;
+    for (sel.obs) |o| {
+        if (o.time < 0) return .{ .unverified = "of negative times" };
+        top = @max(top, o.time);
+    }
+    const axis = splot.timeAxis(top) orelse return .{ .unverified = "over this time range" };
+    if (s.strata.len > 0 and sel.levels.len < 2) return .{ .unverified = "of a single stratum" };
+    const cols = try a.alloc(StrataCol, s.strata.len);
+    var any_formatted = false;
+    for (s.strata, cols) |v, *col| {
+        const info = ds.columns.items[v];
+        const labels = try graphLabels(a, s, sel, v) orelse return .{ .unverified = "with these STRATA levels" };
+        const formatted = info.format != null;
+        any_formatted = any_formatted or formatted;
+        col.* = .{ .index = v, .name = info.label orelse info.name, .labels = labels, .formatted = formatted, .numeric = false, .is_num = info.type == .num, .width = 0 };
+    }
+    const count = if (s.strata.len == 0) 1 else sel.levels.len;
+    var order: []usize = undefined;
+    if (any_formatted and !s.strata_internal) {
+        order = try formattedOrder(a, cols, sel.levels);
+        if (sharedLabel(cols, order)) return .{ .unverified = "with STRATA levels sharing one formatted value" };
+    } else {
+        order = try a.alloc(usize, count);
+        for (order, 0..) |*o, k| o.* = k;
+    }
+    const curves = try a.alloc(splot.Curve, count);
+    for (order, curves) |level, *curve| {
+        var members: std.ArrayList(Obs) = .empty;
+        for (sel.obs) |o| if (s.strata.len == 0 or o.stratum == level) try members.append(a, o);
+        const st = if (weighted) try productLimitWeighted(a, members.items) else try productLimit(a, members.items);
+        var steps: std.ArrayList(splot.Point) = .empty;
+        var censored: std.ArrayList(splot.Point) = .empty;
+        try steps.append(a, .{ .time = 0, .survival = 1 });
+        for (st.event_times, st.survival) |time, value| try steps.append(a, .{ .time = time, .survival = value });
+        const final = steps.items[steps.items.len - 1].survival;
+        if (st.last_censored) try steps.append(a, .{ .time = st.rows[st.rows.len - 1].time, .survival = final });
+        // A censoring mark sits on the estimate after the events of its time.
+        var k: usize = 0;
+        for (st.rows) |row| if (row.censored) {
+            while (k + 1 < steps.items.len and steps.items[k + 1].time <= row.time) k += 1;
+            try censored.append(a, .{ .time = row.time, .survival = steps.items[k].survival });
+        };
+        var label: Out = .empty;
+        for (cols, 0..) |col, n| {
+            if (cols.len > 1) try label.print(a, "{s}{s}=", .{ if (n == 0) "" else " ", col.name });
+            try label.appendSlice(a, col.labels[level]);
+        }
+        curve.* = .{ .label = label.items, .steps = steps.items, .censored = censored.items };
+    }
+    const time = ds.columns.items[s.time];
+    return .{ .plot = .{ .axis = axis, .data = .{
+        .curves = curves,
+        .time_label = time.label orelse time.name,
+        .stratified = s.strata.len > 0,
+        .legend_title = if (cols.len == 1) cols[0].name else null,
+        .weighted = weighted,
+    } } };
+}
+
+/// Queues the `SurvivalPlot` object of BY group `k`; a shape that was not
+/// measured keeps the missing-graph warning (D-035).
+fn queueSurvivalPlot(cx: proc.ProcCtx, session: *proc.native_graphics.Session, s: Spec, sel: Selected, k: usize) diag.Error!void {
+    const a = cx.arena;
+    const object = try splot.object(a, s.strata.len > 0, if (s.by_cols.len > 0) k + 1 else null);
+    if (session.listing) |destination| if (!destination.accepts(object.path)) return;
+    switch (try survivalPlot(a, s, sel)) {
+        .unverified => |why| try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: the default survival plot {s} is not implemented", .{why}),
+        .plot => |p| try session.queue(k, "survivalplot", try splot.render(a, p.data, p.axis), object),
+    }
+}
+
 fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!void {
     var sel = sel_in;
     const a = cx.arena;
@@ -1484,31 +1640,13 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     var any_formatted = false;
     for (cols) |col| any_formatted = any_formatted or col.formatted;
     if (any_formatted and !s.strata_internal) {
-        const order = try a.alloc(usize, sel.levels.len);
-        for (order, 0..) |*o, k| o.* = k;
-        const Ctx = struct {
-            cols: []const StrataCol,
-            levels: []const []const Value,
-            fn less(c: @This(), x: usize, y: usize) bool {
-                for (c.cols) |col| {
-                    const ord = if (col.formatted) std.mem.order(u8, col.labels[x], col.labels[y]) else rawOrder(c.levels[x][col.index], c.levels[y][col.index]);
-                    if (ord != .eq) return ord == .lt;
-                }
-                return false;
-            }
-        };
-        const ctx: Ctx = .{ .cols = cols, .levels = sel.levels };
-        std.mem.sort(usize, order, ctx, Ctx.less);
+        const order = try formattedOrder(a, cols, sel.levels);
         const rank = try a.alloc(usize, order.len);
         const new_levels = try a.alloc([]const Value, order.len);
+        if (sharedLabel(cols, order)) return gap(cx, 0, "STRATA levels sharing one formatted value are not verified", .{});
         for (order, 0..) |old, k| {
             rank[old] = k;
             new_levels[k] = sel.levels[old];
-            if (k > 0) {
-                var same = true;
-                for (cols) |col| same = same and std.mem.eql(u8, col.labels[order[k - 1]], col.labels[old]);
-                if (same) return gap(cx, 0, "STRATA levels sharing one formatted value are not verified", .{});
-            }
         }
         for (cols) |*col| {
             const relabelled = try a.alloc([]const u8, order.len);
@@ -1715,11 +1853,19 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     try out.appendSlice(a, body.items);
 }
 
+/// The CLI always carries a graphics session; only ODS GRAPHICS ON makes SAS
+/// draw the default survival plot, and PLOTS=NONE stops it.
+fn graphWanted(cx: proc.ProcCtx, s: Spec) bool {
+    return cx.graphsOn() and !s.plots_none;
+}
+
+fn lifeTableGraphMissing(cx: proc.ProcCtx) diag.Error!void {
+    try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: life-table graphs under ODS GRAPHICS are not implemented", .{});
+}
+
 /// Life-table execution boundary: one sample with FREQ, explicit INTERVALS=.
 fn renderLifeTable(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!void {
-    // The CLI always carries a graphics session; only ODS GRAPHICS ON makes
-    // SAS draw the default life-table survival plot.
-    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: life-table graphs under ODS GRAPHICS are not implemented", .{});
+    if (graphWanted(cx, s)) try lifeTableGraphMissing(cx);
     if (s.by_cols.len > 0) return gap(cx, 0, "BY-group listing layout is not verified", .{});
     if (s.strata.len > 0) return gap(cx, 0, "life-table listing with STRATA is not implemented", .{});
     if (s.weight != null) return gap(cx, 0, "WEIGHT with the life-table method is not verified", .{});
@@ -1734,7 +1880,18 @@ fn renderLifeTable(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Err
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var s = try parse(cx, t);
     const groups = try plan(cx, s);
-    if (s.noprint) return;
+    // SAS run with graphics off.
+    if (s.plots_none and !cx.graphsOn()) try cx.diags.warnStatus(0, "ODS graphics must be enabled to obtain the full features of the PLOTS= option.", .{});
+    // NOPRINT suppresses the tables only: SAS still draws the graph.
+    if (s.noprint) {
+        if (!graphWanted(cx, s)) return;
+        for (groups, 0..) |group, k| {
+            if (group.obs.len == 0) continue;
+            if (s.method == .lt) return lifeTableGraphMissing(cx);
+            try queueSurvivalPlot(cx, cx.graphics.?, s, group, k);
+        }
+        return;
+    }
     // SAS runs: a WHERE statement or a lone WHERE= data set option that
     // selects no row, and an input data set without observations, give
     // these NOTEs, no listing and exit status 0. Other empty inputs (other
@@ -1775,12 +1932,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.method == .lt) {
         if (cx.listing_titles) |titles| try titles.emitTitles(cx.arena, &all);
     } else s.titles = cx.listing_titles;
-    // With ODS GRAPHICS ON SAS also draws the default survival plot
-    // (physical p.5642); graphs belong to STAT-LIFETEST-010 (D-035).
-    if (s.method != .lt and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: the default survival plot under ODS GRAPHICS ON is not implemented", .{});
     for (groups) |group| {
         if (s.method == .lt) try renderLifeTable(cx, &all, s, group) else try render(cx, &all, s, group);
     }
+    // With ODS GRAPHICS ON SAS also draws the default survival plot
+    // (physical p.5642), one per BY group.
+    if (s.method != .lt and graphWanted(cx, s)) for (groups, 0..) |group, k| try queueSurvivalPlot(cx, cx.graphics.?, s, group, k);
     try out.appendSlice(cx.arena, all.items);
 }
 

@@ -141,7 +141,7 @@ test "STAT-LIFETEST-001 invalid declarations are user errors and unimplemented o
         .{ "proc lifetest conftype=linear; time t;", 2 },
         .{ "proc lifetest outsurv=o; time t;", 2 },
         .{ "proc lifetest alphaqt=0.1; time t;", 2 },
-        .{ "proc lifetest plots=none; time t;", 2 },
+        .{ "proc lifetest plots=survival; time t;", 2 },
         .{ "proc lifetest timelist=1 2; time t;", 2 },
         .{ "proc lifetest; time t*c(0 to 2);", 2 },
         .{ "proc lifetest; time t; strata g / test=logrank;", 2 },
@@ -1023,4 +1023,140 @@ test "STAT-LIFETEST-001 tied events with FREQ list the larger frequency first" {
     try std.testing.expectEqual(@as(f64, 0.5), f.failed_f);
     try std.testing.expect(lifetest.censoredTieOrderUnverified(&.{ .{ .time = 2, .event = false, .freq = 1 }, .{ .time = 2, .event = false, .freq = 2 } }));
     try std.testing.expect(!lifetest.censoredTieOrderUnverified(&.{ .{ .time = 2, .event = false, .freq = 2 }, .{ .time = 2, .event = false, .freq = 2 } }));
+}
+
+/// The data of the SAS 9.4 ODS OUTPUT SurvivalPlot= probes (invented).
+fn plotted(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "plotted");
+    for ([_][]const u8{ "time", "status" }) |name| _ = try ds.addColumn(name, .num);
+    _ = try ds.addColumn("grp", .char);
+    _ = try ds.addColumn("n", .num);
+    _ = try ds.addColumn("d", .num);
+    const rows = [_]struct { f64, f64, []const u8, f64 }{
+        .{ 0, 0, "A", 1 }, .{ 0, 1, "A", 1 }, .{ 1, 0, "A", 1 }, .{ 2, 1, "A", 1 }, .{ 2, 1, "A", 1 },
+        .{ 2, 0, "A", 1 }, .{ 2, 0, "A", 1 }, .{ 3, 0, "A", 1 }, .{ 4, 1, "A", 1 }, .{ 5, 0, "A", 1 },
+        .{ 5, 0, "A", 1 }, .{ 1, 1, "B", 2 }, .{ 3, 1, "B", 3 }, .{ 3, 0, "B", 2 }, .{ 6, 1, "B", 1 },
+        .{ 8, 0, "B", 4 },
+    };
+    for (rows) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] }, .{ .str = r[2] }, .{ .num = r[3] }, .{ .num = -r[0] } });
+    return ds;
+}
+
+const Drawn = struct { rc: u8, svgs: []const proc.native_graphics.Graphic, log: []const u8 };
+/// One step under ODS GRAPHICS ON, with the ODS TRACE records in the log.
+fn drawn(fx: *Fixture, source: []const u8) !Drawn {
+    const a = fx.a();
+    diag.resetGap();
+    defer diag.resetGap();
+    const d = try a.create(diag.Diagnostics);
+    d.* = diag.Diagnostics.init(a);
+    const listing: proc.OdsListing = .{ .trace = d };
+    var session: proc.native_graphics.Session = .{ .arena = a, .diags = d, .ods = .on, .listing = &listing };
+    var out: std.ArrayList(u8) = .empty;
+    lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = d, .graphics = &session }, &out, try lex.tokenize(a, source, d)) catch |err| try expectEqual(error.ParseError, err);
+    try session.flush();
+    return .{ .rc = diag.exitCode(diag.gapHit(), d.hasErrors()), .svgs = session.retained.items, .log = try d.render() };
+}
+
+/// The numbers of every `attribute="..."` in `bytes`, in order.
+fn numbers(a: A, bytes: []const u8, attribute: []const u8) ![]const f64 {
+    var list: std.ArrayList(f64) = .empty;
+    const open = try std.fmt.allocPrint(a, " {s}=\"", .{attribute});
+    var rest = bytes;
+    while (std.mem.indexOf(u8, rest, open)) |at| {
+        rest = rest[at + open.len ..];
+        var it = std.mem.tokenizeAny(u8, rest[0..std.mem.indexOfScalar(u8, rest, '"').?], " ,");
+        while (it.next()) |x| try list.append(a, try std.fmt.parseFloat(f64, x));
+    }
+    return list.items;
+}
+
+fn closeList(expected: []const f64, actual: []const f64) !void {
+    errdefer std.debug.print("{any}\n", .{actual});
+    try expectEqual(expected.len, actual.len);
+    for (expected, actual) |x, y| try expect(@abs(x - y) < 5e-6);
+}
+
+fn has(bytes: []const u8, text: []const u8) bool {
+    return std.mem.indexOf(u8, bytes, text) != null;
+}
+
+test "FEAT-graph-lifetestsurvival step points and censoring marks of the SAS plot data" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(plotted);
+    const a = fx.a();
+    const strata = try drawn(&fx, "proc lifetest data=plotted; time time*status(0); strata grp;");
+    try expectEqual(@as(u8, 0), strata.rc);
+    try expectEqual(@as(usize, 1), strata.svgs.len);
+    const svg = strata.svgs[0].bytes;
+    try closeList(&.{
+        0, 1, 0, 0.90909, 2, 0.68182, 4, 0.45455, 5, 0.45455,
+        0, 1, 1, 0.8,     3, 0.6,     6, 0.3,     8, 0.3,
+    }, try numbers(a, svg, "data-points"));
+    try closeList(&.{ 0, 1, 2, 2, 3, 5, 5, 3, 8 }, try numbers(a, svg, "data-x"));
+    try closeList(&.{ 0.90909, 0.90909, 0.68182, 0.68182, 0.68182, 0.45455, 0.45455, 0.6, 0.3 }, try numbers(a, svg, "data-y"));
+    for ([_][]const u8{ "Product-Limit Survival Estimates</title>", "data-label=\"A\"", "data-label=\"B\"", "class=\"legend-title\"", ">grp</text>", ">time</text>", "+ Censored" }) |want| try expect(has(svg, want));
+    for ([_][]const u8{ "Name:       SurvivalPlot", "Label:      Survival Curves", "Template:   Stat.Lifetest.Graphics.ProductLimitSurvival", "Path:       Lifetest.SurvivalPlot" }) |want| try expect(has(strata.log, want));
+
+    // One sample with FREQ, drawn under NOPRINT as well (SAS run).
+    const single = try drawn(&fx, "proc lifetest data=plotted noprint; time time*status(0); freq n;");
+    try expectEqual(@as(u8, 0), single.rc);
+    try closeList(&.{ 0, 1, 0, 0.95652, 1, 0.86542, 2, 0.76927, 3, 0.60442, 4, 0.52887, 6, 0.42310, 8, 0.42310 }, try numbers(a, single.svgs[0].bytes, "data-points"));
+    try expect(has(single.svgs[0].bytes, "Product-Limit Survival Estimate</title>"));
+    try expect(!has(single.svgs[0].bytes, "class=\"legend\""));
+    try expect(has(single.log, "Label:      Survival Curve\n"));
+    try expect(has(single.log, "Path:       Lifetest.Stratum1.SurvivalPlot"));
+
+    // WEIGHT: the adjusted estimate and its heading.
+    const weighted = try drawn(&fx, "proc lifetest data=plotted(where=(time>0)) noprint; time time*status(0); strata grp; weight n;");
+    try closeList(&.{ 0, 1, 2, 0.75, 4, 0.5, 5, 0.5, 0, 1, 1, 0.83333, 3, 0.58333, 6, 0.46667, 8, 0.46667 }, try numbers(a, weighted.svgs[0].bytes, "data-points"));
+    try expect(has(weighted.svgs[0].bytes, "Adjusted Product-Limit Survival Estimates</title>"));
+
+    // No censored observation: no marks and no censoring key.
+    const events = try drawn(&fx, "proc lifetest data=plotted noprint; time time;");
+    try expect(!has(events.svgs[0].bytes, "Censored"));
+}
+
+test "FEAT-graph-lifetestsurvival BY groups, intervals of the time variable and PLOTS=NONE" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(plotted);
+    const a = fx.a();
+    const groups = try drawn(&fx, "proc lifetest data=plotted noprint; time time*status(0); by grp;");
+    try expectEqual(@as(usize, 2), groups.svgs.len);
+    try expect(has(groups.log, "Path:       Lifetest.ByGroup1.Stratum1.SurvivalPlot"));
+    try expect(has(groups.log, "Path:       Lifetest.ByGroup2.Stratum1.SurvivalPlot"));
+    // STRATA intervals of the TIME variable keep the survival times.
+    const cut = try drawn(&fx, "proc lifetest data=plotted noprint; time time*status(0); strata time(3);");
+    try closeList(&.{ 0, 1, 0, 0.875, 1, 0.72917, 2, 0.36458, 2, 0.36458, 0, 1, 3, 0.875, 4, 0.7, 6, 0.35, 8, 0.35 }, try numbers(a, cut.svgs[0].bytes, "data-points"));
+    try expect(has(cut.svgs[0].bytes, "data-label=\"&lt;3\"") and has(cut.svgs[0].bytes, "data-label=\"&gt;=3\""));
+    for ([_][]const u8{
+        "proc lifetest data=plotted plots=none; time time*status(0);",
+        "proc lifetest data=plotted plots=none noprint; time time*status(0); strata grp;",
+        "proc lifetest data=plotted plots=none method=lt noprint intervals=0 to 8 by 2; time time*status(0);",
+    }) |step| {
+        const none = try drawn(&fx, step);
+        try expectEqual(@as(u8, 0), none.rc);
+        try expectEqual(@as(usize, 0), none.svgs.len);
+    }
+    // With graphics off SAS warns about the PLOTS= option.
+    var d = diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = &d }, &out, try lex.tokenize(a, "proc lifetest data=plotted plots=none noprint; time time;", &d));
+    try expect(has(try d.render(), "WARNING: ODS graphics must be enabled to obtain the full features of the PLOTS= option."));
+    // Life-table graphs and unmeasured shapes keep the missing-graph warning.
+    for ([_]struct { []const u8, []const u8 }{
+        .{ "proc lifetest data=plotted method=lt noprint intervals=0 to 8 by 2; time time*status(0);", "life-table graphs" },
+        .{ "proc lifetest data=plotted noprint; time d;", "of negative times" },
+        .{ "proc lifetest data=plotted(where=(grp='A')) noprint; time time*status(0); strata grp;", "of a single stratum" },
+    }) |case| {
+        const missing = try drawn(&fx, case[0]);
+        try expectEqual(@as(u8, 2), missing.rc);
+        try expectEqual(@as(usize, 0), missing.svgs.len);
+        try expect(has(missing.log, case[1]));
+    }
+    // An interval variable in a role that would read its interval number.
+    try expectEqual(@as(u8, 2), (try fx.outcome("proc lifetest data=plotted; time time*status(0); strata n(2); freq n;")).rc);
 }
