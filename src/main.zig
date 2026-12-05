@@ -531,7 +531,11 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
             // is the run-time value (SYMGET, the next chunk's macro text); the
             // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
-            const step_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
+            const bound_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
+            const step_toks = try sas.parser.mergeWhereAugments(a, bound_toks, ctx.diags) orelse {
+                try ctx.diags.note(0, step_halt_note, .{});
+                continue;
+            };
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
             if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {

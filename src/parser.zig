@@ -95,6 +95,77 @@ pub fn isHoistedGlobalKw(text: []const u8) bool {
     return true;
 }
 
+/// `WHERE ALSO expr;` and `WHERE SAME [AND] expr;` (GAP-comparemore, SAS 9.4
+/// runs): the WHERE statement in effect is augmented to `(old) and (new)`;
+/// with none in effect (none yet, or cleared by a bare `where;`) the new
+/// expression stands alone; a later plain WHERE replaces the whole clause.
+/// ALSO and SAME are keywords right after WHERE even when a variable has that
+/// name. Rewrites one DATA or PROC step's tokens into the single combined
+/// statement, so every consumer of WHERE sees plain syntax; a bare `where;`
+/// is removed along with the clause it clears, and a step with none of these
+/// comes back as is. Null (reported) for ALSO / SAME with no expression.
+/// ponytail: one step slice at a time — a WHERE ALSO sent to an already open
+/// RUN-group procedure is left as written and fails to parse.
+pub fn mergeWhereAugments(a: std.mem.Allocator, toks: []const Token, diags: *diag.Diagnostics) !?[]const Token {
+    var out: std.ArrayList(Token) = .empty;
+    var copied: usize = 0; // toks[0..copied] is accounted for in `out`
+    var active: ?[2]usize = null; // the WHERE statement in effect, as a range of `out`
+    var i: usize = 0;
+    var rewritten = false;
+    while (i + 1 < toks.len) : (i += 1) {
+        if (i > 0 and toks[i - 1].tag != .semicolon) continue;
+        if (toks[i].tag != .name or !eqi(toks[i].text, "where") or toks[i + 1].tag == .eq) continue;
+        var end = i + 1;
+        while (end < toks.len and toks[end].tag != .semicolon and toks[end].tag != .eof) end += 1;
+        var body = i + 1;
+        const also = body < end and toks[body].tag == .name and eqi(toks[body].text, "also");
+        const same = body < end and toks[body].tag == .name and eqi(toks[body].text, "same");
+        if (also or same) {
+            body += 1;
+            if (same and body < end and toks[body].tag == .name and eqi(toks[body].text, "and")) body += 1;
+            if (body == end) {
+                try diags.report(.err, toks[i].line, "Syntax error while parsing WHERE clause.", .{});
+                return null;
+            }
+        }
+        try out.appendSlice(a, toks[copied..i]);
+        copied = if (end < toks.len and toks[end].tag == .semicolon) end + 1 else end;
+        if (!also and !same and body == end) {
+            // a bare `where;` drops itself and the clause in effect
+            if (active) |old| try out.replaceRange(a, old[0], old[1] - old[0], &.{});
+            active = null;
+            rewritten = true;
+            i = copied -| 1;
+            continue;
+        }
+        var stmt: std.ArrayList(Token) = .empty;
+        try stmt.append(a, toks[i]);
+        if (also or same) {
+            rewritten = true;
+            if (active) |old| {
+                // `where (old) and (new)`; the old statement goes away
+                try stmt.append(a, .{ .tag = .lparen, .text = "(", .line = toks[i].line });
+                const last = if (out.items[old[1] - 1].tag == .semicolon) old[1] - 1 else old[1];
+                try stmt.appendSlice(a, out.items[old[0] + 1 .. last]);
+                try stmt.append(a, .{ .tag = .rparen, .text = ")", .line = toks[i].line });
+                try stmt.append(a, .{ .tag = .name, .text = "and", .line = toks[i].line });
+                try stmt.append(a, .{ .tag = .lparen, .text = "(", .line = toks[i].line });
+                try stmt.appendSlice(a, toks[body..end]);
+                try stmt.append(a, .{ .tag = .rparen, .text = ")", .line = toks[i].line });
+                try out.replaceRange(a, old[0], old[1] - old[0], &.{});
+            } else try stmt.appendSlice(a, toks[body..end]);
+        } else try stmt.appendSlice(a, toks[body..end]);
+        try stmt.appendSlice(a, toks[end..copied]); // the ';'
+        const at = out.items.len;
+        try out.appendSlice(a, stmt.items);
+        active = .{ at, out.items.len };
+        i = copied -| 1;
+    }
+    if (!rewritten) return toks;
+    try out.appendSlice(a, toks[copied..]);
+    return out.items;
+}
+
 /// Real SAS global statements a batch interpreter cannot observe, so they are
 /// accepted silently WHEREVER they appear (open code: main.segments skips
 /// them; mid-step: the PROC loops' isMidStepSkippable arm). Doc per member

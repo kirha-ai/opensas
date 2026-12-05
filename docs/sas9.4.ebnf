@@ -610,7 +610,10 @@ attrib         = "LENGTH" "=" [ "$" ] number | "FORMAT" "=" format_ref (* opensa
 keep_stmt      = "KEEP"   var_list ";" ;                           (* opensas *)
 drop_stmt      = "DROP"   var_list ";" ;                           (* opensas *)
 rename_stmt    = "RENAME" { var "=" var } ";" ;                    (* opensas *)
-where_stmt     = "WHERE"  expression ";" ;                         (* opensas *)
+where_stmt     = "WHERE" [ [ "ALSO" | "SAME" [ "AND" ] ] expression ] ";" ; (* opensas *)
+                 (* a later plain WHERE replaces, a bare "where;" clears, ALSO /
+                   SAME [AND] augment: (old) and (new) — DATA and PROC steps,
+                   fixture where_also *)
                  (* also the WHERE-only operators BETWEEN/CONTAINS(?)/LIKE/
                    IS [NOT] NULL|MISSING, accepted here via the predicate desugar
                    (this grammar lists them under sql_pred; fixtures
