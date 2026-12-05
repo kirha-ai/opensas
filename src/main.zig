@@ -9025,6 +9025,93 @@ test "GAP-regplotsglobal PROC REG PLOTS global options and the MAXPOINTS= cutoff
     sas.diag.resetGap();
 }
 
+test "GAP-defaultgraphaudit procedures report the default graphs SAS draws, and only those" {
+    const data =
+        \\data d; do i = 1 to 48; g = mod(i, 2); h = mod(int(i/2), 3); k = mod(int(i/6), 2);
+        \\x = mod(i*7, 11) + i/10; v = mod(i*3, 17) + i/9; u = mod(i*11, 19) + i/8;
+        \\y = 2 + x/2 + mod(i*5, 13)/3 + g; q = mod(i*5, 7); c = ifc(g = 0, 'a', 'b'); output; end; run;
+        \\data m; set d; if i = 3 then y = .; run;
+        \\
+    ;
+    const after =
+        \\
+        \\proc print data=d(obs=1); var x; run;
+    ;
+    // Expected graphs are SAS 9.4 ODS TRACE runs of these shapes on invented data.
+    const drawn = [_][]const u8{
+        "proc surveyreg data=d; model y=x; run;",
+        "proc surveyreg data=d; class g; model y=g x; run;",
+        "proc surveymeans data=d; var y; run;",
+        "proc loess data=d; model q=v / smooth=0.6; run;",
+        "proc robustreg data=d; model y=x; run;",
+        "proc quantreg data=d algorithm=simplex ci=none; model y=x; run;",
+        "proc transreg data=m; model identity(y)=identity(x) class(c / zero=none); run;",
+        "proc mixed data=d; class g h; model y=g|h; slice g*h / sliceby=h diff; run;",
+        "proc glm data=d; model y=x v; run; quit;",
+        "proc glm data=d; class g h; model y=g; run; quit;",
+        "proc glm data=d; class g h; model y=g h; means g; run; quit;",
+        "proc glm data=d; class g; model y=g x; run; quit;",
+        "data t; input count f; n = 5; datalines;\n0 213\n1 128\n2 37\n3 18\n4 3\n5 1\n;\nrun;\nproc fmm data=t noitprint; model count/n = / k=2; freq f; run;",
+    };
+    const quiet = [_][]const u8{
+        "proc surveyreg data=d; model y=x v; run;",
+        "proc surveyreg data=d; class g; model y=g; run;",
+        "proc surveymeans data=d; class g; var g; run;",
+        "proc mixed data=d; class g h; model y=g|h; slice g*h / sliceby=h; run;",
+        "proc hpmixed data=d nofit; class g h; model y=g; random h; run;",
+        "proc genmod data=d; class g; model y=x g; run;",
+        "proc transreg data=m; model identity(y)=class(c / zero=none); run;",
+        "proc rsreg data=d; model y=x v; run;",
+        "proc glm data=d; model y=x v u; run; quit;",
+        "proc glm data=d; class g; model y=g x v; run; quit;",
+        "proc glm data=d; class g h; model y=g h x v; run; quit;",
+        "proc glm data=d; class g; model y x v=g / nouni; repeated t 3; run; quit;",
+        "proc anova data=d; class g; model y=g / nouni; run; quit;",
+        "data t; input count f; n = 5; datalines;\n0 213\n1 128\n2 37\n3 18\n4 3\n5 1\n;\nrun;\nproc fmm data=t noitprint; model count/n = / k=1; freq f; run;",
+    };
+    // HPLMIXED has no complete fit yet; its step is a gap either way, and SAS
+    // draws no graph, so nothing about graphs is reported.
+    const incomplete = [_][]const u8{
+        "data r; do s = 1 to 6; do t = 1 to 4; y = s + t*(1 + mod(s, 3)) + mod(s*t, 5)/3; output; end; end; run;\nproc hplmixed data=r; class s; model y=t; random intercept t / subject=s type=un; performance nthreads=1; run;",
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const []const u8{ &quiet, &drawn, &incomplete }, 0..) |steps, group| for (steps) |step| {
+        var listings: [2][]const u8 = undefined;
+        for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, 0..) |ods, i| {
+            var d = sas.diag.Diagnostics.init(a);
+            var out: std.ArrayList(u8) = .empty;
+            var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+            try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, data, step, after }), &svgs);
+            listings[i] = out.items;
+            errdefer std.debug.print("{s}\n{s}\n", .{ step, d.render() catch "" });
+            try std.testing.expectEqual(group == 2, d.hasErrors());
+            try std.testing.expectEqual(@as(u8, if (group == 2 or (group == 1 and i == 1)) 2 else 0), processExitCode(&d));
+            if (group != 1) try std.testing.expect(std.mem.indexOf(u8, try d.render(), "under ODS GRAPHICS") == null);
+        }
+        errdefer std.debug.print("{s}\n", .{step});
+        // Natively drawn graphs may add listing notes; a quiet step may not.
+        if (group != 1) try std.testing.expectEqualStrings(listings[0], listings[1]);
+    };
+    // PSMATCH warns about unmatched units on these rows (rc 1 by itself).
+    const matched =
+        \\data pt; do id = 1 to 100; gender = mod(id, 2); age = 30 + mod(id*7, 45) + sin(id)/3;
+        \\bmi = 20 + mod(id, 12) + cos(id*2)/5; drug = (mod(id*13, 7) + (age > 50) > 4); output; end; run;
+        \\proc psmatch data=pt region=cs; class drug gender; psmodel drug(treated='1')=gender age bmi;
+        \\match method=greedy distance=lps; assess lps var=(age); run;
+    ;
+    for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, [_]u8{ 1, 2 }) |ods, code| {
+        var d = sas.diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+        try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, matched }), &svgs);
+        errdefer std.debug.print("{s}\n", .{d.render() catch ""});
+        try std.testing.expectEqual(code, processExitCode(&d));
+    }
+    sas.diag.resetGap();
+}
+
 test "comparative histogram aligns class bars and renders a kernel grid" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

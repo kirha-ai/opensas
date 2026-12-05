@@ -1280,7 +1280,10 @@ fn classLevels(cx: proc.ProcCtx, s: Spec, c: usize, rows: []const []const Value,
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
-    if (s.by_cols.len == 0) return analyze(cx, out, s, ds.rows.items, null);
+    if (s.by_cols.len == 0) {
+        try analyze(cx, out, s, ds.rows.items, null);
+        return defaultGraph(cx, s);
+    }
     const groups = try by.checkedSlices(cx.arena, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     // Nothing is printed unless every BY group can be analysed.
     var body: Out = .empty;
@@ -1292,6 +1295,19 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try analyze(cx, &body, s, group.rows, group.rep.?);
     }
     try out.appendSlice(cx.arena, body.items);
+    try defaultGraph(cx, s);
+}
+
+/// SAS 9.4 ODS TRACE runs (S154 p. 10097): FitPlot is drawn by default when the
+/// model has exactly one continuous regressor, with or without CLASS effects.
+fn defaultGraph(cx: proc.ProcCtx, s: Spec) diag.Error!void {
+    var first: ?usize = null;
+    for (s.effects) |ci| {
+        if (std.mem.indexOfScalar(usize, s.classes, ci) != null) continue;
+        if (first != null and first.? != ci) return;
+        first = ci;
+    }
+    if (first != null and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC SURVEYREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
 }
 
 test "STAT-SURVEYREG-001 sweep generalized inverse zeroes an aliased column" {

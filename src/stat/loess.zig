@@ -519,6 +519,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }
     }
     try out.appendSlice(a, body.items);
+    // SAS 9.4 ODS TRACE runs: every LOESS fit draws by default.
+    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC LOESS: the default fit and residual plots under ODS GRAPHICS ON are not implemented; use ODS GRAPHICS OFF", .{});
 }
 
 // ---------------------------------------------------------------- tests
