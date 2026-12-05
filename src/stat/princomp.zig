@@ -602,6 +602,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
     // Boundaries owned by later PRINCOMP tickets: fail visibly, print nothing.
     if (s.plots) return gap(cx.diags, l0, "PROC PRINCOMP: PLOTS= graphs are not implemented (STAT-PRINCOMP-006)", .{});
+    // SAS 9.4 creates the plot data whenever it draws the plot, whatever the
+    // listing selection says; without a plot it warns, as the ODS step does.
+    const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
+    if (graphs and cx.capture != null and cx.capture.?.wants("ScreePlot")) return gap(cx.diags, l0, "PROC PRINCOMP: ODS OUTPUT ScreePlot= is not implemented (STAT-PRINCOMP-006)", .{});
     if (s.partial.len > 0) return gap(cx.diags, l0, "PROC PRINCOMP: the PARTIAL statement is not implemented (STAT-PRINCOMP-003)", .{});
     if (s.outstat != null) return gap(cx.diags, l0, "PROC PRINCOMP: the OUTSTAT= data set is not implemented (STAT-PRINCOMP-004)", .{});
     if (s.cov) return gap(cx.diags, l0, "PROC PRINCOMP: the COV analysis and its listing are not verified against SAS output (STAT-PRINCOMP-002)", .{});
@@ -628,7 +632,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var body: Out = .empty;
     // Queued once every BY group has run: a step that stops draws nothing.
     var plots: std.ArrayList(?[]const u8) = .empty;
-    const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
     for (groups) |group| {
         const sel = try select(a, s, group.rows);
         if (sel.n < 2) return gap(cx.diags, l0, "PROC PRINCOMP: an analysis with fewer than two usable observations is not verified against SAS output", .{});

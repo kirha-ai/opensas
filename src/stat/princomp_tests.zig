@@ -423,3 +423,33 @@ test "PRINCOMP draws nothing for a step that stops and refuses a one-variable li
     try expectEqual(@as(usize, 0), session.prepared.items.len);
     try expectEqual(@as(usize, 0), out.items.len);
 }
+
+// SAS 9.4 creates the ScreePlot= data set only when the plot is drawn.
+test "PRINCOMP refuses ODS OUTPUT ScreePlot= where SAS would create the data set" {
+    const cases = [_]struct { source: []const u8, ods: proc.native_graphics.Ods = .on, refused: bool }{
+        .{ .source = "proc princomp data=four; var x y; run;", .refused = true },
+        .{ .source = "proc princomp data=four; var x y; run;", .ods = .off, .refused = false },
+        .{ .source = "proc princomp data=four plots=none; var x y; run;", .refused = false },
+        .{ .source = "proc princomp data=four noprint out=s; var x y; run;", .refused = false },
+    };
+    for (cases) |case| {
+        var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer env.arena.deinit();
+        try env.init();
+        const a = env.arena.allocator();
+        var capture: @import("../ods.zig").Capture = .{};
+        try capture.parse(a, &env.diags, try lex.tokenize(a, "ods output ScreePlot=sp;", &env.diags));
+        var session: proc.native_graphics.Session = .{ .arena = a, .diags = &env.diags, .ods = case.ods };
+        var cx = env.cx();
+        cx.graphics = &session;
+        cx.capture = &capture;
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        const result = princomp.run(cx, &out, try lex.tokenize(a, case.source, &env.diags));
+        errdefer std.debug.print("{s}\n", .{case.source});
+        if (case.refused) try std.testing.expectError(error.ParseError, result) else try result;
+        try expectEqual(case.refused, diag.gapHit());
+        if (case.refused) try expectEqual(@as(usize, 0), session.prepared.items.len);
+    }
+}
