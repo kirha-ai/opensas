@@ -557,6 +557,13 @@ fn w41(a: A, x: f64) ![]const u8 {
     return std.mem.trim(u8, format.apply(a, .{ .num = x }, "4.1") catch return error.OutOfMemory, " ");
 }
 
+/// OBn names the observation in the input data set, so the numbering runs on
+/// through BY groups and keeps the numbers a WHERE or FIRSTOBS= selection
+/// left (verified with SAS 9.4 runs of invented data).
+fn observation(input: proc.ProcInput, row: usize) usize {
+    return if (input.srcobs) |ids| ids[row] else row + 1;
+}
+
 fn best8(a: A, x: f64) ![]const u8 {
     return std.mem.trim(u8, format.apply(a, .{ .num = x }, "best8.") catch return error.OutOfMemory, " ");
 }
@@ -577,8 +584,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.id) |ci| {
         if (ds.columns.items[ci].type == .char) id_width = ds.columns.items[ci].len orelse 8 else return gap(cx, l0, "a numeric ID variable is not verified against SAS output", .{});
     }
+    var before: usize = 0; // rows of the earlier BY groups
     for (groups) |grp| {
         const n = grp.rows.len;
+        defer before += n;
         // p.2509: distances need as many variables as rows; the lower triangle
         // may not contain missing values; the upper triangle is ignored.
         if (n != p) return cx.diags.fail(error.ParseError, l0, "PROC CLUSTER: a TYPE=DISTANCE data set needs as many rows as distance variables ({d} rows, {d} variables)", .{ n, p });
@@ -599,7 +608,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }
         const labels = try a.alloc([]const u8, n);
         for (grp.rows, 0..) |row, i| {
-            labels[i] = if (s.id) |ci| std.mem.trimEnd(u8, row[ci].str, " ") else try std.fmt.allocPrint(a, "OB{d}", .{i + 1});
+            labels[i] = if (s.id) |ci| std.mem.trimEnd(u8, row[ci].str, " ") else try std.fmt.allocPrint(a, "OB{d}", .{observation(s.input, before + i)});
             id_width = @max(id_width, labels[i].len);
         }
         const h = try agglomerate(a, s.method, d, f, labels);

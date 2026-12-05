@@ -1,0 +1,46 @@
+
+grp=1
+
+The CLUSTER Procedure
+Single Linkage Cluster Analysis
+
+Mean Distance Between Observations    3.333333
+
+
+                             Cluster History
+  Number                                                     Norm
+      of                                                  Minimum
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+       2    OB2             OB3                     2         0.3       
+       1    OB1             CL2                     3         1.2       
+
+grp=2
+
+The CLUSTER Procedure
+Single Linkage Cluster Analysis
+
+Mean Distance Between Observations    3.333333
+
+
+                             Cluster History
+  Number                                                     Norm
+      of                                                  Minimum
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+       2    OB5             OB6                     2         0.3       
+       1    OB4             CL2                     3         1.2       
+
+The CLUSTER Procedure
+Single Linkage Cluster Analysis
+
+Mean Distance Between Observations    3.333333
+
+
+                             Cluster History
+  Number                                                     Norm
+      of                                                  Minimum
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+       2    OB5             OB6                     2         0.3       
+       1    OB4             CL2                     3         1.2       
