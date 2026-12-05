@@ -574,6 +574,13 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const l0 = line(t, 0);
     if (!s.distance) return gap(cx, l0, "coordinate input (a data set that is not TYPE=DISTANCE) is not implemented (STAT-CLUSTER-002)", .{});
+    // SAS 9.4: single linkage of distances has no within-cluster sums of
+    // squares; PSEUDO is ignored with this warning.
+    var pseudo = s.pseudo;
+    if (pseudo and s.method == .single) {
+        try cx.diags.warnStatus(l0, "The RMSSTD, RSQUARE, and PSEUDO options apply only if the data are coordinates, or if METHOD=AVERAGE, CENTROID, or WARD is specified.", .{});
+        pseudo = false;
+    }
     if (!s.noprint and !s.plots_none and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the default dendrogram under ODS GRAPHICS is not implemented (STAT-CLUSTER-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (groups.len == 0) return gap(cx, l0, "an input data set without observations is not verified against SAS output", .{});
@@ -633,7 +640,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             for (ms) |*m| m.tie = false;
             hh.merges = ms;
         }
-        try render(a, out, s.method, s.pseudo, hh, id_width);
+        try render(a, out, s.method, pseudo, hh, id_width);
         if (cx.listing_titles) |titles| try titles.emitFootnotes(a, out);
     };
     for (histories.items, groups) |h, grp| if (h.ties > 0 and !s.notie) {
