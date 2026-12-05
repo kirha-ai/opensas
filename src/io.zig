@@ -58,9 +58,8 @@ pub fn globalObsActive() bool {
 pub var global_missing: u8 = '.';
 
 /// `options linesize=N pagesize=N;` — captured + validated (GAP-listingwidth).
-/// INERT: no listing proc wraps/paginates to them yet (accepted, not an error —
-/// output is data-correct, just unpaginated). 0 = unset. Read these when a
-/// PROC PRINT panel-split lands.
+/// LINESIZE bounds PUT lines (log and FILE PRINT) and the listings that read it;
+/// PAGESIZE is inert (output is unpaginated). 0 = unset (PUT does not wrap).
 pub var global_linesize: usize = 0;
 pub var global_pagesize: usize = 0;
 /// OPTIONS CENTER/NOCENTER (SAS default CENTER). Read only by listings that

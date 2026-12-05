@@ -255,6 +255,8 @@ pub const File = struct {
     /// to the normal output (listing/log are one stdout stream here, main.zig),
     /// no external file is written. A QUOTED "print"/"log" stays external.
     print_log: bool = false,
+    /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
+    lrecl: ?usize = null,
 };
 
 /// One argument to a hash method: `key: 1` (named) or `"k"` (positional, name null).

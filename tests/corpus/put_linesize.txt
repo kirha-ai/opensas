@@ -1,0 +1,88 @@
+--- list
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456 abcdefghij 123456
+--- literals
+aaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccdd
+aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb cccccccccccc
+cccccccc dddd eeee
+--- long value
+123456
+abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcd
+efghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefgh
+i abcdefghi abcdefghi 123456
+--- formatted
+    123456    123456    123456    123456    123456    123456
+    123456    123456
+abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcd
+efghi abcdefghi abcdefghi abcdefghi 
+--- named
+a=123456 b=abcdefghij a=123456 b=abcdefghij a=123456
+b=abcdefghij a=123456 b=abcdefghij a=123456 b=abcdefghij
+a=123456
+c=abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi ab
+cdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdef
+ghi abcdefghi abcdefghi b=abcdefghij
+--- exact fit
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 12
+k
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+k
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+  k
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA    
+z
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          z
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+   12k
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 12
+12 k
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+12.
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 12
+12 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+12
+--- hold
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 12
+12 q
+--- pointers
+
+abcdefghijk
+x
+abc
+x
+abc
+x
+x
+after
+                                                               a
+b
+abc a
+abc
+a
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+a
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+Zbcdefgh
+--- utf-8
+aééééééééééééééééééééééééééééééé
+éééééééééééééé
+--- done
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv 123456
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv,vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv,1
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv,vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+"a,bcdefghijklmnopqrstuvwxyz,ab",1
+abcdefghijklmnopqrst
+u
+abcdefghijklmnopqrst
+uvwxyzABCDEFGHIJKLMN
+OPQRSTUVWXYZ
+(empty record)
+q
+1
+abcdefghijklmnopqrs
+LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL
+LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL

@@ -1663,13 +1663,14 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 }
             } else if (eqi(t.text, "linesize") or eqi(t.text, "pagesize") or eqi(t.text, "ls") or eqi(t.text, "ps")) {
                 // `options linesize=N pagesize=N;` (GAP-listingwidth) — captured
-                // and validated; listing procs do NOT wrap/paginate to them yet
-                // (accepted, not an error). Fail LOUD on garbage like OBS=.
+                // and validated. PUT wraps at LINESIZE (exec.putLineSize); some
+                // listings read it, none paginate to PAGESIZE. Fail LOUD on
+                // garbage like OBS=.
                 const is_ls = eqi(t.text, "linesize") or eqi(t.text, "ls");
                 const v: ?usize = if (i + 2 < toks.len and toks[i + 1].tag == .eq) switch (toks[i + 2].tag) {
                     .number => std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null,
-                    // SAS 9.4 System Options: Reference, PAGESIZE=.
-                    .name => if (!is_ls and eqi(toks[i + 2].text, "max")) 32767 else if (!is_ls and eqi(toks[i + 2].text, "min")) 15 else null,
+                    // SAS 9.4 System Options: Reference, LINESIZE=/PAGESIZE=.
+                    .name => if (eqi(toks[i + 2].text, "max")) (if (is_ls) 256 else 32767) else if (eqi(toks[i + 2].text, "min")) (if (is_ls) 64 else 15) else null,
                     else => null,
                 } else null;
                 if (v) |n| {
@@ -2197,8 +2198,9 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // were parsed and silently IGNORED (the audit probe) — a typo'd
                 // `lrelc=100` vanished. Enumerate (SAS 9.4 FILENAME statement,
                 // DISK device) and end in a real else:
-                //   LRECL=<n>      — INERT: the infile reader takes full lines of
-                //     any length (same reasoning as INFILE lrecl=, GH#64 ISS-infilelrecl).
+                //   LRECL=<n>      — the line length PUT wraps at when the
+                //     fileref is a FILE destination; INERT for INFILE, whose
+                //     reader takes full lines of any length (GH#64 ISS-infilelrecl).
                 //   TERMSTR=CRLF|CR|LF|NL — INERT: the reader splits on \n and
                 //     trims \r (io.zig readLines), so every terminator variant
                 //     reads byte-identically.
@@ -2212,7 +2214,10 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                     if (t.tag == .name and k + 2 < toks.len and toks[k + 1].tag == .eq) {
                         const v = toks[k + 2];
                         if (eqi(t.text, "lrecl") and v.tag == .number) {
-                            k += 3; // INERT, per the header comment
+                            for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+                                f.lrecl = v.text;
+                            };
+                            k += 3;
                         } else if (eqi(t.text, "termstr") and v.tag == .name and
                             (eqi(v.text, "crlf") or eqi(v.text, "cr") or eqi(v.text, "lf") or eqi(v.text, "nl")))
                         {
@@ -2266,7 +2271,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
 // Session-wide, like the global OBS=/MISSING= state: paths are token slices
 // (program-lifetime), so no allocation. ponytail: fixed 64 slots — a program
 // declaring more filerefs errors loud rather than silently dropping one.
-const Fileref = struct { name: []const u8, path: []const u8 };
+const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null };
 const max_filerefs = 64;
 var filerefs: [max_filerefs]Fileref = undefined;
 var fileref_count: usize = 0;
@@ -2275,6 +2280,7 @@ fn registerFileref(diags: *sas.diag.Diagnostics, line: usize, name: []const u8, 
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) { // re-declaration re-binds
         if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
         f.path = path;
+        f.lrecl = null;
         return;
     };
     if (fileref_count == max_filerefs) {
@@ -2338,7 +2344,10 @@ fn findFileref(name: []const u8) ?[]const u8 {
 
 fn registerFilerefReadTime(name: []const u8, path: []const u8) void {
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
-        if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
+        if (!std.mem.eql(u8, f.path, path)) {
+            releaseTemporaryFilename(f.path);
+            f.lrecl = null;
+        }
         f.path = path;
         return;
     };
@@ -2541,15 +2550,29 @@ fn isMarginOption(name: []const u8) bool {
 /// original slice, no copy.
 fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
     if (fileref_count == 0) return body;
-    var patched: ?[]Token = null;
+    var patched: std.ArrayList(Token) = .empty;
+    var done: usize = 0; // body tokens already copied into `patched`
     for (body, 0..) |t, i| {
         if (t.tag != .name or !(eqi(t.text, "infile") or eqi(t.text, "file"))) continue;
         if (i + 1 >= body.len or body[i + 1].tag != .name) continue;
-        const path = findFileref(body[i + 1].text) orelse continue;
-        if (patched == null) patched = try a.dupe(Token, body);
-        patched.?[i + 1] = .{ .tag = .string, .text = path, .line = body[i + 1].line };
+        const ref = for (filerefs[0..fileref_count]) |f| {
+            if (eqi(f.name, body[i + 1].text)) break f;
+        } else continue;
+        const line = body[i + 1].line;
+        try patched.appendSlice(a, body[done .. i + 1]);
+        try patched.append(a, .{ .tag = .string, .text = ref.path, .line = line });
+        // The FILENAME LRECL= rides along as a FILE option, ahead of the
+        // statement's own options so an explicit FILE LRECL= wins.
+        if (ref.lrecl) |n| if (eqi(t.text, "file")) try patched.appendSlice(a, &.{
+            .{ .tag = .name, .text = "lrecl", .line = line },
+            .{ .tag = .eq, .text = "=", .line = line },
+            .{ .tag = .number, .text = n, .line = line },
+        });
+        done = i + 2;
     }
-    return patched orelse body;
+    if (done == 0) return body;
+    try patched.appendSlice(a, body[done..]);
+    return patched.items;
 }
 
 fn startsWithI(text: []const u8, prefix: []const u8) bool {

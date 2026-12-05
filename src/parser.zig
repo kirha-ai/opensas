@@ -904,6 +904,13 @@ pub const Parser = struct {
             } else if (self.atKw("dsd")) {
                 _ = self.p.advance();
                 f.dsd = true;
+            } else if (self.atKw("lrecl") and !f.print_log) {
+                _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after FILE LRECL");
+                const n = try self.p.expect(.number, "a length after FILE LRECL=");
+                const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
+                if (v == 0) return self.p.diags.fail(error.ParseError, n.line, "FILE LRECL= expects a positive integer", .{});
+                f.lrecl = v;
             } else {
                 // House rule: an unrecognized FILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed DLM=/DSD silently misformats the
