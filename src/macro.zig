@@ -390,6 +390,9 @@ const State = struct {
     /// Null (the setup pass, unit tests) = expand the whole body at once, no flush.
     exec_ctx: ?*anyopaque = null,
     exec_fn: ?*const fn (*anyopaque, []const u8) Error!void = null,
+    /// A DATA or PROC keyword has been emitted and the `;` ending that first
+    /// statement of the step is still to come: &SYSINFO resets there.
+    step_head: bool = false,
     /// FILENAME fileref resolver installed by main.zig for real sessions.
     /// Autocall resolves bare SASAUTOS entries through the current binding.
     fileref_fn: ?*const fn ([]const u8) ?[]const u8 = null,
@@ -631,8 +634,9 @@ pub fn expand(a: std.mem.Allocator, src: []const u8, diags: *diag.Diagnostics) E
 fn seedAutomatics(st: *State) Error!void {
     try st.setVar("syserr", "0");
     // GH#68: &SYSINFO is the return code some procedures publish (PROC COMPARE's
-    // difference mask). SAS 9.4 reads 0 before any step ran; main.zig resets it
-    // at every DATA/PROC step and runCompare sets it.
+    // difference mask). SAS 9.4 reads 0 before any step ran; process() resets it
+    // after a step's first statement, main.zig when the step runs, and
+    // runCompare sets it.
     try st.setVar("sysinfo", "0");
     try st.setVar("sysindex", "0");
     try st.setVar("sysmacroname", "");
@@ -1392,9 +1396,24 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // handleGlobal remains the authority as before.
             if (out.items.len > mark) try applyOptionsStmt(st, out.items[mark..], .macro_family);
             i = se;
+        } else if (st.exec_fn != null and st.sq_masks_triggers and !in_dq and
+            (c == 'd' or c == 'D' or c == 'p' or c == 'P') and
+            stmtBoundary(out.items) and (stmtKw(src, i, "data") or stmtKw(src, i, "proc")))
+        {
+            st.step_head = true;
+            try out.append(st.a, c);
+            i += 1;
         } else {
             try out.append(st.a, c);
             i += 1;
+            // GAP-comparemore (SAS 9.4 runs): &SYSINFO reads 0 once a step's
+            // first statement has been read, so text later in the step (a
+            // macro statement too) no longer sees a PROC COMPARE's mask, while
+            // the DATA / PROC statement itself still does.
+            if (c == ';' and !in_dq and st.step_head and st.sq_masks_triggers) {
+                st.step_head = false;
+                try st.setVar("sysinfo", "0");
+            }
         }
         try traceGenerated(st, out);
     }

@@ -8263,8 +8263,8 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
 /// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
 /// NOTSORTED, BY NOTSORTED, a BY variable missing from the comparison data
-/// set, OUT= with a character variable of unrecorded length. NOT changed: SAS
-/// resets &SYSINFO when the next step is read, opensas later.
+/// set, OUT= with a character variable of unrecorded length. &SYSINFO resets
+/// after the next step's first statement (macro.zig process()).
 /// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions,
 /// SAS 9.4 runs): the comparison, &SYSINFO and the variable counts see the
 /// filtered inputs (label= sets the data set label); the data set summary's

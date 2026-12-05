@@ -527,12 +527,9 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
             ctx.glm_session = null; // and retained GLM state
             // GH#68: every DATA/PROC step starts by resetting &SYSINFO to 0
             // (SAS 9.4: it reads 0 after any step following a PROC COMPARE,
-            // and survives global statements); PROC COMPARE then sets it.
-            // ponytail: SAS resets when the step's first statement is read, so
-            // an `&sysinfo` written INSIDE the next step's own text resolves to
-            // 0 there; here that text was already expanded with the COMPARE
-            // value. The divergence can only read a difference SAS would hide,
-            // never hide one.
+            // and survives global statements); PROC COMPARE then sets it. This
+            // is the run-time value (SYMGET, the next chunk's macro text); the
+            // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
             const step_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref

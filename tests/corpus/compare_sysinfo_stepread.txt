@@ -1,0 +1,13 @@
+S d1 v=0 w=0
+S d3 z=0
+S d5 0
+S d6 4096 0
+S sql v=0
+S bare v=0
+S inmacro v=0
+S eod 0
+S eod2 0
+S global 4096 options 4096 first 4096 end 4096
+S midstep 0 inside 0 symputx 0
+S named_o z=0
+S named_p z=1
