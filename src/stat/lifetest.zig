@@ -365,6 +365,13 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     s.by_cols = cols;
     s.by_desc = pb.desc;
     s.notsorted = pb.notsorted;
+    // select() replaces an interval variable by its interval number; only as
+    // the TIME variable does it keep its values in a second role.
+    if (s.strata_cuts != null) {
+        const v = s.strata[0];
+        if (v == s.censor or v == s.frequency or v == s.weight or std.mem.indexOfScalar(usize, s.ids, v) != null or std.mem.indexOfScalar(usize, s.by_cols, v) != null)
+            return gap(cx, 0, "a STRATA interval variable that is also a censoring, FREQ, WEIGHT, ID or BY variable is not verified", .{});
+    }
     return s;
 }
 
@@ -470,7 +477,15 @@ pub fn select(a: A, s: Spec, rows_in: []const []const Value) !Selected {
         .notruncate = s.notruncate,
         .weight = s.weight,
     }, rows);
-    return .{ .obs = c.obs, .levels = c.levels, .read = rows.len, .rows = rows };
+    var obs = c.obs;
+    // Intervals of the TIME variable itself (SAS run): the interval index
+    // above must not replace the survival times.
+    if (s.strata_cuts != null and s.strata[0] == s.time) {
+        const copy = try a.dupe(Obs, c.obs);
+        for (copy) |*o| o.time = rows_in[o.row][s.time].num;
+        obs = copy;
+    }
+    return .{ .obs = obs, .levels = c.levels, .read = rows.len, .rows = rows };
 }
 
 pub const Row = struct {
