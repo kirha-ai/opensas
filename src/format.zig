@@ -330,6 +330,57 @@ fn userFmtDefaultWidth(v: Value, spec: Spec) usize {
     return 0;
 }
 
+/// GAP-charlenunknown: the length SAS 9.4 gives `put(x, fmt.)` with NO width,
+/// for the formats pinned by SAS 9.4 M9 runs (PROC CONTENTS); null = not
+/// recorded. A user format: its longest label (a PICTURE: template plus
+/// PREFIX; a nested `[fmt w.]` label: w, unknown without w). `$`, `$CHAR`,
+/// `$UPCASE`: the source length `src_len` (`$.` is an ERROR in the DATA step);
+/// `$HEX` twice that; `$QUOTE` source + 2 in the DATA step, the source length
+/// in PROC SQL. ponytail: a format whose width-less rendering HERE can be
+/// longer than SAS's default width (Z, F, HEX, ROMAN, WORDS, BINARY, NLNUM,
+/// DTMONYY) stays unrecorded, since PROC SQL truncates to a recorded length.
+pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize {
+    const spec = parseSpec(spec_text);
+    if (spec.w != 0 or spec.d != 0) return null;
+    for (user_catalog) |uf| {
+        if (spec.name.len == 0 or uf.is_char != spec.is_char or !eqi(uf.name, spec.name)) continue;
+        var w: usize = 1;
+        for (uf.entries) |e| {
+            const n = if (e.nested) parseSpec(e.label).w else e.label.len + if (uf.is_picture) e.prefix.len else 0;
+            if (e.nested and n == 0) return null;
+            w = @max(w, n);
+        }
+        return w;
+    }
+    if (spec.is_char) {
+        const n = src_len orelse return null;
+        if ((spec.name.len == 0 and sql) or eqi(spec.name, "char") or eqi(spec.name, "upcase")) return n;
+        if (eqi(spec.name, "hex")) return 2 * n;
+        if (eqi(spec.name, "quote")) return if (sql) n else n + 2;
+        return null;
+    }
+    const table = .{
+        .{ 1, .{ "qtr", "weekday" } },
+        .{ 2, .{ "day", "month", "hour" } },
+        .{ 3, .{ "qtrr", "julday" } },
+        .{ 4, .{ "year", "dtyear" } },
+        .{ 5, .{ "monyy", "julian", "hhmm", "mmss" } },
+        .{ 6, .{ "comma", "commax", "dollar", "dollarx", "percent", "negparen", "euro", "eurox", "pvalue", "yymmn", "yyq" } },
+        .{ 7, .{ "date", "dtdate", "yymm", "yymmc", "mmyy", "mmyys" } },
+        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "e8601tm", "b8601tm" } },
+        .{ 9, .{ "monname", "downame" } },
+        .{ 10, .{ "e8601da", "e8601dn", "b8601da", "nengo" } },
+        .{ 11, .{"timeampm"} },
+        .{ 12, .{ "best", "d", "e" } },
+        .{ 16, .{"datetime"} },
+        .{ 18, .{"worddate"} },
+        .{ 19, .{ "e8601dt", "b8601dt", "dateampm" } },
+        .{ 29, .{"weekdate"} },
+    };
+    inline for (table) |row| inline for (row[1]) |name| if (eqi(spec.name, name)) return row[0];
+    return null;
+}
+
 /// SAS 9.4 DEFAULT width for the width-less date formats (BUG-fmtdefwidth-date,
 /// doc-finder tick250; Language Reference: Concepts p.147/164 "Write SAS date values in recognizable
 /// forms": `MONYY.`→`MAR13`, `JULIAN.`→`13076` — both 5, the 2-DIGIT-year form).

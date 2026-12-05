@@ -3045,6 +3045,7 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
 /// Never guess a length from the stored values: a recorded length truncates.
 /// Unpinned producer shapes stay fail-loud.
 /// Check: tests/corpus/procout_attrs_*.sas, sql_computed_lengths.sas,
+/// charlen_sql_shapes.sas, charlen_data_shapes.sas,
 /// array_char_lengths.sas, datan_no_out.sas, contents_out_columns.sas.
 fn copyColAttrs(dst: *Column, src: Column) void {
     dst.len = src.len;

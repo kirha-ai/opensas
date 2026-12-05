@@ -2580,7 +2580,9 @@ pub const Executor = struct {
     /// argument's length; `a||b` the sum; CAT/CATS/CATT/CATX/TRANWRD/REPEAT/
     /// IFC/COALESCEC/QUOTE/VVALUE are 200; BYTE/CHAR/FIRST are 1; PUT with an
     /// explicit width is that width (`put(n,8.2)` 8, `put(id,z3.)` 3,
-    /// `put(s,$5.)` 5, `put(n,date9.)` 9). Descriptor-only: nothing is truncated.
+    /// `put(s,$5.)` 5, `put(n,date9.)` 9), without one the format's default
+    /// width (format.putDefaultWidth); an array element its longest member
+    /// (arrayDescLen). Descriptor-only: nothing is truncated.
     fn exprDescLen(self: *Executor, e: *const ast.Expr) ?usize {
         switch (e.*) {
             .str => |lit| return if (lit.len > 0) lit.len else null,
@@ -2611,15 +2613,35 @@ pub const Executor = struct {
                 if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
                     .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
                     .str => |spec| {
-                        const w = format.parseSpec(spec).w;
-                        return if (w > 0) w else null;
+                        const ps = format.parseSpec(spec);
+                        if (ps.w > 0) return ps.w;
+                        // no width: the format's default one
+                        const src = if (ps.is_char) self.exprDescLen(&c.args[0]) else null;
+                        const w = format.putDefaultWidth(spec, src, false) orelse return null;
+                        return if (w <= pdv_mod.max_char_len) w else null;
                     },
                     else => return null,
                 };
                 return null;
             },
+            .array_ref => |a| return self.arrayDescLen(a),
             else => return null,
         }
+    }
+
+    /// GAP-charlenunknown: `a{i}` (any subscript, `_temporary_` or not) has the
+    /// length of the LONGEST member (SAS 9.4 runs: members $3 $12 $5 give 12,
+    /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). Null
+    /// when a member's length is unknown, and for `_character_`-style lists.
+    fn arrayDescLen(self: *Executor, a: ast.ArrayRef) ?usize {
+        if (a.special != null) return null;
+        var best: usize = 0;
+        for (a.elements) |e| {
+            const vr = self.pdv.vars.items[self.pdv.indexOf(e) orelse return null];
+            if (vr.type != .char or vr.len == 0) return null;
+            best = @max(best, vr.len);
+        }
+        return if (best > 0) best else null;
     }
 
     /// GH#68: the length of a char variable read by INPUT with an inline width
@@ -2681,6 +2703,12 @@ pub const Executor = struct {
                     const src = a.value.variable;
                     if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
                         try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                } else if (a.value.* == .array_ref and !eqi(a.target, "_infile_") and
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                {
+                    // `y=t{i};` is a copy: later stores truncate too (SAS 9.4
+                    // run: `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
+                    if (self.arrayDescLen(a.value.array_ref)) |L| self.pdv.stampLen(a.target, L);
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
                 {
