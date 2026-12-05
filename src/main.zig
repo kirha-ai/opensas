@@ -8970,6 +8970,62 @@ test "GAP-defaultgraphs steps for which SAS draws no default graph exit 0 under 
     sas.diag.resetGap();
 }
 
+test "GAP-regplotsglobal PROC REG PLOTS global options and the MAXPOINTS= cutoff" {
+    const data =
+        \\ods graphics on;
+        \\data d; do i = 1 to 24; x = mod(i*7, 11) + i/10; z = mod(i*3, 17) + x/3;
+        \\y = mod(i*5, 13) + i/7; output; end; run;
+        \\
+    ;
+    // Expected graphs, warnings and failures are SAS 9.4 ODS TRACE runs.
+    const Case = struct { header: []const u8, model: []const u8 = "y=x", code: u8, log: []const u8 = "" };
+    const most = "Most ODS graphics with more than 10 points have been suppressed. Use the PLOTS(MAXPOINTS= ) option in the PROC REG statement to change or override the cutoff.";
+    const missing = "default ODS graphics are not implemented";
+    const drawn = "graphical output is not implemented";
+    const cases = [_]Case{
+        // Nothing left to draw.
+        .{ .header = "plots(only maxpoints=10)=residualbypredicted", .code = 0, .log = most },
+        .{ .header = "plots(label modellabel unpack useall stats=(aic default) only maxpoints=10)", .code = 0, .log = most },
+        .{ .header = "plots(maxpoints=10 25)=residualbypredicted", .model = "y=x z", .code = 0, .log = "ODS graphics with more than 10 points" },
+        .{ .header = "plots(only)", .code = 0 },
+        .{ .header = "plots(maxpoints=10)=none", .code = 0 },
+        .{ .header = "plots(maxpoints=10)=residualbypredicted noprint", .code = 0, .log = "ODS Graphics are not produced when you specify the NOPRINT option" },
+        // SAS still draws the residual and fit heat maps (D-035).
+        .{ .header = "plots(maxpoints=10)=residualbypredicted", .code = 2, .log = most },
+        .{ .header = "plots(maxpoints=10)=(residualbypredicted predictions(x=x))", .code = 2, .log = missing },
+        .{ .header = "plots(maxpoints=23)", .code = 2, .log = missing },
+        // Within the cutoff the requested plot is drawn by SAS: a gap.
+        .{ .header = "plots(maxpoints=24)=residualbypredicted", .code = 2, .log = drawn },
+        .{ .header = "plots(maxpoints=none)=residualbypredicted", .code = 2, .log = drawn },
+        .{ .header = "plots(only)=residualbypredicted", .code = 2, .log = drawn },
+        .{ .header = "plots(maxpoints=10)=diagnostics", .code = 2, .log = "this PLOTS request is not implemented" },
+        // User errors.
+        .{ .header = "plots(maxpoints=0)=residualbypredicted", .code = 1, .log = "less than the minimum allowed value of 1" },
+        .{ .header = "plots(bogus)=residualbypredicted", .code = 1, .log = "syntax error" },
+        .{ .header = "plots(stats=bogus)", .code = 1, .log = "syntax error" },
+        .{ .header = "plots(maxpoints=10)=predictions(x=nosuch)", .code = 1, .log = "Variable NOSUCH not found." },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (cases) |c| {
+        var d = sas.diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+        const step = try std.fmt.allocPrint(a, "proc reg data=d {s}; model {s}; run; quit;", .{ c.header, c.model });
+        try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ data, step }), &svgs);
+        const log = try d.render();
+        errdefer std.debug.print("{s}\n{s}\n", .{ step, log });
+        try std.testing.expectEqual(c.code, processExitCode(&d));
+        try std.testing.expect(std.mem.indexOf(u8, log, c.log) != null);
+        const printed = c.code == 0 and std.mem.indexOf(u8, c.header, "noprint") == null;
+        if (printed or std.mem.eql(u8, c.log, most) or std.mem.eql(u8, c.log, missing))
+            try std.testing.expect(std.mem.indexOf(u8, out.items, "Parameter Estimates") != null);
+        try std.testing.expectEqual(@as(usize, 0), svgs.items.len);
+    }
+    sas.diag.resetGap();
+}
+
 test "comparative histogram aligns class bars and renders a kernel grid" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
