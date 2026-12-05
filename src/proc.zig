@@ -14854,15 +14854,20 @@ test "GAP-meansoutguards: MEANS/UNIVARIATE OUTPUT OUT= silent drops fail loud (c
     for ([_][2]f64{ .{ 1, 1 }, .{ 2, 2 } }) |r| try ds.appendRow(&.{ numV(r[0]), numV(r[1]) });
     try lib.put("d", ds);
 
-    // (a) MEANS: OUTPUT OUT= with CLASS and no explicit stat list would emit a
-    // misleading overall-only dataset (no `g`, no _TYPE_ rows). Must fail loud.
+    // (a) MEANS: OUTPUT OUT= with CLASS and no explicit stat list keeps `g` and
+    // the _TYPE_ rows (five statistics for the overall and each of two levels);
+    // with DESCENDING, whose _TYPE_ order is not built, it fails loud.
     {
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=d; class g; output out=oa; run;", &diags);
+        const toks = try lex.tokenize(a, "proc means data=d descending; class g; output out=oa; run;", &diags);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks));
-        try t.expect(std.mem.indexOf(u8, try diags.render(), "CLASS and no explicit statistic list") != null);
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "no explicit statistic list") != null);
         try t.expect(lib.find("oa") == null); // no misleading dataset produced
+        const ok = try lex.tokenize(a, "proc means data=d noprint; class g; var x; output out=oa; run;", &diags);
+        try runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, ok);
+        try t.expect(lib.find("oa").?.indexOf("g") != null);
+        try t.expectEqual(@as(usize, 15), lib.find("oa").?.rowCount());
     }
     // (a) baseline: OUTPUT OUT= with no CLASS is still the correct overall long form.
     {
@@ -18590,11 +18595,11 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try t.expect(std.mem.indexOf(u8, try d.render(), "PROC MEANS: option maxddec is not supported") != null);
     }
-    { // MEANS sub-statement: LABEL is valid-in-MEANS (rc 2); `zzzq` is a typo (rc 1)
+    { // MEANS sub-statement: ATTRIB is valid-in-MEANS (rc 2); `zzzq` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=have; var age; label age='a'; run;", &d);
+        const toks = try lex.tokenize(a, "proc means data=have; var age; attrib age label='a'; run;", &d);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
