@@ -5276,15 +5276,22 @@ fn ivTimepart(x: f64) f64 {
 /// pulled back when only the rounding carried it over (SAS 9.4 M9:
 /// intnx('dtyear', -1e-9, 1, 's') is 31DEC1960:00:00:00), a positive one is
 /// not (measured on both sides; the reason is not known).
-// ponytail: a WEEKDAY value on a weekend day whose sum rounds up into the next
-// working day comes back as the last weekend day here; SAS returns the working
-// day for a date and the day after it for a datetime (one start value probed).
+// A WEEKDAY value on the LAST day of its weekend whose sum rounds past that day
+// is neither of these: SAS returns the working day itself for a date and the day
+// after it for a datetime (SAS 9.4 M9, weekend codes with 2, 3 and 6 days).
 fn ivSameValue(iv: Iv, x: f64, d: i64, s: SameDay) f64 {
+    const weekend_end = iv.base == .weekday and d > s.from and s.to + (d - s.from) == s.last;
     if (!iv.dt) {
         const r = f64of(s.to) + (x - f64of(s.from));
+        if (weekend_end and @floor(r) > f64of(s.last)) return f64of(s.to);
         return if (@floor(r) > f64of(s.last)) f64of(s.last) else r;
     }
     const r = f64of(s.to) * 86400 + (x - f64of(s.from) * 86400);
+    if (weekend_end and @floor(r / 86400) > f64of(s.last)) {
+        // a negative start whose TIMEPART rounds to midnight stays on the working day
+        const midnight = x < 0 and ivTimepart(x) == 0;
+        return f64of(if (midnight) s.to else s.to + 1) * 86400;
+    }
     const no_such_day = s.to + (d - s.from) > s.last;
     if (no_such_day or (x < 0 and @floor(r / 86400) > f64of(s.last)))
         return f64of(s.last) * 86400 + ivTimepart(x);
