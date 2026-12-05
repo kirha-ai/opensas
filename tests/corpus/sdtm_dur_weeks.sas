@@ -1,6 +1,6 @@
 /* Exposure duration in days and whole weeks (date diff + INT) */
 data ex;
-  input USUBJID $ EXSTDTC $ EXENDTC $;
+  input USUBJID $ EXSTDTC :$9. EXENDTC :$9.;
   datalines;
 01-001 01JAN2024 21JAN2024
 01-002 10FEB2024 24FEB2024
