@@ -4895,11 +4895,11 @@ fn weekdayBucketFirst(b: i64, we: u8) i64 {
 //    offset from the interval start instead.
 //  * A date interval works only inside 01JAN1582..31DEC20000 (datetimes: the
 //    same days in seconds); outside it the result is missing with a note.
-//    NOT done: a backward INTNX that lands in a year below 100 is a number in
-//    SAS 9.4 M9, which reads that year as a two-digit year (YEARCUTOFF=1940:
-//    intnx('month', '31DEC20000'd, -240000) is 01DEC2000, -240012 is
-//    01DEC1999, a target in the years 100..1581 is missing); opensas stays
-//    missing with the note.
+//    ACCEPTED DIFFERENCE (user ruling, D-033): a backward INTNX that lands in
+//    a year below 100 is a number in SAS 9.4 M9, which reads that year as a
+//    two-digit year (YEARCUTOFF=1940: intnx('month', '31DEC20000'd, -240000)
+//    is 01DEC2000, -240012 is 01DEC1999, a target in the years 100..1581 is
+//    missing); opensas stays missing with the note. Do not add the expansion.
 
 pub const min_sas_date = calendar.min_day; // 01JAN1582
 pub const max_sas_date = calendar.max_day; // 31DEC20000
@@ -5453,8 +5453,8 @@ pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
 // example and about 98 in 100 random schedules, but not all of them, and is
 // wrong on some where this code is right, so it is NOT used.
 //
-// KNOWN RESIDUAL, accepted without a warning (coordinator's decision): with
-// TWO OR MORE rate changes SAS adds a whole period to the next rate's first
+// KNOWN RESIDUAL, an ACCEPTED DIFFERENCE with no warning (user ruling, D-033):
+// with TWO OR MORE rate changes SAS adds a whole period to the next rate's first
 // period at junctions not identified; this code compounds, so the result is
 // higher by at most rate1/N * rate2/N relative per junction (the manual's
 // five-rate SAVINGS example: 8665.5059376 in SAS, 8665.8051623 here). Do not
@@ -5616,9 +5616,9 @@ pub fn savingsValue(base: i64, init: i64, amount: f64, count: f64, dep_spec: []c
 
 // A function that takes a DATE, a DATETIME or a year is missing, with a note,
 // outside 01JAN1582..31DEC20000 (SAS 9.4 M9; tests/corpus/date_range_functions).
-// ponytail: SAS 9.4 M9 returns weekday() from -1 to -6 or 0 for the first nine
-// days of 1582 (and the week and weekday names that follow from it); opensas
-// gives the true weekday there.
+// ACCEPTED DIFFERENCE (user ruling, D-033): SAS 9.4 M9 returns weekday() from
+// -6 to 0 for 01JAN1582..09JAN1582 (and the week and weekday names that follow
+// from it); opensas gives the true weekday there. Do not imitate SAS's values.
 
 /// The day of SAS date value `x` (cut down to a whole day), or null outside the range.
 pub fn sasDayOf(x: f64) ?i64 {
