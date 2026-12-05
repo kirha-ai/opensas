@@ -8195,6 +8195,22 @@ fn compIdSorted(ds: *const Dataset, idcols: []const usize, desc: []const bool, f
     return true;
 }
 
+/// PROC COMPARE on a data set out of BY order (SAS 9.4 runs): the step ends in
+/// ERROR, OUT= is not replaced and &SYSINFO reads 0 — not the 32768 other
+/// errors leave.
+fn compByUnsorted(lib: *Library, diags: *diag.Diagnostics, at: usize, ds: *const Dataset, bycols: []const usize, desc: []const bool) diag.Error!void {
+    try lib.setMacroVar("sysinfo", "0");
+    var r: usize = 1;
+    while (r < ds.rowCount()) : (r += 1) {
+        if (compIdOrder(ds, bycols, r - 1, ds, bycols, r, desc) != .gt) continue;
+        for (bycols, 0..) |col, k| {
+            if (cmpValue(ds.row(r - 1)[col], ds.row(r)[col]) == .eq) continue;
+            diags.report(.err, at, "Data set {s} is not sorted in {s} sequence.", .{ ds.name, if (desc[k]) "descending" else "ascending" }) catch {};
+            return;
+        }
+    }
+}
+
 /// Contiguous runs of equal BY values in `ds` as [start, end) pairs; one run
 /// over all rows (even none) without BY variables.
 fn compByRuns(arena: std.mem.Allocator, ds: *const Dataset, bycols: []const usize) ![]const [2]usize {
@@ -8240,15 +8256,15 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 /// group passed over on the way to a later base group sets nothing; comparison
 /// groups left after the base set 512 (and 128) only when the last base group
 /// was matched or the base is empty. BY variables of conflicting types end the
-/// step with 16384 + 8192.
+/// step with 16384 + 8192. A data set out of BY order, as far as SAS reads it
+/// (compByUnsorted), ends the step in ERROR with &SYSINFO 0.
 /// A situation whose bits cannot be evaluated never publishes a smaller
 /// mask: either the step fails loud and &SYSINFO reads 32768, or (an
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
 /// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
 /// NOTSORTED, BY NOTSORTED, a BY variable missing from the comparison data
 /// set, OUT= with a character variable of unrecorded length. NOT changed: SAS
-/// resets &SYSINFO when the next step is read, opensas later; an unsorted BY
-/// leaves &SYSINFO 0 in SAS and 32768 here (never lower).
+/// resets &SYSINFO when the next step is read, opensas later.
 /// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions,
 /// SAS 9.4 runs): the comparison, &SYSINFO and the variable counts see the
 /// filtered inputs (label= sets the data set label); the data set summary's
@@ -8651,28 +8667,10 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try by_bi.append(arena, bi);
         try by_ci.append(arena, ci);
     }
-    if (use_by) {
-        // SAS 9.4: "ERROR: Data set WORK.G1 is not sorted in descending sequence. …"
-        inline for (.{ .{ b, &by_bi }, .{ c, &by_ci } }) |side| {
-            if (!compIdSorted(side[0], side[1].items, pb.desc, 0, side[0].rowCount())) {
-                var first_bad: usize = 0;
-                var r: usize = 1;
-                while (r < side[0].rowCount()) : (r += 1) {
-                    if (compIdOrder(side[0], side[1].items, r - 1, side[0], side[1].items, r, pb.desc) == .gt) {
-                        for (side[1].items, 0..) |col, k| {
-                            if (cmpValue(side[0].row(r - 1)[col], side[0].row(r)[col]) != .eq) {
-                                first_bad = k;
-                                break;
-                            }
-                        }
-                        break;
-                    }
-                }
-                diags.report(.err, by_line, "Data set {s} is not sorted in {s} sequence.", .{ side[0].name, if (pb.desc[first_bad]) "descending" else "ascending" }) catch {};
-                return;
-            }
-        }
-    }
+    // The base data set is read to its end, so it must be in BY order
+    // throughout; the comparison data set is checked as its groups are read.
+    if (use_by and !compIdSorted(b, by_bi.items, pb.desc, 0, b.rowCount()))
+        return compByUnsorted(lib, diags, by_line, b, by_bi.items, pb.desc);
 
     // matched (base,comp) observation pairs + the per-side unmatched counts
     var pairs: std.ArrayList(CompPair) = .empty;
@@ -8702,6 +8700,10 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var skipped_obs: usize = 0; // comparison-only observations &SYSINFO ignores
     var by_comp_left: usize = 0; // left-over comparison groups &SYSINFO reports
     groups: while (gb < bruns.len or gc < cruns.len) {
+        // the comparison group about to be read must follow the one before it
+        if (use_by and gc > 0 and gc < cruns.len and (gb < bruns.len or (last_matched and by_comp_left == 0)) and
+            compIdOrder(c, by_ci.items, cruns[gc - 1][0], c, by_ci.items, cruns[gc][0], pb.desc) == .gt)
+            return compByUnsorted(lib, diags, by_line, c, by_ci.items, pb.desc);
         const ord: std.math.Order = if (gb >= bruns.len) .gt else if (gc >= cruns.len) .lt else if (!use_by) .eq else compIdOrder(b, by_bi.items, bruns[gb][0], c, by_ci.items, cruns[gc][0], pb.desc);
         if (ord == .lt) {
             obs_base_only += bruns[gb][1] - bruns[gb][0];

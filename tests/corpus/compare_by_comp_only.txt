@@ -61,3 +61,13 @@ R desc BASE 2 x=1 y=10
 R desc COMPARE 4 x=1 y=10
 R desc DIF 1 x=1 y=0
 R desc PERCENT 1 x=1 y=0
+S unread1 320
+R unread1 BASE 1 x=1 y=10
+R unread1 COMPARE 1 x=1 y=10
+R unread1 DIF 1 x=1 y=0
+R unread1 PERCENT 1 x=1 y=0
+S unread2 640
+R unread2 BASE 1 x=1 y=10
+R unread2 COMPARE 1 x=1 y=10
+R unread2 DIF 1 x=1 y=0
+R unread2 PERCENT 1 x=1 y=0

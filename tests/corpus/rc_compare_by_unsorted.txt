@@ -1,0 +1,4 @@
+base 0
+comp 0
+comp_passed_over 0
+k=1

@@ -3,7 +3,8 @@
    comparison data set only as far as the base BY groups lead it: a group it
    passes over on the way to a later base group sets no bit, and groups left
    after the base set 512 and 128 only when the last base group was matched or
-   the base is empty. */
+   the base is empty. The part of the comparison data set that is never read may
+   be out of order. */
 %macro cmp(tag, b, c, by=by x);
 data bb; do x=&b; if x ne . then do; y=x*10; output; end; end; run;
 data cc; do x=&c; if x ne . then do; y=x*10; output; end; end; run;
@@ -22,3 +23,5 @@ data _null_; set _o; put "R &tag " _type_ _obs_ x= y=; run;
 %cmp(nobase,    .,           %str(1,2))
 %cmp(extraobs,  %str(1,3),   %str(1,1,2))
 %cmp(desc,      %str(3,1),   %str(4,3,2,1), by=by descending x)
+%cmp(unread1,   %str(1,2),   %str(1,3,2))
+%cmp(unread2,   1,           %str(1,3,2))
