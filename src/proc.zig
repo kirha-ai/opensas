@@ -3683,6 +3683,8 @@ const Define = struct {
     desc: bool = false,
     display: bool = false, // explicit DISPLAY usage — keeps the report a detail listing (BUG-reportanalysis)
     computed: bool = false, // COMPUTED usage — value comes from a `compute` block, not a source column (FEAT-procreport-2)
+    analysis: bool = false, // explicit ANALYSIS usage
+    inert: bool = false, // a computed column no compute block assigns: prints missing everywhere
     noprint: bool = false, // NOPRINT — column is computed/grouped/ordered but omitted from output (tick240 F4)
     order_mode: GroupOrder = .internal, // ORDER=INTERNAL|DATA|FREQ|FORMATTED sub-ordering (tick240 F3)
     stat: ?StatKind = null,
@@ -3802,8 +3804,23 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         if (tkKw(toks[i], "columns") or tkKw(toks[i], "column")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                if (toks[i].tag == .comma) across = true; // col1,col2 crossing
-                if (toks[i].tag == .name) try cols.append(arena, toks[i].text);
+                switch (toks[i].tag) {
+                    .comma => across = true, // col1,col2 crossing
+                    .name => try cols.append(arena, toks[i].text),
+                    // spanning-header text and its parentheses
+                    .string, .lparen, .rparen => {},
+                    // `item=alias` is one column; the alias is only a second name
+                    // for it (a DEFINE of the alias fails loud below).
+                    .eq => if (atTag(toks, i + 1, .name)) {
+                        i += 1;
+                    },
+                    // a name range (`a1-a3`) read token by token would silently
+                    // lose its inner variables
+                    else => {
+                        unsupported("PROC REPORT: this COLUMN statement syntax (variable lists)");
+                        return;
+                    },
+                }
             }
         } else if (tkKw(toks[i], "compute")) {
             i += 1;
@@ -3866,7 +3883,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 else if (eqi(kw, "descending")) d.desc = true // DESCENDING on an ORDER/GROUP var
                 else if (eqi(kw, "across")) across = true // crosstab dimension — unsupported
                 else if (eqi(kw, "computed")) d.computed = true // derived col — value from a compute block (FEAT-procreport-2)
-                else if (eqi(kw, "analysis")) {} // usage marker; the stat word carries the stat (bare = SUM default)
+                else if (eqi(kw, "analysis")) d.analysis = true // usage marker; the stat word carries the stat (bare = SUM default)
                 else if (eqi(kw, "noprint")) d.noprint = true // omit column from output (tick240 F4)
                 else if (eqi(kw, "width") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
                     d.width = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null;
@@ -3906,29 +3923,46 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
 
     // Output columns in COLUMN order. `src[j]` is the source ds index, or null for
-    // a COMPUTED column (`define / computed`, or a `compute` target that is not a
-    // data set variable) — its value is filled per row from the compute expression
+    // a COMPUTED column — its value is filled per row from the compute blocks
     // below (FEAT-procreport-2). A data set variable named in `compute <col>` keeps
     // its source value and the block may change it (Procedures Guide, PROC REPORT,
     // "Using Compute Blocks" p.2100: a report-item block can "define or change the
     // value for a report item"; COMPUTE report-item p.2151 may be a data set
     // variable).
+    // A COLUMN name that is not in the input is never dropped (real SAS 9.4 runs):
+    // with a data set variable usage (DISPLAY/ORDER/GROUP/ANALYSIS/statistic) it
+    // is an ERROR; with no usage it is a numeric column that prints missing.
     var src: std.ArrayList(?usize) = .empty;
     var onames: std.ArrayList([]const u8) = .empty; // output column name (headers + compute refs)
     if (cols.items.len > 0) {
         for (cols.items) |c| {
-            if (defFor(defs.items, c).computed) {
-                try src.append(arena, null);
-                try onames.append(arena, c);
-            } else if (ds.indexOf(c)) |ix| {
-                try src.append(arena, ix);
-                try onames.append(arena, c);
-            } else if (isComputeTarget(computes.items, c)) {
-                try src.append(arena, null);
-                try onames.append(arena, c);
+            const d = defFor(defs.items, c);
+            var ix: ?usize = null;
+            if (!d.computed) {
+                ix = ds.indexOf(c);
+                if (ix == null) {
+                    const at = if (toks.len > 1) toks[1].line else 0;
+                    if (d.group or d.order or d.display or d.analysis or d.stat != null) {
+                        const full = in_name orelse raw.name;
+                        const qualified = if (std.mem.indexOfScalar(u8, full, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{full}) else full;
+                        diags.report(.err, at, "Variable {s} is not on file {s}.", .{ c, try std.ascii.allocUpperString(arena, qualified) }) catch {};
+                        return;
+                    }
+                    if (!isComputeTarget(computes.items, c)) {
+                        // `n`, `pctn`, `_all_`, … are report items of their own, not names
+                        if (statFromKw(c) != null or isReportKeywordItem(c)) {
+                            unsupported("PROC REPORT: a statistic or variable-list keyword in the COLUMN statement");
+                            return;
+                        }
+                        if (d.desc) {
+                            diags.report(.err, at, "{s} is not an ORDER, GROUP, or ACROSS variable and is marked DESCENDING.", .{c}) catch {};
+                            return;
+                        }
+                    }
+                }
             }
-            // else: a COLUMN name that is neither a source var nor computed is
-            // dropped (unchanged pre-existing behavior).
+            try src.append(arena, ix);
+            try onames.append(arena, c);
         }
     } else {
         for (ds.columns.items, 0..) |col, ix| {
@@ -3963,6 +3997,17 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     var has_computed = false;
     for (src.items) |maybe_ix| {
         if (maybe_ix == null) has_computed = true;
+    }
+    // Columns some compute block assigns (a token-level look, ahead of parsing).
+    const live = try arena.alloc(bool, n);
+    for (src.items, onames.items, live) |maybe_ix, on, *l| {
+        l.* = maybe_ix != null or isComputeTarget(computes.items, on);
+        for (computes.items) |cb| l.* = l.* or assignsName(cb.body, on);
+        for (after_computes.items) |ac| l.* = l.* or assignsName(ac.body, on);
+    }
+    var live_computed = false;
+    for (src.items, live) |maybe_ix, l| {
+        if (maybe_ix == null and l) live_computed = true;
     }
     // A `compute <col>` block whose target is not a report column would be a
     // silent no-op — fail loud. (An assignment inside a block is checked against
@@ -4001,6 +4046,16 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         } else {
             // COMPUTED column: numeric-only in increment-1.
             meta[j] = defFor(defs.items, onames.items[j]);
+            // With report-item blocks present a declared computed column keeps
+            // the detail listing even if no block assigns it.
+            meta[j].inert = !live[j] and (computes.items.len == 0 or !meta[j].computed);
+            // A name with no COMPUTED usage and no block of its own, assigned from
+            // another block: SAS 9.4 prints missing there (run: `compute val;
+            // tot=7;`) — not modelled, so fail loud rather than print the value.
+            if (live[j] and !meta[j].computed and !isComputeTarget(computes.items, onames.items[j])) {
+                unsupported("PROC REPORT COMPUTE assigns a COLUMN name that is not in the data set, not defined COMPUTED and has no compute block");
+                return;
+            }
             headers[j] = meta[j].label orelse onames.items[j];
             is_num[j] = true;
         }
@@ -4018,7 +4073,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // later increment (fail loud). A break-attached `compute after` is allowed: it
     // fills the SUMMARIZE rows only, handled below (compute-at-break).
     const any_break = break_after != null or rbreak_after or break_before != null or rbreak_before;
-    if (gcols.items.len > 0 and (computes.items.len > 0 or (has_computed and !any_break))) {
+    if (gcols.items.len > 0 and (computes.items.len > 0 or (live_computed and !any_break))) {
         unsupported("PROC REPORT COMPUTE with GROUP");
         return;
     }
@@ -4063,14 +4118,6 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             unsupported("PROC REPORT COMPUTE AFTER/BEFORE a break/rbreak that is not declared");
             return;
         }
-    }
-    if (needs_break and has_computed and computes.items.len == 0 and after_computes.items.len == 0) {
-        // A computed column on a break/rbreak report with no compute block at all
-        // to drive it — fail loud. (A report-item `compute <col>` block runs on the
-        // detail rows AND on the summary lines; a `compute after|before` block runs
-        // on its summary line after them.)
-        unsupported("PROC REPORT BREAK/RBREAK with an undriven computed column");
-        return;
     }
     if (needs_break and gcols.items.len == 0 and okeys.items.len == 0) {
         unsupported("PROC REPORT BREAK/RBREAK requires a GROUP or ORDER column");
@@ -4197,9 +4244,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             var group_changed = prev_rep == null; // GROUP repeat-blanking tracks GROUP cols only
             for (src.items, 0..) |maybe_ix, j| {
                 const ix = maybe_ix orelse {
-                    // COMPUTED column on a GROUP body row: blank — only the break's
-                    // `compute after` fills it, on the SUMMARIZE line (compute-at-break).
-                    texts[j] = "";
+                    // COMPUTED column on a GROUP body row: missing when nothing
+                    // assigns it, else blank — only the break's `compute after`
+                    // fills it, on the SUMMARIZE line (compute-at-break).
+                    texts[j] = if (meta[j].inert) try rptMissing(arena, meta[j], onames.items[j]) else "";
                     continue;
                 };
                 if (meta[j].order) {
@@ -4236,8 +4284,9 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         // DISPLAY usage and keeps the detail report, as does `define x / display`.
         var all_analysis = okeys.items.len == 0;
         if (all_analysis) for (0..n) |j| {
-            // a computed column keeps the detail report (its value is per-row)
-            if (src.items[j] == null or meta[j].display or (!is_num[j] and meta[j].stat == null)) {
+            // a computed column keeps the detail report (its value is per-row);
+            // one nothing assigns does not (real SAS 9.4 run: one row)
+            if ((src.items[j] == null and !meta[j].inert) or meta[j].display or (!is_num[j] and meta[j].stat == null)) {
                 all_analysis = false;
                 break;
             }
@@ -4245,7 +4294,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         if (all_analysis) {
             const texts = try arena.alloc([]const u8, n);
             for (src.items, 0..) |maybe_ix, j| {
-                const ix = maybe_ix.?; // computed forces all_analysis = false above
+                const ix = maybe_ix orelse {
+                    texts[j] = try rptMissing(arena, meta[j], onames.items[j]); // inert
+                    continue;
+                };
                 texts[j] = try rptCell(arena, .{ .num = statValue(meta[j].stat orelse .sum, computeStats(rows, ix, null)) }, meta[j], ds.columns.items[ix]);
             }
             try body.append(arena, .{ .cells = texts });
@@ -4444,7 +4496,9 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
     }
     for (src, 0..) |maybe_ix, j| {
         const ix = maybe_ix orelse {
-            texts[j] = ""; // COMPUTED column: filled by the compute eval below (else blank)
+            // COMPUTED column: filled by the compute eval below (else blank); one
+            // nothing assigns prints missing on summary lines too
+            texts[j] = if (meta[j].inert) try rptMissing(arena, meta[j], onames[j]) else "";
             continue;
         };
         if (is_num[j] and !meta[j].group and !meta[j].order and !meta[j].display) {
@@ -4472,6 +4526,27 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
         }
     }
     return texts;
+}
+
+/// The printed cell of a numeric computed column that holds no value.
+fn rptMissing(arena: std.mem.Allocator, meta: Define, name: []const u8) diag.Error![]const u8 {
+    return rptCell(arena, Value.missing, meta, .{ .name = name, .type = .num });
+}
+
+/// COLUMN items that are not variable names, beyond the `statFromKw` statistics.
+fn isReportKeywordItem(name: []const u8) bool {
+    for ([_][]const u8{ "pctn", "pctsum", "kurt", "kurtosis", "skew", "skewness", "t", "prt", "probt", "lclm", "uclm", "_all_", "_numeric_", "_character_", "_char_" }) |k| if (eqi(name, k)) return true;
+    return false;
+}
+
+/// True when the compute-block tokens hold an assignment `name = …` at the start
+/// of a statement (or after THEN/ELSE).
+fn assignsName(body: []const Token, name: []const u8) bool {
+    for (body, 0..) |tk, i| {
+        if (tk.tag != .name or !eqi(tk.text, name) or !atTag(body, i + 1, .eq)) continue;
+        if (i == 0 or body[i - 1].tag == .semicolon or tkKw(body[i - 1], "then") or tkKw(body[i - 1], "else")) return true;
+    }
+    return false;
 }
 
 /// The `define` for column `name` (default usage when none given).
@@ -15994,6 +16069,47 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
         try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         try t.expectEqualStrings("", out.items); // fail loud, never a partial layout
         try t.expect(g_test_last_unsup.len > 0); // captured UNSUPPORTED message
+    }
+}
+
+test "proc report: a COLUMN name that is not in the input is never dropped (BUG-reportcolumnmissing)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("a", .num);
+    try ds.appendRow(&.{numV(1)});
+    try lib.put("d", ds);
+
+    // a data set variable usage on it is a step error, nothing printed
+    inline for (.{
+        .{ "proc report data=d nowd; column a nosuch; define nosuch / display; run;", "Variable nosuch is not on file WORK.D." },
+        .{ "proc report data=d(drop=a) nowd; column a; define a / sum; run;", "Variable a is not on file WORK.D." },
+        .{ "proc report data=d nowd; column a nosuch; define nosuch / analysis; run;", "Variable nosuch is not on file WORK.D." },
+        .{ "proc report data=d nowd; column a nosuch; define nosuch / descending; run;", "nosuch is not an ORDER, GROUP, or ACROSS variable and is marked DESCENDING." },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, try lex.tokenize(a, case[0], &diags));
+        try t.expectEqualStrings("", out.items);
+        try t.expectEqualStrings(case[1], diags.list.items[0].message);
+    }
+
+    // COLUMN items not modelled are loud, never silently missing or dropped
+    inline for (.{
+        "proc report data=d nowd; column a n; run;",
+        "proc report data=d nowd; column _all_; run;",
+        "proc report data=d nowd; column a1-a3; run;",
+        "proc report data=d nowd; column a tot; compute a; tot=7; endcomp; run;",
+    }) |src| {
+        var diags = diag.Diagnostics.init(a);
+        g_test_last_unsup = "";
+        var out: std.ArrayList(u8) = .empty;
+        try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, try lex.tokenize(a, src, &diags));
+        try t.expectEqualStrings("", out.items);
+        try t.expect(g_test_last_unsup.len > 0);
     }
 }
 
