@@ -1,0 +1,61 @@
+S equal 0
+R equal _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R equal _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R equal _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R equal _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R equal _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R equal _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R equal _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R equal _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+R equal _TYPE_=BASE _OBS_=3 x=3 y=30 _ERROR_=0 _N_=9
+R equal _TYPE_=COMPARE _OBS_=3 x=3 y=30 _ERROR_=0 _N_=10
+R equal _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=11
+R equal _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=12
+S trail 640
+R trail _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R trail _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R trail _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R trail _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R trail _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R trail _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R trail _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R trail _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+S short 320
+R short _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R short _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R short _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R short _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R short _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R short _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R short _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R short _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+S extra 192
+R extra _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R extra _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R extra _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R extra _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R extra _TYPE_=BASE _OBS_=2 x=3 y=30 _ERROR_=0 _N_=5
+R extra _TYPE_=BASE _OBS_=3 x=1 y=10 _ERROR_=0 _N_=6
+R extra _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=7
+R extra _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+R extra _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=9
+R extra _TYPE_=COMPARE _OBS_=3 x=1 y=10 _ERROR_=0 _N_=10
+S ignored 0
+R ignored _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R ignored _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R ignored _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R ignored _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R ignored _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R ignored _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R ignored _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R ignored _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+R ignored _TYPE_=BASE _OBS_=3 x=2 y=20 _ERROR_=0 _N_=9
+R ignored _TYPE_=COMPARE _OBS_=3 x=2 y=20 _ERROR_=0 _N_=10
+R ignored _TYPE_=DIF _OBS_=1 x=2 y=0 _ERROR_=0 _N_=11
+R ignored _TYPE_=PERCENT _OBS_=1 x=2 y=0 _ERROR_=0 _N_=12
+S order 32768
+R order k=1 _ERROR_=0 _N_=1
+S late 32768
+R late k=1 _ERROR_=0 _N_=1
+S by 34977 swapped 33889 var 32897 values 38945
+S id 38945 idx 34849 nobase 641 nocomp 321 len 32784
