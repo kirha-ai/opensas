@@ -38,10 +38,10 @@ pub const Dataset = struct {
     /// a procedure writing a special data set; a DATA step SET never copies it.
     ds_type: ?[]const u8 = null,
     sortseq_linguistic: ?bool = null, // PROC SORT collation for later BY verification; null = unknown/use current system default
-    /// PROC SORT's record of how it left the member (CONTENTS OUT= SORTED,
-    /// SORTEDBY, NODUPKEY, NODUPREC): the BY variables in order, null when the
-    /// member was not written by PROC SORT. A DATA step copy never has it;
-    /// PROC APPEND clears it (SAS 9.4 runs).
+    /// The sort record PROC SORT or PROC SQL (`querySort`) left on the member
+    /// (CONTENTS OUT= SORTED, SORTEDBY, NODUPKEY, NODUPREC): the keys in order,
+    /// null when there is none. A DATA step copy never has it; PROC APPEND and
+    /// a PROC SQL INSERT that adds rows clear it (SAS 9.4 runs).
     sorted_by: ?[]const SortedKey = null,
     sorted_nodupkey: bool = false,
     sorted_noduprec: bool = false,

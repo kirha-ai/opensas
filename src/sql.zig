@@ -42,6 +42,7 @@ const diag = @import("diag.zig");
 const Value = @import("value.zig").Value;
 const Dataset = @import("dataset.zig").Dataset;
 const Column = @import("dataset.zig").Column;
+const SortedKey = @import("dataset.zig").SortedKey;
 const Library = @import("exec.zig").Library;
 const Pdv = @import("pdv.zig").Pdv;
 const missingOf = @import("pdv.zig").missingOf;
@@ -223,7 +224,11 @@ const Query = struct {
 // source column's attached format/informat/label; computed/aggregate columns
 // leave them null (GH#49). These ride into the created table's schema.
 const OutCol = struct { name: []const u8, type: VarType, format: ?[]const u8 = null, informat: ?[]const u8 = null, label: ?[]const u8 = null, len: ?usize = null };
-const Result = struct { cols: []OutCol, rows: [][]Value };
+const Result = struct { cols: []OutCol, rows: [][]Value, sort: ?SortInfo = null };
+
+/// The sort record a table created from a SELECT carries (CONTENTS OUT=
+/// SORTED, SORTEDBY, NODUPKEY): keys by output column name, major first.
+const SortInfo = struct { keys: []const SortedKey, nodupkey: bool = false };
 
 /// Copy a Result's output columns onto a freshly-created dataset, carrying each
 /// pass-through column's attached format/informat/label (GH#49). Used by every
@@ -1484,7 +1489,7 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         ds.* = Dataset.init(arena, name);
         try addResultCols(diags, ds, res.cols); // GH#49: carry attached formats
         for (res.rows) |row| try ds.appendRow(row);
-        if (out_opts) |ot| try io.applyDatasetOptions(arena, ds, ot, diags, false);
+        try recordSort(ds, res.sort, out_opts, diags);
         try lib.put(name, ds);
         return;
     }
@@ -1887,6 +1892,14 @@ fn runInsert(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     const ds = lib.find(name) orelse {
         unsupported("PROC SQL: INSERT target not found");
         return;
+    };
+    // SAS 9.4 M9 runs: a table that gained rows is no longer marked sorted,
+    // even when they arrive in order; an INSERT of no rows leaves the mark.
+    const rows_before = ds.rows.items.len;
+    defer if (ds.rows.items.len > rows_before) {
+        ds.sorted_by = null;
+        ds.sorted_nodupkey = false;
+        ds.sorted_noduprec = false;
     };
     var cols: std.ArrayList([]const u8) = .empty;
     if (atTag(stmt, i, .lparen)) {
@@ -3173,6 +3186,13 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
     for (low_ops.items, 1..) |op, ti| result = try combineSetOp(arena, result.?, terms.items[ti], op);
     var out = result orelse return null;
     try orderRows(arena, diags, &out, final_order, null, null); // BUG-unionorder: order the combined result
+    // GAP-sysinfometa: only a chain of UNION ALL is pinned for the sort record
+    out.sort = null;
+    const union_all = for (split.ops) |op| {
+        if (op.kind != .union_ or !op.all) break false;
+    } else true;
+    if (union_all and !(g_opts.sortseq_ling orelse io.global_sortseq_linguistic))
+        out.sort = sortInfo(try orderKeys(arena, .{}, out.cols, final_order), false);
     applyLens(&out);
     g_select_rows = out.rows.len;
     return out;
@@ -3913,8 +3933,173 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         try execRemerge(arena, lib, ds, diags, q, kept.items)
     else
         try execGrouped(arena, lib, ds, diags, q, kept.items);
-    if (q.distinct) res.rows = try dedupRows(arena, res.rows);
+    if (q.distinct) res.rows = try dedupRows(arena, res.rows) else res.sort = try querySort(arena, lib, ds, q, res, has_agg);
     return res;
+}
+
+/// The output column one ORDER BY term sorts by: `.constant` (a literal SELECT
+/// item, which SAS leaves out of the sort record) or `.none` (an expression,
+/// a CASE, or a column that is not selected — SAS's record stops there).
+const OrderCol = union(enum) { key: usize, constant, none };
+
+fn orderCol(q: Query, cols: []const OutCol, o: Order) OrderCol {
+    if (o.case_toks != null) return .none;
+    var name = o.col;
+    var idx = o.idx;
+    if (o.expr_toks) |et| {
+        if (et.len == 3 and et[0].tag == .lparen and et[1].tag == .name and et[2].tag == .rparen) name = et[1].text else if (et.len == 2 and tkKw(et[0], "calculated") and et[1].tag == .name) name = et[1].text else return .none;
+    }
+    if (idx == null and name.len > 0) {
+        const qualified = unqualify(name).len != name.len;
+        // `a.x` names the item that selects exactly it; in a single-table
+        // query the qualifier is redundant.
+        if (qualified) for (q.items, 0..) |it, k| {
+            if (it.col != null and it.agg == null and eqi(it.col.?, name)) idx = idx orelse k;
+        };
+        if (idx == null and (!qualified or q.joins.len == 0)) {
+            const bare = unqualify(name);
+            for (cols, 0..) |c, k| if (eqi(c.name, bare)) {
+                idx = k;
+                break;
+            };
+            // a source column selected under an alias
+            if (idx == null) for (q.items, 0..) |it, k| {
+                if (it.col != null and it.agg == null and eqi(unqualify(it.col.?), bare)) idx = idx orelse k;
+            };
+        }
+    }
+    const k = idx orelse return .none;
+    if (k >= cols.len) return .none;
+    if (k < q.items.len) if (q.items[k].expr_toks) |et| {
+        if (et.len == 1 and (et[0].tag == .number or et[0].tag == .string)) return .constant;
+    };
+    return .{ .key = k };
+}
+
+fn hasKey(keys: []const SortedKey, name: []const u8) bool {
+    for (keys) |k| if (eqi(k.name, name)) return true;
+    return false;
+}
+
+/// The ORDER BY list as a sort record: the leading terms that are output
+/// columns, repeats and constants left out.
+fn orderKeys(arena: std.mem.Allocator, q: Query, cols: []const OutCol, order: []const Order) ![]const SortedKey {
+    var keys: std.ArrayList(SortedKey) = .empty;
+    for (order) |o| switch (orderCol(q, cols, o)) {
+        .none => break,
+        .constant => {},
+        .key => |k| if (!hasKey(keys.items, cols[k].name)) try keys.append(arena, .{ .name = cols[k].name, .desc = o.desc }),
+    };
+    return keys.items;
+}
+
+/// GAP-sysinfometa: what SAS 9.4 records for a table made from one SELECT
+/// without DISTINCT (SAS 9.4 M9 runs, CONTENTS OUT=):
+/// * ORDER BY — its leading output columns (`orderKeys`);
+/// * GROUP BY — the selected group columns in GROUP BY order; NODUPKEY when the
+///   query only summarizes and every group term is selected. An ORDER BY that
+///   leads with the same keys keeps that record, one that uses a non-group
+///   column replaces it; any other reordering of the group keys is not pinned;
+/// * neither — a single sorted input table hands on its own keys, as far as
+///   they are selected; ORDER BY on a leading part of them keeps them all.
+/// Unpinned shapes record nothing (SELECT DISTINCT and the de-duplicating set
+/// operators among them: the row order there differs from SAS).
+/// Check: tests/corpus/sql_sortedby.sas.
+fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, res: Result, has_agg: bool) !?SortInfo {
+    if (g_opts.sortseq_ling orelse io.global_sortseq_linguistic) return null; // COLLATE= not modelled
+    const cols = res.cols;
+    if (q.group_exprs.len > 0) {
+        var keys: std.ArrayList(SortedKey) = .empty;
+        var all = true;
+        for (q.group_exprs) |g| {
+            if (g.len != 1 or (g[0].tag != .name and g[0].tag != .number)) {
+                all = false;
+                break;
+            }
+            const o: Order = if (g[0].tag == .number) classifyOrder(q, g) else .{ .col = g[0].text };
+            const k = switch (orderCol(q, cols, o)) {
+                .key => |k| k,
+                else => {
+                    all = false;
+                    break;
+                },
+            };
+            // by name, only a plain selected column is pinned
+            if (g[0].tag == .name and k < q.items.len and (q.items[k].col == null or q.items[k].agg != null)) {
+                all = false;
+                break;
+            }
+            if (!hasKey(keys.items, cols[k].name)) try keys.append(arena, .{ .name = cols[k].name, .desc = false });
+        }
+        const summary = has_agg and !try hasDetailCol(arena, q, ds);
+        if (q.order.len > 0) {
+            const ord = try orderKeys(arena, q, cols, q.order);
+            if (!summary) return sortInfo(ord, false);
+            var lead = ord.len <= keys.items.len;
+            var other = false;
+            for (ord, 0..) |o, i| {
+                if (!hasKey(keys.items, o.name)) other = true;
+                if (lead and (o.desc or !eqi(o.name, keys.items[i].name))) lead = false;
+            }
+            if (other) return sortInfo(ord, false);
+            if (!lead or ord.len == 0) return null;
+        }
+        return sortInfo(keys.items, summary and all);
+    }
+    // the input's own sort record, mapped onto the output columns
+    var from: std.ArrayList(SortedKey) = .empty;
+    if (!has_agg and q.joins.len == 0 and q.from_sub == null) if (lib.find(q.table)) |src| if (src.sorted_by) |sk| {
+        var old: std.ArrayList([]const u8) = .empty;
+        var new: std.ArrayList([]const u8) = .empty;
+        if (q.from_opts) |ot| try io.extractRenames(arena, ot, &old, &new);
+        if (old.items.len == 0) for (sk) |key| {
+            const k = for (cols, 0..) |_, k| {
+                const source: ?[]const u8 = if (q.star) cols[k].name else if (k < q.items.len and q.items[k].agg == null) q.items[k].col else null;
+                if (source) |c| if (eqi(unqualify(c), key.name)) break k;
+            } else break;
+            try from.append(arena, .{ .name = cols[k].name, .desc = key.desc });
+        };
+    };
+    if (q.order.len == 0) return sortInfo(from.items, false);
+    const ord = try orderKeys(arena, q, cols, q.order);
+    if (ord.len > 0 and ord.len <= from.items.len) {
+        for (ord, from.items[0..ord.len]) |a, b| {
+            if (a.desc != b.desc or !eqi(a.name, b.name)) break;
+        } else return sortInfo(from.items, false);
+    }
+    return sortInfo(ord, false);
+}
+
+fn sortInfo(keys: []const SortedKey, nodupkey: bool) ?SortInfo {
+    return if (keys.len == 0) null else .{ .keys = keys, .nodupkey = nodupkey };
+}
+
+/// Put a SELECT's sort record on the table created from it, before that
+/// table's own data set options: a RENAME= key follows the new name and the
+/// record stops at the first key KEEP=/DROP= removes (SAS 9.4 M9 runs).
+fn recordSort(ds: *Dataset, sort: ?SortInfo, out_opts: ?[]const Token, diags: *diag.Diagnostics) !void {
+    const info = sort orelse {
+        if (out_opts) |ot| try io.applyDatasetOptions(ds.arena, ds, ot, diags, false);
+        return;
+    };
+    var old: std.ArrayList([]const u8) = .empty;
+    var new: std.ArrayList([]const u8) = .empty;
+    if (out_opts) |ot| {
+        try io.extractRenames(ds.arena, ot, &old, &new);
+        try io.applyDatasetOptions(ds.arena, ds, ot, diags, false);
+    }
+    var keys: std.ArrayList(SortedKey) = .empty;
+    for (info.keys) |k| {
+        var name = k.name;
+        for (old.items, new.items) |o, n| if (eqi(o, k.name)) {
+            name = n;
+        };
+        const j = ds.indexOf(name) orelse break;
+        try keys.append(ds.arena, .{ .name = ds.columns.items[j].name, .desc = k.desc });
+    }
+    if (keys.items.len == 0) return;
+    ds.sorted_by = keys.items;
+    ds.sorted_nodupkey = info.nodupkey and keys.items.len == info.keys.len;
 }
 
 /// Hash + eql context for a row tuple → membership set (PERF-sqldistinct). eql
