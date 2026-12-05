@@ -1,0 +1,6 @@
+# corpus assertions
+row 1 same CL2 3 1.2
+stderr-count 1 The DENDROGRAM will not be drawn because the NODEID values are not unique.
+svg-count 1
+svg-has 1 >Cluster Analysis</text>
+svg-count-text 1 0 class="branch"

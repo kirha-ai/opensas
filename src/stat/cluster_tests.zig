@@ -185,3 +185,79 @@ test "STAT-CLUSTER-001 default VAR list, COPY, BY and NOPRINT roles" {
     try std.testing.expect(std.mem.indexOf(u8, shown.items, "       2    x               y                       2         0.5") != null);
     try std.testing.expect(std.mem.indexOf(u8, shown.items, "       1    CL2             z                       3           1") != null);
 }
+
+const dendrogram = @import("dendrogram.zig");
+
+// SAS 9.4 graph of invented points 0, 10, 30, 100, 11, 33 on a line
+// (a..f): leaves from the bottom a b e c f d for every method.
+test "CLUSTER dendrogram leaf order, merge positions and heights follow the history" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = [_]f64{ 0, 10, 30, 100, 11, 33 };
+    var d: [36]f64 = undefined;
+    for (0..6) |i| for (0..6) |j| {
+        d[i * 6 + j] = @abs(x[i] - x[j]);
+    };
+    const labels = [_][]const u8{ "a", "b", "c", "d", "e", "f" };
+    for ([_]cluster.Method{ .average, .single, .centroid, .ward }) |method| {
+        const h = try cluster.agglomerate(a, method, &d, &.{ 1, 1, 1, 1, 1, 1 }, &labels);
+        const tree = try cluster.tree(a, &labels, method, h);
+        const placed = try dendrogram.place(a, tree);
+        try std.testing.expectEqualSlices(usize, &.{ 0, 1, 4, 2, 5, 3 }, placed.order);
+        try std.testing.expectEqualSlices(f64, &.{ 1.5, 3.5, 0.75, 2.125, 3.5625 }, placed.position[6..]);
+        for (tree.joins, h.merges) |join, m| try std.testing.expectEqual(if (method == .ward) m.sprsq else m.dist, join.height);
+    }
+    // Single linkage: distances 1, 3, 10, 19, 67 over the mean distance 39.2.
+    const h = try cluster.agglomerate(a, .single, &d, &.{ 1, 1, 1, 1, 1, 1 }, &labels);
+    for ([_]f64{ 1, 3, 10, 19, 67 }, h.merges) |want, m| try std.testing.expectApproxEqAbs(want / 39.2, m.dist, 1e-12);
+}
+
+test "CLUSTER queues one dendrogram per BY group under ODS GRAPHICS ON and none with PLOTS=NONE or NOPRINT" {
+    const cases = [_]struct { source: []const u8, graphs: usize, missing: bool }{
+        .{ .source = "proc cluster data=m(type=distance) method=average; id name; var d1 d2 d3; run;", .graphs = 1, .missing = false },
+        .{ .source = "proc cluster data=m(type=distance) method=single pseudo; id name; var d1 d2 d3; run;", .graphs = 1, .missing = false },
+        // PsfAndPsTSqPlot is still missing beside the dendrogram.
+        .{ .source = "proc cluster data=m(type=distance) method=average pseudo; id name; var d1 d2 d3; run;", .graphs = 1, .missing = true },
+        .{ .source = "proc cluster data=m(type=distance) method=average plots=none; id name; var d1 d2 d3; run;", .graphs = 0, .missing = false },
+        .{ .source = "proc cluster data=m(type=distance) method=average noprint; id name; var d1 d2 d3; run;", .graphs = 0, .missing = false },
+    };
+    for (cases) |case| {
+        var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer env.arena.deinit();
+        try env.init();
+        const a = env.arena.allocator();
+        var session: proc.native_graphics.Session = .{ .arena = a, .diags = &env.diags, .ods = .on };
+        const cx: proc.ProcCtx = .{ .arena = a, .lib = &env.lib, .diags = &env.diags, .graphics = &session };
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        try cluster.run(cx, &out, try lex.tokenize(a, case.source, &env.diags));
+        try std.testing.expectEqual(case.graphs, session.prepared.items.len);
+        try std.testing.expectEqual(case.missing, diag.gapHit());
+        try std.testing.expect(!diag.stepGapHit());
+    }
+}
+
+test "CLUSTER dendrogram keeps the missing-graph warning for a blank or formatted ID" {
+    for ([_][]const u8{ "blank", "formatted" }) |shape| {
+        var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer env.arena.deinit();
+        try env.init();
+        const a = env.arena.allocator();
+        const ds = env.lib.find("m").?;
+        if (std.mem.eql(u8, shape, "blank")) {
+            const row = try a.dupe(@import("../value.zig").Value, ds.rows.items[0]);
+            row[0] = .{ .str = " " };
+            ds.rows.items[0] = row;
+        } else ds.columns.items[0].format = "$upcase.";
+        var session: proc.native_graphics.Session = .{ .arena = a, .diags = &env.diags, .ods = .on };
+        const cx: proc.ProcCtx = .{ .arena = a, .lib = &env.lib, .diags = &env.diags, .graphics = &session };
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        try cluster.run(cx, &out, try lex.tokenize(a, "proc cluster data=m(type=distance) method=average; id name; var d1 d2 d3; run;", &env.diags));
+        try std.testing.expect(out.items.len > 0 and diag.gapHit() and !diag.stepGapHit());
+        try std.testing.expectEqual(@as(usize, 0), session.prepared.items.len);
+    }
+}

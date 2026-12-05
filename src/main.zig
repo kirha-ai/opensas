@@ -8877,7 +8877,6 @@ test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
         "proc lifetest data=d; time t; run;",
         "proc princomp data=d; var x y z; run;",
         "proc pls data=d; model y=x z w; run;",
-        "proc varclus data=d; var x y z w; run;",
     }) |step| {
         var listings: [2][]const u8 = undefined;
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

@@ -11,6 +11,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Library = @import("../exec.zig").Library;
 const varclus = @import("varclus.zig");
 const princomp = @import("princomp.zig");
+const dendrogram = @import("dendrogram.zig");
 const A = std.mem.Allocator;
 const expect = std.testing.expect;
 const expectEqual = std.testing.expectEqual;
@@ -284,4 +285,34 @@ test "STAT-VARCLUS-001 repeated options and statements follow SAS" {
     const ds = s.input.ds;
     try std.testing.expectEqualStrings("f", ds.columns.items[s.freq.?].name);
     try std.testing.expectEqualStrings("w", ds.columns.items[s.weight.?].name);
+}
+
+// The split history of a SAS 9.4 run of invented data (six variables,
+// MAXCLUSTERS=6) in which the fourth split moves v6 out of another branch.
+// SAS drew, lowest first: v2 v6 v3 v1 v4 v5.
+test "VARCLUS dendrogram tree keeps the split history when reassignment crosses branches" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const members = [6][6]usize{
+        .{ 0, 0, 0, 0, 0, 0 }, .{ 0, 0, 0, 1, 1, 0 }, .{ 0, 2, 2, 1, 1, 0 },
+        .{ 0, 2, 2, 3, 1, 0 }, .{ 0, 2, 4, 3, 1, 2 }, .{ 0, 2, 4, 3, 1, 5 },
+    };
+    // Total variation explained by level in that listing.
+    const total = [6]f64{ 3.084816, 4.382948, 4.948941, 5.426681, 5.769656, 6 };
+    var levels: [6]varclus.Level = undefined;
+    for (&levels, members, total, 1..) |*level, group, sum, k| {
+        const comps = try a.alloc(varclus.Component, k);
+        for (comps) |*c| c.* = .{ .explained = sum / @as(f64, @floatFromInt(k)), .second = nan, .score = &.{} };
+        level.* = .{ .group = try a.dupe(usize, &group), .comps = comps, .structure = &.{}, .ccorr = &.{}, .converged = true };
+    }
+    var split = [5]usize{ 0, 0, 1, 2, 2 };
+    const history: varclus.History = .{ .levels = &levels, .stop = .maxclusters, .split_second = &.{}, .split_cluster = &split };
+    const tree = try varclus.tree(a, history, &.{ "v1", "v2", "v3", "v4", "v5", "v6" });
+    const placed = try dendrogram.place(a, tree);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 5, 2, 0, 3, 4 }, placed.order);
+    // Joins in the order built; each sits at the proportion before its split.
+    const heights = [_]f64{ 0.9616, 0.9044, 0.7305, 0.8248, 0.5141 };
+    try expectEqual(heights.len, tree.joins.len);
+    for (heights, tree.joins) |want, join| try approx(want, join.height, 5e-5);
 }

@@ -91,7 +91,8 @@ prediction ellipses, partial residual plots and scatter matrices through the sam
 directory. PLOTS=NONE and the PLOTS(MAXPOINTS=) cutoff suppress CORR output.
 PROC FREQ draws frequency, cumulative frequency, relative deviation, mosaic and
 agreement plots from its ordered, weighted tables. PLOTS(ONLY)= limits the graphs
-to the requested kinds.
+to the requested kinds. With ODS GRAPHICS ON, PROC CLUSTER and PROC VARCLUS draw
+their default dendrogram.
 
 [`tests/programs/dm`](tests/programs/dm) is a complete example: a raw
 demographics dataset mapped to the SDTM DM domain, with the expected output.

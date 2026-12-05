@@ -7,6 +7,8 @@
 //! labelled variables. Everything the cited pages define but this file does
 //! not compute, or whose listing has not been verified against SAS, is a loud
 //! D-009 gap: nothing is printed and no data set is created for that step.
+//! Under ODS GRAPHICS ON each BY group draws the default Dendrogram (`tree`,
+//! dendrogram.zig).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -18,6 +20,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
+const dendrogram = @import("dendrogram.zig");
 const pc = @import("princomp.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
@@ -35,6 +38,7 @@ pub const Spec = struct {
     maxsearch: ?usize = null,
     noprint: bool = false,
     plots: bool = false,
+    plots_none: bool = false,
     vardef: pc.VarDef = .df,
     /// First option that names a feature owned by a later ticket.
     unsupported: ?[]const u8 = null,
@@ -202,6 +206,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 } else return invalid(cx, t, i);
             }
             s.plots = !none;
+            s.plots_none = none;
         } else if (valued) {
             return invalid(cx, t, i);
         } else if (eq(option, "noprint")) {
@@ -856,6 +861,78 @@ fn writeStat(a: A, st: Stat, by_values: []const Value, m: pc.Moments, n: f64, h:
     }
 }
 
+/// The tree of the split history: each split joins the cluster that was split
+/// (c) and the new one at the total proportion of variance explained before
+/// it, and the variables of a final cluster join at the final proportion.
+/// Verified with SAS 9.4 runs of invented data, also where reassignment moved
+/// variables between branches: SAS keeps the split history and hangs each
+/// variable under its final cluster. Order, lowest first: clusters that are
+/// split again (the earlier split first), then final clusters (the lower
+/// number first), then single variables (VAR order).
+pub fn tree(a: A, h: History, leaves: []const []const u8) error{OutOfMemory}!dendrogram.Tree {
+    var b: TreeBuilder = .{ .a = a, .h = h, .p = leaves.len };
+    _ = try b.node(0, 0);
+    return .{ .leaves = leaves, .joins = b.joins.items };
+}
+
+const TreeBuilder = struct {
+    a: A,
+    h: History,
+    p: usize,
+    joins: std.ArrayList(dendrogram.Join) = .empty,
+    const Child = struct { id: usize, class: u2, rank: usize };
+
+    fn proportion(b: *TreeBuilder, level: usize) f64 {
+        return totalExplained(b.h.levels[level].comps) / @as(f64, @floatFromInt(b.p));
+    }
+
+    /// Cluster `c` as it stands at `level` (0-based; level k has k+1 clusters).
+    fn node(b: *TreeBuilder, c: usize, level: usize) error{OutOfMemory}!Child {
+        const last = b.h.levels.len - 1;
+        for (level..last) |split_at| {
+            if (b.h.split_cluster[split_at] != c) continue;
+            const old = try b.node(c, split_at + 1);
+            const new = try b.node(split_at + 1, split_at + 1);
+            const swap = new.class < old.class or (new.class == old.class and new.rank < old.rank);
+            const children = try b.a.dupe(usize, &if (swap) [2]usize{ new.id, old.id } else [2]usize{ old.id, new.id });
+            return .{ .id = try b.join(children, b.proportion(split_at)), .class = 0, .rank = split_at };
+        }
+        const m = try members(b.a, b.h.levels[last].group, c);
+        if (m.len == 1) return .{ .id = m[0], .class = 2, .rank = m[0] };
+        return .{ .id = try b.join(m, b.proportion(last)), .class = 1, .rank = c };
+    }
+
+    fn join(b: *TreeBuilder, children: []const usize, height: f64) error{OutOfMemory}!usize {
+        try b.joins.append(b.a, .{ .children = children, .height = height });
+        return b.p + b.joins.items.len - 1;
+    }
+};
+
+/// `CLUS` and digits: the names SAS gives the cluster nodes.
+fn clusterName(label: []const u8) bool {
+    if (label.len < 5 or !eq(label[0..4], "clus")) return false;
+    for (label[4..]) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
+}
+
+fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
+    const a = cx.arena;
+    const session = cx.graphics.?;
+    const order = group orelse 1;
+    const undrawn = "PROC VARCLUS: the default dendrogram under ODS GRAPHICS is not implemented for ";
+    if (leaves.len < 2) return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "a single variable (STAT-VARCLUS-007)", .{});
+    if (leaves.len > dendrogram.max_points) return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "more than 200 variables (STAT-VARCLUS-007)", .{});
+    for (leaves) |l| if (clusterName(l)) return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "a variable name or label CLUSn (STAT-VARCLUS-007)", .{});
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (leaves) |l| if ((try seen.getOrPut(a, l)).found_existing) {
+        try cx.diags.warnStatus(l0, "The DENDROGRAM will not be drawn because the NODEID values are not unique.", .{});
+        return dendrogram.queue(a, session, order, .Varclus, group, try dendrogram.empty(a));
+    };
+    const t = try tree(a, h, leaves);
+    const far = dendrogram.farthest(t, 1) orelse return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "clusters that explain all the variance (STAT-VARCLUS-007)", .{});
+    try dendrogram.queue(a, session, order, .Varclus, group, try dendrogram.render(a, t, .{ .label = "Proportion of Variance Explained", .leaf = 1 }, far));
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
@@ -864,7 +941,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const gap = proc.failGap;
     if (s.unsupported) |what| return gap(cx.diags, s.unsupported_line, "PROC VARCLUS: {s} is not implemented", .{what});
     if (s.plots) return gap(cx.diags, l0, "PROC VARCLUS: PLOTS= graphs are not implemented (STAT-VARCLUS-007)", .{});
-    if (!s.noprint and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC VARCLUS: the default dendrogram under ODS GRAPHICS is not implemented (STAT-VARCLUS-007)", .{});
     // p.10686: DATA= may be TYPE=CORR, COV, UCORR, UCOV, FACTOR, SSCP; opensas
     // keeps no data set TYPE= attribute, so such input is not read as a matrix.
     if (ds.indexOf("_type_") != null) return gap(cx.diags, l0, "PROC VARCLUS: input data sets with a _TYPE_ variable (TYPE=CORR, COV, UCORR, UCOV, FACTOR, SSCP) are not implemented", .{});
@@ -921,7 +997,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
 
     var body: Out = .empty;
-    for (groups) |group| {
+    for (groups, 0..) |group, gi| {
         const ps: pc.Spec = .{ .input = s.input, .vars = s.vars, .freq = s.freq, .weight = s.weight, .vardef = s.vardef };
         const sel = try pc.select(a, ps, group.rows);
         {
@@ -991,6 +1067,12 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             // Proportion 1, Maxeigen 0; defaults show Proportion 0, Maxeigen 1.
             const prop_shown: f64 = s.proportion orelse if (s.maxeigen != null) 0 else if (s.maxc != null) 1 else 0;
             try render(a, &body, h, nm, sel.n, opts, maxeigen orelse 0, prop_shown);
+        }
+        if (!s.noprint and !s.plots_none and cx.graphsOn()) {
+            const leaves = try a.alloc([]const u8, p);
+            // The variable label identifies a leaf, the name without one.
+            for (leaves, names, labels) |*l, n, lab| l.* = if (std.mem.trim(u8, lab, " ").len > 0) lab else n;
+            try dendrogramGraph(cx, l0, leaves, h, if (s.by_cols.len > 0) gi + 1 else null);
         }
         if (created) |o| {
             const cells = try a.alloc(Value, o.columns.items.len);
