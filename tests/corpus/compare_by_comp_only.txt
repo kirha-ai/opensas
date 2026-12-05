@@ -1,0 +1,63 @@
+S first 0
+R first BASE 1 x=2 y=20
+R first COMPARE 2 x=2 y=20
+R first DIF 1 x=2 y=0
+R first PERCENT 1 x=2 y=0
+R first BASE 2 x=3 y=30
+R first COMPARE 3 x=3 y=30
+R first DIF 1 x=3 y=0
+R first PERCENT 1 x=3 y=0
+S middle 0
+R middle BASE 1 x=1 y=10
+R middle COMPARE 1 x=1 y=10
+R middle DIF 1 x=1 y=0
+R middle PERCENT 1 x=1 y=0
+R middle BASE 2 x=3 y=30
+R middle COMPARE 3 x=3 y=30
+R middle DIF 1 x=3 y=0
+R middle PERCENT 1 x=3 y=0
+S left 640
+R left BASE 1 x=1 y=10
+R left COMPARE 1 x=1 y=10
+R left DIF 1 x=1 y=0
+R left PERCENT 1 x=1 y=0
+R left BASE 2 x=2 y=20
+R left COMPARE 2 x=2 y=20
+R left DIF 1 x=2 y=0
+R left PERCENT 1 x=2 y=0
+S both 640
+R both BASE 1 x=2 y=20
+R both COMPARE 2 x=2 y=20
+R both DIF 1 x=2 y=0
+R both PERCENT 1 x=2 y=0
+S mixed 960
+R mixed BASE 1 x=1 y=10
+R mixed COMPARE 1 x=1 y=10
+R mixed DIF 1 x=1 y=0
+R mixed PERCENT 1 x=1 y=0
+R mixed BASE 3 x=5 y=50
+R mixed COMPARE 3 x=5 y=50
+R mixed DIF 1 x=5 y=0
+R mixed PERCENT 1 x=5 y=0
+S unmatched 320
+R unmatched BASE 1 x=1 y=10
+R unmatched COMPARE 1 x=1 y=10
+R unmatched DIF 1 x=1 y=0
+R unmatched PERCENT 1 x=1 y=0
+S after 320
+S nobase 640
+S extraobs 448
+R extraobs BASE 1 x=1 y=10
+R extraobs COMPARE 1 x=1 y=10
+R extraobs DIF 1 x=1 y=0
+R extraobs PERCENT 1 x=1 y=0
+R extraobs COMPARE 2 x=1 y=10
+S desc 0
+R desc BASE 1 x=3 y=30
+R desc COMPARE 2 x=3 y=30
+R desc DIF 1 x=3 y=0
+R desc PERCENT 1 x=3 y=0
+R desc BASE 2 x=1 y=10
+R desc COMPARE 4 x=1 y=10
+R desc DIF 1 x=1 y=0
+R desc PERCENT 1 x=1 y=0

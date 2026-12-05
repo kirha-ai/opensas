@@ -8236,9 +8236,11 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 /// means a VAR variable is missing from the compare data set. When nothing is
 /// left to compare SAS skips the observation pass, so 64/128 stay clear.
 /// BY groups (GAP-comparemore, SAS 9.4 runs): groups found in both data sets
-/// are compared; a group only in the base sets 256 (and 64), one only in the
-/// comparison 512 (and 128); BY variables of conflicting types end the step
-/// with 16384 + 8192.
+/// are compared; a group only in the base sets 256 (and 64). A comparison-only
+/// group passed over on the way to a later base group sets nothing; comparison
+/// groups left after the base set 512 (and 128) only when the last base group
+/// was matched or the base is empty. BY variables of conflicting types end the
+/// step with 16384 + 8192.
 /// A situation whose bits cannot be evaluated never publishes a smaller
 /// mask: either the step fails loud and &SYSINFO reads 32768, or (an
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
@@ -8691,20 +8693,32 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     const cruns = try compByRuns(arena, c, by_ci.items);
     var gb: usize = 0;
     var gc: usize = 0;
+    // SAS 9.4 reads the comparison data set only as far as the base BY groups
+    // lead it. A comparison group it passes over on the way to a later base
+    // group sets no &SYSINFO bit; groups left over set 512 and 128 only when the
+    // last base group was matched (or the base is empty). The listing still
+    // counts all of them.
+    var last_matched = true;
+    var skipped_obs: usize = 0; // comparison-only observations &SYSINFO ignores
+    var by_comp_left: usize = 0; // left-over comparison groups &SYSINFO reports
     groups: while (gb < bruns.len or gc < cruns.len) {
         const ord: std.math.Order = if (gb >= bruns.len) .gt else if (gc >= cruns.len) .lt else if (!use_by) .eq else compIdOrder(b, by_bi.items, bruns[gb][0], c, by_ci.items, cruns[gc][0], pb.desc);
         if (ord == .lt) {
             obs_base_only += bruns[gb][1] - bruns[gb][0];
             by_base_only += 1;
+            last_matched = false;
             gb += 1;
             continue;
         }
         if (ord == .gt) {
-            obs_comp_only += cruns[gc][1] - cruns[gc][0];
+            const n = cruns[gc][1] - cruns[gc][0];
+            obs_comp_only += n;
             by_comp_only += 1;
+            if (gb >= bruns.len and last_matched) by_comp_left += 1 else skipped_obs += n;
             gc += 1;
             continue;
         }
+        last_matched = true;
         by_common += 1;
         const b0 = bruns[gb][0];
         const b1 = bruns[gb][1];
@@ -8839,9 +8853,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     } else if (var_not_in_comp > 0) info |= 1024;
     if (cols.items.len > 0) {
         if (obs_base_only > 0) info |= 64;
-        if (obs_comp_only > 0) info |= 128;
+        if (obs_comp_only > skipped_obs) info |= 128;
         if (by_base_only > 0) info |= 256;
-        if (by_comp_only > 0) info |= 512;
+        if (by_comp_left > 0) info |= 512;
     }
     if (total_unequal > 0) info |= 4096;
     if (type_mism.items.len > 0) info |= 8192;
