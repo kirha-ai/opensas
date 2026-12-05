@@ -3979,17 +3979,22 @@ fn monWeekday(wd: i64) i64 { // Sun=1..Sat=7  →  Mon=1..Sun=7
     return if (wd == 1) 7 else wd - 1;
 }
 
+/// Does the ISO year `y` have 53 weeks? 31 December is a Thursday, or a Friday
+/// of a Gregorian leap year (SAS 9.4 M9 takes 8000 as one although its own
+/// calendar has no 29 February: week('31DEC8000'd, 'v') is 53).
 fn isoHas53(y: i64) bool {
-    const jan1 = daysFromCivil(y, 1, 1) + sas_epoch_days;
-    const wmon = monWeekday(weekdayOf(jan1));
-    return wmon == 4 or (isLeap(y) and wmon == 3); // Jan 1 is Thursday, or leap-year Wednesday
+    const wd31 = monWeekday(weekdayOf(daysFromCivil(y, 12, 31) + sas_epoch_days));
+    return wd31 == 4 or (calendar.isLeapGregorian(y) and wd31 == 5);
 }
 
 /// WEEK(date, descriptor): U (Sunday-first, 0–53, default), W (Monday-first, 0–53),
 /// V (ISO 8601, 1–53). See SAS 9.4 Functions Ref, WEEK Function.
 pub fn weekNumber(d: i64, desc: u8) i64 {
     const c = civilFromSas(d);
-    const doy = d - (daysFromCivil(c.y, 1, 1) + sas_epoch_days) + 1; // day of year, 1-based
+    // Day of year, 1-based, COUNTED ON THE GREGORIAN CALENDAR as SAS does: past
+    // 28 February of 8000 or 20000 (calendar.zig) it is one more than the date's
+    // own position in the year.
+    const doy = calendar.gregorianDay(d) - calendar.gregorianDay(daysFromCivil(c.y, 1, 1) + sas_epoch_days) + 1;
     const wd = weekdayOf(d); // Sun=1..Sat=7
     return switch (desc) {
         'W' => @divFloor(doy + 7 - monWeekday(wd), 7),
@@ -3999,7 +4004,7 @@ pub fn weekNumber(d: i64, desc: u8) i64 {
             if (w > 52 and !isoHas53(c.y)) break :blk 1;
             break :blk w;
         },
-        else => @divFloor(doy + 6 - wd, 7), // U (default)
+        else => @divFloor(doy + 7 - wd, 7), // U (default): week 1 starts on the first Sunday
     };
 }
 
