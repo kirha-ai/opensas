@@ -96,7 +96,7 @@ pub fn main(init: std.process.Init) !void {
     try w.writeAll(out.items);
     try w.flush();
 
-    if (diags.count() > 0) std.debug.print("{s}", .{try diags.render()});
+    std.debug.print("{s}", .{try diags.takePending()}); // what no %PUT line flushed
 
     const rc = processExitCode(&diags);
     if (rc != 0) std.process.exit(rc);
@@ -6121,8 +6121,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     // (SAS 9.4 reference): `%put x=%sysfunc(abs(1,2));` then a DATA step → the
     // step RAN ("stepran y=1"), rc 2. The hard step error dispatch recorded is
     // downgraded to recoverable at the boundary, so the syntax-check gate stays
-    // open. The %PUT line itself is suppressed by NOTE-puttevalpartial (its own
-    // resolution recorded the ERROR) — pre-existing, unchanged here.
+    // open.
     out.clearRetainingCapacity();
     var d2 = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d2,

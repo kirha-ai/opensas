@@ -86,6 +86,8 @@ pub const Diagnostics = struct {
     /// property (CLIN-failloud). Set by main's OPTIONS branch exactly like
     /// suppress_notes; read by main's runExpanded gate (D-024).
     syntax_check: bool = true,
+    /// How many entries `takePending` has already handed to the log.
+    taken: usize = 0,
     /// Documented warning conditions can require rc 1 without becoming errors
     /// or stopping subsequent steps. Ordinary warnings retain their old status.
     warning_status: bool = false,
@@ -259,8 +261,21 @@ pub const Diagnostics = struct {
     /// Render every diagnostic as a SAS-style log, one per line, into the arena.
     /// `ERROR(L12): message` when located, `ERROR: message` when line == 0.
     pub fn render(self: *const Diagnostics) error{OutOfMemory}![]const u8 {
+        return self.renderFrom(0);
+    }
+
+    /// Render the entries no earlier call has returned. A real run writes %PUT
+    /// and trace lines straight to the log, so what was recorded before such a
+    /// line has to go out first; the end of the run takes the rest.
+    pub fn takePending(self: *Diagnostics) error{OutOfMemory}![]const u8 {
+        const text = try self.renderFrom(self.taken);
+        self.taken = self.list.items.len;
+        return text;
+    }
+
+    fn renderFrom(self: *const Diagnostics, from: usize) error{OutOfMemory}![]const u8 {
         var buf: std.ArrayList(u8) = .empty;
-        for (self.list.items) |d| {
+        for (self.list.items[from..]) |d| {
             if (d.plain) {
                 try buf.print(self.arena, "{s}\n", .{d.message});
             } else if (d.line == 0) {
@@ -276,6 +291,19 @@ pub const Diagnostics = struct {
         return buf.items;
     }
 };
+
+test "GAP-sysfuncmore: takePending returns each diagnostic once, in order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diags = Diagnostics.init(arena.allocator());
+    try std.testing.expectEqualStrings("", try diags.takePending());
+    try diags.report(.err, 0, "first", .{});
+    try std.testing.expectEqualStrings("ERROR: first\n", try diags.takePending());
+    try std.testing.expectEqualStrings("", try diags.takePending());
+    try diags.warn(0, "second", .{});
+    try std.testing.expectEqualStrings("WARNING: second\n", try diags.takePending());
+    try std.testing.expectEqualStrings("ERROR: first\nWARNING: second\n", try diags.render());
+}
 
 // ── exit-code contract (D-009 / FLY-exitcodes) ───────────────────────────────
 // A calling coding agent routes on the process exit code: 0 = clean; 1 =

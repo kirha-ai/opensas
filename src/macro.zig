@@ -1384,12 +1384,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
 
 fn traceLine(st: *State, comptime fmt: []const u8, args: anytype) Error!void {
     if (!st.plain_put) return; // the setup expansion is deliberately silent
-    const line = try std.fmt.allocPrint(st.a, fmt, args);
-    if (@import("builtin").is_test) {
-        try st.diags.plainLine(line);
-    } else {
-        std.debug.print("{s}\n", .{line});
-    }
+    try writeLog(st, try std.fmt.allocPrint(st.a, fmt, args), .plain);
 }
 
 /// The macro currently executing ("" in open code) — the generating scope that
@@ -2431,17 +2426,6 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
         try dumpPutVars(st, raw);
         return if (k < src.len) k + 1 else k; // past the ';'
     }
-    // NOTE-puttevalpartial: diagnostics render once at end-of-run (main.zig),
-    // so a %put line whose OWN resolution just recorded an ERROR would print
-    // its partially-substituted text (`A=0` from a failed %eval) AHEAD of that
-    // ERROR — in SAS the diagnostic precedes the line it came from. Emitting
-    // the line after the ERROR from here would need the deferred-render drain
-    // main owns; within the macro layer the honest move is to suppress the
-    // line and let the ERROR stand alone, loud at rc 1. The 0-substitution
-    // itself is pinned SAS-model behavior (NOTE-macroevalnonint) and is NOT
-    // changed — only the misleadingly-ordered line is dropped. Keyed on errors
-    // recorded by THIS resolution, so a %put after an earlier statement's
-    // error still prints.
     const diags_before = st.diags.list.items.len;
     const outer_defer = st.defer_stop;
     st.defer_stop = true;
@@ -2453,15 +2437,11 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     };
     // GAP-sysfuncmore: SAS writes the line all the same, after the ERROR,
     // with the failed call resolved to its error value
-    // (`%put A=[%eval(3.5)];` logs the ERROR then `A=[]`). So the line joins
-    // the diagnostics here, where it renders in order after its ERROR.
+    // (`%put A=[%eval(3.5)];` logs the ERROR then `A=[]`). On the captured
+    // channel such a line is plain text, so NONOTES cannot drop it.
     var own_error = false;
     for (st.diags.list.items[diags_before..]) |d| {
         if (d.severity == .err) own_error = true;
-    }
-    if (own_error) {
-        try st.diags.plainLine(try unmaskTriggers(st.a, text));
-        return if (k < src.len) k + 1 else k; // past ';'
     }
     // NOTE-putunresolvedwarn — %PUT is a CONSUMPTION POINT, and the last one:
     // whatever `&name` is still standing in the resolved text goes to the log
@@ -2478,18 +2458,26 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     // `&SYS*` (warned EAGERLY in resolveAmpRun, never recorded) cannot double-warn.
     //
     // Emitted BEFORE the line: SAS's word scanner warns when the resolution
-    // fails, i.e. before the text is written. In a real run the line goes
-    // straight to stderr while diagnostics render at end-of-run (main.zig), so
-    // the ordering only holds on the captured channel — same as every other
-    // diagnostic in the interpreter.
-    try warnUnresolvedRaw(text, 0, st.diags);
-    const line = try unmaskTriggers(st.a, text);
-    if (!@import("builtin").is_test and st.plain_put) {
-        std.debug.print("{s}\n", .{line});
+    // fails, i.e. before the text is written.
+    if (own_error) {
+        try writeLog(st, try unmaskTriggers(st.a, text), .plain);
     } else {
-        try st.diags.note(0, "{s}", .{line});
+        try warnUnresolvedRaw(text, 0, st.diags);
+        try writeLog(st, try unmaskTriggers(st.a, text), .note);
     }
     return if (k < src.len) k + 1 else k; // past the ';'
+}
+
+/// Write one %PUT or trace line. A real run (Session, plain_put) sends it to
+/// stderr after the diagnostics recorded before it, so the log keeps the order
+/// of events; elsewhere it joins the captured diagnostics (TEST-quietnoise).
+fn writeLog(st: *State, line: []const u8, captured: enum { plain, note }) Error!void {
+    if (!@import("builtin").is_test and st.plain_put) {
+        std.debug.print("{s}{s}\n", .{ try st.diags.takePending(), line });
+    } else switch (captured) {
+        .plain => try st.diags.plainLine(line),
+        .note => try st.diags.note(0, "{s}", .{line}),
+    }
 }
 
 /// F12: `%put &=name;` — the SAS 9.4 name-and-value debugging form — prints
@@ -2595,14 +2583,7 @@ fn dumpPutVars(st: *State, kw: []const u8) Error!void {
             return std.mem.lessThan(u8, x.text, y.text);
         }
     }.f);
-    for (lines.items) |l| {
-        const line = l.text;
-        if (!@import("builtin").is_test and st.plain_put) {
-            std.debug.print("{s}\n", .{line});
-        } else {
-            try st.diags.note(0, "{s}", .{line});
-        }
-    }
+    for (lines.items) |l| try writeLog(st, l.text, .note);
 }
 
 /// `%macro name(p1,p2); body %mend [name];` — body kept raw until expansion.
