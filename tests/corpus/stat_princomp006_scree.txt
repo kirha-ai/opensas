@@ -1,0 +1,152 @@
+
+g=1
+
+The PRINCOMP Procedure
+
+Observations           4
+Variables              2
+
+
+           Simple Statistics
+ 
+                     x                 y
+
+Mean       2.500000000       2.500000000
+StD        1.290994449       1.290994449
+
+
+   Correlation Matrix
+ 
+            x           y
+
+x      1.0000      0.6000
+y      0.6000      1.0000
+
+
+            Eigenvalues of the Correlation Matrix
+ 
+        Eigenvalue    Difference    Proportion    Cumulative
+
+   1    1.60000000    1.20000000        0.8000        0.8000
+   2    0.40000000                      0.2000        1.0000
+
+
+        Eigenvectors
+ 
+          Prin1         Prin2
+
+x      0.707107      0.707107
+y      0.707107      -.707107
+
+g=2
+
+The PRINCOMP Procedure
+
+Observations           4
+Variables              2
+
+
+           Simple Statistics
+ 
+                     x                 y
+
+Mean       2.500000000       2.500000000
+StD        1.290994449       1.290994449
+
+
+   Correlation Matrix
+ 
+            x           y
+
+x      1.0000      0.6000
+y      0.6000      1.0000
+
+
+            Eigenvalues of the Correlation Matrix
+ 
+        Eigenvalue    Difference    Proportion    Cumulative
+
+   1    1.60000000    1.20000000        0.8000        0.8000
+   2    0.40000000                      0.2000        1.0000
+
+
+        Eigenvectors
+ 
+          Prin1         Prin2
+
+x      0.707107      0.707107
+y      0.707107      -.707107
+
+The PRINCOMP Procedure
+
+Observations           8
+Variables              2
+
+
+           Simple Statistics
+ 
+                     x                 y
+
+Mean       2.500000000       2.500000000
+StD        1.195228609       1.195228609
+
+
+   Correlation Matrix
+ 
+            x           y
+
+x      1.0000      0.6000
+y      0.6000      1.0000
+
+
+            Eigenvalues of the Correlation Matrix
+ 
+        Eigenvalue    Difference    Proportion    Cumulative
+
+   1    1.60000000    1.20000000        0.8000        0.8000
+   2    0.40000000                      0.2000        1.0000
+
+
+        Eigenvectors
+ 
+          Prin1         Prin2
+
+x      0.707107      0.707107
+y      0.707107      -.707107
+
+The PRINCOMP Procedure
+
+Observations           8
+Variables              2
+
+
+           Simple Statistics
+ 
+                     x                 y
+
+Mean       2.500000000       2.500000000
+StD        1.195228609       1.195228609
+
+
+   Correlation Matrix
+ 
+            x           y
+
+x      1.0000      0.6000
+y      0.6000      1.0000
+
+
+            Eigenvalues of the Correlation Matrix
+ 
+        Eigenvalue    Difference    Proportion    Cumulative
+
+   1    1.60000000    1.20000000        0.8000        0.8000
+   2    0.40000000                      0.2000        1.0000
+
+
+        Eigenvectors
+ 
+          Prin1         Prin2
+
+x      0.707107      0.707107
+y      0.707107      -.707107

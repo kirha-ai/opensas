@@ -360,3 +360,66 @@ test "STAT-PRINCOMP-001 invalid input is a user error and unimplemented valid sy
         try expect(lib.find("o") == null and lib.find("st") == null); // nor a data set
     }
 }
+
+// x = 1..4, y = 2,1,4,3: r = 0.6, so each BY group has the eigenvalues 1.6
+// and 0.4, proportions 0.8 and 0.2, cumulative 0.8 and 1.
+test "PRINCOMP queues one scree plot per BY group under ODS GRAPHICS ON" {
+    const Ods = @import("../ods_listing.zig").Listing;
+    const cases = [_]struct { source: []const u8, graphs: usize = 2, selected: []const []const u8 = &.{}, keep: bool = false }{
+        .{ .source = "proc princomp data=four; by grp; var x y; run;" },
+        .{ .source = "proc princomp data=four n=5 std; by grp; var x y; run;" },
+        .{ .source = "proc princomp data=four plots=none; by grp; var x y; run;", .graphs = 0 },
+        .{ .source = "proc princomp data=four plots(only)=none; by grp; var x y; run;", .graphs = 0 },
+        .{ .source = "proc princomp data=four noprint out=s; by grp; var x y; run;", .graphs = 0 },
+        .{ .source = "proc princomp data=four; by grp; var x y; run;", .graphs = 0, .selected = &.{"ScreePlot"} },
+        .{ .source = "proc princomp data=four; by grp; var x y; run;", .graphs = 2, .selected = &.{"ScreePlot"}, .keep = true },
+        .{ .source = "proc princomp data=four; by grp; var x y; run;", .graphs = 1, .selected = &.{"Princomp.ByGroup2.ScreePlot"}, .keep = true },
+    };
+    for (cases) |case| {
+        var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+        defer env.arena.deinit();
+        try env.init();
+        const a = env.arena.allocator();
+        var listing: Ods = .{};
+        if (case.selected.len > 0) listing.overall = if (case.keep) .{ .select = case.selected } else .{ .exclude = case.selected };
+        var session: proc.native_graphics.Session = .{ .arena = a, .diags = &env.diags, .ods = .on, .listing = &listing };
+        var cx = env.cx();
+        cx.graphics = &session;
+        cx.listing = &listing;
+        diag.resetGap();
+        defer diag.resetGap();
+        var out: std.ArrayList(u8) = .empty;
+        try princomp.run(cx, &out, try lex.tokenize(a, case.source, &env.diags));
+        errdefer std.debug.print("{s}\n", .{case.source});
+        try expectEqual(case.graphs, session.prepared.items.len);
+        try expect(!diag.gapHit());
+        for (session.prepared.items) |g| {
+            try std.testing.expectEqualStrings("scree", g.kind);
+            for ([_][]const u8{
+                "class=\"eigenvalue\" cx=\"74.00\" cy=\"42.00\" r=\"2.5\" data-component=\"1\" data-value=\"1.59999999",
+                "class=\"proportion\" cx=\"620.00\" cy=\"252.00\" r=\"2.5\" data-component=\"2\" data-value=\"0.2",
+                "class=\"cumulative\" cx=\"620.00\" cy=\"42.00\" r=\"2.5\" data-component=\"2\" data-value=\"1\"",
+                ">Variance Explained</text>",
+                ">Principal Component</text>",
+            }) |want| try expect(std.mem.indexOf(u8, g.bytes, want) != null);
+        }
+    }
+}
+
+test "PRINCOMP draws nothing for a step that stops and refuses a one-variable listing" {
+    var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer env.arena.deinit();
+    try env.init();
+    const a = env.arena.allocator();
+    var session: proc.native_graphics.Session = .{ .arena = a, .diags = &env.diags, .ods = .on };
+    var cx = env.cx();
+    cx.graphics = &session;
+    diag.resetGap();
+    defer diag.resetGap();
+    var out: std.ArrayList(u8) = .empty;
+    for ([_][]const u8{ "proc princomp data=four n=1; var x y; run;", "proc princomp data=four plots=scree; var x y; run;", "proc princomp data=four; var x; run;" }) |source| {
+        try std.testing.expectError(error.ParseError, princomp.run(cx, &out, try lex.tokenize(a, source, &env.diags)));
+    }
+    try expectEqual(@as(usize, 0), session.prepared.items.len);
+    try expectEqual(@as(usize, 0), out.items.len);
+}

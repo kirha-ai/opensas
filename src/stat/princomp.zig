@@ -18,6 +18,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
+const scree = @import("scree_plot.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -37,6 +38,7 @@ pub const Spec = struct {
     standard: bool = false,
     noprint: bool = false,
     plots: bool = false,
+    plots_none: bool = false,
     n: ?usize = null,
     prefix: []const u8 = "Prin",
     parprefix: []const u8 = "R_",
@@ -198,6 +200,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 } else return invalid(cx, t, i);
             }
             s.plots = !none;
+            s.plots_none = none;
         } else if (valued) {
             return invalid(cx, t, i);
         } else if (eq(option, "cov")) {
@@ -507,6 +510,7 @@ fn layout(cx: proc.ProcCtx, l0: usize, names: []const []const u8, m: Moments, nc
         if (!(big >= 1 and big < 1e9)) return gap(cx.diags, l0, "PROC PRINCOMP: the Simple Statistics number layout for variable {s} (magnitude below 1 or at least 1E9) is not verified against SAS output (STAT-PRINCOMP-005)", .{n});
         decimals[j] = 9 - @as(usize, @intFromFloat(@floor(@log10(big))));
     }
+    if (p == 1) return gap(cx.diags, l0, "PROC PRINCOMP: the listing of a single-variable analysis is not implemented (STAT-PRINCOMP-005)", .{});
     // ponytail: the listing does not wrap wide tables into panels; a table
     // wider than the line size is a gap, never a silently overlong line.
     const ls: usize = if (io.global_linesize == 0) 132 else io.global_linesize;
@@ -598,7 +602,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
     // Boundaries owned by later PRINCOMP tickets: fail visibly, print nothing.
     if (s.plots) return gap(cx.diags, l0, "PROC PRINCOMP: PLOTS= graphs are not implemented (STAT-PRINCOMP-006)", .{});
-    if (!s.noprint and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC PRINCOMP: the default scree plot under ODS GRAPHICS is not implemented (STAT-PRINCOMP-006)", .{});
     if (s.partial.len > 0) return gap(cx.diags, l0, "PROC PRINCOMP: the PARTIAL statement is not implemented (STAT-PRINCOMP-003)", .{});
     if (s.outstat != null) return gap(cx.diags, l0, "PROC PRINCOMP: the OUTSTAT= data set is not implemented (STAT-PRINCOMP-004)", .{});
     if (s.cov) return gap(cx.diags, l0, "PROC PRINCOMP: the COV analysis and its listing are not verified against SAS output (STAT-PRINCOMP-002)", .{});
@@ -623,6 +626,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
 
     var body: Out = .empty;
+    // Queued once every BY group has run: a step that stops draws nothing.
+    var plots: std.ArrayList(?[]const u8) = .empty;
+    const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
     for (groups) |group| {
         const sel = try select(a, s, group.rows);
         if (sel.n < 2) return gap(cx.diags, l0, "PROC PRINCOMP: an analysis with fewer than two usable observations is not verified against SAS output", .{});
@@ -633,6 +639,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             if (s.by_cols.len > 0) try by.appendLine(a, &body, ds, group.rows[0], s.by_cols);
             try render(a, &body, names, lay, @intFromFloat(sel.n), m, e, s.prefix);
         }
+        if (graphs) try plots.append(a, try scree.render(a, e.values));
         if (created) |o| {
             // p.8007: scores of the standardized variables; omitted
             // observations get missing scores. STD scales to unit variance.
@@ -660,9 +667,18 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         const prefix: []const u8 = if (std.mem.indexOfScalar(u8, member, '.') == null) "WORK." else "";
         try cx.diags.note(0, "The data set {s}{s} has {d} observations and {d} variables.", .{ prefix, upper, o.rows.items.len, o.columns.items.len });
     }
+    for (plots.items, 1..) |plot, order| {
+        const group: ?usize = if (s.by_cols.len > 0) order else null;
+        if (plot) |bytes| {
+            try scree.queue(a, cx.graphics.?, order, group, bytes);
+        } else if (cx.listing == null or cx.listing.?.accepts(try scree.path(a, group))) {
+            try proc.missingDefaultGraph(cx.diags, l0, "PROC PRINCOMP: the default scree plot under ODS GRAPHICS is not implemented for eigenvalues this close together (STAT-PRINCOMP-006)", .{});
+        }
+    }
     try out.appendSlice(a, body.items);
 }
 
 test {
+    _ = scree;
     _ = @import("princomp_tests.zig");
 }

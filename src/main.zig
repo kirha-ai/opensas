@@ -8905,7 +8905,6 @@ test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
         "proc reg data=d; model y=x; run; quit;",
         "proc glm data=d; class g; model y=g; run; quit;",
         "proc ttest data=d; class g; var y; run;",
-        "proc princomp data=d; var x y z; run;",
         "proc pls data=d; model y=x z w; run;",
     }) |step| {
         var listings: [2][]const u8 = undefined;
