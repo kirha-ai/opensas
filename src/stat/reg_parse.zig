@@ -218,8 +218,6 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         } else return unsupported(cx, t[i], &.{ "all", "corr", "covout", "edf", "outest", "outsscp", "outseb", "outstb", "outvif", "pcomit", "plots", "press", "ridge", "rsquare", "simple", "tableout", "usscp" });
     }
     if (!at(t, i, .semicolon)) return cx.diags.fail(error.ParseError, 0, "PROC REG: expected semicolon", .{});
-    if (!noprint and !plots_none and ridge.len == 0 and cx.graphsOnOrDestination())
-        try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     ridge_plots.disabled = plots_none;
     if (ridge.len > 0 and outest == null) return cx.diags.fail(error.ParseError, 0, "PROC REG RIDGE requires OUTEST=", .{});
     if (ridge.len == 0 and ((pcomit.len == 0 and outvif) or ridge_plots.requested)) return cx.diags.fail(error.ParseError, 0, "PROC REG: OUTVIF and ridge plots require RIDGE=", .{});
@@ -259,6 +257,10 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     const typed_raw_summary = ordinary_type;
     const reg_raw_type = ordinary_type or if (member_type) |ty| eq(ty, "CSSCP") or eq(ty, "DISTANCE") else false;
     const typed_type: ?[]const u8 = if (reg_raw_type) null else member_type;
+    // SAS 9.4 ODS TRACE runs: TYPE=CORR/COV/SSCP/UCOV summary input draws no
+    // default graph.
+    if (typed_type == null and !noprint and !plots_none and ridge.len == 0 and cx.graphsOnOrDestination())
+        try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     var moments: []const typed.Moment = &.{};
     if (typed_type) |ty| {
         const kind = typed.kindOf(ty) orelse return proc.failGap(cx.diags, t[0].line, "PROC REG: TYPE={s} input data sets are not implemented", .{ty});

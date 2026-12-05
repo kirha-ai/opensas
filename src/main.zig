@@ -8875,10 +8875,8 @@ test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
         "proc glm data=d; class g; model y=g; run; quit;",
         "proc ttest data=d; class g; var y; run;",
         "proc lifetest data=d; time t; run;",
-        "proc factor data=d; var x y z w; run;",
         "proc princomp data=d; var x y z; run;",
         "proc pls data=d; model y=x z w; run;",
-        "proc hpreg data=d; model y=x z; run;",
         "proc varclus data=d; var x y z w; run;",
     }) |step| {
         var listings: [2][]const u8 = undefined;
@@ -8898,6 +8896,77 @@ test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
         errdefer std.debug.print("{s}\n", .{step});
         try std.testing.expectEqualStrings(listings[0], listings[1]);
     }
+    sas.diag.resetGap();
+}
+
+test "GAP-defaultgraphs steps for which SAS draws no default graph exit 0 under ODS GRAPHICS ON" {
+    const data =
+        \\data d; do i = 1 to 48; g = mod(i, 2); h = mod(int(i/2), 3); k = mod(int(i/6), 2);
+        \\x = mod(i*7, 11) + i/10; y = mod(i*5, 13) + i/7; z = mod(i*3, 17) + x/3; w = i + mod(i, 4);
+        \\c = mod(i*3, 5); output; end; run;
+        \\proc corr data=d noprint outp=pc; var y x z; run;
+        \\proc corr data=d noprint cov outp=pv(type=cov); var y x z; run;
+        \\proc reg data=d noprint outsscp=ps; model y=x z; run; quit;
+        \\
+    ;
+    const after =
+        \\
+        \\proc print data=d(obs=1); var w; run;
+    ;
+    // One step per procedure; each was probed on SAS 9.4 with ODS TRACE.
+    const quiet = [_][]const u8{
+        "proc hpreg data=d; model y=x z; run;",
+        "options linesize=160;\nproc glmselect data=d; model y=x / selection=none; run;",
+        "proc glmselect data=d; effect s=spline(x); model y=s / selection=none; run;",
+        "proc factor data=d; var x y z w; run;",
+        "proc gampl data=d seed=1; model y=param(x z); run;",
+        "proc hpgenselect data=d; model c=x z / dist=poisson; run;",
+        "proc reg data=pc; model y=x z; run; quit;",
+        "proc reg data=pv; model y=x z; run; quit;",
+        "proc reg data=ps; model y=x z; run; quit;",
+        "proc glm data=d; class g h k; model y=g h k; run; quit;",
+    };
+    // NLMIXED and HPQUANTSELECT have no complete fit yet: their steps that end
+    // in a SAS user error must stay rc 1, which a graph warning would turn into 2.
+    const user_error = [_][]const u8{
+        "data m; set d; if i = 3 then h = .; run;\nproc nlmixed data=m; eta=b0+b1*x+u; model y~normal(eta,s2); random u~normal(0,v) subject=h; run;",
+        "data m; set d; y = .; run;\nproc hpquantselect data=m; model y=x; run;",
+    };
+    // Shapes next to those where SAS draws: the warning (rc 2) stays.
+    const drawn = [_][]const u8{
+        "proc reg data=d; model y=x z; run; quit;",
+        "proc glm data=d; class g h k; model y=g h; run; quit;",
+        "proc glm data=d; class g h k; model y=g h k; means g; run; quit;",
+        "proc glm data=d; class g h k; model y=g h k; lsmeans g; run; quit;",
+    };
+    // A graph asked for by name stays an error.
+    const named = [_][]const u8{
+        "proc factor data=d plots=scree; var x y z w; run;",
+        "proc glmselect data=d plots=all; model y=x z w; run;",
+        "proc gampl data=d plots seed=1; model y=param(x z); run;",
+        "proc glm data=d plots=all; class g h k; model y=g h k; run; quit;",
+        "proc reg data=pc plots=residualbypredicted; model y=x z; run; quit;",
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const []const u8{ &quiet, &drawn, &named, &user_error }, 0..) |steps, group| for (steps) |step| {
+        var listings: [2][]const u8 = undefined;
+        for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, 0..) |ods, i| {
+            if (group == 2 and i == 0) continue;
+            var d = sas.diag.Diagnostics.init(a);
+            var out: std.ArrayList(u8) = .empty;
+            var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+            try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, data, step, after }), &svgs);
+            listings[i] = out.items;
+            errdefer std.debug.print("{s}\n{s}\n", .{ step, d.render() catch "" });
+            try std.testing.expectEqual(group >= 2, d.hasErrors());
+            const code: u8 = if (group == 3) 1 else if (group == 2 or (group == 1 and i == 1)) 2 else 0;
+            try std.testing.expectEqual(code, processExitCode(&d));
+        }
+        errdefer std.debug.print("{s}\n", .{step});
+        if (group != 2) try std.testing.expectEqualStrings(listings[0], listings[1]);
+    };
     sas.diag.resetGap();
 }
 

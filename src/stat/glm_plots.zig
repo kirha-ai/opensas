@@ -20,6 +20,17 @@ fn predictor(spec: parse.Spec) ?usize {
     };
     return ci;
 }
+/// Distinct CLASS variables the MODEL effects use (declared ones may be unused).
+fn modelClasses(spec: parse.Spec) usize {
+    var n: usize = 0;
+    for (spec.classes) |ci| {
+        for (spec.effects) |effect| if (std.mem.indexOfScalar(usize, effect.variables, ci) != null) {
+            n += 1;
+            break;
+        };
+    }
+    return n;
+}
 pub fn curve(a: A, spec: parse.Spec, d: design.Design, result: math.Result) diag.Error![]CurvePoint {
     const ci = predictor(spec) orelse return error.ExecError;
     const fitted = result.model.fit;
@@ -167,6 +178,10 @@ pub fn emit(cx: proc.ProcCtx, spec: parse.Spec, d: design.Design, result: math.R
     // A rank-deficient model was already reported where it was fitted.
     if (result.model.fit.rank < d.p) return;
     const is_fit = predictor(spec) != null;
+    // SAS 9.4 ODS TRACE runs: a model with three or more classification
+    // variables draws no default graph; MEANS (BoxPlot) and LSMEANS
+    // (MeanPlot) still draw.
+    if (spec.means.len == 0 and spec.hov == null and spec.lsmeans.len == 0 and modelClasses(spec) >= 3) return;
     if (!is_fit and d.classes.len != 2) return proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
     const bytes = if (is_fit) try fitSvg(cx.arena, spec, d, result, cx.graph_title) else interactionSvg(cx.arena, spec, d, result, cx.graph_title) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;

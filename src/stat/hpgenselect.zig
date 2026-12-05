@@ -723,7 +723,6 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, an: Analysis) !void {
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
-    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC HPGENSELECT: graphs under ODS GRAPHICS are not implemented", .{});
     const dist = s.distribution orelse return gap(cx, 0, "the default DISTRIBUTION=NORMAL fit is not implemented", .{});
     if (!eq(dist, "poisson")) return gap(cx, 0, "DISTRIBUTION={s} is not implemented", .{dist});
     if (s.link) |l| if (!eq(l, "log")) return gap(cx, 0, "LINK={s} for the Poisson distribution is not implemented", .{l});

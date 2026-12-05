@@ -582,10 +582,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // The fixed relative pivot tolerance of `fitNormal` is not SAS's
     // singularity rule, so an explicit criterion would be silently ignored.
     if (s.singchol != null or s.singsweep != null or s.singular != null) return gap(cx, 0, "explicit SINGCHOL= / SINGSWEEP= / SINGULAR= singularity criteria are not implemented", .{});
-    if (cx.graphsOn() and !s.noprint and !s.plots_none) {
-        if (s.plots) return gap(cx, 0, "PLOTS= graphs (STAT-GAMPL-010) are not implemented", .{});
-        try proc.missingDefaultGraph(cx.diags, 0, "PROC GAMPL: ODS graphics (STAT-GAMPL-010) are not implemented", .{});
-    }
+    // SAS 9.4 ODS TRACE runs: GAMPL draws only when PLOTS asks (chapter 49
+    // calls the panel a default, SAS does not produce it without PLOTS).
+    if (cx.graphsOn() and !s.noprint and !s.plots_none and s.plots) return gap(cx, 0, "PLOTS= graphs (STAT-GAMPL-010) are not implemented", .{});
     try hp.noteSingleMachine(cx.diags, "GAMPL");
     const ds = s.input.ds;
     const slices = try by.checkedSlices(a, ds, &.{}, &.{}, false, cx.diags);
