@@ -24,7 +24,8 @@
 //! methods and RMSSTD (STAT-CLUSTER-003), OUTTREE= (STAT-CLUSTER-006), the
 //! other graphs and PLOTS= requests (STAT-CLUSTER-008) and the display
 //! options of STAT-CLUSTER-007. Under ODS GRAPHICS ON each BY group draws the
-//! default Dendrogram (dendrogram.zig).
+//! default Dendrogram (dendrogram.zig), preceded with PSEUDO by the
+//! PsfAndPsTSqPlot (cluster_plots.zig).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -36,6 +37,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
 const dendrogram = @import("dendrogram.zig");
+const plots = @import("cluster_plots.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -603,6 +605,16 @@ fn repeatedNode(a: A, leaves: []const []const u8) error{OutOfMemory}!bool {
     return false;
 }
 
+fn criteriaGraph(cx: proc.ProcCtx, l0: usize, h: History, group: ?usize) diag.Error!bool {
+    // The graph's value axes start at zero (viewmin=0); non-Euclidean
+    // distances can make the statistics negative.
+    for (h.merges) |m| if (m.sprsq < -1e-9) {
+        try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the PsfAndPsTSqPlot of a history with a negative within-cluster increase is not verified against SAS output (STAT-CLUSTER-008)", .{});
+        return false;
+    };
+    return plots.graph(cx, l0, try plots.points(cx.arena, h.merges), group);
+}
+
 fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
     const a = cx.arena;
     const session = cx.graphics.?;
@@ -646,9 +658,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         pseudo = false;
     }
     const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
-    // Single linkage has no PSEUDO statistics here, so SAS draws no
-    // PsfAndPsTSqPlot for it either.
-    if (graphs and pseudo) try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the default PsfAndPsTSqPlot (criteria for the number of clusters) under ODS GRAPHICS is not implemented (STAT-CLUSTER-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (groups.len == 0) return gap(cx, l0, "an input data set without observations is not verified against SAS output", .{});
     try cx.diags.note(l0, "The input data set is a TYPE=DISTANCE data set. For such a data set, the procedure requires that the order of the rows match the order of the variables.", .{});
@@ -694,7 +703,11 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
                 for (numbers, 0..) |*x, i| x.* = try std.fmt.allocPrint(a, "{d}", .{observation(s.input, before + i)});
                 break :blk numbers;
             };
-            try dendrogramGraph(cx, l0, s, leaves, h, if (s.by_cols.len > 0) histories.items.len else null);
+            const group: ?usize = if (s.by_cols.len > 0) histories.items.len else null;
+            // SAS 9.4: single linkage has no pseudo statistics, so no graph.
+            if (pseudo and try criteriaGraph(cx, l0, h, group) and group != null)
+                try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
+            try dendrogramGraph(cx, l0, s, leaves, h, group);
         }
     }
     if (s.method != .single) try cx.diags.note(l0, "Input distances have been squared.", .{});
@@ -727,6 +740,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 }
 
 test {
+    _ = @import("cluster_plots.zig");
     _ = @import("cluster_tests.zig");
 }
 

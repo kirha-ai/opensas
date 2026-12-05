@@ -213,12 +213,12 @@ test "CLUSTER dendrogram leaf order, merge positions and heights follow the hist
     for ([_]f64{ 1, 3, 10, 19, 67 }, h.merges) |want, m| try std.testing.expectApproxEqAbs(want / 39.2, m.dist, 1e-12);
 }
 
-test "CLUSTER queues one dendrogram per BY group under ODS GRAPHICS ON and none with PLOTS=NONE or NOPRINT" {
+test "CLUSTER queues its graphs per BY group under ODS GRAPHICS ON and none with PLOTS=NONE or NOPRINT" {
     const cases = [_]struct { source: []const u8, graphs: usize, missing: bool }{
         .{ .source = "proc cluster data=m(type=distance) method=average; id name; var d1 d2 d3; run;", .graphs = 1, .missing = false },
         .{ .source = "proc cluster data=m(type=distance) method=single pseudo; id name; var d1 d2 d3; run;", .graphs = 1, .missing = false },
-        // PsfAndPsTSqPlot is still missing beside the dendrogram.
-        .{ .source = "proc cluster data=m(type=distance) method=average pseudo; id name; var d1 d2 d3; run;", .graphs = 1, .missing = true },
+        .{ .source = "proc cluster data=m(type=distance) method=average pseudo; id name; var d1 d2 d3; run;", .graphs = 2, .missing = false },
+        .{ .source = "proc cluster data=m(type=distance) method=ward pseudo plots=none; id name; var d1 d2 d3; run;", .graphs = 0, .missing = false },
         .{ .source = "proc cluster data=m(type=distance) method=average plots=none; id name; var d1 d2 d3; run;", .graphs = 0, .missing = false },
         .{ .source = "proc cluster data=m(type=distance) method=average noprint; id name; var d1 d2 d3; run;", .graphs = 0, .missing = false },
     };
@@ -237,6 +237,31 @@ test "CLUSTER queues one dendrogram per BY group under ODS GRAPHICS ON and none 
         try std.testing.expectEqual(case.missing, diag.gapHit());
         try std.testing.expect(!diag.stepGapHit());
     }
+}
+
+// SAS 9.4 plot data (ODS OUTPUT PsfAndPsTSqPlot) of the same six points: pseudo
+// F 3283.42, 874.98, 123.99, 28.89 at 5 to 2 clusters, pseudo t-squared
+// 147.000 and 27.527 at 3 and 2.
+test "CLUSTER PsfAndPsTSqPlot data are the generations with a pseudo F" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const x = [_]f64{ 0, 10, 30, 100, 11, 33 };
+    var d: [36]f64 = undefined;
+    for (0..6) |i| for (0..6) |j| {
+        d[i * 6 + j] = @abs(x[i] - x[j]);
+    };
+    const labels = [_][]const u8{ "a", "b", "c", "d", "e", "f" };
+    const h = try cluster.agglomerate(a, .average, &d, &.{ 1, 1, 1, 1, 1, 1 }, &labels);
+    const data = try @import("cluster_plots.zig").points(a, h.merges);
+    try std.testing.expectEqual(@as(usize, 4), data.len);
+    for (data, [_]usize{ 5, 4, 3, 2 }, [_]f64{ 3283.42, 874.98, 123.99, 28.89 }) |p, ncl, f| {
+        try std.testing.expectEqual(ncl, p.ncl);
+        try std.testing.expectApproxEqAbs(f, p.f, 0.005);
+    }
+    try std.testing.expect(std.math.isNan(data[0].t2) and std.math.isNan(data[1].t2));
+    try std.testing.expectApproxEqAbs(@as(f64, 147), data[2].t2, 0.0005);
+    try std.testing.expectApproxEqAbs(@as(f64, 27.527), data[3].t2, 0.0005);
 }
 
 test "CLUSTER dendrogram keeps the missing-graph warning for a blank or formatted ID" {
