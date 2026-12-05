@@ -107,7 +107,8 @@ fn ticks(a: A, w: *W, s: Panel, comptime which: enum { x, y }) !void {
     var k = if (axis.step == 0) 0 else @ceil(axis.lo / axis.step - 1e-8);
     const last = if (axis.step == 0) 0 else @floor(axis.hi / axis.step + 1e-8);
     while (k <= last) : (k += 1) {
-        const v = if (axis.step == 0) axis.lo else k * axis.step;
+        // Adding zero turns the -0 of a rounded-up first tick into 0.
+        const v = if (axis.step == 0) axis.lo else k * axis.step + 0.0;
         const text = try tickText(a, axis, v);
         if (which == .x) {
             try w.print("<path d=\"M{d:.2} {d:.2}v5\"/><text class=\"tick-x\" x=\"{d:.2}\" y=\"{d:.2}\" text-anchor=\"middle\">{s}</text>\n", .{ s.px(v), Panel.bottom, s.px(v), Panel.bottom + 19, text });
@@ -205,10 +206,12 @@ test "scree plot data, tick labels and the axis that is not verified" {
         "class=\"cumulative\" cx=\"620.00\" cy=\"42.00\" r=\"2.5\" data-component=\"3\" data-value=\"1\"",
         ">0.5</text>",
         ">2.0</text>",
+        ">0.0</text>",
     }) |want| {
         errdefer std.debug.print("{s}\n{s}\n", .{ want, bytes });
         try std.testing.expect(std.mem.indexOf(u8, bytes, want) != null);
     }
+    try std.testing.expect(std.mem.indexOf(u8, bytes, ">-0") == null);
     try std.testing.expect((try render(a, &.{ 1, 1, 1 })) != null);
     try std.testing.expectEqual(@as(?[]const u8, null), try render(a, &.{ 1.000001, 0.999999 }));
 }
