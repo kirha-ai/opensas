@@ -1,0 +1,68 @@
+cls 1 g= _TYPE_=0 _FREQ_=5 _STAT_=N x=5
+cls 2 g= _TYPE_=0 _FREQ_=5 _STAT_=MIN x=1
+cls 3 g= _TYPE_=0 _FREQ_=5 _STAT_=MAX x=7
+cls 4 g= _TYPE_=0 _FREQ_=5 _STAT_=MEAN x=3.4
+cls 5 g= _TYPE_=0 _FREQ_=5 _STAT_=STD x=2.3021728866
+cls 6 g=a _TYPE_=1 _FREQ_=2 _STAT_=N x=2
+cls 7 g=a _TYPE_=1 _FREQ_=2 _STAT_=MIN x=1
+cls 8 g=a _TYPE_=1 _FREQ_=2 _STAT_=MAX x=4
+cls 9 g=a _TYPE_=1 _FREQ_=2 _STAT_=MEAN x=2.5
+cls 10 g=a _TYPE_=1 _FREQ_=2 _STAT_=STD x=2.1213203436
+cls 11 g=b _TYPE_=1 _FREQ_=3 _STAT_=N x=3
+cls 12 g=b _TYPE_=1 _FREQ_=3 _STAT_=MIN x=2
+cls 13 g=b _TYPE_=1 _FREQ_=3 _STAT_=MAX x=7
+cls 14 g=b _TYPE_=1 _FREQ_=3 _STAT_=MEAN x=4
+cls 15 g=b _TYPE_=1 _FREQ_=3 _STAT_=STD x=2.6457513111
+top 1 g=b _TYPE_=1 _FREQ_=3 _STAT_=N x=3
+top 2 g=b _TYPE_=1 _FREQ_=3 _STAT_=MIN x=2
+top 3 g=b _TYPE_=1 _FREQ_=3 _STAT_=MAX x=7
+top 4 g=b _TYPE_=1 _FREQ_=3 _STAT_=MEAN x=4
+top 5 g=b _TYPE_=1 _FREQ_=3 _STAT_=STD x=2.6457513111
+top 6 g=a _TYPE_=1 _FREQ_=2 _STAT_=N x=2
+top 7 g=a _TYPE_=1 _FREQ_=2 _STAT_=MIN x=1
+top 8 g=a _TYPE_=1 _FREQ_=2 _STAT_=MAX x=4
+top 9 g=a _TYPE_=1 _FREQ_=2 _STAT_=MEAN x=2.5
+top 10 g=a _TYPE_=1 _FREQ_=2 _STAT_=STD x=2.1213203436
+byc 1 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=N x=2
+byc 2 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=MIN x=1
+byc 3 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=MAX x=4
+byc 4 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=MEAN x=2.5
+byc 5 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=STD x=2.1213203436
+byc 6 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=N x=2
+byc 7 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=MIN x=1
+byc 8 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=MAX x=4
+byc 9 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=MEAN x=2.5
+byc 10 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=STD x=2.1213203436
+byc 11 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=N x=3
+byc 12 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=MIN x=2
+byc 13 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=MAX x=7
+byc 14 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=MEAN x=4
+byc 15 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=STD x=2.6457513111
+byc 16 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=N x=3
+byc 17 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=MIN x=2
+byc 18 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=MAX x=7
+byc 19 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=MEAN x=4
+byc 20 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=STD x=2.6457513111
+NAME=_FREQ_ VARNUM=3 LENGTH=8 LABEL= 
+NAME=_STAT_ VARNUM=4 LENGTH=8 LABEL= 
+NAME=_TYPE_ VARNUM=2 LENGTH=8 LABEL= 
+NAME=g VARNUM=1 LENGTH=8 LABEL= 
+NAME=x VARNUM=5 LENGTH=8 LABEL=X
+auto 1 _TYPE_=0 _FREQ_=5 x_P25=2 x_P50=3 x_Median=3 x_Q3=4 x_Skew=1.0326585394 x_Kurt=1.1285154859 x_t=3.302371932 x_Probt=0.0298669684 x_StdDev=2.3021728866
+NAME=_FREQ_ LABEL= 
+NAME=_TYPE_ LABEL= 
+NAME=x_Kurt LABEL=X_Kurt
+NAME=x_Median LABEL=X_Median
+NAME=x_P25 LABEL=X_P25
+NAME=x_P50 LABEL=X_P50
+NAME=x_Probt LABEL=X_Probt
+NAME=x_Q3 LABEL=X_Q3
+NAME=x_Skew LABEL=X_Skew
+NAME=x_StdDev LABEL=X_StdDev
+NAME=x_t LABEL=X_t
+NAME=_FREQ_ LABEL= 
+NAME=_TYPE_ LABEL= 
+NAME=g LABEL=Group
+NAME=m LABEL=New X_Mean
+NAME=g LABEL= 
+NAME=x LABEL=X

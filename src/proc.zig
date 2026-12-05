@@ -911,21 +911,21 @@ fn isMeansGapOption(kw: []const u8) bool {
     return false;
 }
 
-/// The two valid-in-MEANS statements opensas doesn't implement — ATTRIB and
-/// LABEL, named by the Syntax section's own Tip ("You can use the ATTRIB,
+/// The valid-in-MEANS statement opensas doesn't implement — ATTRIB,
+/// named by the Syntax section's own Tip ("You can use the ATTRIB,
 /// FORMAT, LABEL, and WHERE statements", printed p. 1481, === pdf 1530 ===);
 /// every other statement the section lists is handled. Gap arm of the
 /// statement catch-all (rc 2); a typo'd keyword stays rc 1.
 fn isMeansGapStmt(kw: []const u8) bool {
-    return eqi(kw, "attrib") or eqi(kw, "label");
+    return eqi(kw, "attrib");
 }
 
 /// Documented PROC MEANS OUTPUT `/` options opensas doesn't implement — the
 /// OUTPUT statement dictionary closes the set (printed pp. 1503-1511,
-/// === pdf 1552…1560 ===): OUT=/AUTONAME are handled, leaving AUTOLABEL,
+/// === pdf 1552…1560 ===): OUT=/AUTONAME/AUTOLABEL are handled, leaving
 /// KEEPLEN, LEVELS, NOINHERIT, WAYS. Gap arm (rc 2); a typo stays rc 1.
 fn isMeansOutGapOption(kw: []const u8) bool {
-    inline for (.{ "autolabel", "keeplen", "levels", "noinherit", "ways" }) |opt|
+    inline for (.{ "keeplen", "levels", "noinherit", "ways" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -1359,6 +1359,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var id_names: std.ArrayList([]const u8) = .empty; // `id v …;` vars carried into OUTPUT (BUG-meansidnoop)
     var type_combos: std.ArrayList([]const []const u8) = .empty; // TYPES class-name combos (BUG-meanstypes)
     var ways_degs: std.ArrayList(usize) = .empty; // WAYS combination degrees (BUG-meansways)
+    var step_labels: std.ArrayList([2][]const u8) = .empty; // LABEL statement
     var types_seen = false;
     var ways_seen = false;
     while (i < toks.len and toks[i].tag != .eof) {
@@ -1416,6 +1417,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             i += 1;
             var oname: ?[]const u8 = null;
             var oautoname = false; // `/ autoname` — name omitted stats var_Stat (BUG-meansautoname)
+            var oautolabel = false; // `/ autolabel` — label stats <label or name>_Stat
             var ogroups: std.ArrayList(OutGroup) = .empty; // raw specs, resolved after acols
             var oopts: []const Token = &.{}; // `out=NAME(keep=/…)` option tokens
             while (i < toks.len and toks[i].tag != .semicolon) {
@@ -1445,6 +1447,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         statFromKw(toks[i].text) == null and !tkKw(toks[i], "out")) : (i += 1)
                     {
                         if (eqi(toks[i].text, "autoname")) oautoname = true //
+                        else if (eqi(toks[i].text, "autolabel")) oautolabel = true //
                         else if (isMeansOutGapOption(toks[i].text))
                             // a documented OUTPUT option we don't honor — gap (rc 2)
                             return failGap(diags, toks[i].line, "PROC MEANS: OUTPUT / {s} is not yet supported", .{toks[i].text})
@@ -1452,6 +1455,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     }
                 } else if (toks[i].tag == .name) {
                     if (statFromKw(toks[i].text)) |sk| {
+                        const kw = toks[i].text;
                         i += 1;
                         var evars: std.ArrayList([]const u8) = .empty; // `(v1 v2)` explicit vars
                         if (atTag(toks, i, .lparen)) {
@@ -1469,7 +1473,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                             try names.append(arena, toks[i].text);
                             i += 1;
                         }
-                        try ogroups.append(arena, .{ .stat = sk, .evars = evars.items, .names = names.items });
+                        try ogroups.append(arena, .{ .stat = sk, .suffix = statSuffix(kw, sk), .evars = evars.items, .names = names.items });
                     } else if (tkKw(toks[i], "out")) {
                         i += 1; // a bare `out` without `=` — lenient skip, as before
                     } else {
@@ -1480,7 +1484,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     }
                 } else i += 1;
             }
-            try out_stmts.append(arena, .{ .name = oname, .autoname = oautoname, .groups = ogroups, .stats = .empty, .opts = oopts });
+            try out_stmts.append(arena, .{ .name = oname, .autoname = oautoname, .autolabel = oautolabel, .groups = ogroups, .stats = .empty, .opts = oopts });
         } else if (tkKw(toks[i], "types")) {
             // `types () a a*b (a b)*(c d) …;` — the requested _TYPE_ combos
             // (BUG-meanstypes); paren-group crossing expands per the doc
@@ -1507,6 +1511,14 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             try parseProcFormat(arena, toks, &i, &fmt_specs); // leaves i at the `;`
         } else if (tkKw(toks[i], "where")) {
             while (i < toks.len and toks[i].tag != .semicolon) i += 1; // procInput applies it
+        } else if (tkKw(toks[i], "label")) {
+            // `label x='…' …;` — labels for this step: listing and OUTPUT OUT=.
+            i += 1;
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 3) {
+                if (!(toks[i].tag == .name and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .string)))
+                    return failGap(diags, toks[i].line, "PROC MEANS: this LABEL statement form is not supported (write name='text')", .{});
+                try step_labels.append(arena, .{ toks[i].text, toks[i + 2].text });
+            }
         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
             // D-014 mid-step globals: skip exactly what the top level HANDLES
             // mid-step (see runSort's arm for the full note).
@@ -1514,7 +1526,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         } else if (toks[i].tag == .name) {
             // D-002 fail-loud (GAP-procsubstmtswallow): an unknown sub-statement
             // used to vanish via `else i += 1` while PRINT/TRANSPOSE/SQL error.
-            // SPLIT: ATTRIB/LABEL are valid-in-MEANS (rc 2); a typo stays rc 1.
+            // SPLIT: ATTRIB is valid-in-MEANS (rc 2); a typo stays rc 1.
             if (isMeansGapStmt(toks[i].text))
                 return failGap(diags, toks[i].line, "PROC MEANS statement {s} is not supported", .{toks[i].text});
             return diags.fail(error.ParseError, toks[i].line, "PROC MEANS statement {s} is not supported", .{toks[i].text});
@@ -1538,6 +1550,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     };
     const selected_input = try procInputObs(arena, raw, toks, diags);
     var ds = selected_input.ds;
+    if (step_labels.items.len > 0) ds = try relabel(arena, ds, step_labels.items, diags);
 
     // GAP-varcolonprefix-procs: expand `pfx:` entries now that the dataset is
     // known (PDV order — see expandVarPrefixes). ONE point, ahead of every
@@ -1716,11 +1729,11 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         // statement stays legal — only absence from the dataset fails.
                         const acol = ds.indexOf(ev) orelse
                             return diags.fail(error.ParseError, 0, "PROC MEANS: OUTPUT variable {s} not in {s}", .{ ev, ds.name });
-                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.stat, os.autoname), .acol = acol });
+                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.suffix, os.autoname), .acol = acol, .label_suffix = if (os.autolabel) g.suffix else null });
                     }
                 } else {
                     for (acols.items) |acol|
-                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.stat, os.autoname), .acol = acol });
+                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.suffix, os.autoname), .acol = acol, .label_suffix = if (os.autolabel) g.suffix else null });
                 }
                 continue;
             }
@@ -1736,7 +1749,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         return diags.fail(error.ParseError, 0, "PROC MEANS: OUTPUT variable {s} not in {s}", .{ g.evars[k], ds.name }))
                 else
                     acols.items[k];
-                try os.stats.append(arena, .{ .stat = g.stat, .name = nm, .acol = acol });
+                try os.stats.append(arena, .{ .stat = g.stat, .name = nm, .acol = acol, .label_suffix = if (os.autolabel) g.suffix else null });
             }
         }
     }
@@ -1751,15 +1764,14 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             return diags.fail(error.ParseError, 0, "PROC MEANS: TYPES/WAYS with OUTPUT OUT= is not yet supported", .{});
         if (os.stats.items.len == 0) {
             // No statistic named → SAS emits the default 5 stats in long form,
-            // keyed by a _STAT_ char variable (BUG-meansoutnostat). buildMeansOutputDefault
-            // has no CLASS path: with CLASS present it would drop the `g` column and the
-            // _TYPE_ bitmask rows and emit a misleading overall-only dataset. Fail loud
-            // until the CLASS default-output is implemented (GAP-meansoutguards).
-            if (ccols.items.len > 0)
-                return diags.fail(error.ParseError, 0, "PROC MEANS: OUTPUT OUT= with CLASS and no explicit statistic list is not yet supported", .{});
+            // keyed by a _STAT_ char variable (BUG-meansoutnostat).
+            // With CLASS, DESCENDING reverses the _TYPE_ order in SAS, which
+            // buildMeansOutput does not do: fail loud.
+            if (ccols.items.len > 0 and descending)
+                return diags.fail(error.ParseError, 0, "PROC MEANS: DESCENDING with OUTPUT OUT=, CLASS and no explicit statistic list is not yet supported", .{});
             if (icols.items.len > 0)
                 return diags.fail(error.ParseError, 0, "PROC MEANS: ID statement with OUTPUT OUT= and no explicit statistic list is not yet supported", .{});
-            try buildMeansOutputDefault(arena, lib, oname, ds, obcols.items, obdesc.items, acols.items, wcol, vardef);
+            try buildMeansOutputDefault(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, acols.items, wcol, nway, vardef, class_order, alpha, fmt_levels.items);
         } else
             try buildMeansOutput(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, wcol, icols.items, os.stats.items, nway, true, vardef, class_order, descending, alpha, fmt_levels.items);
         if (os.opts.len > 0) if (lib.find(oname)) |od|
@@ -2496,20 +2508,26 @@ pub fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
 
 /// One output column: a statistic of analysis column `acol`, written under `name`
 /// (BUG-meansoutmulti — each output var computes from its OWN analysis variable).
-const OutStat = struct { stat: StatKind, name: []const u8, acol: usize = 0 };
+const OutStat = struct { stat: StatKind, name: []const u8, acol: usize = 0, label_suffix: ?[]const u8 = null };
 
 /// Output-column name for an omitted `stat=` name: the analysis-var name, or
 /// `var_Stat` under /AUTONAME (BUG-meansoutemptyname / BUG-meansautoname).
-fn outStatName(arena: std.mem.Allocator, var_name: []const u8, stat: StatKind, autoname: bool) ![]const u8 {
+fn outStatName(arena: std.mem.Allocator, var_name: []const u8, suffix: []const u8, autoname: bool) ![]const u8 {
     if (!autoname) return var_name;
-    return std.fmt.allocPrint(arena, "{s}_{s}", .{ var_name, statSasName(stat) });
+    return std.fmt.allocPrint(arena, "{s}_{s}", .{ var_name, suffix });
+}
+
+/// The `_Stat` ending AUTONAME and AUTOLABEL give a statistic keyword (SAS 9.4
+/// M9 runs): the quartile keywords keep their percentile spelling when written
+/// that way, every other synonym takes one name.
+fn statSuffix(kw: []const u8, k: StatKind) []const u8 {
+    if (eqi(kw, "p25")) return "P25";
+    if (eqi(kw, "p50")) return "P50";
+    if (eqi(kw, "p75")) return "P75";
+    return statSasName(k);
 }
 
 /// SAS's spelling of a statistic keyword in AUTONAME output vars (`x_Mean`).
-/// The rule is only "the combination of the analysis variable name and the
-/// statistic-keyword" (Procedures Guide, OUTPUT statement, printed p.1506); no
-/// volume prints a worked AUTONAME data set, so the CASE of each suffix below is
-/// house convention, not doc-quoted. `SumWgt` follows its neighbours.
 fn statSasName(k: StatKind) []const u8 {
     return switch (k) {
         .n => "N",           .nmiss => "NMiss", .mean => "Mean", .std => "StdDev",
@@ -2521,8 +2539,8 @@ fn statSasName(k: StatKind) []const u8 {
         .p60 => "P60",       .p70 => "P70",     .p80 => "P80",   .p90 => "P90",
         .p95 => "P95",       .p99 => "P99",
         .qrange => "QRange", .mode => "Mode",   .css => "CSS",   .uss => "USS",
-        .lclm => "LCLM",     .uclm => "UCLM",   .t => "T",       .probt => "Probt",
-        .skewness => "Skewness", .kurtosis => "Kurtosis",
+        .lclm => "LCLM",     .uclm => "UCLM",   .t => "t",       .probt => "Probt",
+        .skewness => "Skew", .kurtosis => "Kurt",
     };
 }
 
@@ -2549,7 +2567,7 @@ fn expandFreq(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, 
 /// A parsed `stat [(varlist)] = name1 name2 …` group from an OUTPUT statement,
 /// before analysis-var resolution. `evars` is the explicit `(varlist)` (empty →
 /// map names positionally to the VAR list); `names` are the output-column names.
-const OutGroup = struct { stat: StatKind, evars: []const []const u8, names: []const []const u8 };
+const OutGroup = struct { stat: StatKind, suffix: []const u8, evars: []const []const u8, names: []const []const u8 };
 
 /// One parsed OUTPUT statement: its own OUT= name, /AUTONAME flag, raw groups →
 /// resolved stats, and out=(…) option tokens. EACH statement builds its OWN
@@ -2558,6 +2576,7 @@ const OutGroup = struct { stat: StatKind, evars: []const []const u8, names: []co
 const OutStmt = struct {
     name: ?[]const u8,
     autoname: bool,
+    autolabel: bool,
     groups: std.ArrayList(OutGroup),
     stats: std.ArrayList(OutStat),
     opts: []const Token,
@@ -2965,6 +2984,11 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         const src = ds.columns.items[os.acol];
         const oc = &o.columns.items[o.columns.items.len - 1];
         oc.label = src.label;
+        if (os.label_suffix) |suffix| {
+            // AUTOLABEL: the variable's label (else its name), `_`, the statistic
+            const text = try std.fmt.allocPrint(arena, "{s}_{s}", .{ src.label orelse src.name, suffix });
+            oc.label = text[0..@min(text.len, 256)];
+        }
         if (statKeepsFormat(os.stat)) {
             oc.format = src.format;
             oc.informat = src.informat;
@@ -3040,6 +3064,21 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     try lib.put(oname, o);
 }
 
+/// `ds` with this step's LABEL statement applied: a copy sharing the rows, so
+/// the stored member keeps its own labels. A blank text removes the label.
+fn relabel(arena: std.mem.Allocator, ds: *Dataset, labels: []const [2][]const u8, diags: *diag.Diagnostics) diag.Error!*Dataset {
+    const copy = try arena.create(Dataset);
+    copy.* = ds.*;
+    copy.columns = .empty;
+    try copy.columns.appendSlice(arena, ds.columns.items);
+    for (labels) |l| {
+        const j = copy.indexOf(l[0]) orelse
+            return diags.fail(error.ParseError, 0, "Variable {s} not found.", .{l[0]});
+        copy.columns.items[j].label = if (std.mem.trim(u8, l[1], " ").len == 0) null else l[1];
+    }
+    return copy;
+}
+
 /// Copy `src`'s length, label, format and informat onto `dst`.
 /// Output data set attributes follow SAS 9.4 M9 runs, not the stored values
 /// (GAP-sysinfometa, GAP-charlenunknown): PROC COMPARE reads label, type,
@@ -3097,24 +3136,30 @@ fn idMax(ds: *const Dataset, rows: []const []const Value, ci: usize) Value {
 /// one column per analysis var, `_TYPE_`/`_FREQ_` present (BUG-meansoutnostat).
 /// ponytail: no CLASS in this path (the corpus/study use the plain / BY-group
 /// form); a CLASS default-output would need the _TYPE_ bitmask rows too.
-fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []const u8, ds: *Dataset, bycols: []const usize, by_desc: []const bool, acols: []const usize, wcol: ?usize, vardef: VarDef) !void {
+fn buildMeansOutputDefault(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, acols: []const usize, wcol: ?usize, nway: bool, vardef: VarDef, order: GroupOrder, alpha: f64, fmt_levels: []const FmtLevels) !void {
     const defs = [_]struct { k: StatKind, nm: []const u8 }{
         .{ .k = .n, .nm = "N" }, .{ .k = .min, .nm = "MIN" }, .{ .k = .max, .nm = "MAX" },
         .{ .k = .mean, .nm = "MEAN" }, .{ .k = .std, .nm = "STD" },
     };
+    // The BY/CLASS/_TYPE_ rows are those of the keyword form: build that one
+    // aside with all five statistics, then turn each of its rows into five.
+    var stats: std.ArrayList(OutStat) = .empty;
+    for (defs, 0..) |d, di| for (acols, 0..) |ci, j|
+        try stats.append(arena, .{ .stat = d.k, .name = try std.fmt.allocPrint(arena, "_s{d}_{d}", .{ di, j }), .acol = ci });
+    var aside = Library.init(arena);
+    try buildMeansOutput(arena, diags, &aside, "_wide", ds, ccols, bycols, by_desc, wcol, &.{}, stats.items, nway, true, vardef, order, false, alpha, fmt_levels);
+    const wide = aside.find("_wide").?;
+    const keys = bycols.len + ccols.len + 2; // …, _TYPE_, _FREQ_
+
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
-    for (bycols) |ci| {
-        const oi = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
-        // GH#68, GAP-sysinfometa: a BY variable keeps its length, label,
-        // format and informat in the OUTPUT data set, and _STAT_ is $8.
-        copyColAttrs(&o.columns.items[oi], ds.columns.items[ci]);
-    }
-    _ = try o.addColumn("_TYPE_", .num);
-    _ = try o.addColumn("_FREQ_", .num);
-    o.columns.items[try o.addColumn("_STAT_", .char)].len = 8;
+    // GH#68, GAP-sysinfometa: BY and CLASS variables keep their attributes,
+    // and _STAT_ is $8.
+    for (wide.columns.items[0..keys]) |c| try o.columns.append(arena, c);
+    try meansOutCol(diags, o, oname, "_STAT_", .char);
+    o.columns.items[keys].len = 8;
     // GH#68: SAS 9.4 writes the default-statistics OUTPUT data set (the _STAT_
-    // form, with or without BY, MEANS or SUMMARY) as TYPE=SUMMARY labelled
+    // form, with or without BY/CLASS, MEANS or SUMMARY) as TYPE=SUMMARY labelled
     // "SUMMARY STATISTICS"; the keyword form (`mean=`) has neither. PROC
     // COMPARE reads both (SYSINFO 1 + 2 against a DATA-step or SQL copy).
     o.ds_type = "SUMMARY";
@@ -3123,33 +3168,19 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     // format and informat in the _STAT_ form.
     for (acols) |ci| {
         const src = ds.columns.items[ci];
-        const oi = try o.addColumn(src.name, .num);
-        o.columns.items[oi].label = src.label;
-        o.columns.items[oi].format = src.format;
-        o.columns.items[oi].informat = src.informat;
+        try meansOutCol(diags, o, oname, src.name, .num);
+        const oc = &o.columns.items[o.columns.items.len - 1];
+        oc.label = src.label;
+        oc.format = src.format;
+        oc.informat = src.informat;
     }
-    const ncol = bycols.len + 3 + acols.len;
-
-    const bygroups = if (bycols.len > 0) try collectGroups(arena, ds, bycols) else blk: {
-        const one = try arena.alloc(MeansGroup, 1);
-        one[0] = .{ .rep = if (ds.rows.items.len > 0) ds.rows.items[0] else &.{}, .rows = ds.rows.items };
-        break :blk one;
+    for (wide.rows.items) |r| for (defs, 0..) |d, di| {
+        const cells = try arena.alloc(Value, keys + 1 + acols.len);
+        @memcpy(cells[0..keys], r[0..keys]);
+        cells[keys] = .{ .str = d.nm };
+        @memcpy(cells[keys + 1 ..], r[keys + di * acols.len ..][0..acols.len]);
+        try o.appendRow(cells);
     };
-    sortByGroupsByDir(bygroups, bycols, by_desc);
-    for (bygroups) |bg| {
-        for (defs) |d| {
-            const cells = try arena.alloc(Value, ncol);
-            for (bycols, 0..) |ci, k| cells[k] = bg.rep[ci];
-            cells[bycols.len] = .{ .num = 0 }; // _TYPE_
-            cells[bycols.len + 1] = .{ .num = @floatFromInt(bg.rows.len) }; // _FREQ_
-            cells[bycols.len + 2] = .{ .str = d.nm }; // _STAT_
-            for (acols, 0..) |ci, j| {
-                const s = computeStatsV(bg.rows, ci, wcol, vardef);
-                cells[bycols.len + 3 + j] = .{ .num = statValue(d.k, s) };
-            }
-            try o.appendRow(cells);
-        }
-    }
     try lib.put(oname, o);
 }
 
