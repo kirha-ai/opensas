@@ -1217,19 +1217,23 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
     if (tkKw(stmt[0], "insert")) {
         const before = sqlTargetRows(lib, stmt);
         try runInsert(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt) -| before; // rows added
     }
     if (tkKw(stmt[0], "delete")) {
         const before = sqlTargetRows(lib, stmt);
         try runDelete(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return before -| sqlTargetRows(lib, stmt); // rows removed
     }
     if (tkKw(stmt[0], "update")) {
         try runUpdate(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt); // best-effort: rows in the table
     }
     if (tkKw(stmt[0], "alter")) {
         try runAlter(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt);
     }
     unsupported("PROC SQL: unsupported statement");
@@ -1455,6 +1459,12 @@ fn sqlTargetName(stmt: []const Token) ?[]const u8 {
 fn sqlTargetRows(lib: *Library, stmt: []const Token) usize {
     const n = sqlTargetName(stmt) orelse return 0;
     return if (lib.find(n)) |d| d.rows.items.len else 0;
+}
+
+/// CONTENTS MODATE: the table a statement changed in place.
+fn touchTarget(lib: *Library, stmt: []const Token) void {
+    const n = sqlTargetName(stmt) orelse return;
+    if (lib.find(n)) |d| d.touch();
 }
 
 /// `CREATE TABLE n AS <select>` (rows from a query) or `CREATE TABLE n (col type

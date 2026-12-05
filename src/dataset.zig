@@ -45,6 +45,30 @@ pub const Dataset = struct {
     sorted_by: ?[]const SortedKey = null,
     sorted_nodupkey: bool = false,
     sorted_noduprec: bool = false,
+    /// CONTENTS CRDATE/MODATE as SAS datetimes: stamped when the object first
+    /// enters a library (`stamp`); an in-place change moves only MODATE
+    /// (`touch`), PROC SORT in place starts both again (SAS 9.4 runs).
+    /// ponytail: a member read from disk is stamped at load, not with the
+    /// file's own times.
+    crdate: ?f64 = null,
+    modate: ?f64 = null,
+
+    pub fn stamp(self: *Dataset) void {
+        const now = nowDatetime();
+        if (self.crdate == null) {
+            self.crdate = now;
+            self.modate = now;
+        } else if (self.modate == null) self.modate = now;
+    }
+
+    pub fn touch(self: *Dataset) void {
+        self.modate = nowDatetime();
+    }
+
+    fn nowDatetime() f64 {
+        const f = @import("functions.zig");
+        return @floatFromInt(f.currentSasDate() * 86400 + f.currentSecondOfDay());
+    }
 
     pub fn init(arena: std.mem.Allocator, name: []const u8) Dataset {
         return .{ .arena = arena, .name = name, .columns = .empty, .rows = .empty };

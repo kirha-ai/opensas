@@ -591,6 +591,12 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     }
 
     // CONTENTS OUT= reports the sort (SORTED, SORTEDBY, NODUPKEY, NODUPREC).
+    // A sort in place replaces the member, so its dates start again.
+    if (target == src) {
+        target.crdate = null;
+        target.modate = null;
+        target.stamp();
+    }
     {
         const sk = try arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
         for (keys.items, sk) |k, *d| d.* = .{ .name = target.columns.items[k.idx].name, .desc = k.desc };
@@ -6762,7 +6768,6 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             is_sorted = true;
             for (kc, 0..) |ci, j| sorted_pos[ci] = if (kd[j]) -@as(f64, @floatFromInt(j + 1)) else @as(f64, @floatFromInt(j + 1));
         }
-        const now_dt: f64 = @floatFromInt(@import("functions.zig").currentSasDate() * 86400 + @import("functions.zig").currentSecondOfDay());
         const yn = struct {
             fn f(b: bool) Value {
                 return .{ .str = if (b) "YES" else "NO" };
@@ -6822,8 +6827,8 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 .{ .num = @floatFromInt(npos[ci]) },
                 .{ .num = @floatFromInt(ds.rows.items.len) }, // NOBS
                 .{ .str = "V9" },
-                .{ .num = now_dt }, // ponytail: no creation time is kept; both are "now"
-                .{ .num = now_dt },
+                if (ds.crdate) |d| Value{ .num = d } else Value.missing,
+                if (ds.modate) |d| Value{ .num = d } else Value.missing,
                 .{ .num = 0 }, // DELOBS
                 .{ .str = "NONE" },
                 .{ .str = "DATA" },
@@ -7342,6 +7347,7 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
     saved.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
     saved.sorted_nodupkey = false;
     saved.sorted_noduprec = false;
+    saved.touch(); // CRDATE stays (SAS 9.4 run, also when no row is appended)
     try lib.put(bn, saved);
 }
 
@@ -7720,6 +7726,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             if (cur == null) {
                 unsupported("PROC DATASETS: MODIFY member not found");
             } else {
+                cur.?.touch();
                 // `modify d (label='…')` — set the dataset label (BUG-datasetsstrip)
                 for (stmt[2..], 2..) |tk, k| {
                     if (tkKw(tk, "label") and k + 2 < stmt.len and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .string) {

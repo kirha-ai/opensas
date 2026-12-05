@@ -2779,6 +2779,14 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     // silent row loss BUG-modifybynomatch (§4 of audit-errhaltclass) exists to
     // prevent — that site reports `.err` and continues on purpose.
     const stopped = diags.hasStepErrors() and ex.modify_names == null;
+    // CONTENTS CRDATE: MODIFY rewrites the master in place, so it keeps the
+    // creation date and only MODATE moves (SAS 9.4 run).
+    if (ex.modify_names) |m| if (m.len > 0) if (lib.find(m[0])) |master| {
+        if (std.ascii.eqlIgnoreCase(m[0], name)) ds.crdate = master.crdate;
+        for (extras, xds) |x, xd| if (std.ascii.eqlIgnoreCase(m[0], x.name)) {
+            xd.crdate = master.crdate;
+        };
+    };
     var created: std.ArrayList([]const u8) = .empty;
     for (extras, 0..) |x, i| if (try commitOut(a, lib, diags, x.name, xds[i], stopped) and stopped) try created.append(a, x.name);
     if (!eqi(name, "_null_")) if (try commitOut(a, lib, diags, name, ds, stopped) and stopped) try created.append(a, name);

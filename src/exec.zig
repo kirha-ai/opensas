@@ -283,6 +283,7 @@ pub const Library = struct {
         // Replace an existing member: `data x; … data x; …` re-creates x, and
         // MODIFY commits the edited master back over itself. Without this, put
         // appended a duplicate and find (first match) kept returning the stale one.
+        ds.stamp();
         if (self.slotOf(stripWork(name))) |i| {
             self.sets.items[i] = ds;
             return;
