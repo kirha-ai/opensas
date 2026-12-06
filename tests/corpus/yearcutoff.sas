@@ -1,5 +1,5 @@
 /* QA regression (BUG-yearcutoff fixed, both paths): 2-digit years expand via
-   SAS 9.4 default YEARCUTOFF=1926 -> window [1926,2025]. input() FUNCTION path. */
+   SAS 9.4 default YEARCUTOFF=1940 -> window [1940,2039]. input() FUNCTION path. */
 data _null_;
   a=input("16JAN20", date7.);
   b=input("01/15/20", mmddyy8.);

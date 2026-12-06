@@ -3,7 +3,7 @@
    `03 15 2012` under mmddyy10. — as well as the packed and `/`-separated forms.
    Hand-verified SAS days (days since 01JAN1960 = 0, cross-checked with `date -u`):
      15MAR2012 = 19067   16MAR2012 = 19068
-   `16 mar 12` (2-digit year) lands on 2012 via YEARCUTOFF=1926. */
+   `16 mar 12` (2-digit year) lands on 2012 via YEARCUTOFF=1940. */
 data _null_;
   input d date11.;
   put "DATE11=" d;
