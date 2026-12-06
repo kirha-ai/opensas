@@ -8539,13 +8539,16 @@ pub const Executor = struct {
     /// and FILE PRINT use the LINESIZE system option; an external file uses its
     /// LRECL (FILE or FILENAME, default 32767) and ignores LINESIZE. The
     /// `_ERROR_` dump is a diagnostic: not wrapped.
-    /// ponytail: with no OPTIONS LINESIZE= the log and FILE PRINT stay
-    /// unwrapped; SAS wraps them at its run-mode default (132 in batch). Wrap
-    /// there too by returning 132 for an unset option.
+    /// With no OPTIONS LINESIZE= the log and FILE PRINT wrap at 132, the batch
+    /// default (D-036; opensas models batch SAS, D-024). The SAS 9.4 manuals
+    /// available here (Statements Reference, FILE LINESIZE=; Concepts, LINESIZE=
+    /// system option) say only that the system option applies and do not give
+    /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
+    /// ponytail: 132 is a constant, not a per-run-mode table.
     fn putLineSize(self: *Executor) ?usize {
         if (self.put_redirect != null) return null;
         if (self.file) |f| if (!f.print_log) return f.lrecl orelse 32767;
-        return if (io.global_linesize == 0) null else io.global_linesize;
+        return if (io.global_linesize == 0) 132 else io.global_linesize;
     }
 
     /// Place one item at the PUT pointer. SAS 9.4 (verified for list, formatted,
