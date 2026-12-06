@@ -1598,7 +1598,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
             } else if (eqi(t.text, "yearcutoff")) {
                 // `options yearcutoff=<n>;` — wire the shared YEARCUTOFF span
                 // (BUG-yearcutoffstmt: parsed then DROPPED → 2-digit years kept
-                // the 1926 default = silent wrong dates). Fail LOUD on garbage.
+                // the default span = silent wrong dates). Fail LOUD on garbage.
                 const v = if (i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
                     std.fmt.parseInt(i64, toks[i + 2].text, 10) catch null
                 else
@@ -7232,11 +7232,11 @@ test "BUG-macrointerleave: intra-body CALL SYMPUT feeds the SAME body's later %d
 }
 
 test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAME step's date literals (flush before tokenize)" {
-    defer sas.format.setYearCutoff(1926); // run-scoped global: restore the SAS default for later tests
+    defer sas.format.setYearCutoff(1940); // run-scoped global: restore the SAS default for later tests
     // The probe: within ONE step the '…'d LITERAL and the exec-time INFORMAT
     // read must agree. Before the fix the literal was lexed during this blob's
     // tokenize — before the segment loop dispatched the OPTIONS statement — so
-    // it windowed under the PRIOR 1926 span (49 → 1949) while the informat
+    // it windowed under the PRIOR default span (49 → 1949) while the informat
     // (running later) saw 1950 (49 → 2049): one step, two windows. Real SAS
     // windows both under 1950 (lrcon pp.141-142: YEARCUTOFF governs how the
     // data step reads two-digit years, whichever surface reads them).
@@ -7252,7 +7252,7 @@ test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAM
     );
 
     // Control: with NO option in play the default span is untouched — the same
-    // literal still reads 1949 (1926-2025), so the fix moved only what the
+    // literal still reads 1949 (1940-2039), so the fix moved only what the
     // option itself moves.
     try expectRun(
         "data _null_;\n  y=year('26oct49'd);\n  put y=;\nrun;\n",

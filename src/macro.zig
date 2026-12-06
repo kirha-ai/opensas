@@ -7170,10 +7170,10 @@ test "BUG-yearcutoffscanwindow: OPTIONS YEARCUTOFF literal applies at macro read
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    defer format.setYearCutoff(1926);
+    defer format.setYearCutoff(1940);
 
     // The raw scanner runs before the same flushed DATA step is tokenized.
-    format.setYearCutoff(1926);
+    format.setYearCutoff(1940);
     var d1 = diag.Diagnostics.init(a);
     var s1 = Session.init(a, &d1);
     _ = try s1.expand("options yearcutoff=1950;");
@@ -7181,24 +7181,24 @@ test "BUG-yearcutoffscanwindow: OPTIONS YEARCUTOFF literal applies at macro read
 
     // The throwaway setup expansion in main.zig is intentionally read-only for
     // YEARCUTOFF; otherwise a later OPTIONS statement rewrites earlier literals.
-    format.setYearCutoff(1926);
+    format.setYearCutoff(1940);
     var d0 = diag.Diagnostics.init(a);
     _ = try expand(a, "options yearcutoff=1950;", &d0);
-    try std.testing.expectEqual(@as(i64, 1926), format.yearCutoff());
+    try std.testing.expectEqual(@as(i64, 1940), format.yearCutoff());
 
     // No prefix acceptance: malformed values remain for handleGlobal's
     // fail-loud validator, rather than silently changing the global span here.
-    format.setYearCutoff(1926);
+    format.setYearCutoff(1940);
     var d2 = diag.Diagnostics.init(a);
     var s2 = Session.init(a, &d2);
     _ = try s2.expand("options yearcutoff=1950x;");
-    try std.testing.expectEqual(@as(i64, 1926), format.yearCutoff());
+    try std.testing.expectEqual(@as(i64, 1940), format.yearCutoff());
 
-    format.setYearCutoff(1926);
+    format.setYearCutoff(1940);
     var d3 = diag.Diagnostics.init(a);
     var s3 = Session.init(a, &d3);
     _ = try s3.expand("%let v=1950;options yearcutoff=&v;");
-    try std.testing.expectEqual(@as(i64, 1926), format.yearCutoff());
+    try std.testing.expectEqual(@as(i64, 1940), format.yearCutoff());
 }
 
 test "BUG-minoperatoropt: OPTIONS MINOPERATOR gates `in`; un-gated `in` and bare text leaves error like %eval" {

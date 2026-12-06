@@ -834,7 +834,7 @@ const Fixture = struct {
 // on a malformed body (the lexer then keeps the plain string).
 // BUG-date-literal-2digityear (D-002 silent-wrong): a 2-digit year in a
 // date/datetime literal now expands through the shared YEARCUTOFF span
-// (format.expandYear — lrcon printed pp.141-142, default 1926), the same
+// (format.expandYear — default 1940, see format.year_cutoff), the same
 // window the informat path already applies, so `'26oct02'd` and its informat
 // twin read identically. The old "4-digit years only (no yearcutoff)"
 // ponytail was not a decisions.md ruling and silently produced year-00NN
@@ -944,15 +944,16 @@ test "typed-constant conversions (G-const)" {
 }
 
 test "date/datetime literals window 2-digit years via YEARCUTOFF (BUG-date-literal-2digityear)" {
-    // lrcon printed pp.141-142: a 2-digit year lands in the 100-year span that
-    // begins with YEARCUTOFF (default 1926 → [1926, 2025]); 4-digit verbatim.
+    // A 2-digit year lands in the 100-year span that begins with YEARCUTOFF
+    // (default 1940 → [1940, 2039]); 4-digit verbatim.
     // Anchors: 26OCT2002 = 15639 (the doc's own example value), 26OCT1950 =
-    // -3354, 26OCT2025 = 24040, 26OCT1926 = -12120.
-    defer format.setYearCutoff(1926); // isolation from other tests / the CLI
-    try t.expectEqual(@as(f64, 15639), dateConst("26oct02").?); // 1902 < 1926 → 2002
+    // -3354, 26OCT2025 = 24040.
+    defer format.setYearCutoff(1940); // isolation from other tests / the CLI
+    try t.expectEqual(@as(f64, 15639), dateConst("26oct02").?); // 1902 < 1940 → 2002
     try t.expectEqual(@as(f64, -3354), dateConst("26oct50").?); // 1950
-    try t.expectEqual(@as(f64, 24040), dateConst("26oct25").?); // 1925 < 1926 → 2025
-    try t.expectEqual(@as(f64, -12120), dateConst("26oct26").?); // span start
+    try t.expectEqual(@as(f64, 24040), dateConst("26oct25").?); // 1925 < 1940 → 2025
+    try t.expectEqual(dateConst("26oct2039").?, dateConst("26oct39").?); // span end → 2039
+    try t.expectEqual(dateConst("26oct1940").?, dateConst("26oct40").?); // span start
     try t.expectEqual(@as(f64, 15639), dateConst("26oct2002").?); // 4-digit: verbatim
     try t.expectEqual(@as(f64, 15639 * 86400), datetimeConst("26oct02:00:00:00").?); // inherits
     try t.expectEqual(@as(f64, 60), datetimeConst("01JAN1960:00:01:00").?); // untouched

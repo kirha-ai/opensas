@@ -115,7 +115,7 @@ pub fn clearUserFormats() void {
     if (idx_arena) |*a| a.deinit();
     idx_arena = null;
     fmt_index = &.{};
-    year_cutoff = 1926;
+    year_cutoff = 1940;
 }
 
 /// BUG-fmterrorneverreset — EVERY run-scoped process-global this file owns,
@@ -273,9 +273,14 @@ fn rangeLookup(r: []const UserFmtEntry, x: f64) ?UserFmtEntry {
 }
 
 /// The first year of the 100-year span used to read a 2-digit year (OPTIONS
-/// YEARCUTOFF=, default 1926 — SAS 9.4). BUG-yearcutoff — the caller (main's OPTIONS handler)
+/// YEARCUTOFF=, default 1940 — SAS 9.4). The two local manuals DISAGREE:
+/// docs/sas94-concepts.txt says 1926, docs/sas94-formats-informats-ref.txt says
+/// 1940. A real SAS 9.4 TS1M9 server reports YEARCUTOFF=1940 ("Shipped Default"
+/// in PROC OPTIONS) and windows 2-digit years into [1940,2039] (39 → 2039,
+/// 40 → 1940) in informats, date literals and MDY(); we follow the measured
+/// behaviour. BUG-yearcutoff — the caller (main's OPTIONS handler)
 /// sets it; date informats in io.zig read it.
-var year_cutoff: i64 = 1926;
+var year_cutoff: i64 = 1940;
 
 pub fn setYearCutoff(y: i64) void {
     year_cutoff = y;

@@ -3488,14 +3488,14 @@ test "INPUT statement date/time informats read to SAS day/seconds (BUG-inputdate
     try std.testing.expectEqual(@as(f64, 23735), pdv.get("c").?.num); // dd/mm/yyyy
     try std.testing.expectEqual(@as(f64, 48600), pdv.get("t").?.num); // 13*3600+30*60
 
-    // packed forms + a 2-digit year (SAS 9.4 YEARCUTOFF=1926: 24 → 2024)
+    // packed forms + a 2-digit year (SAS 9.4 YEARCUTOFF=1940: 24 → 2024)
     const items2 = [_]ast.InputItem{
         .{ .name = "p", .type = .num, .informat = "yymmdd8." }, // 20241225 packed
         .{ .name = "q", .type = .num, .informat = "mmddyy6." }, // 122524 → 12/25/2024
     };
     _ = try readList(&pdv, &items2, &[_][]const u8{"20241225 122524"}, 0, null, false, false, null);
     try std.testing.expectEqual(@as(f64, 23735), pdv.get("p").?.num);
-    // 12/25/2024 (YEARCUTOFF 1926: 24 is in [1926,2025]'s wrap → 2024)
+    // 12/25/2024 (YEARCUTOFF 1940: 24 is in [1940,2039]'s wrap → 2024)
     try std.testing.expectEqual(@as(f64, 23735), pdv.get("q").?.num);
 }
 
@@ -3799,19 +3799,19 @@ test "REVIEW-tick344: statement readNum does NOT slice a numeric token to w (Lan
     try t.expectEqual(@as(f64, 5678), format.readNumeric("comma5.", "5,678,999").num);
 }
 
-test "BUG-yearcutoff: 2-digit years honor YEARCUTOFF (SAS 9.4 default 1926)" {
-    defer format.setYearCutoff(1926); // restore the SAS 9.4 default for other tests
-    // default 1926 span [1926,2025]: 20–25 → 2020s, 26–99 → 1900s
+test "BUG-yearcutoff: 2-digit years honor YEARCUTOFF (SAS 9.4 default 1940)" {
+    defer format.setYearCutoff(1940); // restore the SAS 9.4 default for other tests
+    // default 1940 span [1940,2039]: 00–39 → 2000s, 40–99 → 1900s
     try std.testing.expectEqual(@as(f64, 23735), parseDateParts("12/25/24", .mdy).num); // 24 → 2024
     try std.testing.expectEqual(@as(f64, 0), parseDateParts("01/01/60", .mdy).num); // 60 → 1960 = day 0
     try std.testing.expectEqual(@as(f64, 0), parseDate("01JAN60").num); // DATE7 → 1960
-    const d26_default = parseDateParts("01/01/26", .mdy).num; // → 1926 (start of the span)
+    const d60_default = parseDateParts("01/01/60", .mdy).num; // → 1960 under the 1940 default
 
     // OPTIONS YEARCUTOFF=2000: the span moves to [2000,2099]
     format.setYearCutoff(2000);
     try std.testing.expect(parseDateParts("01/01/60", .mdy).num != 0); // now 2060, not 1960
-    const d26_2000 = parseDateParts("01/01/26", .mdy).num; // → 2026
-    try std.testing.expectEqual(@as(f64, 36525), d26_2000 - d26_default); // exactly 100 years apart
+    const d60_2000 = parseDateParts("01/01/60", .mdy).num; // → 2060
+    try std.testing.expectEqual(@as(f64, 36525), d60_2000 - d60_default); // exactly 100 years apart
 }
 
 test "label sidecar is SEPARATE from a clean data CSV (BUG-labelspersist)" {

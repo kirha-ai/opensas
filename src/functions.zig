@@ -4256,7 +4256,7 @@ fn dateFrom(y: i64, m: i64, d: i64) Value {
     return numVal(@floatFromInt(n));
 }
 
-/// A 2-digit year → full year via the shared YEARCUTOFF (default 1926, OPTIONS-aware).
+/// A 2-digit year → full year via the shared YEARCUTOFF (default 1940, OPTIONS-aware).
 fn applyCutoff(y: i64) i64 {
     return format.expandYear(y);
 }
@@ -8239,13 +8239,13 @@ test "QA-dollarwdot: plain $w. strips leading blanks and reads a lone '.' as cha
     try t.expectEqualStrings("  . ", (try dispatch(&e, "input", &.{ strV("  . "), strV("$char4.") })).str);
 }
 
-test "BUG-yearcutoff: input() FUNCTION applies YEARCUTOFF (SAS 9.4 default 1926)" {
+test "BUG-yearcutoff: input() FUNCTION applies YEARCUTOFF (SAS 9.4 default 1940)" {
     var h = harness();
     defer h.deinit();
     h.prime();
     var e = h.ev();
-    defer format.setYearCutoff(1926); // isolation
-    format.setYearCutoff(1926);
+    defer format.setYearCutoff(1940); // isolation
+    format.setYearCutoff(1940);
 
     // a 2-digit-year read must equal the 4-digit read of the same (2024, not 1924)
     const y24 = (try dispatch(&e, "input", &.{ strV("01/01/24"), strV("mmddyy8.") })).num;
