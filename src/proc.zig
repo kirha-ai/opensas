@@ -729,6 +729,7 @@ const default_stats = [_]StatKind{ .n, .mean, .std, .min, .max };
 const Stats = struct {
     n: usize,
     sumw: f64 = std.math.nan(f64), // Σ wᵢ (== n unweighted); stderr/t/probt/lclm/uclm divide by this, not n (BUG-meanswstderr)
+    se_ok: bool = true, // PROC MEANS/SUMMARY: STDERR/T/PROBT/LCLM/UCLM are missing unless VARDEF=DF
     mean: f64,
     std: f64,
     min: f64,
@@ -1031,7 +1032,7 @@ fn statValue(k: StatKind, s: Stats) f64 {
         .q3 => s.q3,
         .var_ => s.std * s.std, // variance = Std² (weighted when WEIGHT is set)
         .cv => 100.0 * s.std / s.mean, // coefficient of variation, percent
-        .stderr => s.std / @sqrt(s.sumw), // standard error of the mean: √(s²/Σw) (Σw==n unweighted)
+        .stderr => if (!s.se_ok) std.math.nan(f64) else s.std / @sqrt(s.sumw), // standard error of the mean: √(s²/Σw) (Σw==n unweighted)
         .range => s.max - s.min,
         .p1 => s.p1,
         .p5 => s.p5,
@@ -1054,7 +1055,7 @@ fn statValue(k: StatKind, s: Stats) f64 {
         .nmiss => std.math.nan(f64), // filled by the caller (needs the row total)
         // MEANS-cistat: t-test / 95% CI of the mean (df = n−1). Undefined for n<2.
         .t, .probt, .lclm, .uclm => blk: {
-            if (s.n < 2) break :blk std.math.nan(f64);
+            if (s.n < 2 or !s.se_ok) break :blk std.math.nan(f64);
             const nf: f64 = @floatFromInt(s.n);
             const df = nf - 1; // df stays n−1 even weighted
             const se = s.std / @sqrt(s.sumw); // √(s²/Σw)
@@ -1069,11 +1070,40 @@ fn statValue(k: StatKind, s: Stats) f64 {
     };
 }
 
+/// SAS computes LCLM/UCLM as a ONE-SIDED limit, mean -/+ t(1-alpha, n-1)*SE, when only one
+/// of the two is requested in the statement's statistic list; asking for both (or CLM)
+/// gives the two-sided mean -/+ t(1-alpha/2, n-1)*SE. Returns the alpha to hand to
+/// statValueA (2*alpha for a lone limit; headers keep the nominal 100(1-alpha)%).
+/// BUG-meansonesided.
+fn clmValueAlpha(has_l: bool, has_u: bool, alpha: f64) f64 {
+    return if (has_l != has_u) 2.0 * alpha else alpha;
+}
+
+fn clmAlphaKinds(stats: []const StatKind, alpha: f64) f64 {
+    var l = false;
+    var u = false;
+    for (stats) |k| {
+        if (k == .lclm) l = true;
+        if (k == .uclm) u = true;
+    }
+    return clmValueAlpha(l, u, alpha);
+}
+
+fn clmAlphaOut(oss: []const OutStat, alpha: f64) f64 {
+    var l = false;
+    var u = false;
+    for (oss) |o| {
+        if (o.stat == .lclm) l = true;
+        if (o.stat == .uclm) u = true;
+    }
+    return clmValueAlpha(l, u, alpha);
+}
+
 /// statValue with ALPHA-aware CLM limits (BUG-meansoptnoop): mean ± t(1−α/2, n−1)·SE.
 /// alpha == 0.05 (the default) reproduces statValue's hard-coded 95% exactly.
 fn statValueA(k: StatKind, s: Stats, alpha: f64) f64 {
     if (k != .lclm and k != .uclm) return statValue(k, s);
-    if (s.n < 2) return std.math.nan(f64);
+    if (s.n < 2 or !s.se_ok) return std.math.nan(f64);
     const df = @as(f64, @floatFromInt(s.n)) - 1; // df stays n−1 even weighted
     const se = s.std / @sqrt(s.sumw);
     const q = tQuantile(1.0 - alpha / 2.0, df);
@@ -1617,6 +1647,21 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         return;
     }
 
+    // CLM plus LCLM/UCLM (SAS measured: `clm lclm` is two columns) names each limit once.
+    {
+        var w: usize = 0;
+        for (stats.items, 0..) |k, r| {
+            var dup = false;
+            if (k == .lclm or k == .uclm) for (stats.items[0..r]) |e| {
+                if (e == k) dup = true;
+            };
+            if (!dup) {
+                stats.items[w] = k;
+                w += 1;
+            }
+        }
+        stats.items.len = w;
+    }
     // The requested statistics (default 5 when none named) — honored by both the
     // single-var block and the multi-var combined table.
     const chosen: []const StatKind = if (stats.items.len > 0) stats.items else &default_stats;
@@ -1840,6 +1885,7 @@ fn emitMeansBlock(arena: std.mem.Allocator, out: *std.ArrayList(u8), name: []con
     const s = computeStatsV(rows, col, wcol, vardef);
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
+    const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
     var content: usize = 0;
     for (stats, 0..) |sk, j| content += blockWidth(sk, hdrs[j]);
 
@@ -1854,7 +1900,7 @@ fn emitMeansBlock(arena: std.mem.Allocator, out: *std.ArrayList(u8), name: []con
         const val: f64 = switch (sk) {
             .n => @floatFromInt(s.n),
             .nmiss => @floatFromInt(nmissCount(rows, col)),
-            else => statValueA(sk, s, alpha),
+            else => statValueA(sk, s, val_alpha),
         };
         const spec = if (sk == .n or sk == .nmiss)
             try std.fmt.allocPrint(arena, "{d}.", .{w})
@@ -1887,6 +1933,7 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
 
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
+    const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
     var content: usize = wname;
     for (stats, 0..) |sk, j| content += @max(16, statWidth(sk, hdrs[j]));
     const rule_len = content; // oracle: rule spans all displayed columns
@@ -1908,7 +1955,7 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
             } else if (sk == .nmiss) {
                 try out.appendSlice(arena, try format.apply(arena, .{ .num = @floatFromInt(nmissCount(rows, ci)) }, try std.fmt.allocPrint(arena, "{d}.", .{w})));
             } else {
-                const val = statValueA(sk, s, alpha);
+                const val = statValueA(sk, s, val_alpha);
                 try out.appendSlice(arena, if (std.math.isFinite(val)) // ±inf → "." (BUG-procinf)
                     try format.apply(arena, .{ .num = val }, try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }))
                 else
@@ -1942,6 +1989,7 @@ fn emitMeansClassTable(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *D
     }
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
+    const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
     var content: usize = 0;
     for (wc) |w| content += w + 2;
     for (stats, 0..) |sk, j| content += statWidth(sk, hdrs[j]);
@@ -1963,7 +2011,7 @@ fn emitMeansClassTable(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *D
             } else if (sk == .nmiss) {
                 try out.appendSlice(arena, try format.apply(arena, .{ .num = @floatFromInt(nmissCount(g.rows, acol)) }, try std.fmt.allocPrint(arena, "{d}.", .{w})));
             } else {
-                const val = statValueA(sk, s, alpha);
+                const val = statValueA(sk, s, val_alpha);
                 try out.appendSlice(arena, if (std.math.isFinite(val))
                     try format.apply(arena, .{ .num = val }, try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }))
                 else
@@ -2313,6 +2361,7 @@ fn computeMoments(comptime native_univariate: bool, comptime flags_only: bool, r
         .p20 = pc[3],  .p30 = pc[4],  .p40 = pc[5], .p60 = pc[6],  .p70 = pc[7],   .p80 = pc[8],
         .p90 = pc[9], .p95 = pc[10], .p99 = pc[11], .mode = mode, .css = css,  .uss = uss, .small_range = small_range, .small_mean = small_mean, .overflow_at = overflow_at,
         .skew = sk.skew, .kurt = sk.kurt,
+        .se_ok = native_univariate or vardef == .df,
     };
 }
 
@@ -3000,7 +3049,8 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     const fillStats = struct {
         // each output column computes from its OWN analysis var (os.acol) — a
         // multi-var `output mean=a b` maps a→var1, b→var2 (BUG-meansoutmulti).
-        fn f(cells: []Value, base: usize, rows: []const []const Value, wc: ?usize, oss: []const OutStat, vd: VarDef, al: f64) void {
+        fn f(cells: []Value, base: usize, rows: []const []const Value, wc: ?usize, oss: []const OutStat, vd: VarDef, al0: f64) void {
+            const al = clmAlphaOut(oss, al0);
             for (oss, 0..) |os, k| {
                 const s = computeStatsV(rows, os.acol, wc, vd);
                 const v = if (os.stat == .nmiss) @as(f64, @floatFromInt(nmissCount(rows, os.acol))) else statValueA(os.stat, s, al);
@@ -19643,4 +19693,22 @@ test "GH#68 PROC COMPARE format/informat and label comparison rules (SAS 9.4)" {
     try t.expect(compLabelEql(null, " "));
     try t.expect(!compLabelEql("Lab", "lab"));
     try t.expect(!compLabelEql(null, "Lab"));
+}
+
+test "clmValueAlpha: a lone LCLM or UCLM is one-sided, SAS 9.4 values (BUG-meansonesided)" {
+    const rows = [_][]const Value{
+        &.{.{ .num = 2 }}, &.{.{ .num = 1 }}, &.{.{ .num = 3 }}, &.{.{ .num = 4 }}, &.{.{ .num = 7 }},
+    };
+    const s = computeStatsV(&rows, 0, null, .df);
+    const lone_l = clmAlphaKinds(&.{.lclm}, 0.05);
+    const lone_u = clmAlphaKinds(&.{ .n, .uclm }, 0.05);
+    const both = clmAlphaKinds(&.{ .lclm, .uclm }, 0.05);
+    try t.expectApproxEqAbs(@as(f64, 1.2051294), statValueA(.lclm, s, lone_l), 1e-6);
+    try t.expectApproxEqAbs(@as(f64, 5.5948706), statValueA(.uclm, s, lone_u), 1e-6);
+    try t.expectApproxEqAbs(@as(f64, 0.5414748), statValueA(.lclm, s, both), 1e-6);
+    try t.expectApproxEqAbs(@as(f64, 6.2585252), statValueA(.uclm, s, both), 1e-6);
+    // VARDEF other than DF: STDERR and the limits are missing
+    const sn = computeStatsV(&rows, 0, null, .n);
+    try t.expect(std.math.isNan(statValueA(.lclm, sn, 0.05)));
+    try t.expect(std.math.isNan(statValue(.stderr, sn)));
 }
