@@ -218,6 +218,7 @@ const Query = struct {
     group_exprs: []const []const Token = &.{}, // GROUP BY terms (a column or an expression)
     having: ?[]const Token = null, // HAVING <cond> — filter groups after aggregation
     order: []const Order = &.{},
+    order_agg: ?Token = null, // first token of a summary call inside ORDER BY — SAS rejects it (BUG-orderbyagg)
 };
 
 // A pass-through column (select *, select col, even `col as alias`) carries its
@@ -2705,7 +2706,13 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                     } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "asc") or tkKw(tk, "desc"))) break;
                 }
                 const span = toks[start..i];
-                if (span.len > 0) try ords.append(arena, classifyOrder(q, span));
+                if (span.len > 0) {
+                    // SAS 9.4 measured: a summary function anywhere in an ORDER BY term
+                    // is an ERROR, whether or not the SELECT list has the same aggregate
+                    // (BUG-orderbyagg). Recorded here, reported when the query runs.
+                    if (q.order_agg == null and exprHasAgg(span)) q.order_agg = span[0];
+                    try ords.append(arena, classifyOrder(span));
+                }
                 // trailing ASC/DESC applies to the just-parsed term, then the comma
                 if (i < toks.len and tkKw(toks[i], "desc")) {
                     if (ords.items.len > 0) ords.items[ords.items.len - 1].desc = true;
@@ -2723,23 +2730,13 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
 /// ASC/DESC) into an `Order`: a positional `<n>`, a `case … end`, a matched
 /// `agg(col|*)`, a bare column, or (the general case) an arbitrary expression
 /// evaluated per output row at sort time — BUG-sqlorderexpr.
-fn classifyOrder(q: Query, span: []const Token) Order {
+fn classifyOrder(span: []const Token) Order {
     if (span.len == 1 and span[0].tag == .number) {
         // ORDER BY <n> — the n-th SELECT column (1-based) — BUG-orderbypos
         const n = std.fmt.parseInt(usize, span[0].text, 10) catch 0;
         return .{ .idx = if (n > 0) n - 1 else null };
     }
     if (isPureCase(span)) return .{ .case_toks = span[1 .. span.len - 1] }; // BUG-ordercase
-    if (isPureAgg(span) and aggOf(span[0].text) != null) {
-        // ORDER BY <agg(col|*)> — match it to a SELECT item — BUG-orderbyagg.
-        // Only the simple `agg(*)` / `agg(col)` forms match; a compound arg falls
-        // through to the per-row expression path below.
-        const arg = span[2 .. span.len - 1];
-        if (arg.len == 1 and arg[0].tag == .star)
-            return .{ .idx = matchAggItem(q.items, aggOf(span[0].text).?, true, "") };
-        if (arg.len == 1 and arg[0].tag == .name)
-            return .{ .idx = matchAggItem(q.items, aggOf(span[0].text).?, false, arg[0].text) };
-    }
     if (span.len == 1 and span[0].tag == .name) return .{ .col = span[0].text };
     return .{ .expr_toks = span };
 }
@@ -3830,6 +3827,12 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // F7 FEEDBACK: capture the star-expanded statement for runStmt to echo.
     if (g_opts.feedback) g_feedback = try feedbackEcho(arena, ds, q);
 
+    // SAS rejects a summary function in ORDER BY (BUG-orderbyagg).
+    if (q.order_agg) |tk| {
+        try diags.report(.err, tk.line, "Summary functions are restricted to the SELECT and HAVING clauses only.", .{});
+        return null;
+    }
+
     // A WHERE name matching nothing must fail loud, not bind to missing and
     // silently return 0 rows (BUG-sqlwhereunknown / BUG-sqlwherecalcagg).
     if (!(try validateWhereCols(diags, ds, q))) return null;
@@ -4026,7 +4029,7 @@ fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, re
                 all = false;
                 break;
             }
-            const o: Order = if (g[0].tag == .number) classifyOrder(q, g) else .{ .col = g[0].text };
+            const o: Order = if (g[0].tag == .number) classifyOrder(g) else .{ .col = g[0].text };
             const k = switch (orderCol(q, cols, o)) {
                 .key => |k| k,
                 else => {
@@ -6617,12 +6620,16 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const key = try arena.alloc(Value, q.order.len);
             for (q.order, 0..) |o, oi| {
                 if (o.case_toks != null and has_rows) try loadForEval(&pdv, ds, ds.row(reps.items[gi]));
-                key[oi] = if (o.case_toks) |ct|
-                    (evalCase(arena, lib, diags, &ev, try substituteAggs(arena, diags, ds, if (hasSubquery(ct))
+                // SELECT output columns (aliases) are visible to the CASE, bare or via
+                // CALCULATED — SAS measured; an aggregate itself is rejected at parse.
+                if (o.case_toks != null) for (cols.items, cells) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
+                key[oi] = if (o.case_toks) |ct0| blk2: {
+                    const ct = try removeCalculated(arena, ct0);
+                    break :blk2 (evalCase(arena, lib, diags, &ev, try substituteAggs(arena, diags, ds, if (hasSubquery(ct))
                         try substituteSubqueries(arena, lib, diags, ct, if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null)
                     else
-                        ct, grp), if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null) catch Value.missing)
-                else if (o.idx) |ci|
+                        ct, grp), if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null) catch Value.missing);
+                } else if (o.idx) |ci|
                     (if (ci < cells.len) cells[ci] else Value.missing)
                 else nm: {
                     for (cols.items, 0..) |c, ci| if (eqi(c.name, unqualify(o.col))) break :nm cells[ci];
@@ -7342,16 +7349,6 @@ fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
         // column matches what the DATA step would print (BUG-sqlbestfmt).
         else try format.bestNum(arena, x),
     };
-}
-
-/// Index of the SELECT item computing `f(col|*)`, so `ORDER BY <agg>` can reuse the
-/// already-computed output column (BUG-orderbyagg). Null if no item matches.
-fn matchAggItem(items: []const Item, f: AggFn, star: bool, col: []const u8) ?usize {
-    for (items, 0..) |it, k| {
-        if (it.agg != f or it.agg_star != star) continue;
-        if (star or (it.col != null and eqi(it.col.?, col))) return k;
-    }
-    return null;
 }
 
 fn aggOf(text: []const u8) ?AggFn {
@@ -9010,7 +9007,7 @@ test "cross / implicit / 3+-table joins + unqualified cols (SQL-joinmore)" {
     try t.expectEqual(@as(f64, 300), j4.row(1)[j4.indexOf("y").?].num);
 }
 
-test "ORDER BY a CASE containing an aggregate, grouped (BUG-ordercaseagg)" {
+test "ORDER BY a CASE over a CALCULATED summary alias, grouped (BUG-ordercaseagg); a direct aggregate is rejected (BUG-orderbyagg)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -9030,13 +9027,20 @@ test "ORDER BY a CASE containing an aggregate, grouped (BUG-ordercaseagg)" {
 
     try runSql(a, &lib, &diags,
         "proc sql; create table o as select g, sum(v) as s from d group by g " ++
-        "order by case when sum(v) >= 50 then 0 else 1 end, g; quit;");
+        "order by case when calculated s >= 50 then 0 else 1 end, g; quit;");
     const o = lib.find("o").?;
     try t.expectEqual(@as(usize, 3), o.rowCount());
     const gc = o.indexOf("g").?;
     try t.expectEqualStrings("b", o.row(0)[gc].str);
     try t.expectEqualStrings("c", o.row(1)[gc].str);
     try t.expectEqualStrings("a", o.row(2)[gc].str);
+
+    // the same CASE written with the aggregate itself is a SAS ERROR (measured)
+    var dbad = diag.Diagnostics.init(a);
+    runSql(a, &lib, &dbad, "proc sql; create table o2 as select g, sum(v) as s from d group by g " ++
+        "order by case when sum(v) >= 50 then 0 else 1 end, g; quit;") catch {};
+    try t.expect(dbad.hasErrors());
+    try t.expect(lib.find("o2") == null);
 }
 
 test "scalar subquery in a grouped SELECT list (BUG-sqlscalargroup)" {
@@ -9276,7 +9280,7 @@ test "CASE expr, HAVING on an alias, and ORDER BY after UNION (SQLFIX3)" {
     try t.expectEqual(@as(f64, 4), uo.row(3)[0].num);
 }
 
-test "ORDER BY position and ORDER BY a direct aggregate (SQLORDER)" {
+test "ORDER BY position and ORDER BY an aggregate alias (SQLORDER)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -9298,13 +9302,16 @@ test "ORDER BY position and ORDER BY a direct aggregate (SQLORDER)" {
     try t.expectEqual(@as(f64, 30), p.row(2)[1].num);
     try t.expectEqualStrings("a", p.row(0)[0].str);
 
-    // ORDER BY count(*) directly (not via alias)
+    // ORDER BY count(*) directly is a SAS ERROR (BUG-orderbyagg); the alias works
     const e = try a.create(Dataset);
     e.* = Dataset.init(a, "e");
     _ = try e.addColumn("dept", .char);
     for ([_][]const u8{ "sales", "sales", "hr", "it", "it", "it" }) |s| try e.appendRow(&.{.{ .str = s }});
     try lib.put("e", e);
-    try runSql(a, &lib, &diags, "proc sql; create table q as select dept, count(*) as n from e group by dept order by count(*); quit;");
+    var dbad = diag.Diagnostics.init(a);
+    runSql(a, &lib, &dbad, "proc sql; create table q0 as select dept, count(*) as n from e group by dept order by count(*); quit;") catch {};
+    try t.expect(dbad.hasErrors());
+    try runSql(a, &lib, &diags, "proc sql; create table q as select dept, count(*) as n from e group by dept order by n; quit;");
     const q = lib.find("q").?;
     try t.expectEqual(@as(f64, 1), q.row(0)[q.indexOf("n").?].num); // hr
     try t.expectEqual(@as(f64, 3), q.row(2)[q.indexOf("n").?].num); // it
@@ -11531,4 +11538,65 @@ test "GH#64 ISS-sqlintomod: per-target INTO shapes, padding, invalid and unsuppo
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "differ in digit count") != null);
     try t.expect(lib.macroVar("u1") == null);
     diag.resetGap();
+}
+
+test "BUG-orderbyagg: a summary function in ORDER BY is rejected like SAS 9.4; alias/position/multi-arg stay legal" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "t");
+    _ = try d.addColumn("g", .char);
+    _ = try d.addColumn("x", .num);
+    _ = try d.addColumn("y", .num);
+    for ([_]struct { g: []const u8, x: f64, y: f64 }{ .{ .g = "a", .x = 1, .y = 5 }, .{ .g = "b", .x = 3, .y = 1 } }) |r|
+        try d.appendRow(&.{ strV(r.g), numV(r.x), numV(r.y) });
+    try lib.put("t", d);
+
+    // each of these was measured as an ERROR on SAS 9.4 (same text every time)
+    const bad = [_][]const u8{
+        "select g, sum(x) as s from t group by g order by sum(x)",
+        "select g, count(*) as n from t group by g order by count(*)",
+        "select g from t group by g order by sum(x)",
+        "select g, sum(x) as s from t group by g having sum(x) > 1 order by sum(x)",
+        "select g, x from t order by sum(x)",
+        "select g, sum(x) as s from t group by g order by sum(x) + 1",
+        "select g from t group by g order by max(x) - min(x)",
+        "select g, count(distinct x) as n from t group by g order by count(distinct x)",
+        "select g, sum(x) as s from t group by g order by case when sum(x) > 1 then 0 else 1 end",
+        "select g, sum(x) as s from t group by g order by abs(sum(x))",
+        "select g, sum(x) as s from t group by g order by sum(y)",
+    };
+    for (bad) |q| {
+        var dg = diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "proc sql; create table r as {s}; quit;", .{q});
+        runSql(a, &lib, &dg, src) catch {};
+        try t.expect(dg.hasErrors());
+        try t.expect(lib.find("r") == null);
+        var found = false;
+        for (dg.list.items) |m|
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, "Summary functions are restricted to the SELECT and HAVING clauses only.") != null) {
+                found = true;
+            };
+        try t.expect(found);
+    }
+
+    // legal on SAS: alias, CALCULATED alias, position, expression of an alias, and
+    // a MULTI-argument sum/mean (the per-row DATA-step function, not a summary)
+    const good = [_][]const u8{
+        "select g, sum(x) as s from t group by g order by s",
+        "select g, sum(x) as s from t group by g order by calculated s",
+        "select g, sum(x) as s from t group by g order by 2",
+        "select g, sum(x) as s from t group by g order by s + 1",
+        "select g, x from t order by sum(x, y)",
+        "select g, x from t order by mean(x, y)",
+    };
+    for (good, 0..) |q, gi| {
+        var dg = diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "proc sql; create table ok{d} as {s}; quit;", .{ gi, q });
+        try runSql(a, &lib, &dg, src);
+        try t.expect(!dg.hasErrors());
+        try t.expect(lib.find(try std.fmt.allocPrint(a, "ok{d}", .{gi})) != null);
+    }
 }
