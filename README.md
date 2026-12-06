@@ -91,9 +91,7 @@ prediction ellipses, partial residual plots and scatter matrices through the sam
 directory. PLOTS=NONE and the PLOTS(MAXPOINTS=) cutoff suppress CORR output.
 PROC FREQ draws frequency, cumulative frequency, relative deviation, mosaic and
 agreement plots from its ordered, weighted tables. PLOTS(ONLY)= limits the graphs
-to the requested kinds. With ODS GRAPHICS ON, PROC CLUSTER and PROC VARCLUS draw
-their default dendrogram, and PROC LIFETEST draws its product-limit survival
-plot (PLOTS=NONE stops it).
+to the requested kinds.
 
 [`tests/programs/dm`](tests/programs/dm) is a complete example: a raw
 demographics dataset mapped to the SDTM DM domain, with the expected output.
@@ -108,6 +106,10 @@ demographics dataset mapped to the SDTM DM domain, with the expected output.
 
 A script or an agent can route on the code without parsing the log: 1 is your
 program, 2 is our gap.
+
+With `ODS GRAPHICS ON`, a default graph that SAS draws and OpenSAS does not yet
+draw does not stop the run: the tables are still written, a warning names the
+graph, and the exit code is 2.
 
 ## In the browser
 
