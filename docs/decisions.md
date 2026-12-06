@@ -534,12 +534,9 @@ header or function comment), with its guard and its check.
   that must tell a gap from a user error uses `diag.stepGapHit()`, which does
   not count a missing default graph.
 
-- D-036 **PUT WRAPS AT 132 COLUMNS WHEN NO LINESIZE IS SET (BATCH DEFAULT)**
-  (user ruling; extends D-024). [files: src/exec.zig] opensas models batch SAS
-  (D-024). With no `OPTIONS LINESIZE=`, PUT to the log and `FILE PRINT` wraps
-  at 132 columns, the batch default, through `Executor.putLineSize`; an
-  explicit `LINESIZE=` (or `MAX`) still wins, and external files wrap at their
-  LRECL. Interactive SAS (SAS Studio, display manager) has a different default
-  and wraps shorter, so it must not be used to settle this value. A program
-  or fixture that PUTs longer lines and wants them whole says
-  `options linesize=max;`.
+- D-036 **PUT WRAPS AT 132 COLUMNS WHEN NO LINESIZE IS SET** [files: src/exec.zig]
+  The batch default, applied to PUT to the log and `FILE PRINT` through
+  `Executor.putLineSize`. An explicit `LINESIZE=` (or `MAX`) wins; external files
+  wrap at their LRECL. Do not settle this value against SAS Studio, whose
+  interactive default is shorter. A program that PUTs longer lines and wants
+  them whole says `options linesize=max;`.
