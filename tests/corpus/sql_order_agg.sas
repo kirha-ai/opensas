@@ -1,3 +1,8 @@
+/* BUG-orderbyagg: SAS 9.4 rejects a summary function in ORDER BY with
+   "Summary functions are restricted to the SELECT and HAVING clauses only."
+   even when the SELECT list holds the same aggregate (measured on SAS 9.4).
+   The whole job halts (rc 1); the legal shapes are in sql_order_agg_ok.sas.
+   expect-rc: 1 */
 data d;
   input dept $;
   datalines;
@@ -15,6 +20,5 @@ proc sql;
 quit;
 
 data _null_;
-  set t;
-  put "dept=" dept " n=" n;
+  put "not reached";
 run;
