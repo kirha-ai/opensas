@@ -1,3 +1,4 @@
+options linesize=max;
 /* doc-finder tick216: expression/operator/numeric-comparison semantics VERIFIED
    against SAS 9.4 docs (Language Reference: Concepts Ch.4-6). Locks already-correct behavior:
    - exact numeric equality, no fuzz: 0.1+0.2 ^= 0.3 (Language Reference: Concepts Ch.4/ROUND docs —

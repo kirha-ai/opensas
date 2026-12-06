@@ -1,3 +1,4 @@
+options linesize=max;
 %macro fit(id,converge,iter);
 ods output PolychoricCorr=fit;
 proc corr data=probe polychoric(converge=&converge maxiter=&iter);

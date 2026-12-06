@@ -1,3 +1,4 @@
+options linesize=max;
 data d;input z w f;offset=-7*2**38;u=2**(-12);x=offset+z*u;datalines;
 0 2 1
 2000 1 2

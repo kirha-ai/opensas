@@ -1,3 +1,4 @@
+options linesize=max;
 options nodate nonumber;
 proc format;value band 1-2='Combined';run;
 data grouped;
