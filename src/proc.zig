@@ -8554,6 +8554,55 @@ fn compLenDiffers(bc: Column, cc: Column) ?bool {
     return bl != cl;
 }
 
+/// The variable- and data-set-level &SYSINFO bits of a comparison (1, 2, 4,
+/// 8, 16, 32, 1024, 2048; table on runCompare's doc comment). With a VAR or
+/// WITH statement only 1024 (a VAR variable missing from the comparison data
+/// set) of the variable bits is reported. A character length that is not
+/// recorded on both sides sets 16 and is named in `len_unknown`.
+fn compAttrBits(arena: std.mem.Allocator, b: *const Dataset, c: *const Dataset, has_var: bool, var_not_in_comp: usize, len_unknown: *std.ArrayList([]const u8)) error{OutOfMemory}!u32 {
+    var info: u32 = 0;
+    if (!compLabelEql(b.label, c.label)) info |= 1;
+    if (!eqi(b.ds_type orelse "", c.ds_type orelse "")) info |= 2;
+    if (has_var) return if (var_not_in_comp > 0) info | 1024 else info;
+    for (b.columns.items) |bc| {
+        const ci = c.indexOf(bc.name) orelse {
+            info |= 1024;
+            continue;
+        };
+        const cc = c.columns.items[ci];
+        if (bc.type != cc.type) continue; // a conflicting-type pair reports 8192 only
+        if (!compFmtEql(bc.informat, cc.informat)) info |= 4;
+        if (!compFmtEql(bc.format, cc.format)) info |= 8;
+        // A character length opensas did not record cannot be compared.
+        // The step still runs and lists; bit 16 is then SET (with a
+        // WARNING naming the variable), so the mask can read higher than
+        // SAS's but never as a false "equal".
+        const len_differs = compLenDiffers(bc, cc) orelse blk: {
+            try len_unknown.append(arena, bc.name);
+            break :blk true;
+        };
+        if (len_differs) info |= 16;
+        if (!compLabelEql(bc.label, cc.label)) info |= 32;
+    }
+    for (c.columns.items) |cc| if (b.indexOf(cc.name) == null) {
+        info |= 2048;
+    };
+    return info;
+}
+
+/// OUT= of a PROC COMPARE step that stopped in ERROR (SAS 9.4 runs): the
+/// rows written up to the error form a new data set, with SAS's "may be
+/// incomplete" WARNING; an existing member of that name is not replaced.
+fn compStoppedOut(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, name: []const u8, o: *Dataset) diag.Error!void {
+    const qual = try std.ascii.allocUpperString(arena, if (std.mem.indexOfScalar(u8, name, '.') != null) name else try std.fmt.allocPrint(arena, "work.{s}", .{name}));
+    try diags.warn(0, "The data set {s} may be incomplete.  When this step was stopped there were {d} observations and {d} variables.", .{ qual, o.rowCount(), o.columns.items.len });
+    if (lib.find(name) != null or @import("functions.zig").memberOnDisk(name)) {
+        try diags.warn(0, "Data set {s} was not replaced because this step was stopped.", .{qual});
+        return;
+    }
+    try lib.put(name, o);
+}
+
 /// Order of base row `br` against compare row `cr` on the key variables, in
 /// PROC SORT's default collation (missing lowest, chars blank-padded);
 /// `desc[k]` reverses variable k (ID / BY DESCENDING).
@@ -8640,11 +8689,20 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 /// mask: either the step fails loud and &SYSINFO reads 32768, or (an
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
 /// BY … NOTSORTED pairs the BY groups in order; the first pair that differs ends
-/// the step in ERROR, OUT= is not replaced and &SYSINFO adds 32768 to the bits
-/// established up to there (ID … NOTSORTED likewise).
-/// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
-/// NOTSORTED, a BY variable missing from the comparison data set, OUT= with a character variable of unrecorded length. &SYSINFO resets
-/// after the next step's first statement (macro.zig process()).
+/// the step in ERROR and &SYSINFO adds 32768 to the bits established up to
+/// there (ID … NOTSORTED likewise). OUT= then holds the rows written before
+/// the error when it is a new data set; an existing one is not replaced.
+/// An ID merge that reads an observation out of ID order warns and pairs the
+/// rest of that BY group one to one (an ID mismatch then ends in ERROR).
+/// No BY variable in the comparison data set: each base BY group is compared
+/// with the whole comparison data set (no 256/512); only some of them, or a
+/// BY variable of conflicting types, is an ERROR with 16384 added to the
+/// variable-level bits.
+/// KEPT FAIL-LOUD on purpose (GAP-comparemore): BY NOTSORTED or OUT= with a
+/// character variable of unrecorded length, an ID variable missing from the
+/// comparison data set. &SYSINFO resets after the next step's first
+/// statement (macro.zig process()); a DATA / PROC statement that follows a
+/// step without RUN reads the value from before that step, as in SAS.
 /// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions):
 /// the comparison, &SYSINFO and the variable counts see the
 /// filtered inputs (label= sets the data set label); the data set summary's
@@ -8992,11 +9050,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // observations by key. SAS merges the two data sets in ID order, pairing
     // duplicate keys one-to-one in sequence (a duplicate only in the base is a
     // base-only observation; the same duplicate on both sides pairs up).
-    // The old hash match treated a duplicate as its last occurrence and
-    // accepted unsorted input, which SAS does NOT compare as equal: it warns
-    // and switches to its NOTSORTED matching (a base 1,2,3 against 3,1,2
-    // reports observations on both sides unmatched). That fallback is not
-    // modeled, so unsorted input fails loud.
+    // Unsorted input is not compared as a hash match would: see the merge
+    // loop below.
     var id_bi: std.ArrayList(usize) = .empty;
     var id_ci: std.ArrayList(usize) = .empty;
     const use_id = idlist.items.len > 0;
@@ -9014,38 +9069,64 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try id_bi.append(arena, bi);
         try id_ci.append(arena, ci);
     }
-    // BY variables (GAP-comparemore, SAS 9.4 runs).
+    // BY variables (GAP-comparemore, SAS 9.4 runs). When none of them is in
+    // the comparison data set, SAS compares the whole comparison data set
+    // with each base BY group (`by_whole`). Some but not all of them missing,
+    // or a BY variable of conflicting types, ends the step in ERROR with the
+    // variable-level bits + 16384 (+ 8192 for the type conflict) and an empty
+    // OUT= data set.
     var by_bi: std.ArrayList(usize) = .empty;
     var by_ci: std.ArrayList(usize) = .empty;
+    var by_missing: usize = 0;
+    var by_type_conflict = false;
     for (pb.names) |bn| {
         // SAS: "ERROR: Variable G not found."
         const bi = b.indexOf(bn) orelse return diags.fail(error.ParseError, by_line, "Variable {s} not found", .{bn});
+        try by_bi.append(arena, bi);
         const ci = c.indexOf(bn) orelse {
-            // SAS goes on and pairs the observations in a way that is not modelled.
-            unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: BY variable {s} is not in the comparison data set {s}", .{ bn, c.name }));
-            return;
+            by_missing += 1;
+            continue;
         };
+        try by_ci.append(arena, ci);
         if (b.columns.items[bi].type != c.columns.items[ci].type) {
-            // SAS 9.4: two ERRORs and &SYSINFO 24576 (16384 BY variables do
-            // not match + 8192 conflicting types).
-            try lib.setMacroVar("sysinfo", "24576");
+            by_type_conflict = true;
             const tn = struct {
                 fn f(vt: VarType) []const u8 {
                     return if (vt == .num) "numeric" else "character";
                 }
             }.f;
             diags.report(.err, by_line, "The BY variable {s} in data set {s} is {s}, but in data set {s} it is {s}.", .{ bn, b.name, tn(b.columns.items[bi].type), c.name, tn(c.columns.items[ci].type) }) catch {};
-            diags.report(.err, by_line, "Unable to establish BY group processing for the comparison data set {s}. One or more of the BY variables are not in the comparison data set or have mismatched types.", .{c.name}) catch {};
-            return;
         }
-        try by_bi.append(arena, bi);
-        try by_ci.append(arena, ci);
+    }
+    const by_whole = use_by and by_missing == pb.names.len;
+    if (by_type_conflict or (by_missing > 0 and !by_whole)) {
+        for (pb.names) |bn| if (c.indexOf(bn) == null) {
+            diags.report(.err, by_line, "The BY variable {s} is not found in data set {s}.", .{ bn, c.name }) catch {};
+        };
+        diags.report(.err, by_line, "Unable to establish BY group processing for the comparison data set {s}. One or more of the BY variables are not in the comparison data set or have mismatched types.", .{c.name}) catch {};
+        var len_unknown: std.ArrayList([]const u8) = .empty;
+        var info = try compAttrBits(arena, b, c, varlist.items.len > 0 or withlist.items.len > 0, var_not_in_comp, &len_unknown);
+        info |= 16384;
+        if (by_type_conflict) info |= 8192;
+        try lib.setMacroVar("sysinfo", try std.fmt.allocPrint(arena, "{d}", .{info}));
+        if (out_name) |on| {
+            const o = try arena.create(Dataset);
+            o.* = Dataset.init(arena, on);
+            try compStoppedOut(arena, lib, diags, on, o);
+        }
+        return;
+    }
+    if (by_whole) {
+        by_ci.clearRetainingCapacity();
+        try diags.note(by_line, "None of the BY variables are found in the comparison data set {s}. The whole of the comparison data set will be compared with each BY group in the base data set {s}.", .{ c.name, b.name });
+        if (b.rowCount() == 0 and c.rowCount() > 0)
+            return failGap(diags, by_line, "PROC COMPARE: an empty base data set with BY variables missing from the comparison data set is not supported", .{});
     }
     // BY … NOTSORTED: the BY groups of the two data sets must
     // match one for one, in order. Character BY variables of different lengths
     // never match, equal values or not.
     var by_len_differs = false;
-    if (pb.notsorted) for (by_bi.items, by_ci.items) |bi, ci| {
+    if (pb.notsorted and !by_whole) for (by_bi.items, by_ci.items) |bi, ci| {
         const bc = b.columns.items[bi];
         by_len_differs = by_len_differs or (compLenDiffers(bc, c.columns.items[ci]) orelse
             return failGap(diags, by_line, "PROC COMPARE: BY NOTSORTED needs the length of character variable {s}, which is not recorded on both data sets (declare it with LENGTH)", .{bc.name}));
@@ -9083,12 +9164,17 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var last_matched = true;
     var skipped_obs: usize = 0; // comparison-only observations &SYSINFO ignores
     var by_comp_left: usize = 0; // left-over comparison groups &SYSINFO reports
-    groups: while (gb < bruns.len or gc < cruns.len) {
+    // An ID merge that meets an observation out of ID order (within the BY
+    // group) warns once per data set and step, then pairs the rest of the
+    // group one to one (SAS's NOTSORTED logic).
+    var b_id_warned = false;
+    var c_id_warned = false;
+    groups: while (gb < bruns.len or (!by_whole and gc < cruns.len)) {
         // the comparison group about to be read must follow the one before it
-        if (use_by and !pb.notsorted and gc > 0 and gc < cruns.len and (gb < bruns.len or (last_matched and by_comp_left == 0)) and
+        if (use_by and !by_whole and !pb.notsorted and gc > 0 and gc < cruns.len and (gb < bruns.len or (last_matched and by_comp_left == 0)) and
             compIdOrder(c, by_ci.items, cruns[gc - 1][0], c, by_ci.items, cruns[gc][0], pb.desc) == .gt)
             return compByUnsorted(lib, diags, by_line, c, by_ci.items, pb.desc);
-        const ord: std.math.Order = if (gb >= bruns.len) .gt else if (gc >= cruns.len) .lt else if (!use_by) .eq else compIdOrder(b, by_bi.items, bruns[gb][0], c, by_ci.items, cruns[gc][0], pb.desc);
+        const ord: std.math.Order = if (gb >= bruns.len) .gt else if (gc >= cruns.len) .lt else if (!use_by or by_whole) .eq else compIdOrder(b, by_bi.items, bruns[gb][0], c, by_ci.items, cruns[gc][0], pb.desc);
         if (pb.notsorted and gb < bruns.len and gc < cruns.len and (ord != .eq or by_len_differs)) {
             by_mismatch = .{ .br = bruns[gb][0], .cr = cruns[gc][0] };
             break :groups;
@@ -9115,40 +9201,54 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         const c0 = cruns[gc][0];
         const c1 = cruns[gc][1];
         gb += 1;
-        gc += 1;
+        if (!by_whole) gc += 1;
         var br: usize = b0;
         var cr: usize = c0;
         var seq: usize = 0;
         if (use_id and !id_notsorted) {
             // SAS merges the two data sets in ID order (DESCENDING reverses a
-            // variable), pairing duplicate keys one-to-one in sequence.
-            // Unsorted input: SAS warns and switches to a matching that
-            // nearly always ends in ERROR and is not modelled, so it fails loud.
-            if (!compIdSorted(b, id_bi.items, id_desc.items, b0, b1) or !compIdSorted(c, id_ci.items, id_desc.items, c0, c1)) {
-                const which = if (!compIdSorted(b, id_bi.items, id_desc.items, b0, b1)) b.name else c.name;
-                unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: data set {s} is not sorted by the ID variables (sort it first, or state ID … NOTSORTED for one-to-one matching)", .{which}));
-                return;
-            }
-            while (br < b1 and cr < c1) switch (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr, id_desc.items)) {
-                .eq => {
+            // variable), pairing duplicate keys one-to-one in sequence. An
+            // observation read out of ID order switches the rest of the group
+            // to one-to-one pairing, where the first pair whose ID values
+            // differ ends the step in ERROR (SAS 9.4 runs).
+            var one_to_one = false;
+            while (br < b1 and cr < c1) {
+                const o: std.math.Order = if (one_to_one) blk: {
+                    if (compIdOrder(b, id_bi.items, br, c, id_ci.items, cr, &.{}) != .eq) {
+                        id_mismatch = .{ .br = br, .cr = cr };
+                        break :groups;
+                    }
+                    break :blk .eq;
+                } else compIdOrder(b, id_bi.items, br, c, id_ci.items, cr, id_desc.items);
+                if (o == .eq) {
                     seq += 1;
                     try events.append(arena, .{ .kind = .pair, .br = br, .cr = cr, .pi = pairs.items.len, .seq = seq });
                     try pairs.append(arena, .{ .br = br, .cr = cr });
                     obs_common += 1;
-                    br += 1;
-                    cr += 1;
-                },
-                .lt => {
+                } else if (o == .lt) {
                     try events.append(arena, .{ .kind = .base, .br = br });
                     obs_base_only += 1;
-                    br += 1;
-                },
-                .gt => {
-                    try events.append(arena, .{ .kind = .comp, .cr = cr });
+                } else {
+                    try events.append(arena, .{ .kind = .comp, .br = b0, .cr = cr });
                     obs_comp_only += 1;
+                }
+                if (o != .gt) {
+                    br += 1;
+                    if (br < b1 and compIdOrder(b, id_bi.items, br - 1, b, id_bi.items, br, id_desc.items) == .gt) {
+                        one_to_one = true;
+                        if (!b_id_warned) try diags.warn(id_line, "The data set {s} is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.", .{b.name});
+                        b_id_warned = true;
+                    }
+                }
+                if (o != .lt) {
                     cr += 1;
-                },
-            };
+                    if (cr < c1 and compIdOrder(c, id_ci.items, cr - 1, c, id_ci.items, cr, id_desc.items) == .gt) {
+                        one_to_one = true;
+                        if (!c_id_warned) try diags.warn(id_line, "The data set {s} is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.", .{c.name});
+                        c_id_warned = true;
+                    }
+                }
+            }
         } else {
             // By position; with ID … NOTSORTED the ID values of each pair must
             // also agree (SAS 9.4: "The ID variable values do not match …").
@@ -9170,7 +9270,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             obs_base_only += 1;
         }
         while (cr < c1) : (cr += 1) {
-            try events.append(arena, .{ .kind = .comp, .cr = cr });
+            try events.append(arena, .{ .kind = .comp, .br = b0, .cr = cr });
             obs_comp_only += 1;
         }
     }
@@ -9210,30 +9310,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         unsupported("PROC COMPARE: no variables are left to compare and an ID or BY statement or a data set label/type difference is present");
         return;
     }
-    var info: u32 = 0;
     var len_unknown: std.ArrayList([]const u8) = .empty;
-    if (dslabel_diff) info |= 1;
-    if (dstype_diff) info |= 2;
-    if (!has_var) {
-        for (b.columns.items) |bc| {
-            const cc = c.columns.items[c.indexOf(bc.name) orelse continue];
-            if (bc.type != cc.type) continue; // a conflicting-type pair reports 8192 only
-            if (!compFmtEql(bc.informat, cc.informat)) info |= 4;
-            if (!compFmtEql(bc.format, cc.format)) info |= 8;
-            // A character length opensas did not record cannot be compared.
-            // The step still runs and lists; bit 16 is then SET (with a
-            // WARNING naming the variable), so the mask can read higher than
-            // SAS's but never as a false "equal".
-            const len_differs = compLenDiffers(bc, cc) orelse blk: {
-                try len_unknown.append(arena, bc.name);
-                break :blk true;
-            };
-            if (len_differs) info |= 16;
-            if (!compLabelEql(bc.label, cc.label)) info |= 32;
-        }
-        if (base_only > 0) info |= 1024;
-        if (comp_only > 0) info |= 2048;
-    } else if (var_not_in_comp > 0) info |= 1024;
+    var info = try compAttrBits(arena, b, c, has_var, var_not_in_comp, &len_unknown);
     if (cols.items.len > 0) {
         if (obs_base_only > 0) info |= 64;
         if (obs_comp_only > skipped_obs) info |= 128;
@@ -9258,8 +9336,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             while (k + 1 < by_bi.items.len and cmpValue(b.row(m.br)[by_bi.items[k]], c.row(m.cr)[by_ci.items[k]]) == .eq) k += 1;
             diags.report(.err, by_line, "The BY variable {s} from {s} has the value {s}, but in {s} it has the value {s}. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.", .{ pb.names[k], b.name, try cellText(arena, b.row(m.br)[by_bi.items[k]]), c.name, try cellText(arena, c.row(m.cr)[by_ci.items[k]]) }) catch {};
         }
-        return;
     }
+    // OUT= is still written below, with the rows up to the error (compStoppedOut).
+    const stopped = id_mismatch != null or by_mismatch != null;
     if (has_var and cols.items.len == 0) {
         // SAS 9.4: "ERROR: No matching variables were found in the comparison
         // dataset WORK.V2." — the step ends in error with the mask already
@@ -9340,8 +9419,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                     1 => obsNum(c_in.srcobs, ev.cr),
                     else => ev.seq,
                 }) };
-                for (by_bi.items, by_ci.items, 0..) |bi, ci, k|
-                    r[2 + k] = if (ev.kind == .comp) c.row(ev.cr)[ci] else b.row(ev.br)[bi];
+                // (with `by_whole` every row carries its base group's values)
+                for (by_bi.items, 0..) |bi, k|
+                    r[2 + k] = if (ev.kind == .comp and !by_whole) c.row(ev.cr)[by_ci.items[k]] else b.row(ev.br)[bi];
                 // an ID value comes from the row's own side (they differ only
                 // for a COMPARE row of a pair with equal keys of unequal padding)
                 for (id_bi.items, id_ci.items, 0..) |bi, ci, k|
@@ -9378,8 +9458,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             }
         }
         try applyOutOptions(arena, o, toks, diags, "out");
-        try lib.put(on, o);
+        if (stopped) try compStoppedOut(arena, lib, diags, on, o) else try lib.put(on, o);
     }
+    if (stopped) return;
 
     if (noprint) return;
     try out.appendSlice(arena, "\n" ++ " " ** 26 ++ "The COMPARE Procedure\n");
@@ -19839,7 +19920,7 @@ test "GH#68 PROC COMPARE equality: EXACT default and the METHOD=/CRITERION= form
     try t.expect(!compEqual(n(2.5), n(2.6), .relative, 0.039, 0));
 }
 
-test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unsorted input is a gap" {
+test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unsorted input switches to one-to-one pairing" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -19879,19 +19960,25 @@ test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unso
         try t.expect(std.mem.indexOf(u8, obs, cs.conly) != null);
         try t.expect(std.mem.indexOf(u8, out.items, "No unequal values") != null);
     }
-    // Unsorted ID input (also against the stated direction) is a gap (rc 2),
-    // never a positional or order-blind match.
+    // Unsorted ID input (also against the stated direction): SAS 9.4 merges
+    // until it reads an observation out of order, warns, and pairs the rest
+    // one to one; 1,2,3,4 against 4,3,2,1 leaves 3 observations on each side
+    // unmatched (&SYSINFO 192), never a positional or order-blind match.
     for ([_][2][]const u8{
-        .{ "proc compare base=uniq compare=rev; id id; run;", "PROC COMPARE: data set rev is not sorted by the ID variables (sort it first, or state ID … NOTSORTED for one-to-one matching)" },
-        .{ "proc compare base=uniq compare=rev; id descending id; run;", "PROC COMPARE: data set uniq is not sorted by the ID variables (sort it first, or state ID … NOTSORTED for one-to-one matching)" },
+        .{ "proc compare base=uniq compare=rev; id id; run;", "The data set rev is not sorted by the ID variables." },
+        .{ "proc compare base=uniq compare=rev; id descending id; run;", "The data set uniq is not sorted by the ID variables." },
     }) |cs| {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         try runCompare(.{ .arena = a, .lib = &lib, .diags = &d }, &out, try lex.tokenize(a, cs[0], &d));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-        try t.expectEqualStrings(cs[1], g_test_last_unsup);
-        try t.expectEqual(@as(usize, 0), out.items.len);
+        try t.expect(!diag.gapHit() and !d.hasErrors());
+        try t.expectEqualStrings("192", lib.macroVar("sysinfo").?);
+        try t.expect(std.mem.indexOf(u8, try d.render(), cs[1]) != null);
+        const obs = out.items[std.mem.indexOf(u8, out.items, "Observation Summary").?..];
+        try t.expect(std.mem.indexOf(u8, obs, "Observations in common: 1") != null);
+        try t.expect(std.mem.indexOf(u8, obs, "In uniq only: 3") != null);
+        try t.expect(std.mem.indexOf(u8, obs, "In rev only: 3") != null);
     }
     diag.resetGap();
     {
@@ -19971,7 +20058,9 @@ test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the e
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by x notsorted; run;", .sysinfo = "7168", .outcome = .ok },
         // BY NOTSORTED mismatch at the first group: 32768 + the variable-only bits
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by y notsorted; run;", .sysinfo = "35840", .outcome = .user_error },
-        .{ .prog = "proc compare base=v1 compare=v2 noprint; by z; run;", .sysinfo = "32768", .outcome = .gap },
+        // no BY variable in the comparison data set: the whole of it is
+        // compared with each base group (4096 + 2048 + 1024, no 256/512)
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by z; run;", .sysinfo = "7168", .outcome = .ok },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by nosuch; run;", .sysinfo = "32768", .outcome = .raised },
         .{ .prog = "proc compare base=v1 compare=v2 noprint outstats=s; run;", .sysinfo = "32768", .outcome = .gap },
         // METHOD=RELATIVE(δ): δ in [0, 1]; SAS rejects 100 ("The parameter

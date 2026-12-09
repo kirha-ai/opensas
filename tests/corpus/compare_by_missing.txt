@@ -1,0 +1,117 @@
+S bypos 5248
+R bypos BASE 1 _TYPE_=BASE _OBS_=1 g=1 h=1 x=1 y=10
+R bypos COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 h=1 x=1 y=10
+R bypos DIF 1 _TYPE_=DIF _OBS_=1 g=1 h=0 x=0 y=0
+R bypos PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=1 h=0 x=0 y=0
+R bypos BASE 2 _TYPE_=BASE _OBS_=2 g=1 h=1 x=2 y=20
+R bypos COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=1 h=1 x=2 y=20
+R bypos DIF 2 _TYPE_=DIF _OBS_=2 g=1 h=0 x=0 y=0
+R bypos PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=1 h=0 x=0 y=0
+R bypos COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=1 h=2 x=2 y=20
+R bypos BASE 3 _TYPE_=BASE _OBS_=3 g=2 h=1 x=1 y=10
+R bypos COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=2 h=1 x=1 y=10
+R bypos DIF 1 _TYPE_=DIF _OBS_=1 g=2 h=0 x=0 y=0
+R bypos PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=2 h=0 x=0 y=0
+R bypos BASE 4 _TYPE_=BASE _OBS_=4 g=2 h=2 x=2 y=20
+R bypos COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=2 h=1 x=2 y=20
+R bypos DIF 2 _TYPE_=DIF _OBS_=2 g=2 h=-1 x=0 y=0
+R bypos PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=2 h=-50 x=0 y=0
+R bypos COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=2 h=2 x=2 y=20
+R bypos BASE 5 _TYPE_=BASE _OBS_=5 g=3 h=1 x=1 y=10
+R bypos COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=3 h=1 x=1 y=10
+R bypos DIF 1 _TYPE_=DIF _OBS_=1 g=3 h=0 x=0 y=0
+R bypos PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=3 h=0 x=0 y=0
+R bypos COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=3 h=1 x=2 y=20
+R bypos COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=3 h=2 x=2 y=20
+S byid 5248
+R byid BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 h=1 y=10
+R byid COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 x=1 h=1 y=10
+R byid DIF 1 _TYPE_=DIF _OBS_=1 g=1 x=1 h=0 y=0
+R byid PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=1 x=1 h=0 y=0
+R byid BASE 2 _TYPE_=BASE _OBS_=2 g=1 x=2 h=1 y=20
+R byid COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=1 x=2 h=1 y=20
+R byid DIF 2 _TYPE_=DIF _OBS_=2 g=1 x=2 h=0 y=0
+R byid PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=1 x=2 h=0 y=0
+R byid COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=1 x=2 h=2 y=20
+R byid BASE 3 _TYPE_=BASE _OBS_=3 g=2 x=1 h=1 y=10
+R byid COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=2 x=1 h=1 y=10
+R byid DIF 1 _TYPE_=DIF _OBS_=1 g=2 x=1 h=0 y=0
+R byid PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=2 x=1 h=0 y=0
+R byid BASE 4 _TYPE_=BASE _OBS_=4 g=2 x=2 h=2 y=20
+R byid COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=2 x=2 h=1 y=20
+R byid DIF 2 _TYPE_=DIF _OBS_=2 g=2 x=2 h=-1 y=0
+R byid PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=2 x=2 h=-50 y=0
+R byid COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=2 x=2 h=2 y=20
+R byid BASE 5 _TYPE_=BASE _OBS_=5 g=3 x=1 h=1 y=10
+R byid COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=3 x=1 h=1 y=10
+R byid DIF 1 _TYPE_=DIF _OBS_=1 g=3 x=1 h=0 y=0
+R byid PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=3 x=1 h=0 y=0
+R byid COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=3 x=2 h=1 y=20
+R byid COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=3 x=2 h=2 y=20
+S equal 1024
+R equal BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 y=10
+R equal COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 x=1 y=10
+R equal DIF 1 _TYPE_=DIF _OBS_=1 g=1 x=0 y=0
+R equal PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=1 x=0 y=0
+R equal BASE 2 _TYPE_=BASE _OBS_=2 g=1 x=2 y=20
+R equal COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=1 x=2 y=20
+R equal DIF 2 _TYPE_=DIF _OBS_=2 g=1 x=0 y=0
+R equal PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=1 x=0 y=0
+R equal BASE 3 _TYPE_=BASE _OBS_=3 g=2 x=1 y=10
+R equal COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=2 x=1 y=10
+R equal DIF 1 _TYPE_=DIF _OBS_=1 g=2 x=0 y=0
+R equal PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=2 x=0 y=0
+R equal BASE 4 _TYPE_=BASE _OBS_=4 g=2 x=2 y=20
+R equal COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=2 x=2 y=20
+R equal DIF 2 _TYPE_=DIF _OBS_=2 g=2 x=0 y=0
+R equal PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=2 x=0 y=0
+S var 0
+R var BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 y=10
+R var COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 x=1 y=10
+R var DIF 1 _TYPE_=DIF _OBS_=1 g=1 x=0 y=0
+R var PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=1 x=0 y=0
+R var BASE 2 _TYPE_=BASE _OBS_=2 g=1 x=2 y=20
+R var COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=1 x=2 y=20
+R var DIF 2 _TYPE_=DIF _OBS_=2 g=1 x=0 y=0
+R var PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=1 x=0 y=0
+R var BASE 3 _TYPE_=BASE _OBS_=3 g=2 x=1 y=10
+R var COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=2 x=1 y=10
+R var DIF 1 _TYPE_=DIF _OBS_=1 g=2 x=0 y=0
+R var PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=2 x=0 y=0
+R var BASE 4 _TYPE_=BASE _OBS_=4 g=2 x=2 y=20
+R var COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=2 x=2 y=20
+R var DIF 2 _TYPE_=DIF _OBS_=2 g=2 x=0 y=0
+R var PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=2 x=0 y=0
+S notsorted 1024
+R notsorted BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 y=10
+R notsorted COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 x=1 y=10
+R notsorted DIF 1 _TYPE_=DIF _OBS_=1 g=1 x=0 y=0
+R notsorted PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=1 x=0 y=0
+R notsorted BASE 2 _TYPE_=BASE _OBS_=2 g=1 x=2 y=20
+R notsorted COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=1 x=2 y=20
+R notsorted DIF 2 _TYPE_=DIF _OBS_=2 g=1 x=0 y=0
+R notsorted PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=1 x=0 y=0
+R notsorted BASE 3 _TYPE_=BASE _OBS_=3 g=2 x=1 y=10
+R notsorted COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=2 x=1 y=10
+R notsorted DIF 1 _TYPE_=DIF _OBS_=1 g=2 x=0 y=0
+R notsorted PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=2 x=0 y=0
+R notsorted BASE 4 _TYPE_=BASE _OBS_=4 g=2 x=2 y=20
+R notsorted COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=2 x=2 y=20
+R notsorted DIF 2 _TYPE_=DIF _OBS_=2 g=2 x=0 y=0
+R notsorted PERCENT 2 _TYPE_=PERCENT _OBS_=2 g=2 x=0 y=0
+S short 1088
+R short BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 y=10
+R short COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 x=1 y=10
+R short DIF 1 _TYPE_=DIF _OBS_=1 g=1 x=0 y=0
+R short PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=1 x=0 y=0
+R short BASE 2 _TYPE_=BASE _OBS_=2 g=1 x=2 y=20
+R short BASE 3 _TYPE_=BASE _OBS_=3 g=2 x=1 y=10
+R short COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=2 x=1 y=10
+R short DIF 1 _TYPE_=DIF _OBS_=1 g=2 x=0 y=0
+R short PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=2 x=0 y=0
+R short BASE 4 _TYPE_=BASE _OBS_=4 g=2 x=2 y=20
+S empty 1088
+R empty BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 y=10
+R empty BASE 2 _TYPE_=BASE _OBS_=2 g=1 x=2 y=20
+R empty BASE 3 _TYPE_=BASE _OBS_=3 g=2 x=1 y=10
+R empty BASE 4 _TYPE_=BASE _OBS_=4 g=2 x=2 y=20
