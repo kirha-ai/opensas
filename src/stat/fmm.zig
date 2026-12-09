@@ -862,6 +862,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         renderEstimates(a, &body, r) catch |e| return unverified(cx, e, "estimates of this magnitude");
     }
     try out.appendSlice(a, body.items);
+    // For events/trials data (the only fit here, and
+    // without regressors): a mixture draws the density plot by default, a
+    // single component draws none.
+    if (!s.noprint and m.k >= 2 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC FMM: the default density plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
 }
 
 fn unverified(cx: proc.ProcCtx, e: error{ OutOfMemory, Unverified }, comptime what: []const u8) diag.Error {

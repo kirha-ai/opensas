@@ -1,0 +1,38 @@
+dept     s
+
+hr       1
+it       9
+sales   12
+dept     s
+
+sales   12
+it       9
+hr       1
+dept    n
+
+hr      1
+sales   2
+it      3
+dept     s
+
+sales   12
+it       9
+hr       1
+dept    x   y
+
+sales   7   1
+it      4   3
+it      3   3
+sales   5   1
+it      2   3
+hr      1   2
+dept     s
+
+sales   12
+hr       1
+it       9
+dept     s
+
+hr       1
+it       9
+sales   12

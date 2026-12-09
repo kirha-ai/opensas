@@ -55,7 +55,7 @@ export fn run(src_ptr: [*]const u8, src_len: usize) i32 {
         }
     };
     g_out = out.items;
-    g_log = diags.render() catch "";
+    g_log = diags.takePending() catch ""; // earlier ones went to fd 2
     g_svgs = svgs.items;
     // BUG-wasmignoresabortrc: this used to open-code `diag.exitCode` over the two
     // D-009 signals, which silently DROPPED the ABORT override that sits above them

@@ -3979,17 +3979,22 @@ fn monWeekday(wd: i64) i64 { // Sun=1..Sat=7  →  Mon=1..Sun=7
     return if (wd == 1) 7 else wd - 1;
 }
 
+/// Does the ISO year `y` have 53 weeks? 31 December is a Thursday, or a Friday
+/// of a Gregorian leap year (SAS 9.4 M9 takes 8000 as one although its own
+/// calendar has no 29 February: week('31DEC8000'd, 'v') is 53).
 fn isoHas53(y: i64) bool {
-    const jan1 = daysFromCivil(y, 1, 1) + sas_epoch_days;
-    const wmon = monWeekday(weekdayOf(jan1));
-    return wmon == 4 or (isLeap(y) and wmon == 3); // Jan 1 is Thursday, or leap-year Wednesday
+    const wd31 = monWeekday(weekdayOf(daysFromCivil(y, 12, 31) + sas_epoch_days));
+    return wd31 == 4 or (calendar.isLeapGregorian(y) and wd31 == 5);
 }
 
 /// WEEK(date, descriptor): U (Sunday-first, 0–53, default), W (Monday-first, 0–53),
 /// V (ISO 8601, 1–53). See SAS 9.4 Functions Ref, WEEK Function.
 pub fn weekNumber(d: i64, desc: u8) i64 {
     const c = civilFromSas(d);
-    const doy = d - (daysFromCivil(c.y, 1, 1) + sas_epoch_days) + 1; // day of year, 1-based
+    // Day of year, 1-based, COUNTED ON THE GREGORIAN CALENDAR as SAS does: past
+    // 28 February of 8000 or 20000 (calendar.zig) it is one more than the date's
+    // own position in the year.
+    const doy = calendar.gregorianDay(d) - calendar.gregorianDay(daysFromCivil(c.y, 1, 1) + sas_epoch_days) + 1;
     const wd = weekdayOf(d); // Sun=1..Sat=7
     return switch (desc) {
         'W' => @divFloor(doy + 7 - monWeekday(wd), 7),
@@ -3999,7 +4004,7 @@ pub fn weekNumber(d: i64, desc: u8) i64 {
             if (w > 52 and !isoHas53(c.y)) break :blk 1;
             break :blk w;
         },
-        else => @divFloor(doy + 6 - wd, 7), // U (default)
+        else => @divFloor(doy + 7 - wd, 7), // U (default): week 1 starts on the first Sunday
     };
 }
 
@@ -4244,14 +4249,14 @@ fn dateFromParts(s: []const u8, order: DateOrder) Value {
 }
 
 fn dateFrom(y: i64, m: i64, d: i64) Value {
-    if (m < 1 or m > 12 or d < 1 or d > 31) return Value.missing;
+    if (y < 1582 or y > 20000 or m < 1 or m > 12 or d < 1 or d > 31) return Value.missing;
     const n = sasDate(y, m, d);
     const c = civilFromSas(n); // reject an invalid day that rolled over (e.g. 31FEB → Mar 2)
     if (c.y != y or c.m != m or c.d != d) return Value.missing;
     return numVal(@floatFromInt(n));
 }
 
-/// A 2-digit year → full year via the shared YEARCUTOFF (default 1926, OPTIONS-aware).
+/// A 2-digit year → full year via the shared YEARCUTOFF (default 1940, OPTIONS-aware).
 fn applyCutoff(y: i64) i64 {
     return format.expandYear(y);
 }
@@ -4890,13 +4895,18 @@ fn weekdayBucketFirst(b: i64, we: u8) i64 {
 //    offset from the interval start instead.
 //  * A date interval works only inside 01JAN1582..31DEC20000 (datetimes: the
 //    same days in seconds); outside it the result is missing with a note.
+//    ACCEPTED DIFFERENCE (user ruling, D-033): a backward INTNX that lands in
+//    a year below 100 is a number in SAS 9.4 M9, which reads that year as a
+//    two-digit year (YEARCUTOFF=1940: intnx('month', '31DEC20000'd, -240000)
+//    is 01DEC2000, -240012 is 01DEC1999, a target in the years 100..1581 is
+//    missing); opensas stays missing with the note. Do not add the expansion.
 
-pub const min_sas_date: i64 = -138061; // 01JAN1582
-pub const max_sas_date: i64 = 6589335; // 31DEC20000
+pub const min_sas_date = calendar.min_day; // 01JAN1582
+pub const max_sas_date = calendar.max_day; // 31DEC20000
 
 pub const IvErr = error{ BadInterval, OutOfRange };
 
-const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekv, day, weekday, yearv, retail_year, retail_qtr, retail_month, hour, minute, second };
+const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekv, day, weekday, yearv, retail_year, retail_qtr, retail_month, hour, minute, second, obs };
 
 // The names SAS 9.4 M9 takes, measured with INTNX/INTCK/INTTEST over about
 // 120 candidates (BUG-intervalnames). WEEKU, WEEKW and QTRV are NOT interval
@@ -4906,7 +4916,10 @@ const IvBase = enum { year, semiyear, qtr, month, semimonth, tenday, week, weekv
 // SAS run. An invalid name is missing with a note and INTTEST 0; the
 // WEEKU/WEEKW FORMATS and WEEK(date,'U'/'W') are unaffected. Retail calendars
 // R445/R454/R544 YR/QTR/MON (`retailName`) follow the unit rules of the
-// engine. NOT done: OBS, DTOBS.
+// engine. OBS counts values like SECOND, except that the shift index is only
+// added to the interval start: it does not move the boundaries the value is
+// placed in (SAS 9.4 M9: intnx('obs3.2', 102, 0) is 103). DTOBS passes INTTEST
+// and every INTNX/INTCK on it is missing, with a note.
 // Check: test "BUG-intervalnames: ..."; tests/corpus/intnx_interval_names.sas,
 // intnx_weekuw.sas, dt_isoweek_intervals.sas.
 const iv_names = [_]struct { n: []const u8, b: IvBase }{
@@ -4934,7 +4947,7 @@ const iv_names = [_]struct { n: []const u8, b: IvBase }{
     .{ .n = "MINUTE", .b = .minute },       .{ .n = "MINUTES", .b = .minute },
     .{ .n = "MIN", .b = .minute },
     .{ .n = "SECOND", .b = .second },       .{ .n = "SECONDS", .b = .second },
-    .{ .n = "SEC", .b = .second },
+    .{ .n = "SEC", .b = .second },         .{ .n = "OBS", .b = .obs },
 };
 
 /// The retail calendars R445, R454 and R544: the ISO year (as YEARV) cut into
@@ -5054,7 +5067,7 @@ pub const Iv = struct {
         return switch (self.base) {
             .hour => 3600,
             .minute => 60,
-            .second => 1,
+            .second, .obs => 1,
             else => null,
         };
     }
@@ -5268,15 +5281,22 @@ fn ivTimepart(x: f64) f64 {
 /// pulled back when only the rounding carried it over (SAS 9.4 M9:
 /// intnx('dtyear', -1e-9, 1, 's') is 31DEC1960:00:00:00), a positive one is
 /// not (measured on both sides; the reason is not known).
-// ponytail: a WEEKDAY value on a weekend day whose sum rounds up into the next
-// working day comes back as the last weekend day here; SAS returns the working
-// day for a date and the day after it for a datetime (one start value probed).
+// A WEEKDAY value on the LAST day of its weekend whose sum rounds past that day
+// is neither of these: SAS returns the working day itself for a date and the day
+// after it for a datetime (SAS 9.4 M9, weekend codes with 2, 3 and 6 days).
 fn ivSameValue(iv: Iv, x: f64, d: i64, s: SameDay) f64 {
+    const weekend_end = iv.base == .weekday and d > s.from and s.to + (d - s.from) == s.last;
     if (!iv.dt) {
         const r = f64of(s.to) + (x - f64of(s.from));
+        if (weekend_end and @floor(r) > f64of(s.last)) return f64of(s.to);
         return if (@floor(r) > f64of(s.last)) f64of(s.last) else r;
     }
     const r = f64of(s.to) * 86400 + (x - f64of(s.from) * 86400);
+    if (weekend_end and @floor(r / 86400) > f64of(s.last)) {
+        // a negative start whose TIMEPART rounds to midnight stays on the working day
+        const midnight = x < 0 and ivTimepart(x) == 0;
+        return f64of(if (midnight) s.to else s.to + 1) * 86400;
+    }
     const no_such_day = s.to + (d - s.from) > s.last;
     if (no_such_day or (x < 0 and @floor(r / 86400) > f64of(s.last)))
         return f64of(s.last) * 86400 + ivTimepart(x);
@@ -5290,6 +5310,7 @@ pub fn intnxValue(spec: []const u8, x: f64, n: f64, al: Align) IvErr!f64 {
     const iv = Iv.parse(spec) orelse return error.BadInterval;
     if (!std.math.isFinite(x) or !std.math.isFinite(n)) return error.OutOfRange;
     if (iv.timeUnit()) |unit_i| {
+        if (iv.base == .obs and iv.dt) return error.OutOfRange; // DTOBS
         if (@abs(n) > iv_max_step) return error.OutOfRange;
         const unit = f64of(unit_i);
         const span = unit * f64of(iv.mult);
@@ -5298,7 +5319,8 @@ pub fn intnxValue(spec: []const u8, x: f64, n: f64, al: Align) IvErr!f64 {
             return ivTimeSame(x, unit, n * f64of(iv.mult));
         }
         const sh = f64of(iv.shift - 1) * unit;
-        const begin = (@floor((@floor(x + iv_fuzz) - sh) / span) + n) * span + sh;
+        const edge: f64 = if (iv.base == .obs) 0 else sh; // OBS: see `iv_names`
+        const begin = (@floor((@floor(x + iv_fuzz) - edge) / span) + n) * span + sh;
         const end = begin + span - 1;
         return switch (al) {
             .begin => begin,
@@ -5337,10 +5359,11 @@ pub fn intckValue(spec: []const u8, x: f64, y: f64, continuous: bool) IvErr!f64 
     if (iv.timeUnit()) |unit_i| {
         if (!std.math.isFinite(x) or !std.math.isFinite(y)) return error.OutOfRange;
         if (@abs(x) > iv_max_time or @abs(y) > iv_max_time) return error.OutOfRange;
+        if (iv.base == .obs and iv.dt) return error.OutOfRange; // DTOBS
         const unit = f64of(unit_i);
         const mult = f64of(iv.mult);
         if (!continuous) {
-            const sh = f64of(iv.shift - 1) * unit;
+            const sh = if (iv.base == .obs) 0 else f64of(iv.shift - 1) * unit;
             return @floor((@floor(y) - sh) / (unit * mult)) - @floor((@floor(x) - sh) / (unit * mult));
         }
         const n0 = @floor(y / unit) - @floor(x / unit);
@@ -5423,8 +5446,15 @@ pub fn unknownInterval(ev: *eval.Evaluator, iv: []const u8) Value {
 //    others at the start of the following deposit intervals; each is taken to
 //    the base date as by TIMEVALUE, deposits after the base date are left out.
 //
-// KNOWN RESIDUAL, accepted without a warning (coordinator's decision): with
-// TWO OR MORE rate changes SAS adds a whole period to the next rate's first
+// What is known about it: the junctions are those where the next segment ends
+// exactly on a period boundary, and SAS's whole-period count there falls one
+// short in floating point. Counting each segment as the difference of two
+// positions measured in periods from the earlier date reproduces the manual
+// example and about 98 in 100 random schedules, but not all of them, and is
+// wrong on some where this code is right, so it is NOT used.
+//
+// KNOWN RESIDUAL, an ACCEPTED DIFFERENCE with no warning (user ruling, D-033):
+// with TWO OR MORE rate changes SAS adds a whole period to the next rate's first
 // period at junctions not identified; this code compounds, so the result is
 // higher by at most rate1/N * rate2/N relative per junction (the manual's
 // five-rate SAVINGS example: 8665.5059376 in SAS, 8665.8051623 here). Do not
@@ -5473,6 +5503,7 @@ fn tvRateAt(sched: []const TvRate, d: i64) ?f64 {
 /// The interval as TIMEVALUE and SAVINGS take it (see the rules above).
 fn tvInterval(spec: []const u8) ?Iv {
     var iv = Iv.parse(spec) orelse return null;
+    if (iv.base == .obs) return null; // OBS behavior in TIMEVALUE remains unverified
     if (iv.shift > 1) iv.shift -= 1;
     if (iv.timeUnit() == null) iv.dt = false;
     return iv;
@@ -5583,12 +5614,46 @@ pub fn savingsValue(base: i64, init: i64, amount: f64, count: f64, dep_spec: []c
     return total;
 }
 
+// A function that takes a DATE, a DATETIME or a year is missing, with a note,
+// outside 01JAN1582..31DEC20000 (SAS 9.4 M9; tests/corpus/date_range_functions).
+// ACCEPTED DIFFERENCE (user ruling, D-033): SAS 9.4 M9 returns weekday() from
+// -6 to 0 for 01JAN1582..09JAN1582 (and the week and weekday names that follow
+// from it); opensas gives the true weekday there. Do not imitate SAS's values.
+
+/// The day of SAS date value `x` (cut down to a whole day), or null outside the range.
+pub fn sasDayOf(x: f64) ?i64 {
+    const d = floorI64(x);
+    return if (inDateRange(d)) d else null;
+}
+
+/// Whether datetime value `x` falls on a day inside the range.
+pub fn datetimeInRange(x: f64) bool {
+    return x >= @as(f64, min_sas_date) * 86400 and x < @as(f64, max_sas_date + 1) * 86400;
+}
+
+/// A year argument of MDY, YYQ and their family: 0..99 is a two-digit year
+/// (YEARCUTOFF window), any other must be in 1582..20000 once cut to a whole
+/// number (SAS 9.4 M9: mdy(1,1,50) is 01JAN1950 under YEARCUTOFF=1940;
+/// mdy(1,1,99.5), mdy(1,1,-1) and mdy(1,1,1581) are missing). HOLIDAY,
+/// HOLIDAYNY and NWKDOM drop the fraction first (holiday('christmas', -0.5) is
+/// in 2000).
+pub fn dateYear(y: f64) ?i64 {
+    if (y >= 0 and y <= 99) return expandYear(floorI64(y));
+    const w = floorI64(y);
+    return if (w >= 1582 and w <= 20000) w else null;
+}
+
 /// `eval.Error!Value` for the same reason as `unary`: the arity guard aborts
 /// the step (BUG-badaritywrongtype).
 pub fn dateField(ev: *eval.Evaluator, name: []const u8, args: []const Value, comptime f: fn (i64) i64) eval.Error!Value {
     if (args.len != 1) return badArity(ev, name, "1", args.len);
     const x = toNum(args[0]);
     if (isMiss(x)) return Value.missing;
+    const of_datetime = eqi(name, "hour") or eqi(name, "minute") or eqi(name, "second") or
+        eqi(name, "datepart") or eqi(name, "timepart");
+    if (!(if (of_datetime) datetimeInRange(x) else sasDayOf(x) != null)) return domErr(ev, name);
+    // TIMEPART of a negative value is the one SAS takes inside INTNX (`ivTimepart`)
+    if (eqi(name, "timepart") and x < 0) return numVal(ivTimepart(x));
     const whole = floorI64(x);
     var r: f64 = @floatFromInt(f(whole));
     // SECOND/TIMEPART preserve fractional seconds (SAS time values carry them);
@@ -6896,7 +6961,7 @@ test "date: mdy anchors on the SAS 1960 epoch; year/month/day/qtr/weekday extrac
 
     // guard: absurd date arg saturates in floorI64 instead of panicking on
     // @intFromFloat overflow / downstream calendar-math i64 overflow.
-    try t.expect(!std.math.isNan((try dispatch(&e, "year", &.{numV(1e300)})).num));
+    try t.expect((try dispatch(&e, "year", &.{numV(1e300)})).isMissing());
     // BUG-datefnshift: a start outside 01JAN1582..31DEC20000 is missing in SAS 9.4 M9.
     try t.expect((try dispatch(&e, "intnx", &.{ strV("year"), numV(1e300), numV(5) })).isMissing());
 }
@@ -8174,13 +8239,13 @@ test "QA-dollarwdot: plain $w. strips leading blanks and reads a lone '.' as cha
     try t.expectEqualStrings("  . ", (try dispatch(&e, "input", &.{ strV("  . "), strV("$char4.") })).str);
 }
 
-test "BUG-yearcutoff: input() FUNCTION applies YEARCUTOFF (SAS 9.4 default 1926)" {
+test "BUG-yearcutoff: input() FUNCTION applies YEARCUTOFF (SAS 9.4 default 1940)" {
     var h = harness();
     defer h.deinit();
     h.prime();
     var e = h.ev();
-    defer format.setYearCutoff(1926); // isolation
-    format.setYearCutoff(1926);
+    defer format.setYearCutoff(1940); // isolation
+    format.setYearCutoff(1940);
 
     // a 2-digit-year read must equal the 4-digit read of the same (2024, not 1924)
     const y24 = (try dispatch(&e, "input", &.{ strV("01/01/24"), strV("mmddyy8.") })).num;
@@ -8565,7 +8630,7 @@ test "BUG-intervalnames: the interval names SAS 9.4 M9 takes, and the retail cal
     // every expected value is a SAS 9.4 M9 result (tests/corpus/intnx_interval_names)
     for ([_][]const u8{ "months", "MONTHLY", "mon", "days", "daily", "weeks", "weekly", "years", "yearly", "annual", "annually", "yr", "qtrs", "quarters", "quarterly", "qtrly", "semiyears", "semiannual", "semiyearly", "semimonths", "semimonthly", "semimon", "hours", "hourly", "hr", "minutes", "min", "seconds", "sec", "weekdays17w", "weekdays3", "months2", "weekly2.3", "week53", "dtmon", "dtr445yr", "r445yr", "R454QTR", "r544mon", "r445yr.12", "r445qtr2.6", "r445mon3" }) |s_|
         try t.expect(Iv.parse(s_) != null);
-    for ([_][]const u8{ "weeku", "weekw", "qtrv", "dtweeku", "mo", "wk", "tendays", "biweekly", "bimonthly", "fortnight", "decade", "monthl", "month2s", "monthly.2", "yearvs", "m", "obs", "secondly", "r445mon.2", "r445qtr.4", "r445yr.13", "r455mon", "r445", "r445wk" }) |s_|
+    for ([_][]const u8{ "weeku", "weekw", "qtrv", "dtweeku", "mo", "wk", "tendays", "biweekly", "bimonthly", "fortnight", "decade", "monthl", "month2s", "monthly.2", "yearvs", "m", "obss", "obs.2", "obs3.4", "secondly", "r445mon.2", "r445qtr.4", "r445yr.13", "r455mon", "r445", "r445wk" }) |s_|
         try t.expect(Iv.parse(s_) == null);
     try t.expect(validInterval("mon th")); // INTTEST reads the first word
     const d: f64 = 21929; // 15JAN2020

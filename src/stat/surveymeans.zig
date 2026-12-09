@@ -1582,7 +1582,10 @@ fn analyze(cx: proc.ProcCtx, out: *Out, spec: Spec, raw_rows: []const []const Va
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const s = try parse(cx, t);
     const ds = s.input.ds;
-    if (s.by_cols.len == 0) return analyze(cx, out, s, ds.rows.items, null);
+    if (s.by_cols.len == 0) {
+        try analyze(cx, out, s, ds.rows.items, null);
+        return defaultGraphs(cx, s);
+    }
     const groups = try by.checkedSlices(cx.arena, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     // Nothing is printed unless every BY group can be analysed.
     var body: Out = .empty;
@@ -1595,6 +1598,17 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     try out.appendSlice(cx.arena, body.items);
     try cx.diags.note(0, "The BY statement provides completely separate analyses of the BY groups.  It does not provide a statistically valid subpopulation or domain analysis, where the total number of units in the subpopulation is not known with certainty. If you want a domain analysis, you should include the DOMAIN variables in a DOMAIN statement.", .{});
+    try defaultGraphs(cx, s);
+}
+
+/// A continuous analysis variable draws SummaryPanel
+/// by default (and DomainPlot with DOMAIN); categorical analyses draw none.
+fn defaultGraphs(cx: proc.ProcCtx, s: Spec) diag.Error!void {
+    if (!cx.graphsOn()) return;
+    for (s.vars) |ci| {
+        if (s.input.ds.columns.items[ci].type != .num or std.mem.indexOfScalar(usize, s.classes, ci) != null) continue;
+        return proc.missingDefaultGraph(cx.diags, 0, "PROC SURVEYMEANS: the default summary plots under ODS GRAPHICS ON are not implemented; use ODS GRAPHICS OFF", .{});
+    }
 }
 
 test {

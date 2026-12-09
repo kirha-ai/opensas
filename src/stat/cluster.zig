@@ -22,7 +22,10 @@
 //! Everything else the cited pages define is a loud D-009 gap: coordinate
 //! input (the eigenvalue/RMS-STD listing of STAT-CLUSTER-002), the other
 //! methods and RMSSTD (STAT-CLUSTER-003), OUTTREE= (STAT-CLUSTER-006), the
-//! dendrogram (STAT-CLUSTER-008) and the display options of STAT-CLUSTER-007.
+//! other graphs and PLOTS= requests (STAT-CLUSTER-008) and the display
+//! options of STAT-CLUSTER-007. Under ODS GRAPHICS ON each BY group draws the
+//! default Dendrogram (dendrogram.zig), preceded with PSEUDO by the
+//! PsfAndPsTSqPlot (cluster_plots.zig).
 const std = @import("std");
 const proc = @import("../proc.zig");
 const diag = @import("../diag.zig");
@@ -33,6 +36,8 @@ const Dataset = @import("../dataset.zig").Dataset;
 const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
+const dendrogram = @import("dendrogram.zig");
+const plots = @import("cluster_plots.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -300,7 +305,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
 }
 
 /// One BY group's history.
-pub const Merge = struct { ncl: usize, left: []const u8, right: []const u8, freq: f64, f: f64, t2: f64, dist: f64, sprsq: f64, rsq: f64, tie: bool };
+/// `nodes` are the dendrogram node ids of the two joined clusters (leaf = row
+/// index, merge m = n + m).
+pub const Merge = struct { ncl: usize, left: []const u8, right: []const u8, nodes: [2]usize, freq: f64, f: f64, t2: f64, dist: f64, sprsq: f64, rsq: f64, tie: bool };
 pub const History = struct { norm: f64, merges: []const Merge, ties: usize };
 
 /// Agglomerate one group. `d` is the n x n symmetric distance matrix (row
@@ -345,6 +352,8 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
     const ident = try a.alloc(usize, n); // smallest observation number
     for (ident, 0..) |*x, k| x.* = k;
     const name = try a.dupe([]const u8, labels);
+    const node = try a.alloc(usize, n);
+    for (node, 0..) |*x, k| x.* = k;
     const alive = try a.alloc(bool, n);
     @memset(alive, true);
     var pg: f64 = 0; // P_G
@@ -415,7 +424,7 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
             .average, .centroid => @sqrt(@max(best_v, 0)) / rms,
             .ward => std.math.nan(f64),
         };
-        try merges.append(a, .{ .ncl = g, .left = name[k], .right = name[l], .freq = nk + nl, .f = pseudo_f, .t2 = t2, .dist = shown, .sprsq = bkl / total, .rsq = 1 - pg / total, .tie = tie });
+        try merges.append(a, .{ .ncl = g, .left = name[k], .right = name[l], .nodes = .{ node[k], node[l] }, .freq = nk + nl, .f = pseudo_f, .t2 = t2, .dist = shown, .sprsq = bkl / total, .rsq = 1 - pg / total, .tie = tie });
         // Merge l into k.
         for (0..n) |j| {
             if (!alive[j] or j == k or j == l) continue;
@@ -431,6 +440,7 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
         size[k] = nk + nl;
         alive[l] = false;
         name[k] = try std.fmt.allocPrint(a, "CL{d}", .{g});
+        node[k] = n + merges.items.len - 1;
     }
     return .{ .norm = if (method == .single) mean else rms, .merges = merges.items, .ties = ties };
 }
@@ -557,8 +567,81 @@ fn w41(a: A, x: f64) ![]const u8 {
     return std.mem.trim(u8, format.apply(a, .{ .num = x }, "4.1") catch return error.OutOfMemory, " ");
 }
 
+/// OBn names the observation in the input data set, so the numbering runs on
+/// through BY groups and keeps the numbers a WHERE or FIRSTOBS= selection
+/// left.
+fn observation(input: proc.ProcInput, row: usize) usize {
+    return if (input.srcobs) |ids| ids[row] else row + 1;
+}
+
 fn best8(a: A, x: f64) ![]const u8 {
     return std.mem.trim(u8, format.apply(a, .{ .num = x }, "best8.") catch return error.OutOfMemory, " ");
+}
+
+/// A merge joins its two clusters in the order the history lists them (the
+/// first one lower) at the distance of the history; WARD at the semipartial
+/// R square.
+pub fn tree(a: A, leaves: []const []const u8, method: Method, h: History) error{OutOfMemory}!dendrogram.Tree {
+    const joins = try a.alloc(dendrogram.Join, h.merges.len);
+    for (joins, h.merges) |*j, *m| j.* = .{ .children = &m.nodes, .height = if (method == .ward) m.sprsq else m.dist };
+    return .{ .leaves = leaves, .joins = joins };
+}
+
+fn axisLabel(method: Method) []const u8 {
+    return switch (method) {
+        .average => "Average Distance Between Clusters",
+        .centroid => "Distance Between Cluster Centroids",
+        .single => "Minimum Distance Between Clusters",
+        .ward => "Semi-Partial R-Squared",
+    };
+}
+
+/// SAS refuses the graph when an identifier occurs twice among the leaves and
+/// the cluster names CL1, CL2, ... (compared exactly).
+fn repeatedNode(a: A, leaves: []const []const u8) error{OutOfMemory}!bool {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (1..leaves.len) |g| try seen.put(a, try std.fmt.allocPrint(a, "CL{d}", .{g}), {});
+    for (leaves) |l| if ((try seen.getOrPut(a, l)).found_existing) return true;
+    return false;
+}
+
+fn criteriaGraph(cx: proc.ProcCtx, l0: usize, h: History, group: ?usize) diag.Error!bool {
+    // The graph's value axes start at zero (viewmin=0); non-Euclidean
+    // distances can make the statistics negative.
+    for (h.merges) |m| if (m.sprsq < -1e-9) {
+        try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the PsfAndPsTSqPlot of a history with a negative within-cluster increase is not verified against SAS output (STAT-CLUSTER-008)", .{});
+        return false;
+    };
+    return plots.graph(cx, l0, try plots.points(cx.arena, h.merges), group);
+}
+
+fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
+    const a = cx.arena;
+    const session = cx.graphics.?;
+    const order = group orelse 1;
+    if (leaves.len > dendrogram.max_points)
+        return cx.diags.warnStatus(l0, "The MAXPOINTS option value {d} is less than the number of clusters ({d}). This may result in a dendrogram that is difficult to read. The dendrogram will not be displayed. You can use the PLOTS(MAXPOINTS=) option in the PROC CLUSTER statement to change this maximum.", .{ dendrogram.max_points, leaves.len });
+    if (s.id) |ci| if (s.input.ds.columns.items[ci].format) |spec| if (!plainCharFormat(spec))
+        return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram of a formatted ID variable is not implemented (STAT-CLUSTER-008)", .{});
+    // SAS leaves the branch of a blank identifier out of the picture.
+    for (leaves) |l| if (std.mem.trim(u8, l, " ").len == 0)
+        return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram with a blank ID value is not implemented (STAT-CLUSTER-008)", .{});
+    if (try repeatedNode(a, leaves)) {
+        try cx.diags.warnStatus(l0, "The DENDROGRAM will not be drawn because the NODEID values are not unique.", .{});
+        return dendrogram.queue(a, session, order, .Cluster, group, try dendrogram.empty(a));
+    }
+    const t = try tree(a, leaves, s.method, h);
+    const far = dendrogram.farthest(t, 0) orelse return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: a dendrogram without positive, nonmissing cluster heights is not verified against SAS output", .{});
+    try dendrogram.queue(a, session, order, .Cluster, group, try dendrogram.render(a, t, .{ .label = axisLabel(s.method), .leaf = 0 }, far));
+}
+
+/// `$w.` or `$CHARw.`: the formatted value is the stored one.
+fn plainCharFormat(spec: []const u8) bool {
+    if (spec.len < 2 or spec[0] != '$') return false;
+    const rest = if (spec.len > 5 and eq(spec[1..5], "char")) spec[5..] else spec[1..];
+    const width = std.mem.trimEnd(u8, rest, ".");
+    for (width) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
 }
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
@@ -567,7 +650,14 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const ds = s.input.ds;
     const l0 = line(t, 0);
     if (!s.distance) return gap(cx, l0, "coordinate input (a data set that is not TYPE=DISTANCE) is not implemented (STAT-CLUSTER-002)", .{});
-    if (!s.noprint and !s.plots_none and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the default dendrogram under ODS GRAPHICS is not implemented (STAT-CLUSTER-008); use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+    // SAS 9.4: single linkage of distances has no within-cluster sums of
+    // squares; PSEUDO is ignored with this warning.
+    var pseudo = s.pseudo;
+    if (pseudo and s.method == .single) {
+        try cx.diags.warnStatus(l0, "The RMSSTD, RSQUARE, and PSEUDO options apply only if the data are coordinates, or if METHOD=AVERAGE, CENTROID, or WARD is specified.", .{});
+        pseudo = false;
+    }
+    const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
     const groups = try by.checkedSlices(a, ds, s.by_cols, s.by_desc, s.notsorted, cx.diags);
     if (groups.len == 0) return gap(cx, l0, "an input data set without observations is not verified against SAS output", .{});
     try cx.diags.note(l0, "The input data set is a TYPE=DISTANCE data set. For such a data set, the procedure requires that the order of the rows match the order of the variables.", .{});
@@ -577,8 +667,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     if (s.id) |ci| {
         if (ds.columns.items[ci].type == .char) id_width = ds.columns.items[ci].len orelse 8 else return gap(cx, l0, "a numeric ID variable is not verified against SAS output", .{});
     }
+    var before: usize = 0; // rows of the earlier BY groups
     for (groups) |grp| {
         const n = grp.rows.len;
+        defer before += n;
         // p.2509: distances need as many variables as rows; the lower triangle
         // may not contain missing values; the upper triangle is ignored.
         if (n != p) return cx.diags.fail(error.ParseError, l0, "PROC CLUSTER: a TYPE=DISTANCE data set needs as many rows as distance variables ({d} rows, {d} variables)", .{ n, p });
@@ -599,12 +691,24 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }
         const labels = try a.alloc([]const u8, n);
         for (grp.rows, 0..) |row, i| {
-            labels[i] = if (s.id) |ci| std.mem.trimEnd(u8, row[ci].str, " ") else try std.fmt.allocPrint(a, "OB{d}", .{i + 1});
+            labels[i] = if (s.id) |ci| std.mem.trimEnd(u8, row[ci].str, " ") else try std.fmt.allocPrint(a, "OB{d}", .{observation(s.input, before + i)});
             id_width = @max(id_width, labels[i].len);
         }
         const h = try agglomerate(a, s.method, d, f, labels);
         id_width = @max(id_width, std.fmt.count("CL{d}", .{n}));
         try histories.append(a, h);
+        if (graphs) {
+            const leaves = if (s.id != null) labels else blk: {
+                const numbers = try a.alloc([]const u8, n);
+                for (numbers, 0..) |*x, i| x.* = try std.fmt.allocPrint(a, "{d}", .{observation(s.input, before + i)});
+                break :blk numbers;
+            };
+            const group: ?usize = if (s.by_cols.len > 0) histories.items.len else null;
+            // SAS 9.4: single linkage has no pseudo statistics, so no graph.
+            if (pseudo and try criteriaGraph(cx, l0, h, group) and group != null)
+                try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
+            try dendrogramGraph(cx, l0, s, leaves, h, group);
+        }
     }
     if (s.method != .single) try cx.diags.note(l0, "Input distances have been squared.", .{});
     if (!s.noprint) for (groups, histories.items) |grp, h| {
@@ -624,7 +728,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             for (ms) |*m| m.tie = false;
             hh.merges = ms;
         }
-        try render(a, out, s.method, s.pseudo, hh, id_width);
+        try render(a, out, s.method, pseudo, hh, id_width);
         if (cx.listing_titles) |titles| try titles.emitFootnotes(a, out);
     };
     for (histories.items, groups) |h, grp| if (h.ties > 0 and !s.notie) {
@@ -636,6 +740,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 }
 
 test {
+    _ = @import("cluster_plots.zig");
     _ = @import("cluster_tests.zig");
 }
 

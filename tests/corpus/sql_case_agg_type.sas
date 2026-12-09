@@ -32,8 +32,8 @@
    statement in-tree), and this fixture deliberately probes only the SQL
    aggregate form.
 
-   No width is invented for the result column (DOC-SILENT, BUG-sqlcolwidthloss):
-   Len stays the data-derived widest value, unchanged from a computed column. */
+   The width is the CASE's longest result (GAP-charlenunknown): SAS 9.4 M9
+   gives LVL, LO and HI length 2, also with zero rows; MG, MNG 8 and ZC 9. */
 
 data t;
   input g $ x;

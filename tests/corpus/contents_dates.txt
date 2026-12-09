@@ -1,0 +1,13 @@
+keep created=0 modified=0
+ins created=0 modified=1
+upd created=0 modified=1
+del created=0 modified=1
+alt created=0 modified=1
+app created=0 modified=1
+none created=0 modified=1
+sortin created=1 modified=1
+sortout created=1 modified=1
+lab created=0 modified=1
+modi created=0 modified=1
+repl created=1 modified=1
+chg2 created=0 modified=0

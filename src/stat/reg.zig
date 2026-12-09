@@ -116,6 +116,7 @@ fn executePrepared(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec, prepar
     if (prepared) |fits| if (spec.by.len != 0 or fits.len != spec.models.len) return cx.diags.fail(error.ExecError, 0, "PROC REG: inconsistent prepared model results", .{});
     const groups = try @import("by_groups.zig").checkedSlices(cx.arena, spec.ds, spec.by, spec.descending, spec.notsorted, cx.diags);
     if (groups.len == 0) return cx.diags.fail(error.ExecError, 0, "PROC REG: no observations", .{});
+    if (spec.plot_limit) |limit| try @import("reg_plots.zig").check(cx, spec, limit, groups, prepared);
     const estimates = if (spec.outest != null) try @import("reg_outest.zig").Builder.init(cx.arena, spec, cx.diags) else null;
     // STAT-DATASET-007: OUTSSCP= is written by the initial RUN only (SAS 9.4:
     // a later interactive MODEL does not change it).

@@ -243,7 +243,6 @@ fn multivariate(cx: proc.ProcCtx, fits: []const Fit, weights: []const f64, linea
 }
 pub fn compute(cx: proc.ProcCtx, spec: glm.Spec, group: selection.View) diag.Error!Analysis {
     const request = spec.repeated.?;
-    if (!spec.noprint and !spec.plots_none and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: REPEATED graphics are not implemented; specify PLOTS=NONE", .{});
     if (!spec.nouni) return proc.failGap(cx.diags, 0, "PROC GLM: REPEATED individual response output requires MODEL NOUNI until its multivariate listing is implemented", .{});
     if (!spec.intercept or spec.absorb.len > 0 or spec.weight != null or spec.freq != null or spec.random != null or spec.contrasts.len > 0 or spec.test_requests.len > 0 or spec.estimates.len > 0 or spec.lsmeans.len > 0 or spec.means.len > 0 or spec.hov != null) return proc.failGap(cx.diags, 0, "PROC GLM: REPEATED with NOINT, ABSORB, WEIGHT/FREQ, or additional analysis statements is not implemented", .{});
     if (spec.ss1 or spec.ss2 or spec.ss4) return proc.failGap(cx.diags, 0, "PROC GLM: REPEATED requires default or Type III hypotheses", .{});

@@ -1,3 +1,4 @@
+options linesize=max;
 data _null_; file print; put 'Case univ_moments_weight_scale_501'; run;
 data d;input x raw;unit=2**(-501);w=raw*unit;datalines;
 1 1

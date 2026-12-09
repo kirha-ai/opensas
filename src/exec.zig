@@ -283,6 +283,7 @@ pub const Library = struct {
         // Replace an existing member: `data x; … data x; …` re-creates x, and
         // MODIFY commits the edited master back over itself. Without this, put
         // appended a duplicate and find (first match) kept returning the stale one.
+        ds.stamp();
         if (self.slotOf(stripWork(name))) |i| {
             self.sets.items[i] = ds;
             return;
@@ -734,6 +735,11 @@ pub const Executor = struct {
     // overwrite bytes already present on the current line. Null means ordinary
     // append-at-end output; otherwise this is an absolute index into putBuf().
     put_cursor: ?usize = null,
+    /// BUG-datefnshift (PUT line wrapping): the list separator the next written
+    /// item owes, kept back until putCommit knows the item fits the line.
+    put_sep: ?u8 = null,
+    /// While set, PUT writes collect here: `name=value` is ONE item for wrapping.
+    put_unit: ?*std.ArrayList(u8) = null,
     /// GAP-puttrailingat: the buffer whose last line a trailing `@`/`@@` left
     /// open, and whether the last item on it still owes its separator blank.
     /// SAS 9.4 releases the line only at the next PUT without a
@@ -2580,7 +2586,9 @@ pub const Executor = struct {
     /// argument's length; `a||b` the sum; CAT/CATS/CATT/CATX/TRANWRD/REPEAT/
     /// IFC/COALESCEC/QUOTE/VVALUE are 200; BYTE/CHAR/FIRST are 1; PUT with an
     /// explicit width is that width (`put(n,8.2)` 8, `put(id,z3.)` 3,
-    /// `put(s,$5.)` 5, `put(n,date9.)` 9). Descriptor-only: nothing is truncated.
+    /// `put(s,$5.)` 5, `put(n,date9.)` 9), without one the format's default
+    /// width (format.putDefaultWidth); an array element its longest member
+    /// (arrayDescLen). Descriptor-only: nothing is truncated.
     fn exprDescLen(self: *Executor, e: *const ast.Expr) ?usize {
         switch (e.*) {
             .str => |lit| return if (lit.len > 0) lit.len else null,
@@ -2611,15 +2619,35 @@ pub const Executor = struct {
                 if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
                     .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
                     .str => |spec| {
-                        const w = format.parseSpec(spec).w;
-                        return if (w > 0) w else null;
+                        const ps = format.parseSpec(spec);
+                        if (ps.w > 0) return ps.w;
+                        // no width: the format's default one
+                        const src = if (ps.is_char) self.exprDescLen(&c.args[0]) else null;
+                        const w = format.putDefaultWidth(spec, src, false) orelse return null;
+                        return if (w <= pdv_mod.max_char_len) w else null;
                     },
                     else => return null,
                 };
                 return null;
             },
+            .array_ref => |a| return self.arrayDescLen(a),
             else => return null,
         }
+    }
+
+    /// GAP-charlenunknown: `a{i}` (any subscript, `_temporary_` or not) has the
+    /// length of the LONGEST member (members $3 $12 $5 give 12,
+    /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). Null
+    /// when a member's length is unknown, and for `_character_`-style lists.
+    fn arrayDescLen(self: *Executor, a: ast.ArrayRef) ?usize {
+        if (a.special != null) return null;
+        var best: usize = 0;
+        for (a.elements) |e| {
+            const vr = self.pdv.vars.items[self.pdv.indexOf(e) orelse return null];
+            if (vr.type != .char or vr.len == 0) return null;
+            best = @max(best, vr.len);
+        }
+        return if (best > 0) best else null;
     }
 
     /// GH#68: the length of a char variable read by INPUT with an inline width
@@ -2681,6 +2709,12 @@ pub const Executor = struct {
                     const src = a.value.variable;
                     if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
                         try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                } else if (a.value.* == .array_ref and !eqi(a.target, "_infile_") and
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                {
+                    // `y=t{i};` is a copy: later stores truncate too (for example:
+                    // `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
+                    if (self.arrayDescLen(a.value.array_ref)) |L| self.pdv.stampLen(a.target, L);
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
                 {
@@ -8138,6 +8172,7 @@ pub const Executor = struct {
         // the BUG-putfmtblank reading ("a formatted item gets no blank before
         // it") that the older comments in this function still describe.
         var owe_blank = resumed;
+        self.put_sep = null;
         if (self.put_held != null and self.put_held.? == self.putBuf()) {
             self.put_held = null;
             self.put_held_owes = false;
@@ -8165,7 +8200,7 @@ pub const Executor = struct {
                     // BUG-putlistsep: collect the blank a list-style value owes
                     // (Language Reference: Concepts p.621). DLM mode unchanged — literals stay
                     // undelimited there (the fileopts fixtures pin that).
-                    if (owe_blank and !dlm_on) try self.putWriteByte(sep);
+                    if (owe_blank and !dlm_on) self.put_sep = sep;
                     try self.putWriteSlice(lit);
                     need_space = false;
                     owe_blank = false;
@@ -8226,28 +8261,32 @@ pub const Executor = struct {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
                         if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
                             const nm = elements[@as(usize, @intFromFloat(xf)) - 1];
-                            if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
+                            if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
                             // `put a[i]=;` — named output: the label is the RESOLVED
                             // element's own name (a[2] → a2=; array a[3] x y z → y=).
-                            if (ae.named) {
-                                // NOTE-temparraylabel: a _TEMPORARY_ element's PDV name
-                                // is synthesized (`_temp_x_6`) — echoing it leaks an
-                                // internal name. Label with the array-ref form instead
-                                // (x[6]=). ponytail: flat subscript even for multidim
-                                // (x[2,3] → x[6]=); the folded bounds aren't on the item.
-                                if (std.ascii.startsWithIgnoreCase(nm, "_temp_")) {
-                                    try self.putWriteSlice(ae.name);
-                                    try self.putWriteByte('[');
-                                    try self.putWriteSlice(try std.fmt.allocPrint(self.arena, "{d}", .{@as(u64, @intFromFloat(xf))}));
-                                    try self.putWriteByte(']');
-                                } else {
-                                    try self.putWriteSlice(nm);
-                                }
-                                try self.putWriteByte('=');
-                            }
                             const ev_ = self.pdv.get(nm) orelse Value.missing;
                             if (ae.named) {
-                                try self.emitNamedValue(ev_, nm, ae.fmt);
+                                var unit: std.ArrayList(u8) = .empty;
+                                {
+                                    self.put_unit = &unit;
+                                    defer self.put_unit = null;
+                                    // NOTE-temparraylabel: a _TEMPORARY_ element's PDV name
+                                    // is synthesized (`_temp_x_6`) — echoing it leaks an
+                                    // internal name. Label with the array-ref form instead
+                                    // (x[6]=). ponytail: flat subscript even for multidim
+                                    // (x[2,3] → x[6]=); the folded bounds aren't on the item.
+                                    if (std.ascii.startsWithIgnoreCase(nm, "_temp_")) {
+                                        try self.putWriteSlice(ae.name);
+                                        try self.putWriteByte('[');
+                                        try self.putWriteSlice(try std.fmt.allocPrint(self.arena, "{d}", .{@as(u64, @intFromFloat(xf))}));
+                                        try self.putWriteByte(']');
+                                    } else {
+                                        try self.putWriteSlice(nm);
+                                    }
+                                    try self.putWriteByte('=');
+                                    try self.emitNamedValue(ev_, nm, ae.fmt);
+                                }
+                                try self.putWriteSlice(unit.items);
                             } else if (ae.fmt) |f| {
                                 const pa = peelAlign(f);
                                 try self.emitPutValue(ev_, pa.fmt, pa.al);
@@ -8256,7 +8295,7 @@ pub const Executor = struct {
                             owe_blank = ae.named or ae.fmt == null;
                         } // out of range → SAS notes + missing; emit nothing
                     } else for (elements) |nm| {
-                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
+                        if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
                         try self.emitListVariable(self.pdv.get(nm) orelse Value.missing, nm, null, .none);
                         need_space = true;
                         owe_blank = true;
@@ -8266,7 +8305,7 @@ pub const Executor = struct {
                     // `put _page_;` — page eject (form-feed), not a PDV lookup
                     // (BUG-putpage: fell through to missing → printed ".").
                     if (eqi(v.name, "_page_")) {
-                        try self.putWriteByte('\x0c');
+                        try self.putRaw("\x0c"); // takes no column of the new page
                         need_space = false;
                         owe_blank = false;
                         // `put _all_;` / `_numeric_` / `_character_` list every matching PDV
@@ -8286,7 +8325,7 @@ pub const Executor = struct {
                         // (BUG-putfmtblank); an unformatted list item keeps its one
                         // leading blank. (Named output below keeps its separator
                         // unconditionally — SAS spaces `x=` items even formatted.)
-                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
+                        if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
                         // BUG-declaredobjnamevalue: a PUT item is not an
                         // expression, so this read is the one place a bare name
                         // becomes a value WITHOUT passing eval's guard — `put h;`
@@ -8326,28 +8365,34 @@ pub const Executor = struct {
                     } else if (specialPutList(n.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
                     } else {
-                        if (if (dlm_on) need_space else owe_blank) try self.putWriteByte(sep);
-                        // GAP-putnamedcase: the label is the variable's DEFINED
-                        // case, not the reference-site spelling (Language Reference: Concepts p.537's
-                        // log renders `put _n_= … first.state=` as
-                        // `_N_=1 FIRST.State=1`; p.539: `first.x=` → `FIRST.x=1`).
-                        try self.ev.rejectObjectName(n.name); // `put h=;` — see the .variable arm above
-                        try self.putWriteSlice(try self.putNamedLabel(n.name));
-                        try self.putWriteByte('=');
-                        const val = self.pdv.get(n.name) orelse Value.missing;
-                        // explicit `put x= fmt.` wins; else the variable's attached
-                        // FORMAT/ATTRIB format; else default (BUG-putnamedfmt).
-                        const pa = peelAlign(n.fmt);
-                        // BUG-leadingblanks: named output writes the formatted
-                        // value with leading and trailing blanks removed. SAS
-                        // 9.4, y='   2' in $10: `put y= $char10.;`
-                        // is `y=2`, `put y=;` is `y=2`, `put y= $char5. '|';`
-                        // is `y=2 |`; x=5: `put x= 8.;` is `x=5`; w=-3.5:
-                        // `put w= 10.3 '|';` is `w=-3.500 |`.
-                        // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
-                        // is `x=5 |`), and a blank value is one blank
-                        // (`put e= '|';` is `e=  |`).
-                        try self.emitNamedValue(val, n.name, pa.fmt);
+                        if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
+                        var unit: std.ArrayList(u8) = .empty;
+                        {
+                            self.put_unit = &unit;
+                            defer self.put_unit = null;
+                            // GAP-putnamedcase: the label is the variable's DEFINED
+                            // case, not the reference-site spelling (Language Reference: Concepts p.537's
+                            // log renders `put _n_= … first.state=` as
+                            // `_N_=1 FIRST.State=1`; p.539: `first.x=` → `FIRST.x=1`).
+                            try self.ev.rejectObjectName(n.name); // `put h=;` — see the .variable arm above
+                            try self.putWriteSlice(try self.putNamedLabel(n.name));
+                            try self.putWriteByte('=');
+                            const val = self.pdv.get(n.name) orelse Value.missing;
+                            // explicit `put x= fmt.` wins; else the variable's attached
+                            // FORMAT/ATTRIB format; else default (BUG-putnamedfmt).
+                            const pa = peelAlign(n.fmt);
+                            // BUG-leadingblanks: named output writes the formatted
+                            // value with leading and trailing blanks removed. SAS
+                            // 9.4, y='   2' in $10: `put y= $char10.;`
+                            // is `y=2`, `put y=;` is `y=2`, `put y= $char5. '|';`
+                            // is `y=2 |`; x=5: `put x= 8.;` is `x=5`; w=-3.5:
+                            // `put w= 10.3 '|';` is `w=-3.500 |`.
+                            // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
+                            // is `x=5 |`), and a blank value is one blank
+                            // (`put e= '|';` is `e=  |`).
+                            try self.emitNamedValue(val, n.name, pa.fmt);
+                        }
+                        try self.putWriteSlice(unit.items);
                         need_space = true;
                         owe_blank = true; // named output is list-style (spaced like `x` alone)
                     }
@@ -8445,10 +8490,16 @@ pub const Executor = struct {
         };
         if (!match) return;
         const dlm_on = self.put_redirect == null and self.file != null and self.file.?.dlm != null;
-        if (if (dlm_on) need_space.* else owe_blank.*) try self.putWriteByte(self.putSep());
-        try self.putWriteSlice(v.name);
-        try self.putWriteByte('=');
-        try self.appendValue(v.value);
+        if (if (dlm_on) need_space.* else owe_blank.*) self.put_sep = self.putSep();
+        var unit: std.ArrayList(u8) = .empty;
+        {
+            self.put_unit = &unit;
+            defer self.put_unit = null;
+            try self.putWriteSlice(v.name);
+            try self.putWriteByte('=');
+            try self.appendValue(v.value);
+        }
+        try self.putWriteSlice(unit.items);
         need_space.* = true;
         owe_blank.* = true;
     }
@@ -8478,7 +8529,72 @@ pub const Executor = struct {
         try self.putWriteSlice((&c)[0..1]);
     }
 
+    /// Write one PUT item (a literal, a formatted or list value, `name=value`).
     fn putWriteSlice(self: *Executor, s: []const u8) Error!void {
+        if (self.put_unit) |u| return u.appendSlice(self.arena, s);
+        try self.putCommit(s);
+    }
+
+    /// The line length PUT wraps at, or null for no limit. SAS 9.4: the log
+    /// and FILE PRINT use the LINESIZE system option; an external file uses its
+    /// LRECL (FILE or FILENAME, default 32767) and ignores LINESIZE. The
+    /// `_ERROR_` dump is a diagnostic: not wrapped.
+    /// With no OPTIONS LINESIZE= the log and FILE PRINT wrap at 132, the batch
+    /// default (D-036; opensas models batch SAS, D-024). The SAS 9.4 manuals
+    /// available here (Statements Reference, FILE LINESIZE=; Concepts, LINESIZE=
+    /// system option) say only that the system option applies and do not give
+    /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
+    /// ponytail: 132 is a constant, not a per-run-mode table.
+    fn putLineSize(self: *Executor) ?usize {
+        if (self.put_redirect != null) return null;
+        if (self.file) |f| if (!f.print_log) return f.lrecl orelse 32767;
+        return if (io.global_linesize == 0) 132 else io.global_linesize;
+    }
+
+    /// Place one item at the PUT pointer. For list, formatted, named, literal
+    /// and DLM=/DSD output:
+    /// - an item that would end past the line size, with the pointer past
+    ///   column 1, releases the line and starts at column 1 of the next; the
+    ///   separator it owed is dropped;
+    /// - an item longer than a whole line is then cut into line-size pieces
+    ///   (bytes, never inside a UTF-8 character); later items follow the last;
+    /// - `@n`/`+n` beyond the line size acts only when something is written
+    ///   there.
+    fn putCommit(self: *Executor, s: []const u8) Error!void {
+        const sep = self.put_sep;
+        self.put_sep = null;
+        const ls = self.putLineSize() orelse {
+            if (sep) |c| try self.putRaw(&.{c});
+            return self.putRaw(s);
+        };
+        const start = self.curLineStart();
+        const buf = self.putBuf().items;
+        var col = (self.put_cursor orelse buf.len) - start;
+        if (col > 0 and start < buf.len and buf[start] == '\x0c') col -= 1;
+        if (col > 0 and col + @intFromBool(sep != null) + s.len > ls) {
+            try self.putNewline();
+        } else if (sep) |c| try self.putRaw(&.{c});
+        var rest = s;
+        while (rest.len > ls) {
+            const n = utf8Cut(rest, ls);
+            try self.putRaw(rest[0..n]);
+            try self.putNewline();
+            rest = rest[n..];
+        }
+        try self.putRaw(rest);
+    }
+
+    /// The largest cut at or before `n` (< s.len) that does not split a UTF-8
+    /// character; `n` itself when the bytes there are not UTF-8.
+    fn utf8Cut(s: []const u8, n: usize) usize {
+        var i = n;
+        while (i > 0 and n - i < 3 and s[i] & 0xc0 == 0x80) i -= 1;
+        if (i == 0 or i == n) return n;
+        const len = std.unicode.utf8ByteSequenceLength(s[i]) catch return n;
+        return if (i + len > n) i else n;
+    }
+
+    fn putRaw(self: *Executor, s: []const u8) Error!void {
         const pos0 = self.put_cursor orelse {
             try self.putBuf().appendSlice(self.arena, s);
             return;

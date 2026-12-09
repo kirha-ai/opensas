@@ -42,6 +42,7 @@ const diag = @import("diag.zig");
 const Value = @import("value.zig").Value;
 const Dataset = @import("dataset.zig").Dataset;
 const Column = @import("dataset.zig").Column;
+const SortedKey = @import("dataset.zig").SortedKey;
 const Library = @import("exec.zig").Library;
 const Pdv = @import("pdv.zig").Pdv;
 const missingOf = @import("pdv.zig").missingOf;
@@ -217,13 +218,18 @@ const Query = struct {
     group_exprs: []const []const Token = &.{}, // GROUP BY terms (a column or an expression)
     having: ?[]const Token = null, // HAVING <cond> — filter groups after aggregation
     order: []const Order = &.{},
+    order_agg: ?Token = null, // first token of a summary call inside ORDER BY — SAS rejects it (BUG-orderbyagg)
 };
 
 // A pass-through column (select *, select col, even `col as alias`) carries its
 // source column's attached format/informat/label; computed/aggregate columns
 // leave them null (GH#49). These ride into the created table's schema.
 const OutCol = struct { name: []const u8, type: VarType, format: ?[]const u8 = null, informat: ?[]const u8 = null, label: ?[]const u8 = null, len: ?usize = null };
-const Result = struct { cols: []OutCol, rows: [][]Value };
+const Result = struct { cols: []OutCol, rows: [][]Value, sort: ?SortInfo = null };
+
+/// The sort record a table created from a SELECT carries (CONTENTS OUT=
+/// SORTED, SORTEDBY, NODUPKEY): keys by output column name, major first.
+const SortInfo = struct { keys: []const SortedKey, nodupkey: bool = false };
 
 /// Copy a Result's output columns onto a freshly-created dataset, carrying each
 /// pass-through column's attached format/informat/label (GH#49). Used by every
@@ -239,53 +245,83 @@ fn applyItemMods(cols: *std.ArrayList(OutCol), it: Item) void {
     if (it.length) |n| c.len = n;
 }
 
+/// What sqlExprLen sees: the FROM data set and the output columns built so far
+/// (for `calculated alias`).
+const LenCtx = struct {
+    arena: std.mem.Allocator,
+    lib: *Library,
+    ds: *Dataset,
+    prior: []const OutCol,
+    /// inside a scalar subquery: its query; a qualified column must name its
+    /// table or alias (anything else is an outer reference, not modelled)
+    sub: ?*const Query = null,
+    /// the last constant call folded to a blank value
+    blank: bool = false,
+};
+
 /// GAP-charlenunknown: the length SAS 9.4 gives a computed character column,
 /// for the shapes pinned by SAS 9.4 M9 runs; null = not modelled (the column
 /// then carries no length and PROC COMPARE says so). Pinned: a literal is its
-/// own length (an empty one 1); a column its length; `a||b` the sum;
-/// SUBSTR/UPCASE/LOWCASE/STRIP/TRIM/LEFT/RIGHT/COMPRESS/TRANSLATE/PROPCASE/
-/// REVERSE/COMPBL/SCAN take the first argument's length; CAT/CATS/CATT/CATX/
-/// TRANWRD/IFC/QUOTE are 200; COALESCE is its longest argument; PUT and
-/// INPUT with an explicit width are that width (`put(x,5.1)` 5,
-/// `input(c,$2.)` 2); a CASE is its longest result. `prior` holds the output
-/// columns built so far, for `calculated alias`. Never guess a length from
-/// the stored values for another shape: a recorded length truncates, an
-/// unrecorded one only makes COMPARE warn (bit 16). Rule and the other
-/// producers: `copyColAttrs` (src/proc.zig).
-fn sqlExprLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
+/// own length (an empty one 1, 0 as an operand of `||`); a column its length;
+/// `a||b` the sum; SUBSTR/SUBSTRN/UPCASE/LOWCASE/STRIP/TRIM/TRIMN/LEFT/RIGHT/
+/// COMPRESS/TRANSLATE/PROPCASE/REVERSE/COMPBL/SCAN take the first argument's
+/// length; CAT/CATS/CATT/CATX/TRANWRD/IFC/QUOTE are 200; COALESCE is its
+/// longest argument; PUT and INPUT with an explicit width are that width
+/// (`put(x,5.1)` 5, `input(c,$2.)` 2), PUT without one the format's default
+/// width (format.putDefaultWidth); a CASE, nested or not, is its longest
+/// result; a scalar subquery is its one column's length. SAS evaluates
+/// SUBSTR/STRIP/TRIM/COMPRESS/SCAN/COMPBL/REPEAT/CAT*/QUOTE/IFC/COALESCEC on
+/// constants when it compiles the query, and the column is as long as that
+/// value (`cats('CARDIAC',' DISORDERS')` is $16), see sqlConstness. Never
+/// guess a length from the stored values for another shape: a recorded length
+/// truncates, an unrecorded one only makes COMPARE warn (bit 16). Rule and the
+/// other producers: `copyColAttrs` (src/proc.zig).
+fn sqlExprLen(cx: *LenCtx, toks: []const Token) ?usize {
     if (toks.len == 0) return null;
-    // a `||` chain at depth 0: the sum of its operands
+    // a `||` chain at depth 0 (a CASE counts as a level): the sum of its operands
     var depth: usize = 0;
     var start: usize = 0;
     var total: usize = 0;
     var parts: usize = 0;
     for (toks, 0..) |tk, i| {
-        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+        if (tk.tag == .lparen or tkKw(tk, "case")) {
+            depth += 1;
+        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
             if (depth == 0) return null;
             depth -= 1;
         } else if (depth == 0 and tk.tag == .concat) {
-            total += sqlOperandLen(ds, prior, toks[start..i]) orelse return null;
+            total += sqlConcatPartLen(cx, toks[start..i]) orelse return null;
             parts += 1;
             start = i + 1;
         }
     }
     if (depth != 0) return null;
-    if (parts == 0) return sqlOperandLen(ds, prior, toks);
-    total += sqlOperandLen(ds, prior, toks[start..]) orelse return null;
-    return if (total <= pdv_mod.max_char_len) total else null;
+    if (parts == 0) return sqlOperandLen(cx, toks);
+    total += sqlConcatPartLen(cx, toks[start..]) orelse return null;
+    return if (total <= pdv_mod.max_char_len) @max(total, 1) else null;
 }
 
-fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?usize {
+fn sqlConcatPartLen(cx: *LenCtx, toks: []const Token) ?usize {
+    if (toks.len == 1 and toks[0].tag == .string and toks[0].empty_quoted_literal) return 0;
+    cx.blank = false;
+    const n = sqlOperandLen(cx, toks);
+    // a constant call with a blank value adds 0 or 1: not modelled
+    return if (cx.blank) null else n;
+}
+
+fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
     var toks = toks_in;
     if (toks.len == 0) return null;
-    // `( expr )`
+    // `( expr )` or `( select … )`
     if (toks[0].tag == .lparen) {
         if (sqlCloseParen(toks, 0) != toks.len - 1) return null;
-        return sqlExprLen(ds, prior, toks[1 .. toks.len - 1]);
+        const inner = toks[1 .. toks.len - 1];
+        return if (atKw(inner, 0, "select")) sqlSubqueryLen(cx, inner) else sqlExprLen(cx, inner);
     }
-    if (toks.len == 1 and toks[0].tag == .string) return @max(toks[0].text.len, 1);
+    if (toks.len == 1 and toks[0].tag == .string) return if (toks[0].empty_quoted_literal) 1 else @max(toks[0].text.len, 1);
     if (toks[0].tag != .name) return null;
-    if (tkKw(toks[0], "case")) return null; // a CASE inside an expression is not modelled
+    if (tkKw(toks[0], "case"))
+        return if (tkKw(toks[toks.len - 1], "end")) sqlCaseLen(cx, toks[1 .. toks.len - 1]) else null;
     const calc = tkKw(toks[0], "calculated");
     if (calc) toks = toks[1..];
     if (toks.len == 0 or toks[0].tag != .name) return null;
@@ -293,6 +329,12 @@ fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?u
     const is_ref = toks.len == 1 or (toks.len == 3 and toks[1].tag == .dot and toks[2].tag == .name);
     if (is_ref) {
         const nm = toks[toks.len - 1].text;
+        if (cx.sub) |q| {
+            const dot = std.mem.lastIndexOfScalar(u8, toks[0].text, '.');
+            const qual: ?[]const u8 = if (toks.len == 3) toks[0].text else if (dot) |d| toks[0].text[0..d] else null;
+            if (qual) |x| if (!eqi(x, q.table) and !eqi(x, unqualify(q.table)) and !(q.alias != null and eqi(x, q.alias.?))) return null;
+        }
+        const ds = cx.ds;
         if (!calc) {
             const j = if (toks.len == 1) resolveCol(ds, toks[0].text) else blk: {
                 for (ds.columns.items, 0..) |c, cj| {
@@ -309,7 +351,7 @@ fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?u
         if (toks.len != 1) return null;
         // (a computed column's type is settled later, from its first value;
         // its length is recorded only when the expression is character)
-        for (prior) |pc| if (eqi(pc.name, nm)) return pc.len;
+        for (cx.prior) |pc| if (eqi(pc.name, nm)) return pc.len;
         return null;
     }
     // a function call spanning the whole operand
@@ -317,22 +359,21 @@ fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?u
     const fname = toks[0].text;
     const args = toks[2 .. toks.len - 1];
     const first_end = sqlArgEnd(args, 0);
-    inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
-        if (eqi(fname, f)) return sqlExprLen(ds, prior, args[0..first_end]);
-    inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "ifc", "quote" }) |f|
-        if (eqi(fname, f)) {
-            // SAS evaluates a call on constants alone when it compiles the
-            // query, and the column is as long as that value
-            // (`cats('CARDIAC',' DISORDERS')` is $16): not modelled.
-            for (args) |tk| if (tk.tag == .name) return 200;
-            return null;
-        };
+    const cat_family = isOneOf(fname, &.{ "cat", "cats", "catt", "catx", "ifc", "quote" });
+    if (cat_family or isOneOf(fname, &sql_folded)) switch (sqlConstness(cx, args)) {
+        .constant => return sqlFoldedLen(cx, toks),
+        .unknown => return null,
+        .runtime => if (cat_family) return 200,
+    };
+    if (eqi(fname, "tranwrd")) return 200;
+    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan" }))
+        return sqlExprLen(cx, args[0..first_end]);
     if (eqi(fname, "coalesce")) {
         var best: usize = 0;
         var a0: usize = 0;
         while (a0 <= args.len) {
             const e = sqlArgEnd(args, a0);
-            best = @max(best, sqlExprLen(ds, prior, args[a0..e]) orelse return null);
+            best = @max(best, sqlExprLen(cx, args[a0..e]) orelse return null);
             if (e >= args.len) break;
             a0 = e + 1;
         }
@@ -343,8 +384,10 @@ fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?u
         // the format is `[$]name[w].[d]`, lexed as name/number/dot/dollar tokens
         const ft = args[first_end + 1 ..];
         if (ft.len == 0 or sqlArgEnd(ft, 0) != ft.len) return null;
-        if (!is_put and ft[0].tag != .dollar) return null; // a numeric informat makes a number
+        const is_char = ft[0].tag == .dollar;
+        if (!is_put and !is_char) return null; // a numeric informat makes a number
         var w: usize = 0;
+        var name: []const u8 = "";
         for (ft) |tk| switch (tk.tag) {
             .dollar => {},
             .dot => break,
@@ -359,34 +402,115 @@ fn sqlOperandLen(ds: *Dataset, prior: []const OutCol, toks_in: []const Token) ?u
                 while (e > 0 and std.ascii.isDigit(tk.text[e - 1])) e -= 1;
                 if (e == 0) return null;
                 w = if (e < tk.text.len) (std.fmt.parseInt(usize, tk.text[e..], 10) catch return null) else 0;
+                name = tk.text;
             },
             else => return null,
         };
+        if (w == 0 and is_put) { // no width: the format's default one
+            const spec = std.fmt.allocPrint(cx.arena, "{s}{s}.", .{ if (is_char) "$" else "", name }) catch return null;
+            const src = if (is_char) sqlExprLen(cx, args[0..first_end]) else null;
+            w = format.putDefaultWidth(spec, src, true) orelse return null;
+        }
         return if (w > 0 and w <= pdv_mod.max_char_len) w else null;
     }
     return null;
 }
 
+/// Calls SAS folds on constant arguments, apart from the CAT family.
+const sql_folded = [_][]const u8{ "substr", "strip", "trim", "compress", "scan", "compbl", "repeat", "coalescec", "byte" };
+
+fn isOneOf(name: []const u8, list: []const []const u8) bool {
+    for (list) |x| if (eqi(name, x)) return true;
+    return false;
+}
+
+/// Are a call's arguments constants SAS folds? `runtime`: no (a column, `||`,
+/// CASE, or a call SAS leaves to run time: `cats(trimn('a'))` is 200);
+/// `unknown`: a function not pinned either way.
+fn sqlConstness(cx: *LenCtx, args: []const Token) enum { constant, runtime, unknown } {
+    var unknown = false;
+    for (args, 0..) |tk, i| {
+        if (tk.tag == .concat) return .runtime;
+        if (tk.tag != .name) continue;
+        if (tkKw(tk, "case") or tkKw(tk, "calculated") or tkKw(tk, "select")) return .runtime;
+        if (i + 1 < args.len and args[i + 1].tag == .lparen) {
+            if (isOneOf(tk.text, &.{ "coalesce", "tranwrd", "trimn", "substrn", "symget", "rand" })) return .runtime;
+            if (!isOneOf(tk.text, &sql_folded) and !isOneOf(tk.text, &.{ "cat", "cats", "catt", "catx", "ifc", "quote", "upcase", "lowcase", "translate", "propcase", "reverse", "left", "right", "put", "input" })) unknown = true;
+            continue;
+        }
+        if (resolveCol(cx.ds, tk.text) != null) return .runtime;
+        for (cx.prior) |pc| if (eqi(pc.name, tk.text)) return .runtime;
+        // the name of a format: `…, date9.)` or `…, $char.)`
+        if (i > 0 and (args[i - 1].tag == .comma or args[i - 1].tag == .dollar) and i + 1 < args.len and args[i + 1].tag == .dot and (i + 2 == args.len or args[i + 2].tag != .name)) continue;
+        // a qualified column `t.c`
+        if (std.mem.indexOfScalar(u8, tk.text, '.') != null or (i + 2 < args.len and args[i + 1].tag == .dot)) return .runtime;
+        unknown = true;
+    }
+    return if (unknown) .unknown else .constant;
+}
+
+/// The length of a call on constants: that of its value, at least 1.
+fn sqlFoldedLen(cx: *LenCtx, toks: []const Token) ?usize {
+    // diagnostics of this evaluation are dropped: the rows' own one reports
+    var scratch = diag.Diagnostics.init(cx.arena);
+    const v = evalConst(cx.arena, &scratch, toks) catch return null;
+    if (v != .str or scratch.hasErrors() or v.str.len > pdv_mod.max_char_len) return null;
+    cx.blank = std.mem.trimEnd(u8, v.str, " ").len == 0;
+    return @max(v.str.len, 1);
+}
+
+/// A scalar subquery `(select item from table …)`: the item's length in its own
+/// table (a `length=` there does not change it and is left
+/// unrecorded here, as are joins, set operators and inline views).
+fn sqlSubqueryLen(cx: *LenCtx, toks: []const Token) ?usize {
+    var depth: usize = 0;
+    for (toks) |tk| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            depth -|= 1;
+        } else if (depth == 0 and (tkKw(tk, "union") or tkKw(tk, "except") or tkKw(tk, "intersect") or tkKw(tk, "outer"))) return null;
+    }
+    const q = cx.arena.create(Query) catch return null;
+    q.* = parseQuery(cx.arena, toks) catch {
+        g_into_err = null;
+        return null;
+    };
+    if (q.star or q.items.len != 1 or q.joins.len != 0 or q.from_sub != null or q.into.len != 0) return null;
+    // data set options keep the lengths, except that RENAME= moves a name
+    if (q.from_opts) |opts| for (opts) |tk| if (tkKw(tk, "rename")) return null;
+    const it = q.items[0];
+    if (it.is_star or it.length != null) return null;
+    var inner: LenCtx = .{ .arena = cx.arena, .lib = cx.lib, .ds = cx.lib.find(q.table) orelse return null, .prior = &.{}, .sub = q };
+    if (it.case_toks) |ct| return sqlCaseLen(&inner, ct);
+    if (it.expr_toks) |et| return sqlExprLen(&inner, et);
+    if (it.agg) |f| {
+        if (f != .min and f != .max) return null;
+        if (it.agg_arg) |at| return sqlExprLen(&inner, at);
+    }
+    const j = resolveCol(inner.ds, it.col orelse return null) orelse return null;
+    const c = inner.ds.columns.items[j];
+    return if (c.type == .char) c.len else null;
+}
+
 /// A CASE body (the tokens between `case` and `end`): the longest THEN/ELSE
-/// result (every one must be known).
-fn sqlCaseLen(ds: *Dataset, prior: []const OutCol, toks: []const Token) ?usize {
+/// result (every one must be known). A nested CASE is part of its result.
+fn sqlCaseLen(cx: *LenCtx, toks: []const Token) ?usize {
     var best: ?usize = null;
     var depth: usize = 0;
     var res_start: ?usize = null;
     for (toks, 0..) |tk, i| {
-        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+        if (tk.tag == .lparen or tkKw(tk, "case")) {
+            depth += 1;
+        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
             if (depth == 0) return null;
             depth -= 1;
         }
-        if (tk.tag != .name) continue;
-        if (tkKw(tk, "case")) return null; // a nested CASE is not modelled
-        if (depth != 0) continue;
+        if (tk.tag != .name or depth != 0) continue;
         if (tkKw(tk, "when") or tkKw(tk, "else")) {
-            if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(ds, prior, toks[rs..i]) orelse return null);
+            if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(cx, toks[rs..i]) orelse return null);
             res_start = if (tkKw(tk, "else")) i + 1 else null;
         } else if (tkKw(tk, "then")) res_start = i + 1;
     }
-    if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(ds, prior, toks[rs..]) orelse return null);
+    if (res_start) |rs| best = @max(best orelse 0, sqlExprLen(cx, toks[rs..]) orelse return null);
     return best;
 }
 
@@ -416,19 +540,19 @@ fn sqlArgEnd(toks: []const Token, from: usize) usize {
 /// Record the SAS length of the computed column just appended to `cols`
 /// (sqlExprLen); a pass-through column already has its source length, and an
 /// explicit `length=` (applyItemMods, run next) overrides.
-fn setComputedLen(cols: *std.ArrayList(OutCol), ds: *Dataset, it: Item) void {
+fn setComputedLen(arena: std.mem.Allocator, lib: *Library, cols: *std.ArrayList(OutCol), ds: *Dataset, it: Item) void {
     if (cols.items.len == 0) return;
     const c = &cols.items[cols.items.len - 1];
     if (c.len != null) return;
-    const prior = cols.items[0 .. cols.items.len - 1];
+    var cx: LenCtx = .{ .arena = arena, .lib = lib, .ds = ds, .prior = cols.items[0 .. cols.items.len - 1] };
     if (it.case_toks) |ct| {
-        c.len = sqlCaseLen(ds, prior, ct);
+        c.len = sqlCaseLen(&cx, ct);
     } else if (it.expr_toks) |et| {
-        c.len = sqlExprLen(ds, prior, et);
+        c.len = sqlExprLen(&cx, et);
     } else if (it.agg == .min or it.agg == .max) {
         // MIN/MAX of a character argument keeps the argument's length
         if (it.agg_arg) |at| {
-            c.len = sqlExprLen(ds, prior, at);
+            c.len = sqlExprLen(&cx, at);
         } else if (it.col) |cn| if (resolveCol(ds, cn)) |j| {
             if (ds.columns.items[j].type == .char) c.len = ds.columns.items[j].len;
         };
@@ -1094,19 +1218,23 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
     if (tkKw(stmt[0], "insert")) {
         const before = sqlTargetRows(lib, stmt);
         try runInsert(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt) -| before; // rows added
     }
     if (tkKw(stmt[0], "delete")) {
         const before = sqlTargetRows(lib, stmt);
         try runDelete(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return before -| sqlTargetRows(lib, stmt); // rows removed
     }
     if (tkKw(stmt[0], "update")) {
         try runUpdate(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt); // best-effort: rows in the table
     }
     if (tkKw(stmt[0], "alter")) {
         try runAlter(arena, lib, diags, stmt);
+        touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt);
     }
     unsupported("PROC SQL: unsupported statement");
@@ -1334,6 +1462,12 @@ fn sqlTargetRows(lib: *Library, stmt: []const Token) usize {
     return if (lib.find(n)) |d| d.rows.items.len else 0;
 }
 
+/// CONTENTS MODATE: the table a statement changed in place.
+fn touchTarget(lib: *Library, stmt: []const Token) void {
+    const n = sqlTargetName(stmt) orelse return;
+    if (lib.find(n)) |d| d.touch();
+}
+
 /// `CREATE TABLE n AS <select>` (rows from a query) or `CREATE TABLE n (col type
 /// …)` (empty table with a declared schema; char/varchar → char, else numeric).
 fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
@@ -1366,7 +1500,7 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         ds.* = Dataset.init(arena, name);
         try addResultCols(diags, ds, res.cols); // GH#49: carry attached formats
         for (res.rows) |row| try ds.appendRow(row);
-        if (out_opts) |ot| try io.applyDatasetOptions(arena, ds, ot, diags, false);
+        try recordSort(ds, res.sort, out_opts, diags);
         try lib.put(name, ds);
         return;
     }
@@ -1769,6 +1903,14 @@ fn runInsert(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     const ds = lib.find(name) orelse {
         unsupported("PROC SQL: INSERT target not found");
         return;
+    };
+    // A table that gained rows is no longer marked sorted,
+    // even when they arrive in order; an INSERT of no rows leaves the mark.
+    const rows_before = ds.rows.items.len;
+    defer if (ds.rows.items.len > rows_before) {
+        ds.sorted_by = null;
+        ds.sorted_nodupkey = false;
+        ds.sorted_noduprec = false;
     };
     var cols: std.ArrayList([]const u8) = .empty;
     if (atTag(stmt, i, .lparen)) {
@@ -2564,7 +2706,13 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                     } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "asc") or tkKw(tk, "desc"))) break;
                 }
                 const span = toks[start..i];
-                if (span.len > 0) try ords.append(arena, classifyOrder(q, span));
+                if (span.len > 0) {
+                    // A summary function anywhere in an ORDER BY term
+                    // is an ERROR, whether or not the SELECT list has the same aggregate
+                    // (BUG-orderbyagg). Recorded here, reported when the query runs.
+                    if (q.order_agg == null and exprHasAgg(span)) q.order_agg = span[0];
+                    try ords.append(arena, classifyOrder(span));
+                }
                 // trailing ASC/DESC applies to the just-parsed term, then the comma
                 if (i < toks.len and tkKw(toks[i], "desc")) {
                     if (ords.items.len > 0) ords.items[ords.items.len - 1].desc = true;
@@ -2582,23 +2730,13 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
 /// ASC/DESC) into an `Order`: a positional `<n>`, a `case … end`, a matched
 /// `agg(col|*)`, a bare column, or (the general case) an arbitrary expression
 /// evaluated per output row at sort time — BUG-sqlorderexpr.
-fn classifyOrder(q: Query, span: []const Token) Order {
+fn classifyOrder(span: []const Token) Order {
     if (span.len == 1 and span[0].tag == .number) {
         // ORDER BY <n> — the n-th SELECT column (1-based) — BUG-orderbypos
         const n = std.fmt.parseInt(usize, span[0].text, 10) catch 0;
         return .{ .idx = if (n > 0) n - 1 else null };
     }
     if (isPureCase(span)) return .{ .case_toks = span[1 .. span.len - 1] }; // BUG-ordercase
-    if (isPureAgg(span) and aggOf(span[0].text) != null) {
-        // ORDER BY <agg(col|*)> — match it to a SELECT item — BUG-orderbyagg.
-        // Only the simple `agg(*)` / `agg(col)` forms match; a compound arg falls
-        // through to the per-row expression path below.
-        const arg = span[2 .. span.len - 1];
-        if (arg.len == 1 and arg[0].tag == .star)
-            return .{ .idx = matchAggItem(q.items, aggOf(span[0].text).?, true, "") };
-        if (arg.len == 1 and arg[0].tag == .name)
-            return .{ .idx = matchAggItem(q.items, aggOf(span[0].text).?, false, arg[0].text) };
-    }
     if (span.len == 1 and span[0].tag == .name) return .{ .col = span[0].text };
     return .{ .expr_toks = span };
 }
@@ -3055,6 +3193,13 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
     for (low_ops.items, 1..) |op, ti| result = try combineSetOp(arena, result.?, terms.items[ti], op);
     var out = result orelse return null;
     try orderRows(arena, diags, &out, final_order, null, null); // BUG-unionorder: order the combined result
+    // GAP-sysinfometa: only a chain of UNION ALL is pinned for the sort record
+    out.sort = null;
+    const union_all = for (split.ops) |op| {
+        if (op.kind != .union_ or !op.all) break false;
+    } else true;
+    if (union_all and !(g_opts.sortseq_ling orelse io.global_sortseq_linguistic))
+        out.sort = sortInfo(try orderKeys(arena, .{}, out.cols, final_order), false);
     applyLens(&out);
     g_select_rows = out.rows.len;
     return out;
@@ -3682,6 +3827,12 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // F7 FEEDBACK: capture the star-expanded statement for runStmt to echo.
     if (g_opts.feedback) g_feedback = try feedbackEcho(arena, ds, q);
 
+    // SAS rejects a summary function in ORDER BY (BUG-orderbyagg).
+    if (q.order_agg) |tk| {
+        try diags.report(.err, tk.line, "Summary functions are restricted to the SELECT and HAVING clauses only.", .{});
+        return null;
+    }
+
     // A WHERE name matching nothing must fail loud, not bind to missing and
     // silently return 0 rows (BUG-sqlwhereunknown / BUG-sqlwherecalcagg).
     if (!(try validateWhereCols(diags, ds, q))) return null;
@@ -3795,8 +3946,173 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         try execRemerge(arena, lib, ds, diags, q, kept.items)
     else
         try execGrouped(arena, lib, ds, diags, q, kept.items);
-    if (q.distinct) res.rows = try dedupRows(arena, res.rows);
+    if (q.distinct) res.rows = try dedupRows(arena, res.rows) else res.sort = try querySort(arena, lib, ds, q, res, has_agg);
     return res;
+}
+
+/// The output column one ORDER BY term sorts by: `.constant` (a literal SELECT
+/// item, which SAS leaves out of the sort record) or `.none` (an expression,
+/// a CASE, or a column that is not selected — SAS's record stops there).
+const OrderCol = union(enum) { key: usize, constant, none };
+
+fn orderCol(q: Query, cols: []const OutCol, o: Order) OrderCol {
+    if (o.case_toks != null) return .none;
+    var name = o.col;
+    var idx = o.idx;
+    if (o.expr_toks) |et| {
+        if (et.len == 3 and et[0].tag == .lparen and et[1].tag == .name and et[2].tag == .rparen) name = et[1].text else if (et.len == 2 and tkKw(et[0], "calculated") and et[1].tag == .name) name = et[1].text else return .none;
+    }
+    if (idx == null and name.len > 0) {
+        const qualified = unqualify(name).len != name.len;
+        // `a.x` names the item that selects exactly it; in a single-table
+        // query the qualifier is redundant.
+        if (qualified) for (q.items, 0..) |it, k| {
+            if (it.col != null and it.agg == null and eqi(it.col.?, name)) idx = idx orelse k;
+        };
+        if (idx == null and (!qualified or q.joins.len == 0)) {
+            const bare = unqualify(name);
+            for (cols, 0..) |c, k| if (eqi(c.name, bare)) {
+                idx = k;
+                break;
+            };
+            // a source column selected under an alias
+            if (idx == null) for (q.items, 0..) |it, k| {
+                if (it.col != null and it.agg == null and eqi(unqualify(it.col.?), bare)) idx = idx orelse k;
+            };
+        }
+    }
+    const k = idx orelse return .none;
+    if (k >= cols.len) return .none;
+    if (k < q.items.len) if (q.items[k].expr_toks) |et| {
+        if (et.len == 1 and (et[0].tag == .number or et[0].tag == .string)) return .constant;
+    };
+    return .{ .key = k };
+}
+
+fn hasKey(keys: []const SortedKey, name: []const u8) bool {
+    for (keys) |k| if (eqi(k.name, name)) return true;
+    return false;
+}
+
+/// The ORDER BY list as a sort record: the leading terms that are output
+/// columns, repeats and constants left out.
+fn orderKeys(arena: std.mem.Allocator, q: Query, cols: []const OutCol, order: []const Order) ![]const SortedKey {
+    var keys: std.ArrayList(SortedKey) = .empty;
+    for (order) |o| switch (orderCol(q, cols, o)) {
+        .none => break,
+        .constant => {},
+        .key => |k| if (!hasKey(keys.items, cols[k].name)) try keys.append(arena, .{ .name = cols[k].name, .desc = o.desc }),
+    };
+    return keys.items;
+}
+
+/// GAP-sysinfometa: what SAS 9.4 records for a table made from one SELECT
+/// without DISTINCT (CONTENTS OUT=):
+/// * ORDER BY — its leading output columns (`orderKeys`);
+/// * GROUP BY — the selected group columns in GROUP BY order; NODUPKEY when the
+///   query only summarizes and every group term is selected. An ORDER BY that
+///   leads with the same keys keeps that record, one that uses a non-group
+///   column replaces it; any other reordering of the group keys is not pinned;
+/// * neither — a single sorted input table hands on its own keys, as far as
+///   they are selected; ORDER BY on a leading part of them keeps them all.
+/// Unpinned shapes record nothing (SELECT DISTINCT and the de-duplicating set
+/// operators among them: the row order there differs from SAS).
+/// Check: tests/corpus/sql_sortedby.sas.
+fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, res: Result, has_agg: bool) !?SortInfo {
+    if (g_opts.sortseq_ling orelse io.global_sortseq_linguistic) return null; // COLLATE= not modelled
+    const cols = res.cols;
+    if (q.group_exprs.len > 0) {
+        var keys: std.ArrayList(SortedKey) = .empty;
+        var all = true;
+        for (q.group_exprs) |g| {
+            if (g.len != 1 or (g[0].tag != .name and g[0].tag != .number)) {
+                all = false;
+                break;
+            }
+            const o: Order = if (g[0].tag == .number) classifyOrder(g) else .{ .col = g[0].text };
+            const k = switch (orderCol(q, cols, o)) {
+                .key => |k| k,
+                else => {
+                    all = false;
+                    break;
+                },
+            };
+            // by name, only a plain selected column is pinned
+            if (g[0].tag == .name and k < q.items.len and (q.items[k].col == null or q.items[k].agg != null)) {
+                all = false;
+                break;
+            }
+            if (!hasKey(keys.items, cols[k].name)) try keys.append(arena, .{ .name = cols[k].name, .desc = false });
+        }
+        const summary = has_agg and !try hasDetailCol(arena, q, ds);
+        if (q.order.len > 0) {
+            const ord = try orderKeys(arena, q, cols, q.order);
+            if (!summary) return sortInfo(ord, false);
+            var lead = ord.len <= keys.items.len;
+            var other = false;
+            for (ord, 0..) |o, i| {
+                if (!hasKey(keys.items, o.name)) other = true;
+                if (lead and (o.desc or !eqi(o.name, keys.items[i].name))) lead = false;
+            }
+            if (other) return sortInfo(ord, false);
+            if (!lead or ord.len == 0) return null;
+        }
+        return sortInfo(keys.items, summary and all);
+    }
+    // the input's own sort record, mapped onto the output columns
+    var from: std.ArrayList(SortedKey) = .empty;
+    if (!has_agg and q.joins.len == 0 and q.from_sub == null) if (lib.find(q.table)) |src| if (src.sorted_by) |sk| {
+        var old: std.ArrayList([]const u8) = .empty;
+        var new: std.ArrayList([]const u8) = .empty;
+        if (q.from_opts) |ot| try io.extractRenames(arena, ot, &old, &new);
+        if (old.items.len == 0) for (sk) |key| {
+            const k = for (cols, 0..) |_, k| {
+                const source: ?[]const u8 = if (q.star) cols[k].name else if (k < q.items.len and q.items[k].agg == null) q.items[k].col else null;
+                if (source) |c| if (eqi(unqualify(c), key.name)) break k;
+            } else break;
+            try from.append(arena, .{ .name = cols[k].name, .desc = key.desc });
+        };
+    };
+    if (q.order.len == 0) return sortInfo(from.items, false);
+    const ord = try orderKeys(arena, q, cols, q.order);
+    if (ord.len > 0 and ord.len <= from.items.len) {
+        for (ord, from.items[0..ord.len]) |a, b| {
+            if (a.desc != b.desc or !eqi(a.name, b.name)) break;
+        } else return sortInfo(from.items, false);
+    }
+    return sortInfo(ord, false);
+}
+
+fn sortInfo(keys: []const SortedKey, nodupkey: bool) ?SortInfo {
+    return if (keys.len == 0) null else .{ .keys = keys, .nodupkey = nodupkey };
+}
+
+/// Put a SELECT's sort record on the table created from it, before that
+/// table's own data set options: a RENAME= key follows the new name and the
+/// record stops at the first key KEEP=/DROP= removes.
+fn recordSort(ds: *Dataset, sort: ?SortInfo, out_opts: ?[]const Token, diags: *diag.Diagnostics) !void {
+    const info = sort orelse {
+        if (out_opts) |ot| try io.applyDatasetOptions(ds.arena, ds, ot, diags, false);
+        return;
+    };
+    var old: std.ArrayList([]const u8) = .empty;
+    var new: std.ArrayList([]const u8) = .empty;
+    if (out_opts) |ot| {
+        try io.extractRenames(ds.arena, ot, &old, &new);
+        try io.applyDatasetOptions(ds.arena, ds, ot, diags, false);
+    }
+    var keys: std.ArrayList(SortedKey) = .empty;
+    for (info.keys) |k| {
+        var name = k.name;
+        for (old.items, new.items) |o, n| if (eqi(o, k.name)) {
+            name = n;
+        };
+        const j = ds.indexOf(name) orelse break;
+        try keys.append(ds.arena, .{ .name = ds.columns.items[j].name, .desc = k.desc });
+    }
+    if (keys.items.len == 0) return;
+    ds.sorted_by = keys.items;
+    ds.sorted_nodupkey = info.nodupkey and keys.items.len == info.keys.len;
 }
 
 /// Hash + eql context for a row tuple → membership set (PERF-sqldistinct). eql
@@ -5546,7 +5862,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             (if (rows.items[0][k] == .num) .num else .char)
         else if (it.case_toks) |ct| caseResultType(ct) else .num;
         try cols.append(arena, if (src) |s| passCol(names[k], s) else .{ .name = names[k], .type = ty });
-        setComputedLen(&cols, ds, it);
+        setComputedLen(arena, lib, &cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -6207,7 +6523,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const sc = ds.columns.items[j]; // GH#49: a grouped pass-through column keeps its source format
             try cols.append(arena, passCol(it.alias orelse unqualify(it.col.?), sc));
         }
-        setComputedLen(&cols, ds, it);
+        setComputedLen(arena, lib, &cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -6304,12 +6620,16 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const key = try arena.alloc(Value, q.order.len);
             for (q.order, 0..) |o, oi| {
                 if (o.case_toks != null and has_rows) try loadForEval(&pdv, ds, ds.row(reps.items[gi]));
-                key[oi] = if (o.case_toks) |ct|
-                    (evalCase(arena, lib, diags, &ev, try substituteAggs(arena, diags, ds, if (hasSubquery(ct))
+                // SELECT output columns (aliases) are visible to the CASE, bare or via
+                // CALCULATED aliases are allowed; an aggregate itself is rejected at parse.
+                if (o.case_toks != null) for (cols.items, cells) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
+                key[oi] = if (o.case_toks) |ct0| blk2: {
+                    const ct = try removeCalculated(arena, ct0);
+                    break :blk2 (evalCase(arena, lib, diags, &ev, try substituteAggs(arena, diags, ds, if (hasSubquery(ct))
                         try substituteSubqueries(arena, lib, diags, ct, if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null)
                     else
-                        ct, grp), if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null) catch Value.missing)
-                else if (o.idx) |ci|
+                        ct, grp), if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null) catch Value.missing);
+                } else if (o.idx) |ci|
                     (if (ci < cells.len) cells[ci] else Value.missing)
                 else nm: {
                     for (cols.items, 0..) |c, ci| if (eqi(c.name, unqualify(o.col))) break :nm cells[ci];
@@ -6424,7 +6744,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             const sc = ds.columns.items[j];
             try cols.append(arena, passCol(it.alias orelse unqualify(it.col.?), sc));
         }
-        setComputedLen(&cols, ds, it);
+        setComputedLen(arena, lib, &cols, ds, it);
         applyItemMods(&cols, it);
     }
 
@@ -7029,16 +7349,6 @@ fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
         // column matches what the DATA step would print (BUG-sqlbestfmt).
         else try format.bestNum(arena, x),
     };
-}
-
-/// Index of the SELECT item computing `f(col|*)`, so `ORDER BY <agg>` can reuse the
-/// already-computed output column (BUG-orderbyagg). Null if no item matches.
-fn matchAggItem(items: []const Item, f: AggFn, star: bool, col: []const u8) ?usize {
-    for (items, 0..) |it, k| {
-        if (it.agg != f or it.agg_star != star) continue;
-        if (star or (it.col != null and eqi(it.col.?, col))) return k;
-    }
-    return null;
 }
 
 fn aggOf(text: []const u8) ?AggFn {
@@ -8697,7 +9007,7 @@ test "cross / implicit / 3+-table joins + unqualified cols (SQL-joinmore)" {
     try t.expectEqual(@as(f64, 300), j4.row(1)[j4.indexOf("y").?].num);
 }
 
-test "ORDER BY a CASE containing an aggregate, grouped (BUG-ordercaseagg)" {
+test "ORDER BY a CASE over a CALCULATED summary alias, grouped (BUG-ordercaseagg); a direct aggregate is rejected (BUG-orderbyagg)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -8717,13 +9027,20 @@ test "ORDER BY a CASE containing an aggregate, grouped (BUG-ordercaseagg)" {
 
     try runSql(a, &lib, &diags,
         "proc sql; create table o as select g, sum(v) as s from d group by g " ++
-        "order by case when sum(v) >= 50 then 0 else 1 end, g; quit;");
+        "order by case when calculated s >= 50 then 0 else 1 end, g; quit;");
     const o = lib.find("o").?;
     try t.expectEqual(@as(usize, 3), o.rowCount());
     const gc = o.indexOf("g").?;
     try t.expectEqualStrings("b", o.row(0)[gc].str);
     try t.expectEqualStrings("c", o.row(1)[gc].str);
     try t.expectEqualStrings("a", o.row(2)[gc].str);
+
+    // the same CASE written with the aggregate itself is a SAS ERROR
+    var dbad = diag.Diagnostics.init(a);
+    runSql(a, &lib, &dbad, "proc sql; create table o2 as select g, sum(v) as s from d group by g " ++
+        "order by case when sum(v) >= 50 then 0 else 1 end, g; quit;") catch {};
+    try t.expect(dbad.hasErrors());
+    try t.expect(lib.find("o2") == null);
 }
 
 test "scalar subquery in a grouped SELECT list (BUG-sqlscalargroup)" {
@@ -8963,7 +9280,7 @@ test "CASE expr, HAVING on an alias, and ORDER BY after UNION (SQLFIX3)" {
     try t.expectEqual(@as(f64, 4), uo.row(3)[0].num);
 }
 
-test "ORDER BY position and ORDER BY a direct aggregate (SQLORDER)" {
+test "ORDER BY position and ORDER BY an aggregate alias (SQLORDER)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -8985,13 +9302,16 @@ test "ORDER BY position and ORDER BY a direct aggregate (SQLORDER)" {
     try t.expectEqual(@as(f64, 30), p.row(2)[1].num);
     try t.expectEqualStrings("a", p.row(0)[0].str);
 
-    // ORDER BY count(*) directly (not via alias)
+    // ORDER BY count(*) directly is a SAS ERROR (BUG-orderbyagg); the alias works
     const e = try a.create(Dataset);
     e.* = Dataset.init(a, "e");
     _ = try e.addColumn("dept", .char);
     for ([_][]const u8{ "sales", "sales", "hr", "it", "it", "it" }) |s| try e.appendRow(&.{.{ .str = s }});
     try lib.put("e", e);
-    try runSql(a, &lib, &diags, "proc sql; create table q as select dept, count(*) as n from e group by dept order by count(*); quit;");
+    var dbad = diag.Diagnostics.init(a);
+    runSql(a, &lib, &dbad, "proc sql; create table q0 as select dept, count(*) as n from e group by dept order by count(*); quit;") catch {};
+    try t.expect(dbad.hasErrors());
+    try runSql(a, &lib, &diags, "proc sql; create table q as select dept, count(*) as n from e group by dept order by n; quit;");
     const q = lib.find("q").?;
     try t.expectEqual(@as(f64, 1), q.row(0)[q.indexOf("n").?].num); // hr
     try t.expectEqual(@as(f64, 3), q.row(2)[q.indexOf("n").?].num); // it
@@ -11218,4 +11538,65 @@ test "GH#64 ISS-sqlintomod: per-target INTO shapes, padding, invalid and unsuppo
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "differ in digit count") != null);
     try t.expect(lib.macroVar("u1") == null);
     diag.resetGap();
+}
+
+test "BUG-orderbyagg: a summary function in ORDER BY is rejected like SAS 9.4; alias/position/multi-arg stay legal" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "t");
+    _ = try d.addColumn("g", .char);
+    _ = try d.addColumn("x", .num);
+    _ = try d.addColumn("y", .num);
+    for ([_]struct { g: []const u8, x: f64, y: f64 }{ .{ .g = "a", .x = 1, .y = 5 }, .{ .g = "b", .x = 3, .y = 1 } }) |r|
+        try d.appendRow(&.{ strV(r.g), numV(r.x), numV(r.y) });
+    try lib.put("t", d);
+
+    // Each expression must produce the same summary-function error.
+    const bad = [_][]const u8{
+        "select g, sum(x) as s from t group by g order by sum(x)",
+        "select g, count(*) as n from t group by g order by count(*)",
+        "select g from t group by g order by sum(x)",
+        "select g, sum(x) as s from t group by g having sum(x) > 1 order by sum(x)",
+        "select g, x from t order by sum(x)",
+        "select g, sum(x) as s from t group by g order by sum(x) + 1",
+        "select g from t group by g order by max(x) - min(x)",
+        "select g, count(distinct x) as n from t group by g order by count(distinct x)",
+        "select g, sum(x) as s from t group by g order by case when sum(x) > 1 then 0 else 1 end",
+        "select g, sum(x) as s from t group by g order by abs(sum(x))",
+        "select g, sum(x) as s from t group by g order by sum(y)",
+    };
+    for (bad) |q| {
+        var dg = diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "proc sql; create table r as {s}; quit;", .{q});
+        runSql(a, &lib, &dg, src) catch {};
+        try t.expect(dg.hasErrors());
+        try t.expect(lib.find("r") == null);
+        var found = false;
+        for (dg.list.items) |m|
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, "Summary functions are restricted to the SELECT and HAVING clauses only.") != null) {
+                found = true;
+            };
+        try t.expect(found);
+    }
+
+    // legal on SAS: alias, CALCULATED alias, position, expression of an alias, and
+    // a MULTI-argument sum/mean (the per-row DATA-step function, not a summary)
+    const good = [_][]const u8{
+        "select g, sum(x) as s from t group by g order by s",
+        "select g, sum(x) as s from t group by g order by calculated s",
+        "select g, sum(x) as s from t group by g order by 2",
+        "select g, sum(x) as s from t group by g order by s + 1",
+        "select g, x from t order by sum(x, y)",
+        "select g, x from t order by mean(x, y)",
+    };
+    for (good, 0..) |q, gi| {
+        var dg = diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "proc sql; create table ok{d} as {s}; quit;", .{ gi, q });
+        try runSql(a, &lib, &dg, src);
+        try t.expect(!dg.hasErrors());
+        try t.expect(lib.find(try std.fmt.allocPrint(a, "ok{d}", .{gi})) != null);
+    }
 }

@@ -96,7 +96,7 @@ pub fn main(init: std.process.Init) !void {
     try w.writeAll(out.items);
     try w.flush();
 
-    if (diags.count() > 0) std.debug.print("{s}", .{try diags.render()});
+    std.debug.print("{s}", .{try diags.takePending()}); // what no %PUT line flushed
 
     const rc = processExitCode(&diags);
     if (rc != 0) std.process.exit(rc);
@@ -527,14 +527,15 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
             ctx.glm_session = null; // and retained GLM state
             // GH#68: every DATA/PROC step starts by resetting &SYSINFO to 0
             // (SAS 9.4: it reads 0 after any step following a PROC COMPARE,
-            // and survives global statements); PROC COMPARE then sets it.
-            // ponytail: SAS resets when the step's first statement is read, so
-            // an `&sysinfo` written INSIDE the next step's own text resolves to
-            // 0 there; here that text was already expanded with the COMPARE
-            // value. The divergence can only read a difference SAS would hide,
-            // never hide one.
+            // and survives global statements); PROC COMPARE then sets it. This
+            // is the run-time value (SYMGET, the next chunk's macro text); the
+            // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
-            const step_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
+            const bound_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
+            const step_toks = try sas.parser.mergeWhereAugments(a, bound_toks, ctx.diags) orelse {
+                try ctx.diags.note(0, step_halt_note, .{});
+                continue;
+            };
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
             if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
@@ -1597,7 +1598,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
             } else if (eqi(t.text, "yearcutoff")) {
                 // `options yearcutoff=<n>;` — wire the shared YEARCUTOFF span
                 // (BUG-yearcutoffstmt: parsed then DROPPED → 2-digit years kept
-                // the 1926 default = silent wrong dates). Fail LOUD on garbage.
+                // the default span = silent wrong dates). Fail LOUD on garbage.
                 const v = if (i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
                     std.fmt.parseInt(i64, toks[i + 2].text, 10) catch null
                 else
@@ -1662,13 +1663,14 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 }
             } else if (eqi(t.text, "linesize") or eqi(t.text, "pagesize") or eqi(t.text, "ls") or eqi(t.text, "ps")) {
                 // `options linesize=N pagesize=N;` (GAP-listingwidth) — captured
-                // and validated; listing procs do NOT wrap/paginate to them yet
-                // (accepted, not an error). Fail LOUD on garbage like OBS=.
+                // and validated. PUT wraps at LINESIZE (exec.putLineSize); some
+                // listings read it, none paginate to PAGESIZE. Fail LOUD on
+                // garbage like OBS=.
                 const is_ls = eqi(t.text, "linesize") or eqi(t.text, "ls");
                 const v: ?usize = if (i + 2 < toks.len and toks[i + 1].tag == .eq) switch (toks[i + 2].tag) {
                     .number => std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null,
-                    // SAS 9.4 System Options: Reference, PAGESIZE=.
-                    .name => if (!is_ls and eqi(toks[i + 2].text, "max")) 32767 else if (!is_ls and eqi(toks[i + 2].text, "min")) 15 else null,
+                    // SAS 9.4 System Options: Reference, LINESIZE=/PAGESIZE=.
+                    .name => if (eqi(toks[i + 2].text, "max")) (if (is_ls) 256 else 32767) else if (eqi(toks[i + 2].text, "min")) (if (is_ls) 64 else 15) else null,
                     else => null,
                 } else null;
                 if (v) |n| {
@@ -2196,8 +2198,9 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // were parsed and silently IGNORED (the audit probe) — a typo'd
                 // `lrelc=100` vanished. Enumerate (SAS 9.4 FILENAME statement,
                 // DISK device) and end in a real else:
-                //   LRECL=<n>      — INERT: the infile reader takes full lines of
-                //     any length (same reasoning as INFILE lrecl=, GH#64 ISS-infilelrecl).
+                //   LRECL=<n>      — the line length PUT wraps at when the
+                //     fileref is a FILE destination; INERT for INFILE, whose
+                //     reader takes full lines of any length (GH#64 ISS-infilelrecl).
                 //   TERMSTR=CRLF|CR|LF|NL — INERT: the reader splits on \n and
                 //     trims \r (io.zig readLines), so every terminator variant
                 //     reads byte-identically.
@@ -2211,7 +2214,10 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                     if (t.tag == .name and k + 2 < toks.len and toks[k + 1].tag == .eq) {
                         const v = toks[k + 2];
                         if (eqi(t.text, "lrecl") and v.tag == .number) {
-                            k += 3; // INERT, per the header comment
+                            for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+                                f.lrecl = v.text;
+                            };
+                            k += 3;
                         } else if (eqi(t.text, "termstr") and v.tag == .name and
                             (eqi(v.text, "crlf") or eqi(v.text, "cr") or eqi(v.text, "lf") or eqi(v.text, "nl")))
                         {
@@ -2265,7 +2271,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
 // Session-wide, like the global OBS=/MISSING= state: paths are token slices
 // (program-lifetime), so no allocation. ponytail: fixed 64 slots — a program
 // declaring more filerefs errors loud rather than silently dropping one.
-const Fileref = struct { name: []const u8, path: []const u8 };
+const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null };
 const max_filerefs = 64;
 var filerefs: [max_filerefs]Fileref = undefined;
 var fileref_count: usize = 0;
@@ -2274,6 +2280,7 @@ fn registerFileref(diags: *sas.diag.Diagnostics, line: usize, name: []const u8, 
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) { // re-declaration re-binds
         if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
         f.path = path;
+        f.lrecl = null;
         return;
     };
     if (fileref_count == max_filerefs) {
@@ -2337,7 +2344,10 @@ fn findFileref(name: []const u8) ?[]const u8 {
 
 fn registerFilerefReadTime(name: []const u8, path: []const u8) void {
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
-        if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
+        if (!std.mem.eql(u8, f.path, path)) {
+            releaseTemporaryFilename(f.path);
+            f.lrecl = null;
+        }
         f.path = path;
         return;
     };
@@ -2540,15 +2550,29 @@ fn isMarginOption(name: []const u8) bool {
 /// original slice, no copy.
 fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
     if (fileref_count == 0) return body;
-    var patched: ?[]Token = null;
+    var patched: std.ArrayList(Token) = .empty;
+    var done: usize = 0; // body tokens already copied into `patched`
     for (body, 0..) |t, i| {
         if (t.tag != .name or !(eqi(t.text, "infile") or eqi(t.text, "file"))) continue;
         if (i + 1 >= body.len or body[i + 1].tag != .name) continue;
-        const path = findFileref(body[i + 1].text) orelse continue;
-        if (patched == null) patched = try a.dupe(Token, body);
-        patched.?[i + 1] = .{ .tag = .string, .text = path, .line = body[i + 1].line };
+        const ref = for (filerefs[0..fileref_count]) |f| {
+            if (eqi(f.name, body[i + 1].text)) break f;
+        } else continue;
+        const line = body[i + 1].line;
+        try patched.appendSlice(a, body[done .. i + 1]);
+        try patched.append(a, .{ .tag = .string, .text = ref.path, .line = line });
+        // The FILENAME LRECL= rides along as a FILE option, ahead of the
+        // statement's own options so an explicit FILE LRECL= wins.
+        if (ref.lrecl) |n| if (eqi(t.text, "file")) try patched.appendSlice(a, &.{
+            .{ .tag = .name, .text = "lrecl", .line = line },
+            .{ .tag = .eq, .text = "=", .line = line },
+            .{ .tag = .number, .text = n, .line = line },
+        });
+        done = i + 2;
     }
-    return patched orelse body;
+    if (done == 0) return body;
+    try patched.appendSlice(a, body[done..]);
+    return patched.items;
 }
 
 fn startsWithI(text: []const u8, prefix: []const u8) bool {
@@ -2778,6 +2802,14 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     // silent row loss BUG-modifybynomatch (§4 of audit-errhaltclass) exists to
     // prevent — that site reports `.err` and continues on purpose.
     const stopped = diags.hasStepErrors() and ex.modify_names == null;
+    // CONTENTS CRDATE: MODIFY rewrites the master in place, so it keeps the
+    // creation date and only MODATE moves.
+    if (ex.modify_names) |m| if (m.len > 0) if (lib.find(m[0])) |master| {
+        if (std.ascii.eqlIgnoreCase(m[0], name)) ds.crdate = master.crdate;
+        for (extras, xds) |x, xd| if (std.ascii.eqlIgnoreCase(m[0], x.name)) {
+            xd.crdate = master.crdate;
+        };
+    };
     var created: std.ArrayList([]const u8) = .empty;
     for (extras, 0..) |x, i| if (try commitOut(a, lib, diags, x.name, xds[i], stopped) and stopped) try created.append(a, x.name);
     if (!eqi(name, "_null_")) if (try commitOut(a, lib, diags, name, ds, stopped) and stopped) try created.append(a, name);
@@ -6121,8 +6153,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     // (SAS 9.4 reference): `%put x=%sysfunc(abs(1,2));` then a DATA step → the
     // step RAN ("stepran y=1"), rc 2. The hard step error dispatch recorded is
     // downgraded to recoverable at the boundary, so the syntax-check gate stays
-    // open. The %PUT line itself is suppressed by NOTE-puttevalpartial (its own
-    // resolution recorded the ERROR) — pre-existing, unchanged here.
+    // open.
     out.clearRetainingCapacity();
     var d2 = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d2,
@@ -7201,11 +7232,11 @@ test "BUG-macrointerleave: intra-body CALL SYMPUT feeds the SAME body's later %d
 }
 
 test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAME step's date literals (flush before tokenize)" {
-    defer sas.format.setYearCutoff(1926); // run-scoped global: restore the SAS default for later tests
+    defer sas.format.setYearCutoff(1940); // run-scoped global: restore the SAS default for later tests
     // The probe: within ONE step the '…'d LITERAL and the exec-time INFORMAT
     // read must agree. Before the fix the literal was lexed during this blob's
     // tokenize — before the segment loop dispatched the OPTIONS statement — so
-    // it windowed under the PRIOR 1926 span (49 → 1949) while the informat
+    // it windowed under the PRIOR default span (49 → 1949) while the informat
     // (running later) saw 1950 (49 → 2049): one step, two windows. Real SAS
     // windows both under 1950 (lrcon pp.141-142: YEARCUTOFF governs how the
     // data step reads two-digit years, whichever surface reads them).
@@ -7221,7 +7252,7 @@ test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAM
     );
 
     // Control: with NO option in play the default span is untouched — the same
-    // literal still reads 1949 (1926-2025), so the fix moved only what the
+    // literal still reads 1949 (1940-2039), so the fix moved only what the
     // option itself moves.
     try expectRun(
         "data _null_;\n  y=year('26oct49'd);\n  put y=;\nrun;\n",
@@ -8874,12 +8905,7 @@ test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
         "proc reg data=d; model y=x; run; quit;",
         "proc glm data=d; class g; model y=g; run; quit;",
         "proc ttest data=d; class g; var y; run;",
-        "proc lifetest data=d; time t; run;",
-        "proc factor data=d; var x y z w; run;",
-        "proc princomp data=d; var x y z; run;",
         "proc pls data=d; model y=x z w; run;",
-        "proc hpreg data=d; model y=x z; run;",
-        "proc varclus data=d; var x y z w; run;",
     }) |step| {
         var listings: [2][]const u8 = undefined;
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -8897,6 +8923,220 @@ test "D-035 a missing default graph keeps the listing and later steps, exit 2" {
         }
         errdefer std.debug.print("{s}\n", .{step});
         try std.testing.expectEqualStrings(listings[0], listings[1]);
+    }
+    sas.diag.resetGap();
+}
+
+test "GAP-defaultgraphs steps for which SAS draws no default graph exit 0 under ODS GRAPHICS ON" {
+    const data =
+        \\data d; do i = 1 to 48; g = mod(i, 2); h = mod(int(i/2), 3); k = mod(int(i/6), 2);
+        \\x = mod(i*7, 11) + i/10; y = mod(i*5, 13) + i/7; z = mod(i*3, 17) + x/3; w = i + mod(i, 4);
+        \\c = mod(i*3, 5); output; end; run;
+        \\proc corr data=d noprint outp=pc; var y x z; run;
+        \\proc corr data=d noprint cov outp=pv(type=cov); var y x z; run;
+        \\proc reg data=d noprint outsscp=ps; model y=x z; run; quit;
+        \\
+    ;
+    const after =
+        \\
+        \\proc print data=d(obs=1); var w; run;
+    ;
+    // One step per procedure checks default graph handling.
+    const quiet = [_][]const u8{
+        "proc hpreg data=d; model y=x z; run;",
+        "options linesize=160;\nproc glmselect data=d; model y=x / selection=none; run;",
+        "proc glmselect data=d; effect s=spline(x); model y=s / selection=none; run;",
+        "proc factor data=d; var x y z w; run;",
+        "proc gampl data=d seed=1; model y=param(x z); run;",
+        "proc hpgenselect data=d; model c=x z / dist=poisson; run;",
+        "proc reg data=pc; model y=x z; run; quit;",
+        "proc reg data=pv; model y=x z; run; quit;",
+        "proc reg data=ps; model y=x z; run; quit;",
+        "proc glm data=d; class g h k; model y=g h k; run; quit;",
+    };
+    // NLMIXED and HPQUANTSELECT have no complete fit yet: their steps that end
+    // in a SAS user error must stay rc 1, which a graph warning would turn into 2.
+    const user_error = [_][]const u8{
+        "data m; set d; if i = 3 then h = .; run;\nproc nlmixed data=m; eta=b0+b1*x+u; model y~normal(eta,s2); random u~normal(0,v) subject=h; run;",
+        "data m; set d; y = .; run;\nproc hpquantselect data=m; model y=x; run;",
+    };
+    // Shapes next to those where SAS draws: the warning (rc 2) stays.
+    const drawn = [_][]const u8{
+        "proc reg data=d; model y=x z; run; quit;",
+        "proc glm data=d; class g h k; model y=g h; run; quit;",
+        "proc glm data=d; class g h k; model y=g h k; means g; run; quit;",
+        "proc glm data=d; class g h k; model y=g h k; lsmeans g; run; quit;",
+    };
+    // A graph asked for by name stays an error.
+    const named = [_][]const u8{
+        "proc factor data=d plots=scree; var x y z w; run;",
+        "proc glmselect data=d plots=all; model y=x z w; run;",
+        "proc gampl data=d plots seed=1; model y=param(x z); run;",
+        "proc glm data=d plots=all; class g h k; model y=g h k; run; quit;",
+        "proc reg data=pc plots=residualbypredicted; model y=x z; run; quit;",
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const []const u8{ &quiet, &drawn, &named, &user_error }, 0..) |steps, group| for (steps) |step| {
+        var listings: [2][]const u8 = undefined;
+        for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, 0..) |ods, i| {
+            if (group == 2 and i == 0) continue;
+            var d = sas.diag.Diagnostics.init(a);
+            var out: std.ArrayList(u8) = .empty;
+            var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+            try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, data, step, after }), &svgs);
+            listings[i] = out.items;
+            errdefer std.debug.print("{s}\n{s}\n", .{ step, d.render() catch "" });
+            try std.testing.expectEqual(group >= 2, d.hasErrors());
+            const code: u8 = if (group == 3) 1 else if (group == 2 or (group == 1 and i == 1)) 2 else 0;
+            try std.testing.expectEqual(code, processExitCode(&d));
+        }
+        errdefer std.debug.print("{s}\n", .{step});
+        if (group != 2) try std.testing.expectEqualStrings(listings[0], listings[1]);
+    };
+    sas.diag.resetGap();
+}
+
+test "GAP-regplotsglobal PROC REG PLOTS global options and the MAXPOINTS= cutoff" {
+    const data =
+        \\ods graphics on;
+        \\data d; do i = 1 to 24; x = mod(i*7, 11) + i/10; z = mod(i*3, 17) + x/3;
+        \\y = mod(i*5, 13) + i/7; output; end; run;
+        \\
+    ;
+    // Check default graphs, warnings and failures for each option combination.
+    const Case = struct { header: []const u8, model: []const u8 = "y=x", code: u8, log: []const u8 = "" };
+    const most = "Most ODS graphics with more than 10 points have been suppressed. Use the PLOTS(MAXPOINTS= ) option in the PROC REG statement to change or override the cutoff.";
+    const missing = "default ODS graphics are not implemented";
+    const drawn = "graphical output is not implemented";
+    const cases = [_]Case{
+        // Nothing left to draw.
+        .{ .header = "plots(only maxpoints=10)=residualbypredicted", .code = 0, .log = most },
+        .{ .header = "plots(label modellabel unpack useall stats=(aic default) only maxpoints=10)", .code = 0, .log = most },
+        .{ .header = "plots(maxpoints=10 25)=residualbypredicted", .model = "y=x z", .code = 0, .log = "ODS graphics with more than 10 points" },
+        .{ .header = "plots(only)", .code = 0 },
+        .{ .header = "plots(maxpoints=10)=none", .code = 0 },
+        .{ .header = "plots(maxpoints=10)=residualbypredicted noprint", .code = 0, .log = "ODS Graphics are not produced when you specify the NOPRINT option" },
+        // SAS still draws the residual and fit heat maps (D-035).
+        .{ .header = "plots(maxpoints=10)=residualbypredicted", .code = 2, .log = most },
+        .{ .header = "plots(maxpoints=10)=(residualbypredicted predictions(x=x))", .code = 2, .log = missing },
+        .{ .header = "plots(maxpoints=23)", .code = 2, .log = missing },
+        // Within the cutoff the requested plot is drawn by SAS: a gap.
+        .{ .header = "plots(maxpoints=24)=residualbypredicted", .code = 2, .log = drawn },
+        .{ .header = "plots(maxpoints=none)=residualbypredicted", .code = 2, .log = drawn },
+        .{ .header = "plots(only)=residualbypredicted", .code = 2, .log = drawn },
+        .{ .header = "plots(maxpoints=10)=diagnostics", .code = 2, .log = "this PLOTS request is not implemented" },
+        // User errors.
+        .{ .header = "plots(maxpoints=0)=residualbypredicted", .code = 1, .log = "less than the minimum allowed value of 1" },
+        .{ .header = "plots(bogus)=residualbypredicted", .code = 1, .log = "syntax error" },
+        .{ .header = "plots(stats=bogus)", .code = 1, .log = "syntax error" },
+        .{ .header = "plots(maxpoints=10)=predictions(x=nosuch)", .code = 1, .log = "Variable NOSUCH not found." },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (cases) |c| {
+        var d = sas.diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+        const step = try std.fmt.allocPrint(a, "proc reg data=d {s}; model {s}; run; quit;", .{ c.header, c.model });
+        try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ data, step }), &svgs);
+        const log = try d.render();
+        errdefer std.debug.print("{s}\n{s}\n", .{ step, log });
+        try std.testing.expectEqual(c.code, processExitCode(&d));
+        try std.testing.expect(std.mem.indexOf(u8, log, c.log) != null);
+        const printed = c.code == 0 and std.mem.indexOf(u8, c.header, "noprint") == null;
+        if (printed or std.mem.eql(u8, c.log, most) or std.mem.eql(u8, c.log, missing))
+            try std.testing.expect(std.mem.indexOf(u8, out.items, "Parameter Estimates") != null);
+        try std.testing.expectEqual(@as(usize, 0), svgs.items.len);
+    }
+    sas.diag.resetGap();
+}
+
+test "GAP-defaultgraphaudit procedures report the default graphs SAS draws, and only those" {
+    const data =
+        \\data d; do i = 1 to 48; g = mod(i, 2); h = mod(int(i/2), 3); k = mod(int(i/6), 2);
+        \\x = mod(i*7, 11) + i/10; v = mod(i*3, 17) + i/9; u = mod(i*11, 19) + i/8;
+        \\y = 2 + x/2 + mod(i*5, 13)/3 + g; q = mod(i*5, 7); c = ifc(g = 0, 'a', 'b'); output; end; run;
+        \\data m; set d; if i = 3 then y = .; run;
+        \\
+    ;
+    const after =
+        \\
+        \\proc print data=d(obs=1); var x; run;
+    ;
+    // Check which model shapes produce default graphs.
+    const drawn = [_][]const u8{
+        "proc surveyreg data=d; model y=x; run;",
+        "proc surveyreg data=d; class g; model y=g x; run;",
+        "proc surveymeans data=d; var y; run;",
+        "proc loess data=d; model q=v / smooth=0.6; run;",
+        "proc robustreg data=d; model y=x; run;",
+        "proc quantreg data=d algorithm=simplex ci=none; model y=x; run;",
+        "proc transreg data=m; model identity(y)=identity(x) class(c / zero=none); run;",
+        "proc mixed data=d; class g h; model y=g|h; slice g*h / sliceby=h diff; run;",
+        "proc glm data=d; model y=x v; run; quit;",
+        "proc glm data=d; class g h; model y=g; run; quit;",
+        "proc glm data=d; class g h; model y=g h; means g; run; quit;",
+        "proc glm data=d; class g; model y=g x; run; quit;",
+        "data t; input count f; n = 5; datalines;\n0 213\n1 128\n2 37\n3 18\n4 3\n5 1\n;\nrun;\nproc fmm data=t noitprint; model count/n = / k=2; freq f; run;",
+    };
+    const quiet = [_][]const u8{
+        "proc surveyreg data=d; model y=x v; run;",
+        "proc surveyreg data=d; class g; model y=g; run;",
+        "proc surveymeans data=d; class g; var g; run;",
+        "proc mixed data=d; class g h; model y=g|h; slice g*h / sliceby=h; run;",
+        "proc hpmixed data=d nofit; class g h; model y=g; random h; run;",
+        "proc genmod data=d; class g; model y=x g; run;",
+        "proc transreg data=m; model identity(y)=class(c / zero=none); run;",
+        "proc rsreg data=d; model y=x v; run;",
+        "proc glm data=d; model y=x v u; run; quit;",
+        "proc glm data=d; class g; model y=g x v; run; quit;",
+        "proc glm data=d; class g h; model y=g h x v; run; quit;",
+        "proc glm data=d; class g; model y x v=g / nouni; repeated t 3; run; quit;",
+        "proc anova data=d; class g; model y=g / nouni; run; quit;",
+        "data t; input count f; n = 5; datalines;\n0 213\n1 128\n2 37\n3 18\n4 3\n5 1\n;\nrun;\nproc fmm data=t noitprint; model count/n = / k=1; freq f; run;",
+    };
+    // HPLMIXED has no complete fit yet; its step is a gap either way, and SAS
+    // draws no graph, so nothing about graphs is reported.
+    const incomplete = [_][]const u8{
+        "data r; do s = 1 to 6; do t = 1 to 4; y = s + t*(1 + mod(s, 3)) + mod(s*t, 5)/3; output; end; end; run;\nproc hplmixed data=r; class s; model y=t; random intercept t / subject=s type=un; performance nthreads=1; run;",
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const []const u8{ &quiet, &drawn, &incomplete }, 0..) |steps, group| for (steps) |step| {
+        var listings: [2][]const u8 = undefined;
+        for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, 0..) |ods, i| {
+            var d = sas.diag.Diagnostics.init(a);
+            var out: std.ArrayList(u8) = .empty;
+            var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+            try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, data, step, after }), &svgs);
+            listings[i] = out.items;
+            errdefer std.debug.print("{s}\n{s}\n", .{ step, d.render() catch "" });
+            try std.testing.expectEqual(group == 2, d.hasErrors());
+            try std.testing.expectEqual(@as(u8, if (group == 2 or (group == 1 and i == 1)) 2 else 0), processExitCode(&d));
+            if (group != 1) try std.testing.expect(std.mem.indexOf(u8, try d.render(), "under ODS GRAPHICS") == null);
+        }
+        errdefer std.debug.print("{s}\n", .{step});
+        // Natively drawn graphs may add listing notes; a quiet step may not.
+        if (group != 1) try std.testing.expectEqualStrings(listings[0], listings[1]);
+    };
+    // PSMATCH warns about unmatched units on these rows (rc 1 by itself).
+    const matched =
+        \\data pt; do id = 1 to 100; gender = mod(id, 2); age = 30 + mod(id*7, 45) + sin(id)/3;
+        \\bmi = 20 + mod(id, 12) + cos(id*2)/5; drug = (mod(id*13, 7) + (age > 50) > 4); output; end; run;
+        \\proc psmatch data=pt region=cs; class drug gender; psmodel drug(treated='1')=gender age bmi;
+        \\match method=greedy distance=lps; assess lps var=(age); run;
+    ;
+    for ([_][]const u8{ "ods graphics off;\n", "ods graphics on;\n" }, [_]u8{ 1, 2 }) |ods, code| {
+        var d = sas.diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+        try interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ ods, matched }), &svgs);
+        errdefer std.debug.print("{s}\n", .{d.render() catch ""});
+        try std.testing.expectEqual(code, processExitCode(&d));
     }
     sas.diag.resetGap();
 }

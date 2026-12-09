@@ -1,0 +1,28 @@
+# corpus assertions
+row 5 b e 2 3283 . 0.0195
+row 3 a CL5 3 124 147 0.2051
+row 1 CL2 d 6 . 28.9 1.6419
+stderr-count 1 Insufficient data to produce 'Stat.Cluster.Graphics.PsfAndPsTSqPlot' Graph.
+stderr-count 2 WARNING
+svg-count 7
+svg-has 1 data-kind="psfandpstsq"
+svg-has 1 >Criteria for the Number of Clusters</title>
+svg-has 1 >Pseudo F</text>
+svg-has 1 >Pseudo T-Squared</text>
+svg-has 1 >Number of Clusters</text>
+svg-has 1 data-panel="psf" data-points="4"
+svg-has 1 data-panel="pstsq" data-points="2"
+svg-has 1 data-panel="psf" data-clusters="5" data-value="3283.416
+svg-has 1 data-panel="psf" data-clusters="4" data-value="874.977
+svg-has 1 data-panel="psf" data-clusters="3" data-value="123.990
+svg-has 1 data-panel="psf" data-clusters="2" data-value="28.885
+svg-has 1 data-panel="pstsq" data-clusters="3" data-value="147"
+svg-has 1 data-panel="pstsq" data-clusters="2" data-value="27.527
+svg-count-text 1 6 class="point"
+svg-has 2 data-kind="dendrogram"
+svg-has 3 data-kind="dendrogram"
+svg-has 4 data-panel="psf" data-clusters="2" data-value="27"
+svg-has 4 data-panel="pstsq" data-points="0"
+svg-has 5 data-kind="dendrogram"
+svg-has 6 data-kind="dendrogram"
+svg-has 7 data-kind="dendrogram"

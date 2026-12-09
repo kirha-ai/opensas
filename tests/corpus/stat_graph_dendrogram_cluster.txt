@@ -1,0 +1,21 @@
+# corpus assertions
+row 5 b e 2 0.0195
+row 1 CL2 d 6 1.6419
+stderr-count 0 WARNING
+svg-count 4
+svg-has 1 data-kind="dendrogram"
+svg-count-text 1 10 class="branch"
+svg-count-text 1 1 data-position="0">a</text>
+svg-count-text 1 1 data-position="1">b</text>
+svg-count-text 1 1 data-position="2">e</text>
+svg-count-text 1 1 data-position="3">c</text>
+svg-count-text 1 1 data-position="4">f</text>
+svg-count-text 1 1 data-position="5">d</text>
+svg-has 1 >Average Distance Between Clusters</text>
+svg-has 1 data-to="1.64
+svg-has 2 >Semi-Partial R-Squared</text>
+svg-has 2 data-to="0.87
+svg-has 3 data-position="0">1</text>
+svg-has 3 >Minimum Distance Between Clusters</text>
+svg-has 4 data-position="0">4</text>
+svg-has 4 data-position="2">6</text>

@@ -1304,6 +1304,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try cx.lib.put(s.out.?, d);
         try cx.diags.note(0, "The data set {s} has {d} observations and {d} variables.", .{ try upperName(a, s.out.?), d.rows.items.len, d.columns.items.len });
     }
+    // (S154 Table 101.11): ASSESS draws the
+    // standardized mean differences plot by default.
+    if (s.assess and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC PSMATCH: the default standardized mean differences plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
 }
 
 test {

@@ -116,8 +116,15 @@ pub const ProcInput = struct { ds: *Dataset, srcobs: ?[]const usize = null };
 /// position in the input dataset, not its index among the printed rows.
 /// `srcobs` is null when nothing filtered (Obs = 1..n, byte-identical).
 pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diags: *diag.Diagnostics) diag.Error!ProcInput {
-    const opts = dataOptionToks(toks);
-    const wstmt = try whereStmtToks(arena, toks);
+    return procInputWith(arena, ds, dataOptionToks(toks), try whereStmtToks(arena, toks), diags, false);
+}
+
+/// `procInputObs` over explicit data set option and WHERE statement tokens.
+/// `strict` (PROC APPEND DATA=, PROC COMPARE BASE=/COMPARE=)
+/// keeps what a PROC input otherwise drops: option warnings, the "never been
+/// referenced" error, and the data set label, which a label= option replaces;
+/// and where= sees only the names keep=/drop=/rename= leave.
+fn procInputWith(arena: std.mem.Allocator, ds: *Dataset, opts: []const Token, wstmt: ?[]const Token, diags: *diag.Diagnostics, strict: bool) diag.Error!ProcInput {
     if (opts.len == 0 and wstmt == null and !io.globalObsActive()) return .{ .ds = ds };
     const copy = try dupDataset(arena, ds);
     copy.ds_type = ds.ds_type; // STAT-DATASET-001: the filtered copy keeps the member's TYPE=
@@ -134,7 +141,26 @@ pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token,
     // applyDatasetOptionsObs, BUG-whereobsorder; mirrors the DATA-step
     // finishResolve, BUG-wherestmtobsorder).
     var srcobs: ?[]const usize = null;
-    if (opts.len > 0)
+    if (strict) {
+        copy.label = ds.label;
+        var i: usize = 0;
+        while (i < opts.len) {
+            const o = dsoptKey(opts, i) orelse {
+                i += 1;
+                continue;
+            };
+            if (eqi(o.key, "label") and atTag(opts, i + 2, .string)) {
+                const txt = std.mem.trimEnd(u8, opts[i + 2].text, " ");
+                copy.label = if (txt.len == 0) null else txt;
+            }
+            i = o.end;
+        }
+        const split = try splitWhereOpts(arena, opts);
+        for ([_][]const Token{ split.rest, split.where }) |part| {
+            if (part.len > 0 and !hasErr(&optdiags))
+                try io.applyDatasetOptionsObs(arena, copy, part, &optdiags, true, true, &srcobs, &.{});
+        }
+    } else if (opts.len > 0)
         try io.applyDatasetOptionsObs(arena, copy, opts, &optdiags, true, true, &srcobs, &.{});
     // BUG-procwhereoptswallow: a where= dataset OPTION whose predicate fails to
     // parse or names an unknown variable records an `.err` into `optdiags` — and
@@ -147,10 +173,10 @@ pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token,
     // ponytail: message-text filter — the only other `.err` this sink can hold;
     // a severity/sink split in io.zig would touch exec.zig's paths for no gain.
     for (optdiags.list.items) |d|
-        if (d.severity == .err and std.mem.indexOf(u8, d.message, "never been referenced") == null) {
+        if (d.severity == .err and (strict or std.mem.indexOf(u8, d.message, "never been referenced") == null)) {
             try diags.report(.err, d.line, "{s}", .{d.message});
             return error.ParseError;
-        };
+        } else if (strict) try diags.report(d.severity, d.line, "{s}", .{d.message});
     // WHERE STATEMENT (BUG-procwherestmtsilent): a malformed predicate must fail
     // LOUD and ABORT the step, never silently run on the full table. io.applyWhere
     // records the parse error but swallows the Zig error, so we route it through
@@ -565,6 +591,12 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     }
 
     // CONTENTS OUT= reports the sort (SORTED, SORTEDBY, NODUPKEY, NODUPREC).
+    // A sort in place replaces the member, so its dates start again.
+    if (target == src) {
+        target.crdate = null;
+        target.modate = null;
+        target.stamp();
+    }
     {
         const sk = try arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
         for (keys.items, sk) |k, *d| d.* = .{ .name = target.columns.items[k.idx].name, .desc = k.desc };
@@ -697,6 +729,7 @@ const default_stats = [_]StatKind{ .n, .mean, .std, .min, .max };
 const Stats = struct {
     n: usize,
     sumw: f64 = std.math.nan(f64), // Σ wᵢ (== n unweighted); stderr/t/probt/lclm/uclm divide by this, not n (BUG-meanswstderr)
+    se_ok: bool = true, // PROC MEANS/SUMMARY: STDERR/T/PROBT/LCLM/UCLM are missing unless VARDEF=DF
     mean: f64,
     std: f64,
     min: f64,
@@ -879,21 +912,21 @@ fn isMeansGapOption(kw: []const u8) bool {
     return false;
 }
 
-/// The two valid-in-MEANS statements opensas doesn't implement — ATTRIB and
-/// LABEL, named by the Syntax section's own Tip ("You can use the ATTRIB,
+/// The valid-in-MEANS statement opensas doesn't implement — ATTRIB,
+/// named by the Syntax section's own Tip ("You can use the ATTRIB,
 /// FORMAT, LABEL, and WHERE statements", printed p. 1481, === pdf 1530 ===);
 /// every other statement the section lists is handled. Gap arm of the
 /// statement catch-all (rc 2); a typo'd keyword stays rc 1.
 fn isMeansGapStmt(kw: []const u8) bool {
-    return eqi(kw, "attrib") or eqi(kw, "label");
+    return eqi(kw, "attrib");
 }
 
 /// Documented PROC MEANS OUTPUT `/` options opensas doesn't implement — the
 /// OUTPUT statement dictionary closes the set (printed pp. 1503-1511,
-/// === pdf 1552…1560 ===): OUT=/AUTONAME are handled, leaving AUTOLABEL,
+/// === pdf 1552…1560 ===): OUT=/AUTONAME/AUTOLABEL are handled, leaving
 /// KEEPLEN, LEVELS, NOINHERIT, WAYS. Gap arm (rc 2); a typo stays rc 1.
 fn isMeansOutGapOption(kw: []const u8) bool {
-    inline for (.{ "autolabel", "keeplen", "levels", "noinherit", "ways" }) |opt|
+    inline for (.{ "keeplen", "levels", "noinherit", "ways" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -999,7 +1032,7 @@ fn statValue(k: StatKind, s: Stats) f64 {
         .q3 => s.q3,
         .var_ => s.std * s.std, // variance = Std² (weighted when WEIGHT is set)
         .cv => 100.0 * s.std / s.mean, // coefficient of variation, percent
-        .stderr => s.std / @sqrt(s.sumw), // standard error of the mean: √(s²/Σw) (Σw==n unweighted)
+        .stderr => if (!s.se_ok) std.math.nan(f64) else s.std / @sqrt(s.sumw), // standard error of the mean: √(s²/Σw) (Σw==n unweighted)
         .range => s.max - s.min,
         .p1 => s.p1,
         .p5 => s.p5,
@@ -1022,7 +1055,7 @@ fn statValue(k: StatKind, s: Stats) f64 {
         .nmiss => std.math.nan(f64), // filled by the caller (needs the row total)
         // MEANS-cistat: t-test / 95% CI of the mean (df = n−1). Undefined for n<2.
         .t, .probt, .lclm, .uclm => blk: {
-            if (s.n < 2) break :blk std.math.nan(f64);
+            if (s.n < 2 or !s.se_ok) break :blk std.math.nan(f64);
             const nf: f64 = @floatFromInt(s.n);
             const df = nf - 1; // df stays n−1 even weighted
             const se = s.std / @sqrt(s.sumw); // √(s²/Σw)
@@ -1037,11 +1070,40 @@ fn statValue(k: StatKind, s: Stats) f64 {
     };
 }
 
+/// SAS computes LCLM/UCLM as a ONE-SIDED limit, mean -/+ t(1-alpha, n-1)*SE, when only one
+/// of the two is requested in the statement's statistic list; asking for both (or CLM)
+/// gives the two-sided mean -/+ t(1-alpha/2, n-1)*SE. Returns the alpha to hand to
+/// statValueA (2*alpha for a lone limit; headers keep the nominal 100(1-alpha)%).
+/// BUG-meansonesided.
+fn clmValueAlpha(has_l: bool, has_u: bool, alpha: f64) f64 {
+    return if (has_l != has_u) 2.0 * alpha else alpha;
+}
+
+fn clmAlphaKinds(stats: []const StatKind, alpha: f64) f64 {
+    var l = false;
+    var u = false;
+    for (stats) |k| {
+        if (k == .lclm) l = true;
+        if (k == .uclm) u = true;
+    }
+    return clmValueAlpha(l, u, alpha);
+}
+
+fn clmAlphaOut(oss: []const OutStat, alpha: f64) f64 {
+    var l = false;
+    var u = false;
+    for (oss) |o| {
+        if (o.stat == .lclm) l = true;
+        if (o.stat == .uclm) u = true;
+    }
+    return clmValueAlpha(l, u, alpha);
+}
+
 /// statValue with ALPHA-aware CLM limits (BUG-meansoptnoop): mean ± t(1−α/2, n−1)·SE.
 /// alpha == 0.05 (the default) reproduces statValue's hard-coded 95% exactly.
 fn statValueA(k: StatKind, s: Stats, alpha: f64) f64 {
     if (k != .lclm and k != .uclm) return statValue(k, s);
-    if (s.n < 2) return std.math.nan(f64);
+    if (s.n < 2 or !s.se_ok) return std.math.nan(f64);
     const df = @as(f64, @floatFromInt(s.n)) - 1; // df stays n−1 even weighted
     const se = s.std / @sqrt(s.sumw);
     const q = tQuantile(1.0 - alpha / 2.0, df);
@@ -1327,6 +1389,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var id_names: std.ArrayList([]const u8) = .empty; // `id v …;` vars carried into OUTPUT (BUG-meansidnoop)
     var type_combos: std.ArrayList([]const []const u8) = .empty; // TYPES class-name combos (BUG-meanstypes)
     var ways_degs: std.ArrayList(usize) = .empty; // WAYS combination degrees (BUG-meansways)
+    var step_labels: std.ArrayList([2][]const u8) = .empty; // LABEL statement
     var types_seen = false;
     var ways_seen = false;
     while (i < toks.len and toks[i].tag != .eof) {
@@ -1384,6 +1447,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             i += 1;
             var oname: ?[]const u8 = null;
             var oautoname = false; // `/ autoname` — name omitted stats var_Stat (BUG-meansautoname)
+            var oautolabel = false; // `/ autolabel` — label stats <label or name>_Stat
             var ogroups: std.ArrayList(OutGroup) = .empty; // raw specs, resolved after acols
             var oopts: []const Token = &.{}; // `out=NAME(keep=/…)` option tokens
             while (i < toks.len and toks[i].tag != .semicolon) {
@@ -1413,6 +1477,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         statFromKw(toks[i].text) == null and !tkKw(toks[i], "out")) : (i += 1)
                     {
                         if (eqi(toks[i].text, "autoname")) oautoname = true //
+                        else if (eqi(toks[i].text, "autolabel")) oautolabel = true //
                         else if (isMeansOutGapOption(toks[i].text))
                             // a documented OUTPUT option we don't honor — gap (rc 2)
                             return failGap(diags, toks[i].line, "PROC MEANS: OUTPUT / {s} is not yet supported", .{toks[i].text})
@@ -1420,6 +1485,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     }
                 } else if (toks[i].tag == .name) {
                     if (statFromKw(toks[i].text)) |sk| {
+                        const kw = toks[i].text;
                         i += 1;
                         var evars: std.ArrayList([]const u8) = .empty; // `(v1 v2)` explicit vars
                         if (atTag(toks, i, .lparen)) {
@@ -1437,7 +1503,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                             try names.append(arena, toks[i].text);
                             i += 1;
                         }
-                        try ogroups.append(arena, .{ .stat = sk, .evars = evars.items, .names = names.items });
+                        try ogroups.append(arena, .{ .stat = sk, .suffix = statSuffix(kw, sk), .evars = evars.items, .names = names.items });
                     } else if (tkKw(toks[i], "out")) {
                         i += 1; // a bare `out` without `=` — lenient skip, as before
                     } else {
@@ -1448,7 +1514,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     }
                 } else i += 1;
             }
-            try out_stmts.append(arena, .{ .name = oname, .autoname = oautoname, .groups = ogroups, .stats = .empty, .opts = oopts });
+            try out_stmts.append(arena, .{ .name = oname, .autoname = oautoname, .autolabel = oautolabel, .groups = ogroups, .stats = .empty, .opts = oopts });
         } else if (tkKw(toks[i], "types")) {
             // `types () a a*b (a b)*(c d) …;` — the requested _TYPE_ combos
             // (BUG-meanstypes); paren-group crossing expands per the doc
@@ -1475,6 +1541,14 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             try parseProcFormat(arena, toks, &i, &fmt_specs); // leaves i at the `;`
         } else if (tkKw(toks[i], "where")) {
             while (i < toks.len and toks[i].tag != .semicolon) i += 1; // procInput applies it
+        } else if (tkKw(toks[i], "label")) {
+            // `label x='…' …;` — labels for this step: listing and OUTPUT OUT=.
+            i += 1;
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 3) {
+                if (!(toks[i].tag == .name and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .string)))
+                    return failGap(diags, toks[i].line, "PROC MEANS: this LABEL statement form is not supported (write name='text')", .{});
+                try step_labels.append(arena, .{ toks[i].text, toks[i + 2].text });
+            }
         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
             // D-014 mid-step globals: skip exactly what the top level HANDLES
             // mid-step (see runSort's arm for the full note).
@@ -1482,7 +1556,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         } else if (toks[i].tag == .name) {
             // D-002 fail-loud (GAP-procsubstmtswallow): an unknown sub-statement
             // used to vanish via `else i += 1` while PRINT/TRANSPOSE/SQL error.
-            // SPLIT: ATTRIB/LABEL are valid-in-MEANS (rc 2); a typo stays rc 1.
+            // SPLIT: ATTRIB is valid-in-MEANS (rc 2); a typo stays rc 1.
             if (isMeansGapStmt(toks[i].text))
                 return failGap(diags, toks[i].line, "PROC MEANS statement {s} is not supported", .{toks[i].text});
             return diags.fail(error.ParseError, toks[i].line, "PROC MEANS statement {s} is not supported", .{toks[i].text});
@@ -1506,6 +1580,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     };
     const selected_input = try procInputObs(arena, raw, toks, diags);
     var ds = selected_input.ds;
+    if (step_labels.items.len > 0) ds = try relabel(arena, ds, step_labels.items, diags);
 
     // GAP-varcolonprefix-procs: expand `pfx:` entries now that the dataset is
     // known (PDV order — see expandVarPrefixes). ONE point, ahead of every
@@ -1572,6 +1647,21 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         return;
     }
 
+    // CLM plus LCLM/UCLM (`clm lclm` is two columns) names each limit once.
+    {
+        var w: usize = 0;
+        for (stats.items, 0..) |k, r| {
+            var dup = false;
+            if (k == .lclm or k == .uclm) for (stats.items[0..r]) |e| {
+                if (e == k) dup = true;
+            };
+            if (!dup) {
+                stats.items[w] = k;
+                w += 1;
+            }
+        }
+        stats.items.len = w;
+    }
     // The requested statistics (default 5 when none named) — honored by both the
     // single-var block and the multi-var combined table.
     const chosen: []const StatKind = if (stats.items.len > 0) stats.items else &default_stats;
@@ -1684,11 +1774,11 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         // statement stays legal — only absence from the dataset fails.
                         const acol = ds.indexOf(ev) orelse
                             return diags.fail(error.ParseError, 0, "PROC MEANS: OUTPUT variable {s} not in {s}", .{ ev, ds.name });
-                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.stat, os.autoname), .acol = acol });
+                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.suffix, os.autoname), .acol = acol, .label_suffix = if (os.autolabel) g.suffix else null });
                     }
                 } else {
                     for (acols.items) |acol|
-                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.stat, os.autoname), .acol = acol });
+                        try os.stats.append(arena, .{ .stat = g.stat, .name = try outStatName(arena, ds.columns.items[acol].name, g.suffix, os.autoname), .acol = acol, .label_suffix = if (os.autolabel) g.suffix else null });
                 }
                 continue;
             }
@@ -1704,7 +1794,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         return diags.fail(error.ParseError, 0, "PROC MEANS: OUTPUT variable {s} not in {s}", .{ g.evars[k], ds.name }))
                 else
                     acols.items[k];
-                try os.stats.append(arena, .{ .stat = g.stat, .name = nm, .acol = acol });
+                try os.stats.append(arena, .{ .stat = g.stat, .name = nm, .acol = acol, .label_suffix = if (os.autolabel) g.suffix else null });
             }
         }
     }
@@ -1719,15 +1809,14 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             return diags.fail(error.ParseError, 0, "PROC MEANS: TYPES/WAYS with OUTPUT OUT= is not yet supported", .{});
         if (os.stats.items.len == 0) {
             // No statistic named → SAS emits the default 5 stats in long form,
-            // keyed by a _STAT_ char variable (BUG-meansoutnostat). buildMeansOutputDefault
-            // has no CLASS path: with CLASS present it would drop the `g` column and the
-            // _TYPE_ bitmask rows and emit a misleading overall-only dataset. Fail loud
-            // until the CLASS default-output is implemented (GAP-meansoutguards).
-            if (ccols.items.len > 0)
-                return diags.fail(error.ParseError, 0, "PROC MEANS: OUTPUT OUT= with CLASS and no explicit statistic list is not yet supported", .{});
+            // keyed by a _STAT_ char variable (BUG-meansoutnostat).
+            // With CLASS, DESCENDING reverses the _TYPE_ order in SAS, which
+            // buildMeansOutput does not do: fail loud.
+            if (ccols.items.len > 0 and descending)
+                return diags.fail(error.ParseError, 0, "PROC MEANS: DESCENDING with OUTPUT OUT=, CLASS and no explicit statistic list is not yet supported", .{});
             if (icols.items.len > 0)
                 return diags.fail(error.ParseError, 0, "PROC MEANS: ID statement with OUTPUT OUT= and no explicit statistic list is not yet supported", .{});
-            try buildMeansOutputDefault(arena, lib, oname, ds, obcols.items, obdesc.items, acols.items, wcol, vardef);
+            try buildMeansOutputDefault(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, acols.items, wcol, nway, vardef, class_order, alpha, fmt_levels.items);
         } else
             try buildMeansOutput(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, wcol, icols.items, os.stats.items, nway, true, vardef, class_order, descending, alpha, fmt_levels.items);
         if (os.opts.len > 0) if (lib.find(oname)) |od|
@@ -1796,6 +1885,7 @@ fn emitMeansBlock(arena: std.mem.Allocator, out: *std.ArrayList(u8), name: []con
     const s = computeStatsV(rows, col, wcol, vardef);
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
+    const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
     var content: usize = 0;
     for (stats, 0..) |sk, j| content += blockWidth(sk, hdrs[j]);
 
@@ -1810,7 +1900,7 @@ fn emitMeansBlock(arena: std.mem.Allocator, out: *std.ArrayList(u8), name: []con
         const val: f64 = switch (sk) {
             .n => @floatFromInt(s.n),
             .nmiss => @floatFromInt(nmissCount(rows, col)),
-            else => statValueA(sk, s, alpha),
+            else => statValueA(sk, s, val_alpha),
         };
         const spec = if (sk == .n or sk == .nmiss)
             try std.fmt.allocPrint(arena, "{d}.", .{w})
@@ -1843,6 +1933,7 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
 
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
+    const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
     var content: usize = wname;
     for (stats, 0..) |sk, j| content += @max(16, statWidth(sk, hdrs[j]));
     const rule_len = content; // oracle: rule spans all displayed columns
@@ -1864,7 +1955,7 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
             } else if (sk == .nmiss) {
                 try out.appendSlice(arena, try format.apply(arena, .{ .num = @floatFromInt(nmissCount(rows, ci)) }, try std.fmt.allocPrint(arena, "{d}.", .{w})));
             } else {
-                const val = statValueA(sk, s, alpha);
+                const val = statValueA(sk, s, val_alpha);
                 try out.appendSlice(arena, if (std.math.isFinite(val)) // ±inf → "." (BUG-procinf)
                     try format.apply(arena, .{ .num = val }, try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }))
                 else
@@ -1898,6 +1989,7 @@ fn emitMeansClassTable(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *D
     }
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
+    const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
     var content: usize = 0;
     for (wc) |w| content += w + 2;
     for (stats, 0..) |sk, j| content += statWidth(sk, hdrs[j]);
@@ -1919,7 +2011,7 @@ fn emitMeansClassTable(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *D
             } else if (sk == .nmiss) {
                 try out.appendSlice(arena, try format.apply(arena, .{ .num = @floatFromInt(nmissCount(g.rows, acol)) }, try std.fmt.allocPrint(arena, "{d}.", .{w})));
             } else {
-                const val = statValueA(sk, s, alpha);
+                const val = statValueA(sk, s, val_alpha);
                 try out.appendSlice(arena, if (std.math.isFinite(val))
                     try format.apply(arena, .{ .num = val }, try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }))
                 else
@@ -2269,6 +2361,7 @@ fn computeMoments(comptime native_univariate: bool, comptime flags_only: bool, r
         .p20 = pc[3],  .p30 = pc[4],  .p40 = pc[5], .p60 = pc[6],  .p70 = pc[7],   .p80 = pc[8],
         .p90 = pc[9], .p95 = pc[10], .p99 = pc[11], .mode = mode, .css = css,  .uss = uss, .small_range = small_range, .small_mean = small_mean, .overflow_at = overflow_at,
         .skew = sk.skew, .kurt = sk.kurt,
+        .se_ok = native_univariate or vardef == .df,
     };
 }
 
@@ -2464,20 +2557,26 @@ pub fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
 
 /// One output column: a statistic of analysis column `acol`, written under `name`
 /// (BUG-meansoutmulti — each output var computes from its OWN analysis variable).
-const OutStat = struct { stat: StatKind, name: []const u8, acol: usize = 0 };
+const OutStat = struct { stat: StatKind, name: []const u8, acol: usize = 0, label_suffix: ?[]const u8 = null };
 
 /// Output-column name for an omitted `stat=` name: the analysis-var name, or
 /// `var_Stat` under /AUTONAME (BUG-meansoutemptyname / BUG-meansautoname).
-fn outStatName(arena: std.mem.Allocator, var_name: []const u8, stat: StatKind, autoname: bool) ![]const u8 {
+fn outStatName(arena: std.mem.Allocator, var_name: []const u8, suffix: []const u8, autoname: bool) ![]const u8 {
     if (!autoname) return var_name;
-    return std.fmt.allocPrint(arena, "{s}_{s}", .{ var_name, statSasName(stat) });
+    return std.fmt.allocPrint(arena, "{s}_{s}", .{ var_name, suffix });
+}
+
+/// The `_Stat` ending AUTONAME and AUTOLABEL give a statistic keyword:
+/// the quartile keywords keep their percentile spelling when written
+/// that way, every other synonym takes one name.
+fn statSuffix(kw: []const u8, k: StatKind) []const u8 {
+    if (eqi(kw, "p25")) return "P25";
+    if (eqi(kw, "p50")) return "P50";
+    if (eqi(kw, "p75")) return "P75";
+    return statSasName(k);
 }
 
 /// SAS's spelling of a statistic keyword in AUTONAME output vars (`x_Mean`).
-/// The rule is only "the combination of the analysis variable name and the
-/// statistic-keyword" (Procedures Guide, OUTPUT statement, printed p.1506); no
-/// volume prints a worked AUTONAME data set, so the CASE of each suffix below is
-/// house convention, not doc-quoted. `SumWgt` follows its neighbours.
 fn statSasName(k: StatKind) []const u8 {
     return switch (k) {
         .n => "N",           .nmiss => "NMiss", .mean => "Mean", .std => "StdDev",
@@ -2489,8 +2588,8 @@ fn statSasName(k: StatKind) []const u8 {
         .p60 => "P60",       .p70 => "P70",     .p80 => "P80",   .p90 => "P90",
         .p95 => "P95",       .p99 => "P99",
         .qrange => "QRange", .mode => "Mode",   .css => "CSS",   .uss => "USS",
-        .lclm => "LCLM",     .uclm => "UCLM",   .t => "T",       .probt => "Probt",
-        .skewness => "Skewness", .kurtosis => "Kurtosis",
+        .lclm => "LCLM",     .uclm => "UCLM",   .t => "t",       .probt => "Probt",
+        .skewness => "Skew", .kurtosis => "Kurt",
     };
 }
 
@@ -2517,7 +2616,7 @@ fn expandFreq(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, 
 /// A parsed `stat [(varlist)] = name1 name2 …` group from an OUTPUT statement,
 /// before analysis-var resolution. `evars` is the explicit `(varlist)` (empty →
 /// map names positionally to the VAR list); `names` are the output-column names.
-const OutGroup = struct { stat: StatKind, evars: []const []const u8, names: []const []const u8 };
+const OutGroup = struct { stat: StatKind, suffix: []const u8, evars: []const []const u8, names: []const []const u8 };
 
 /// One parsed OUTPUT statement: its own OUT= name, /AUTONAME flag, raw groups →
 /// resolved stats, and out=(…) option tokens. EACH statement builds its OWN
@@ -2526,6 +2625,7 @@ const OutGroup = struct { stat: StatKind, evars: []const []const u8, names: []co
 const OutStmt = struct {
     name: ?[]const u8,
     autoname: bool,
+    autolabel: bool,
     groups: std.ArrayList(OutGroup),
     stats: std.ArrayList(OutStat),
     opts: []const Token,
@@ -2933,6 +3033,11 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         const src = ds.columns.items[os.acol];
         const oc = &o.columns.items[o.columns.items.len - 1];
         oc.label = src.label;
+        if (os.label_suffix) |suffix| {
+            // AUTOLABEL: the variable's label (else its name), `_`, the statistic
+            const text = try std.fmt.allocPrint(arena, "{s}_{s}", .{ src.label orelse src.name, suffix });
+            oc.label = text[0..@min(text.len, 256)];
+        }
         if (statKeepsFormat(os.stat)) {
             oc.format = src.format;
             oc.informat = src.informat;
@@ -2944,7 +3049,8 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     const fillStats = struct {
         // each output column computes from its OWN analysis var (os.acol) — a
         // multi-var `output mean=a b` maps a→var1, b→var2 (BUG-meansoutmulti).
-        fn f(cells: []Value, base: usize, rows: []const []const Value, wc: ?usize, oss: []const OutStat, vd: VarDef, al: f64) void {
+        fn f(cells: []Value, base: usize, rows: []const []const Value, wc: ?usize, oss: []const OutStat, vd: VarDef, al0: f64) void {
+            const al = clmAlphaOut(oss, al0);
             for (oss, 0..) |os, k| {
                 const s = computeStatsV(rows, os.acol, wc, vd);
                 const v = if (os.stat == .nmiss) @as(f64, @floatFromInt(nmissCount(rows, os.acol))) else statValueA(os.stat, s, al);
@@ -3008,6 +3114,21 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     try lib.put(oname, o);
 }
 
+/// `ds` with this step's LABEL statement applied: a copy sharing the rows, so
+/// the stored member keeps its own labels. A blank text removes the label.
+fn relabel(arena: std.mem.Allocator, ds: *Dataset, labels: []const [2][]const u8, diags: *diag.Diagnostics) diag.Error!*Dataset {
+    const copy = try arena.create(Dataset);
+    copy.* = ds.*;
+    copy.columns = .empty;
+    try copy.columns.appendSlice(arena, ds.columns.items);
+    for (labels) |l| {
+        const j = copy.indexOf(l[0]) orelse
+            return diags.fail(error.ParseError, 0, "Variable {s} not found.", .{l[0]});
+        copy.columns.items[j].label = if (std.mem.trim(u8, l[1], " ").len == 0) null else l[1];
+    }
+    return copy;
+}
+
 /// Copy `src`'s length, label, format and informat onto `dst`.
 /// Output data set attributes follow SAS 9.4 M9 runs, not the stored values
 /// (GAP-sysinfometa, GAP-charlenunknown): PROC COMPARE reads label, type,
@@ -3019,6 +3140,7 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
 /// Never guess a length from the stored values: a recorded length truncates.
 /// Unpinned producer shapes stay fail-loud.
 /// Check: tests/corpus/procout_attrs_*.sas, sql_computed_lengths.sas,
+/// charlen_sql_shapes.sas, charlen_data_shapes.sas,
 /// array_char_lengths.sas, datan_no_out.sas, contents_out_columns.sas.
 fn copyColAttrs(dst: *Column, src: Column) void {
     dst.len = src.len;
@@ -3064,24 +3186,30 @@ fn idMax(ds: *const Dataset, rows: []const []const Value, ci: usize) Value {
 /// one column per analysis var, `_TYPE_`/`_FREQ_` present (BUG-meansoutnostat).
 /// ponytail: no CLASS in this path (the corpus/study use the plain / BY-group
 /// form); a CLASS default-output would need the _TYPE_ bitmask rows too.
-fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []const u8, ds: *Dataset, bycols: []const usize, by_desc: []const bool, acols: []const usize, wcol: ?usize, vardef: VarDef) !void {
+fn buildMeansOutputDefault(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, acols: []const usize, wcol: ?usize, nway: bool, vardef: VarDef, order: GroupOrder, alpha: f64, fmt_levels: []const FmtLevels) !void {
     const defs = [_]struct { k: StatKind, nm: []const u8 }{
         .{ .k = .n, .nm = "N" }, .{ .k = .min, .nm = "MIN" }, .{ .k = .max, .nm = "MAX" },
         .{ .k = .mean, .nm = "MEAN" }, .{ .k = .std, .nm = "STD" },
     };
+    // The BY/CLASS/_TYPE_ rows are those of the keyword form: build that one
+    // aside with all five statistics, then turn each of its rows into five.
+    var stats: std.ArrayList(OutStat) = .empty;
+    for (defs, 0..) |d, di| for (acols, 0..) |ci, j|
+        try stats.append(arena, .{ .stat = d.k, .name = try std.fmt.allocPrint(arena, "_s{d}_{d}", .{ di, j }), .acol = ci });
+    var aside = Library.init(arena);
+    try buildMeansOutput(arena, diags, &aside, "_wide", ds, ccols, bycols, by_desc, wcol, &.{}, stats.items, nway, true, vardef, order, false, alpha, fmt_levels);
+    const wide = aside.find("_wide").?;
+    const keys = bycols.len + ccols.len + 2; // …, _TYPE_, _FREQ_
+
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
-    for (bycols) |ci| {
-        const oi = try o.addColumn(ds.columns.items[ci].name, ds.columns.items[ci].type);
-        // GH#68, GAP-sysinfometa: a BY variable keeps its length, label,
-        // format and informat in the OUTPUT data set, and _STAT_ is $8.
-        copyColAttrs(&o.columns.items[oi], ds.columns.items[ci]);
-    }
-    _ = try o.addColumn("_TYPE_", .num);
-    _ = try o.addColumn("_FREQ_", .num);
-    o.columns.items[try o.addColumn("_STAT_", .char)].len = 8;
+    // GH#68, GAP-sysinfometa: BY and CLASS variables keep their attributes,
+    // and _STAT_ is $8.
+    for (wide.columns.items[0..keys]) |c| try o.columns.append(arena, c);
+    try meansOutCol(diags, o, oname, "_STAT_", .char);
+    o.columns.items[keys].len = 8;
     // GH#68: SAS 9.4 writes the default-statistics OUTPUT data set (the _STAT_
-    // form, with or without BY, MEANS or SUMMARY) as TYPE=SUMMARY labelled
+    // form, with or without BY/CLASS, MEANS or SUMMARY) as TYPE=SUMMARY labelled
     // "SUMMARY STATISTICS"; the keyword form (`mean=`) has neither. PROC
     // COMPARE reads both (SYSINFO 1 + 2 against a DATA-step or SQL copy).
     o.ds_type = "SUMMARY";
@@ -3090,33 +3218,19 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, lib: *Library, oname: []con
     // format and informat in the _STAT_ form.
     for (acols) |ci| {
         const src = ds.columns.items[ci];
-        const oi = try o.addColumn(src.name, .num);
-        o.columns.items[oi].label = src.label;
-        o.columns.items[oi].format = src.format;
-        o.columns.items[oi].informat = src.informat;
+        try meansOutCol(diags, o, oname, src.name, .num);
+        const oc = &o.columns.items[o.columns.items.len - 1];
+        oc.label = src.label;
+        oc.format = src.format;
+        oc.informat = src.informat;
     }
-    const ncol = bycols.len + 3 + acols.len;
-
-    const bygroups = if (bycols.len > 0) try collectGroups(arena, ds, bycols) else blk: {
-        const one = try arena.alloc(MeansGroup, 1);
-        one[0] = .{ .rep = if (ds.rows.items.len > 0) ds.rows.items[0] else &.{}, .rows = ds.rows.items };
-        break :blk one;
+    for (wide.rows.items) |r| for (defs, 0..) |d, di| {
+        const cells = try arena.alloc(Value, keys + 1 + acols.len);
+        @memcpy(cells[0..keys], r[0..keys]);
+        cells[keys] = .{ .str = d.nm };
+        @memcpy(cells[keys + 1 ..], r[keys + di * acols.len ..][0..acols.len]);
+        try o.appendRow(cells);
     };
-    sortByGroupsByDir(bygroups, bycols, by_desc);
-    for (bygroups) |bg| {
-        for (defs) |d| {
-            const cells = try arena.alloc(Value, ncol);
-            for (bycols, 0..) |ci, k| cells[k] = bg.rep[ci];
-            cells[bycols.len] = .{ .num = 0 }; // _TYPE_
-            cells[bycols.len + 1] = .{ .num = @floatFromInt(bg.rows.len) }; // _FREQ_
-            cells[bycols.len + 2] = .{ .str = d.nm }; // _STAT_
-            for (acols, 0..) |ci, j| {
-                const s = computeStatsV(bg.rows, ci, wcol, vardef);
-                cells[bycols.len + 3 + j] = .{ .num = statValue(d.k, s) };
-            }
-            try o.appendRow(cells);
-        }
-    }
     try lib.put(oname, o);
 }
 
@@ -3683,6 +3797,8 @@ const Define = struct {
     desc: bool = false,
     display: bool = false, // explicit DISPLAY usage — keeps the report a detail listing (BUG-reportanalysis)
     computed: bool = false, // COMPUTED usage — value comes from a `compute` block, not a source column (FEAT-procreport-2)
+    analysis: bool = false, // explicit ANALYSIS usage
+    inert: bool = false, // a computed column no compute block assigns: prints missing everywhere
     noprint: bool = false, // NOPRINT — column is computed/grouped/ordered but omitted from output (tick240 F4)
     order_mode: GroupOrder = .internal, // ORDER=INTERNAL|DATA|FREQ|FORMATTED sub-ordering (tick240 F3)
     stat: ?StatKind = null,
@@ -3802,8 +3918,23 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         if (tkKw(toks[i], "columns") or tkKw(toks[i], "column")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                if (toks[i].tag == .comma) across = true; // col1,col2 crossing
-                if (toks[i].tag == .name) try cols.append(arena, toks[i].text);
+                switch (toks[i].tag) {
+                    .comma => across = true, // col1,col2 crossing
+                    .name => try cols.append(arena, toks[i].text),
+                    // spanning-header text and its parentheses
+                    .string, .lparen, .rparen => {},
+                    // `item=alias` is one column; the alias is only a second name
+                    // for it (a DEFINE of the alias fails loud below).
+                    .eq => if (atTag(toks, i + 1, .name)) {
+                        i += 1;
+                    },
+                    // a name range (`a1-a3`) read token by token would silently
+                    // lose its inner variables
+                    else => {
+                        unsupported("PROC REPORT: this COLUMN statement syntax (variable lists)");
+                        return;
+                    },
+                }
             }
         } else if (tkKw(toks[i], "compute")) {
             i += 1;
@@ -3866,7 +3997,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 else if (eqi(kw, "descending")) d.desc = true // DESCENDING on an ORDER/GROUP var
                 else if (eqi(kw, "across")) across = true // crosstab dimension — unsupported
                 else if (eqi(kw, "computed")) d.computed = true // derived col — value from a compute block (FEAT-procreport-2)
-                else if (eqi(kw, "analysis")) {} // usage marker; the stat word carries the stat (bare = SUM default)
+                else if (eqi(kw, "analysis")) d.analysis = true // usage marker; the stat word carries the stat (bare = SUM default)
                 else if (eqi(kw, "noprint")) d.noprint = true // omit column from output (tick240 F4)
                 else if (eqi(kw, "width") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
                     d.width = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null;
@@ -3906,29 +4037,46 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
 
     // Output columns in COLUMN order. `src[j]` is the source ds index, or null for
-    // a COMPUTED column (`define / computed`, or a `compute` target that is not a
-    // data set variable) — its value is filled per row from the compute expression
+    // a COMPUTED column — its value is filled per row from the compute blocks
     // below (FEAT-procreport-2). A data set variable named in `compute <col>` keeps
     // its source value and the block may change it (Procedures Guide, PROC REPORT,
     // "Using Compute Blocks" p.2100: a report-item block can "define or change the
     // value for a report item"; COMPUTE report-item p.2151 may be a data set
     // variable).
+    // A COLUMN name that is not in the input is never dropped:
+    // with a data set variable usage (DISPLAY/ORDER/GROUP/ANALYSIS/statistic) it
+    // is an ERROR; with no usage it is a numeric column that prints missing.
     var src: std.ArrayList(?usize) = .empty;
     var onames: std.ArrayList([]const u8) = .empty; // output column name (headers + compute refs)
     if (cols.items.len > 0) {
         for (cols.items) |c| {
-            if (defFor(defs.items, c).computed) {
-                try src.append(arena, null);
-                try onames.append(arena, c);
-            } else if (ds.indexOf(c)) |ix| {
-                try src.append(arena, ix);
-                try onames.append(arena, c);
-            } else if (isComputeTarget(computes.items, c)) {
-                try src.append(arena, null);
-                try onames.append(arena, c);
+            const d = defFor(defs.items, c);
+            var ix: ?usize = null;
+            if (!d.computed) {
+                ix = ds.indexOf(c);
+                if (ix == null) {
+                    const at = if (toks.len > 1) toks[1].line else 0;
+                    if (d.group or d.order or d.display or d.analysis or d.stat != null) {
+                        const full = in_name orelse raw.name;
+                        const qualified = if (std.mem.indexOfScalar(u8, full, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{full}) else full;
+                        diags.report(.err, at, "Variable {s} is not on file {s}.", .{ c, try std.ascii.allocUpperString(arena, qualified) }) catch {};
+                        return;
+                    }
+                    if (!isComputeTarget(computes.items, c)) {
+                        // `n`, `pctn`, `_all_`, … are report items of their own, not names
+                        if (statFromKw(c) != null or isReportKeywordItem(c)) {
+                            unsupported("PROC REPORT: a statistic or variable-list keyword in the COLUMN statement");
+                            return;
+                        }
+                        if (d.desc) {
+                            diags.report(.err, at, "{s} is not an ORDER, GROUP, or ACROSS variable and is marked DESCENDING.", .{c}) catch {};
+                            return;
+                        }
+                    }
+                }
             }
-            // else: a COLUMN name that is neither a source var nor computed is
-            // dropped (unchanged pre-existing behavior).
+            try src.append(arena, ix);
+            try onames.append(arena, c);
         }
     } else {
         for (ds.columns.items, 0..) |col, ix| {
@@ -3963,6 +4111,17 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     var has_computed = false;
     for (src.items) |maybe_ix| {
         if (maybe_ix == null) has_computed = true;
+    }
+    // Columns some compute block assigns (a token-level look, ahead of parsing).
+    const live = try arena.alloc(bool, n);
+    for (src.items, onames.items, live) |maybe_ix, on, *l| {
+        l.* = maybe_ix != null or isComputeTarget(computes.items, on);
+        for (computes.items) |cb| l.* = l.* or assignsName(cb.body, on);
+        for (after_computes.items) |ac| l.* = l.* or assignsName(ac.body, on);
+    }
+    var live_computed = false;
+    for (src.items, live) |maybe_ix, l| {
+        if (maybe_ix == null and l) live_computed = true;
     }
     // A `compute <col>` block whose target is not a report column would be a
     // silent no-op — fail loud. (An assignment inside a block is checked against
@@ -4001,6 +4160,16 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         } else {
             // COMPUTED column: numeric-only in increment-1.
             meta[j] = defFor(defs.items, onames.items[j]);
+            // With report-item blocks present a declared computed column keeps
+            // the detail listing even if no block assigns it.
+            meta[j].inert = !live[j] and (computes.items.len == 0 or !meta[j].computed);
+            // A name with no COMPUTED usage and no block of its own, assigned from
+            // another block: the column prints missing (for example: `compute val;
+            // tot=7;`) — not modelled, so fail loud rather than print the value.
+            if (live[j] and !meta[j].computed and !isComputeTarget(computes.items, onames.items[j])) {
+                unsupported("PROC REPORT COMPUTE assigns a COLUMN name that is not in the data set, not defined COMPUTED and has no compute block");
+                return;
+            }
             headers[j] = meta[j].label orelse onames.items[j];
             is_num[j] = true;
         }
@@ -4018,7 +4187,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // later increment (fail loud). A break-attached `compute after` is allowed: it
     // fills the SUMMARIZE rows only, handled below (compute-at-break).
     const any_break = break_after != null or rbreak_after or break_before != null or rbreak_before;
-    if (gcols.items.len > 0 and (computes.items.len > 0 or (has_computed and !any_break))) {
+    if (gcols.items.len > 0 and (computes.items.len > 0 or (live_computed and !any_break))) {
         unsupported("PROC REPORT COMPUTE with GROUP");
         return;
     }
@@ -4063,14 +4232,6 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             unsupported("PROC REPORT COMPUTE AFTER/BEFORE a break/rbreak that is not declared");
             return;
         }
-    }
-    if (needs_break and has_computed and computes.items.len == 0 and after_computes.items.len == 0) {
-        // A computed column on a break/rbreak report with no compute block at all
-        // to drive it — fail loud. (A report-item `compute <col>` block runs on the
-        // detail rows AND on the summary lines; a `compute after|before` block runs
-        // on its summary line after them.)
-        unsupported("PROC REPORT BREAK/RBREAK with an undriven computed column");
-        return;
     }
     if (needs_break and gcols.items.len == 0 and okeys.items.len == 0) {
         unsupported("PROC REPORT BREAK/RBREAK requires a GROUP or ORDER column");
@@ -4197,9 +4358,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             var group_changed = prev_rep == null; // GROUP repeat-blanking tracks GROUP cols only
             for (src.items, 0..) |maybe_ix, j| {
                 const ix = maybe_ix orelse {
-                    // COMPUTED column on a GROUP body row: blank — only the break's
-                    // `compute after` fills it, on the SUMMARIZE line (compute-at-break).
-                    texts[j] = "";
+                    // COMPUTED column on a GROUP body row: missing when nothing
+                    // assigns it, else blank — only the break's `compute after`
+                    // fills it, on the SUMMARIZE line (compute-at-break).
+                    texts[j] = if (meta[j].inert) try rptMissing(arena, meta[j], onames.items[j]) else "";
                     continue;
                 };
                 if (meta[j].order) {
@@ -4236,8 +4398,9 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         // DISPLAY usage and keeps the detail report, as does `define x / display`.
         var all_analysis = okeys.items.len == 0;
         if (all_analysis) for (0..n) |j| {
-            // a computed column keeps the detail report (its value is per-row)
-            if (src.items[j] == null or meta[j].display or (!is_num[j] and meta[j].stat == null)) {
+            // a computed column keeps the detail report (its value is per-row);
+            // one nothing assigns does not (one row)
+            if ((src.items[j] == null and !meta[j].inert) or meta[j].display or (!is_num[j] and meta[j].stat == null)) {
                 all_analysis = false;
                 break;
             }
@@ -4245,7 +4408,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         if (all_analysis) {
             const texts = try arena.alloc([]const u8, n);
             for (src.items, 0..) |maybe_ix, j| {
-                const ix = maybe_ix.?; // computed forces all_analysis = false above
+                const ix = maybe_ix orelse {
+                    texts[j] = try rptMissing(arena, meta[j], onames.items[j]); // inert
+                    continue;
+                };
                 texts[j] = try rptCell(arena, .{ .num = statValue(meta[j].stat orelse .sum, computeStats(rows, ix, null)) }, meta[j], ds.columns.items[ix]);
             }
             try body.append(arena, .{ .cells = texts });
@@ -4444,7 +4610,9 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
     }
     for (src, 0..) |maybe_ix, j| {
         const ix = maybe_ix orelse {
-            texts[j] = ""; // COMPUTED column: filled by the compute eval below (else blank)
+            // COMPUTED column: filled by the compute eval below (else blank); one
+            // nothing assigns prints missing on summary lines too
+            texts[j] = if (meta[j].inert) try rptMissing(arena, meta[j], onames[j]) else "";
             continue;
         };
         if (is_num[j] and !meta[j].group and !meta[j].order and !meta[j].display) {
@@ -4472,6 +4640,27 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
         }
     }
     return texts;
+}
+
+/// The printed cell of a numeric computed column that holds no value.
+fn rptMissing(arena: std.mem.Allocator, meta: Define, name: []const u8) diag.Error![]const u8 {
+    return rptCell(arena, Value.missing, meta, .{ .name = name, .type = .num });
+}
+
+/// COLUMN items that are not variable names, beyond the `statFromKw` statistics.
+fn isReportKeywordItem(name: []const u8) bool {
+    for ([_][]const u8{ "pctn", "pctsum", "kurt", "kurtosis", "skew", "skewness", "t", "prt", "probt", "lclm", "uclm", "_all_", "_numeric_", "_character_", "_char_" }) |k| if (eqi(name, k)) return true;
+    return false;
+}
+
+/// True when the compute-block tokens hold an assignment `name = …` at the start
+/// of a statement (or after THEN/ELSE).
+fn assignsName(body: []const Token, name: []const u8) bool {
+    for (body, 0..) |tk, i| {
+        if (tk.tag != .name or !eqi(tk.text, name) or !atTag(body, i + 1, .eq)) continue;
+        if (i == 0 or body[i - 1].tag == .semicolon or tkKw(body[i - 1], "then") or tkKw(body[i - 1], "else")) return true;
+    }
+    return false;
 }
 
 /// The `define` for column `name` (default usage when none given).
@@ -6660,7 +6849,6 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             is_sorted = true;
             for (kc, 0..) |ci, j| sorted_pos[ci] = if (kd[j]) -@as(f64, @floatFromInt(j + 1)) else @as(f64, @floatFromInt(j + 1));
         }
-        const now_dt: f64 = @floatFromInt(@import("functions.zig").currentSasDate() * 86400 + @import("functions.zig").currentSecondOfDay());
         const yn = struct {
             fn f(b: bool) Value {
                 return .{ .str = if (b) "YES" else "NO" };
@@ -6720,8 +6908,8 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 .{ .num = @floatFromInt(npos[ci]) },
                 .{ .num = @floatFromInt(ds.rows.items.len) }, // NOBS
                 .{ .str = "V9" },
-                .{ .num = now_dt }, // ponytail: no creation time is kept; both are "now"
-                .{ .num = now_dt },
+                if (ds.crdate) |d| Value{ .num = d } else Value.missing,
+                if (ds.modate) |d| Value{ .num = d } else Value.missing,
                 .{ .num = 0 }, // DELOBS
                 .{ .str = "NONE" },
                 .{ .str = "DATA" },
@@ -7157,7 +7345,7 @@ fn appendTarget(cx: ProcCtx, bn: []const u8, data: *const Dataset) diag.Error!*D
 /// column can carry len null), so a stored value never disagrees with its own
 /// descriptor (2a4a2b6a) and PRINT/EXPORT/ODS/read-back are right by
 /// construction, like the SQL twin 1ab28654.
-fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, data: *const Dataset, force: bool, ln: usize) diag.Error!void {
+fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, view: ?[]const ?[]const u8, data: *const Dataset, force: bool, ln: usize) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
     const diags = cx.diags;
@@ -7165,8 +7353,12 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
     // whether the value may cross (same type).
     const map = try arena.alloc(?usize, base.columns.items.len);
     const compat = try arena.alloc(bool, base.columns.items.len);
+    // `seen[k]`: the name BASE column k goes by for this APPEND (BASE= keep=/
+    // drop=/rename=), null when those options hide it.
+    const seen = try arena.alloc(?[]const u8, base.columns.items.len);
+    for (base.columns.items, seen, 0..) |bc, *s, k| s.* = if (view) |v| v[k] else bc.name;
     for (base.columns.items, 0..) |bc, k| {
-        map[k] = data.indexOf(bc.name);
+        map[k] = if (seen[k]) |nm| data.indexOf(nm) else null;
         compat[k] = false;
         if (map[k]) |di| {
             const dc = data.columns.items[di];
@@ -7192,7 +7384,9 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
             }
         }
     }
-    for (data.columns.items) |dc| if (base.indexOf(dc.name) == null) {
+    for (data.columns.items) |dc| if (!for (seen) |nm| {
+        if (nm != null and eqi(nm.?, dc.name)) break true;
+    } else false) {
         if (!force)
             return diags.fail(error.ExecError, ln, "{s}: variable {s} is in DATA= but not in BASE= (use FORCE to drop it)", .{ proc, dc.name });
         diags.warn(ln, "{s}: variable {s} not in BASE= dropped (FORCE)", .{ proc, dc.name }) catch {};
@@ -7234,6 +7428,7 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, dat
     saved.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
     saved.sorted_nodupkey = false;
     saved.sorted_noduprec = false;
+    saved.touch(); // CRDATE stays (also when no row is appended)
     try lib.put(bn, saved);
 }
 
@@ -7245,6 +7440,202 @@ fn isAppendGapOption(kw: []const u8) bool {
     inline for (.{ "appendver", "encryptkey", "getsort", "nowarn" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
+}
+
+/// The arguments of PROC APPEND and of PROC DATASETS' APPEND statement:
+/// BASE=/DATA=, each with an optional data set option group, and FORCE.
+const AppendArgs = struct {
+    base: ?[]const u8 = null,
+    data: ?[]const u8 = null,
+    base_opts: []const Token = &.{},
+    data_opts: []const Token = &.{},
+    force: bool = false,
+};
+
+/// Parse `toks` up to its `;` (or the end of the slice).
+fn appendArgs(arena: std.mem.Allocator, diags: *diag.Diagnostics, proc: []const u8, toks: []const Token) diag.Error!AppendArgs {
+    var a: AppendArgs = .{};
+    var i: usize = 0;
+    while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+        if (tkKw(toks[i], "force")) {
+            a.force = true;
+        } else if ((tkKw(toks[i], "base") or tkKw(toks[i], "data")) and
+            atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .name))
+        {
+            const is_base = tkKw(toks[i], "base");
+            var v = toks[i + 2].text;
+            // undeclared two-level `libref . member` stays three tokens; fold it
+            // (declared librefs are already one token via coalesceLibrefs).
+            if (atTag(toks, i + 3, .dot) and atTag(toks, i + 4, .name)) {
+                v = try std.fmt.allocPrint(arena, "{s}.{s}", .{ v, toks[i + 4].text });
+                i += 2;
+            }
+            i += 2;
+            var opts: []const Token = &.{};
+            if (atTag(toks, i + 1, .lparen)) {
+                const after = try skipDsopts(diags, proc, toks, i + 1);
+                opts = toks[i + 2 .. after - 1];
+                i = after - 1;
+            }
+            if (is_base) {
+                a.base = v;
+                a.base_opts = opts;
+            } else {
+                a.data = v;
+                a.data_opts = opts;
+            }
+        } else if (toks[i].tag == .name) {
+            // SPLIT: the PROC APPEND syntax diagram closes the option set at
+            // seven (printed p. 110, === pdf 159 ===): BASE=/DATA=/FORCE are
+            // handled, so APPENDVER=/ENCRYPTKEY=/GETSORT/NOWARN are the
+            // recognized gaps (rc 2); any other name is the user's typo (rc 1).
+            if (isAppendGapOption(toks[i].text))
+                return failGap(diags, toks[i].line, "{s} option {s} is not supported", .{ proc, toks[i].text });
+            return diags.fail(error.ExecError, toks[i].line, "{s} option {s} is not supported", .{ proc, toks[i].text });
+        }
+    }
+    return a;
+}
+
+/// The index past the data set option group opening at `toks[open]`; an
+/// unclosed group is a syntax error, never an unfiltered input.
+fn skipDsopts(diags: *diag.Diagnostics, proc: []const u8, toks: []const Token, open: usize) diag.Error!usize {
+    const after = skipParen(toks, open);
+    var bad = toks[after - 1].tag != .rparen;
+    for (toks[open..after]) |tk| bad = bad or tk.tag == .semicolon;
+    if (bad) return diags.fail(error.ParseError, toks[open].line, "{s}: unbalanced parenthesis in the data set options", .{proc});
+    return after;
+}
+
+/// The key of the data set option starting at `opts[i]`, and the index past its
+/// value — a parenthesised group is stepped over whole.
+fn dsoptKey(opts: []const Token, i: usize) ?struct { key: []const u8, end: usize } {
+    if (opts[i].tag != .name or !atTag(opts, i + 1, .eq)) return null;
+    return .{ .key = opts[i].text, .end = if (atTag(opts, i + 2, .lparen)) skipParen(opts, i + 2) else i + 3 };
+}
+
+/// The data set option tokens split into the where= option(s) and the rest.
+const SplitOpts = struct { rest: []const Token, where: []const Token };
+
+fn splitWhereOpts(arena: std.mem.Allocator, opts: []const Token) !SplitOpts {
+    var rest: std.ArrayList(Token) = .empty;
+    var wher: std.ArrayList(Token) = .empty;
+    var i: usize = 0;
+    while (i < opts.len) {
+        const o = dsoptKey(opts, i) orelse {
+            try rest.append(arena, opts[i]);
+            i += 1;
+            continue;
+        };
+        const end = @min(o.end, opts.len);
+        try (if (eqi(o.key, "where")) &wher else &rest).appendSlice(arena, opts[i..end]);
+        i = end;
+    }
+    return .{ .rest = rest.items, .where = wher.items };
+}
+
+fn hasErr(diags: *const diag.Diagnostics) bool {
+    for (diags.list.items) |d| if (d.severity == .err) return true;
+    return false;
+}
+
+/// Apply BASE= data set options to `ds` as OUTPUT options, where= LAST (a
+/// where= sees the names keep=/drop=/rename= leave). Their
+/// diagnostics are passed on; an error stops the step.
+fn applyBaseOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, opts: []const Token) diag.Error!void {
+    const split = try splitWhereOpts(arena, opts);
+    for ([_][]const Token{ split.rest, split.where }) |part| {
+        if (part.len == 0) continue;
+        var local = diag.Diagnostics.init(arena);
+        try io.applyDatasetOptions(arena, ds, part, &local, false);
+        var failed = false;
+        for (local.list.items) |d| {
+            try diags.report(d.severity, d.line, "{s}", .{d.message});
+            failed = failed or d.severity == .err;
+        }
+        if (failed) return error.ParseError;
+    }
+}
+
+/// The names an EXISTING BASE= goes by under its keep=/drop=/rename= options,
+/// per column (null = hidden). "The options affect ONLY the APPEND processing
+/// and does not change the variables in the appended BASE= data set" (Procedures
+/// Guide, APPEND, printed p.110). where= is checked but filters nothing, and
+/// obs=/firstobs=/label= change nothing.
+fn appendBaseView(arena: std.mem.Allocator, diags: *diag.Diagnostics, base: *const Dataset, opts: []const Token, ln: usize) diag.Error![]const ?[]const u8 {
+    var old: std.ArrayList([]const u8) = .empty;
+    var new: std.ArrayList([]const u8) = .empty;
+    try io.extractRenames(arena, opts, &old, &new);
+    for (old.items) |o| if (base.indexOf(o) == null) {
+        const q = if (std.mem.indexOfScalar(u8, base.name, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{base.name}) else base.name;
+        return diags.fail(error.ParseError, ln, "Variable {s} is not on file {s}.", .{ o, try std.ascii.allocUpperString(arena, q) });
+    };
+    // Run the options over a one-row copy whose cells are the column numbers.
+    const probe = try arena.create(Dataset);
+    probe.* = Dataset.init(arena, base.name);
+    for (base.columns.items) |c| try probe.columns.append(arena, c);
+    const ids = try arena.alloc(Value, base.columns.items.len);
+    for (ids, 0..) |*v, k| v.* = .{ .num = @floatFromInt(k) };
+    try probe.rows.append(arena, ids);
+    // where= must not filter the probe row: check it against the columns alone.
+    const split = try splitWhereOpts(arena, opts);
+    try applyBaseOptions(arena, diags, probe, split.rest);
+    const names = try arena.alloc(?[]const u8, base.columns.items.len);
+    @memset(names, null);
+    if (probe.rows.items.len > 0) for (probe.columns.items, probe.rows.items[0]) |c, id| {
+        names[@intFromFloat(id.num)] = c.name;
+    };
+    probe.rows = .empty;
+    try applyBaseOptions(arena, diags, probe, split.where);
+    return names;
+}
+
+/// The body PROC APPEND and PROC DATASETS APPEND share once DATA= is found:
+/// data set options on both sides (Procedures Guide, APPEND, printed p.110:
+/// "You can use data set options with the BASE= and DATA= options"), then the
+/// row append. `wstmt` is the WHERE statement, which restricts DATA= only.
+fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args: AppendArgs, wstmt: ?[]const Token, ln: usize) diag.Error!void {
+    const arena = cx.arena;
+    const diags = cx.diags;
+    var i: usize = 0;
+    while (i < args.data_opts.len) {
+        const o = dsoptKey(args.data_opts, i) orelse {
+            i += 1;
+            continue;
+        };
+        if (eqi(o.key, "in")) return diags.fail(error.ParseError, ln, "Invalid option name IN.", .{});
+        i = o.end;
+    }
+    if (args.base_opts.len > 0 and dsoptKey(args.base_opts, 0) == null)
+        return diags.fail(error.ParseError, ln, "{s}: unrecognized BASE= data set option syntax", .{proc});
+    i = 0;
+    while (i < args.base_opts.len) {
+        const o = dsoptKey(args.base_opts, i) orelse {
+            i += 1; // the rest of a name list
+            continue;
+        };
+        // whereup=, sortedby=, compress=, …: effect on APPEND not established
+        for ([_][]const u8{ "keep", "drop", "rename", "where", "obs", "firstobs", "label" }) |k| {
+            if (eqi(o.key, k)) break;
+        } else return failGap(diags, ln, "{s}: data set option {s}= on BASE= is not supported", .{ proc, o.key });
+        i = o.end;
+    }
+    const data = (try procInputWith(arena, raw, args.data_opts, wstmt, diags, true)).ds;
+    if (cx.lib.find(bn)) |base| {
+        const view: ?[]const ?[]const u8 = if (args.base_opts.len > 0) try appendBaseView(arena, diags, base, args.base_opts, ln) else null;
+        return appendRows(cx, proc, bn, base, view, data, args.force, ln);
+    }
+    // A new BASE= takes its options as an output data set does: keep=/drop=/
+    // rename=/where=/label= apply, obs=/firstobs= do not.
+    var src = data;
+    if (args.base_opts.len > 0) {
+        src = try dupDataset(arena, data);
+        src.label = data.label;
+        src.ds_type = data.ds_type;
+        try applyBaseOptions(arena, diags, src, args.base_opts);
+    }
+    const base = try appendTarget(cx, bn, src);
+    try appendRows(cx, proc, bn, base, null, src, args.force, ln);
 }
 
 /// PROC APPEND BASE=b DATA=d [FORCE]; — add DATA='s rows to BASE= IN PLACE; the
@@ -7262,45 +7653,13 @@ pub fn runAppend(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
     const diags = cx.diags;
-    var base_name: ?[]const u8 = null;
-    var data_name: ?[]const u8 = null;
-    var force = false;
-    var i: usize = 2; // past `proc append`
-    while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-        if (tkKw(toks[i], "force")) {
-            force = true;
-        } else if ((tkKw(toks[i], "base") or tkKw(toks[i], "data")) and
-            atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .name))
-        {
-            const is_base = tkKw(toks[i], "base");
-            var v = toks[i + 2].text;
-            // undeclared two-level `libref . member` stays three tokens; fold it
-            // (declared librefs are already one token via coalesceLibrefs).
-            if (atTag(toks, i + 3, .dot) and atTag(toks, i + 4, .name)) {
-                v = try std.fmt.allocPrint(arena, "{s}.{s}", .{ v, toks[i + 4].text });
-                i += 2;
-            }
-            if (is_base) base_name = v else data_name = v;
-            i += 2;
-        } else if (toks[i].tag == .name) {
-            // SPLIT: the PROC APPEND syntax diagram closes the option set at
-            // seven (printed p. 110, === pdf 159 ===): BASE=/DATA=/FORCE are
-            // handled, so APPENDVER=/ENCRYPTKEY=/GETSORT/NOWARN are the
-            // recognized gaps (rc 2); any other name is the user's typo (rc 1).
-            if (isAppendGapOption(toks[i].text))
-                return failGap(diags, toks[i].line, "PROC APPEND option {s} is not supported", .{toks[i].text});
-            return diags.fail(error.ExecError, toks[i].line, "PROC APPEND option {s} is not supported", .{toks[i].text});
-        }
-    }
-    const bn = base_name orelse
+    const args = try appendArgs(arena, diags, "PROC APPEND", toks[@min(2, toks.len)..]); // past `proc append`
+    const bn = args.base orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND requires BASE= (the table that gains the rows)", .{});
-    const data = if (data_name) |dn| lib.find(dn) orelse
+    const raw = if (args.data) |dn| lib.find(dn) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: DATA= dataset {s} not found", .{dn}) else lastDataset(lib) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: no DATA= dataset to append", .{});
-    // BASE= absent → SAS auto-creates it as a copy of DATA= (BUG-datasetschange F3).
-    const base = try appendTarget(cx, bn, data);
-
-    try appendRows(cx, "PROC APPEND", bn, base, data, force, toks[1].line);
+    try appendRun(cx, "PROC APPEND", bn, raw, args, try whereStmtToks(arena, toks), toks[1].line);
 }
 
 /// GAP-sysinfometa: PROC DATASETS MODIFY stores a nameless numeric `w.d`
@@ -7448,6 +7807,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             if (cur == null) {
                 unsupported("PROC DATASETS: MODIFY member not found");
             } else {
+                cur.?.touch();
                 // `modify d (label='…')` — set the dataset label (BUG-datasetsstrip)
                 for (stmt[2..], 2..) |tk, k| {
                     if (tkKw(tk, "label") and k + 2 < stmt.len and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .string) {
@@ -7518,31 +7878,19 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 } else break;
             }
         } else if (tkKw(kw, "append")) {
-            var base: ?[]const u8 = null;
-            var data: ?[]const u8 = null;
-            var force = false;
-            var k: usize = 1;
-            while (k < stmt.len) : (k += 1) {
-                if (tkKw(stmt[k], "force")) {
-                    force = true;
-                } else if (k + 2 < stmt.len and stmt[k].tag == .name and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .name) {
-                    if (eqi(stmt[k].text, "base")) base = stmt[k + 2].text;
-                    if (eqi(stmt[k].text, "data")) data = stmt[k + 2].text;
-                }
-            }
-            if (base == null or data == null) {
+            const args = try appendArgs(arena, diags, "PROC DATASETS: APPEND", stmt[1..]);
+            if (args.base == null or args.data == null) {
                 unsupported("PROC DATASETS: APPEND needs BASE= and DATA=");
                 continue;
             }
             // BUG-datasetsappendtype: same body as PROC APPEND — type check +
             // FORCE gate; the old dsAppend copied by name, silent corruption.
-            const bn = try dsQualify(arena, libname, base.?);
-            const dn = try dsQualify(arena, libname, data.?);
+            const bn = try dsQualify(arena, libname, args.base.?);
+            const dn = try dsQualify(arena, libname, args.data.?);
             const d = lib.find(dn) orelse
                 return diags.fail(error.ExecError, stmt[0].line, "PROC DATASETS: APPEND DATA= dataset {s} not found", .{dn});
             // BASE= absent → SAS auto-creates it as a copy of DATA= (BUG-datasetschange F3).
-            const b = try appendTarget(cx, bn, d);
-            try appendRows(cx, "PROC DATASETS", bn, b, d, force, stmt[0].line);
+            try appendRun(cx, "PROC DATASETS", bn, d, args, null, stmt[0].line);
         } else if (tkKw(kw, "rename") or tkKw(kw, "format") or tkKw(kw, "informat") or tkKw(kw, "label")) {
             const ds = cur orelse {
                 unsupported("PROC DATASETS: attribute statement outside MODIFY");
@@ -7935,6 +8283,22 @@ fn compIdSorted(ds: *const Dataset, idcols: []const usize, desc: []const bool, f
     return true;
 }
 
+/// PROC COMPARE on a data set out of BY order: the step ends in
+/// ERROR, OUT= is not replaced and &SYSINFO reads 0 — not the 32768 other
+/// errors leave.
+fn compByUnsorted(lib: *Library, diags: *diag.Diagnostics, at: usize, ds: *const Dataset, bycols: []const usize, desc: []const bool) diag.Error!void {
+    try lib.setMacroVar("sysinfo", "0");
+    var r: usize = 1;
+    while (r < ds.rowCount()) : (r += 1) {
+        if (compIdOrder(ds, bycols, r - 1, ds, bycols, r, desc) != .gt) continue;
+        for (bycols, 0..) |col, k| {
+            if (cmpValue(ds.row(r - 1)[col], ds.row(r)[col]) == .eq) continue;
+            diags.report(.err, at, "Data set {s} is not sorted in {s} sequence.", .{ ds.name, if (desc[k]) "descending" else "ascending" }) catch {};
+            return;
+        }
+    }
+}
+
 /// Contiguous runs of equal BY values in `ds` as [start, end) pairs; one run
 /// over all rows (even none) without BY variables.
 fn compByRuns(arena: std.mem.Allocator, ds: *const Dataset, bycols: []const usize) ![]const [2]usize {
@@ -7954,6 +8318,11 @@ fn compByRuns(arena: std.mem.Allocator, ds: *const Dataset, bycols: []const usiz
     return runs.items;
 }
 
+/// Physical observation number of row `r` of a filtered input (1-based).
+fn obsNum(srcobs: ?[]const usize, r: usize) usize {
+    return if (srcobs) |s| s[r] else r + 1;
+}
+
 /// `proc compare base=B compare=C [var …];` — the clinical double-programming QC
 /// report: compare two datasets and summarise variable / observation overlap and
 /// a value-level verdict (the all-equal note, or the count of unequal values).
@@ -7971,17 +8340,25 @@ fn compByRuns(arena: std.mem.Allocator, ds: *const Dataset, bycols: []const usiz
 /// means a VAR variable is missing from the compare data set. When nothing is
 /// left to compare SAS skips the observation pass, so 64/128 stay clear.
 /// BY groups (GAP-comparemore, SAS 9.4 runs): groups found in both data sets
-/// are compared; a group only in the base sets 256 (and 64), one only in the
-/// comparison 512 (and 128); BY variables of conflicting types end the step
-/// with 16384 + 8192.
+/// are compared; a group only in the base sets 256 (and 64). A comparison-only
+/// group passed over on the way to a later base group sets nothing; comparison
+/// groups left after the base set 512 (and 128) only when the last base group
+/// was matched or the base is empty. BY variables of conflicting types end the
+/// step with 16384 + 8192. A data set out of BY order, as far as SAS reads it
+/// (compByUnsorted), ends the step in ERROR with &SYSINFO 0.
 /// A situation whose bits cannot be evaluated never publishes a smaller
 /// mask: either the step fails loud and &SYSINFO reads 32768, or (an
 /// unrecorded character length) the step runs and bit 16 is set with a WARNING.
+/// BY … NOTSORTED pairs the BY groups in order; the first pair that differs ends
+/// the step in ERROR, OUT= is not replaced and &SYSINFO adds 32768 to the bits
+/// established up to there (ID … NOTSORTED likewise).
 /// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
-/// NOTSORTED, BY NOTSORTED, a BY variable missing from the comparison data
-/// set, OUT= with a character variable of unrecorded length. NOT changed: SAS
-/// resets &SYSINFO when the next step is read, opensas later; an unsorted BY
-/// leaves &SYSINFO 0 in SAS and 32768 here (never lower).
+/// NOTSORTED, a BY variable missing from the comparison data set, OUT= with a character variable of unrecorded length. &SYSINFO resets
+/// after the next step's first statement (macro.zig process()).
+/// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions):
+/// the comparison, &SYSINFO and the variable counts see the
+/// filtered inputs (label= sets the data set label); the data set summary's
+/// observation count stays the member's; observation numbers stay physical.
 /// Check: tests/corpus/compare_out_layout.sas, compare_by_id_order.sas.
 /// ponytail: the report is a compact summary, not SAS's full multi-panel
 /// listing — the QC signal (exactly-equal vs how many values differ) is complete.
@@ -7996,6 +8373,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     try lib.setMacroVar("sysinfo", "32768");
     var base_name: ?[]const u8 = null;
     var comp_name: ?[]const u8 = null;
+    var base_opts: []const Token = &.{}; // BASE=name(…) / COMPARE=name(…)
+    var comp_opts: []const Token = &.{};
     var noprint = false; // NOPRINT: no report; OUT= and &SYSINFO are still produced
     // GH#68, pinned against SAS 9.4: no METHOD=/CRITERION= means EXACT;
     // CRITERION= alone selects RELATIVE; METHOD= alone uses γ=0.00001;
@@ -8016,10 +8395,22 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "base") orelse optAt(toks, i, "data")) |v| {
             base_name = v;
+            base_opts = &.{};
             i += 3;
+            if (atTag(toks, i, .lparen)) {
+                const after = try skipDsopts(diags, "PROC COMPARE", toks, i);
+                base_opts = toks[i + 1 .. after - 1];
+                i = after;
+            }
         } else if (optAt(toks, i, "compare") orelse optAt(toks, i, "comp")) |v| {
             comp_name = v;
+            comp_opts = &.{};
             i += 3;
+            if (atTag(toks, i, .lparen)) {
+                const after = try skipDsopts(diags, "PROC COMPARE", toks, i);
+                comp_opts = toks[i + 1 .. after - 1];
+                i = after;
+            }
         } else if (optAt(toks, i, "method")) |v| {
             method_opt = if (eqi(v, "exact")) .exact else if (eqi(v, "absolute")) .absolute else if (eqi(v, "relative")) .relative else if (eqi(v, "percent")) .percent else return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE METHOD={s} is not recognized (use EXACT|ABSOLUTE|RELATIVE|PERCENT)", .{v});
             i += 3;
@@ -8108,8 +8499,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                 return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: unknown option {s}", .{toks[i].text});
             }
             // GH#68: a stray non-name token used to be skipped silently, which
-            // is how `base=a(where=…)` lost its parenthesis; it is the same
-            // fail-loud case as an unknown word.
+            // is how `base=a(where=…)` once lost its parenthesis; it is the
+            // same fail-loud case as an unknown word.
             return diags.fail(error.ParseError, toks[i].line, "PROC COMPARE: unexpected \"{s}\" in the PROC COMPARE statement", .{toks[i].text});
         }
     }
@@ -8160,6 +8551,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         } else if (tkKw(toks[i], "by")) {
             by_line = toks[i].line;
             try parseProcBy(arena, diags, toks, &i, &bys);
+        } else if (tkKw(toks[i], "where")) {
+            while (i < toks.len and toks[i].tag != .semicolon) i += 1; // `whereStmtToks` below
         } else if (toks[i].tag == .name and @import("parser.zig").isMidStepSkippable(toks[i].text)) {
             // Mid-step global statement the top level actually handles here:
             // hoisted (TITLE/FOOTNOTE/OPTIONS, applied via the global segment)
@@ -8180,12 +8573,6 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     }
 
     const pb = try decodeProcBy(arena, bys.items);
-    if (pb.notsorted) {
-        // SAS 9.4: with BY … NOTSORTED every BY group must match exactly, in
-        // order, or the step ends in ERROR; not modelled.
-        unsupported("PROC COMPARE: BY statement option NOTSORTED is not supported");
-        return;
-    }
     const use_by = pb.names.len > 0;
     // BUG-procmissingrc2: a NAMED but absent BASE=/COMPARE= member is the
     // user's error (D-009 rc 1) — real SAS errors "ERROR: File WORK.X.DATA
@@ -8205,14 +8592,53 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             return;
         }
     }
-    const b = (if (base_name) |n| lib.find(n) else null) orelse {
+    const b_member = (if (base_name) |n| lib.find(n) else null) orelse {
         unsupported("PROC COMPARE: BASE= dataset required");
         return;
     };
-    const c = (if (comp_name) |n| lib.find(n) else null) orelse {
+    const c_member = (if (comp_name) |n| lib.find(n) else null) orelse {
         unsupported("PROC COMPARE: COMPARE= dataset required");
         return;
     };
+    // Data set options and the WHERE statement: both inputs are
+    // read through them before anything is compared; `srcobs` keeps the
+    // physical observation numbers SAS reports.
+    const pline = if (toks.len > 1) toks[1].line else 0;
+    for ([_][]const Token{ base_opts, comp_opts }) |opts| {
+        var k: usize = 0;
+        while (k < opts.len) {
+            const o = dsoptKey(opts, k) orelse {
+                k += 1;
+                continue;
+            };
+            if (eqi(o.key, "in")) return diags.fail(error.ParseError, pline, "Invalid option name IN.", .{});
+            // type=, sortedby=, …: effect on the comparison not established
+            for ([_][]const u8{ "keep", "drop", "rename", "where", "obs", "firstobs", "label" }) |ok| {
+                if (eqi(o.key, ok)) break;
+            } else return failGap(diags, pline, "PROC COMPARE: data set option {s}= is not supported", .{o.key});
+            k = o.end;
+        }
+    }
+    const wstmt = try whereStmtToks(arena, toks);
+    const b_in = try procInputWith(arena, b_member, base_opts, wstmt, diags, true);
+    var cdiags = diag.Diagnostics.init(arena);
+    const c_in = procInputWith(arena, c_member, comp_opts, wstmt, &cdiags, true) catch |e| {
+        if (e == error.OutOfMemory) return error.OutOfMemory;
+        // SAS 9.4 applies no WHERE statement to a comparison data set that
+        // lacks its variable; not modelled.
+        var plain = diag.Diagnostics.init(arena);
+        if (wstmt != null) {
+            if (procInputWith(arena, c_member, comp_opts, null, &plain, true)) |_| {
+                unsupported("PROC COMPARE: the WHERE statement cannot be applied to the comparison data set");
+                return;
+            } else |_| {}
+        }
+        for (cdiags.list.items) |d| try diags.report(d.severity, d.line, "{s}", .{d.message});
+        return e;
+    };
+    for (cdiags.list.items) |d| try diags.report(d.severity, d.line, "{s}", .{d.message});
+    const b = b_in.ds;
+    const c = c_in.ds;
 
     // compared columns: the VAR list (if any), else every variable common to both
     // — but never the ID variables (those key the match, they are not compared).
@@ -8272,9 +8698,6 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         comp_only += 1;
     };
 
-    const nb = b.rowCount();
-    const nc = c.rowCount();
-
     // BUG-compareid, reworked for GH#68 against SAS 9.4: an `id v…;` matches
     // observations by key. SAS merges the two data sets in ID order, pairing
     // duplicate keys one-to-one in sequence (a duplicate only in the base is a
@@ -8328,28 +8751,19 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try by_bi.append(arena, bi);
         try by_ci.append(arena, ci);
     }
-    if (use_by) {
-        // SAS 9.4: "ERROR: Data set WORK.G1 is not sorted in descending sequence. …"
-        inline for (.{ .{ b, &by_bi }, .{ c, &by_ci } }) |side| {
-            if (!compIdSorted(side[0], side[1].items, pb.desc, 0, side[0].rowCount())) {
-                var first_bad: usize = 0;
-                var r: usize = 1;
-                while (r < side[0].rowCount()) : (r += 1) {
-                    if (compIdOrder(side[0], side[1].items, r - 1, side[0], side[1].items, r, pb.desc) == .gt) {
-                        for (side[1].items, 0..) |col, k| {
-                            if (cmpValue(side[0].row(r - 1)[col], side[0].row(r)[col]) != .eq) {
-                                first_bad = k;
-                                break;
-                            }
-                        }
-                        break;
-                    }
-                }
-                diags.report(.err, by_line, "Data set {s} is not sorted in {s} sequence.", .{ side[0].name, if (pb.desc[first_bad]) "descending" else "ascending" }) catch {};
-                return;
-            }
-        }
-    }
+    // BY … NOTSORTED: the BY groups of the two data sets must
+    // match one for one, in order. Character BY variables of different lengths
+    // never match, equal values or not.
+    var by_len_differs = false;
+    if (pb.notsorted) for (by_bi.items, by_ci.items) |bi, ci| {
+        const bc = b.columns.items[bi];
+        by_len_differs = by_len_differs or (compLenDiffers(bc, c.columns.items[ci]) orelse
+            return failGap(diags, by_line, "PROC COMPARE: BY NOTSORTED needs the length of character variable {s}, which is not recorded on both data sets (declare it with LENGTH)", .{bc.name}));
+    };
+    // The base data set is read to its end, so it must be in BY order
+    // throughout; the comparison data set is checked as its groups are read.
+    if (use_by and !pb.notsorted and !compIdSorted(b, by_bi.items, pb.desc, 0, b.rowCount()))
+        return compByUnsorted(lib, diags, by_line, b, by_bi.items, pb.desc);
 
     // matched (base,comp) observation pairs + the per-side unmatched counts
     var pairs: std.ArrayList(CompPair) = .empty;
@@ -8364,26 +8778,47 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     var by_common: usize = 0;
     var by_base_only: usize = 0;
     var by_comp_only: usize = 0;
-    // ID … NOTSORTED: the first pair whose ID values differ ends the step
+    // ID / BY … NOTSORTED: the first pair whose values differ ends the step
     var id_mismatch: ?CompPair = null;
+    var by_mismatch: ?CompPair = null; // the first observation of each group
     const bruns = try compByRuns(arena, b, by_bi.items);
     const cruns = try compByRuns(arena, c, by_ci.items);
     var gb: usize = 0;
     var gc: usize = 0;
+    // SAS 9.4 reads the comparison data set only as far as the base BY groups
+    // lead it. A comparison group it passes over on the way to a later base
+    // group sets no &SYSINFO bit; groups left over set 512 and 128 only when the
+    // last base group was matched (or the base is empty). The listing still
+    // counts all of them.
+    var last_matched = true;
+    var skipped_obs: usize = 0; // comparison-only observations &SYSINFO ignores
+    var by_comp_left: usize = 0; // left-over comparison groups &SYSINFO reports
     groups: while (gb < bruns.len or gc < cruns.len) {
+        // the comparison group about to be read must follow the one before it
+        if (use_by and !pb.notsorted and gc > 0 and gc < cruns.len and (gb < bruns.len or (last_matched and by_comp_left == 0)) and
+            compIdOrder(c, by_ci.items, cruns[gc - 1][0], c, by_ci.items, cruns[gc][0], pb.desc) == .gt)
+            return compByUnsorted(lib, diags, by_line, c, by_ci.items, pb.desc);
         const ord: std.math.Order = if (gb >= bruns.len) .gt else if (gc >= cruns.len) .lt else if (!use_by) .eq else compIdOrder(b, by_bi.items, bruns[gb][0], c, by_ci.items, cruns[gc][0], pb.desc);
+        if (pb.notsorted and gb < bruns.len and gc < cruns.len and (ord != .eq or by_len_differs)) {
+            by_mismatch = .{ .br = bruns[gb][0], .cr = cruns[gc][0] };
+            break :groups;
+        }
         if (ord == .lt) {
             obs_base_only += bruns[gb][1] - bruns[gb][0];
             by_base_only += 1;
+            last_matched = false;
             gb += 1;
             continue;
         }
         if (ord == .gt) {
-            obs_comp_only += cruns[gc][1] - cruns[gc][0];
+            const n = cruns[gc][1] - cruns[gc][0];
+            obs_comp_only += n;
             by_comp_only += 1;
+            if (gb >= bruns.len and last_matched) by_comp_left += 1 else skipped_obs += n;
             gc += 1;
             continue;
         }
+        last_matched = true;
         by_common += 1;
         const b0 = bruns[gb][0];
         const b1 = bruns[gb][1];
@@ -8474,13 +8909,6 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         if (any) vars_unequal += 1;
     }
 
-    if (id_mismatch) |m| {
-        // SAS 9.4: the step ends in ERROR; &SYSINFO is 32768 plus 4096 when a
-        // value differed in the pairs matched before (32768, 36864).
-        try lib.setMacroVar("sysinfo", if (total_unequal > 0) "36864" else "32768");
-        diags.report(.err, id_line, "The ID variable values do not match at observation {d} in the base data set {s} and observation {d} in the comparison data set {s}.", .{ m.br + 1, b.name, m.cr + 1, c.name }) catch {};
-        return;
-    }
     // GH#68: the &SYSINFO mask (bit table on runCompare's doc comment).
     const has_var = varlist.items.len > 0 or withlist.items.len > 0;
     const dslabel_diff = !compLabelEql(b.label, c.label);
@@ -8518,9 +8946,9 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     } else if (var_not_in_comp > 0) info |= 1024;
     if (cols.items.len > 0) {
         if (obs_base_only > 0) info |= 64;
-        if (obs_comp_only > 0) info |= 128;
+        if (obs_comp_only > skipped_obs) info |= 128;
         if (by_base_only > 0) info |= 256;
-        if (by_comp_only > 0) info |= 512;
+        if (by_comp_left > 0) info |= 512;
     }
     if (total_unequal > 0) info |= 4096;
     if (type_mism.items.len > 0) info |= 8192;
@@ -8528,6 +8956,20 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     const len_unknown_names = try std.mem.join(arena, " ", len_unknown.items);
     if (len_unknown.items.len > 0)
         try diags.warn(if (toks.len > 1) toks[1].line else 0, "PROC COMPARE: the length of character variable(s) {s} is not recorded on both data sets; a length difference cannot be ruled out, so &SYSINFO includes 16 (declare the length with LENGTH, or name the compared variables in a VAR statement)", .{len_unknown_names});
+    if (id_mismatch != null or by_mismatch != null) {
+        // SAS 9.4: the step ends in ERROR; &SYSINFO keeps what was established
+        // up to there (attributes, values, observations of finished BY groups)
+        // and adds 32768.
+        try lib.setMacroVar("sysinfo", try std.fmt.allocPrint(arena, "{d}", .{info | 32768}));
+        if (id_mismatch) |m| {
+            diags.report(.err, id_line, "The ID variable values do not match at observation {d} in the base data set {s} and observation {d} in the comparison data set {s}.", .{ obsNum(b_in.srcobs, m.br), b.name, obsNum(c_in.srcobs, m.cr), c.name }) catch {};
+        } else if (by_mismatch) |m| {
+            var k: usize = 0; // the first BY variable whose values differ
+            while (k + 1 < by_bi.items.len and cmpValue(b.row(m.br)[by_bi.items[k]], c.row(m.cr)[by_ci.items[k]]) == .eq) k += 1;
+            diags.report(.err, by_line, "The BY variable {s} from {s} has the value {s}, but in {s} it has the value {s}. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.", .{ pb.names[k], b.name, try cellText(arena, b.row(m.br)[by_bi.items[k]]), c.name, try cellText(arena, c.row(m.cr)[by_ci.items[k]]) }) catch {};
+        }
+        return;
+    }
     if (has_var and cols.items.len == 0) {
         // SAS 9.4: "ERROR: No matching variables were found in the comparison
         // dataset WORK.V2." — the step ends in error with the mask already
@@ -8604,8 +9046,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                     else => "PERCENT",
                 } };
                 r[1] = .{ .num = @floatFromInt(switch (kind) {
-                    0 => ev.br + 1,
-                    1 => ev.cr + 1,
+                    0 => obsNum(b_in.srcobs, ev.br),
+                    1 => obsNum(c_in.srcobs, ev.cr),
                     else => ev.seq,
                 }) };
                 for (by_bi.items, by_ci.items, 0..) |bi, ci, k|
@@ -8657,7 +9099,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // one-line-per-diff short form BRIEF would produce, so both leave only the
     // header + value differences.
     if (!b_nosummary and !b_brief) {
-        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  Data Set Summary\n    {s}: {d} variables, {d} observations\n    {s}: {d} variables, {d} observations\n\n", .{ b.name, b.columns.items.len, nb, c.name, c.columns.items.len, nc }));
+        try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  Data Set Summary\n    {s}: {d} variables, {d} observations\n    {s}: {d} variables, {d} observations\n\n", .{ b.name, b.columns.items.len, b_member.rowCount(), c.name, c.columns.items.len, c_member.rowCount() }));
         try out.appendSlice(arena, try std.fmt.allocPrint(arena, "  Variables Summary\n    Variables in common: {d}\n    In {s} only: {d}\n    In {s} only: {d}\n", .{ common_vars, b.name, base_only, c.name, comp_only }));
         if (type_mism.items.len > 0)
             try out.appendSlice(arena, try std.fmt.allocPrint(arena, "    Conflicting types (not compared): {d}\n", .{type_mism.items.len}));
@@ -8715,7 +9157,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                 try kb.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}={s}", .{ nm, try cellText(arena, b.row(d.p.br)[bi]) }));
             }
             break :blk kb.items;
-        } else try std.fmt.allocPrint(arena, "Obs {d}", .{d.p.br + 1});
+        } else try std.fmt.allocPrint(arena, "Obs {d}", .{obsNum(b_in.srcobs, d.p.br)});
         const vdisp = if (eqi(d.col.name, d.col.cname)) d.col.name else try std.fmt.allocPrint(arena, "{s} with {s}", .{ d.col.name, d.col.cname });
         try out.appendSlice(arena, try std.fmt.allocPrint(arena, "    {s}  {s}: base={s} compare={s}\n", .{
             key,
@@ -11994,6 +12436,89 @@ test "PROC APPEND: in-place append, FORCE reconcile, loud mismatch (FEAT-procapp
     try t.expectEqual(@as(usize, 4), lib.find("base").?.rows.items.len);
 }
 
+test "PROC APPEND data set options on DATA= and BASE= (GAP-appenddsoptions)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "d");
+    _ = try d.addColumn("x", .num);
+    _ = try d.addColumn("y", .num);
+    try d.appendRow(&.{ numV(1), numV(10) });
+    try d.appendRow(&.{ numV(2), numV(20) });
+    try lib.put("d", d);
+
+    var ok = diag.Diagnostics.init(a);
+    inline for (.{
+        "proc append base=b data=d(obs=1); run;",
+        // where= on an existing BASE= filters nothing, obs= neither
+        "proc append base=b(where=(x>9) obs=1) data=d(where=(x=2)); run;",
+        // BASE= rename=: the stored name stays
+        "proc append base=b(rename=(y=w)) data=d(rename=(y=w) firstobs=2); run;",
+    }) |src| try runAppend(.{ .arena = a, .lib = &lib, .diags = &ok }, try lex.tokenize(a, src, &ok));
+    const b = lib.find("b").?;
+    try t.expectEqual(@as(usize, 3), b.rows.items.len);
+    try t.expectEqualStrings("y", b.columns.items[1].name);
+    try t.expectEqual(@as(f64, 20), b.rows.items[2][1].num);
+
+    inline for (.{
+        .{ "proc append base=b data=d(keep=x nosuch); run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced" },
+        .{ "proc append base=b data=d(in=k); run;", "Invalid option name IN." },
+        .{ "proc append base=b(rename=(nosuch=q)) data=d; run;", "Variable nosuch is not on file WORK.B." },
+        .{ "proc append base=b(drop=y) data=d; run;", "PROC APPEND: variable y is in DATA= but not in BASE= (use FORCE to drop it)" },
+        .{ "proc append base=b(sortedby=x) data=d; run;", "PROC APPEND: data set option sortedby= on BASE= is not supported" },
+        .{ "proc append base=b data=d(obs=1; run;", "PROC APPEND: unbalanced parenthesis in the data set options" },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        const r = runAppend(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, case[0], &diags));
+        try t.expect(std.meta.isError(r));
+        try t.expectEqualStrings(case[1], diags.list.items[diags.list.items.len - 1].message);
+        try t.expectEqual(@as(usize, 3), lib.find("b").?.rows.items.len); // nothing appended
+    }
+}
+
+test "PROC COMPARE data set options: loud where not established or invalid (GAP-comparedsoptions)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    inline for (.{ "d", "e" }) |name| {
+        const d = try a.create(Dataset);
+        d.* = Dataset.init(a, name);
+        _ = try d.addColumn("x", .num);
+        if (comptime std.mem.eql(u8, name, "d")) {
+            _ = try d.addColumn("y", .num);
+            try d.appendRow(&.{ numV(1), numV(10) });
+        } else try d.appendRow(&.{numV(1)});
+        try lib.put(name, d);
+    }
+    inline for (.{
+        .{ "proc compare base=d(in=k) compare=d noprint; run;", "Invalid option name IN." },
+        .{ "proc compare base=d(keep=x nosuch) compare=d noprint; run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced" },
+        .{ "proc compare base=d(obs=1 compare=d noprint; run;", "PROC COMPARE: unbalanced parenthesis in the data set options" },
+        .{ "proc compare base=d compare=d(keep=x where=(y>0)) noprint; run;", "Variable y is not on file d" },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        runCompare(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, try lex.tokenize(a, case[0], &diags)) catch {};
+        try t.expectEqualStrings(case[1], diags.list.items[0].message);
+        try t.expectEqualStrings("32768", lib.macroVar("sysinfo").?);
+    }
+    inline for (.{
+        "proc compare base=d(type=corr) compare=d noprint; run;",
+        // the WHERE statement names a variable only the base data set has
+        "proc compare base=d compare=e noprint; where y>0; run;",
+    }) |src| {
+        var diags = diag.Diagnostics.init(a);
+        g_test_last_unsup = "";
+        var out: std.ArrayList(u8) = .empty;
+        runCompare(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, try lex.tokenize(a, src, &diags)) catch {};
+        try t.expect(g_test_last_unsup.len > 0 or diags.list.items.len > 0);
+        try t.expectEqualStrings("32768", lib.macroVar("sysinfo").?);
+    }
+}
+
 test "PROC APPEND length mismatch: no-FORCE ERROR, FORCE reconciles at the store (BUG-appendcharwidth)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -14379,15 +14904,20 @@ test "GAP-meansoutguards: MEANS/UNIVARIATE OUTPUT OUT= silent drops fail loud (c
     for ([_][2]f64{ .{ 1, 1 }, .{ 2, 2 } }) |r| try ds.appendRow(&.{ numV(r[0]), numV(r[1]) });
     try lib.put("d", ds);
 
-    // (a) MEANS: OUTPUT OUT= with CLASS and no explicit stat list would emit a
-    // misleading overall-only dataset (no `g`, no _TYPE_ rows). Must fail loud.
+    // (a) MEANS: OUTPUT OUT= with CLASS and no explicit stat list keeps `g` and
+    // the _TYPE_ rows (five statistics for the overall and each of two levels);
+    // with DESCENDING, whose _TYPE_ order is not built, it fails loud.
     {
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=d; class g; output out=oa; run;", &diags);
+        const toks = try lex.tokenize(a, "proc means data=d descending; class g; output out=oa; run;", &diags);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks));
-        try t.expect(std.mem.indexOf(u8, try diags.render(), "CLASS and no explicit statistic list") != null);
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "no explicit statistic list") != null);
         try t.expect(lib.find("oa") == null); // no misleading dataset produced
+        const ok = try lex.tokenize(a, "proc means data=d noprint; class g; var x; output out=oa; run;", &diags);
+        try runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, ok);
+        try t.expect(lib.find("oa").?.indexOf("g") != null);
+        try t.expectEqual(@as(usize, 15), lib.find("oa").?.rowCount());
     }
     // (a) baseline: OUTPUT OUT= with no CLASS is still the correct overall long form.
     {
@@ -15994,6 +16524,47 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
         try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         try t.expectEqualStrings("", out.items); // fail loud, never a partial layout
         try t.expect(g_test_last_unsup.len > 0); // captured UNSUPPORTED message
+    }
+}
+
+test "proc report: a COLUMN name that is not in the input is never dropped (BUG-reportcolumnmissing)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("a", .num);
+    try ds.appendRow(&.{numV(1)});
+    try lib.put("d", ds);
+
+    // a data set variable usage on it is a step error, nothing printed
+    inline for (.{
+        .{ "proc report data=d nowd; column a nosuch; define nosuch / display; run;", "Variable nosuch is not on file WORK.D." },
+        .{ "proc report data=d(drop=a) nowd; column a; define a / sum; run;", "Variable a is not on file WORK.D." },
+        .{ "proc report data=d nowd; column a nosuch; define nosuch / analysis; run;", "Variable nosuch is not on file WORK.D." },
+        .{ "proc report data=d nowd; column a nosuch; define nosuch / descending; run;", "nosuch is not an ORDER, GROUP, or ACROSS variable and is marked DESCENDING." },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, try lex.tokenize(a, case[0], &diags));
+        try t.expectEqualStrings("", out.items);
+        try t.expectEqualStrings(case[1], diags.list.items[0].message);
+    }
+
+    // COLUMN items not modelled are loud, never silently missing or dropped
+    inline for (.{
+        "proc report data=d nowd; column a n; run;",
+        "proc report data=d nowd; column _all_; run;",
+        "proc report data=d nowd; column a1-a3; run;",
+        "proc report data=d nowd; column a tot; compute a; tot=7; endcomp; run;",
+    }) |src| {
+        var diags = diag.Diagnostics.init(a);
+        g_test_last_unsup = "";
+        var out: std.ArrayList(u8) = .empty;
+        try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, try lex.tokenize(a, src, &diags));
+        try t.expectEqualStrings("", out.items);
+        try t.expect(g_test_last_unsup.len > 0);
     }
 }
 
@@ -18074,11 +18645,11 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
         try t.expect(std.mem.indexOf(u8, try d.render(), "PROC MEANS: option maxddec is not supported") != null);
     }
-    { // MEANS sub-statement: LABEL is valid-in-MEANS (rc 2); `zzzq` is a typo (rc 1)
+    { // MEANS sub-statement: ATTRIB is valid-in-MEANS (rc 2); `zzzq` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=have; var age; label age='a'; run;", &d);
+        const toks = try lex.tokenize(a, "proc means data=have; var age; attrib age label='a'; run;", &d);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
@@ -19056,7 +19627,9 @@ test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the e
         // SAS's two ERRORs with 16384 + 8192.
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by x; run;", .sysinfo = "7168", .outcome = .ok },
         .{ .prog = "proc compare base=v1 compare=v4 noprint; by x; run;", .sysinfo = "24576", .outcome = .user_error },
-        .{ .prog = "proc compare base=v1 compare=v2 noprint; by x notsorted; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by x notsorted; run;", .sysinfo = "7168", .outcome = .ok },
+        // BY NOTSORTED mismatch at the first group: 32768 + the variable-only bits
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; by y notsorted; run;", .sysinfo = "35840", .outcome = .user_error },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by z; run;", .sysinfo = "32768", .outcome = .gap },
         .{ .prog = "proc compare base=v1 compare=v2 noprint; by nosuch; run;", .sysinfo = "32768", .outcome = .raised },
         .{ .prog = "proc compare base=v1 compare=v2 noprint outstats=s; run;", .sysinfo = "32768", .outcome = .gap },
@@ -19120,4 +19693,22 @@ test "GH#68 PROC COMPARE format/informat and label comparison rules (SAS 9.4)" {
     try t.expect(compLabelEql(null, " "));
     try t.expect(!compLabelEql("Lab", "lab"));
     try t.expect(!compLabelEql(null, "Lab"));
+}
+
+test "clmValueAlpha: a lone LCLM or UCLM is one-sided, SAS 9.4 values (BUG-meansonesided)" {
+    const rows = [_][]const Value{
+        &.{.{ .num = 2 }}, &.{.{ .num = 1 }}, &.{.{ .num = 3 }}, &.{.{ .num = 4 }}, &.{.{ .num = 7 }},
+    };
+    const s = computeStatsV(&rows, 0, null, .df);
+    const lone_l = clmAlphaKinds(&.{.lclm}, 0.05);
+    const lone_u = clmAlphaKinds(&.{ .n, .uclm }, 0.05);
+    const both = clmAlphaKinds(&.{ .lclm, .uclm }, 0.05);
+    try t.expectApproxEqAbs(@as(f64, 1.2051294), statValueA(.lclm, s, lone_l), 1e-6);
+    try t.expectApproxEqAbs(@as(f64, 5.5948706), statValueA(.uclm, s, lone_u), 1e-6);
+    try t.expectApproxEqAbs(@as(f64, 0.5414748), statValueA(.lclm, s, both), 1e-6);
+    try t.expectApproxEqAbs(@as(f64, 6.2585252), statValueA(.uclm, s, both), 1e-6);
+    // VARDEF other than DF: STDERR and the limits are missing
+    const sn = computeStatsV(&rows, 0, null, .n);
+    try t.expect(std.math.isNan(statValueA(.lclm, sn, 0.05)));
+    try t.expect(std.math.isNan(statValue(.stderr, sn)));
 }

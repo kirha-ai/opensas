@@ -1,4 +1,8 @@
-/* STAT-SURVEYREG-001: PROC SURVEYREG default listing: simple random sample with TOTAL=value, CLASS and MODEL / SOLUTION; stratified weighted design with TOTAL=data set and STRATA / LIST; ODS OUTPUT ParameterEstimates.
+/* expect-rc: 2
+ * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (
+ * FitPlot for the steps with one continuous regressor) that opensas does not
+ * draw: the tables print and the run ends with 2 (D-035).
+ * STAT-SURVEYREG-001: PROC SURVEYREG default listing: simple random sample with TOTAL=value, CLASS and MODEL / SOLUTION; stratified weighted design with TOTAL=data set and STRATA / LIST; ODS OUTPUT ParameterEstimates.
  * Data: the published ice cream spending sample of the SAS/STAT 15.4 User's
  * Guide, chapter 123 "Getting Started". Expected text: SAS reference listing
  * (procedure tables identical token for token; page spacing and PROC PRINT

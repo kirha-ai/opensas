@@ -1,3 +1,4 @@
+options linesize=max;
 options nodate nonumber;
 data d; input g h r c w; datalines;
 1 1 10 2 3

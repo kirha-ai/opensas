@@ -1,3 +1,4 @@
+options linesize=max;
 options nodate nonumber;
 data large;
 do x=1 to 5003;y=2*x;w=1+mod(x,3);f=1+mod(x,2);output;end;

@@ -533,3 +533,10 @@ header or function comment), with its guard and its check.
   ruled yet: `--graphics-dir` by itself names an output directory. Control flow
   that must tell a gap from a user error uses `diag.stepGapHit()`, which does
   not count a missing default graph.
+
+- D-036 **PUT WRAPS AT 132 COLUMNS WHEN NO LINESIZE IS SET** [files: src/exec.zig]
+  The batch default, applied to PUT to the log and `FILE PRINT` through
+  `Executor.putLineSize`. An explicit `LINESIZE=` (or `MAX`) wins; external files
+  wrap at their LRECL. Do not settle this value against SAS Studio, whose
+  interactive default is shorter. A program that PUTs longer lines and wants
+  them whole says `options linesize=max;`.

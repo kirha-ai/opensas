@@ -1,0 +1,14 @@
+
+The CLUSTER Procedure
+Single Linkage Cluster Analysis
+
+Mean Distance Between Observations    3.333333
+
+
+                             Cluster History
+  Number                                                     Norm
+      of                                                  Minimum
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+       2    bee             cat                     2         0.3       
+       1    ant             CL2                     3         1.2       

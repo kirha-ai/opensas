@@ -20,6 +20,31 @@ fn predictor(spec: parse.Spec) ?usize {
     };
     return ci;
 }
+/// Distinct CLASS (or, with `class` false, continuous) variables the MODEL
+/// effects use; declared CLASS variables may be unused.
+fn modelVariables(spec: parse.Spec, class: bool) usize {
+    var n: usize = 0;
+    for (spec.effects, 0..) |effect, i| for (effect.variables, 0..) |ci, j| {
+        if ((std.mem.indexOfScalar(usize, spec.classes, ci) != null) != class) continue;
+        if (std.mem.indexOfScalar(usize, effect.variables[0..j], ci) != null) continue;
+        var seen = false;
+        for (spec.effects[0..i]) |earlier| seen = seen or std.mem.indexOfScalar(usize, earlier.variables, ci) != null;
+        if (!seen) n += 1;
+    };
+    return n;
+}
+fn meansRequested(spec: parse.Spec) bool {
+    return spec.means.len > 0 or spec.hov != null or spec.lsmeans.len > 0;
+}
+/// A model draws by default with one or two
+/// continuous variables and no CLASS variable, or with one or two CLASS
+/// variables and at most one continuous one. MEANS and LSMEANS always draw.
+pub fn sasDraws(spec: parse.Spec) bool {
+    if (meansRequested(spec)) return true;
+    const classes = modelVariables(spec, true);
+    const continuous = modelVariables(spec, false);
+    return if (classes == 0) continuous == 1 or continuous == 2 else classes <= 2 and continuous <= 1;
+}
 pub fn curve(a: A, spec: parse.Spec, d: design.Design, result: math.Result) diag.Error![]CurvePoint {
     const ci = predictor(spec) orelse return error.ExecError;
     const fitted = result.model.fit;
@@ -167,7 +192,14 @@ pub fn emit(cx: proc.ProcCtx, spec: parse.Spec, d: design.Design, result: math.R
     // A rank-deficient model was already reported where it was fitted.
     if (result.model.fit.rank < d.p) return;
     const is_fit = predictor(spec) != null;
-    if (!is_fit and d.classes.len != 2) return proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
+    if (!sasDraws(spec)) return;
+    const means = meansRequested(spec);
+    if (means) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: the MEANS and LSMEANS graphs are not implemented; specify PLOTS=NONE", .{});
+    // The interaction plot is drawn for two CLASS variables, both in the model.
+    if (!is_fit and !(d.classes.len == 2 and modelVariables(spec, true) == 2 and modelVariables(spec, false) == 0)) {
+        if (!means) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
+        return;
+    }
     const bytes = if (is_fit) try fitSvg(cx.arena, spec, d, result, cx.graph_title) else interactionSvg(cx.arena, spec, d, result, cx.graph_title) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         return proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this interaction graph is not implemented", .{});

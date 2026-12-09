@@ -1,0 +1,49 @@
+0
+64
+3072
+1
+4096
+Obs   _TYPE_    _OBS_   c       x          y
+
+  1   BASE          2   bb      2    20.0000
+  2   COMPARE       1   aa      1    10.0000
+  3   DIF           1   XX.    -1   -10.0000
+  4   PERCENT       1   XX.   -50   -50.0000
+  5   BASE          3   cc      3    30.0000
+  6   COMPARE       3   cc      3    31.0000
+  7   DIF           2   ...     0     1.0000
+  8   PERCENT       2   ...     0     3.3333
+  9   BASE          4   dd      4    40.0000
+ 10   COMPARE       4   dd      4    40.0000
+ 11   DIF           3   ...     0     0.0000
+ 12   PERCENT       3   ...     0     0.0000
+
+                          The COMPARE Procedure
+  Comparison of items with items2
+
+  Data Set Summary
+    items: 3 variables, 4 observations
+    items2: 2 variables, 4 observations
+
+  Variables Summary
+    Variables in common: 2
+    In items only: 1
+    In items2 only: 0
+
+  Observation Summary
+    Observations in common: 2
+    In items only: 0
+    In items2 only: 0
+
+  Values Comparison Summary
+    Variables compared: 2
+    Variables all equal: 1
+    Variables with unequal values: 1
+    Total unequal values: 1
+
+  Value Comparison Results
+
+    Obs 3  y: base=30 compare=31
+
+  NOTE: 1 unequal values found across 1 variable(s).
+5120

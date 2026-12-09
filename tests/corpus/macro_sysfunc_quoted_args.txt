@@ -1,0 +1,3 @@
+# corpus assertions
+empty-listing
+log-words T01=[5] T02=[5] T03=[1] T05=[5] T06=[5] T07=[5] T09=[3] T10=[O''Neil] T11=[ONeil] T12=[2] T13=[a","b] T14=[abc] T15=[abc] T18=[5] T19=[5] T20=["A""B,C"] T21=["IT'S,OK"] T26=["A,B"] T31=[4] T32=[7] T42=[abc] A1=["a"-b] A2=['a'-b-c] A3=[a""-b] A4=["a"-b""] A5=[O'Brien'-x] A6=[O'Brien'-x] A9=["a,b"-x] B2=["x,y"] B3=['a,)b'-x] B4=[11] B5=[a'b'-c-d'e'] B6=[a'b] B7=[7] B8=[z] B9=[5] C1=["A,B"] C2=[3] D1=['a,b'-x] D2=['a,b'-x] D3=['p,q'-x] D4=['p,q'-x] D5=[x""-y""-z] D6=["p,q"][r] D7=[c] D8=[""-x] E6=eq E7=eq E8=2 E9=6 F1=Neil E2=['A] E1=['a'z] E3=['a'z] E4=['"'z] E5=[''z''''] F3=7 F4=["A);B"]

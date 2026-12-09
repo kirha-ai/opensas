@@ -115,7 +115,7 @@ pub fn clearUserFormats() void {
     if (idx_arena) |*a| a.deinit();
     idx_arena = null;
     fmt_index = &.{};
-    year_cutoff = 1926;
+    year_cutoff = 1940;
 }
 
 /// BUG-fmterrorneverreset — EVERY run-scoped process-global this file owns,
@@ -273,9 +273,11 @@ fn rangeLookup(r: []const UserFmtEntry, x: f64) ?UserFmtEntry {
 }
 
 /// The first year of the 100-year span used to read a 2-digit year (OPTIONS
-/// YEARCUTOFF=, default 1926 — SAS 9.4). BUG-yearcutoff — the caller (main's OPTIONS handler)
+/// YEARCUTOFF=, default 1940 — SAS 9.4). Two-digit years map into
+/// [1940,2039] (39 → 2039, 40 → 1940) in informats, date literals and MDY().
+/// BUG-yearcutoff — the caller (main's OPTIONS handler)
 /// sets it; date informats in io.zig read it.
-var year_cutoff: i64 = 1926;
+var year_cutoff: i64 = 1940;
 
 pub fn setYearCutoff(y: i64) void {
     year_cutoff = y;
@@ -328,6 +330,57 @@ fn userFmtDefaultWidth(v: Value, spec: Spec) usize {
         return maxw;
     }
     return 0;
+}
+
+/// GAP-charlenunknown: the length SAS 9.4 gives `put(x, fmt.)` with NO width,
+/// for the supported formats; null = not
+/// recorded. A user format: its longest label (a PICTURE: template plus
+/// PREFIX; a nested `[fmt w.]` label: w, unknown without w). `$`, `$CHAR`,
+/// `$UPCASE`: the source length `src_len` (`$.` is an ERROR in the DATA step);
+/// `$HEX` twice that; `$QUOTE` source + 2 in the DATA step, the source length
+/// in PROC SQL. ponytail: a format whose width-less rendering HERE can be
+/// longer than SAS's default width (Z, F, HEX, ROMAN, WORDS, BINARY, NLNUM,
+/// DTMONYY) stays unrecorded, since PROC SQL truncates to a recorded length.
+pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize {
+    const spec = parseSpec(spec_text);
+    if (spec.w != 0 or spec.d != 0) return null;
+    for (user_catalog) |uf| {
+        if (spec.name.len == 0 or uf.is_char != spec.is_char or !eqi(uf.name, spec.name)) continue;
+        var w: usize = 1;
+        for (uf.entries) |e| {
+            const n = if (e.nested) parseSpec(e.label).w else e.label.len + if (uf.is_picture) e.prefix.len else 0;
+            if (e.nested and n == 0) return null;
+            w = @max(w, n);
+        }
+        return w;
+    }
+    if (spec.is_char) {
+        const n = src_len orelse return null;
+        if ((spec.name.len == 0 and sql) or eqi(spec.name, "char") or eqi(spec.name, "upcase")) return n;
+        if (eqi(spec.name, "hex")) return 2 * n;
+        if (eqi(spec.name, "quote")) return if (sql) n else n + 2;
+        return null;
+    }
+    const table = .{
+        .{ 1, .{ "qtr", "weekday" } },
+        .{ 2, .{ "day", "month", "hour" } },
+        .{ 3, .{ "qtrr", "julday" } },
+        .{ 4, .{ "year", "dtyear" } },
+        .{ 5, .{ "monyy", "julian", "hhmm", "mmss" } },
+        .{ 6, .{ "comma", "commax", "dollar", "dollarx", "percent", "negparen", "euro", "eurox", "pvalue", "yymmn", "yyq" } },
+        .{ 7, .{ "date", "dtdate", "yymm", "yymmc", "mmyy", "mmyys" } },
+        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "e8601tm", "b8601tm" } },
+        .{ 9, .{ "monname", "downame" } },
+        .{ 10, .{ "e8601da", "e8601dn", "b8601da", "nengo" } },
+        .{ 11, .{"timeampm"} },
+        .{ 12, .{ "best", "d", "e" } },
+        .{ 16, .{"datetime"} },
+        .{ 18, .{"worddate"} },
+        .{ 19, .{ "e8601dt", "b8601dt", "dateampm" } },
+        .{ 29, .{"weekdate"} },
+    };
+    inline for (table) |row| inline for (row[1]) |name| if (eqi(spec.name, name)) return row[0];
+    return null;
 }
 
 /// SAS 9.4 DEFAULT width for the width-less date formats (BUG-fmtdefwidth-date,
@@ -1075,6 +1128,8 @@ fn parseUtcOffsetBasic(text: []const u8) ?f64 {
 /// e.g. `31FEB2020` must NOT roll over to 02Mar (BUG-infdate-stmt). Mirrors the
 /// INPUT-function validation by round-tripping through civilFromDays.
 pub fn sasDayChecked(y: i64, m: i64, d: i64) ?i64 {
+    // no date outside 01JAN1582..31DEC20000 is read (SAS 9.4 M9)
+    if (y < 1582 or y > 20000) return null;
     const civ = daysFromCivil(y, m, d); // days since 1970-01-01
     const c = civilFromDays(civ);
     if (c.y != y or @as(i64, c.m) != m or @as(i64, c.d) != d) return null;
@@ -1904,6 +1959,25 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (v == .str and !isUserFmtName(v, spec)) {
         reportNumFmtOnChar(spec_text);
         return renderChar(arena, v.str, spec.w);
+    }
+    // The date, datetime and time formats stop at the SAS date range
+    // (`dateFamily`), and the date formats cut a fraction off.
+    if (dateFamily(spec.name)) |family| {
+        const x = valToNum(v);
+        if (!std.math.isNan(x)) {
+            const secs = if (family == .date) x * 86400 else x;
+            const fits = secs >= @as(f64, @floatFromInt(calendar.min_day)) * 86400 and
+                secs < @as(f64, @floatFromInt(calendar.max_day + 1)) * 86400 and
+                // the ISO forms have no room for a five-digit year
+                !(isIsoDated(spec.name) and secs >= @as(f64, @floatFromInt(daysFromCivil(10000, 1, 1) + sas_epoch_days)) * 86400);
+            if (!fits) {
+                // all asterisks across the field the format would have used; the
+                // render of 0 also reports a bad width
+                const field = try applyNest(arena, .{ .num = 0 }, spec_text, depth);
+                return stars(arena, if (spec.w > 0) spec.w else field.len);
+            }
+            if (family == .date and x != @floor(x)) return applyNest(arena, .{ .num = @floor(x) }, spec_text, depth);
+        }
     }
     if (eqi(spec.name, "date"))
         return renderDate(arena, valToNum(v), spec.w, .date);
@@ -2849,6 +2923,39 @@ fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error
     return stars(arena, w);
 }
 
+const DateFamily = enum { date, seconds };
+
+/// Formats of a date value, and of a datetime or time value, which SAS 9.4 M9
+/// fills with asterisks outside 01JAN1582..31DEC20000 (for a datetime or a time
+/// value: the same days in seconds; tests/corpus/fmt_date_range).
+fn dateFamily(name: []const u8) ?DateFamily {
+    for ([_][]const u8{ "date", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "yymmddb", "yymmddc", "yymmddd", "yymmddp", "yymmdds", "worddate", "worddatx", "weekdate", "weekdatx", "nldate", "julian", "julday", "pdjulian", "qtr", "qtrr", "yyq", "yyqc", "weekday", "month", "day", "yymmn", "yymm", "yymmc", "yymmd", "yymmp", "yymms", "mmyy", "mmyyc", "mmyyd", "mmyyn", "mmyyp", "mmyys", "monyy", "monname", "downame", "year", "yymon", "e8601da", "b8601da", "nengo" }) |n|
+        if (eqi(name, n)) return .date;
+    for ([_][]const u8{ "datetime", "dtdate", "dtmonyy", "dtyear", "dtwkdatx", "e8601dt", "e8601dz", "e8601dn", "b8601dt", "b8601dz", "b8601dn", "dateampm", "nldatm", "tod", "time", "timeampm", "nltime", "hhmm", "hour", "mmss", "e8601tm", "b8601tm" }) |n|
+        if (eqi(name, n)) return .seconds;
+    return null;
+}
+
+/// The ISO 8601 formats that write a date.
+fn isIsoDated(name: []const u8) bool {
+    for ([_][]const u8{ "e8601da", "b8601da", "e8601dt", "e8601dz", "e8601dn", "b8601dt", "b8601dz", "b8601dn" }) |n|
+        if (eqi(name, n)) return true;
+    return false;
+}
+
+/// A year in a field of `digits` (2: the last two; 4: asterisks when the year
+/// has five digits, SAS 9.4 M9; 5: a five-digit year, where the width has room).
+fn appendYear(arena: std.mem.Allocator, body: *std.ArrayList(u8), y: i64, digits: usize) Error!void {
+    if (digits == 4 and y > 9999) return body.appendSlice(arena, "****");
+    try appendPadded(arena, body, @intCast(if (digits == 2) @mod(y, 100) else y), digits);
+}
+
+/// 2, 4 or (a five-digit year with a spare column, `room`) 5 digits.
+fn yearDigits(y: i64, four: bool, room: bool) usize {
+    if (!four) return 2;
+    return if (y > 9999 and room) 5 else 4;
+}
+
 const DateStyle = enum { date, mmddyy, ddmmyy, yymmdd };
 
 fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Error![]const u8 {
@@ -2869,7 +2976,7 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
         .date => w == 9 or w >= 11, // w≥10's hyphens cost 2 cols → 4-digit year at w≥11
         .mmddyy, .ddmmyy, .yymmdd => w >= 10,
     };
-    const yr: u32 = @intCast(if (four_digit_year) ymd.y else @mod(ymd.y, 100));
+    const yd: usize = if (four_digit_year) 4 else 2;
     // Width ladder (BUG-fmtdatewidth): narrow widths drop trailing components,
     // then separators. w=0 (no width given) = the default full form.
     //   MMDDYY/DDMMYY: w2-3 first part, w4 +second, w5 separated pair,
@@ -2885,7 +2992,7 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
             try body.appendSlice(arena, months[ymd.m - 1]);
             if (w == 0 or w >= 7) {
                 if (hyph) try body.append(arena, '-');
-                try appendPadded(arena, &body, yr, if (four_digit_year) 4 else 2);
+                try appendYear(arena, &body, ymd.y, yd);
             }
         },
         .mmddyy, .ddmmyy => { // mm/dd/yy(yy) or dd/mm/yy(yy)
@@ -2898,11 +3005,11 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
             }
             if (w == 0 or w >= 6) {
                 if (w == 0 or w >= 8) try body.append(arena, '/');
-                try appendPadded(arena, &body, yr, if (four_digit_year) 4 else 2);
+                try appendYear(arena, &body, ymd.y, yd);
             }
         },
         .yymmdd => { // yy(yy)-mm-dd
-            try appendPadded(arena, &body, yr, if (four_digit_year) 4 else 2);
+            try appendYear(arena, &body, ymd.y, yd);
             if (w == 0 or w >= 4) {
                 if (w == 0 or w == 5 or w >= 8) try body.append(arena, '-');
                 try appendPadded(arena, &body, ymd.m, 2);
@@ -2927,9 +3034,8 @@ fn renderYymmddX(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8) Error![]c
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
     const four = if (sep == null) (w == 0 or w >= 8) else (w >= 10);
-    const yr: u32 = @intCast(if (four) ymd.y else @mod(ymd.y, 100));
     var body: std.ArrayList(u8) = .empty;
-    try appendPadded(arena, &body, yr, if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
     if (sep) |c| try body.append(arena, c);
     try appendPadded(arena, &body, ymd.m, 2);
     if (sep) |c| try body.append(arena, c);
@@ -2994,8 +3100,9 @@ fn renderJulian(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
     const doy = @as(i64, @intFromFloat(xr)) - (daysFromCivil(ymd.y, 1, 1) + sas_epoch_days) + 1;
     const four = w == 0 or w >= 7;
+    if (four and ymd.y > 9999) return stars(arena, if (w == 0) 7 else w);
     var body: std.ArrayList(u8) = .empty;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
     try appendPadded(arena, &body, @intCast(doy), 3);
     return justRight(arena, body.items, w);
 }
@@ -3015,8 +3122,7 @@ fn renderYyq(arena: std.mem.Allocator, x: f64, w: usize, sep: u8) Error![]const 
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const q = @divTrunc(ymd.m - 1, 3) + 1;
     var body: std.ArrayList(u8) = .empty;
-    const four = w == 0 or w >= 6;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, yearDigits(ymd.y, w == 0 or w >= 6, w >= 7));
     try body.append(arena, sep);
     try appendPadded(arena, &body, @intCast(q), 1);
     return justRight(arena, body.items, w);
@@ -3027,8 +3133,7 @@ fn renderYymmn(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
-    const four = w == 0 or w >= 6;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, yearDigits(ymd.y, w == 0 or w >= 6, w >= 7));
     try appendPadded(arena, &body, @intCast(ymd.m), 2);
     return justRight(arena, body.items, w);
 }
@@ -3043,14 +3148,13 @@ fn renderYymm(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8, month_first:
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     const four = w == 0 or w >= (if (sep == null) @as(usize, 6) else 7);
-    const year: u32 = @intCast(if (four) ymd.y else @mod(ymd.y, 100));
     var body: std.ArrayList(u8) = .empty;
-    if (month_first) {
+    if (month_first) { // MMYY never widens to a five-digit year
         try appendPadded(arena, &body, ymd.m, 2);
         if (sep) |s| try body.append(arena, s);
-        try appendPadded(arena, &body, year, if (four) 4 else 2);
+        try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
     } else {
-        try appendPadded(arena, &body, year, if (four) 4 else 2);
+        try appendYear(arena, &body, ymd.y, yearDigits(ymd.y, four, w >= 8));
         if (sep) |s| try body.append(arena, s);
         try appendPadded(arena, &body, ymd.m, 2);
     }
@@ -3157,7 +3261,7 @@ fn renderMonyy(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     var body: std.ArrayList(u8) = .empty;
     try body.appendSlice(arena, months[ymd.m - 1]);
     const four = w == 0 or w >= 7;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
     return justRight(arena, body.items, w);
 }
 
@@ -3185,13 +3289,12 @@ fn renderYear(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
-    const four = w == 0 or w >= 4;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, yearDigits(ymd.y, w == 0 or w >= 4, w >= 5));
     return justRight(arena, body.items, w);
 }
 
 /// DATETIMEw.d — a SAS datetime (seconds since 1960-01-01) as
-/// `ddMMMyy(yy):hh:mm:ss<.ff>` (4-digit year at w≥18). Width ladder
+/// `ddMMMyy(yy):hh:mm:ss<.ff>` (4-digit year at w=9 and w≥19, SAS 9.4 M9). Width ladder
 /// (BUG-fmttimewidth): against the 2-digit-year form, :hh from w≥10, :mm from
 /// w≥13 (`datetime13.` → `17MAR13:14:45`), :ss from w≥16; a 4-digit year eats 2
 /// columns first. d appends fractional seconds when they fit. w=0 = full form.
@@ -3214,8 +3317,8 @@ fn renderDatetime(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]
     var body: std.ArrayList(u8) = .empty;
     try appendPadded(arena, &body, ymd.d, 2);
     try body.appendSlice(arena, months[ymd.m - 1]);
-    const four = w == 0 or w >= 18;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    const four = w == 0 or w == 9 or w >= 19; // DATETIME18. still has a two-digit year, DATETIME9. does not
+    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
     const ww = if (four and w > 0) w - 2 else w; // 4-digit year eats 2 columns
     if (w == 0 or ww >= 10) {
         try body.append(arena, ':');
@@ -3459,8 +3562,7 @@ fn renderYymon(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
     var body: std.ArrayList(u8) = .empty;
-    const four = w == 0 or w >= 7;
-    try appendPadded(arena, &body, @intCast(if (four) ymd.y else @mod(ymd.y, 100)), if (four) 4 else 2);
+    try appendYear(arena, &body, ymd.y, yearDigits(ymd.y, w == 0 or w >= 7, w >= 8));
     try body.appendSlice(arena, months[ymd.m - 1]);
     return justRight(arena, body.items, w);
 }
@@ -3514,7 +3616,7 @@ fn renderNengo(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
     const ymd = civilFromDays(day - unix_epoch_sas_day);
     const yy: u64 = @intCast(ymd.y - era.base + 1);
     var ybuf: [24]u8 = undefined;
-    const ys = std.fmt.bufPrint(&ybuf, "{d:0>2}", .{yy}) catch unreachable;
+    const ys = if (yy > 99) "**" else std.fmt.bufPrint(&ybuf, "{d:0>2}", .{yy}) catch unreachable;
     var mbuf: [8]u8 = undefined;
     const ms = std.fmt.bufPrint(&mbuf, "{d:0>2}", .{ymd.m}) catch unreachable;
     var dbuf: [8]u8 = undefined;
@@ -4338,11 +4440,10 @@ fn eqi(a: []const u8, b: []const u8) bool {
 // SAS counts days from 1960-01-01; 1970-01-01 (the civil-from-days epoch) is
 // SAS day 3653.
 const unix_epoch_sas_day: i64 = 3653;
-// Displayable SAS-date range: 01JAN0001 (mdy(1,1,1)) .. 31DEC9999 (mdy(12,31,9999)).
-// These are this codebase's own mdy/civilFromDays endpoints (round-trip verified);
-// a tighter clamp printed year-1 / year-9999 dates as raw day numbers (BUG-datefmtedge).
-const sas_day_min: f64 = -715509;
-const sas_day_max: f64 = 2936549;
+// The SAS date range, for the renderers' own guards (`apply` has already filled a
+// value outside it with asterisks, see `dateFamily`).
+const sas_day_min: f64 = calendar.min_day;
+const sas_day_max: f64 = calendar.max_day;
 const months = [_][]const u8{ "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
 const full_months = [_][]const u8{ "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
 
@@ -4442,7 +4543,7 @@ test "width-less DATETIME renders at its documented DEFAULT 16 (NOTE-datetimewid
     // the default is exactly the explicit 16, and the wider explicit widths
     // (which were already right) are untouched
     try expectFmt("15MAR18:09:00:00", .{ .num = 1836723600 }, "datetime16.");
-    try expectFmt("15MAR2018:09:00:00", .{ .num = 1836723600 }, "datetime18.");
+    try expectFmt("  15MAR18:09:00:00", .{ .num = 1836723600 }, "datetime18."); // SAS 9.4 M9
     try expectFmt(" 15MAR2018:09:00:00", .{ .num = 1836723600 }, "datetime19.");
 
     // Sibling defaults, checked at the same time: DATEw. "Default 7" (p.172) —
@@ -5053,8 +5154,11 @@ test "DATEw.: SAS day → ddMMMyy(yy)" {
     try expectFmt("01JAN2000", .{ .num = 14610 }, "date9.");
     try expectFmt("01JAN60", .{ .num = 0 }, "date7."); // 2-digit year
     try expectFmt("15JAN1960", .{ .num = 14 }, "DATE9.");
-    // guard: day out of displayable range → plain number, no @intFromFloat/@intCast panic
-    try expectFmt("  5000000", .{ .num = 5000000 }, "date9.");
+    // SAS 9.4 M9: a five-digit year is asterisks in the year field, and a day past
+    // 31DEC20000 fills the whole field (no @intFromFloat/@intCast panic)
+    try expectFmt("17JUL****", .{ .num = 5000000 }, "date9.");
+    try expectFmt("*********", .{ .num = 7000000 }, "date9.");
+    try expectFmt("*********", .{ .num = 1e300 }, "date9.");
     // BUG-putdate11: w≥10 → hyphenated dd-MMM-yy(yy); 21989 = mdy(3,15,2020)
     try expectFmt("15-MAR-2020", .{ .num = 21989 }, "date11.");
     try expectFmt(" 15-MAR-20", .{ .num = 21989 }, "date10."); // 2-digit year, right-justified

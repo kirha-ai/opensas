@@ -434,14 +434,19 @@ pub const Pdv = struct {
         const sv = self.vars.items[si];
         if (sv.type != .char) return true;
         const w = if (sv.len != 0) sv.len else fmt_w orelse return false;
-        const ti = self.indexOf(target) orelse return true;
-        const vr = &self.vars.items[ti];
-        if (vr.type != .char or vr.len != 0) return true;
-        if (charSpecWidth(vr.format) != null) return true;
-        if (charSpecWidth(vr.informat) != null) return true;
-        if (w > max_char_len) return true;
-        vr.len = w;
+        self.stampLen(target, w);
         return true;
+    }
+
+    /// Give an undeclared character `target` the storage length `w`; later
+    /// stores truncate at it. Same no-op guards as stampLiteralLen.
+    pub fn stampLen(self: *Pdv, target: []const u8, w: usize) void {
+        const vr = &self.vars.items[self.indexOf(target) orelse return];
+        if (vr.type != .char or vr.len != 0) return;
+        if (charSpecWidth(vr.format) != null) return;
+        if (charSpecWidth(vr.informat) != null) return;
+        if (w > max_char_len) return;
+        vr.len = w;
     }
 
     /// Keep the high `n` bytes (n=3..7) of the 8-byte IEEE double, zeroing the

@@ -802,9 +802,10 @@ pub fn executeAll(cx: proc.ProcCtx, out: *std.ArrayList(u8), parsed: Parsed, mea
         try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: ODS Graphics box plots with a FREQ statement are not implemented; specify PLOTS=NONE", .{});
         boxes = false;
     }
-    // ponytail: NOUNI with ODS Graphics has no SAS reference here.
-    if (boxes and options.nouni and (parsed.means.len != 0 or oneWay(spec))) {
-        try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: MODEL NOUNI with ODS Graphics is not implemented; specify PLOTS=NONE", .{});
+    // MODEL NOUNI draws no model box plot.
+    // ponytail: with MEANS it has no SAS reference here.
+    if (boxes and options.nouni) {
+        if (parsed.means.len != 0) try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: MODEL NOUNI with ODS Graphics is not implemented; specify PLOTS=NONE", .{});
         boxes = false;
     }
     var warned = false;

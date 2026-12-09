@@ -391,3 +391,31 @@ test "STAT-DATASET-002 TYPE=BOXPLOT input contract (SAS 9.4 verified)" {
         }
     }
 }
+
+test "BUG-boxplottypeinput DATA= with a TYPE= override reads the raw observations, as SAS does" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const e = try env(a, true);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "raw");
+    _ = try ds.addColumn("g", .num);
+    _ = try ds.addColumn("y", .num);
+    for ([_][2]f64{ .{ 1, 2 }, .{ 1, 5 }, .{ 1, 3 }, .{ 2, 4 }, .{ 2, 7 }, .{ 2, 6 } }) |r|
+        try ds.appendRow(&[_]Value{ .{ .num = r[0] }, .{ .num = r[1] } });
+    try e.lib.put(ds.name, ds);
+    diag.resetGap();
+    defer diag.resetGap();
+    var out: std.ArrayList(u8) = .empty;
+    const cx: proc.ProcCtx = .{ .arena = a, .lib = &e.lib, .diags = &e.diags, .graphics = &e.session };
+    try boxplot.run(cx, &out, try lex.tokenize(a, "proc boxplot data=raw(type=corr); plot y*g; run;", &e.diags));
+    // Expected behavior: no message, syserr 0, and OUTBOX=
+    // has the raw statistics: g=1 N 3 MIN 2 Q1 2 MEAN 3.33333 MEDIAN 3 Q3 5
+    // MAX 5; g=2 3 4 4 5.66667 6 7 7.
+    try t.expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), e.diags.hasErrors()));
+    for (e.diags.list.items) |m| try t.expect(m.severity != .warning and m.severity != .err);
+    try t.expectEqual(@as(usize, 1), e.session.prepared.items.len);
+    const bytes = e.session.prepared.items[0].bytes;
+    try t.expect(std.mem.indexOf(u8, bytes, "data-n=\"3\" data-min=\"2\" data-q1=\"2\" data-median=\"3\" data-mean=\"3.3333333333333335\" data-q3=\"5\" data-max=\"5\"") != null);
+    try t.expect(std.mem.indexOf(u8, bytes, "data-n=\"3\" data-min=\"4\" data-q1=\"4\" data-median=\"6\" data-mean=\"5.666666666666667\" data-q3=\"7\" data-max=\"7\"") != null);
+}

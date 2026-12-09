@@ -47,7 +47,6 @@ const Effect = struct { spec: es.Spec, line: usize };
 
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
-    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLMSELECT: graphs under ODS GRAPHICS are not implemented", .{});
     var name: ?[]const u8 = null;
     var i: usize = 2;
     while (i < t.len and !at(t, i, .semicolon)) {

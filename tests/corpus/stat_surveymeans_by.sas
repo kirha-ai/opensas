@@ -1,4 +1,8 @@
-/* STAT-SURVEYMEANS-001: PROC SURVEYMEANS two BY groups with identical inputs give identical per-group listings.
+/* expect-rc: 2
+ * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (
+ * SummaryPanel per BY group) that opensas does not
+ * draw: the tables print and the run ends with 2 (D-035).
+ * STAT-SURVEYMEANS-001: PROC SURVEYMEANS two BY groups with identical inputs give identical per-group listings.
  * Data: the published ice cream spending sample of the SAS/STAT 15.4 User's
  * Guide, chapter 121 "Getting Started". Expected text: SAS reference listing
  * (procedure tables identical; page spacing and PROC PRINT column spacing

@@ -8,6 +8,7 @@ const Dataset = @import("../dataset.zig").Dataset;
 const lists = @import("variable_lists.zig");
 const by_groups = @import("by_groups.zig");
 const eq = std.ascii.eqlIgnoreCase;
+const plot_options = @import("reg_plots.zig");
 const ridge_parse = @import("reg_ridge_parse.zig");
 const typed = @import("reg_typed.zig");
 pub const Model = struct {
@@ -59,6 +60,7 @@ pub const Spec = struct {
     pcomit: []const f64 = &.{},
     outvif: bool = false,
     ridge_plots: ridge_parse.Plots = .{},
+    plot_limit: ?plot_options.Limit = null,
     /// STAT-REG-001: fitted from a TYPE=CORR/COV/SSCP set (no observation counts).
     summary: bool = false,
     /// STAT-DATASET-004: a TYPE=CSSCP/DISTANCE member read as raw rows; SAS 9.4
@@ -122,6 +124,10 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     var singular: f64 = 1e-9;
     var noprint = false;
     var plots_none = false;
+    var plots_seen = false;
+    var plot_globals: plot_options.Globals = .{};
+    var named_plot: ?usize = null; // line of a PLOTS= request
+    var predictions: std.ArrayList(lex.Token) = .empty;
     var outest: ?[]const u8 = null;
     var outsscp: ?[]const u8 = null;
     var covout = false;
@@ -189,25 +195,54 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
                 continue;
             }
             const start = i;
-            if (!at(t, i + 1, .eq) or !at(t, i + 2, .name)) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: expected PLOTS=request", .{});
-            i += 2;
-            if (kw(t, i, "none")) {
-                plots_none = true;
+            i += 1;
+            const grouped = at(t, i, .lparen);
+            if (grouped) {
+                // A repeated statement keeps MAXPOINTS=; what it
+                // keeps of ONLY is not verified.
+                const had_only = plot_globals.only;
+                const had_plots = plots_seen;
+                try plot_options.globals(cx, t, &i, &plot_globals);
+                if (had_plots and (had_only or plot_globals.only)) return proc.failGap(cx.diags, t[start].line, "PROC REG: PLOTS(ONLY) in repeated PLOTS statements is not implemented", .{});
+            } else if (plot_globals.only) return proc.failGap(cx.diags, t[start].line, "PROC REG: PLOTS(ONLY) in repeated PLOTS statements is not implemented", .{});
+            plots_seen = true;
+            var request = false;
+            if (at(t, i, .eq)) {
                 i += 1;
-                continue;
-            }
+                if (kw(t, i, "none")) {
+                    plots_none = true;
+                    named_plot = null;
+                    i += 1;
+                    continue;
+                }
+                const list = at(t, i, .lparen);
+                if (list) i += 1;
+                while (true) {
+                    if (kw(t, i, "residualbypredicted")) {
+                        i += 1;
+                    } else if (kw(t, i, "predictions")) {
+                        i += 1;
+                        if (!at(t, i, .lparen) or !kw(t, i + 1, "x") or !at(t, i + 2, .eq) or !at(t, i + 3, .name) or !at(t, i + 4, .rparen)) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: PREDICTIONS requires (X=variable)", .{});
+                        try predictions.append(cx.arena, t[i + 3]);
+                        i += 5;
+                    } else if (at(t, i, .name)) {
+                        return proc.failGap(cx.diags, t[i].line, "PROC REG: this PLOTS request is not implemented", .{});
+                    } else return cx.diags.fail(error.ParseError, t[start].line, "PROC REG: expected PLOTS=request", .{});
+                    if (at(t, i, .lparen)) return proc.failGap(cx.diags, t[i].line, "PROC REG: PLOTS request options are not implemented", .{});
+                    if (!list) break;
+                    if (at(t, i, .rparen)) {
+                        i += 1;
+                        break;
+                    }
+                }
+                request = true;
+            } else if (!grouped) return cx.diags.fail(error.ParseError, t[start].line, "PROC REG: expected PLOTS=request", .{});
             plots_none = false;
-            if (kw(t, i, "residualbypredicted")) {
-                i += 1;
-            } else if (kw(t, i, "predictions")) {
-                i += 1;
-                if (!at(t, i, .lparen) or !kw(t, i + 1, "x") or !at(t, i + 2, .eq) or !at(t, i + 3, .name) or !at(t, i + 4, .rparen)) return cx.diags.fail(error.ParseError, t[i].line, "PROC REG: PREDICTIONS requires (X=variable)", .{});
-                i += 5;
-            } else return proc.failGap(cx.diags, t[i].line, "PROC REG: this PLOTS request is not implemented", .{});
-            if (cx.graphics) |g| {
-                if (g.ods != .off) return proc.failGap(cx.diags, t[start].line, "PROC REG: graphical output is not implemented", .{});
-            } else return proc.failGap(cx.diags, t[start].line, "PROC REG: PLOTS requires a graphics consumer", .{});
-            try cx.diags.warnStatus(0, "You must enable ODS graphics before requesting plots with the PLOTS option in the PROC REG statement.", .{});
+            if (request) named_plot = t[start].line;
+            const graphics_off = if (cx.graphics) |g| g.ods == .off else false;
+            if (cx.graphics == null and request) return proc.failGap(cx.diags, t[start].line, "PROC REG: PLOTS requires a graphics consumer", .{});
+            // Global options without a request warn as well.
+            if (graphics_off) try cx.diags.warnStatus(0, "You must enable ODS graphics before requesting plots with the PLOTS option in the PROC REG statement.", .{});
         } else if (kw(t, i, "alpha")) {
             alpha = try numeric(cx, t, &i);
         } else if (kw(t, i, "singular")) {
@@ -218,8 +253,6 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         } else return unsupported(cx, t[i], &.{ "all", "corr", "covout", "edf", "outest", "outsscp", "outseb", "outstb", "outvif", "pcomit", "plots", "press", "ridge", "rsquare", "simple", "tableout", "usscp" });
     }
     if (!at(t, i, .semicolon)) return cx.diags.fail(error.ParseError, 0, "PROC REG: expected semicolon", .{});
-    if (!noprint and !plots_none and ridge.len == 0 and cx.graphsOnOrDestination())
-        try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     ridge_plots.disabled = plots_none;
     if (ridge.len > 0 and outest == null) return cx.diags.fail(error.ParseError, 0, "PROC REG RIDGE requires OUTEST=", .{});
     if (ridge.len == 0 and ((pcomit.len == 0 and outvif) or ridge_plots.requested)) return cx.diags.fail(error.ParseError, 0, "PROC REG: OUTVIF and ridge plots require RIDGE=", .{});
@@ -259,6 +292,24 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     const typed_raw_summary = ordinary_type;
     const reg_raw_type = ordinary_type or if (member_type) |ty| eq(ty, "CSSCP") or eq(ty, "DISTANCE") else false;
     const typed_type: ?[]const u8 = if (reg_raw_type) null else member_type;
+    const graphics_off = if (cx.graphics) |g| g.ods == .off else true;
+    if (plot_globals.present and ridge.len > 0 and !graphics_off) return proc.failGap(cx.diags, 0, "PROC REG: PLOTS global options with RIDGE= are not implemented", .{});
+    var plot_limit: ?plot_options.Limit = null;
+    // TYPE=CORR/COV/SSCP/UCOV summary input draws no
+    // default graph.
+    if (typed_type == null and !noprint and !plots_none and ridge.len == 0 and cx.graphsOnOrDestination()) {
+        if (plot_globals.max) |max| {
+            for (predictions.items) |x| if (ds.indexOf(x.text) == null) return cx.diags.fail(error.ParseError, x.line, "Variable {s} not found.", .{try std.ascii.allocUpperString(cx.arena, x.text)});
+            plot_limit = .{ .max = max, .heat = plot_globals.heat, .only = plot_globals.only, .named = named_plot != null, .line = named_plot orelse 0 };
+        } else if (!plot_globals.only and named_plot == null) try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+    }
+    if (named_plot) |l| if (!graphics_off and plot_limit == null) {
+        // MAXPOINTS= with a request and NOPRINT.
+        if (noprint and plot_globals.max != null and cx.graphsOnOrDestination())
+            try cx.diags.warn(l, "ODS Graphics are not produced when you specify the NOPRINT option in the PROC REG statement.", .{})
+        else
+            return proc.failGap(cx.diags, l, "PROC REG: graphical output is not implemented", .{});
+    };
     var moments: []const typed.Moment = &.{};
     if (typed_type) |ty| {
         const kind = typed.kindOf(ty) orelse return proc.failGap(cx.diags, t[0].line, "PROC REG: TYPE={s} input data sets are not implemented", .{ty});
@@ -539,5 +590,5 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     if (code != null and (by.names.len > 0 or models.items.len != 1 or ridge.len > 0 or pcomit.len > 0 or models.items[0].selection.method != .none)) return proc.failGap(cx.diags, code.?.line, "PROC REG CODE for BY, multiple models, selection, RIDGE or IPC is not implemented", .{});
     const bcols = try cx.arena.alloc(usize, by.names.len);
     for (by.names, 0..) |n, j| bcols[j] = ds.indexOf(n).?;
-    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .summary = summary, .typed_raw = reg_raw_type, .typed_role = typed_role, .summary_weight = if (summary and !typed_raw_summary) ds.indexOf(typed.sumwgt_column) else null, .moments = moments };
+    return .{ .code = code, .ds = ds, .models = models.items, .mtests = mtests.items, .tests = tests.items, .required = required.items, .by = bcols, .descending = by.desc, .notsorted = by.notsorted, .freq = freq, .weight = weight, .ids = ids, .noprint = noprint, .outest = outest, .outsscp = outsscp, .covout = covout, .output_variables = output_variables.items, .ridge = ridge, .pcomit = pcomit, .outvif = outvif, .ridge_plots = ridge_plots, .plot_limit = plot_limit, .summary = summary, .typed_raw = reg_raw_type, .typed_role = typed_role, .summary_weight = if (summary and !typed_raw_summary) ds.indexOf(typed.sumwgt_column) else null, .moments = moments };
 }

@@ -1,9 +1,9 @@
 /* expect-rc: 2
- * STAT-LIFETEST-002, D-035: with ODS GRAPHICS ON, SAS draws the default
- * survival plot (PDF p. 5642; STAT-LIFETEST-010): the tables print as with
- * graphics off, the log warns and the run exits 2. The Getting Started
- * program with PLOTS=(survival(atrisk) logsurv) asks for plots by name and
- * stays an error with no listing. Invented data.
+ * STAT-LIFETEST-002, FEAT-graph-lifetestsurvival: with ODS GRAPHICS ON the
+ * first step draws the default survival plot (PDF p. 5642) beside the tables
+ * of graphics off. The Getting Started program with
+ * PLOTS=(survival(atrisk) logsurv) asks for plots by name and stays an error
+ * with no listing. Invented data.
  */
 ods graphics on;
 data g;

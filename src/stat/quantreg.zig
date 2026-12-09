@@ -41,6 +41,7 @@ pub const Spec = struct {
     inest: ?[]const u8 = null,
     outest: ?[]const u8 = null,
     plots: bool = false,
+    plots_none: bool = false,
     response: usize = 0,
     effects: []const usize = &.{},
     classes: []const usize = &.{},
@@ -188,6 +189,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 } else return invalid(cx, t, i);
             }
             s.plots = !none;
+            s.plots_none = none;
         } else return invalid(cx, t, i);
     }
     if (!at(t, i, .semicolon)) return invalid(cx, t, i);
@@ -870,6 +872,13 @@ fn render(a: A, out: *Out, s: Spec, g: Group) !void {
     }
 }
 
+fn singleContinuous(s: Spec) bool {
+    for (s.effects) |ci| {
+        if (ci != s.effects[0] or std.mem.indexOfScalar(usize, s.classes, ci) != null) return false;
+    }
+    return s.effects.len > 0;
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
@@ -967,6 +976,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try render(a, &body, s, .{ .used = n, .read = sel.read, .tau = tau, .objective = objective(d, y, tau, v.beta), .at_mean = at_mean, .names = names, .beta = v.beta, .limits = limits, .summary = summary, .summary_names = summary_names });
     }
     try out.appendSlice(a, body.items);
+    // FitPlot is drawn by default for a single
+    // continuous independent variable and no CLASS effect.
+    if (!s.plots_none and singleContinuous(s) and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC QUANTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
 }
 
 test {

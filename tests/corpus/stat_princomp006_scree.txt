@@ -1,0 +1,15 @@
+# corpus assertions
+row 1 1.60000000 1.20000000 0.8000 0.8000
+row 2 0.40000000 0.2000 1.0000
+stderr-count 0 WARNING
+svg-count 2
+svg-has 1 data-kind="scree"
+svg-has 1 >Scree Plot</text>
+svg-has 1 >Variance Explained</text>
+svg-count-text 1 6 data-component=
+svg-has 1 class="eigenvalue" cx="74.00" cy="42.00" r="2.5" data-component="1" data-value="1.59999999
+svg-has 1 class="eigenvalue" cx="295.00" cy="252.00" r="2.5" data-component="2" data-value="0.39999999
+svg-has 1 class="proportion" cx="399.00" cy="94.50" r="2.5" data-component="1" data-value="0.8"
+svg-has 1 class="proportion" cx="620.00" cy="252.00" r="2.5" data-component="2" data-value="0.2"
+svg-has 1 class="cumulative" cx="620.00" cy="42.00" r="2.5" data-component="2" data-value="1"
+svg-has 2 data-component="1" data-value="1.59999999

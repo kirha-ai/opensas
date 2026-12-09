@@ -1,18 +1,18 @@
 /* BUG-date-literal-2digityear: 'ddMMMyy'd / 'ddMMMyy:hh:mm:ss'dt literals honor
-   YEARCUTOFF (lrcon printed pp.141-142; default 1926, span 1926-2025) through
+   YEARCUTOFF (lrcon printed pp.141-142; default 1940, span 1940-2039) through
    the SAME format.expandYear the informats use — before the fix, a literal
    year read verbatim ('26oct50'd was year 50 AD) at rc 0. A 4-digit year is
    verbatim. Invented data. */
 data _null_;
-  a='26oct02'd;   /* 1902 < 1926 -> 2002: the doc's example value 15639 */
+  a='26oct02'd;   /* 1902 < 1940 -> 2002: the doc's example value 15639 */
   put a=;
   b='26oct50'd;   /* 1950 */
   put b=;
   c='26oct99'd;   /* 1999 */
   put c=;
-  d='26oct25'd;   /* 1925 < 1926 -> 2025 */
+  d='26oct25'd;   /* 1925 < 1940 -> 2025 */
   put d=;
-  e='26oct26'd;   /* span start: 1926 */
+  e='26oct26'd;   /* 2026 (the span now starts 1940) */
   put e=;
   f='26oct02:00:00:00'dt;  /* datetime literal inherits: 26OCT2002 midnight */
   put f=;

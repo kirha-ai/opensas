@@ -693,6 +693,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (deleted) try cx.diags.note(0, "Algorithm converged.", .{});
         if (s.by_cols.len > 0 and deleted) try by.reportNote(a, cx.diags, ds, group.rows[0], s.by_cols);
     }
+    // FitPlot is drawn by default for exactly one
+    // IDENTITY independent with at most one CLASS variable.
+    if (s.idents.len == 1 and s.classes.len <= 1 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC TRANSREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
 }
 
 test {

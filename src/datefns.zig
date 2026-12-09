@@ -26,7 +26,6 @@ const datdif = fns.datdif;
 const dateField = fns.dateField;
 const daysFromCivil = fns.daysFromCivil;
 const daysInMonth = fns.daysInMonth;
-const expandYear = fns.expandYear;
 const clampI64 = fns.clampI64;
 const floorI64 = fns.floorI64;
 const haversineKm = fns.haversineKm;
@@ -51,20 +50,27 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     // ── holidays
     if (eqi(name, "holiday")) { // SAS date of a named holiday in `year`
         if (args.len != 2) return badArity(ev, name, "2", args.len);
-        const yr = toInt(toNum(args[1])) orelse return Value.missing;
+        const yf = toNum(args[1]);
+        if (isMiss(yf)) return Value.missing;
+        const yr = fns.dateYear(@trunc(yf)) orelse return domErr(ev, "HOLIDAY");
         const d = holidayDate(try toStr(ev, args[0]), yr) orelse return Value.missing;
         return numVal(@floatFromInt(d));
     }
     if (eqi(name, "holidaytest")) { // 1 if `date` is that holiday
         if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
-        const dt = toInt(toNum(args[1])) orelse return Value.missing;
+        const x = toNum(args[1]);
+        if (isMiss(x)) return Value.missing;
+        const dt = fns.sasDayOf(x) orelse return domErr(ev, "HOLIDAYTEST");
         const yr = civilFromSas(dt).y;
         const hd = holidayDate(try toStr(ev, args[0]), yr) orelse return numVal(0);
-        return numVal(if (hd == dt) 1 else 0);
+        // the value itself is compared: a date with a fraction is no holiday
+        return numVal(if (@as(f64, @floatFromInt(hd)) == x) 1 else 0);
     }
     if (eqi(name, "holidayny")) { // nth occurrence in `year` (once-yearly → n=1 only)
         if (args.len < 2 or args.len > 4) return badArity(ev, name, "2 to 4", args.len);
-        const yr = toInt(toNum(args[1])) orelse return Value.missing;
+        const yf = toNum(args[1]);
+        if (isMiss(yf)) return Value.missing;
+        const yr = fns.dateYear(@trunc(yf)) orelse return domErr(ev, "HOLIDAYNY");
         const nth = if (args.len >= 3) toNum(args[2]) else 1;
         if (isMiss(nth) or nth != 1) return Value.missing; // our holidays occur once/year
         const d = holidayDate(try toStr(ev, args[0]), yr) orelse return Value.missing;
@@ -114,8 +120,11 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     // SAS's complete default holiday database, which our curated table doesn't match.)
     if (eqi(name, "holidayck")) {
         if (args.len < 3 or args.len > 4) return badArity(ev, name, "3 or 4", args.len);
-        const d1 = toInt(toNum(args[1])) orelse return Value.missing;
-        const d2 = toInt(toNum(args[2])) orelse return Value.missing;
+        const f1 = toNum(args[1]);
+        const f2 = toNum(args[2]);
+        if (isMiss(f1) or isMiss(f2)) return Value.missing;
+        const d1 = fns.sasDayOf(f1) orelse return domErr(ev, "HOLIDAYCK");
+        const d2 = fns.sasDayOf(f2) orelse return domErr(ev, "HOLIDAYCK");
         const hname = try toStr(ev, args[0]);
         // unrecognized holiday name → missing (honest), never a wrong 0
         if (holidayDate(hname, civilFromSas(d1).y) == null) return Value.missing;
@@ -353,7 +362,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         const d = toNum(args[0]);
         if (isMiss(d)) return Value.missing;
-        const dn: i64 = toInt(@round(d)) orelse return Value.missing;
+        const dn = fns.sasDayOf(d) orelse return domErr(ev, name);
         const y = civilFromSas(dn).y;
         const doy = dn - (daysFromCivil(y, 1, 1) + sas_epoch_days) + 1;
         const two_digit = eqi(name, "juldate") and y >= format.yearCutoff() and y <= format.yearCutoff() + 99;
@@ -364,10 +373,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         const j = toNum(args[0]);
         if (isMiss(j)) return Value.missing;
-        const jn: i64 = toInt(@round(j)) orelse return Value.missing;
-        var y = @divFloor(jn, 1000);
+        const jn = floorI64(j);
+        const y = fns.dateYear(@floatFromInt(@divFloor(jn, 1000))) orelse return domErr(ev, "DATEJUL");
         const doy = @mod(jn, 1000);
-        if (y < 100) y = expandYear(y); // 2-digit year → full via YEARCUTOFF
         // BUG-leap4000: day 366 exists only in a leap year of the SAS calendar
         // (SAS 9.4 M9: datejul(1900366) and datejul(4000366) are missing).
         const year_days = daysFromCivil(y + 1, 1, 1) - daysFromCivil(y, 1, 1);
@@ -380,7 +388,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const n: i64 = toInt(toNum(args[0])) orelse return Value.missing;
         const wd: i64 = toInt(toNum(args[1])) orelse return Value.missing;
         const mo: i64 = toInt(toNum(args[2])) orelse return Value.missing;
-        const yr: i64 = toInt(toNum(args[3])) orelse return Value.missing;
+        const yf = toNum(args[3]);
+        if (isMiss(yf)) return Value.missing;
+        const yr = fns.dateYear(@trunc(yf)) orelse return domErr(ev, name);
         // NOTE-nwkdomdomain: documented domains (Functions Ref p.1269: n 1–5,
         // weekday 1–7, month 1–12). Out-of-domain silently returned a date in a
         // DIFFERENT month — n=6 overshot into the next month (the −7 correction
@@ -418,7 +428,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (isMiss(mf) or isMiss(df) or isMiss(yf)) return Value.missing;
         const m = floorI64(mf);
         const d = floorI64(df);
-        const y = floorI64(yf);
+        const y = fns.dateYear(yf) orelse return domErr(ev, "MDY");
         if (m < 1 or m > 12 or d < 1 or d > 31) return Value.missing;
         const n = sasDate(y, m, d);
         const c = civilFromSas(n); // round-trip rejects e.g. 30FEB (rolls into March)
@@ -431,10 +441,11 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const yf = toNum(args[0]);
         const qf = toNum(args[1]);
         if (isMiss(yf) or isMiss(qf)) return Value.missing;
-        const y = floorI64(yf);
-        const q = floorI64(qf);
-        if (q < 1 or q > 4) return Value.missing;
-        return numVal(@floatFromInt(sasDate(y, 3 * q - 2, 1)));
+        const y = fns.dateYear(yf) orelse return domErr(ev, "YYQ");
+        // the month is the whole part of 3q-2 (SAS 9.4 M9: yyq(2020, 2.5) is 01MAY2020)
+        const m = floorI64(3 * qf - 2);
+        if (m < 1 or m > 12) return Value.missing;
+        return numVal(@floatFromInt(sasDate(y, m, 1)));
     }
     if (eqi(name, "hms")) {
         // SAS time value = seconds since midnight; no range clamp (SAS is lenient).
@@ -453,6 +464,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const m = toNum(args[2]);
         const s = toNum(args[3]);
         if (isMiss(d) or isMiss(h) or isMiss(m) or isMiss(s)) return Value.missing;
+        if (fns.sasDayOf(d) == null) return domErr(ev, "DHMS"); // only the date is checked
         return numVal(d * 86400 + h * 3600 + m * 60 + s);
     }
     if (eqi(name, "yrdif")) {
@@ -460,14 +472,18 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const d1 = toNum(args[0]);
         const d2 = toNum(args[1]);
         if (isMiss(d1) or isMiss(d2)) return Value.missing;
-        return yrdif(floorI64(d1), floorI64(d2), try toStr(ev, args[2]));
+        const a = fns.sasDayOf(d1) orelse return domErr(ev, "YRDIF");
+        const b = fns.sasDayOf(d2) orelse return domErr(ev, "YRDIF");
+        return yrdif(a, b, try toStr(ev, args[2]));
     }
     if (eqi(name, "datdif")) {
         if (args.len != 3) return badArity(ev, name, "3", args.len);
         const d1 = toNum(args[0]);
         const d2 = toNum(args[1]);
         if (isMiss(d1) or isMiss(d2)) return Value.missing;
-        return datdif(floorI64(d1), floorI64(d2), try toStr(ev, args[2]));
+        const a = fns.sasDayOf(d1) orelse return domErr(ev, "DATDIF");
+        const b = fns.sasDayOf(d2) orelse return domErr(ev, "DATDIF");
+        return datdif(a, b, try toStr(ev, args[2]));
     }
     // coalesce / coalescec — first non-missing (numeric) / non-blank (char) arg.
     if (eqi(name, "coalesce")) {
