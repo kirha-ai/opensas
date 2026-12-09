@@ -3944,8 +3944,9 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         // collapsed group row execGrouped emits. Covers both the no-GROUP-BY case
         // (whole table = one group, BUG-sqlremergedetail) and the GROUP BY case
         // (per-group broadcast, BUG-sqlgroupremerge).
-        // With GROUP BY the rows come out ordered by the group key (ties keep
-        // input order; SAS's order within a group is unspecified).
+        // With GROUP BY the rows are sorted by the group key. Inside a group
+        // SAS's order is unspecified and opensas keeps input order (accepted
+        // difference).
         try execRemerge(arena, lib, ds, diags, q, if (q.group_exprs.len != 0 and q.order.len == 0)
             try sortByGroupKeys(arena, diags, ds, q, kept.items)
         else
