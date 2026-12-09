@@ -95,8 +95,8 @@ pub fn isHoistedGlobalKw(text: []const u8) bool {
     return true;
 }
 
-/// `WHERE ALSO expr;` and `WHERE SAME [AND] expr;` (GAP-comparemore, SAS 9.4
-/// runs): the WHERE statement in effect is augmented to `(old) and (new)`;
+/// `WHERE ALSO expr;` and `WHERE SAME [AND] expr;` (GAP-comparemore):
+/// the WHERE statement in effect is augmented to `(old) and (new)`;
 /// with none in effect (none yet, or cleared by a bare `where;`) the new
 /// expression stands alone; a later plain WHERE replaces the whole clause.
 /// ALSO and SAME are keywords right after WHERE even when a variable has that

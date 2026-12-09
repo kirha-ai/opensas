@@ -1,6 +1,6 @@
 /* GAP-charlenunknown: DATA step lengths of PUT without a width and of a copy
-   of an array element. Every V, S and Z line is what SAS 9.4 M9 writes for
-   this program (V: name, type, length; S: &SYSINFO of PROC COMPARE of the
+   of an array element. The output checks the descriptor and comparison
+   results (V: name, type, length; S: &SYSINFO of PROC COMPARE of the
    data set against itself, 0 = every character length is recorded). */
 options nodate nonumber nocenter ls=200;
 %macro chk(ds);

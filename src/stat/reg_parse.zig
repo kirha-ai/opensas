@@ -198,7 +198,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
             i += 1;
             const grouped = at(t, i, .lparen);
             if (grouped) {
-                // A repeated statement keeps MAXPOINTS= (SAS 9.4 run); what it
+                // A repeated statement keeps MAXPOINTS=; what it
                 // keeps of ONLY is not verified.
                 const had_only = plot_globals.only;
                 const had_plots = plots_seen;
@@ -241,7 +241,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
             if (request) named_plot = t[start].line;
             const graphics_off = if (cx.graphics) |g| g.ods == .off else false;
             if (cx.graphics == null and request) return proc.failGap(cx.diags, t[start].line, "PROC REG: PLOTS requires a graphics consumer", .{});
-            // SAS 9.4 runs: global options without a request warn as well.
+            // Global options without a request warn as well.
             if (graphics_off) try cx.diags.warnStatus(0, "You must enable ODS graphics before requesting plots with the PLOTS option in the PROC REG statement.", .{});
         } else if (kw(t, i, "alpha")) {
             alpha = try numeric(cx, t, &i);
@@ -295,7 +295,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
     const graphics_off = if (cx.graphics) |g| g.ods == .off else true;
     if (plot_globals.present and ridge.len > 0 and !graphics_off) return proc.failGap(cx.diags, 0, "PROC REG: PLOTS global options with RIDGE= are not implemented", .{});
     var plot_limit: ?plot_options.Limit = null;
-    // SAS 9.4 ODS TRACE runs: TYPE=CORR/COV/SSCP/UCOV summary input draws no
+    // TYPE=CORR/COV/SSCP/UCOV summary input draws no
     // default graph.
     if (typed_type == null and !noprint and !plots_none and ridge.len == 0 and cx.graphsOnOrDestination()) {
         if (plot_globals.max) |max| {
@@ -304,7 +304,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         } else if (!plot_globals.only and named_plot == null) try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     }
     if (named_plot) |l| if (!graphics_off and plot_limit == null) {
-        // SAS 9.4 run: MAXPOINTS= with a request and NOPRINT.
+        // MAXPOINTS= with a request and NOPRINT.
         if (noprint and plot_globals.max != null and cx.graphsOnOrDestination())
             try cx.diags.warn(l, "ODS Graphics are not produced when you specify the NOPRINT option in the PROC REG statement.", .{})
         else

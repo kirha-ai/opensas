@@ -569,7 +569,7 @@ fn w41(a: A, x: f64) ![]const u8 {
 
 /// OBn names the observation in the input data set, so the numbering runs on
 /// through BY groups and keeps the numbers a WHERE or FIRSTOBS= selection
-/// left (verified with SAS 9.4 runs of invented data).
+/// left.
 fn observation(input: proc.ProcInput, row: usize) usize {
     return if (input.srcobs) |ids| ids[row] else row + 1;
 }
@@ -580,7 +580,7 @@ fn best8(a: A, x: f64) ![]const u8 {
 
 /// A merge joins its two clusters in the order the history lists them (the
 /// first one lower) at the distance of the history; WARD at the semipartial
-/// R square (verified with SAS 9.4 runs of invented data).
+/// R square.
 pub fn tree(a: A, leaves: []const []const u8, method: Method, h: History) error{OutOfMemory}!dendrogram.Tree {
     const joins = try a.alloc(dendrogram.Join, h.merges.len);
     for (joins, h.merges) |*j, *m| j.* = .{ .children = &m.nodes, .height = if (method == .ward) m.sprsq else m.dist };

@@ -1298,7 +1298,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     try defaultGraph(cx, s);
 }
 
-/// SAS 9.4 ODS TRACE runs (S154 p. 10097): FitPlot is drawn by default when the
+/// (S154 p. 10097): FitPlot is drawn by default when the
 /// model has exactly one continuous regressor, with or without CLASS effects.
 fn defaultGraph(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     var first: ?usize = null;

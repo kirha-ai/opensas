@@ -1,7 +1,7 @@
 /* expect-rc: 0
  * PROC CLUSTER without an ID statement: OBn is the observation number in the
  * input data set, so it runs on through BY groups and keeps the numbers a
- * WHERE selection left (SAS 9.4 runs of invented data). */
+ * WHERE selection left. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title;
 ods graphics off;

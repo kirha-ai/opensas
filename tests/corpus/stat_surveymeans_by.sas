@@ -1,5 +1,5 @@
 /* expect-rc: 2
- * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (ODS TRACE run:
+ * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (
  * SummaryPanel per BY group) that opensas does not
  * draw: the tables print and the run ends with 2 (D-035).
  * STAT-SURVEYMEANS-001: PROC SURVEYMEANS two BY groups with identical inputs give identical per-group listings.

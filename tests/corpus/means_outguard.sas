@@ -1,6 +1,6 @@
 /* GAP-sysinfometa: PROC MEANS OUTPUT OUT= with a CLASS var and NO explicit
    statistic list writes the _STAT_ form with the class column and one block of
-   five rows per _TYPE_ level and class value (SAS 9.4 M9 values). It used to
+   five rows per _TYPE_ level and class value (expected statistics). It used to
    stop the step as unsupported. */
 data d;
   do g = 1 to 2;

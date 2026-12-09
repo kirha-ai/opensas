@@ -78,7 +78,7 @@ pub fn execute(cx: proc.ProcCtx, out: *std.ArrayList(u8), spec: Spec) diag.Error
                     try @import("glm_estimate.zig").renderResults(cx, out, estimates);
                 }
                 try @import("glm_means.zig").execute(cx, out, spec, d);
-                // SAS 9.4 ODS TRACE runs: ABSORB draws only the MEANS box plots.
+                // ABSORB draws only the MEANS box plots.
                 if (!spec.noprint and !spec.plots_none and spec.means.len > 0 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: default graphics with ABSORB are not implemented; use PLOTS=NONE", .{});
                 continue;
             }

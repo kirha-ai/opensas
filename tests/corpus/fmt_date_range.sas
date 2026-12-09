@@ -1,5 +1,5 @@
-/* BUG-datefnshift: date and datetime formats, every expected line from SAS 9.4
-   M9. A date format cuts a fraction off; outside 01JAN1582..31DEC20000 the whole
+/* BUG-datefnshift: date and datetime format boundaries.
+   A date format cuts a fraction off; outside 01JAN1582..31DEC20000 the whole
    field is asterisks; a five-digit year is asterisks in a four-column year
    field, five digits where the width has room; DATETIME18. has a two-digit
    year. Invented data. */

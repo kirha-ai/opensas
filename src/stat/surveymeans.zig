@@ -1601,7 +1601,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     try defaultGraphs(cx, s);
 }
 
-/// SAS 9.4 ODS TRACE runs: a continuous analysis variable draws SummaryPanel
+/// A continuous analysis variable draws SummaryPanel
 /// by default (and DomainPlot with DOMAIN); categorical analyses draw none.
 fn defaultGraphs(cx: proc.ProcCtx, s: Spec) diag.Error!void {
     if (!cx.graphsOn()) return;

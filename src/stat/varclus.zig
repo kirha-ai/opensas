@@ -864,9 +864,8 @@ fn writeStat(a: A, st: Stat, by_values: []const Value, m: pc.Moments, n: f64, h:
 /// The tree of the split history: each split joins the cluster that was split
 /// (c) and the new one at the total proportion of variance explained before
 /// it, and the variables of a final cluster join at the final proportion.
-/// Verified with SAS 9.4 runs of invented data, also where reassignment moved
-/// variables between branches: SAS keeps the split history and hangs each
-/// variable under its final cluster. Order, lowest first: clusters that are
+/// When reassignment moves variables between branches, keep the split
+/// history and hang each variable under its final cluster. Order, lowest first: clusters that are
 /// split again (the earlier split first), then final clusters (the lower
 /// number first), then single variables (VAR order).
 pub fn tree(a: A, h: History, leaves: []const []const u8) error{OutOfMemory}!dendrogram.Tree {

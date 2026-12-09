@@ -2636,7 +2636,7 @@ pub const Executor = struct {
     }
 
     /// GAP-charlenunknown: `a{i}` (any subscript, `_temporary_` or not) has the
-    /// length of the LONGEST member (SAS 9.4 runs: members $3 $12 $5 give 12,
+    /// length of the LONGEST member (members $3 $12 $5 give 12,
     /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). Null
     /// when a member's length is unknown, and for `_character_`-style lists.
     fn arrayDescLen(self: *Executor, a: ast.ArrayRef) ?usize {
@@ -2712,8 +2712,8 @@ pub const Executor = struct {
                 } else if (a.value.* == .array_ref and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
                 {
-                    // `y=t{i};` is a copy: later stores truncate too (SAS 9.4
-                    // run: `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
+                    // `y=t{i};` is a copy: later stores truncate too (for example:
+                    // `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
                     if (self.arrayDescLen(a.value.array_ref)) |L| self.pdv.stampLen(a.target, L);
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
@@ -8551,8 +8551,8 @@ pub const Executor = struct {
         return if (io.global_linesize == 0) 132 else io.global_linesize;
     }
 
-    /// Place one item at the PUT pointer. SAS 9.4 (verified for list, formatted,
-    /// named, literal and DLM=/DSD output):
+    /// Place one item at the PUT pointer. For list, formatted, named, literal
+    /// and DLM=/DSD output:
     /// - an item that would end past the line size, with the pointer past
     ///   column 1, releases the line and starts at column 1 of the next; the
     ///   separator it owed is dropped;

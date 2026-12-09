@@ -1,7 +1,7 @@
 /* expect-rc: 0
  * Default dendrogram of PROC VARCLUS under ODS GRAPHICS ON, invented data in
  * which the split search moves a variable into a cluster of another branch.
- * SAS 9.4 drew the split history anyway: leaves, lowest first, v2 v6 v3 v1
+ * The dendrogram preserves the split history: leaves, lowest first, v2 v6 v3 v1
  * v4 v5, joined at the proportions of variance explained of the Cluster
  * Quality table (0.9616, 0.9044, 0.8248, 0.7305, 0.5141). PLOTS=NONE and
  * NOPRINT draw nothing. */

@@ -1,7 +1,7 @@
 /* GAP-comparemore: where &SYSINFO resets. SAS 9.4 reads the PROC COMPARE mask
    up to the end of the next step's first statement and 0 after it, in macro
-   statements too. Every line below is what SAS 9.4 writes for this program;
-   the data sets _o4096 and _p4096 carry the mask seen by the DATA statement. */
+   statements too. The data sets _o4096 and _p4096 carry the mask seen by the
+   DATA statement. */
 %global midstep inside symputx;
 data a; x=1; y=1; run;
 data b; x=2; y=1; run;

@@ -2,7 +2,7 @@
    quotes belongs to the argument, with or without %STR. A quote written %' or
    %", or left without a partner by %BQUOTE / %SUPERQ, opens nothing, so the
    commas after it split. A CAT-family item with such an open quote gets the
-   closing one appended. Every line of output is the SAS 9.4 result. */
+   closing one appended. Checks quoting and argument boundaries in the output. */
 %put T01=[%sysfunc(length("a,b"))];
 %put T02=[%sysfunc(length('a,b'))];
 %put T03=[%sysfunc(ifn("a,b"="a,b",1,2))];

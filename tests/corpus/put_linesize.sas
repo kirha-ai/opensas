@@ -1,7 +1,7 @@
 /* BUG-datefnshift: PUT wraps at LINESIZE (log and FILE PRINT). An item that
    would end past the line starts the next one; an item longer than a line is
    cut into pieces; an external file wraps at its LRECL, not at LINESIZE.
-   Expected lines recorded from SAS 9.4. */
+   Checks the output line boundaries. */
 options linesize=64 nodate nonumber;
 data _null_;
   a=123456; b='abcdefghij';

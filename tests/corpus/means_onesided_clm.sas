@@ -1,8 +1,8 @@
 /* BUG-meansonesided: LCLM or UCLM requested ALONE is the ONE-SIDED limit
    mean -/+ t(1-alpha, n-1)*SE; both together (or CLM) are the two-sided
    mean -/+ t(1-alpha/2, n-1)*SE. The listing decides by the PROC statement's
-   statistics, each OUTPUT statement by its own list. Values were measured on
-   SAS 9.4 for x = 2 1 3 4 7 (n=5): lone LCLM 1.2051294, lone UCLM 5.5948706,
+   statistics, each OUTPUT statement by its own list. Expected limits
+   for x = 2 1 3 4 7 (n=5): lone LCLM 1.2051294, lone UCLM 5.5948706,
    both 0.5414748 / 6.2585252. STDERR, T, PROBT and the limits are missing
    unless VARDEF=DF (the standard deviation itself is still computed). */
 data d; input g $ x; datalines;

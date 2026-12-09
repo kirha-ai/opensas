@@ -1,7 +1,6 @@
 /* BUG-datefnshift: a WEEKDAY value on the last day of its weekend whose SAME
    sum rounds up returns the working day for a date and the day after it for a
-   datetime; WEEKDAY1234567 without the W is a multiplier. Every expected value
-   from SAS 9.4 M9. Invented data. */
+   datetime; WEEKDAY1234567 without the W is a multiplier. Synthetic test data. */
 options nodate nonumber ls=100 ps=max;
 data _null_; file print;
   length iv $16;

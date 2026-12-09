@@ -1,5 +1,5 @@
 /* GAP-sysinfometa: CONTENTS OUT= CRDATE and MODATE are the member's own
-   dates, not the time of the CONTENTS step. Expected relations from SAS 9.4 M9:
+   dates, not the time of the CONTENTS step. Expected timestamp relations:
    an in-place change keeps CRDATE and moves MODATE; PROC SORT in place and a
    replacement start both again. */
 %macro mk(n);

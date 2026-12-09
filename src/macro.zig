@@ -1406,7 +1406,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
         } else {
             try out.append(st.a, c);
             i += 1;
-            // GAP-comparemore (SAS 9.4 runs): &SYSINFO reads 0 once a step's
+            // GAP-comparemore: &SYSINFO reads 0 once a step's
             // first statement has been read, so text later in the step (a
             // macro statement too) no longer sees a PROC COMPARE's mask, while
             // the DATA / PROC statement itself still does.

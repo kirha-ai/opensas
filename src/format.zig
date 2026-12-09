@@ -273,12 +273,9 @@ fn rangeLookup(r: []const UserFmtEntry, x: f64) ?UserFmtEntry {
 }
 
 /// The first year of the 100-year span used to read a 2-digit year (OPTIONS
-/// YEARCUTOFF=, default 1940 — SAS 9.4). The two local manuals DISAGREE:
-/// docs/sas94-concepts.txt says 1926, docs/sas94-formats-informats-ref.txt says
-/// 1940. A real SAS 9.4 TS1M9 server reports YEARCUTOFF=1940 ("Shipped Default"
-/// in PROC OPTIONS) and windows 2-digit years into [1940,2039] (39 → 2039,
-/// 40 → 1940) in informats, date literals and MDY(); we follow the measured
-/// behaviour. BUG-yearcutoff — the caller (main's OPTIONS handler)
+/// YEARCUTOFF=, default 1940 — SAS 9.4). Two-digit years map into
+/// [1940,2039] (39 → 2039, 40 → 1940) in informats, date literals and MDY().
+/// BUG-yearcutoff — the caller (main's OPTIONS handler)
 /// sets it; date informats in io.zig read it.
 var year_cutoff: i64 = 1940;
 
@@ -336,7 +333,7 @@ fn userFmtDefaultWidth(v: Value, spec: Spec) usize {
 }
 
 /// GAP-charlenunknown: the length SAS 9.4 gives `put(x, fmt.)` with NO width,
-/// for the formats pinned by SAS 9.4 M9 runs (PROC CONTENTS); null = not
+/// for the supported formats; null = not
 /// recorded. A user format: its longest label (a PICTURE: template plus
 /// PREFIX; a nested `[fmt w.]` label: w, unknown without w). `$`, `$CHAR`,
 /// `$UPCASE`: the source length `src_len` (`$.` is an ERROR in the DATA step);

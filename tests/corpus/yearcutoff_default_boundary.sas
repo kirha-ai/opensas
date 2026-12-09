@@ -1,6 +1,5 @@
-/* SAS 9.4 default YEARCUTOFF=1940 (window 1940-2039). The local manuals
-   disagree (1926 vs 1940); a real SAS 9.4 server reports 1940 as the shipped
-   default and reads 39 -> 2039, 40 -> 1940 on every surface below. Invented data. */
+/* SAS 9.4 default YEARCUTOFF=1940 (window 1940-2039). Check that
+   39 -> 2039 and 40 -> 1940 on every input surface below. Synthetic test data. */
 data _null_;
   a1=input('01JAN39',date7.);   a2=input('01JAN40',date7.);   a3=input('01JAN41',date7.);
   b1=input('1/1/39',mmddyy8.);  b2=input('1/1/40',mmddyy8.);  b3=input('1/1/41',mmddyy8.);

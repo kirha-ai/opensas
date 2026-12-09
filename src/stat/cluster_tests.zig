@@ -188,7 +188,7 @@ test "STAT-CLUSTER-001 default VAR list, COPY, BY and NOPRINT roles" {
 
 const dendrogram = @import("dendrogram.zig");
 
-// SAS 9.4 graph of invented points 0, 10, 30, 100, 11, 33 on a line
+// Expected graph for points 0, 10, 30, 100, 11, 33 on a line
 // (a..f): leaves from the bottom a b e c f d for every method.
 test "CLUSTER dendrogram leaf order, merge positions and heights follow the history" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -239,7 +239,7 @@ test "CLUSTER queues its graphs per BY group under ODS GRAPHICS ON and none with
     }
 }
 
-// SAS 9.4 plot data (ODS OUTPUT PsfAndPsTSqPlot) of the same six points: pseudo
+// Expected plot data (ODS OUTPUT PsfAndPsTSqPlot) for the same six points: pseudo
 // F 3283.42, 874.98, 123.99, 28.89 at 5 to 2 clusters, pseudo t-squared
 // 147.000 and 27.527 at 3 and 2.
 test "CLUSTER PsfAndPsTSqPlot data are the generations with a pseudo F" {

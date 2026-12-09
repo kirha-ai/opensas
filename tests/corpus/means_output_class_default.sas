@@ -1,6 +1,6 @@
 options linesize=max;
 /* GAP-sysinfometa: PROC MEANS/SUMMARY OUTPUT forms that used to stop the step.
-   Expected values from SAS 9.4 M9. */
+   Checks the expected output values. */
 data a;
   input g $ x;
   label x='X';

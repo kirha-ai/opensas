@@ -2803,7 +2803,7 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     // prevent — that site reports `.err` and continues on purpose.
     const stopped = diags.hasStepErrors() and ex.modify_names == null;
     // CONTENTS CRDATE: MODIFY rewrites the master in place, so it keeps the
-    // creation date and only MODATE moves (SAS 9.4 run).
+    // creation date and only MODATE moves.
     if (ex.modify_names) |m| if (m.len > 0) if (lib.find(m[0])) |master| {
         if (std.ascii.eqlIgnoreCase(m[0], name)) ds.crdate = master.crdate;
         for (extras, xds) |x, xd| if (std.ascii.eqlIgnoreCase(m[0], x.name)) {
@@ -8941,7 +8941,7 @@ test "GAP-defaultgraphs steps for which SAS draws no default graph exit 0 under 
         \\
         \\proc print data=d(obs=1); var w; run;
     ;
-    // One step per procedure; each was probed on SAS 9.4 with ODS TRACE.
+    // One step per procedure checks default graph handling.
     const quiet = [_][]const u8{
         "proc hpreg data=d; model y=x z; run;",
         "options linesize=160;\nproc glmselect data=d; model y=x / selection=none; run;",
@@ -9005,7 +9005,7 @@ test "GAP-regplotsglobal PROC REG PLOTS global options and the MAXPOINTS= cutoff
         \\y = mod(i*5, 13) + i/7; output; end; run;
         \\
     ;
-    // Expected graphs, warnings and failures are SAS 9.4 ODS TRACE runs.
+    // Check default graphs, warnings and failures for each option combination.
     const Case = struct { header: []const u8, model: []const u8 = "y=x", code: u8, log: []const u8 = "" };
     const most = "Most ODS graphics with more than 10 points have been suppressed. Use the PLOTS(MAXPOINTS= ) option in the PROC REG statement to change or override the cutoff.";
     const missing = "default ODS graphics are not implemented";
@@ -9066,7 +9066,7 @@ test "GAP-defaultgraphaudit procedures report the default graphs SAS draws, and 
         \\
         \\proc print data=d(obs=1); var x; run;
     ;
-    // Expected graphs are SAS 9.4 ODS TRACE runs of these shapes on invented data.
+    // Check which model shapes produce default graphs.
     const drawn = [_][]const u8{
         "proc surveyreg data=d; model y=x; run;",
         "proc surveyreg data=d; class g; model y=g x; run;",

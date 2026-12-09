@@ -1,5 +1,5 @@
 /* expect-rc: 2
- * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (ODS TRACE run:
+ * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (
  * FitPlot for the steps with one continuous regressor) that opensas does not
  * draw: the tables print and the run ends with 2 (D-035).
  * STAT-SURVEYREG-001: PROC SURVEYREG default listing: simple random sample with TOTAL=value, CLASS and MODEL / SOLUTION; stratified weighted design with TOTAL=data set and STRATA / LIST; ODS OUTPUT ParameterEstimates.

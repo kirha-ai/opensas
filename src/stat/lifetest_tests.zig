@@ -1025,7 +1025,7 @@ test "STAT-LIFETEST-001 tied events with FREQ list the larger frequency first" {
     try std.testing.expect(!lifetest.censoredTieOrderUnverified(&.{ .{ .time = 2, .event = false, .freq = 2 }, .{ .time = 2, .event = false, .freq = 2 } }));
 }
 
-/// The data of the SAS 9.4 ODS OUTPUT SurvivalPlot= probes (invented).
+/// Synthetic data for the ODS OUTPUT SurvivalPlot= regression tests.
 fn plotted(a: A) !*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, "plotted");
@@ -1100,7 +1100,7 @@ test "FEAT-graph-lifetestsurvival step points and censoring marks of the SAS plo
     for ([_][]const u8{ "Product-Limit Survival Estimates</title>", "data-label=\"A\"", "data-label=\"B\"", "class=\"legend-title\"", ">grp</text>", ">time</text>", "+ Censored" }) |want| try expect(has(svg, want));
     for ([_][]const u8{ "Name:       SurvivalPlot", "Label:      Survival Curves", "Template:   Stat.Lifetest.Graphics.ProductLimitSurvival", "Path:       Lifetest.SurvivalPlot" }) |want| try expect(has(strata.log, want));
 
-    // One sample with FREQ, drawn under NOPRINT as well (SAS run).
+    // One sample with FREQ, drawn under NOPRINT as well.
     const single = try drawn(&fx, "proc lifetest data=plotted noprint; time time*status(0); freq n;");
     try expectEqual(@as(u8, 0), single.rc);
     try closeList(&.{ 0, 1, 0, 0.95652, 1, 0.86542, 2, 0.76927, 3, 0.60442, 4, 0.52887, 6, 0.42310, 8, 0.42310 }, try numbers(a, single.svgs[0].bytes, "data-points"));
@@ -1146,7 +1146,7 @@ test "FEAT-graph-lifetestsurvival BY groups, intervals of the time variable and 
     var out: std.ArrayList(u8) = .empty;
     try lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = &d }, &out, try lex.tokenize(a, "proc lifetest data=plotted plots=none noprint; time time;", &d));
     try expect(has(try d.render(), "WARNING: ODS graphics must be enabled to obtain the full features of the PLOTS= option."));
-    // Life-table graphs and unmeasured shapes keep the missing-graph warning.
+    // Life-table graphs and unsupported shapes keep the missing-graph warning.
     for ([_]struct { []const u8, []const u8 }{
         .{ "proc lifetest data=plotted method=lt noprint intervals=0 to 8 by 2; time time*status(0);", "life-table graphs" },
         .{ "proc lifetest data=plotted noprint; time d;", "of negative times" },

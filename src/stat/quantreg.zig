@@ -976,7 +976,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try render(a, &body, s, .{ .used = n, .read = sel.read, .tau = tau, .objective = objective(d, y, tau, v.beta), .at_mean = at_mean, .names = names, .beta = v.beta, .limits = limits, .summary = summary, .summary_names = summary_names });
     }
     try out.appendSlice(a, body.items);
-    // SAS 9.4 ODS TRACE runs: FitPlot is drawn by default for a single
+    // FitPlot is drawn by default for a single
     // continuous independent variable and no CLASS effect.
     if (!s.plots_none and singleContinuous(s) and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC QUANTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
 }

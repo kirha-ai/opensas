@@ -1,5 +1,5 @@
 /* GAP-comparemore: &SYSINFO for BY groups found only in the comparison data
-   set. Every line below is what SAS 9.4 writes for this program. SAS reads the
+   set. The procedure reads the
    comparison data set only as far as the base BY groups lead it: a group it
    passes over on the way to a later base group sets no bit, and groups left
    after the base set 512 and 128 only when the last base group was matched or

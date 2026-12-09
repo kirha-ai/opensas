@@ -1,9 +1,7 @@
 //! Native SVG of PROC LIFETEST's default product-limit survival plot
 //! (`SurvivalPlot`, template Stat.Lifetest.Graphics.ProductLimitSurvival).
 //!
-//! Content verified against SAS 9.4 runs on invented data (ODS TRACE, ODS
-//! OUTPUT SurvivalPlot=, the template source and the rendered graph): one step
-//! function per stratum from (0, 1) through every event time, carried on to
+//! One step function per stratum from (0, 1) through every event time, carried on to
 //! the largest time when that observation is censored; a plus mark at each
 //! censored observation; the survival axis fixed to 0..1; the time axis from 0
 //! with the ticks of `timeAxis`; time formats and TITLE statements do not
@@ -29,10 +27,10 @@ pub const Plot = struct {
 
 pub const Axis = struct { step: f64, ticks: usize, decimals: usize, high: f64 };
 
-/// The time axis for a largest time `top`, measured on SAS 9.4 graphs: the
+/// The time axis for a largest time `top`: the
 /// tick step is 1, 2, 2.5 or 5 times a power of ten chosen from top/6, and one
 /// more tick is added when it lies within 0.3 of a step beyond the data. Null
-/// where SAS was not measured.
+/// outside the supported range.
 pub fn timeAxis(top: f64) ?Axis {
     if (!(top >= 0.01 and top < 1e7)) return null;
     const raw = top / 6;
@@ -42,7 +40,7 @@ pub fn timeAxis(top: f64) ?Axis {
     const slack = 1e-9;
     var mantissa: f64 = if (m <= 1 + slack) 1 else if (m < 2) 2 else if (m <= 2.5 + slack) 2.5 else if (m <= 5 + slack) 5 else 10;
     // A largest time of exactly 12 times a power of ten: SAS takes 2.5 steps
-    // for some and 2 steps for others, so only the measured ones are drawn.
+    // for some and 2 steps for others, so only the supported cases are drawn.
     if (@abs(m - 2) <= slack) {
         mantissa = for ([_]f64{ 0.012, 12, 120, 1200, 12000, 120000 }) |v| {
             if (top == v) break 2.5;
@@ -188,7 +186,7 @@ pub fn render(a: A, p: Plot, axis: Axis) error{OutOfMemory}![]const u8 {
     return out.written();
 }
 
-/// The ODS identity of the `SurvivalPlot` object (ODS TRACE runs): a STRATA
+/// The ODS identity of the `SurvivalPlot` object: a STRATA
 /// analysis has one per step or BY group, a one-sample analysis files it under
 /// Stratum1. `by` is the 1-based BY group.
 pub fn object(a: A, stratified: bool, by: ?usize) !svg.graph_ods.Object {
@@ -235,7 +233,7 @@ test "survival plot time axis: the steps and extra ticks SAS draws" {
     try std.testing.expectEqual(@as(usize, 2), timeAxis(1.5).?.decimals);
     try std.testing.expectEqual(@as(usize, 0), timeAxis(125).?.decimals);
     try std.testing.expectEqual(@as(usize, 4), timeAxis(0.012).?.decimals);
-    // Not measured: no times above zero, huge times, other exact 12s.
+    // Unsupported: no times above zero, huge times, other exact 12s.
     for ([_]f64{ 0, 0.001, 1e7, 1200000, std.math.nan(f64) }) |top| try std.testing.expectEqual(@as(?Axis, null), timeAxis(top));
 }
 

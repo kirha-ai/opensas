@@ -3,8 +3,8 @@
    is not replaced and &SYSINFO adds 32768 to the bits established up to there
    (data set label, variable attributes, variable-only bits, values compared
    unequal, extra observations of finished groups). ID … NOTSORTED mismatches
-   report the same bits. Every S / R line is what SAS 9.4 writes for this
-   program. NOSYNTAXCHECK keeps the later steps running; the errors still make
+   report the same bits. NOSYNTAXCHECK keeps the later steps running;
+   the errors still make
    the run exit 1. expect-rc: 1 */
 options nosyntaxcheck;
 %macro cmp(tag, b, c, by=by x notsorted);

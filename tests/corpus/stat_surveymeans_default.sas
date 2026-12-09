@@ -1,5 +1,5 @@
 /* expect-rc: 2
- * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (ODS TRACE run:
+ * Under ODS GRAPHICS ON, SAS 9.4 draws a default graph here (
  * SummaryPanel (2 steps)) that opensas does not
  * draw: the tables print and the run ends with 2 (D-035).
  * STAT-SURVEYMEANS-001: PROC SURVEYMEANS default listing for a simple random sample with TOTAL=value and a stratified weighted design with TOTAL=data set and STRATA / LIST, plus ODS OUTPUT Statistics.

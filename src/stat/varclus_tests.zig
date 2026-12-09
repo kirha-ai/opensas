@@ -287,9 +287,9 @@ test "STAT-VARCLUS-001 repeated options and statements follow SAS" {
     try std.testing.expectEqualStrings("w", ds.columns.items[s.weight.?].name);
 }
 
-// The split history of a SAS 9.4 run of invented data (six variables,
+// The split history for synthetic data (six variables,
 // MAXCLUSTERS=6) in which the fourth split moves v6 out of another branch.
-// SAS drew, lowest first: v2 v6 v3 v1 v4 v5.
+// Expected leaf order, lowest first: v2 v6 v3 v1 v4 v5.
 test "VARCLUS dendrogram tree keeps the split history when reassignment crosses branches" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

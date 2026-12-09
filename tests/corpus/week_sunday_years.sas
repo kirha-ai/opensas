@@ -1,4 +1,4 @@
-/* BUG-datefnshift: WEEK, every expected value from SAS 9.4 M9. The U (default)
+/* BUG-datefnshift: WEEK boundary cases. The U (default)
    week 1 starts on the first Sunday, also in a year that starts on one (2012,
    2017, 2023); a fraction is cut off, not rounded; past 28 February of 8000 and
    20000, which have no 29 February, SAS counts the day of the year on the

@@ -1,5 +1,5 @@
 /* GAP-sysinfometa: the sort record PROC SQL leaves on a table it creates, as
-   CONTENTS OUT= reports it. Expected values from SAS 9.4 M9. */
+   CONTENTS OUT= reports it. Checks the expected output values. */
 data a;
   input g $ x y;
   datalines;

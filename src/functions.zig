@@ -5503,7 +5503,7 @@ fn tvRateAt(sched: []const TvRate, d: i64) ?f64 {
 /// The interval as TIMEVALUE and SAVINGS take it (see the rules above).
 fn tvInterval(spec: []const u8) ?Iv {
     var iv = Iv.parse(spec) orelse return null;
-    if (iv.base == .obs) return null; // not measured as a TIMEVALUE interval
+    if (iv.base == .obs) return null; // not supported as a TIMEVALUE interval
     if (iv.shift > 1) iv.shift -= 1;
     if (iv.timeUnit() == null) iv.dt = false;
     return iv;

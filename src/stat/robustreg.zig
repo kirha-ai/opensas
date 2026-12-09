@@ -628,7 +628,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try render(a, &body, cx, s, slice, sel, res, z);
     }
     try out.appendSlice(a, body.items);
-    // SAS 9.4 ODS TRACE runs (S154 ch. 107, Fit Plot): drawn by default when
+    // (S154 ch. 107, Fit Plot): drawn by default when
     // the model has a single independent continuous variable.
     if (s.regressors.len == 1 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC ROBUSTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
 }

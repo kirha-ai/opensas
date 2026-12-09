@@ -1,12 +1,11 @@
 //! Native scree and variance plot (PROC PRINCOMP default graph, object
 //! ScreePlot, template Stat.Princomp.Graphics.ScreePlot2).
 //!
-//! Verified against SAS 9.4 ODS SVG output (invented data): two panels, the
-//! eigenvalues on the left and the proportion (solid) and cumulative (dotted)
+//! Two panels: the eigenvalues on the left and the proportion (solid) and cumulative (dotted)
 //! proportion of variance on the right, both against the component number;
 //! the program TITLEs and BY lines are not part of the image. The axis rule
-//! below reproduces the SAS ticks of those runs (2 to 14 components, and
-//! two-variable correlations swept over the eigenvalue range).
+//! below supports 2 to 14 components and two-variable correlations across
+//! the eigenvalue range covered by the tests.
 const std = @import("std");
 const svg = @import("graphics_svg.zig");
 const A = std.mem.Allocator;
@@ -169,7 +168,7 @@ fn expectAxis(values: []const f64, integer: bool, lo: f64, hi: f64, step: f64) !
 }
 
 test "scree axes reproduce the SAS ranges and tick steps" {
-    // Data extremes and the SAS 9.4 axis of each run.
+    // Data extremes and their expected axis bounds.
     try expectAxis(&.{ 0.78815918, 1.21184082 }, false, 0.78815918, 1.21184082, 0.1);
     try expectAxis(&.{ 0.3941, 1 }, false, 0.3941, 1, 0.2);
     try expectAxis(&.{ 0.254, 1 }, false, 0.2, 1, 0.2);

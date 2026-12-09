@@ -46,7 +46,7 @@ pub const Spec = struct {
     strata_cuts: ?[]const f64 = null,
     noprint: bool = false,
     notable: bool = false,
-    /// PLOTS=NONE: no graph (SAS run); every other PLOTS= request is a gap.
+    /// PLOTS=NONE: no graph; every other PLOTS= request is a gap.
     plots_none: bool = false,
     method: Method = .km,
     /// Life-table interval starts, ascending and beginning at 0 (INTERVALS=).
@@ -484,7 +484,7 @@ pub fn select(a: A, s: Spec, rows_in: []const []const Value) !Selected {
         .weight = s.weight,
     }, rows);
     var obs = c.obs;
-    // Intervals of the TIME variable itself (SAS run): the interval index
+    // Intervals of the TIME variable itself: the interval index
     // above must not replace the survival times.
     if (s.strata_cuts != null and s.strata[0] == s.time) {
         const copy = try a.dupe(Obs, c.obs);
@@ -1472,7 +1472,7 @@ const Graph = union(enum) {
 
 /// A STRATA variable's legend text for each level (SAS graphs: formatted
 /// value; BEST12. number, `.` when missing; character value, blank when
-/// missing; interval lists `<20`, the midpoint, `>=40`). Null: not measured.
+/// missing; interval lists `<20`, the midpoint, `>=40`). Null: unsupported label shape.
 fn graphLabels(a: A, s: Spec, sel: Selected, v: usize) !?[][]const u8 {
     const info = s.input.ds.columns.items[v];
     const multi = s.strata.len > 1;
@@ -1506,7 +1506,7 @@ fn graphLabels(a: A, s: Spec, sel: Selected, v: usize) !?[][]const u8 {
 }
 
 /// The data of one BY group's default survival plot. It checks only what the
-/// graph shows: NOPRINT draws it too (SAS run), whatever the listing could do.
+/// graph shows: NOPRINT draws it too, whatever the listing could do.
 fn survivalPlot(a: A, s: Spec, sel: Selected) !Graph {
     const ds = s.input.ds;
     const weighted = s.weight != null;
@@ -1571,8 +1571,8 @@ fn survivalPlot(a: A, s: Spec, sel: Selected) !Graph {
     } } };
 }
 
-/// Queues the `SurvivalPlot` object of BY group `k`; a shape that was not
-/// measured keeps the missing-graph warning (D-035).
+/// Queues the `SurvivalPlot` object of BY group `k`; an unsupported shape
+/// keeps the missing-graph warning (D-035).
 fn queueSurvivalPlot(cx: proc.ProcCtx, session: *proc.native_graphics.Session, s: Spec, sel: Selected, k: usize) diag.Error!void {
     const a = cx.arena;
     const object = try splot.object(a, s.strata.len > 0, if (s.by_cols.len > 0) k + 1 else null);
@@ -1880,7 +1880,7 @@ fn renderLifeTable(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Err
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     var s = try parse(cx, t);
     const groups = try plan(cx, s);
-    // SAS run with graphics off.
+    // Expected listing with graphics off.
     if (s.plots_none and !cx.graphsOn()) try cx.diags.warnStatus(0, "ODS graphics must be enabled to obtain the full features of the PLOTS= option.", .{});
     // NOPRINT suppresses the tables only: SAS still draws the graph.
     if (s.noprint) {

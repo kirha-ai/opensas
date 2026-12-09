@@ -1,7 +1,6 @@
 //! Native horizontal dendrogram (PROC CLUSTER and PROC VARCLUS default graph).
 //!
-//! Layout verified against SAS 9.4 ODS SVG output (invented data): the leaves
-//! sit evenly on the vertical axis, a node sits midway between its first and
+//! The leaves sit evenly on the vertical axis, a node sits midway between its first and
 //! last child, and each child is drawn from its own height to its parent's
 //! height. The procedures decide the tree, the order of the children (first
 //! child lowest) and the height axis.

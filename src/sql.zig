@@ -460,7 +460,7 @@ fn sqlFoldedLen(cx: *LenCtx, toks: []const Token) ?usize {
 }
 
 /// A scalar subquery `(select item from table …)`: the item's length in its own
-/// table (SAS 9.4 runs; a `length=` there does not change it and is left
+/// table (a `length=` there does not change it and is left
 /// unrecorded here, as are joins, set operators and inline views).
 fn sqlSubqueryLen(cx: *LenCtx, toks: []const Token) ?usize {
     var depth: usize = 0;
@@ -1904,7 +1904,7 @@ fn runInsert(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         unsupported("PROC SQL: INSERT target not found");
         return;
     };
-    // SAS 9.4 M9 runs: a table that gained rows is no longer marked sorted,
+    // A table that gained rows is no longer marked sorted,
     // even when they arrive in order; an INSERT of no rows leaves the mark.
     const rows_before = ds.rows.items.len;
     defer if (ds.rows.items.len > rows_before) {
@@ -2707,7 +2707,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                 }
                 const span = toks[start..i];
                 if (span.len > 0) {
-                    // SAS 9.4 measured: a summary function anywhere in an ORDER BY term
+                    // A summary function anywhere in an ORDER BY term
                     // is an ERROR, whether or not the SELECT list has the same aggregate
                     // (BUG-orderbyagg). Recorded here, reported when the query runs.
                     if (q.order_agg == null and exprHasAgg(span)) q.order_agg = span[0];
@@ -4007,7 +4007,7 @@ fn orderKeys(arena: std.mem.Allocator, q: Query, cols: []const OutCol, order: []
 }
 
 /// GAP-sysinfometa: what SAS 9.4 records for a table made from one SELECT
-/// without DISTINCT (SAS 9.4 M9 runs, CONTENTS OUT=):
+/// without DISTINCT (CONTENTS OUT=):
 /// * ORDER BY — its leading output columns (`orderKeys`);
 /// * GROUP BY — the selected group columns in GROUP BY order; NODUPKEY when the
 ///   query only summarizes and every group term is selected. An ORDER BY that
@@ -4089,7 +4089,7 @@ fn sortInfo(keys: []const SortedKey, nodupkey: bool) ?SortInfo {
 
 /// Put a SELECT's sort record on the table created from it, before that
 /// table's own data set options: a RENAME= key follows the new name and the
-/// record stops at the first key KEEP=/DROP= removes (SAS 9.4 M9 runs).
+/// record stops at the first key KEEP=/DROP= removes.
 fn recordSort(ds: *Dataset, sort: ?SortInfo, out_opts: ?[]const Token, diags: *diag.Diagnostics) !void {
     const info = sort orelse {
         if (out_opts) |ot| try io.applyDatasetOptions(ds.arena, ds, ot, diags, false);
@@ -6621,7 +6621,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             for (q.order, 0..) |o, oi| {
                 if (o.case_toks != null and has_rows) try loadForEval(&pdv, ds, ds.row(reps.items[gi]));
                 // SELECT output columns (aliases) are visible to the CASE, bare or via
-                // CALCULATED — SAS measured; an aggregate itself is rejected at parse.
+                // CALCULATED aliases are allowed; an aggregate itself is rejected at parse.
                 if (o.case_toks != null) for (cols.items, cells) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
                 key[oi] = if (o.case_toks) |ct0| blk2: {
                     const ct = try removeCalculated(arena, ct0);
@@ -9035,7 +9035,7 @@ test "ORDER BY a CASE over a CALCULATED summary alias, grouped (BUG-ordercaseagg
     try t.expectEqualStrings("c", o.row(1)[gc].str);
     try t.expectEqualStrings("a", o.row(2)[gc].str);
 
-    // the same CASE written with the aggregate itself is a SAS ERROR (measured)
+    // the same CASE written with the aggregate itself is a SAS ERROR
     var dbad = diag.Diagnostics.init(a);
     runSql(a, &lib, &dbad, "proc sql; create table o2 as select g, sum(v) as s from d group by g " ++
         "order by case when sum(v) >= 50 then 0 else 1 end, g; quit;") catch {};
@@ -11554,7 +11554,7 @@ test "BUG-orderbyagg: a summary function in ORDER BY is rejected like SAS 9.4; a
         try d.appendRow(&.{ strV(r.g), numV(r.x), numV(r.y) });
     try lib.put("t", d);
 
-    // each of these was measured as an ERROR on SAS 9.4 (same text every time)
+    // Each expression must produce the same summary-function error.
     const bad = [_][]const u8{
         "select g, sum(x) as s from t group by g order by sum(x)",
         "select g, count(*) as n from t group by g order by count(*)",

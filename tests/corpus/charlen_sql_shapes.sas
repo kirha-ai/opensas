@@ -1,6 +1,6 @@
 /* GAP-charlenunknown: lengths of PROC SQL character columns from calls on
-   constants, PUT without a width, nested CASE and scalar subqueries. Every
-   V and S line is what SAS 9.4 M9 writes for this program (V: name, type,
+   constants, PUT without a width, nested CASE and scalar subqueries. The output
+   checks the descriptor and comparison results (V: name, type,
    length; S: &SYSINFO of PROC COMPARE of the table against itself, 0 = every
    character length is recorded). */
 options nodate nonumber nocenter ls=200;

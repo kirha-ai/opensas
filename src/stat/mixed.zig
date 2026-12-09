@@ -41,7 +41,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
     try @import("mixed_influence_run.zig").validate(cx, spec, m);
     if (spec.options.method == .type3) if (cx.capture) |capture| if (capture.wants("Type3")) return proc.failGap(cx.diags, spec.line, "PROC MIXED: ODS OUTPUT Type3 is not implemented", .{});
     if (groups.len == 0) return proc.failGap(cx.diags, spec.line, "PROC MIXED: empty input analysis is not implemented", .{});
-    // SAS 9.4 ODS TRACE runs: SLICE with differences or MEANS draws by default
+    // SLICE with differences or MEANS draws by default
     // (PROC-level PLOTS=NONE does not suppress it).
     var slice_graphs = false;
     for (groups, 0..) |group, by_index| {

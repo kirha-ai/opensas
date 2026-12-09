@@ -1,5 +1,5 @@
 /* PROC APPEND and PROC DATASETS APPEND take data set options on DATA= and
-   BASE= (Procedures Guide, APPEND, printed p.110; behaviour from SAS 9.4 runs).
+   BASE= (Procedures Guide, APPEND, printed p.110).
    DATA=: keep=/drop=/rename=/where=/obs=/firstobs= and the WHERE statement
    restrict what is appended. Existing BASE=: keep=/drop=/rename= only change
    how APPEND sees its variables; where=/obs= change nothing. New BASE=:

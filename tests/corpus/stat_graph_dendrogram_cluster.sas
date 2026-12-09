@@ -1,6 +1,6 @@
 /* expect-rc: 0
  * Default dendrogram of PROC CLUSTER under ODS GRAPHICS ON: six invented
- * points on a line, as a TYPE=DISTANCE data set. SAS 9.4 drew the leaves,
+ * points on a line, as a TYPE=DISTANCE data set. The leaves appear,
  * lowest first, in the order a b e c f d; METHOD=AVERAGE and WARD name their
  * axes after the height drawn; without ID the leaves are the observation
  * numbers, through BY groups; NOPRINT and PLOTS=NONE draw nothing. */

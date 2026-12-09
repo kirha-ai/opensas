@@ -1,4 +1,4 @@
-/* BUG-datefnshift: the OBS interval, every expected value from SAS 9.4 M9. OBS
+/* BUG-datefnshift: the OBS interval. OBS
    counts values like SECOND but the shift index is only added to the interval
    start; DTOBS passes INTTEST and is missing in INTNX and INTCK. Invented data. */
 options nodate nonumber ls=100 ps=max;

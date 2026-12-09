@@ -36,7 +36,7 @@ fn modelVariables(spec: parse.Spec, class: bool) usize {
 fn meansRequested(spec: parse.Spec) bool {
     return spec.means.len > 0 or spec.hov != null or spec.lsmeans.len > 0;
 }
-/// SAS 9.4 ODS TRACE runs: a model draws by default with one or two
+/// A model draws by default with one or two
 /// continuous variables and no CLASS variable, or with one or two CLASS
 /// variables and at most one continuous one. MEANS and LSMEANS always draw.
 pub fn sasDraws(spec: parse.Spec) bool {

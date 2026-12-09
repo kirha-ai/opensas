@@ -1,7 +1,7 @@
 /* expect-rc: 1
  * Default PsfAndPsTSqPlot of PROC CLUSTER under ODS GRAPHICS ON with PSEUDO
- * (invented points on a line as TYPE=DISTANCE data). The plotted numbers match
- * the data SAS 9.4 wrote with ODS OUTPUT PsfAndPsTSqPlot: only generations
+ * (invented points on a line as TYPE=DISTANCE data). The plot data
+ * (ODS OUTPUT PsfAndPsTSqPlot) include only generations
  * with a pseudo F, drawn before the Dendrogram. METHOD=SINGLE, NOPRINT,
  * PLOTS=NONE and a step without PSEUDO draw none. A history without any pseudo
  * F gets SAS's warning, here in the first BY group only. */

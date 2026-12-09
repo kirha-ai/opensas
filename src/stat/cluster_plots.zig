@@ -1,9 +1,7 @@
 //! PsfAndPsTSqPlot of PROC CLUSTER ("Criteria for the Number of Clusters"),
 //! SAS/STAT 15.4 ch.40 "ODS Graphics".
 //!
-//! Verified against SAS 9.4 ODS TRACE, ODS OUTPUT of the plot data, the graph
-//! template and SVG output (invented data): drawn before the Dendrogram when
-//! PSEUDO is in effect; the data are the generations with a nonmissing pseudo
+//! Drawn before the Dendrogram when PSEUDO is in effect; the data are the generations with a nonmissing pseudo
 //! F; two panels share the integer axis "Number of Clusters", pseudo F above
 //! pseudo t-squared, both value axes from zero, a line through the nonmissing
 //! values in axis order; a panel without values is an empty frame; without any

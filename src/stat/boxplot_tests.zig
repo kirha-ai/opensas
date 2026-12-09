@@ -409,7 +409,7 @@ test "BUG-boxplottypeinput DATA= with a TYPE= override reads the raw observation
     var out: std.ArrayList(u8) = .empty;
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &e.lib, .diags = &e.diags, .graphics = &e.session };
     try boxplot.run(cx, &out, try lex.tokenize(a, "proc boxplot data=raw(type=corr); plot y*g; run;", &e.diags));
-    // SAS 9.4 run of the same invented data: no message, syserr 0, and OUTBOX=
+    // Expected behavior: no message, syserr 0, and OUTBOX=
     // has the raw statistics: g=1 N 3 MIN 2 Q1 2 MEAN 3.33333 MEDIAN 3 Q3 5
     // MAX 5; g=2 3 4 4 5.66667 6 7 7.
     try t.expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), e.diags.hasErrors()));

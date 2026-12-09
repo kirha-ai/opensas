@@ -1,6 +1,6 @@
 /* expect-rc: 1
  * PROC CLUSTER METHOD=SINGLE on distances ignores PSEUDO with a warning: the
- * history has no pseudo F or t-squared columns (SAS 9.4 run, invented data). */
+ * history has no pseudo F or t-squared columns. */
 options nodate nonumber nocenter linesize=160 pagesize=max;
 title;
 ods graphics off;

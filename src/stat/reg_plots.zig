@@ -85,7 +85,7 @@ pub fn globals(cx: proc.ProcCtx, t: []const lex.Token, i: *usize, g: *Globals) d
     i.* += 1;
 }
 
-/// SAS 9.4 runs: points are the observations of one analysis (one model of one
+/// Points are the observations of one analysis (one model of one
 /// BY group, FREQ counted). Above MAXPOINTS= a requested residual or
 /// prediction plot is not drawn and SAS warns once per analysis; the default
 /// residual and fit plots are still drawn (as heat maps) while the points do

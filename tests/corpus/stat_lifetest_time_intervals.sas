@@ -1,7 +1,7 @@
 /* STRATA intervals of the TIME variable itself keep the survival times: the
  * interval number used to replace them, so each stratum listed estimates of
- * the interval numbers. The listing is the SAS 9.4 listing (the
- * underestimation NOTE wraps differently). Invented data.
+ * the interval numbers. Check the survival estimates and
+ * the underestimation NOTE. Synthetic test data.
  */
 data plotted;
 input time status @@;

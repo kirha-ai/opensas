@@ -120,7 +120,7 @@ pub fn procInputObs(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token,
 }
 
 /// `procInputObs` over explicit data set option and WHERE statement tokens.
-/// `strict` (PROC APPEND DATA=, PROC COMPARE BASE=/COMPARE=, SAS 9.4 runs)
+/// `strict` (PROC APPEND DATA=, PROC COMPARE BASE=/COMPARE=)
 /// keeps what a PROC input otherwise drops: option warnings, the "never been
 /// referenced" error, and the data set label, which a label= option replaces;
 /// and where= sees only the names keep=/drop=/rename= leave.
@@ -1647,7 +1647,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         return;
     }
 
-    // CLM plus LCLM/UCLM (SAS measured: `clm lclm` is two columns) names each limit once.
+    // CLM plus LCLM/UCLM (`clm lclm` is two columns) names each limit once.
     {
         var w: usize = 0;
         for (stats.items, 0..) |k, r| {
@@ -2566,8 +2566,8 @@ fn outStatName(arena: std.mem.Allocator, var_name: []const u8, suffix: []const u
     return std.fmt.allocPrint(arena, "{s}_{s}", .{ var_name, suffix });
 }
 
-/// The `_Stat` ending AUTONAME and AUTOLABEL give a statistic keyword (SAS 9.4
-/// M9 runs): the quartile keywords keep their percentile spelling when written
+/// The `_Stat` ending AUTONAME and AUTOLABEL give a statistic keyword:
+/// the quartile keywords keep their percentile spelling when written
 /// that way, every other synonym takes one name.
 fn statSuffix(kw: []const u8, k: StatKind) []const u8 {
     if (eqi(kw, "p25")) return "P25";
@@ -4043,7 +4043,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // "Using Compute Blocks" p.2100: a report-item block can "define or change the
     // value for a report item"; COMPUTE report-item p.2151 may be a data set
     // variable).
-    // A COLUMN name that is not in the input is never dropped (real SAS 9.4 runs):
+    // A COLUMN name that is not in the input is never dropped:
     // with a data set variable usage (DISPLAY/ORDER/GROUP/ANALYSIS/statistic) it
     // is an ERROR; with no usage it is a numeric column that prints missing.
     var src: std.ArrayList(?usize) = .empty;
@@ -4164,7 +4164,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             // the detail listing even if no block assigns it.
             meta[j].inert = !live[j] and (computes.items.len == 0 or !meta[j].computed);
             // A name with no COMPUTED usage and no block of its own, assigned from
-            // another block: SAS 9.4 prints missing there (run: `compute val;
+            // another block: the column prints missing (for example: `compute val;
             // tot=7;`) — not modelled, so fail loud rather than print the value.
             if (live[j] and !meta[j].computed and !isComputeTarget(computes.items, onames.items[j])) {
                 unsupported("PROC REPORT COMPUTE assigns a COLUMN name that is not in the data set, not defined COMPUTED and has no compute block");
@@ -4399,7 +4399,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         var all_analysis = okeys.items.len == 0;
         if (all_analysis) for (0..n) |j| {
             // a computed column keeps the detail report (its value is per-row);
-            // one nothing assigns does not (real SAS 9.4 run: one row)
+            // one nothing assigns does not (one row)
             if ((src.items[j] == null and !meta[j].inert) or meta[j].display or (!is_num[j] and meta[j].stat == null)) {
                 all_analysis = false;
                 break;
@@ -7428,7 +7428,7 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
     saved.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
     saved.sorted_nodupkey = false;
     saved.sorted_noduprec = false;
-    saved.touch(); // CRDATE stays (SAS 9.4 run, also when no row is appended)
+    saved.touch(); // CRDATE stays (also when no row is appended)
     try lib.put(bn, saved);
 }
 
@@ -7540,7 +7540,7 @@ fn hasErr(diags: *const diag.Diagnostics) bool {
 }
 
 /// Apply BASE= data set options to `ds` as OUTPUT options, where= LAST (a
-/// where= sees the names keep=/drop=/rename= leave: SAS 9.4 runs). Their
+/// where= sees the names keep=/drop=/rename= leave). Their
 /// diagnostics are passed on; an error stops the step.
 fn applyBaseOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, opts: []const Token) diag.Error!void {
     const split = try splitWhereOpts(arena, opts);
@@ -7561,7 +7561,7 @@ fn applyBaseOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dat
 /// per column (null = hidden). "The options affect ONLY the APPEND processing
 /// and does not change the variables in the appended BASE= data set" (Procedures
 /// Guide, APPEND, printed p.110). where= is checked but filters nothing, and
-/// obs=/firstobs=/label= change nothing (SAS 9.4 runs).
+/// obs=/firstobs=/label= change nothing.
 fn appendBaseView(arena: std.mem.Allocator, diags: *diag.Diagnostics, base: *const Dataset, opts: []const Token, ln: usize) diag.Error![]const ?[]const u8 {
     var old: std.ArrayList([]const u8) = .empty;
     var new: std.ArrayList([]const u8) = .empty;
@@ -7626,7 +7626,7 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
         return appendRows(cx, proc, bn, base, view, data, args.force, ln);
     }
     // A new BASE= takes its options as an output data set does: keep=/drop=/
-    // rename=/where=/label= apply, obs=/firstobs= do not (SAS 9.4 runs).
+    // rename=/where=/label= apply, obs=/firstobs= do not.
     var src = data;
     if (args.base_opts.len > 0) {
         src = try dupDataset(arena, data);
@@ -8283,7 +8283,7 @@ fn compIdSorted(ds: *const Dataset, idcols: []const usize, desc: []const bool, f
     return true;
 }
 
-/// PROC COMPARE on a data set out of BY order (SAS 9.4 runs): the step ends in
+/// PROC COMPARE on a data set out of BY order: the step ends in
 /// ERROR, OUT= is not replaced and &SYSINFO reads 0 — not the 32768 other
 /// errors leave.
 fn compByUnsorted(lib: *Library, diags: *diag.Diagnostics, at: usize, ds: *const Dataset, bycols: []const usize, desc: []const bool) diag.Error!void {
@@ -8355,8 +8355,8 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 /// KEPT FAIL-LOUD on purpose (GAP-comparemore): unsorted ID input without
 /// NOTSORTED, a BY variable missing from the comparison data set, OUT= with a character variable of unrecorded length. &SYSINFO resets
 /// after the next step's first statement (macro.zig process()).
-/// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions,
-/// SAS 9.4 runs): the comparison, &SYSINFO and the variable counts see the
+/// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions):
+/// the comparison, &SYSINFO and the variable counts see the
 /// filtered inputs (label= sets the data set label); the data set summary's
 /// observation count stays the member's; observation numbers stay physical.
 /// Check: tests/corpus/compare_out_layout.sas, compare_by_id_order.sas.
@@ -8600,7 +8600,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         unsupported("PROC COMPARE: COMPARE= dataset required");
         return;
     };
-    // Data set options and the WHERE statement (SAS 9.4 runs): both inputs are
+    // Data set options and the WHERE statement: both inputs are
     // read through them before anything is compared; `srcobs` keeps the
     // physical observation numbers SAS reports.
     const pline = if (toks.len > 1) toks[1].line else 0;
@@ -8751,7 +8751,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try by_bi.append(arena, bi);
         try by_ci.append(arena, ci);
     }
-    // BY … NOTSORTED (SAS 9.4 runs): the BY groups of the two data sets must
+    // BY … NOTSORTED: the BY groups of the two data sets must
     // match one for one, in order. Character BY variables of different lengths
     // never match, equal values or not.
     var by_len_differs = false;
