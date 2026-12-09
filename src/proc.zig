@@ -1276,7 +1276,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var exclnpwgt = false; // EXCLNPWGT: also drop nonpositive-weight obs (BUG-meanszeroweight)
     var maxdec: ?u8 = null; // MAXDEC=n: decimals shown for the stat columns (GAP-meansmaxdec)
     var alpha: f64 = 0.05; // ALPHA=p: the CLM confidence level is (1−p)·100% (BUG-meansoptnoop)
-    var descending = false; // DESCENDING: reverse the CLASS level order (BUG-meansoptnoop)
+    var descending = false; // DESCENDING/DESCENDTYPES: _TYPE_ order high to low (BUG-meansoptnoop)
     var class_order: GroupOrder = .internal; // ORDER=INTERNAL|DATA|FREQ (BUG-meansoptnoop)
     var i: usize = 2; // past `proc means`
     while (i < toks.len and toks[i].tag != .semicolon) {
@@ -1337,7 +1337,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                 else if (eqi(kw, "nway")) nway = true
                 else if (eqi(kw, "missing")) missing_opt = true // keep missing CLASS levels
                 else if (eqi(kw, "exclnpwgt")) exclnpwgt = true // also exclude ≤0-weight obs
-                else if (eqi(kw, "descending")) descending = true // reverse the CLASS level order
+                else if (eqi(kw, "descending") or eqi(kw, "descendtypes")) descending = true // _TYPE_ order high to low
                 else if (eqi(kw, "completetypes")) // absent CLASS combos are not wired (BUG-meansoptnoop)
                     // a named, valid SAS 9.4 option → gap (rc 2), never a typo arm
                     return failGap(diags, toks[i].line, "PROC MEANS: COMPLETETYPES is not supported yet", .{})
@@ -1421,6 +1421,9 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     // missing CLASS level (BUG-meansclassmiss); other options ignored.
                     while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                         if (toks[i].tag == .name and eqi(toks[i].text, "missing")) missing_opt = true;
+                        // a level-order option would silently leave the levels ascending
+                        if (toks[i].tag == .name and (eqi(toks[i].text, "descending") or eqi(toks[i].text, "descend") or eqi(toks[i].text, "order")))
+                            return failGap(diags, toks[i].line, "PROC MEANS: CLASS option {s} is not supported yet", .{toks[i].text});
                     }
                     break;
                 }
@@ -1753,6 +1756,25 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                 }
             }
         }
+        // The listing follows _TYPE_ order (DESCENDING: reverse), not the order the
+        // TYPES/WAYS statement named the combinations. _TYPE_ has the LEFTMOST
+        // CLASS variable as its high bit.
+        const TypeKey = struct {
+            cc: []const usize,
+            desc: bool,
+            fn mask(k: @This(), combo: []const usize) usize {
+                var m: usize = 0;
+                for (k.cc, 0..) |ci, j| for (combo) |c| if (c == ci) {
+                    m |= @as(usize, 1) << @intCast(k.cc.len - 1 - j);
+                    break;
+                };
+                return m;
+            }
+            fn less(k: @This(), a: []const usize, b: []const usize) bool {
+                return if (k.desc) k.mask(a) > k.mask(b) else k.mask(a) < k.mask(b);
+            }
+        };
+        std.mem.sort([]const usize, combos.items, TypeKey{ .cc = ccols.items, .desc = descending }, TypeKey.less);
     }
 
     // Resolve each OUTPUT group to (stat, name, acol) triples: the k-th name maps
@@ -1846,7 +1868,6 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             for (sets) |cols| {
                 const groups = try collectGroupsRows(arena, bs.rows, cols, class_order);
                 if (class_order == .internal) reorderGroupsFmt(groups, cols, fmt_levels.items); // VALUE.-format CLASS bands → raw-value order (BUG-freqfmtorder)
-                if (descending) std.mem.reverse(MeansGroup, groups); // DESCENDING reverses the CLASS levels (BUG-meansoptnoop)
                 for (acols.items) |ci|
                     try emitMeansClassTable(arena, out, ds, cols, groups, ci, wcol, chosen, vardef, maxdec, alpha);
             }
@@ -3083,14 +3104,17 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         // _TYPE_ order; NWAY keeps only the full cross (BUG-meansouttype-multiclass).
         const kbits: usize = ccols.len;
         const type_all: u64 = (@as(u64, 1) << @intCast(kbits)) - 1;
-        var tp: u64 = if (nway) type_all else 0;
-        while (tp <= type_all) : (tp += 1) {
+        // DESCENDING (alias DESCENDTYPES) lists the _TYPE_ levels high to low; the
+        // class levels inside a type stay ascending.
+        const first: u64 = if (nway) type_all else 0; // NWAY keeps only the full cross
+        var step: u64 = 0;
+        while (step <= type_all - first) : (step += 1) {
+            const tp: u64 = if (descending) type_all - step else first + step;
             var subcols: std.ArrayList(usize) = .empty; // the class vars active at this level
             for (ccols, 0..) |ci, j| {
                 if ((tp >> @intCast(kbits - 1 - j)) & 1 == 1) try subcols.append(arena, ci);
             }
             const groups = try collectGroupsRows(arena, bg.rows, subcols.items, order);
-            if (descending) std.mem.reverse(MeansGroup, groups); // DESCENDING reverses the CLASS levels (BUG-meansoptnoop)
             for (groups) |g| {
                 const cells = try arena.alloc(Value, ncol);
                 for (bycols, 0..) |ci, k| cells[k] = bg.rep[ci];
@@ -14378,7 +14402,7 @@ test "BUG-meansoptnoop: DESCENDING/ORDER=/ALPHA= honored; COMPLETETYPES, ORDER=F
         try ds.appendRow(&.{ strV(nm), numV(r[1]) });
     try lib.put("have", ds);
 
-    // DESCENDING reverses the printed CLASS level order (c b a) — was a silent no-op.
+    // DESCENDING does not reorder the printed CLASS levels (a b c); it orders _TYPE_.
     {
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
@@ -14388,7 +14412,7 @@ test "BUG-meansoptnoop: DESCENDING/ORDER=/ALPHA= honored; COMPLETETYPES, ORDER=F
         const ci = std.mem.indexOf(u8, s, "c ").?;
         const bi = std.mem.indexOf(u8, s, "b ").?;
         const ai = std.mem.indexOf(u8, s, "a ").?;
-        try t.expect(ci < bi and bi < ai);
+        try t.expect(ai < bi and bi < ci);
     }
     // ORDER=FREQ (b a c by descending size) and ORDER=DATA (b a c appearance)
     // are honored, WITHOUT the old spurious "freq is not recognized" warning.

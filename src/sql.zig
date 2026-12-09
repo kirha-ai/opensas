@@ -3370,6 +3370,7 @@ fn combineSetOp(arena: std.mem.Allocator, left0: Result, right0: Result, op: Set
     }
     var out = Result{ .cols = left.cols, .rows = try rows.toOwnedSlice(arena) };
     if (!op.all) out.rows = try dedupRows(arena, out.rows);
+    if (op.kind != .union_ or !op.all) sortRowsAscending(out.rows);
     return out;
 }
 
@@ -3943,10 +3944,18 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         // collapsed group row execGrouped emits. Covers both the no-GROUP-BY case
         // (whole table = one group, BUG-sqlremergedetail) and the GROUP BY case
         // (per-group broadcast, BUG-sqlgroupremerge).
-        try execRemerge(arena, lib, ds, diags, q, kept.items)
+        // With GROUP BY the rows come out ordered by the group key (ties keep
+        // input order; SAS's order within a group is unspecified).
+        try execRemerge(arena, lib, ds, diags, q, if (q.group_exprs.len != 0 and q.order.len == 0)
+            try sortByGroupKeys(arena, diags, ds, q, kept.items)
+        else
+            kept.items)
     else
         try execGrouped(arena, lib, ds, diags, q, kept.items);
-    if (q.distinct) res.rows = try dedupRows(arena, res.rows) else res.sort = try querySort(arena, lib, ds, q, res, has_agg);
+    if (q.distinct) {
+        res.rows = try dedupRows(arena, res.rows);
+        if (q.order.len == 0) sortRowsAscending(res.rows); // an ORDER BY already fixed the order
+    } else res.sort = try querySort(arena, lib, ds, q, res, has_agg);
     return res;
 }
 
@@ -4162,6 +4171,23 @@ fn dedupRows(arena: std.mem.Allocator, rows: [][]Value) ![][]Value {
         if (!gop.found_existing) try out.append(arena, r);
     }
     return out.toOwnedSlice(arena);
+}
+
+/// Order whole rows ascending by every column left to right (stable). SAS
+/// returns DISTINCT and the de-duplicating set operators in this order because
+/// it sorts to de-duplicate; only UNION ALL / OUTER UNION keep arm order. The
+/// order follows SORTSEQ=; equality (which rows were merged) stays byte-exact.
+fn sortRowsAscending(rows: [][]Value) void {
+    const ling = g_opts.sortseq_ling orelse io.global_sortseq_linguistic;
+    std.mem.sort([]Value, rows, ling, struct {
+        fn lt(l: bool, a: []Value, b: []Value) bool {
+            for (a, b) |x, y| {
+                const o = proc.cmpColl(x, y, l);
+                if (o != .eq) return o == .lt;
+            }
+            return false;
+        }
+    }.lt);
 }
 
 fn rowEq(x: []const Value, y: []const Value) bool {
