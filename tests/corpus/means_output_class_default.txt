@@ -1,8 +1,8 @@
-cls 1 g= _TYPE_=0 _FREQ_=5 _STAT_=N x=5
-cls 2 g= _TYPE_=0 _FREQ_=5 _STAT_=MIN x=1
-cls 3 g= _TYPE_=0 _FREQ_=5 _STAT_=MAX x=7
-cls 4 g= _TYPE_=0 _FREQ_=5 _STAT_=MEAN x=3.4
-cls 5 g= _TYPE_=0 _FREQ_=5 _STAT_=STD x=2.3021728866
+cls 1 g=  _TYPE_=0 _FREQ_=5 _STAT_=N x=5
+cls 2 g=  _TYPE_=0 _FREQ_=5 _STAT_=MIN x=1
+cls 3 g=  _TYPE_=0 _FREQ_=5 _STAT_=MAX x=7
+cls 4 g=  _TYPE_=0 _FREQ_=5 _STAT_=MEAN x=3.4
+cls 5 g=  _TYPE_=0 _FREQ_=5 _STAT_=STD x=2.3021728866
 cls 6 g=a _TYPE_=1 _FREQ_=2 _STAT_=N x=2
 cls 7 g=a _TYPE_=1 _FREQ_=2 _STAT_=MIN x=1
 cls 8 g=a _TYPE_=1 _FREQ_=2 _STAT_=MAX x=4
@@ -23,21 +23,21 @@ top 7 g=a _TYPE_=1 _FREQ_=2 _STAT_=MIN x=1
 top 8 g=a _TYPE_=1 _FREQ_=2 _STAT_=MAX x=4
 top 9 g=a _TYPE_=1 _FREQ_=2 _STAT_=MEAN x=2.5
 top 10 g=a _TYPE_=1 _FREQ_=2 _STAT_=STD x=2.1213203436
-byc 1 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=N x=2
-byc 2 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=MIN x=1
-byc 3 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=MAX x=4
-byc 4 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=MEAN x=2.5
-byc 5 odd=0 g= _TYPE_=0 _FREQ_=2 _STAT_=STD x=2.1213203436
+byc 1 odd=0 g=  _TYPE_=0 _FREQ_=2 _STAT_=N x=2
+byc 2 odd=0 g=  _TYPE_=0 _FREQ_=2 _STAT_=MIN x=1
+byc 3 odd=0 g=  _TYPE_=0 _FREQ_=2 _STAT_=MAX x=4
+byc 4 odd=0 g=  _TYPE_=0 _FREQ_=2 _STAT_=MEAN x=2.5
+byc 5 odd=0 g=  _TYPE_=0 _FREQ_=2 _STAT_=STD x=2.1213203436
 byc 6 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=N x=2
 byc 7 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=MIN x=1
 byc 8 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=MAX x=4
 byc 9 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=MEAN x=2.5
 byc 10 odd=0 g=a _TYPE_=1 _FREQ_=2 _STAT_=STD x=2.1213203436
-byc 11 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=N x=3
-byc 12 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=MIN x=2
-byc 13 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=MAX x=7
-byc 14 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=MEAN x=4
-byc 15 odd=1 g= _TYPE_=0 _FREQ_=3 _STAT_=STD x=2.6457513111
+byc 11 odd=1 g=  _TYPE_=0 _FREQ_=3 _STAT_=N x=3
+byc 12 odd=1 g=  _TYPE_=0 _FREQ_=3 _STAT_=MIN x=2
+byc 13 odd=1 g=  _TYPE_=0 _FREQ_=3 _STAT_=MAX x=7
+byc 14 odd=1 g=  _TYPE_=0 _FREQ_=3 _STAT_=MEAN x=4
+byc 15 odd=1 g=  _TYPE_=0 _FREQ_=3 _STAT_=STD x=2.6457513111
 byc 16 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=N x=3
 byc 17 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=MIN x=2
 byc 18 odd=1 g=b _TYPE_=1 _FREQ_=3 _STAT_=MAX x=7
