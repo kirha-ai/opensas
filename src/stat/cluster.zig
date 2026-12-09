@@ -420,6 +420,11 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
         var k = best.?[0];
         var l = best.?[1];
         if (ident[l] < ident[k]) std.mem.swap(usize, &k, &l);
+        // METHOD=AVERAGE on large data: SAS flags a few more levels as tied
+        // ("T") than this does (e.g. 134 against 132 on 201 points), always at
+        // the last level of a run of ties, apparently from its internal
+        // nearest-neighbour bookkeeping. The merge order and distances match,
+        // so this is an accepted difference.
         if (tie) ties += 1;
         const nk = size[k];
         const nl = size[l];
