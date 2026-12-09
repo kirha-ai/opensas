@@ -865,6 +865,10 @@ pub fn homogeneity(a: A, obs: []const Obs, k: usize) !Homogeneity {
 /// V_kh terms are exactly these products. The Wilcoxon version multiplies
 /// each event time by the weighted number at risk Y^w_j (verified against a
 /// SAS listing of invented data). SAS lists no likelihood-ratio test here.
+/// With FREQ, an observation of frequency f enters the weighted sums as
+/// f x w, the unweighted counts d_j and Y_j as f, and the covariance as ONE
+/// term with c_ik scaled by f x w (not f terms of w): SAS listings of
+/// invented data (corpus stat_lifetest_weight_freq_strata) match only this.
 pub fn weightedHomogeneity(a: A, obs: []const Obs, k: usize) !Homogeneity {
     const h: Homogeneity = .{ .logrank = try a.alloc(f64, k), .wilcoxon = try a.alloc(f64, k), .logrank_cov = try a.alloc(f64, k * k), .wilcoxon_cov = try a.alloc(f64, k * k), .lr = 0 };
     @memset(h.logrank, 0);
@@ -884,12 +888,12 @@ pub fn weightedHomogeneity(a: A, obs: []const Obs, k: usize) !Homogeneity {
         var d: f64 = 0;
         for (obs) |o| {
             if (o.time >= pivot.time) {
-                yw[o.stratum] += o.weight;
-                n += 1;
+                yw[o.stratum] += o.freq * o.weight;
+                n += o.freq;
             }
             if (o.event and o.time == pivot.time) {
-                dw[o.stratum] += o.weight;
-                d += 1;
+                dw[o.stratum] += o.freq * o.weight;
+                d += o.freq;
             }
         }
         var y_total: f64 = 0;
@@ -906,8 +910,8 @@ pub fn weightedHomogeneity(a: A, obs: []const Obs, k: usize) !Homogeneity {
         if (n > 1) {
             const factor = d * (n - d) / (n * (n - 1));
             for (obs) |o| if (o.time >= pivot.time) for (0..k) |g| for (0..k) |l| {
-                const cg = o.weight * ((if (o.stratum == g) @as(f64, 1) else 0) - yw[g] / y_total);
-                const cl = o.weight * ((if (o.stratum == l) @as(f64, 1) else 0) - yw[l] / y_total);
+                const cg = o.freq * o.weight * ((if (o.stratum == g) @as(f64, 1) else 0) - yw[g] / y_total);
+                const cl = o.freq * o.weight * ((if (o.stratum == l) @as(f64, 1) else 0) - yw[l] / y_total);
                 h.logrank_cov[g * k + l] += factor * cg * cl;
                 h.wilcoxon_cov[g * k + l] += y_total * y_total * factor * cg * cl;
             };
@@ -1610,9 +1614,10 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     // Execution boundary: only the listing shapes proven against SAS
     // reference listings and independent hand calculation are produced.
     const weighted = s.weight != null;
-    // WEIGHT with FREQ: SAS listing without STRATA or ID (corpus
-    // stat_lifetest_weight_freq); the other combinations have none.
-    if (weighted and (s.ids.len > 0 or (s.frequency != null and s.strata.len > 0))) return gap(cx, 0, "WEIGHT together with ID, or with FREQ and STRATA, in the survival listing is not verified", .{});
+    // WEIGHT with FREQ: SAS listings without and with STRATA (corpus
+    // stat_lifetest_weight_freq, stat_lifetest_weight_freq_strata); WEIGHT
+    // with ID has none.
+    if (weighted and s.ids.len > 0) return gap(cx, 0, "WEIGHT together with ID in the survival listing is not verified", .{});
     for (s.ids) |c| {
         const info = ds.columns.items[c];
         // SAS runs (unformatted character $8 and $12, numeric, two ID
@@ -1716,7 +1721,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         if (!s.notable) if (st.quartile_unverified) |reason| return gap(cx, 0, "{s} is not verified", .{reason});
         if (weighted) {
             var sum: f64 = 0;
-            for (members.items) |o| sum += o.weight;
+            for (members.items) |o| sum += o.freq * o.weight;
             // ponytail: weighted columns are evidenced below 100000.
             if (!(sum < 100000)) return gap(cx, 0, "weighted number display of 100000 or more is not verified", .{});
         }

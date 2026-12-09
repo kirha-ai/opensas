@@ -1257,3 +1257,29 @@ test "GAP-lifetestlimits ODS TRACE names the product-limit tables in the SAS ord
     try expect(!has(notable, "ProductLimitEstimates"));
     try expect(has(notable, "Path:       Lifetest.ByGroup1.CensoredSummary") and has(notable, "Path:       Lifetest.ByGroup2.CensoredSummary"));
 }
+
+test "BUG-lifetestweightfreq weighted homogeneity with FREQ" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tight = struct {
+        fn f(want: f64, got: f64) !void {
+            try std.testing.expectApproxEqAbs(want, got, 1e-12 * @max(1, @abs(want)));
+        }
+    }.f;
+    // The weightedFreq data (t = i, c = every fifth, g = i mod 2, f = 1 + i
+    // mod 3, w = 1 + (i mod 4)/4); values of a SAS run (ODS OUTPUT HomStats,
+    // LogrankHomCov, WilcoxonHomCov).
+    var obs: [12]lifetest.Obs = undefined;
+    for (&obs, 1..) |*o, i| o.* = .{ .time = @floatFromInt(i), .event = i % 5 != 0, .stratum = i % 2, .freq = @floatFromInt(1 + i % 3), .weight = 1 + @as(f64, @floatFromInt(i % 4)) / 4 };
+    const h = try lifetest.weightedHomogeneity(a, &obs, 2);
+    try tight(1.07569976734048, h.logrank[0]);
+    try tight(41.125, h.wilcoxon[0]);
+    try tight(15.8186880278969, h.logrank_cov[0]);
+    try tight(-15.818688027897, h.logrank_cov[1]);
+    try tight(8755.5861095092, h.wilcoxon_cov[0]);
+    const lr = try lifetest.quadraticForm(a, h.logrank, h.logrank_cov, 2);
+    const wx = try lifetest.quadraticForm(a, h.wilcoxon, h.wilcoxon_cov, 2);
+    try tight(0.07314955497041, lr.chi);
+    try tight(0.19316418156897, wx.chi);
+}
