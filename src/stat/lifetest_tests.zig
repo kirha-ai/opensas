@@ -1283,3 +1283,69 @@ test "BUG-lifetestweightfreq weighted homogeneity with FREQ" {
     try tight(0.07314955497041, lr.chi);
     try tight(0.19316418156897, wx.chi);
 }
+
+/// Invented data for SurvivalPlot= layouts: character STRATA variables of
+/// lengths 3, 12 and 17 with the same two levels, a weight and a second
+/// numeric STRATA variable.
+fn plotLayouts(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "pl");
+    for ([_][]const u8{ "s3", "s12", "s17" }) |name| _ = try ds.addColumn(name, .char);
+    ds.setLen("s3", 3);
+    ds.setLen("s12", 12);
+    ds.setLen("s17", 17);
+    for ([_][]const u8{ "t", "c", "w", "h" }) |name| _ = try ds.addColumn(name, .num);
+    var i: usize = 1;
+    while (i <= 12) : (i += 1) {
+        const level: []const u8 = if (i % 2 == 0) "aa" else "b";
+        try ds.appendRow(&.{ .{ .str = level }, .{ .str = level }, .{ .str = level }, .{ .num = @floatFromInt((i * 5) % 13 + 1) }, .{ .num = if (i % 4 == 0) 1 else 0 }, .{ .num = 1 + @as(f64, @floatFromInt(i % 3)) / 2 }, .{ .num = @floatFromInt(i % 3) } });
+    }
+    return ds;
+}
+
+/// One NOPRINT step with ODS GRAPHICS ON and `ods output SurvivalPlot=sp;`.
+fn plotData(fx: *Fixture, source: []const u8) !struct { rc: u8, ds: ?*Dataset, log: []const u8 } {
+    const a = fx.a();
+    diag.resetGap();
+    defer diag.resetGap();
+    const d = try a.create(diag.Diagnostics);
+    d.* = diag.Diagnostics.init(a);
+    var capture: @import("../ods.zig").Capture = .{};
+    try capture.parse(a, d, try lex.tokenize(a, "ods output SurvivalPlot=sp;", d));
+    var session: proc.native_graphics.Session = .{ .arena = a, .diags = d, .ods = .on };
+    var out: std.ArrayList(u8) = .empty;
+    lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = d, .graphics = &session, .capture = &capture }, &out, try lex.tokenize(a, source, d)) catch |err| try expectEqual(error.ParseError, err);
+    return .{ .rc = diag.exitCode(diag.gapHit(), d.hasErrors()), .ds = capture.requests.items[0].result, .log = try d.render() };
+}
+
+test "GAP-graphodsoutput SurvivalPlot= Stratum length and fail-loud shapes" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(plotLayouts);
+    // SAS runs: the character variable length rounded up to a multiple of 8
+    // (3 -> 8, 12 -> 16, 17 -> 24), labelled by the variable name; NOPRINT
+    // still creates the data set.
+    for ([_]struct { []const u8, usize }{ .{ "s3", 8 }, .{ "s12", 16 }, .{ "s17", 24 } }) |case| {
+        const r = try plotData(&fx, try std.fmt.allocPrint(fx.a(), "proc lifetest data=pl noprint; time t*c(1); strata {s};", .{case[0]}));
+        try expectEqual(@as(u8, 0), r.rc);
+        const ds = r.ds.?;
+        const col = ds.columns.items[ds.indexOf("Stratum").?];
+        try expectEqual(case[1], col.len.?);
+        try expect(std.mem.eql(u8, case[0], col.label.?));
+        try expect(std.mem.eql(u8, "Product-Limit Survival Curves", ds.label.?));
+        try expect(std.mem.eql(u8, "1.", ds.columns.items[ds.indexOf("AtRisk").?].format.?));
+        // The first level sorts first: "aa", time-0 row with all six at risk.
+        try expect(std.mem.eql(u8, "aa", ds.rows.items[0][ds.indexOf("Stratum").?].str));
+        try expectEqual(@as(f64, 6), ds.rows.items[0][ds.indexOf("AtRisk").?].num);
+    }
+    // Shapes without a SAS run stop the step instead of creating a data set.
+    for ([_][]const u8{
+        "proc lifetest data=pl noprint; time t*c(1); strata s3; weight w;",
+        "proc lifetest data=pl noprint; time t*c(1); strata s3 h;",
+    }) |source| {
+        const r = try plotData(&fx, source);
+        try expectEqual(@as(u8, 2), r.rc);
+        try expect(r.ds == null);
+        try expect(has(r.log, "ODS OUTPUT SurvivalPlot="));
+    }
+}

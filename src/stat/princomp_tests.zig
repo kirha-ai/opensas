@@ -424,13 +424,14 @@ test "PRINCOMP draws nothing for a step that stops and refuses a one-variable li
     try expectEqual(@as(usize, 0), out.items.len);
 }
 
-// SAS 9.4 creates the ScreePlot= data set only when the plot is drawn.
-test "PRINCOMP refuses ODS OUTPUT ScreePlot= where SAS would create the data set" {
-    const cases = [_]struct { source: []const u8, ods: proc.native_graphics.Ods = .on, refused: bool }{
-        .{ .source = "proc princomp data=four; var x y; run;", .refused = true },
-        .{ .source = "proc princomp data=four; var x y; run;", .ods = .off, .refused = false },
-        .{ .source = "proc princomp data=four plots=none; var x y; run;", .refused = false },
-        .{ .source = "proc princomp data=four noprint out=s; var x y; run;", .refused = false },
+// SAS 9.4 creates the ScreePlot= data set only when the plot is drawn
+// (GAP-graphodsoutput; values of the corpus stat_ods_output_graph_data).
+test "PRINCOMP ODS OUTPUT ScreePlot= exists exactly when the plot is drawn" {
+    const cases = [_]struct { source: []const u8, ods: proc.native_graphics.Ods = .on, created: bool }{
+        .{ .source = "proc princomp data=four; var x y; run;", .created = true },
+        .{ .source = "proc princomp data=four; var x y; run;", .ods = .off, .created = false },
+        .{ .source = "proc princomp data=four plots=none; var x y; run;", .created = false },
+        .{ .source = "proc princomp data=four noprint out=s; var x y; run;", .created = false },
     };
     for (cases) |case| {
         var env: Env = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
@@ -446,10 +447,20 @@ test "PRINCOMP refuses ODS OUTPUT ScreePlot= where SAS would create the data set
         diag.resetGap();
         defer diag.resetGap();
         var out: std.ArrayList(u8) = .empty;
-        const result = princomp.run(cx, &out, try lex.tokenize(a, case.source, &env.diags));
         errdefer std.debug.print("{s}\n", .{case.source});
-        if (case.refused) try std.testing.expectError(error.ParseError, result) else try result;
-        try expectEqual(case.refused, diag.gapHit());
-        if (case.refused) try expectEqual(@as(usize, 0), session.prepared.items.len);
+        try princomp.run(cx, &out, try lex.tokenize(a, case.source, &env.diags));
+        try expect(!diag.gapHit());
+        const result = capture.requests.items[0].result;
+        try expectEqual(case.created, result != null);
+        if (result) |ds| {
+            try expect(std.mem.eql(u8, "Scree Plot and Proportion of Variance Explained", ds.label.?));
+            try expectEqual(@as(usize, 4), ds.columns.items.len);
+            try expect(std.mem.eql(u8, "10.8", ds.columns.items[0].format.?));
+            try expectEqual(@as(usize, 2), ds.rows.items.len);
+            // Two variables: the eigenvalues sum to 2; the last cumulative is 1.
+            try std.testing.expectApproxEqAbs(@as(f64, 2), ds.rows.items[0][0].num + ds.rows.items[1][0].num, 1e-12);
+            try expectEqual(@as(f64, 2), ds.rows.items[1][1].num);
+            try std.testing.expectApproxEqAbs(@as(f64, 1), ds.rows.items[1][3].num, 1e-15);
+        }
     }
 }

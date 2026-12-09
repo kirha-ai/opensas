@@ -96,6 +96,17 @@ pub const Capture = struct {
             }
         };
     }
+    /// The data set published so far under `name` (an earlier BY group).
+    pub fn published(self: *const Capture, name: []const u8) ?*const Dataset {
+        for (self.requests.items) |r| if (eq(r.table, name)) if (r.result) |ds| return ds;
+        return null;
+    }
+    /// The first requested graph object among `drawn` that no producer
+    /// published.
+    pub fn unpublished(self: *const Capture, drawn: []const @import("stat/graph_ods.zig").Name) ?[]const u8 {
+        for (self.requests.items) |r| if (r.result == null) for (drawn) |name| if (eq(r.table, @tagName(name))) return @tagName(name);
+        return null;
+    }
     pub fn finish(self: *Capture, lib: *Library, d: *diag.Diagnostics) diag.Error!void {
         // SAS closes ODS outputs in reverse request order (SYSLAST is first).
         var i = self.requests.items.len;

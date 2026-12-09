@@ -3292,7 +3292,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const out = if (visible) listing_out else &discard;
     const graph_sink = if (native_graphics_session) |graphics| graphics.sink() else null;
     const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0], .page_titles = g };
-    if (native_graphics_session) |graphics| graphics.clear();
+    if (native_graphics_session) |graphics| graphics.begin();
     // TITLE/FOOTNOTE print with the report procs (a listing), not with SORT or
     // TRANSPOSE (which produce a dataset, no page). Titles atop, footnotes below.
     // SUMMARY inverts MEANS: it lists (and so prints titles) only when PRINT is
@@ -4269,7 +4269,12 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
 
     if (native_graphics_session) |graphics| try graphics.flush();
     try sas.listing_center.disclose(diags, proc, out.items.len > titles_end); // STAT-CENTER-001
+    // A graph drawn in this step whose ODS OUTPUT data set has no producer:
+    // SAS creates the data set, so the not-created warning would hide a
+    // missing result (GAP-graphodsoutput).
+    const unproduced: ?[]const u8 = if (native_graphics_session) |graphics| ods_capture.unpublished(graphics.drawn.items) else null;
     try ods_capture.finish(lib, diags);
+    if (unproduced) |name| return sas.proc.failGap(diags, 0, "ODS OUTPUT {s}= for PROC {s} is not implemented; SAS creates this graph data set", .{ name, try std.ascii.allocUpperString(a, proc) });
     if (unrouted_named and discard.items.len > titles_end)
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC {s}; its listing was not printed", .{proc});
     if (ods_listing.filtered() and out.items.len == titles_end) {
