@@ -1149,8 +1149,7 @@ test "FEAT-graph-lifetestsurvival BY groups, intervals of the time variable and 
     // Life-table graphs and unsupported shapes keep the missing-graph warning.
     for ([_]struct { []const u8, []const u8 }{
         .{ "proc lifetest data=plotted method=lt noprint intervals=0 to 8 by 2; time time*status(0);", "life-table graphs" },
-        .{ "proc lifetest data=plotted noprint; time d;", "of negative times" },
-        .{ "proc lifetest data=plotted(where=(grp='A')) noprint; time time*status(0); strata grp;", "of a single stratum" },
+        .{ "proc lifetest data=plotted noprint; time d;", "over this time range" },
     }) |case| {
         const missing = try drawn(&fx, case[0]);
         try expectEqual(@as(u8, 2), missing.rc);
@@ -1159,4 +1158,99 @@ test "FEAT-graph-lifetestsurvival BY groups, intervals of the time variable and 
     }
     // An interval variable in a role that would read its interval number.
     try expectEqual(@as(u8, 2), (try fx.outcome("proc lifetest data=plotted; time time*status(0); strata n(2); freq n;")).rc);
+}
+
+/// Invented data for the WEIGHT, FREQ and STRATA plot: times 1 to 12, every
+/// fifth one censored, two strata, integer FREQ and quarter-step weights.
+fn weightedFreq(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "wf");
+    for ([_][]const u8{ "t", "c", "g", "f", "w" }) |name| _ = try ds.addColumn(name, .num);
+    var i: usize = 1;
+    while (i <= 12) : (i += 1) {
+        const x: f64 = @floatFromInt(i);
+        try ds.appendRow(&.{ .{ .num = x }, .{ .num = if (i % 5 == 0) 1 else 0 }, .{ .num = @floatFromInt(i % 2) }, .{ .num = @floatFromInt(1 + i % 3) }, .{ .num = 1 + @as(f64, @floatFromInt(i % 4)) / 4 } });
+    }
+    return ds;
+}
+
+test "GAP-lifetestlimits survival plot of WEIGHT with FREQ and STRATA, and of a single stratum" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(weightedFreq);
+    const a = fx.a();
+    // Curve points of a SAS run (ODS OUTPUT SurvivalPlot= of this program).
+    const wf = try drawn(&fx, "proc lifetest data=wf noprint; time t*c(1); strata g; weight w; freq f;");
+    try expectEqual(@as(u8, 0), wf.rc);
+    try closeList(&.{ 0, 1, 2, 0.7, 4, 0.56667, 6, 0.46667, 8, 0.26667, 10, 0.26667, 12, 0, 0, 1, 1, 0.86111, 3, 0.76389, 5, 0.76389, 7, 0.49653, 9, 0.40104, 11, 0 }, try numbers(a, wf.svgs[0].bytes, "data-points"));
+    try expect(has(wf.svgs[0].bytes, "Adjusted Product-Limit Survival Estimates</title>"));
+    // One STRATA level: the one-sample plot, filed under Stratum1, no legend.
+    const one = try drawn(&fx, "proc lifetest data=wf(where=(g=0)) noprint; time t*c(1); strata g;");
+    try expectEqual(@as(u8, 0), one.rc);
+    try expectEqual(@as(usize, 1), one.svgs.len);
+    try expect(!has(one.svgs[0].bytes, "class=\"legend\""));
+    try expect(has(one.svgs[0].bytes, "Product-Limit Survival Estimate</title>"));
+    try expect(has(one.log, "Path:       Lifetest.Stratum1.SurvivalPlot"));
+}
+
+test "GAP-lifetestlimits negative times are deleted observations" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(plotted);
+    // plotted.d = -time: the zero times stay, the others are invalid.
+    const a = fx.a();
+    var d = diag.Diagnostics.init(a);
+    const s = try fx.spec(&d, "proc lifetest data=plotted; time d;");
+    const sel = try lifetest.select(a, s, fx.lib.find("plotted").?.rows.items);
+    try expectEqual(@as(usize, 2), sel.obs.len);
+    try expectEqual(@as(usize, 16), sel.read);
+}
+
+/// One step with ODS TRACE ON: the ODS TRACE records of the listing tables.
+fn traced(fx: *Fixture, source: []const u8) ![]const u8 {
+    const a = fx.a();
+    diag.resetGap();
+    defer diag.resetGap();
+    const d = try a.create(diag.Diagnostics);
+    d.* = diag.Diagnostics.init(a);
+    const listing: proc.OdsListing = .{ .trace = d };
+    var session: proc.native_graphics.Session = .{ .arena = a, .diags = d, .ods = .on, .listing = &listing };
+    var out: std.ArrayList(u8) = .empty;
+    lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = d, .graphics = &session, .listing = &listing }, &out, try lex.tokenize(a, source, d)) catch |err| try expectEqual(error.ParseError, err);
+    try session.flush();
+    return d.render();
+}
+
+fn position(text: []const u8, needle: []const u8) usize {
+    return std.mem.indexOf(u8, text, needle) orelse std.math.maxInt(usize);
+}
+
+test "GAP-lifetestlimits ODS TRACE names the product-limit tables in the SAS order" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(weightedFreq);
+    const strata = try traced(&fx, "proc lifetest data=wf; time t*c(1); strata g;");
+    const order = [_][]const u8{
+        "Path:       Lifetest.Stratum1.ProductLimitEstimates", "Path:       Lifetest.Stratum1.TimeSummary.Quartiles", "Path:       Lifetest.Stratum1.TimeSummary.Means",
+        "Path:       Lifetest.Stratum2.ProductLimitEstimates", "Path:       Lifetest.Stratum2.TimeSummary.Quartiles", "Path:       Lifetest.Stratum2.TimeSummary.Means",
+        "Path:       Lifetest.CensoredSummary",                "Path:       Lifetest.StrataHomogeneity.HomStats",      "Path:       Lifetest.StrataHomogeneity.LogrankHomCov",
+        "Path:       Lifetest.StrataHomogeneity.WilcoxonHomCov", "Path:       Lifetest.StrataHomogeneity.HomTests",    "Path:       Lifetest.SurvivalPlot",
+    };
+    var last: usize = 0;
+    for (order) |path| {
+        const at = position(strata, path);
+        try expect(at != std.math.maxInt(usize) and at >= last);
+        last = at;
+    }
+    try expect(has(strata, "Name:       HomTests\nLabel:      Homogeneity Tests\nTemplate:   Stat.Lifetest.HomTests"));
+    // One sample: the plot sits between the estimates and the censoring summary.
+    const single = try traced(&fx, "proc lifetest data=wf; time t*c(1);");
+    try expect(position(single, "Lifetest.Stratum1.TimeSummary.Means") < position(single, "Lifetest.Stratum1.SurvivalPlot"));
+    try expect(position(single, "Lifetest.Stratum1.SurvivalPlot") < position(single, "Lifetest.CensoredSummary"));
+    try expect(!has(single, "StrataHomogeneity"));
+    // NOTABLE drops the estimates, BY groups prefix their number.
+    try fx.init(plotted);
+    const notable = try traced(&fx, "proc lifetest data=plotted notable; time time*status(0); by grp;");
+    try expect(!has(notable, "ProductLimitEstimates"));
+    try expect(has(notable, "Path:       Lifetest.ByGroup1.CensoredSummary") and has(notable, "Path:       Lifetest.ByGroup2.CensoredSummary"));
 }

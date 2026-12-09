@@ -32,7 +32,7 @@ pub const Axis = struct { step: f64, ticks: usize, decimals: usize, high: f64 };
 /// more tick is added when it lies within 0.3 of a step beyond the data. Null
 /// outside the supported range.
 pub fn timeAxis(top: f64) ?Axis {
-    if (!(top >= 0.01 and top < 1e7)) return null;
+    if (!(top >= 0.005 and top <= 1.8e7)) return null;
     const raw = top / 6;
     var exponent: f64 = @floor(std.math.log10(raw));
     var unit = std.math.pow(f64, 10, exponent);
@@ -42,7 +42,7 @@ pub fn timeAxis(top: f64) ?Axis {
     // A largest time of exactly 12 times a power of ten: SAS takes 2.5 steps
     // for some and 2 steps for others, so only the supported cases are drawn.
     if (@abs(m - 2) <= slack) {
-        mantissa = for ([_]f64{ 0.012, 12, 120, 1200, 12000, 120000 }) |v| {
+        mantissa = for ([_]f64{ 0.012, 12, 120, 1200, 12000, 120000, 12000000 }) |v| {
             if (top == v) break 2.5;
         } else if (top == 0.12 or top == 1.2) 2 else return null;
     }
@@ -233,8 +233,15 @@ test "survival plot time axis: the steps and extra ticks SAS draws" {
     try std.testing.expectEqual(@as(usize, 2), timeAxis(1.5).?.decimals);
     try std.testing.expectEqual(@as(usize, 0), timeAxis(125).?.decimals);
     try std.testing.expectEqual(@as(usize, 4), timeAxis(0.012).?.decimals);
-    // Unsupported: no times above zero, huge times, other exact 12s.
-    for ([_]f64{ 0, 0.001, 1e7, 1200000, std.math.nan(f64) }) |top| try std.testing.expectEqual(@as(?Axis, null), timeAxis(top));
+    // Largest times 0.006, 12 million and 18 million (SAS graphs).
+    try std.testing.expectEqual(@as(usize, 7), timeAxis(0.006).?.ticks);
+    try std.testing.expectEqual(@as(usize, 3), timeAxis(0.006).?.decimals);
+    try std.testing.expectEqual(@as(f64, 2.5e6), timeAxis(12e6).?.step);
+    try std.testing.expectEqual(@as(usize, 6), timeAxis(12e6).?.ticks);
+    try std.testing.expectEqual(@as(f64, 5e6), timeAxis(1.8e7).?.step);
+    try std.testing.expectEqual(@as(usize, 4), timeAxis(1.8e7).?.ticks);
+    // Unsupported: no times above zero, tiny or huge times, other exact 12s.
+    for ([_]f64{ 0, 0.001, 0.0049, 1.9e7, 1200000, std.math.nan(f64) }) |top| try std.testing.expectEqual(@as(?Axis, null), timeAxis(top));
 }
 
 test "survival plot draws steps, censoring marks and an escaped legend" {

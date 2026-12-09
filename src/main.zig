@@ -3264,7 +3264,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // tables but does not route them — a filtered listing would drop it silently.
     if (eqi(proc, "datasets") and ods_listing.open and ods_listing.filtered() and ods_listing.overall != .none and ods_listing.destination != .none and procHasStmt(toks, "contents"))
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE routing of the PROC DATASETS CONTENTS statement is not implemented", .{});
-    if (ods_listing.trace != null and !routed and ods_listing.accepts(proc))
+    if (ods_listing.trace != null and !routed and !eqi(proc, "lifetest") and ods_listing.accepts(proc))
         return sas.proc.failGap(diags, 0, "ODS TRACE: object metadata is not implemented for PROC {s}", .{proc});
     // STAT-ODSSEL-001: a procedure that does not route its listing objects
     // cannot honour an ODS SELECT/EXCLUDE list of object names: its listing
