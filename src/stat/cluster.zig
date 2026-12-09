@@ -304,6 +304,9 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     return s;
 }
 
+/// Relative distance within which two candidate merges count as tied.
+const tie_tol = 1e-12;
+
 /// One BY group's history.
 /// `nodes` are the dendrogram node ids of the two joined clusters (leaf = row
 /// index, merge m = n + m).
@@ -322,6 +325,8 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
     // formula with the cluster frequencies, and W_M = W_K + W_L + B_KL.
     const ward = try a.alloc(f64, n * n);
     for (ward, d) |*x, y| x.* = y * y / 2;
+    const av = try a.alloc(f64, n * n); // average linkage on squared distances
+    for (av, d) |*x, y| x.* = y * y;
     const ward_w = try a.alloc(f64, n);
     @memset(ward_w, 0);
     var pairs: f64 = 0;
@@ -366,7 +371,7 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
             const nl = sz[l];
             const ckl = cc[k * nn + l];
             return switch (m) {
-                .average => ckl / (nk * nl),
+                .average => md[k * nn + l],
                 .centroid => ckl / (nk * nl) - sw[k] / (nk * nk) - sw[l] / (nl * nl),
                 .ward => md[k * nn + l],
                 .single => md[k * nn + l],
@@ -381,17 +386,17 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
             if (!alive[k]) continue;
             for (k + 1..n) |l| {
                 if (!alive[l]) continue;
-                const v = crit(method, c, s_within, size, if (method == .ward) ward else mind, n, k, l);
+                const v = crit(method, c, s_within, size, if (method == .ward) ward else if (method == .average) av else mind, n, k, l);
                 const lo = @min(ident[k], ident[l]);
                 const hi = @max(ident[k], ident[l]);
                 if (best) |b| {
-                    const tol = 1e-12 * @max(@abs(v), @abs(best_v));
-                    if (v < best_v - tol) {
+                    // The merged pair is the exact minimum; equal values go to
+                    // the smaller identifications.
+                    const same = if (method == .ward) @abs(v - best_v) <= tie_tol * @max(@abs(v), @abs(best_v)) else v == best_v;
+                    if (v < best_v and !same) {
                         best = .{ k, l };
                         best_v = v;
-                        tie = false;
-                    } else if (@abs(v - best_v) <= tol) {
-                        tie = true;
+                    } else if (same) {
                         const blo = @min(ident[b[0]], ident[b[1]]);
                         const bhi = @max(ident[b[0]], ident[b[1]]);
                         if (hi < bhi or (hi == bhi and lo < blo)) best = .{ k, l };
@@ -400,6 +405,16 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
                     best = .{ k, l };
                     best_v = v;
                 }
+            }
+        }
+        // A pair within rounding noise of the minimum is a tie even when the
+        // exact comparison separates them.
+        for (0..n) |k2| {
+            if (!alive[k2]) continue;
+            for (k2 + 1..n) |l2| {
+                if (!alive[l2] or (k2 == best.?[0] and l2 == best.?[1])) continue;
+                const v2 = crit(method, c, s_within, size, if (method == .ward) ward else if (method == .average) av else mind, n, k2, l2);
+                if (@abs(v2 - best_v) <= tie_tol * @max(@abs(v2), @abs(best_v))) tie = true;
             }
         }
         var k = best.?[0];
@@ -433,6 +448,8 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
             mind[k * n + j] = @min(mind[k * n + j], mind[l * n + j]);
             mind[j * n + k] = mind[k * n + j];
             const nj = size[j];
+            av[k * n + j] = (nk * av[k * n + j] + nl * av[l * n + j]) / (nk + nl);
+            av[j * n + k] = av[k * n + j];
             ward[k * n + j] = ((nj + nk) * ward[k * n + j] + (nj + nl) * ward[l * n + j] - nj * best_v) / (nj + nk + nl);
             ward[j * n + k] = ward[k * n + j];
         }
@@ -541,7 +558,8 @@ pub fn render(a: A, out: *Out, method: Method, pseudo: bool, h: History, id_widt
             try pad(a, &ln, try fixed(a, m.sprsq, 4), 11, true);
             try ln.appendNTimes(a, ' ', 4);
             const r3 = try fixed(a, @max(m.rsq, 0), 3);
-            try pad(a, &ln, if (std.mem.startsWith(u8, r3, "0.")) r3[1..] else r3, 8, true);
+            // The column is 4 characters wide (.123): a value of 1 shows as 1.00.
+            try pad(a, &ln, if (std.mem.startsWith(u8, r3, "0.")) r3[1..] else if (std.mem.startsWith(u8, r3, "1.")) "1.00" else r3, 8, true);
         }
         if (pseudo) {
             try ln.appendNTimes(a, ' ', 4);
@@ -619,8 +637,6 @@ fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, leaves: []const []const
     const a = cx.arena;
     const session = cx.graphics.?;
     const order = group orelse 1;
-    if (leaves.len > dendrogram.max_points)
-        return cx.diags.warnStatus(l0, "The MAXPOINTS option value {d} is less than the number of clusters ({d}). This may result in a dendrogram that is difficult to read. The dendrogram will not be displayed. You can use the PLOTS(MAXPOINTS=) option in the PROC CLUSTER statement to change this maximum.", .{ dendrogram.max_points, leaves.len });
     if (s.id) |ci| if (s.input.ds.columns.items[ci].format) |spec| if (!plainCharFormat(spec))
         return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram of a formatted ID variable is not implemented (STAT-CLUSTER-008)", .{});
     // SAS leaves the branch of a blank identifier out of the picture.
@@ -663,6 +679,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     try cx.diags.note(l0, "The input data set is a TYPE=DISTANCE data set. For such a data set, the procedure requires that the order of the rows match the order of the variables.", .{});
     const p = s.vars.len;
     var histories: std.ArrayList(History) = .empty;
+    var too_many: std.ArrayList(usize) = .empty; // groups too large for a dendrogram
     var id_width: usize = 0;
     if (s.id) |ci| {
         if (ds.columns.items[ci].type == .char) id_width = ds.columns.items[ci].len orelse 8 else return gap(cx, l0, "a numeric ID variable is not verified against SAS output", .{});
@@ -707,7 +724,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             // SAS 9.4: single linkage has no pseudo statistics, so no graph.
             if (pseudo and try criteriaGraph(cx, l0, h, group) and group != null)
                 try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
-            try dendrogramGraph(cx, l0, s, leaves, h, group);
+            if (leaves.len > dendrogram.max_points) try too_many.append(a, leaves.len) else try dendrogramGraph(cx, l0, s, leaves, h, group);
         }
     }
     if (s.method != .single) try cx.diags.note(l0, "Input distances have been squared.", .{});
@@ -735,6 +752,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         try cx.diags.warnStatus(l0, "Ties for minimum distance between clusters have been detected at {d} level(s) in the cluster history.", .{h.ties});
         if (s.by_cols.len > 0) try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
     };
+    // The tie warning precedes the dendrogram's MAXPOINTS warning.
+    for (too_many.items) |count| try cx.diags.warnStatus(l0, "The MAXPOINTS option value {d} is less than the number of clusters ({d}). This may result in a dendrogram that is difficult to read. The dendrogram will not be displayed. You can use the PLOTS(MAXPOINTS=) option in the PROC CLUSTER statement to change this maximum.", .{ dendrogram.max_points, count });
     // ponytail: SAS also writes the history to a WORK.DATAn OUTTREE= data set
     // by default (p.2493); that data set is STAT-CLUSTER-006 and is not created.
 }

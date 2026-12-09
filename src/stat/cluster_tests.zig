@@ -286,3 +286,25 @@ test "CLUSTER dendrogram keeps the missing-graph warning for a blank or formatte
         try std.testing.expectEqual(@as(usize, 0), session.prepared.items.len);
     }
 }
+
+test "CLUSTER average linkage: the exact minimum merges and a noise-level neighbour marks the tie" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // a-b and c-d differ by rounding noise: c-d is the exact minimum and
+    // merges first although a-b has the smaller identifications; that level
+    // is a tie. The last merge never is.
+    const r2 = @sqrt(2.0);
+    const r2lo = std.math.nextAfter(f64, r2, 0);
+    try std.testing.expect(r2lo * r2lo < r2 * r2);
+    const d = [_]f64{
+        0,  r2, 4,    4,
+        r2, 0,  4,    4,
+        4,  4,  0,    r2lo,
+        4,  4,  r2lo, 0,
+    };
+    const h = try cluster.agglomerate(a, .average, &d, &.{ 1, 1, 1, 1 }, &.{ "a", "b", "c", "d" });
+    try std.testing.expectEqualStrings("c", h.merges[0].left);
+    try std.testing.expectEqualStrings("a", h.merges[1].left);
+    try std.testing.expect(h.merges[0].tie and !h.merges[2].tie);
+}
