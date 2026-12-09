@@ -6553,10 +6553,9 @@ fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
 // Ranks each VAR variable across observations (within BY groups), writing the
 // rank to the matching RANKS variable — or replacing the VAR value when
 // no RANKS statement is given. No OUT= writes WORK.DATAn. GROUPS=k buckets into quantile groups 0..k-1
-// (deciles/quartiles). ponytail: no PARTIAL, no per-var DESCENDING — the common
-// quantile-grouping shape. The unimplemented score options (FRACTION/PERCENT/
-// NPLUS1/NORMAL=/SAVAGE) and an unrecognized TIES= ParseError instead of silently
-// emitting ordinal ranks (GAP-rankguards); add scores when a study needs them.
+// (deciles/quartiles). FRACTION, PERCENT, NPLUS1, NORMAL=BLOM|TUKEY|VW and
+// SAVAGE replace the rank with a score (rankScore). ponytail: no per-variable
+// DESCENDING — the common quantile-grouping and score shapes.
 
 const rank_stats = @import("stat/ranks.zig");
 const TiesKind = rank_stats.Ties;
@@ -6571,18 +6570,22 @@ fn tiesFromKw(text: []const u8) ?TiesKind {
     return null;
 }
 
-/// PROC RANK score-transform options we do NOT implement. They must ParseError,
-/// never fall through and emit plain ordinal ranks where a fraction/percent/
-/// normal score was requested (silent wrong numbers — GAP-rankguards).
-/// BLOM/TUKEY/VW are the three documented NORMAL= score names (Base SAS 9.4
-/// Procedures Guide, 7th ed., printed p. 2048, === pdf 2097 ===): the SAS form
-/// is NORMAL=BLOM (the `normal` entry already gaps that), but a BARE score name
-/// can only be a score request — never a typo of anything else — so it takes
-/// the same recognized-keyword arm (BUG-proctypoexits2 follow-on, §5b).
-fn isUnimplRankScore(text: []const u8) bool {
-    return eqi(text, "fraction") or eqi(text, "percent") or
-        eqi(text, "nplus1") or eqi(text, "normal") or eqi(text, "savage") or
-        eqi(text, "blom") or eqi(text, "tukey") or eqi(text, "vw");
+/// The ranking method: plain ranks, GROUPS= buckets, or a score.
+const RankMethod = enum { rank, groups, fraction, percent, nplus1, blom, tukey, vw, savage };
+
+/// A bare score keyword in the PROC RANK statement (NORMAL= is parsed apart).
+fn rankScoreKw(text: []const u8) ?RankMethod {
+    if (eqi(text, "fraction")) return .fraction;
+    if (eqi(text, "percent")) return .percent;
+    if (eqi(text, "nplus1")) return .nplus1;
+    if (eqi(text, "savage")) return .savage;
+    return null;
+}
+
+/// BLOM/TUKEY/VW written bare are not SAS syntax (the form is NORMAL=BLOM), but
+/// can only mean a score request: name them rather than rank plainly.
+fn isBareNormalScore(text: []const u8) bool {
+    return eqi(text, "blom") or eqi(text, "tukey") or eqi(text, "vw");
 }
 
 /// PRESERVERAWBYVALUES — the one documented SAS 9.4 PROC RANK option neither
@@ -6603,6 +6606,9 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     var descending = false;
     var groups: ?usize = null;
     var ties: TiesKind = .mean;
+    var ties_set = false;
+    var method: RankMethod = .rank;
+    var methods: usize = 0; // SAS refuses two ranking methods in one step
     var i: usize = 2; // past `proc rank`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -6613,13 +6619,25 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
             i += 3;
         } else if (optAt(toks, i, "ties")) |v| {
             ties = tiesFromKw(v) orelse return diags.fail(error.ParseError, toks[i].line, "PROC RANK TIES={s} is not recognized (use MEAN|LOW|HIGH|DENSE)", .{v});
+            ties_set = true;
             i += 3;
-        } else if (toks[i].tag == .name and isUnimplRankScore(toks[i].text)) {
-            return failGap(diags, toks[i].line, "PROC RANK {s} is not yet supported — refusing to emit plain ordinal ranks where a score was requested (GAP-rankguards)", .{toks[i].text});
+        } else if (optAt(toks, i, "normal")) |v| {
+            method = if (eqi(v, "blom")) .blom else if (eqi(v, "tukey")) .tukey else if (eqi(v, "vw")) .vw else
+                return diags.fail(error.ParseError, toks[i].line, "PROC RANK NORMAL={s} is not recognized (use BLOM|TUKEY|VW)", .{v});
+            methods += 1;
+            i += 3;
+        } else if (toks[i].tag == .name and rankScoreKw(toks[i].text) != null) {
+            method = rankScoreKw(toks[i].text).?;
+            methods += 1;
+            i += 1;
+        } else if (toks[i].tag == .name and isBareNormalScore(toks[i].text)) {
+            return diags.fail(error.ParseError, toks[i].line, "PROC RANK: {s} is a NORMAL= score — write NORMAL={s}", .{ toks[i].text, toks[i].text });
         } else if (tkKw(toks[i], "groups") and i + 2 < toks.len and
             toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
         {
             groups = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null;
+            method = .groups;
+            methods += 1;
             i += 3;
         } else if (tkKw(toks[i], "descending")) {
             descending = true;
@@ -6638,6 +6656,14 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         } else i += 1;
     }
     if (atTag(toks, i, .semicolon)) i += 1;
+    // SAS 9.4 run: GROUPS= with a score, or two scores, stops the step.
+    // The step reports the ERROR and writes no ranks; later steps still run.
+    if (methods > 1) {
+        diags.report(.err, toks[1].line, "More than one method has been specified. No ranks will be computed.", .{}) catch {};
+        return;
+    }
+    // FRACTION, PERCENT and NPLUS1 default to TIES=HIGH (SAS 9.4 run).
+    if (!ties_set and (method == .fraction or method == .percent or method == .nplus1)) ties = .high;
 
     var vars: std.ArrayList([]const u8) = .empty;
     var ranks: std.ArrayList([]const u8) = .empty;
@@ -6743,7 +6769,7 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         for (0..nvar) |k| {
             const vidx = ds.indexOf(vars.items[k]) orelse continue;
             const tidx = if (use_ranks) ncin + k else vidx;
-            try rankRange(arena, ds, start, end, vidx, descending, ties, groups, cells, tidx);
+            try rankRange(arena, ds, start, end, vidx, descending, ties, groups, method, cells, tidx);
         }
         start = end;
     }
@@ -6754,17 +6780,88 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
 }
 
 /// Rank the rows `[start,end)` of `ds` on column `vidx`, writing each row's rank
-/// (or GROUPS bucket) into `cells[row][tidx]`; missing values stay missing.
-fn rankRange(arena: std.mem.Allocator, ds: *Dataset, start: usize, end: usize, vidx: usize, descending: bool, ties: TiesKind, groups: ?usize, cells: [][]Value, tidx: usize) !void {
+/// (or GROUPS bucket, or score) into `cells[row][tidx]`; missing values stay
+/// missing.
+fn rankRange(arena: std.mem.Allocator, ds: *Dataset, start: usize, end: usize, vidx: usize, descending: bool, ties: TiesKind, groups: ?usize, method: RankMethod, cells: [][]Value, tidx: usize) !void {
     const values = try arena.alloc(f64, end - start);
     for (start..end, 0..) |r, i| values[i] = toNum(ds.row(r)[vidx]);
     const ranked = try rank_stats.rank(arena, values, descending, ties);
     const nf: f64 = @floatFromInt(ranked.n);
-    for (ranked.values, start..) |r, row| {
-        if (std.math.isNan(r)) continue;
-        const val = if (groups) |g| @floor(r * @as(f64, @floatFromInt(g)) / (nf + 1)) else r;
-        cells[row][tidx] = .{ .num = val };
+    switch (method) {
+        .rank, .groups => for (ranked.values, start..) |r, row| {
+            if (std.math.isNan(r)) continue;
+            const val = if (groups) |g| @floor(r * @as(f64, @floatFromInt(g)) / (nf + 1)) else r;
+            cells[row][tidx] = .{ .num = val };
+        },
+        // Rank-based scores: under TIES=DENSE the count is the number of
+        // distinct values (SAS 9.4 run).
+        .fraction, .percent, .nplus1 => {
+            const cnt: f64 = if (ties == .dense) @floatFromInt(ranked.groups.len) else nf;
+            for (ranked.values, start..) |r, row| {
+                if (std.math.isNan(r)) continue;
+                cells[row][tidx] = .{ .num = switch (method) {
+                    .fraction => r / cnt,
+                    .percent => 100 * r / cnt,
+                    else => r / (cnt + 1),
+                } };
+            }
+        },
+        // Normal and Savage scores are a function of the ordinal position. A tie
+        // takes the mean of its positions' scores (TIES=MEAN), the lowest or
+        // highest position's score, or under TIES=DENSE the score of its dense
+        // rank among the distinct values (SAS 9.4 runs).
+        .blom, .tukey, .vw, .savage => {
+            const dense = ties == .dense;
+            const cnt: usize = if (dense) ranked.groups.len else ranked.n;
+            const gscore = try arena.alloc(f64, ranked.groups.len);
+            for (ranked.groups, gscore, 1..) |g, *sc, gi| {
+                sc.* = if (dense) rankScore(method, gi, cnt) else switch (ties) {
+                    .low => rankScore(method, g.first, cnt),
+                    .high => rankScore(method, g.first + g.count - 1, cnt),
+                    else => blk: {
+                        var sum: f64 = 0;
+                        for (g.first..g.first + g.count) |pos| sum += rankScore(method, pos, cnt);
+                        break :blk sum / @as(f64, @floatFromInt(g.count));
+                    },
+                };
+            }
+            // map each observation to its tie group through the group's first
+            // position (the groups are in position order)
+            const firsts = try rank_stats.rank(arena, values, descending, .low);
+            for (firsts.values, start..) |r, row| {
+                if (std.math.isNan(r)) continue;
+                const first: usize = @intFromFloat(r);
+                const gi = std.sort.binarySearch(rank_stats.TieGroup, ranked.groups, first, struct {
+                    fn cmp(f: usize, g: rank_stats.TieGroup) std.math.Order {
+                        return std.math.order(f, g.first);
+                    }
+                }.cmp).?;
+                cells[row][tidx] = .{ .num = gscore[gi] };
+            }
+        },
     }
+}
+
+/// The score of ordinal position `r` (1-based) among `n` values:
+/// BLOM Φ⁻¹((r−3/8)/(n+1/4)), TUKEY Φ⁻¹((r−1/3)/(n+1/3)), VW Φ⁻¹(r/(n+1)),
+/// SAVAGE Σ_{j=n−r+1..n} 1/j − 1 (Base SAS 9.4 Procedures Guide, PROC RANK
+/// "Ranking Data"; values pinned by SAS 9.4 runs).
+fn rankScore(method: RankMethod, r: usize, n: usize) f64 {
+    const rf: f64 = @floatFromInt(r);
+    const nf: f64 = @floatFromInt(n);
+    const nq = @import("functions.zig").distQuantile;
+    return switch (method) {
+        .blom => nq(.normal, (rf - 0.375) / (nf + 0.25), &.{}).?,
+        .tukey => nq(.normal, (rf - 1.0 / 3.0) / (nf + 1.0 / 3.0), &.{}).?,
+        .vw => nq(.normal, rf / (nf + 1), &.{}).?,
+        .savage => blk: {
+            var sum: f64 = 0;
+            var j = n - r + 1;
+            while (j <= n) : (j += 1) sum += 1 / @as(f64, @floatFromInt(j));
+            break :blk sum - 1;
+        },
+        else => unreachable,
+    };
 }
 
 // ── PROC STANDARD ────────────────────────────────────────────────────────────
@@ -15362,7 +15459,7 @@ test "BUG-meansoutbydescending: OUT= rows follow the BY direction; SORT NOTSORTE
     }
 }
 
-test "GAP-rankguards: unimplemented RANK score options + bad TIES= fail loud (captured)" {
+test "GAP-rankguards: RANK scores compute, bare score names + bad TIES= fail loud (captured)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -15374,8 +15471,19 @@ test "GAP-rankguards: unimplemented RANK score options + bad TIES= fail loud (ca
     for ([_]f64{ 10, 20, 30, 40 }) |v| try ds.appendRow(&.{numV(v)});
     try lib.put("have", ds);
 
-    // Each unimplemented score option must ParseError, not emit ordinal ranks.
-    for ([_][]const u8{ "fraction", "percent", "nplus1", "normal=blom", "savage", "blom", "tukey", "vw" }) |opt| {
+    // The scores of 10 20 30 40 (SAS 9.4 definitions; rank_scores.sas pins
+    // ties and printed values against SAS runs).
+    for ([_][]const u8{ "fraction", "percent", "nplus1", "normal=vw", "savage" }, [_]f64{ 0.25, 25, 0.2, -0.8416212335729143, -0.75 }) |opt, want| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const src = try std.fmt.allocPrint(a, "proc rank data=have out=sc {s}; var x; ranks fr; run;", .{opt});
+        const toks = try lex.tokenize(a, src, &diags);
+        try runRank(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        const sc = lib.find("sc").?;
+        try t.expectApproxEqAbs(want, sc.row(0)[1].num, 1e-12);
+    }
+    // A bare NORMAL= score name is a syntax error, never ordinal ranks.
+    for ([_][]const u8{ "blom", "tukey", "vw", "normal=bogus" }) |opt| {
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         const src = try std.fmt.allocPrint(a, "proc rank data=have out=o {s}; var x; ranks fr; run;", .{opt});
@@ -19662,19 +19770,18 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc rank data=have out=r savage; var age; run;", &d);
-        try t.expectError(error.ParseError, runRank(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try runRank(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks);
+        try t.expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    // BUG-proctypoexits2 follow-on: a bare documented NORMAL= score name
-    // (BLOM/TUKEY/VW, Procedures Guide 7th ed. printed p. 2048) is the same
-    // recognized gap — it can only be a score request, never a typo.
+    // A bare NORMAL= score name (BLOM/TUKEY/VW) is not SAS syntax: a user
+    // error (rc 1), never plain ranks.
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc rank data=have out=r blom; var age; run;", &d);
         try t.expectError(error.ParseError, runRank(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
+        try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
     // BUG-proctypoexits2: the SORT/TRANSPOSE/CONTENTS/COMPARE `unknown option`
     // catch-alls, split. The gap arm — a documented SAS 9.4 option opensas
@@ -20386,6 +20493,30 @@ test "clmValueAlpha: a lone LCLM or UCLM is one-sided, SAS 9.4 values (BUG-means
     const sn = computeStatsV(&rows, 0, null, .n);
     try t.expect(std.math.isNan(statValueA(.lclm, sn, 0.05)));
     try t.expect(std.math.isNan(statValue(.stderr, sn)));
+}
+
+test "PROC RANK: two ranking methods report SAS's ERROR and write no ranks (GAP-sysinfometa)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "d");
+    _ = try ds.addColumn("x", .num);
+    for ([_]f64{ 10, 20, 20, 30 }) |v| try ds.appendRow(&.{numV(v)});
+    try lib.put("d", ds);
+    for ([_][]const u8{
+        "proc rank data=d out=r groups=3 fraction; var x; ranks rx; run;",
+        "proc rank data=d out=r fraction percent; var x; ranks rx; run;",
+    }) |src| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, src, &diags);
+        try runRank(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expect(diags.hasErrors());
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "More than one method has been specified. No ranks will be computed.") != null);
+        try t.expect(lib.find("r") == null);
+    }
 }
 
 test "PROC MEANS: IDGROUP misuse fails loud (GAP-sysinfometa)" {
