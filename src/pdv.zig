@@ -157,6 +157,9 @@ pub const Var = struct {
     label: ?[]const u8 = null, // variable label (LABEL / ATTRIB statement)
     len: usize = 0, // declared (allocated) char length; 0 = none (VLENGTH — BUG-vlength)
     numlen: usize = 0, // declared numeric byte-length 3..7 (LENGTH/ATTRIB); 0/8 = full f64 (GH#46)
+    // The data-set length a computed first assignment gives a char variable
+    // (exec exprDescLen, GH#68): reported by VLENGTH, never used to truncate.
+    desc_len: usize = 0,
     // Declared by the compile-time pass with a STATICALLY-GUESSED type
     // (BUG-pdvcompilevars); the first runtime write corrects the type and
     // clears this, so executed paths keep exact runtime typing.
@@ -447,6 +450,13 @@ pub const Pdv = struct {
         if (charSpecWidth(vr.informat) != null) return;
         if (w > max_char_len) return;
         vr.len = w;
+    }
+
+    /// Record the descriptor length of a char variable created by a computed
+    /// assignment (VLENGTH reads it; stores are not truncated by it).
+    pub fn stampDescLen(self: *Pdv, target: []const u8, w: usize) void {
+        const vr = &self.vars.items[self.indexOf(target) orelse return];
+        if (vr.len == 0) vr.desc_len = w;
     }
 
     /// Keep the high `n` bytes (n=3..7) of the 8-byte IEEE double, zeroing the

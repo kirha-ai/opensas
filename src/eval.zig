@@ -377,6 +377,9 @@ pub const Evaluator = struct {
                 // a declared numeric LENGTH<8 (3..7) is the storage length; else 8 (GH#59)
                 if (v.type == .num) return .{ .num = if (v.numlen >= 3 and v.numlen < 8) @floatFromInt(v.numlen) else 8 };
                 if (v.len > 0) return .{ .num = @floatFromInt(v.len) };
+                // a char variable created by a computed assignment (`z = substr(c,1,3);`)
+                // reports its data-set length, not the value's width
+                if (v.type == .char and v.desc_len > 0) return .{ .num = @floatFromInt(v.desc_len) };
             }
         }
         // LENGTHC(var): the DECLARED char width incl. trailing blanks (GAP-lengthc-declared).

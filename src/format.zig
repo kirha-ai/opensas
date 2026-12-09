@@ -1768,7 +1768,8 @@ fn invalidNumeric(field: []const u8) Value {
 /// pattern (BUG-unknownfmtsilent). `options nofmterr` suppresses it, like the
 /// other format errors.
 fn checkWidth(spec_text: []const u8, spec: Spec) usize {
-    const cap: usize = if (spec.is_char) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else 32;
+    // WORDS is a text-producing numeric format: SAS renders it at any width.
+    const cap: usize = if (spec.is_char or eqi(spec.name, "words")) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else 32;
     if (spec.w <= cap) return spec.w;
     if (!g_nofmterr) {
         g_fmt_error = true;
@@ -1897,6 +1898,13 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // locale-invariant NLPCTI/NLPCTN (pp.417/418, Default 6).
         eqi(spec.name, "euro") or eqi(spec.name, "eurox") or
         eqi(spec.name, "nlpcti") or eqi(spec.name, "nlpctn"))) spec.w = 6;
+    // Width-less F/Z/E/HEX/WORDS render at their SAS defaults too (SAS 9.4 runs:
+    // `put(1.5,f.)` and `put(1.5,z.)` are `2` — width 1, so `put(12,f.)` is `*`;
+    // `put(1.5,e.)` is `1.50000E+00`; `put(1.5,hex.)` is `00000001`;
+    // `put(1234,words.)` is `one thous*`). $HEX keeps twice the value length.
+    if (spec.w == 0 and !spec.is_char) {
+        if (eqi(spec.name, "f") or eqi(spec.name, "z")) spec.w = 1 else if (eqi(spec.name, "e")) spec.w = 12 else if (eqi(spec.name, "hex")) spec.w = 8 else if (eqi(spec.name, "words")) spec.w = 10;
+    }
     // BUG-fmtdefwidth-date: the width-less DATE formats do the same — render at
     // the documented DEFAULT width (MONYY/JULIAN 5 ⇒ 2-digit year: `put x monyy.`
     // is `JUL20`, not `JUL2020`; word/name formats pad into their field). w==0
@@ -2502,8 +2510,20 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]cons
         while (ae >= 10) : (ae = @divTrunc(ae, 10)) c += 1;
         if (c > exp_digits) exp_digits = c;
     }
-    const overhead = (if (neg) @as(usize, 1) else 0) + 2 + 2 + exp_digits; // sign + "d." + "E±" + exp
-    var d: usize = if (d_in > 0) @min(d_in, 15) else (if (w > overhead) w - overhead else 0);
+    // The default mantissa width keeps a SIGN position even for a positive value
+    // (SAS 9.4: `put(1.5,e12.)` is ` 1.50000E+00`, `-1.5` gives `-1.50000E+00`),
+    // except at the narrowest width where only the positive value gains a decimal
+    // from it (`e7.`: `1.5E+00`, `-2.E+00`).
+    const overhead = 1 + 2 + 2 + exp_digits; // sign + "d." + "E±" + exp
+    const narrow_pos = !neg and d_in == 0 and w == overhead;
+    var d: usize = if (d_in > 0) @min(d_in, 15) else if (narrow_pos) 1 else (if (w > overhead) w - overhead else 0);
+    if (d_in == 0 and d == 0 and w == overhead) {
+        // `-2.E+00`: the decimal point stays when no decimal digit fits
+        const body = try buildEBody(arena, ax, exp, exp_digits, neg, 0);
+        const e_at = std.mem.indexOfScalar(u8, body, 'E') orelse return justRight(arena, body, w);
+        const dotted = try std.mem.concat(arena, u8, &.{ body[0..e_at], ".", body[e_at..] });
+        if (dotted.len <= w) return justRight(arena, dotted, w);
+    }
     // Fit ladder (BUG-percentfit): reduce mantissa decimals until the body fits
     // `w`; still too wide → asterisk-fill like SAS, never overflow the field.
     while (true) : (d -= 1) {
@@ -3778,28 +3798,35 @@ fn spellWords(arena: std.mem.Allocator, body: *std.ArrayList(u8), n_in: u64) Err
     }
 }
 
-/// WORDSw. — a number in English words, LEFT-justified and truncated/padded to w
-/// (a rare left-justified numeric format). Negatives get a leading "minus"; a
-/// decimal part renders as "point" + digit words (−2.5 → "minus two point
-/// five"). ponytail: |x| ≥ 1e15 → plain digits, and an E-notation-scale decimal
-/// part stops at the exponent — the oracle (sas-functions-ref p.680) verifies
-/// the integer form only.
+/// WORDSw. — a number in English words, LEFT-justified into w. Negatives get
+/// a leading "minus"; a fraction is written as truncated hundredths
+/// ("one and ninety-nine hundredths" for 1.999); a value too long for w keeps
+/// w-1 characters plus `*`. Missing is "missing" and |x| >= 1e15 is
+/// "large number" (SAS 9.4 runs).
 fn renderWords(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return renderChar(arena, ".", w);
-    if (!std.math.isFinite(x) or @abs(x) >= 1.0e15)
-        return renderChar(arena, try bestNum(arena, x), w);
     var body: std.ArrayList(u8) = .empty;
-    if (x < 0) try body.appendSlice(arena, "minus ");
-    const int_part: u64 = @intFromFloat(@trunc(@abs(x)));
-    if (int_part == 0) try body.appendSlice(arena, "zero") else try spellWords(arena, &body, int_part);
-    const bs = try bestNum(arena, @abs(x));
-    if (std.mem.indexOfScalar(u8, bs, '.')) |dot| {
-        try body.appendSlice(arena, " point");
-        for (bs[dot + 1 ..]) |c| {
-            if (c < '0' or c > '9') break; // E-notation tail — stop at the exponent
-            try body.append(arena, ' ');
-            try body.appendSlice(arena, word_ones[c - '0']);
+    if (std.math.isNan(x)) {
+        try body.appendSlice(arena, "missing");
+    } else if (!std.math.isFinite(x) or @abs(x) >= 1.0e15) {
+        try body.appendSlice(arena, "large number");
+    } else {
+        if (x < 0) try body.appendSlice(arena, "minus ");
+        const ax = @abs(x);
+        const int_part: u64 = @intFromFloat(@trunc(ax));
+        if (int_part == 0) try body.appendSlice(arena, "zero") else try spellWords(arena, &body, int_part);
+        // hundredths are TRUNCATED (1.999 → 99); the small fuzz absorbs the
+        // binary representation error (10.1 → 10, not 9)
+        const cents: u64 = @intFromFloat(@floor((ax - @trunc(ax)) * 100 + 1e-7));
+        if (cents > 0) {
+            try body.appendSlice(arena, " and ");
+            try spellWords(arena, &body, @min(cents, 99));
+            try body.appendSlice(arena, " hundredths");
         }
+    }
+    if (w > 0 and body.items.len > w) {
+        const cut = try arena.dupe(u8, body.items[0..w]);
+        cut[w - 1] = '*';
+        return cut;
     }
     return renderChar(arena, body.items, w);
 }
@@ -4468,10 +4495,21 @@ fn expectFmt(expected: []const u8, x: Value, spec: []const u8) !void {
 test "Ew. scientific format + BEST rounding-overflow residual (BUG-eformat)" {
     // Ew. — fixed mantissa decimals (as many as fit in w), signed >=2-digit
     // exponent, trailing mantissa zeros kept, right-justified.
-    try expectFmt("1.2340E+03", .{ .num = 1234 }, "e10.");
-    try expectFmt("1.2346E+04", .{ .num = 12345.678 }, "e10.");
-    try expectFmt("1.230000E-04", .{ .num = 0.000123 }, "e12.");
-    try expectFmt("-1.23400E+03", .{ .num = -1234 }, "e12."); // sign eats one decimal
+    // The default decimals keep a sign position for positive values too
+    // (SAS 9.4 runs); only e7. gives a positive value that slot.
+    try expectFmt(" 1.234E+03", .{ .num = 1234 }, "e10.");
+    try expectFmt(" 1.235E+04", .{ .num = 12345.678 }, "e10.");
+    try expectFmt(" 1.23000E-04", .{ .num = 0.000123 }, "e12.");
+    try expectFmt("-1.23400E+03", .{ .num = -1234 }, "e12.");
+    try expectFmt(" 1.50000E+00", .{ .num = 1.5 }, "e.");
+    try expectFmt("1.5E+00", .{ .num = 1.5 }, "e7.");
+    try expectFmt("-2.E+00", .{ .num = -1.5 }, "e7.");
+    try expectFmt(" 0.0E+00", .{ .num = 0 }, "e8.");
+    // width-less F/Z are width 1, HEX is width 8 (GAP-sqlputvlength)
+    try expectFmt("2", .{ .num = 1.5 }, "f.");
+    try expectFmt("2", .{ .num = 1.5 }, "z.");
+    try expectFmt("00000001", .{ .num = 1.5 }, "hex.");
+    try expectFmt("FFFFFFFF", .{ .num = -1 }, "hex.");
     try expectFmt("         .", Value.missing, "e10."); // missing → "." right-justified
     try expectFmt("1.23E+03", .{ .num = 1234 }, "e8.2"); // explicit Ew.d honours d
 
@@ -5676,11 +5714,16 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt("  MCML", .{ .num = 1950 }, "roman6.");
     try expectFmt("     0", .{ .num = 0 }, "roman."); // non-positive → Arabic
     try expectFmt(" -3", .{ .num = -3.9 }, "roman3."); // truncated, negative → Arabic
-    try expectFmt("two thousand one hundred five", .{ .num = 2105 }, "words."); // p.680
-    try expectFmt("one thousand two hundred thirty-four", .{ .num = 1234 }, "words.");
-    try expectFmt("minus two point five", .{ .num = -2.5 }, "words.");
-    try expectFmt("zero", .{ .num = 0 }, "words.");
-    try expectFmt("four hundred thousan", .{ .num = 400501 }, "words20."); // truncated, left-justified
+    // WORDS (SAS 9.4 runs): default width 10, an over-long value keeps w-1
+    // characters plus `*`, a fraction is truncated hundredths.
+    try expectFmt("two thousand one hundred five", .{ .num = 2105 }, "words29."); // p.680
+    try expectFmt("one thousand two hundred thirty-four    ", .{ .num = 1234 }, "words40.");
+    try expectFmt("one thous*", .{ .num = 1234 }, "words.");
+    try expectFmt("minus two and fifty hundredths", .{ .num = -2.5 }, "words30.");
+    try expectFmt("one and ninety-nine hundredths", .{ .num = 1.999 }, "words30.");
+    try expectFmt("ten and ten hundredths", .{ .num = 10.1 }, "words22.");
+    try expectFmt("zero      ", .{ .num = 0 }, "words.");
+    try expectFmt("four hundred thousa*", .{ .num = 400501 }, "words20."); // truncated, left-justified
     try expectFmt("17MAR13:12:00:00 AM", .{ .num = 1679097600 }, "dateampm."); // Language Reference: Concepts p.150
     try expectFmt("    04JUL20:02:05:06 PM", .{ .num = 1909490706 }, "dateampm23.");
     try expectFmt("  323", .{ .num = 19434 }, "mmss."); // minutes only when mm:ss can't fit (Language Reference: Concepts)

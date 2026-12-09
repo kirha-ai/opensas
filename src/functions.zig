@@ -766,6 +766,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // declared numeric LENGTH<8 (3..7) is the storage length; else 8 (GH#59)
         if (v.type == .num) return numVal(if (v.numlen >= 3 and v.numlen < 8) @floatFromInt(v.numlen) else 8);
         if (v.len > 0) return numVal(@floatFromInt(v.len)); // declared char length (BUG-vlength)
+        if (v.type == .char and v.desc_len > 0) return numVal(@floatFromInt(v.desc_len)); // computed-assignment length
         return numVal(@floatFromInt(switch (v.value) { // undeclared char → its value width
             .str => |s| s.len,
             .num => 0,

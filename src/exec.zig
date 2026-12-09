@@ -2719,7 +2719,10 @@ pub const Executor = struct {
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
                 {
-                    if (self.exprDescLen(a.value)) |L| try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
+                    if (self.exprDescLen(a.value)) |L| {
+                        try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
+                        self.pdv.stampDescLen(a.target, L);
+                    }
                 }
                 try w.assigned.append(self.arena, a.target);
                 try w.mentioned.append(self.arena, a.target);
@@ -10018,7 +10021,7 @@ const char_fns = [_][]const u8{
     "__assignc",
 };
 
-fn isCharFn(name: []const u8) bool {
+pub fn isCharFn(name: []const u8) bool {
     for (char_fns) |f| if (eqi(f, name)) return true;
     return false;
 }

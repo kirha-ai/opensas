@@ -1067,7 +1067,9 @@ fn unqualify(name: []const u8) []const u8 {
 fn sqlOperatorRules(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token) diag.Error![]const Token {
     var out: std.ArrayList(Token) = .empty;
     try out.ensureTotalCapacity(arena, toks.len);
+    const drop = try putDollarDotDrops(arena, toks);
     for (toks, 0..) |tok, i| {
+        if (drop[i]) continue;
         switch (tok.tag) {
             .le, .ge => {
                 if (std.mem.eql(u8, tok.text, "=<") or std.mem.eql(u8, tok.text, "=>"))
@@ -1099,6 +1101,34 @@ fn sqlOperatorRules(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []
         }
     }
     return out.items;
+}
+
+/// PROC SQL accepts the width-less `$.` format in PUT (the DATA step does not):
+/// `put(v, $.)` returns `v` itself — a character value keeps its length, and a
+/// numeric argument stays numeric (SAS 9.4 runs). Marks the tokens to drop so
+/// the call becomes the parenthesized argument `(v)`.
+fn putDollarDotDrops(arena: std.mem.Allocator, toks: []const Token) diag.Error![]bool {
+    const drop = try arena.alloc(bool, toks.len);
+    @memset(drop, false);
+    var i: usize = 0;
+    while (i + 1 < toks.len) : (i += 1) {
+        if (!(toks[i].tag == .name and eqi(toks[i].text, "put") and toks[i + 1].tag == .lparen)) continue;
+        var depth: usize = 0;
+        var m = i + 1;
+        while (m < toks.len) : (m += 1) {
+            if (toks[m].tag == .lparen) depth += 1 else if (toks[m].tag == .rparen) {
+                depth -= 1;
+                if (depth == 0) break;
+            }
+        }
+        if (m >= toks.len or m < i + 5) continue;
+        if (toks[m - 3].tag != .comma or toks[m - 2].tag != .dollar or toks[m - 1].tag != .dot) continue;
+        drop[i] = true; // `put`
+        drop[m - 3] = true; // `,`
+        drop[m - 2] = true; // `$`
+        drop[m - 1] = true; // `.`
+    }
+    return drop;
 }
 
 /// EQT / NET / GTT / LTT / GET / LET → the ordinary comparison tag the word
@@ -4933,7 +4963,9 @@ fn substituteSubqueries(arena: std.mem.Allocator, lib: *Library, diags: *diag.Di
             // SAS aborts otherwise; silently taking the first row is wrong.
             if (!correlated and res.rows.len > 1)
                 return diags.fail(error.ParseError, toks[i].line, "PROC SQL: subquery evaluated to more than one row (or more than one value)", .{});
-            const v = if (res.rows.len > 0 and res.rows[0].len > 0) res.rows[0][0] else Value.missing;
+            // No row: the missing value of the subquery column's TYPE (a blank
+            // for a character column, not a numeric `.`).
+            const v = if (res.rows.len > 0 and res.rows[0].len > 0) res.rows[0][0] else if (res.cols.len > 0) missingOf(res.cols[0].type) else Value.missing;
             try out.append(arena, try valueToken(arena, v));
         }
         }
@@ -6015,8 +6047,49 @@ fn evalCase(arena: std.mem.Allocator, lib: ?*Library, diags: *diag.Diagnostics, 
     }
     // BUG-sqlcasechartype: fall-through of a character CASE is a CHAR missing
     // (blank), not a numeric `.` — keeps render, column-type inference, and
-    // `where flag=''` consistent; caseResultType is the single type oracle.
-    return if (caseResultType(toks) == .char) .{ .str = "" } else Value.missing;
+    // `where flag=''` consistent. A CASE is character when its first THEN is a
+    // string literal, or (GAP-sqlputvlength) when an arm is a character column
+    // or a character expression (`then c`, `then upcase(c)`, `then c||'z'`).
+    return if (caseResultType(toks) == .char or caseArmsChar(arena, ev, toks)) .{ .str = "" } else Value.missing;
+}
+
+/// True when the CASE's result arms are character by their static shape: a
+/// character column of the PDV, a concatenation, a character function or a
+/// string literal. Parse-only — no arm is evaluated.
+fn caseArmsChar(arena: std.mem.Allocator, ev: *eval.Evaluator, toks: []const Token) bool {
+    const bits = caseArmTypeBits(ev, toks);
+    if (bits & 1 != 0) return true;
+    if (bits == 2) return false;
+    var i = firstWhen(toks);
+    while (i < toks.len) {
+        var arm: ?[]const Token = null;
+        if (tkKw(toks[i], "when")) {
+            i = topKw(toks, i + 1, "then", "");
+            if (i < toks.len) i += 1; // past `then`
+            const vs = i;
+            i = topKw(toks, i, "when", "else");
+            arm = toks[vs..i];
+        } else if (tkKw(toks[i], "else")) {
+            arm = toks[i + 1 ..];
+            i = toks.len;
+        } else {
+            i += 1;
+            continue;
+        }
+        const a = arm orelse continue;
+        if (a.len == 0 or isPureCase(a)) continue;
+        var scratch = diag.Diagnostics.init(arena); // a parse failure here is not the user's error
+        var p = pe.Parser.init(arena, withEof(arena, removeCalculated(arena, a) catch a) catch continue, &scratch);
+        const e = p.parseExpr() catch continue;
+        switch (e.*) {
+            .str => return true,
+            .binary => |b| if (b.op == .concat) return true,
+            .call => |c| if (@import("exec.zig").isCharFn(c.name)) return true,
+            .variable => |nm| if (ev.pdv.indexOf(nm)) |vi| if (ev.pdv.vars.items[vi].type == .char) return true,
+            else => {},
+        }
+    }
+    return false;
 }
 
 /// BUG-sqltypeconsistency: SAS ERRORs when a CASE expression's THEN/ELSE
