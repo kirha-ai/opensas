@@ -4,7 +4,7 @@
    position / length and the shared domErr helper (LOG of a nonpositive).
    Valid calls leave _ERROR_ untouched. NOTEs go to stderr (off the diff). */
 data _null_;
-  a = substr('hello', 0, 2);   /* invalid 2nd arg: NOTE + _ERROR_=1, remainder */
+  a = substr('hello', 0, 2);   /* invalid 2nd arg: NOTE + _ERROR_=1, blank */
   if _error_ then put 'caught-pos';
   put "a=[" a "]";
 
