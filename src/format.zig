@@ -1769,7 +1769,7 @@ fn invalidNumeric(field: []const u8) Value {
 /// other format errors.
 fn checkWidth(spec_text: []const u8, spec: Spec) usize {
     // WORDS is a text-producing numeric format: SAS renders it at any width.
-    const cap: usize = if (spec.is_char or eqi(spec.name, "words")) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else 32;
+    const cap: usize = if (spec.is_char or eqi(spec.name, "words")) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else if (eqi(spec.name, "weekdate") or eqi(spec.name, "weekdatx") or eqi(spec.name, "dtwkdatx")) 37 else if (eqi(spec.name, "dateampm")) 40 else if (eqi(spec.name, "nldate")) 200 else 32;
     if (spec.w <= cap) return spec.w;
     if (!g_nofmterr) {
         g_fmt_error = true;
@@ -2009,8 +2009,8 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         return renderWordDate(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "weekdate")) // BUG-datefmtcluster: "Saturday, July 4, 2020"
         return renderWeekDate(arena, valToNum(v), spec.w);
-    if (eqi(spec.name, "nldate")) // en_US NLDATE renders like WORDDATE ("July 4, 2020")
-        return renderWordDate(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "nldate")) // en_US: "June 15, 2020" or 06/15/2020
+        return renderNlDate(arena, valToNum(v), spec.w);
     // BUG-datefmtcluster: the rest of the date write-format family (all leaked raw)
     if (eqi(spec.name, "weekdatx")) return renderWeekDatx(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "worddatx")) return renderWordDatx(arena, valToNum(v), spec.w);
@@ -2993,7 +2993,7 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
     // 4-digit year at the wide widths (DATE9 / MMDDYY10), else 2-digit. Built by
     // hand: `{d:0>4}` on a signed year prints a stray '+'.
     const four_digit_year = switch (style) {
-        .date => w == 9 or w >= 11, // w≥10's hyphens cost 2 cols → 4-digit year at w≥11
+        .date => w >= 9, // DATE9/DATE10 ddMMMyyyy, DATE11 dd-MMM-yyyy
         .mmddyy, .ddmmyy, .yymmdd => w >= 10,
     };
     const yd: usize = if (four_digit_year) 4 else 2;
@@ -3001,12 +3001,12 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
     // then separators. w=0 (no width given) = the default full form.
     //   MMDDYY/DDMMYY: w2-3 first part, w4 +second, w5 separated pair,
     //   w6-7 compact 6-char (no separators), w8+ separated. YYMMDD: same
-    //   ladder with '-' and year first. DATE: w5-6 ddMMM, w7+ ddMMMyy(yy),
-    //   w≥10 hyphenated (BUG-putdate11).
+    //   ladder with '-' and year first. DATE: w5-6 ddMMM, w7-8 ddMMMyy,
+    //   w9-10 ddMMMyyyy (right-justified), w11 dd-MMM-yyyy (BUG-putdate11).
     var body: std.ArrayList(u8) = .empty;
     switch (style) {
-        .date => { // ddMMMyy(yy); w≥10 → hyphenated dd-MMM-yy(yy) (BUG-putdate11)
-            const hyph = w >= 10;
+        .date => { // ddMMMyy(yy); w≥11 → hyphenated dd-MMM-yyyy (BUG-putdate11)
+            const hyph = w >= 11;
             try appendPadded(arena, &body, ymd.d, 2);
             if (hyph) try body.append(arena, '-');
             try body.appendSlice(arena, months[ymd.m - 1]);
@@ -3044,72 +3044,132 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
 }
 
 /// YYMMDDxw. — year-month-day with a suffix-selected separator (`sep`); `null`
-/// sep is the N variant (no separators → `yyyymmdd` when it fits). The N variant
-/// takes a 4-digit year at w≥8 (default 8); the separated variants only at w≥10,
-/// matching base YYMMDD.
-fn renderYymmddX(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8) Error![]const u8 {
+/// sep is the N variant. The same width ladder as YYMMDD (SAS 9.4 runs):
+/// w2-3 `yy`, w4 `yymm`, w5 `yy<sep>mm` (N: `yymm` right-justified), w6-7
+/// `yymmdd`, w8-9 `yy<sep>mm<sep>dd` (N: w8 `yyyymmdd`), w10 `yyyy<sep>mm<sep>dd`.
+/// No width means 8.
+fn renderYymmddX(arena: std.mem.Allocator, x: f64, w0: usize, sep: ?u8) Error![]const u8 {
+    const w = if (w0 == 0) 8 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
+    if (w < 2) return stars(arena, w);
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
-    const four = if (sep == null) (w == 0 or w >= 8) else (w >= 10);
+    const four = if (sep == null) w >= 8 else w >= 10;
+    const seps = sep != null and (w == 5 or w >= 8);
     var body: std.ArrayList(u8) = .empty;
     try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
-    if (sep) |c| try body.append(arena, c);
-    try appendPadded(arena, &body, ymd.m, 2);
-    if (sep) |c| try body.append(arena, c);
-    try appendPadded(arena, &body, ymd.d, 2);
+    if (w >= 4) {
+        if (seps) try body.append(arena, sep.?);
+        try appendPadded(arena, &body, ymd.m, 2);
+    }
+    if (w >= 6) {
+        if (seps) try body.append(arena, sep.?);
+        try appendPadded(arena, &body, ymd.d, 2);
+    }
     return justRight(arena, body.items, w);
 }
 
-/// WORDDATEw. — `Month d, yyyy` (full month name, no leading zero on the day).
-fn renderWordDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    const xr = @round(x);
-    if (!(xr >= sas_day_min and xr <= sas_day_max))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
-    const s = try std.fmt.allocPrint(arena, "{s} {d}, {d}", .{ full_months[ymd.m - 1], ymd.d, ymd.y });
-    return justRight(arena, s, w);
-}
+/// The WORDDATE/WORDDATX/WEEKDATE/WEEKDATX/DTWKDATX width ladder (SAS 9.4
+/// runs; every rung right-justified):
+///   WORDDATE  w3-8 `Mmm`, w9-11 `Month`, w12-17 `Mmm d, yyyy`, w18+ `Month d, yyyy`
+///   WORDDATX  the same rungs with `d Mmm yyyy` / `d Month yyyy`
+///   WEEKDATE  w3-8 `Ddd`, w9-14 `Dayname`, w15-16 `Ddd, Mmm d, yy`,
+///             w17-22 `Ddd, Mmm d, yyyy`, w23-28 `Dayname, Mmm d, yyyy`,
+///             w29+ `Dayname, Month d, yyyy`
+///   WEEKDATX  the same rungs with the day before the month (`Ddd, d Mmm yy`)
+/// Below w3 nothing fits: asterisks.
+const WordStyle = struct { weekday: bool, day_first: bool };
 
-/// WEEKDATEw. — the day of week and date, "Saturday, July 4, 2020" (default w=29).
-/// ponytail: full form at w≥29/none, the 3-letter day at w 3–8; the middle widths
-/// use an abbreviated form truncated to fit rather than SAS's exact per-width ladder.
-fn renderWeekDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+fn renderWordLadder(arena: std.mem.Allocator, x: f64, w0: usize, style: WordStyle) Error![]const u8 {
+    const w = if (w0 == 0) @as(usize, if (style.weekday) 29 else 18) else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
+    if (w < 3) return stars(arena, w);
     const sasday = @as(i64, @intFromFloat(xr));
     const ymd = civilFromDays(sasday - unix_epoch_sas_day);
-    const dow: usize = @intCast(@mod(sasday + 5, 7)); // SAS day 0 is a Friday
-    const full = try std.fmt.allocPrint(arena, "{s}, {s} {d}, {d}", .{ day_names[dow], full_months[ymd.m - 1], ymd.d, ymd.y });
-    if (w == 0 or w >= full.len) return justRight(arena, full, w);
-    if (w <= 8) return justRight(arena, day_names[dow][0..3], w); // just the day, abbreviated
-    const abbr = try std.fmt.allocPrint(arena, "{s}, {s} {d}, {d}", .{ day_names[dow][0..3], full_months[ymd.m - 1][0..3], ymd.d, ymd.y });
-    return justRight(arena, abbr[0..@min(abbr.len, w)], w);
+    const dayname = day_names[@intCast(@mod(sasday + 5, 7))]; // SAS day 0 is a Friday
+    const month = full_months[ymd.m - 1];
+    // The date part, by rung: abbreviated month and/or 2-digit year.
+    const datePart = struct {
+        fn f(a: std.mem.Allocator, y: i64, mo: []const u8, d: u32, day_first: bool, two_digit_year: bool, abbr: bool) Error![]const u8 {
+            // A year past 9999 is written whole beside a full month name and cut
+            // to its first four digits beside an abbreviated one (SAS 9.4 runs).
+            var yb: std.ArrayList(u8) = .empty;
+            if (two_digit_year) {
+                try appendYear(a, &yb, y, 2);
+            } else {
+                try appendPadded(a, &yb, @intCast(y), 4);
+                if (abbr and yb.items.len > 4) yb.items.len = 4;
+            }
+            return if (day_first)
+                std.fmt.allocPrint(a, "{d} {s} {s}", .{ d, mo, yb.items })
+            else
+                std.fmt.allocPrint(a, "{s} {d}, {s}", .{ mo, d, yb.items });
+        }
+    }.f;
+    const d: u32 = @intCast(ymd.d);
+    const text: []const u8 = if (!style.weekday) blk: {
+        if (w <= 8) break :blk month[0..3];
+        if (w <= 11) break :blk month;
+        if (w <= 17) break :blk try datePart(arena, ymd.y, month[0..3], d, style.day_first, false, true);
+        break :blk try datePart(arena, ymd.y, month, d, style.day_first, false, false);
+    } else blk: {
+        if (w <= 8) break :blk dayname[0..3];
+        if (w <= 14) break :blk dayname;
+        if (w <= 16) break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname[0..3], try datePart(arena, ymd.y, month[0..3], d, style.day_first, true, true) });
+        if (w <= 22) break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname[0..3], try datePart(arena, ymd.y, month[0..3], d, style.day_first, false, true) });
+        if (w <= 28) break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname, try datePart(arena, ymd.y, month[0..3], d, style.day_first, false, true) });
+        break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname, try datePart(arena, ymd.y, month, d, style.day_first, false, false) });
+    };
+    return justRight(arena, text, w);
+}
+
+/// WORDDATEw. — `Month d, yyyy` (default w 18).
+fn renderWordDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordLadder(arena, x, w, .{ .weekday = false, .day_first = false });
+}
+
+/// WEEKDATEw. — "Saturday, July 4, 2020" (default w 29).
+fn renderWeekDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordLadder(arena, x, w, .{ .weekday = true, .day_first = false });
 }
 
 /// WEEKDATXw. — day-of-week then day-before-month: "Thursday, 16 January 2020".
 fn renderWeekDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    const xr = @round(x);
-    if (!(xr >= sas_day_min and xr <= sas_day_max)) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    const sasday = @as(i64, @intFromFloat(xr));
-    const ymd = civilFromDays(sasday - unix_epoch_sas_day);
-    const dow: usize = @intCast(@mod(sasday + 5, 7));
-    const full = try std.fmt.allocPrint(arena, "{s}, {d} {s} {d}", .{ day_names[dow], ymd.d, full_months[ymd.m - 1], ymd.y });
-    if (w != 0 and w <= 8) return justRight(arena, day_names[dow][0..3], w);
-    return justRight(arena, full, w);
+    return renderWordLadder(arena, x, w, .{ .weekday = true, .day_first = true });
 }
 
 /// WORDDATXw. — day before month: "16 January 2020".
 fn renderWordDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordLadder(arena, x, w, .{ .weekday = false, .day_first = true });
+}
+
+/// NLDATEw. under the en_US locale (SAS 9.4 runs): `Month dd, yyyy` (2-digit
+/// day) when it fits in w, else `mm/dd/yyyy`; LEFT-justified. Default w 20,
+/// range 10-200.
+fn renderNlDate(arena: std.mem.Allocator, x: f64, w0: usize) Error![]const u8 {
+    const w = if (w0 == 0) 20 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    return justRight(arena, try std.fmt.allocPrint(arena, "{d} {s} {d}", .{ ymd.d, full_months[ymd.m - 1], ymd.y }), w);
+    var long: std.ArrayList(u8) = .empty;
+    try long.appendSlice(arena, full_months[ymd.m - 1]);
+    try long.append(arena, ' ');
+    try appendPadded(arena, &long, ymd.d, 2);
+    try long.appendSlice(arena, ", ");
+    try appendPadded(arena, &long, @intCast(@mod(ymd.y, 10000)), 4); // a year past 9999 keeps its last four digits
+    if (long.items.len <= w) return justLeft(arena, long.items, w);
+    var short: std.ArrayList(u8) = .empty;
+    try appendPadded(arena, &short, ymd.m, 2);
+    try short.append(arena, '/');
+    try appendPadded(arena, &short, ymd.d, 2);
+    try short.append(arena, '/');
+    try appendPadded(arena, &short, @intCast(@mod(ymd.y, 10000)), 4);
+    if (short.items.len <= w) return justLeft(arena, short.items, w);
+    return stars(arena, w);
 }
 
 /// JULIANw. — `yyddd` (w≤5) or `yyyyddd` (w≥7): 16JAN2020 → 20016 / 2020016.
@@ -3374,8 +3434,9 @@ fn renderDatetime(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]
 /// are the oracles (decisions.md D-025 — the GH#2 fix trusted the field and
 /// regressed). ponytail/needs-oracle: the doc pins only the w=16 rung, but a
 /// `:ss` (3 columns) can't partially render (the renderDatetime ladder's rule),
-/// so 17-18 interpolate the same seconds-less body, right-justified into the
-/// wider field (1-2 leading blanks) — real SAS unprobed for 17/18.
+/// so 17 writes the seconds-less body right-justified; 18 does too for a
+/// 2-digit hour, and for a 1-digit hour writes `h:mm:ss` (SAS 9.4 runs).
+/// Without `.d` the value is rounded to the nearest second first.
 /// `.d` fractional seconds (Range 0-6, checked at dispatch) use as many
 /// digits as fit after the decimal point, matching the runtime width probes.
 fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
@@ -3392,9 +3453,17 @@ fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
         total += 1;
         frac = 0;
     }
+    if (dd == 0) total = @intFromFloat(@round(x)); // no decimals: the nearest second
     const day = @divFloor(total, 86400);
     const secs = total - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
+    const hh: u32 = @intCast(@divFloor(secs, 3600));
+    // w18 shows the seconds only by dropping the leading zero of a
+    // single-digit hour (`2021-01-03T0:01:00`); a 2-digit hour keeps hh:mm.
+    // The hour is judged before rounding: 23:59:59.6 stays on the hh:mm rung
+    // and prints `T00:00` of the next day.
+    const unrounded_hour = @divFloor(@as(i64, @intFromFloat(fx)) - @divFloor(@as(i64, @intFromFloat(fx)), 86400) * 86400, 3600);
+    const short_hour = width == 18 and unrounded_hour < 10;
     var body: std.ArrayList(u8) = .empty;
     try appendPadded(arena, &body, @intCast(ymd.y), 4);
     try body.append(arena, '-');
@@ -3402,10 +3471,10 @@ fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
     try body.append(arena, '-');
     try appendPadded(arena, &body, ymd.d, 2);
     try body.append(arena, 'T');
-    try appendPadded(arena, &body, @intCast(@divFloor(secs, 3600)), 2);
+    try appendPadded(arena, &body, hh, if (short_hour) 1 else 2);
     try body.append(arena, ':');
     try appendPadded(arena, &body, @intCast(@divFloor(@mod(secs, 3600), 60)), 2);
-    if (width >= 19) { // seconds only when the whole `:ss` fits (16-18 omit them)
+    if (width >= 19 or short_hour) { // seconds only when the whole `:ss` fits
         try body.append(arena, ':');
         try appendPadded(arena, &body, @intCast(@mod(secs, 60)), 2);
         if (dd > 0) {
@@ -3533,6 +3602,7 @@ fn renderB8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
         total += 1;
         frac = 0;
     }
+    if (dd == 0) total = @intFromFloat(@round(x)); // no decimals: the nearest second
     const day = @divFloor(total, 86400);
     const secs = total - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
@@ -3678,15 +3748,19 @@ fn renderNengo(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
 }
 
 /// DATEAMPMw. — a SAS datetime as `ddMMMyy:hh:mm:ss AM/PM` (1679097600 →
-/// `17MAR13:12:00:00 AM`, Language Reference: Concepts p.150). Default w 19. ponytail: full form only;
-/// SAS's narrow-width component-drop ladder is not implemented (a small w shows
-/// the full form, like the other justRight overflow paths).
+/// `17MAR13:12:00:00 AM`, Language Reference: Concepts p.150). Default w 19.
+/// The value is rounded to the nearest second, then the width picks the rung
+/// (SAS 9.4 runs; right-justified): w7-8 `ddMMMyy`, w9 `ddMMMyyyy`, w10-12
+/// `ddMMMyy:HH` (24-hour), w13-15 `ddMMMyy:hh AM`, w16-18 `ddMMMyy:hh:mm AM`,
+/// w19-21 `ddMMMyy:hh:mm:ss AM`, w22+ `ddMMMyyyy:hh:mm:ss AM`.
+/// ponytail: `.d` fractional seconds are not written.
 fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 19 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const total: i64 = @intFromFloat(@floor(x));
+    if (width < 7) return stars(arena, width);
+    const total: i64 = @intFromFloat(@round(x));
     const day = @divFloor(total, 86400);
     const secs = total - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
@@ -3696,15 +3770,24 @@ fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     var body: std.ArrayList(u8) = .empty;
     try appendPadded(arena, &body, ymd.d, 2);
     try body.appendSlice(arena, months[ymd.m - 1]);
-    try appendPadded(arena, &body, @intCast(@mod(ymd.y, 100)), 2);
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(h12), 2);
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@divFloor(@mod(secs, 3600), 60)), 2);
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@mod(secs, 60)), 2);
-    try body.append(arena, ' ');
-    try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
+    try appendYear(arena, &body, ymd.y, if (width == 9 or width >= 22) 4 else 2);
+    if (width >= 10 and width <= 12) {
+        try body.append(arena, ':');
+        try appendPadded(arena, &body, @intCast(h), 2);
+    } else if (width >= 13) {
+        try body.append(arena, ':');
+        try appendPadded(arena, &body, @intCast(h12), 2);
+        if (width >= 16) {
+            try body.append(arena, ':');
+            try appendPadded(arena, &body, @intCast(@divFloor(@mod(secs, 3600), 60)), 2);
+        }
+        if (width >= 19) {
+            try body.append(arena, ':');
+            try appendPadded(arena, &body, @intCast(@mod(secs, 60)), 2);
+        }
+        try body.append(arena, ' ');
+        try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
+    }
     return justRight(arena, body.items, width);
 }
 
@@ -3857,26 +3940,31 @@ fn renderNldatm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     return justRight(arena, body.items, w);
 }
 
-/// TIMEAMPMw. — a SAS time as 12-hour `h:mm:ss AM/PM` (seconds dropped at w<11).
-fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+/// TIMEAMPMw. — a SAS time as 12-hour `h:mm:ss AM/PM`, default w 11 (SAS 9.4 runs).
+/// ponytail: `.d` fractional seconds are not written.
+fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w0: usize) Error![]const u8 {
+    const w = if (w0 == 0) 11 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    const total: i64 = @intFromFloat(@floor(@abs(x)));
+    // The nearest second, as a time of day: 25:30 is 1:30 AM, -1:00 is 11 PM.
+    const total: i64 = @mod(@as(i64, @intFromFloat(@round(x))), 86400);
     const h = @divFloor(total, 3600);
     var h12 = @mod(h, 12);
     if (h12 == 0) h12 = 12;
-    var body: std.ArrayList(u8) = .empty;
-    try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{h12})); // hour, no leading zero
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@divFloor(@mod(total, 3600), 60)), 2);
-    if (w == 0 or w >= 11) { // seconds
-        try body.append(arena, ':');
-        try appendPadded(arena, &body, @intCast(@mod(total, 60)), 2);
-    }
-    try body.append(arena, ' ');
-    try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
-    return justRight(arena, body.items, w);
+    const ampm: []const u8 = if (h >= 12) "PM" else "AM";
+    const mm: u32 = @intCast(@divFloor(@mod(total, 3600), 60));
+    const ss: u32 = @intCast(@mod(total, 60));
+    // The longest of `h:mm:ss AM` and `h:mm AM` that fits w, else `h AM` from
+    // w5, else `AM`.
+    const full = try std.fmt.allocPrint(arena, "{d}:{d:0>2}:{d:0>2} {s}", .{ h12, mm, ss, ampm });
+    if (full.len <= w) return justRight(arena, full, w);
+    const hm = try std.fmt.allocPrint(arena, "{d}:{d:0>2} {s}", .{ h12, mm, ampm });
+    if (hm.len <= w) return justRight(arena, hm, w);
+    const ho = try std.fmt.allocPrint(arena, "{d} {s}", .{ h12, ampm });
+    if (w >= 5 and ho.len <= w) return justRight(arena, ho, w);
+    if (w >= 2) return justRight(arena, ampm, w);
+    return stars(arena, w);
 }
 
 /// TODw.d — the time-of-day of a SAS datetime (its seconds-of-day) as `hh:mm:ss<.ff>`.
@@ -5199,7 +5287,7 @@ test "DATEw.: SAS day → ddMMMyy(yy)" {
     try expectFmt("*********", .{ .num = 1e300 }, "date9.");
     // BUG-putdate11: w≥10 → hyphenated dd-MMM-yy(yy); 21989 = mdy(3,15,2020)
     try expectFmt("15-MAR-2020", .{ .num = 21989 }, "date11.");
-    try expectFmt(" 15-MAR-20", .{ .num = 21989 }, "date10."); // 2-digit year, right-justified
+    try expectFmt(" 15MAR2020", .{ .num = 21989 }, "date10."); // 4-digit year, right-justified (SAS 9.4)
     try expectFmt("15MAR2020", .{ .num = 21989 }, "date9."); // non-hyphen neighbors intact
     try expectFmt("15MAR20", .{ .num = 21989 }, "date7.");
 }
@@ -5234,9 +5322,9 @@ test "DDMMYY/YYMMDD/TIME/WORDDATE date pictures" {
 
 test "BUG-datefmtcluster: WEEKDATE / NLDATE write formats (July 4 2020 is a Saturday)" {
     try expectFmt("       Saturday, July 4, 2020", .{ .num = 22100 }, "weekdate."); // default 29, right-justified (BUG-fmtdefwidth-date)
-    try expectFmt("   Saturday, July 4, 2020", .{ .num = 22100 }, "weekdate25."); // right-justified in 25
+    try expectFmt("    Saturday, Jul 4, 2020", .{ .num = 22100 }, "weekdate25."); // w23-28 rung: abbreviated month
     try expectFmt("Sat", .{ .num = 22100 }, "weekdate3."); // narrow → day abbreviation
-    try expectFmt("July 4, 2020", .{ .num = 22100 }, "nldate."); // en_US NLDATE = WORDDATE (natural form; NLDATE default-width uncontested)
+    try expectFmt("July 04, 2020       ", .{ .num = 22100 }, "nldate."); // en_US: 2-digit day, left-justified in the default 20
     try expectFmt("                            .", .{ .num = std.math.nan(f64) }, "weekdate."); // missing → "." right-justified in 29
 }
 
@@ -5725,7 +5813,7 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt("zero      ", .{ .num = 0 }, "words.");
     try expectFmt("four hundred thousa*", .{ .num = 400501 }, "words20."); // truncated, left-justified
     try expectFmt("17MAR13:12:00:00 AM", .{ .num = 1679097600 }, "dateampm."); // Language Reference: Concepts p.150
-    try expectFmt("    04JUL20:02:05:06 PM", .{ .num = 1909490706 }, "dateampm23.");
+    try expectFmt("  04JUL2020:02:05:06 PM", .{ .num = 1909490706 }, "dateampm23."); // w22+: 4-digit year
     try expectFmt("  323", .{ .num = 19434 }, "mmss."); // minutes only when mm:ss can't fit (Language Reference: Concepts)
     try expectFmt("61:01", .{ .num = 3661 }, "mmss5.");
     try expectFmt("  845:06", .{ .num = 50706 }, "mmss8.");
@@ -6496,7 +6584,7 @@ test "DT-prefixed formats write the date part of a datetime (GAP-dtformats)" {
     try expectFmt("01JAN20", dt, "dtdate7."); // width variant → 2-digit year
     try expectFmt("JAN2020", dt, "dtmonyy7.");
     try expectFmt("2020", dt, "dtyear4.");
-    try expectFmt("Wednesday, 1 January 2020", dt, "dtwkdatx."); // WEEKDATX: non-padded day
+    try expectFmt("    Wednesday, 1 January 2020", dt, "dtwkdatx."); // default w 29, right-justified
     // a missing datetime renders "." (right-justified) like every date format, no fail-loud
     g_fmt_error = false;
     g_nofmterr = false;
