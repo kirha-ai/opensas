@@ -706,9 +706,15 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             f[i] = if (s.freq) |ci| @floor(row[ci].num) else 1;
             if (!(f[i] >= 1)) return gap(cx, l0, "a FREQ value that is missing or less than 1 in a TYPE=DISTANCE data set is not verified against SAS output", .{});
         }
+        // SAS stops on a matrix without any positive distance.
+        var positive = false;
+        for (0..n) |i| for (0..i) |j| {
+            if (d[i * n + j] > 0) positive = true;
+        };
+        if (!positive) return cx.diags.fail(error.ParseError, l0, "The input data set or by-group contains all zero values for type=distance data.", .{});
         const labels = try a.alloc([]const u8, n);
         for (grp.rows, 0..) |row, i| {
-            labels[i] = if (s.id) |ci| std.mem.trimEnd(u8, row[ci].str, " ") else try std.fmt.allocPrint(a, "OB{d}", .{observation(s.input, before + i)});
+            labels[i] = if (s.id) |ci| std.mem.trimEnd(u8, if (ds.columns.items[ci].format) |spec| try format.apply(a, row[ci], spec) else row[ci].str, " ") else try std.fmt.allocPrint(a, "OB{d}", .{observation(s.input, before + i)});
             id_width = @max(id_width, labels[i].len);
         }
         const h = try agglomerate(a, s.method, d, f, labels);

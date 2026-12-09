@@ -98,10 +98,10 @@ const Env = struct {
         ds.* = Dataset.init(a, "m");
         _ = try ds.addColumn("name", .char);
         ds.setLen("name", 8);
-        for ([_][]const u8{ "d1", "d2", "d3", "n", "s", "g" }) |c| _ = try ds.addColumn(c, .num);
+        for ([_][]const u8{ "d1", "d2", "d3", "n", "s", "g", "z1", "z2", "z3" }) |c| _ = try ds.addColumn(c, .num);
         const nan = std.math.nan(f64);
         const rows = [_][3]f64{ .{ 0, nan, nan }, .{ 1, 0, nan }, .{ 3, 2, 0 } };
-        for (rows, [_][]const u8{ "x", "y", "z" }) |r, nm| try ds.appendRow(&.{ .{ .str = nm }, .{ .num = r[0] }, .{ .num = r[1] }, .{ .num = r[2] }, .{ .num = 2 }, .{ .num = 0.5 }, .{ .num = 1 } });
+        for (rows, [_][]const u8{ "x", "y", "z" }) |r, nm| try ds.appendRow(&.{ .{ .str = nm }, .{ .num = r[0] }, .{ .num = r[1] }, .{ .num = r[2] }, .{ .num = 2 }, .{ .num = 0.5 }, .{ .num = 1 }, .{ .num = 0 }, .{ .num = 0 }, .{ .num = 0 } });
         try self.lib.put("m", ds);
     }
     fn run(self: *Env, source: []const u8) !std.ArrayList(u8) {
@@ -152,6 +152,7 @@ test "STAT-CLUSTER-001 invalid input is rejected with an ERROR" {
         .{ "proc cluster data=m(type=distance) method=average; var d1-d3; rmsstd s; id name; run;", "RMSSTD statement requires a FREQ statement" },
         .{ "proc cluster data=m(type=distance) method=average; var d1 d2; id name; run;", "as many rows as distance variables (3 rows, 2 variables)" },
         .{ "proc cluster data=m(type=distance) method=average; var d1-d3; copy nope; id name; run;", "variable nope in the COPY statement" },
+        .{ "proc cluster data=m(type=distance) method=average; var z1-z3; id name; run;", "all zero values for type=distance data" },
         .{ "proc cluster data=nothere method=average; run;", "input data set not found" },
         .{ "proc cluster data=m(type=distance) method=average bogus; id name; run;", "invalid statement or token bogus" },
     };
@@ -170,7 +171,7 @@ test "STAT-CLUSTER-001 default VAR list, COPY, BY and NOPRINT roles" {
     const a = env.arena.allocator();
     const cx: proc.ProcCtx = .{ .arena = a, .lib = &env.lib, .diags = &env.diags };
     // Without VAR: every numeric variable not in BY/COPY/ID/FREQ (p.2498).
-    const s = try cluster.parse(cx, try lex.tokenize(a, "proc cluster data=m(type=distance) method=ward; by g; copy s; freq n; id name; run;", &env.diags));
+    const s = try cluster.parse(cx, try lex.tokenize(a, "proc cluster data=m(type=distance drop=z1-z3) method=ward; by g; copy s; freq n; id name; run;", &env.diags));
     try std.testing.expectEqual(@as(usize, 3), s.vars.len);
     try std.testing.expect(s.distance);
     try std.testing.expectEqual(cluster.Method.ward, s.method);
