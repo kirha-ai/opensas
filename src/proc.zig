@@ -12338,6 +12338,8 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // one after the VALUE/PICTURE statements install (inverse, BUG-fmtcntlout);
     // LIBRARY=/LIB= are accepted as-is. Anything else errors — no silent skip.
     var cntlout: ?[]const u8 = null;
+    var sel_mode: ?bool = null; // SELECT (true) / EXCLUDE (false) restrict CNTLOUT=
+    var sel_names: std.ArrayList(FmtSel) = .empty;
     while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) {
         if (toks[i].tag == .name and i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .name) {
             if (tkKw(toks[i], "cntlin")) {
@@ -12372,11 +12374,18 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             try parsePicture(arena, diags, toks, &i, &cats);
             continue;
         }
+        if (tkKw(toks[i], "select") or tkKw(toks[i], "exclude")) {
+            const is_sel = tkKw(toks[i], "select");
+            if (sel_mode != null and sel_mode.? != is_sel)
+                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: SELECT and EXCLUDE cannot be used in the same step", .{});
+            sel_mode = is_sel;
+            try parseFmtSelect(arena, diags, toks, &i, &sel_names);
+            continue;
+        }
         if (!tkKw(toks[i], "value")) {
-            // INVALUE (informats) and EXCLUDE/SELECT (catalog maintenance) are
-            // valid SAS 9.4 PROC FORMAT statements — a gap (rc 2); a typo'd
-            // keyword stays the user's error below.
-            if (tkKw(toks[i], "invalue") or tkKw(toks[i], "exclude") or tkKw(toks[i], "select"))
+            // INVALUE (informats) is a valid SAS 9.4 PROC FORMAT statement — a
+            // gap (rc 2); a typo'd keyword stays the user's error below.
+            if (tkKw(toks[i], "invalue"))
                 return failGap(diags, toks[i].line, "PROC FORMAT: statement {s} is not supported (only VALUE and PICTURE)", .{toks[i].text});
             return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: statement {s} is not supported (only VALUE and PICTURE)", .{toks[i].text});
         }
@@ -12485,7 +12494,16 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         format.setUserFormats(try merged.toOwnedSlice(arena));
     }
     // CNTLOUT= — dump the (whole, merged) catalog to a control dataset.
-    if (cntlout) |name| try dumpCntlout(arena, lib, name, format.userFormats());
+    if (cntlout) |name| {
+        var picked: std.ArrayList(format.UserFmt) = .empty;
+        for (format.userFormats()) |uf| {
+            const hit = for (sel_names.items) |sn| {
+                if (sn.matches(uf)) break true;
+            } else false;
+            if (sel_mode == null or hit == sel_mode.?) try picked.append(arena, uf);
+        }
+        try dumpCntlout(arena, lib, name, picked.items);
+    }
 }
 
 /// Parse a nested-format label `[fmtname<w><.d>]` (SAS directed formatting:
@@ -12551,20 +12569,84 @@ fn checkValueOverlap(diags: *diag.Diagnostics, fname: []const u8, entries: []con
     }
 }
 
+/// One SELECT/EXCLUDE entry: `name`, `$name` (a character format), or a
+/// `prefix:` list. A name without `$` matches numeric and picture formats.
+const FmtSel = struct {
+    name: []const u8,
+    is_char: bool,
+    prefix: bool,
+    fn matches(sn: FmtSel, uf: format.UserFmt) bool {
+        if (sn.is_char != uf.is_char) return false;
+        if (sn.prefix) return uf.name.len >= sn.name.len and std.ascii.eqlIgnoreCase(uf.name[0..sn.name.len], sn.name);
+        return std.ascii.eqlIgnoreCase(uf.name, sn.name);
+    }
+};
+
+/// `SELECT|EXCLUDE entry … ;` at `i.*`; leaves `i.*` past the semicolon.
+/// Informat entries (`@name`) and ranges fail loud.
+fn parseFmtSelect(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token, i: *usize, out: *std.ArrayList(FmtSel)) diag.Error!void {
+    const kw = toks[i.*];
+    i.* += 1;
+    const start = out.items.len;
+    while (i.* < toks.len and toks[i.*].tag != .semicolon and toks[i.*].tag != .eof) {
+        var is_char = false;
+        if (toks[i.*].tag == .dollar) {
+            is_char = true;
+            i.* += 1;
+        }
+        if (!atTag(toks, i.*, .name))
+            return diags.fail(error.ParseError, kw.line, "PROC FORMAT: {s} entry '{s}' is not supported (only names, $names and name: prefixes)", .{ kw.text, if (i.* < toks.len) toks[i.*].text else "" });
+        var name = toks[i.*].text;
+        if (name.len > 0 and name[0] == '$') {
+            is_char = true;
+            name = name[1..];
+        }
+        i.* += 1;
+        var prefix = false;
+        if (atTag(toks, i.*, .colon)) {
+            prefix = true;
+            i.* += 1;
+        }
+        try out.append(arena, .{ .name = name, .is_char = is_char, .prefix = prefix });
+    }
+    if (out.items.len == start) return diags.fail(error.ParseError, kw.line, "PROC FORMAT: {s} requires at least one entry", .{kw.text});
+    if (atTag(toks, i.*, .semicolon)) i.* += 1;
+}
+
 /// CNTLOUT= — dump the catalog to a control dataset, the inverse of appendCntlin
-/// (BUG-fmtcntlout): columns FMTNAME, START, END, LABEL (all char, bound values
-/// as their text) plus TYPE ('C' char / 'P' picture / '' numeric) and HLO
-/// ('L'/'H' open ends — both for `low-high` — 'O' OTHER). A nested-format label
+/// (BUG-fmtcntlout). As SAS 9.4 writes it: numeric and picture formats by
+/// name, then character formats by name; each format's ranges in start order
+/// with OTHER last; FMTNAME upper case; TYPE N/C/P; START/END the bound (a
+/// numeric bound right-aligned BEST16.), LOW/HIGH for an open end and
+/// **OTHER** for OTHER; HLO L/H/O; SEXCL/EEXCL Y/N. A nested-format label
 /// dumps in its source bracket form `[spec]`.
-/// ponytail: no SEXCL/EEXCL columns, so exclusive-endpoint flags don't round-trip
-/// through CNTLIN= — add when a study needs it.
+/// ponytail: only FMTNAME, START, END, LABEL, TYPE, HLO, SEXCL, EEXCL — SAS's
+/// MIN/MAX/DEFAULT/LENGTH/FUZZ/PREFIX/MULT/FILL/NOEDIT/DECSEP/DIG3SEP/DATATYPE/
+/// LANGUAGE columns are not written.
 fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: []const format.UserFmt) diag.Error!void {
     const ds = try arena.create(Dataset);
     ds.* = Dataset.init(arena, name);
-    inline for (.{ "FMTNAME", "START", "END", "LABEL", "TYPE", "HLO" }) |n| _ = try ds.addColumn(n, .char);
-    for (cats) |uf| {
-        const ty: []const u8 = if (uf.is_char) "C" else if (uf.is_picture) "P" else "";
-        for (uf.entries) |e| {
+    inline for (.{ "FMTNAME", "START", "END", "LABEL", "TYPE", "HLO", "SEXCL", "EEXCL" }) |n| _ = try ds.addColumn(n, .char);
+    const sorted = try arena.dupe(format.UserFmt, cats);
+    std.mem.sort(format.UserFmt, sorted, {}, struct {
+        fn lt(_: void, x: format.UserFmt, y: format.UserFmt) bool {
+            if (x.is_char != y.is_char) return !x.is_char;
+            return std.ascii.lessThanIgnoreCase(x.name, y.name);
+        }
+    }.lt);
+    for (sorted) |uf| {
+        const ty: []const u8 = if (uf.is_char) "C" else if (uf.is_picture) "P" else "N";
+        const entries = try arena.dupe(format.UserFmtEntry, uf.entries);
+        const ByStart = struct {
+            char: bool,
+            fn lt(c: @This(), x: format.UserFmtEntry, y: format.UserFmtEntry) bool {
+                if (x.is_other != y.is_other) return y.is_other;
+                if (c.char) return cmpStr(x.skey, y.skey) == .lt;
+                return x.lo < y.lo;
+            }
+        };
+        std.mem.sort(format.UserFmtEntry, entries, ByStart{ .char = uf.is_char }, ByStart.lt);
+        for (entries) |e| {
             var start: []const u8 = "";
             var end: []const u8 = "";
             var hlo_buf: [2]u8 = undefined;
@@ -12572,6 +12654,8 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: 
             if (e.is_other) {
                 hlo_buf[hlo_len] = 'O';
                 hlo_len += 1;
+                start = "**OTHER**";
+                end = "**OTHER**";
             } else if (uf.is_char) {
                 start = e.skey;
                 end = if (e.skey_hi.len > 0) e.skey_hi else e.skey;
@@ -12579,14 +12663,17 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: 
                 if (std.math.isInf(e.lo) and e.lo < 0) {
                     hlo_buf[hlo_len] = 'L';
                     hlo_len += 1;
-                } else start = try std.fmt.allocPrint(arena, "{d}", .{e.lo});
+                    start = "LOW";
+                } else start = try format.apply(arena, .{ .num = e.lo }, "best16.");
                 if (std.math.isInf(e.hi) and e.hi > 0) {
                     hlo_buf[hlo_len] = 'H';
                     hlo_len += 1;
-                } else end = try std.fmt.allocPrint(arena, "{d}", .{e.hi});
+                    end = "HIGH";
+                } else end = try format.apply(arena, .{ .num = e.hi }, "best16.");
             }
             const label = if (e.nested) try std.fmt.allocPrint(arena, "[{s}]", .{e.label}) else e.label;
-            try ds.appendRow(&.{ strV(uf.name), strV(start), strV(end), strV(label), strV(ty), strV(hlo_buf[0..hlo_len]) });
+            const fname = try std.ascii.allocUpperString(arena, uf.name);
+            try ds.appendRow(&.{ strV(fname), strV(start), strV(end), strV(label), strV(ty), strV(hlo_buf[0..hlo_len]), strV(if (e.lo_excl) "Y" else "N"), strV(if (e.hi_excl) "Y" else "N") });
         }
     }
     try lib.put(name, ds);
@@ -12910,14 +12997,14 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
         try t.expect(diags.hasErrors());
         try t.expect(std.mem.indexOf(u8, try diags.render(), "invalue") != null);
     }
-    // Any other unrecognized statement (SELECT/EXCLUDE/FMTLIB/…) — same loud else.
+    // Any other unrecognized statement — same loud else.
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
-        const toks = try lex.tokenize(a, "proc format; select sexf; run;", &diags);
+        const toks = try lex.tokenize(a, "proc format; selekt sexf; run;", &diags);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
         try t.expect(diags.hasErrors());
-        try t.expect(std.mem.indexOf(u8, try diags.render(), "select") != null);
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "selekt") != null);
     }
     // (multilabel) VALUE option — not silently dropped (BUG-fmtmultilabel).
     {
@@ -13022,10 +13109,11 @@ test "PROC FORMAT CNTLOUT= dumps the catalog and CNTLIN= round-trips it (BUG-fmt
     const i_label = ds.indexOf("label").?;
     const i_start = ds.indexOf("start").?;
     const i_hlo = ds.indexOf("hlo").?;
-    try t.expectEqualStrings("Male", cellStr(ds.rows.items[0], i_label));
-    try t.expectEqualStrings("1", cellStr(ds.rows.items[0], i_start));
-    try t.expectEqualStrings("L", cellStr(ds.rows.items[2], i_hlo)); // agec low-17
-    try t.expectEqualStrings("H", cellStr(ds.rows.items[3], i_hlo)); // agec 18-high
+    // SAS order: formats by name (AGEC before SEXF); numeric START right-aligned
+    try t.expectEqualStrings("L", cellStr(ds.rows.items[0], i_hlo)); // agec low-17
+    try t.expectEqualStrings("H", cellStr(ds.rows.items[1], i_hlo)); // agec 18-high
+    try t.expectEqualStrings("Male", cellStr(ds.rows.items[2], i_label));
+    try t.expectEqualStrings("               1", cellStr(ds.rows.items[2], i_start));
 
     // The dump re-reads through CNTLIN= (inverse): same decodes.
     format.clearUserFormats();
@@ -20543,3 +20631,19 @@ test "PROC MEANS: IDGROUP misuse fails loud (GAP-sysinfometa)" {
     }
 }
 
+test "PROC FORMAT: SELECT with EXCLUDE, or an informat entry, fails loud (GAP-sysinfometa)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{
+        "proc format cntlout=c; select a; exclude b; run;",
+        "proc format cntlout=c; select @inf; run;",
+        "proc format cntlout=c; select; run;",
+    }) |src| {
+        var diags = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        const toks = try lex.tokenize(a, src, &diags);
+        try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
+        try t.expect(lib.find("c") == null);
+    }
+}
