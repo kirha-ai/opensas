@@ -1110,6 +1110,11 @@ compute_stmt   = var "=" expression ";"
                  length); the automatic _BREAK_ is blank on a detail row, _RBREAK_ on
                  an RBREAK line and the break variable's name on a BREAK line
                  (report_rbreak_compute_label, report_break_var_compute).
+                 A computed column shows a value only from its own block or a block
+                 of a column to its right (else missing); a bare analysis column in
+                 a block is missing; analysis plus computed columns give one summary
+                 row (report_computed_columns). A DEFINE of a name outside COLUMN
+                 warns when it only sets a label/format/width.
                  FAILS LOUD: CALL DEFINE, DO groups, functions and concatenation,
                  compound names (x.sum), an IF directly inside THEN, a plain compute
                  block in a GROUP report, COMPUTE var "/" CHARACTER *)

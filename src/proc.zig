@@ -3867,6 +3867,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     if (atTag(toks, i, .semicolon)) i += 1;
 
     var cols: std.ArrayList([]const u8) = .empty;
+    var col_aliases: std.ArrayList([]const u8) = .empty; // `item=alias` names in COLUMN
     var defs: std.ArrayList(Define) = .empty;
     // ACROSS crossing (`define x / across;`) and comma-nested columns
     // (`column reg prod,sales;`) build a crosstab we don't implement — fail loud
@@ -3950,6 +3951,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     // `item=alias` is one column; the alias is only a second name
                     // for it (a DEFINE of the alias fails loud below).
                     .eq => if (atTag(toks, i + 1, .name)) {
+                        try col_aliases.append(arena, toks[i + 1].text);
                         i += 1;
                     },
                     // a name range (`a1-a3`) read token by token would silently
@@ -4122,8 +4124,17 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             break;
         };
         if (!found) {
-            unsupported("PROC REPORT: DEFINE names a variable not in the COLUMN list");
-            return;
+            // A DEFINE of a COLUMN alias, or one that sets a usage, is not modelled:
+            // fail loud. A purely cosmetic DEFINE is ignored with SAS's warning.
+            for (col_aliases.items) |al| if (eqi(al, d.name)) {
+                unsupported("PROC REPORT: DEFINE of a COLUMN alias (item=alias)");
+                return;
+            };
+            if (d.group or d.order or d.display or d.analysis or d.computed or d.desc or d.stat != null) {
+                unsupported("PROC REPORT: DEFINE names a variable not in the COLUMN list");
+                return;
+            }
+            diags.report(.warning, if (toks.len > 1) toks[1].line else 0, "{s} is not in the report definition.", .{d.name}) catch {};
         }
     }
 
@@ -4313,6 +4324,19 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     }
     const touched = try arena.alloc(bool, n); // columns a compute statement assigned on the current row
 
+    // A COMPUTED column shows a value only when its own compute block runs or a
+    // block of a column to its RIGHT assigns it; a block to its left assigns it
+    // before the column is reached and the value is lost (cell prints missing).
+    const showv = try arena.alloc(bool, n);
+    for (showv, 0..) |*sv, j| {
+        sv.* = false;
+        if (src.items[j] != null) continue;
+        sv.* = isComputeTarget(computes.items, onames.items[j]);
+        for (computes.items) |cb| {
+            if (colPosReport(onames.items, cb.col) > j and assignsName(cb.body, onames.items[j])) sv.* = true;
+        }
+    }
+
     var body: std.ArrayList(Row) = .empty; // each detail/group row = .cells; LINE rows added to `final` on interleave
     var body_under: std.ArrayList([]const []const Value) = .empty; // raw rows behind each body row (break sums)
     var body_rep: std.ArrayList([]const Value) = .empty; // representative row per body row (break-boundary compare)
@@ -4382,10 +4406,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             var group_changed = prev_rep == null; // GROUP repeat-blanking tracks GROUP cols only
             for (src.items, 0..) |maybe_ix, j| {
                 const ix = maybe_ix orelse {
-                    // COMPUTED column on a GROUP body row: missing when nothing
-                    // assigns it, else blank — only the break's `compute after`
-                    // fills it, on the SUMMARIZE line (compute-at-break).
-                    texts[j] = if (meta[j].inert) try rptMissing(arena, meta[j], onames.items[j]) else "";
+                    // COMPUTED column on a GROUP body row prints missing; only the
+                    // break's `compute after` fills it, on the SUMMARIZE line
+                    // (compute-at-break).
+                    texts[j] = try rptMissing(arena, meta[j], onames.items[j]);
                     continue;
                 };
                 if (meta[j].order) {
@@ -4422,18 +4446,23 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         // DISPLAY usage and keeps the detail report, as does `define x / display`.
         var all_analysis = okeys.items.len == 0;
         if (all_analysis) for (0..n) |j| {
-            // a computed column keeps the detail report (its value is per-row);
-            // one nothing assigns does not (one row)
-            if ((src.items[j] == null and !meta[j].inert) or meta[j].display or (!is_num[j] and meta[j].stat == null)) {
+            // a computed column does not break the one-row summary: its compute
+            // block runs once over the summarized row
+            if (meta[j].display or (!is_num[j] and meta[j].stat == null)) {
                 all_analysis = false;
                 break;
             }
         };
         if (all_analysis) {
             const texts = try arena.alloc([]const u8, n);
+            if (run_computes) {
+                try bindComputeRow(&pdv, src.items, onames.items, meta, is_num, ds, null, null);
+                @memset(touched, false);
+                for (assigns) |*asg| try runAssign(&pdv, &ev, asg, onames.items, touched);
+            }
             for (src.items, 0..) |maybe_ix, j| {
                 const ix = maybe_ix orelse {
-                    texts[j] = try rptMissing(arena, meta[j], onames.items[j]); // inert
+                    texts[j] = if (showv[j]) try rptCell(arena, pdv.get(onames.items[j]) orelse Value.missing, meta[j], .{ .name = onames.items[j], .type = .num }) else try rptMissing(arena, meta[j], onames.items[j]);
                     continue;
                 };
                 texts[j] = try rptCell(arena, .{ .num = statValue(meta[j].stat orelse .sum, computeStats(rows, ix, null)) }, meta[j], ds.columns.items[ix]);
@@ -4464,15 +4493,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     // 9.4 run: `compute grp; grp = 'd' || grp;` prints `d` on the
                     // repeat rows). ponytail: a repeated NUMERIC order value stays
                     // bound to its row value, unverified.
-                    for (src.items, 0..) |maybe_ix, j| if (maybe_ix) |ix| {
-                        const col = ds.columns.items[ix];
-                        if (col.type == .num) try pdv.set(col.name, row[ix]) else try pdv.set(col.name, if (repeat[j]) Value{ .str = "" } else row[ix]);
-                    };
-                    // Each row starts with every COMPUTED report variable missing
-                    // (Procedures Guide, "How PROC REPORT Builds a Report" p.2196);
-                    // only temporary variables (not in COLUMN) are retained.
-                    for (src.items, 0..) |maybe_ix, j| if (maybe_ix == null) try pdv.set(onames.items[j], Value.missing);
-                    try pdv.set("_BREAK_", .{ .str = "" }); // blank on a line that is not part of a break (p.2106)
+                    try bindComputeRow(&pdv, src.items, onames.items, meta, is_num, ds, row, repeat);
                     for (assigns) |*asg| try runAssign(&pdv, &ev, asg, onames.items, touched);
                 }
                 for (src.items, 0..) |maybe_ix, j| {
@@ -4482,7 +4503,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                         else if (repeat[j]) "" else try rptCell(arena, row[ix], meta[j], ds.columns.items[ix]);
                     } else {
                         // COMPUTED column: its bound value (numeric-only) through the define's FORMAT=
-                        texts[j] = try rptCell(arena, pdv.get(onames.items[j]) orelse Value.missing, meta[j], .{ .name = onames.items[j], .type = .num });
+                        texts[j] = if (showv[j]) try rptCell(arena, pdv.get(onames.items[j]) orelse Value.missing, meta[j], .{ .name = onames.items[j], .type = .num }) else try rptMissing(arena, meta[j], onames.items[j]);
                     }
                 }
                 prev = row;
@@ -4642,7 +4663,9 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
         if (is_num[j] and !meta[j].group and !meta[j].order and !meta[j].display) {
             const v = Value{ .num = statValue(meta[j].stat orelse .sum, computeStats(accum, ix, null)) };
             texts[j] = try rptCell(arena, v, meta[j], ds.columns.items[ix]);
-            if (pdv) |p| try p.set(ds.columns.items[ix].name, v);
+            // a bare reference to an analysis column in a block is missing; the
+            // statistic is only reachable by name (x.sum)
+            if (pdv) |p| try p.set(ds.columns.items[ix].name, Value.missing);
         } else if (bix != null and ix == bix.? and rep != null) {
             texts[j] = try rptCell(arena, rep.?[ix], meta[j], ds.columns.items[ix]);
             if (pdv) |p| try p.set(ds.columns.items[ix].name, rep.?[ix]);
@@ -4664,6 +4687,25 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
         }
     }
     return texts;
+}
+
+/// Bind one detail (or the one-row summary, `row` null) line into the compute
+/// PDV. A bare reference to an ANALYSIS column evaluates to missing (its value
+/// lives under the statistic name), a DISPLAY/GROUP/ORDER column holds the row
+/// value (a repeated character value is blank), and every COMPUTED report
+/// variable starts missing (Procedures Guide, "How PROC REPORT Builds a Report"
+/// p.2196); only temporary variables (not in COLUMN) are retained.
+fn bindComputeRow(pdv: *Pdv, src: []const ?usize, onames: []const []const u8, meta: []const Define, is_num: []const bool, ds: *Dataset, row: ?[]const Value, repeat: ?[]const bool) diag.Error!void {
+    for (src, 0..) |maybe_ix, j| {
+        const ix = maybe_ix orelse {
+            try pdv.set(onames[j], Value.missing);
+            continue;
+        };
+        const col = ds.columns.items[ix];
+        const analysis = is_num[j] and !meta[j].group and !meta[j].order and !meta[j].display;
+        if (analysis or row == null) try pdv.set(col.name, if (col.type == .num) Value.missing else Value{ .str = "" }) else if (col.type == .num) try pdv.set(col.name, row.?[ix]) else try pdv.set(col.name, if (repeat.?[j]) Value{ .str = "" } else row.?[ix]);
+    }
+    try pdv.set("_BREAK_", .{ .str = "" }); // blank on a line that is not part of a break (p.2106)
 }
 
 /// The printed cell of a numeric computed column that holds no value.
@@ -5173,6 +5215,8 @@ fn renderLine(arena: std.mem.Allocator, spec: LineSpec, pdv: *Pdv) diag.Error![]
         .at => |col| while (buf.items.len + 1 < @min(col, 132)) try buf.append(arena, ' '),
         .var_ref => |vr| {
             const v = pdv.get(vr.name) orelse Value.missing;
+            // a missing numeric item (for example a bare analysis column) writes nothing
+            if (v == .num and std.math.isNan(v.num)) continue;
             try buf.appendSlice(arena, if (vr.fmt) |f| try format.apply(arena, v, f) else try cellText(arena, v));
         },
     };
