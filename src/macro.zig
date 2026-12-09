@@ -120,11 +120,15 @@ const mask_word: u8 = 0x17;
 /// Quotes that pair stay as written.
 const mask_squote: u8 = 0x18;
 const mask_dquote: u8 = 0x19;
+/// A parenthesis written `%(` or `%)` in quoting-function text: data, never
+/// nesting — `%qsysfunc(catx(-,%str(%(),x))` passes `(` as the first item.
+const mask_lparen: u8 = 0x1A;
+const mask_rparen: u8 = 0x1B;
 
 /// True for any quoting-sentinel byte — the 0x01-0x19 range MINUS the real
 /// whitespace control chars 0x09-0x0D, which appear verbatim in every program.
 fn isSentinel(c: u8) bool {
-    return c >= mask_amp and c <= mask_dquote and (c < '\t' or c > '\r');
+    return c >= mask_amp and c <= mask_rparen and (c < '\t' or c > '\r');
 }
 
 /// True for a group A mnemonic operator word (Table 7.6), case-insensitively.
@@ -257,6 +261,8 @@ fn unmaskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
         mask_word => {}, // the prefix marks; the word's letters were kept verbatim
         mask_squote => try out.append(a, '\''),
         mask_dquote => try out.append(a, '"'),
+        mask_lparen => try out.append(a, '('),
+        mask_rparen => try out.append(a, ')'),
         else => try out.append(a, c),
     };
     return out.items;
@@ -3473,8 +3479,8 @@ fn isPctEscapable(c: u8) bool {
 }
 
 /// Fold `%`-escaped specials in quoting-fn argument text (BUG-macropctmask):
-/// `%x` → literal `x` for x ∈ {%, &, (, ), ', "}. A folded `&`, `%` or quote
-/// comes out SENTINEL-masked so no later rescan re-fires or pairs it — `%str(a%%b)` stored and
+/// `%x` → literal `x` for x ∈ {%, &, (, ), ', "}. A folded `&`, `%`, quote or
+/// parenthesis comes out SENTINEL-masked so no later rescan re-fires or pairs it — `%str(a%%b)` stored and
 /// referenced must yield `a%b`, never warn about an apparent macro B.
 fn foldPctEscapes(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
     var found = false;
@@ -3496,6 +3502,8 @@ fn foldPctEscapes(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
                 '%' => mask_pct,
                 '\'' => mask_squote,
                 '"' => mask_dquote,
+                '(' => mask_lparen,
+                ')' => mask_rparen,
                 else => c,
             });
             i += 2;
@@ -3688,6 +3696,14 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     // The function's own arguments end at the ')' MATCHING its '(' (balanced) — the
     // old lastIndexOf grabbed a trailing format's own text and dropped it.
     const mrp = matchParen(inner, lp);
+    // A real quote without a partner (from source text or a resolved value, e.g.
+    // a CALL SYMPUT value `it's`) opens a string in SAS, which then reads on past
+    // the statement looking for the closing quote and swallows what follows.
+    // That cannot be reproduced faithfully: fail loud, the call yields nothing.
+    if (unpairedQuote(inner[lp + 1 .. mrp])) {
+        try st.diags.macroErr(0, "Unbalanced quotation mark in the arguments of %SYSFUNC function {s}: SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ or %BQUOTE.", .{try upperDup(st.a, fname)});
+        return pa.end;
+    }
     var fargs: std.ArrayList([]const u8) = .empty;
     try splitTopArgs(st.a, inner[lp + 1 .. mrp], &fargs);
     // A masked &/%/',' (from %nrstr/%superq/%str) survived the split as its
@@ -3834,13 +3850,25 @@ fn quoteEnd(s: []const u8, at: usize) ?usize {
 /// The last index of a quoted string or block comment that starts at `at`:
 /// parentheses and commas inside it do not count in a %SYSFUNC call (SAS 9.4:
 /// `%sysfunc(length("a)b"))` is 5). Null when none starts there, or it does
-/// not end: that character is then ordinary text.
-/// ponytail: SAS reads on past the statement for the missing quote.
+/// not end: that character is then ordinary text here (handleSysfunc rejects
+/// an argument list holding one: SAS reads on past the statement for it).
 fn spanEnd(s: []const u8, at: usize) ?usize {
     if (s[at] == '\'' or s[at] == '"') return quoteEnd(s, at);
     if (!std.mem.startsWith(u8, s[at..], "/*")) return null;
     const close = std.mem.indexOfPos(u8, s, at + 2, "*/") orelse return null;
     return close + 1;
+}
+
+/// True when `s` holds a real quote that no later quote of the same kind closes.
+/// Quotes masked by a quoting function are sentinels and never count.
+fn unpairedQuote(s: []const u8) bool {
+    var k: usize = 0;
+    while (k < s.len) : (k += 1) {
+        if (s[k] == '\'' or s[k] == '"') {
+            k = quoteEnd(s, k) orelse return true;
+        } else if (spanEnd(s, k)) |e| k = e;
+    }
+    return false;
 }
 
 /// `parenArg` for %SYSFUNC source text, where quoted parentheses do not count.
@@ -4631,15 +4659,10 @@ fn handleEval(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8))
         try st.diags.note(0, "%eval without parentheses", .{});
         return k;
     }
-    // balanced parens
-    var depth: usize = 1;
-    var i = k + 1;
-    const cs = i;
-    while (i < src.len and depth > 0) : (i += 1) {
-        if (src[i] == '(') depth += 1 else if (src[i] == ')') depth -= 1;
-        if (depth == 0) break;
-    }
-    const resolved = try resolveText(st, src[cs..i]);
+    // balanced parens; a `%(`/`%)` escape is text and does not nest
+    const pa = parenArg(src, k).?;
+    const i = pa.end - @intFromBool(pa.closed); // on the closing ')' (or the end)
+    const resolved = try resolveText(st, pa.text);
     // GAP-sysfuncmore: a %EVAL that raises an ERROR resolves to nothing, not
     // 0 (SAS 9.4: `%put A=[%eval(3.5)];` is `A=[]`, likewise
     // `%eval(abc+1)` and `%eval(1/0)`).
@@ -8110,4 +8133,26 @@ test "BUG-putfilemore: %PUT wraps at LINESIZE, after the last blank in the windo
     var d2 = diag.Diagnostics.init(a);
     _ = try expand(a, "%put " ++ "a" ** 80 ++ " bbb;", &d2);
     try std.testing.expectEqualStrings("NOTE: " ++ "a" ** 80 ++ "\n bbb\n", try d2.render());
+}
+
+test "BUG-sysfuncescapedparen: escaped parens are data in %SYSFUNC; an unpaired quote fails loud" {
+    // `%(`/`%)` inside %str never nest or close the argument list (SAS 9.4 runs).
+    try expectExpand("%qsysfunc(catx(-,%str(%(),x))", "(-x");
+    try expectExpand("%sysfunc(catx(-,%str(%)),x))", ")-x");
+    try expectExpand("%sysfunc(length(%str(a%(b)))", "3");
+    try expectExpand("%let p=%str(%();%sysfunc(catx(-,&p,x))", "(-x");
+    try expectExpand("%eval(1+%sysfunc(length(%str(%())))", "2");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A real quote with no partner: SAS reads on past the statement, so the
+    // call is rejected loudly and yields nothing.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(cats(it's,x))]", &d1));
+    try std.testing.expect(std.mem.indexOf(u8, try d1.render(), "Unbalanced quotation mark") != null);
+    // A quote masked by a quoting function and a paired quote are fine.
+    var d2 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("IT'S", try expand(a, "%sysfunc(upcase(it%str(%')s))", &d2));
+    try std.testing.expectEqualStrings("5", try expand(a, "%sysfunc(length(\"a'b\"))", &d2));
+    try std.testing.expectEqualStrings("", try d2.render());
 }
