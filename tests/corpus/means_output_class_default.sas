@@ -1,6 +1,7 @@
 options linesize=max;
-/* GAP-sysinfometa: PROC MEANS/SUMMARY OUTPUT forms that used to stop the step.
-   Checks the expected output values. */
+/* GAP-sysinfometa: PROC MEANS/SUMMARY default OUTPUT with CLASS, NWAY and BY;
+   also checks column attributes, AUTONAME/AUTOLABEL, and that step-local
+   LABEL statements leave the input data set labels unchanged. */
 data a;
   input g $ x;
   label x='X';

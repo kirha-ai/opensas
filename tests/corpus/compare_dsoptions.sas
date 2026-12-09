@@ -1,9 +1,9 @@
 /* PROC COMPARE data set options on BASE=/COMPARE= and the WHERE statement
-   (Procedures Guide, COMPARE, printed p.427). Both inputs are read through them:
-   &SYSINFO sees
-   the filtered data (label= sets the data set label), the data set summary
-   keeps the member's observation count, and _OBS_ of BASE/COMPARE rows and the
-   listed observation numbers stay physical. Invented data. */
+   (Procedures Guide, COMPARE, printed p.427). Both inputs are read through
+   them: &SYSINFO sees the filtered data (label= sets the data set label),
+   the data set summary keeps the member's observation count, and _OBS_ of
+   BASE/COMPARE rows and the listed observation numbers stay physical.
+   Invented data. */
 data items;
   length c $3;
   input x y c $;

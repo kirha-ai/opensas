@@ -4,8 +4,7 @@
    (data set label, variable attributes, variable-only bits, values compared
    unequal, extra observations of finished groups). ID … NOTSORTED mismatches
    report the same bits. NOSYNTAXCHECK keeps the later steps running;
-   the errors still make
-   the run exit 1. expect-rc: 1 */
+   the errors still make the run exit 1. expect-rc: 1 */
 options nosyntaxcheck;
 %macro cmp(tag, b, c, by=by x notsorted);
 data bb; do x=&b; y=x*10; output; end; run;

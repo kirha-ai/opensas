@@ -1,5 +1,5 @@
 /* GAP-sysinfometa: the sort record PROC SQL leaves on a table it creates, as
-   CONTENTS OUT= reports it. Checks the expected output values. */
+   CONTENTS OUT= reports it. */
 data a;
   input g $ x y;
   datalines;

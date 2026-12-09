@@ -1,10 +1,9 @@
 /* GAP-comparemore: &SYSINFO for BY groups found only in the comparison data
-   set. The procedure reads the
-   comparison data set only as far as the base BY groups lead it: a group it
-   passes over on the way to a later base group sets no bit, and groups left
-   after the base set 512 and 128 only when the last base group was matched or
-   the base is empty. The part of the comparison data set that is never read may
-   be out of order. */
+   set. The procedure reads the comparison data set only as far as the base
+   BY groups lead it: a group it passes over on the way to a later base
+   group sets no bit, and groups left after the base set 512 and 128 only
+   when the last base group was matched or the base is empty. The part of
+   the comparison data set that is never read may be out of order. */
 %macro cmp(tag, b, c, by=by x);
 data bb; do x=&b; if x ne . then do; y=x*10; output; end; end; run;
 data cc; do x=&c; if x ne . then do; y=x*10; output; end; end; run;
