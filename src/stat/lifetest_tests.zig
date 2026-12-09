@@ -626,15 +626,16 @@ test "STAT-LIFETEST-002 tied event rows in the listing and still-unsupported sha
 test "STAT-LIFETEST-002 time column decimals follow six significant digits of the largest time" {
     // SAS listings (corpus stat_lifetest_getting_started, _exposed_sex,
     // _display_magnitudes): largest time below 10 -> 5 decimals, [10, 100)
-    // -> 4, [100, 1000) -> 3, [1000, 10000) -> 2; larger or negative times
-    // have no listing and stay gaps.
+    // -> 4, [100, 1000) -> 3, [1000, 10000) -> 2, [10000, 100000) -> 1;
+    // larger or negative times have no listing and stay gaps.
     const cases = [_]struct { times: []const f64, want: ?usize }{
         .{ .times = &.{ 0, 1, 7 }, .want = 5 },
         .{ .times = &.{ 11, 76 }, .want = 4 },
         .{ .times = &.{ 156, 378 }, .want = 3 },
         .{ .times = &.{ 0, 99.5, 100 }, .want = 3 },
         .{ .times = &.{ 1100, 6100 }, .want = 2 },
-        .{ .times = &.{12000}, .want = null },
+        .{ .times = &.{12000}, .want = 1 },
+        .{ .times = &.{100000}, .want = null },
         .{ .times = &.{ -1, 3 }, .want = null },
     };
     for (cases) |c| {
@@ -1182,7 +1183,9 @@ test "GAP-lifetestlimits survival plot of WEIGHT with FREQ and STRATA, and of a 
     // Curve points of a SAS run (ODS OUTPUT SurvivalPlot= of this program).
     const wf = try drawn(&fx, "proc lifetest data=wf noprint; time t*c(1); strata g; weight w; freq f;");
     try expectEqual(@as(u8, 0), wf.rc);
-    try closeList(&.{ 0, 1, 2, 0.7, 4, 0.56667, 6, 0.46667, 8, 0.26667, 10, 0.26667, 12, 0, 0, 1, 1, 0.86111, 3, 0.76389, 5, 0.76389, 7, 0.49653, 9, 0.40104, 11, 0 }, try numbers(a, wf.svgs[0].bytes, "data-points"));
+    try closeList(&.{ 0, 1, 2, 0.7, 4, 0.56667, 6, 0.46667, 8, 0.26667, 12, 0, 0, 1, 1, 0.86111, 3, 0.76389, 7, 0.49653, 9, 0.40104, 11, 0 }, try numbers(a, wf.svgs[0].bytes, "data-points"));
+    try closeList(&.{ 10, 5 }, try numbers(a, wf.svgs[0].bytes, "data-x"));
+    try closeList(&.{ 0.26667, 0.76389 }, try numbers(a, wf.svgs[0].bytes, "data-y"));
     try expect(has(wf.svgs[0].bytes, "Adjusted Product-Limit Survival Estimates</title>"));
     // One STRATA level: the one-sample plot, filed under Stratum1, no legend.
     const one = try drawn(&fx, "proc lifetest data=wf(where=(g=0)) noprint; time t*c(1); strata g;");
