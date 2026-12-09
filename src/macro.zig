@@ -340,6 +340,16 @@ const State = struct {
     /// single quote does NOT mask `&` in the macro language, only in SAS
     /// statements.
     sq_masks_triggers: bool = true,
+    /// TRUE while the text being produced lands inside a "double-quoted" string
+    /// of an enclosing scan (a macro called as `title "%m";`): a quote that a
+    /// resolution leaves there is a character of that string, not an opening
+    /// quote (BUG-macrounbalancedquote). resolveText clears it — macro
+    /// statement text and function arguments are scanned on their own.
+    dq_outer: bool = false,
+    /// >0 while a quoting function (%STR/%QUOTE/%BQUOTE/%NRBQUOTE/%NRQUOTE)
+    /// resolves its argument: the quotes it yields are masked data, so a lone
+    /// one there is never unbalanced (BUG-macrounbalancedquote).
+    quoting_depth: usize = 0,
     /// A Session is a real user-facing run; the free `expand` is the CLI setup
     /// pass (junk diags) or a unit test. %PUT writes a plain log line straight
     /// to stderr only in a real run (GAP-macroputnote); everywhere else it
@@ -1271,7 +1281,9 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // works: `&&`→`&` then rescan until stable (BUG-macroindirect).
             var j = i;
             while (j < src.len and (src[j] == '&' or isNameChar(src[j]) or src[j] == '.')) j += 1;
-            try out.appendSlice(st.a, try resolveAmpRun(st, src[i..j]));
+            const val = try resolveAmpRun(st, src[i..j]);
+            if (!(quoteCheckApplies(st, in_dq) and try unbalancedResolution(st, val)))
+                try out.appendSlice(st.a, val);
             i = j;
         } else if (!in_dq and c == '%' and i + 1 < src.len and src[i + 1] == '*') {
             // `%* … ;` macro comment — skip to the terminating ';', emit nothing.
@@ -1281,7 +1293,14 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             while (e < src.len and src[e] != ';') e += 1;
             i = if (e < src.len) e + 1 else e;
         } else if (c == '%' and i + 1 < src.len and isNameStart(src[i + 1])) {
+            const mark = out.items.len;
+            const check = quoteCheckApplies(st, in_dq) and resultFnAt(src, i);
+            const saved_dq = st.dq_outer;
+            st.dq_outer = saved_dq or in_dq;
             i = try handlePercent(st, src, i, out);
+            st.dq_outer = saved_dq;
+            if (check and out.items.len >= mark and try unbalancedResolution(st, out.items[mark..]))
+                out.shrinkRetainingCapacity(mark);
         } else if (st.exec_fn != null and !in_dq and
             (c == 'r' or c == 'R' or c == 'q' or c == 'Q') and
             stmtBoundary(out.items) and
@@ -3461,10 +3480,13 @@ fn handleMask(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8),
         return pa.end;
     }
     const folded = try foldPctEscapes(st.a, pa.text);
-    const text = switch (mode) {
-        .resolve, .resolve_mask => try resolveText(st, folded),
+    st.quoting_depth += 1;
+    const text_r: Error![]const u8 = switch (mode) {
+        .resolve, .resolve_mask => resolveText(st, folded),
         .mask_only => folded,
     };
+    st.quoting_depth -= 1;
+    const text = try text_r;
     try out.appendSlice(st.a, switch (mode) {
         .resolve => try maskGroupA(st.a, text),
         .mask_only, .resolve_mask => try maskTriggers(st.a, text),
@@ -3869,6 +3891,42 @@ fn unpairedQuote(s: []const u8) bool {
         } else if (spanEnd(s, k)) |e| k = e;
     }
     return false;
+}
+
+/// Whether a resolution at this point of a scan is checked for a lone quote:
+/// not inside a "double-quoted" string (this scan's or an enclosing one's —
+/// `put "&q";` prints it's), and not inside a quoting function's argument.
+fn quoteCheckApplies(st: *const State, in_dq: bool) bool {
+    return !in_dq and !st.dq_outer and st.quoting_depth == 0;
+}
+
+/// True for `%word` calls whose result is resolved text (a macro function),
+/// as opposed to macro statements, macro invocations and %INCLUDE, whose
+/// output is source text the scan checks as it reads it.
+fn resultFnAt(src: []const u8, at: usize) bool {
+    var e = at + 1;
+    while (e < src.len and isNameChar(src[e])) e += 1;
+    const w = src[at + 1 .. e];
+    const fns = .{ "scan", "qscan", "substr", "qsubstr", "upcase", "qupcase", "lowcase", "qlowcase", "left", "qleft", "trim", "qtrim", "cmpres", "qcmpres", "sysfunc", "qsysfunc", "unquote", "sysget", "superq" };
+    inline for (fns) |f| if (eqi(w, f)) return true;
+    return false;
+}
+
+/// BUG-macrounbalancedquote: a macro-variable value or macro-function result
+/// that leaves a real quote without a partner (a CALL SYMPUT value `it's`,
+/// `%sysfunc(upcase(%superq(q)))`) opens a string in SAS, which reads on past
+/// the statement for the closing quote and swallows the program after it.
+/// That is never what the program means: report a loud ERROR (stopping the
+/// macro, as SAS does inside one) and the caller drops the resolved text.
+/// Quotes masked by a quoting function are sentinels and never count.
+/// ponytail: the check covers one resolved value at a time; a resolved quote
+/// meant to pair with a source quote or another value (`&open.text'`) errors
+/// too — quote such text with %STR(%') instead.
+fn unbalancedResolution(st: *State, text: []const u8) Error!bool {
+    if (!unpairedQuote(text)) return false;
+    try st.diags.macroErr(0, "Unbalanced quotation mark after macro resolution: {s} — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.", .{try unmaskTriggers(st.a, text)});
+    try stopMacro(st);
+    return true;
 }
 
 /// `parenArg` for %SYSFUNC source text, where quoted parentheses do not count.
@@ -5132,6 +5190,11 @@ fn resolveText(st: *State, text: []const u8) Error![]const u8 {
     const saved_mask = st.sq_masks_triggers;
     st.sq_masks_triggers = false;
     defer st.sq_masks_triggers = saved_mask;
+    // The quotes of the enclosing scan do not reach into this text: SAS scans
+    // a macro function's arguments for quotes even inside a "…" string.
+    const saved_dq = st.dq_outer;
+    st.dq_outer = false;
+    defer st.dq_outer = saved_dq;
     try process(st, text, &tmp);
     return st.a.dupe(u8, tmp.items);
 }
@@ -8152,7 +8215,54 @@ test "BUG-sysfuncescapedparen: escaped parens are data in %SYSFUNC; an unpaired 
     try std.testing.expect(std.mem.indexOf(u8, try d1.render(), "Unbalanced quotation mark") != null);
     // A quote masked by a quoting function and a paired quote are fine.
     var d2 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("IT'S", try expand(a, "%sysfunc(upcase(it%str(%')s))", &d2));
+    // (Inside a "…" string: the unquoted result's lone quote is data there.)
+    try std.testing.expectEqualStrings("\"IT'S\"", try expand(a, "\"%sysfunc(upcase(it%str(%')s))\"", &d2));
     try std.testing.expectEqualStrings("5", try expand(a, "%sysfunc(length(\"a'b\"))", &d2));
     try std.testing.expectEqualStrings("", try d2.render());
+}
+
+test "BUG-macrounbalancedquote: a lone quote left by macro resolution is a loud ERROR" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const S = struct {
+        /// Expands `src` with q holding the unquoted value `it's` (as CALL
+        /// SYMPUT stores it); `bad` says whether the ERROR is wanted.
+        fn run(al: std.mem.Allocator, src: []const u8, want: []const u8, bad: bool) !void {
+            var d = diag.Diagnostics.init(al);
+            functions.clearLetVars();
+            g_unresolved = .empty;
+            var st = State{ .a = al, .diags = &d };
+            try st.setVar("q", "it's");
+            var out: std.ArrayList(u8) = .empty;
+            try process(&st, src, &out);
+            try std.testing.expectEqualStrings(want, try unmaskTriggers(al, out.items));
+            const msg = std.mem.indexOf(u8, try d.render(), "Unbalanced quotation mark after macro resolution: ") != null;
+            try std.testing.expectEqual(bad, msg);
+            try std.testing.expectEqual(bad, d.hasErrors());
+        }
+    };
+    // Open code: the reference, an unquoted function result, %UNQUOTE, and a
+    // macro-function argument (even inside a "…" string) all fail loud and
+    // yield nothing.
+    try S.run(a, "y = &q;", "y = ;", true);
+    try S.run(a, "[%sysfunc(upcase(%superq(q)))]", "[]", true);
+    try S.run(a, "[%upcase(%superq(q))]", "[]", true);
+    try S.run(a, "[%unquote(%superq(q))]", "[]", true);
+    try S.run(a, "title \"%upcase(&q)\";", "title \"\";", true);
+    // Inside another string the quote is data: `put "&q";` prints it's.
+    try S.run(a, "put \"&q\";", "put \"it's\";", false);
+    try S.run(a, "title \"%sysfunc(upcase(%superq(q)))\";", "title \"IT'S\";", false);
+    // Masked by a quoting function (or a Q-form result): data, no error.
+    try S.run(a, "[%superq(q)][%bquote(&q)][%nrbquote(&q)][%qupcase(%superq(q))]", "[it's][it's][it's][IT'S]", false);
+    try S.run(a, "[%qsysfunc(upcase(%superq(q)))][%str(it%'s)]", "[IT'S][it's]", false);
+    // ponytail pinned: the check is per resolution, so a source quote that
+    // would pair with the resolved one does not rescue it.
+    try S.run(a, "[&q.']", "[']", true);
+    // Macro statements: %PUT text, a %LET value and a macro argument.
+    try S.run(a, "%let s=&q;[%superq(s)]", "[]", true);
+    try S.run(a, "%let s=%superq(q);[%superq(s)][&s]", "[it's][it's]", false);
+    try S.run(a, "%macro m(v); [%superq(v)] %mend;%m(&q)", " [] ", true);
+    // A macro called inside a "…" string: its resolved text is string data.
+    try S.run(a, "%macro n; &q %mend;title \"%n\";", "title \" it's \";", false);
 }
