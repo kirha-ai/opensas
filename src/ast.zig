@@ -193,6 +193,9 @@ pub const PutItem = union(enum) {
     // GAP-puttrailingat: a trailing `@` or `@@` — always the last item. The
     // output line stays open for the next PUT.
     hold,
+    // PUTLOG: always the first item. The line goes to the log even while a
+    // FILE statement is active.
+    to_log,
     variable: struct { name: []const u8, fmt: ?[]const u8 = null }, // a value, optional format (`put x 8.2`)
     literal: []const u8, // put a quoted string
     rel: isize, // `+n` / `+(-n)` — move the output column pointer relatively

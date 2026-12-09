@@ -28,6 +28,7 @@ const diag = @import("diag.zig");
 const lex = @import("lexer.zig"); // bindVars re-resolves &vars inside string tokens
 const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step table
 const eval = @import("eval.zig");
+const sas_io = @import("io.zig"); // %PUT wraps at the LINESIZE option
 const format = @import("format.zig"); // %sysfunc output-format apply + error suppression
 const sysfunc_args = @import("sysfunc_args.zig"); // %sysfunc argument types and expression evaluation
 const Pdv = @import("pdv.zig").Pdv;
@@ -2506,12 +2507,37 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     // Emitted BEFORE the line: SAS's word scanner warns when the resolution
     // fails, i.e. before the text is written.
     if (own_error) {
-        try writeLog(st, try unmaskTriggers(st.a, text), .plain);
+        try writeLog(st, try wrapPutText(st.a, try unmaskTriggers(st.a, text)), .plain);
     } else {
         try warnUnresolvedRaw(text, 0, st.diags);
-        try writeLog(st, try unmaskTriggers(st.a, text), .note);
+        try writeLog(st, try wrapPutText(st.a, try unmaskTriggers(st.a, text)), .note);
     }
     return if (k < src.len) k + 1 else k; // past the ';'
+}
+
+/// A %PUT line longer than LINESIZE (132 when unset, as for the DATA step PUT)
+/// continues on the next line: it breaks after the last blank within the first
+/// LINESIZE columns, the blank staying on the first line, or at column LINESIZE
+/// when the window holds no blank.
+fn wrapPutText(a: std.mem.Allocator, text: []const u8) Error![]const u8 {
+    const ls: usize = if (sas_io.global_linesize == 0) 132 else sas_io.global_linesize;
+    if (text.len <= ls) return text;
+    var out: std.ArrayList(u8) = .empty;
+    var rest = text;
+    while (rest.len > ls) {
+        var cut: usize = ls;
+        if (std.mem.lastIndexOfScalar(u8, rest[0..ls], ' ')) |i| {
+            cut = i + 1;
+        } else {
+            while (cut > 0 and rest[cut] & 0xc0 == 0x80) cut -= 1; // never inside a UTF-8 character
+            if (cut == 0) cut = ls;
+        }
+        try out.appendSlice(a, rest[0..cut]);
+        try out.append(a, '\n');
+        rest = rest[cut..];
+    }
+    try out.appendSlice(a, rest);
+    return out.items;
 }
 
 /// Write one %PUT or trace line. A real run (Session, plain_put) sends it to
@@ -8069,4 +8095,19 @@ test "STAT-COMMON-001: runtime identity reaches macro expansion and SYMGET" {
     try std.testing.expectEqualStrings(expected, (try functions.dispatch(&ev, "symget", &.{.{ .str = "SySvLoNg4" }})).str);
     try std.testing.expectEqualStrings("9.4", (try functions.dispatch(&ev, "symget", &.{.{ .str = "sysver" }})).str);
     try std.testing.expectEqualStrings("", try diags.render());
+}
+
+test "BUG-putfilemore: %PUT wraps at LINESIZE, after the last blank in the window" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    defer sas_io.global_linesize = 0;
+    sas_io.global_linesize = 80;
+    var d1 = diag.Diagnostics.init(a);
+    _ = try expand(a, "%put aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii;", &d1);
+    try std.testing.expectEqualStrings("NOTE: aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg \nhhhhhhhhhh iiiiiiiiii\n", try d1.render());
+    // no blank in the window: cut at the line size; the blank starts the next line
+    var d2 = diag.Diagnostics.init(a);
+    _ = try expand(a, "%put " ++ "a" ** 80 ++ " bbb;", &d2);
+    try std.testing.expectEqualStrings("NOTE: " ++ "a" ** 80 ++ "\n bbb\n", try d2.render());
 }

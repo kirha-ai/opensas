@@ -2015,8 +2015,9 @@ pub const Parser = struct {
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {
-        _ = self.p.advance(); // put
+        const is_putlog = eqi(self.p.advance().text, "putlog"); // put | putlog
         var items: std.ArrayList(ast.PutItem) = .empty;
+        if (is_putlog) try items.append(self.p.arena, .to_log);
         var cur_line: usize = 1; // notional PUT line, for `#n` (GAP-putcolptr)
         while (!self.p.check(.semicolon) and !self.p.check(.eof)) {
             const t = self.p.peek();

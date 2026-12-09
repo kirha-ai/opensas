@@ -1673,13 +1673,17 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                     .name => if (eqi(toks[i + 2].text, "max")) (if (is_ls) 256 else 32767) else if (eqi(toks[i + 2].text, "min")) (if (is_ls) 64 else 15) else null,
                     else => null,
                 } else null;
-                if (v) |n| {
+                // SAS 9.4 ranges: LINESIZE 64-256, PAGESIZE 15-32767; a value
+                // outside is an error and the option keeps its setting.
+                const lo: usize = if (is_ls) 64 else 15;
+                const hi: usize = if (is_ls) 256 else 32767;
+                if (v) |n| if (n >= lo and n <= hi) {
                     if (is_ls) sas.io.global_linesize = n else sas.io.global_pagesize = n;
                     i += 3;
-                } else {
-                    try diags.report(.err, t.line, "Invalid value for the {s} option.", .{if (is_ls) "LINESIZE" else "PAGESIZE"});
-                    return;
-                }
+                    continue;
+                };
+                try diags.report(.err, t.line, "Invalid value for the {s} option.", .{if (is_ls) "LINESIZE" else "PAGESIZE"});
+                return;
             } else if (eqi(t.text, "errors")) {
                 // `options errors=N;` (Language Reference: Concepts p.207):
                 // limits repeated data-error diagnostics, not data values or
@@ -7536,11 +7540,11 @@ test "GAP-listingwidth: LINESIZE=/PAGESIZE= captured (inert), garbage fails loud
         sas.io.global_pagesize = 0;
     }
     try expectRun(
-        "options linesize=40 pagesize=10;\ndata a; x=1; run;\nproc print data=a; run;\n",
+        "options linesize=64 pagesize=15;\ndata a; x=1; run;\nproc print data=a; run;\n",
         "Obs   x\n\n  1   1\n",
     );
-    try std.testing.expectEqual(@as(usize, 40), sas.io.global_linesize);
-    try std.testing.expectEqual(@as(usize, 10), sas.io.global_pagesize);
+    try std.testing.expectEqual(@as(usize, 64), sas.io.global_linesize);
+    try std.testing.expectEqual(@as(usize, 15), sas.io.global_pagesize);
     try expectRun("options nodate nonumber linesize=120 pagesize=max nostimer nofullstimer;\ndata _null_; put 'ready'; run;\n", "ready\n");
     try std.testing.expectEqual(@as(usize, 120), sas.io.global_linesize);
     try std.testing.expectEqual(@as(usize, 32767), sas.io.global_pagesize);
@@ -9544,7 +9548,7 @@ test "STAT-COMMON-004 PRINT panels preserve every column row and observation num
     var out: std.ArrayList(u8) = .empty;
     var d = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d,
-        "options linesize=50; data sample; input a b c d; datalines;\n11 22 33 44\n55 66 77 88\n;\nrun; proc print data=sample; format _numeric_ 20.; run;", null);
+        "options linesize=64; data sample; input a b c d; datalines;\n11 22 33 44\n55 66 77 88\n;\nrun; proc print data=sample; format _numeric_ 20.; run;", null);
     try std.testing.expect(!d.hasErrors());
     var actual = std.mem.tokenizeAny(u8, out.items, " \t\r\n");
     var expected = std.mem.tokenizeAny(u8, "Obs a b 1 11 22 2 55 66 Obs c d 1 33 44 2 77 88", " ");
@@ -9799,4 +9803,38 @@ test "STAT-FREQ-020 FREQ under allocation failure never yields a clean partial l
         try std.testing.expectEqualStrings(ref_out.items, out.items);
     }
     try std.testing.expect(loud > 0);
+}
+
+test "BUG-putfilemore: LINESIZE outside 64-256 and PAGESIZE outside 15-32767 are errors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    defer {
+        sas.io.global_linesize = 0;
+        sas.io.global_pagesize = 0;
+    }
+    sas.io.global_linesize = 0;
+    for ([_][]const u8{ "options linesize=63;", "options linesize=257;", "options pagesize=14;", "options ps=32768;" }) |src| {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        interpret(a, &out, &d, src, null) catch {};
+        try std.testing.expect(d.hasErrors());
+    }
+    try std.testing.expectEqual(@as(usize, 0), sas.io.global_linesize);
+    try expectRun("options linesize=64;\ndata _null_; put 'ok'; run;\n", "ok\n");
+    try expectRun("options linesize=256;\ndata _null_; put 'ok'; run;\n", "ok\n");
+}
+
+test "BUG-putfilemore: the _ERROR_=1 dump wraps at LINESIZE between items" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    defer sas.io.global_linesize = 0;
+    var out: std.ArrayList(u8) = .empty;
+    var d = sas.diag.Diagnostics.init(a);
+    try interpret(a, &out, &d,
+        "options linesize=80;\ndata _null_;\n length longname_aaaaaaaa longname_bbbbbbbb longname_cccccccc $20;\n" ++
+            " longname_aaaaaaaa='aaaaaaaaaaaaaaaaaaaa'; longname_bbbbbbbb='bbbbbbbbbbbbbbbbbbbb'; longname_cccccccc='cccccccccccccccccccc';\n _error_=1;\nrun;\n", null);
+    const log = try d.render();
+    try std.testing.expect(std.mem.indexOf(u8, log, "longname_bbbbbbbb=bbbbbbbbbbbbbbbbbbbb\nlongname_cccccccc=cccccccccccccccccccc _ERROR_=1 _N_=1\n") != null);
 }

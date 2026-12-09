@@ -1586,7 +1586,8 @@ pub const Executor = struct {
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output already went to the log via putBuf.
         if (self.file) |f| if (!f.print_log) if (self.io) |io_| {
-            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch {};
+            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch |e|
+                return self.diags.fail(error.ExecError, 0, "Cannot write to the external file {s}: {t}.", .{ f.path, e });
         };
     }
 
@@ -8146,7 +8147,23 @@ pub const Executor = struct {
         try b.append(self.arena, '\n');
     }
 
+    /// PUTLOG writes to the log even while a FILE statement is active: the
+    /// external-file destination and its column pointer are set aside for the
+    /// statement and restored afterwards.
     fn runPut(self: *Executor, items: []const ast.PutItem) Error!void {
+        if (items.len == 0 or items[0] != .to_log) return self.runPutBody(items);
+        const saved_file = self.file;
+        const saved_cursor = self.put_cursor;
+        self.file = null;
+        self.put_cursor = null;
+        defer {
+            self.file = saved_file;
+            self.put_cursor = saved_cursor;
+        }
+        return self.runPutBody(items);
+    }
+
+    fn runPutBody(self: *Executor, items: []const ast.PutItem) Error!void {
         // GAP-puttrailingat: continuing a held line, the previous statement's
         // last item spaces this one as if both were in one statement
         // (`put x @; put y;` writes `1 2`).
@@ -8185,6 +8202,7 @@ pub const Executor = struct {
         const dlm_on = self.file != null and self.file.?.dlm != null;
         for (items) |item| {
             switch (item) {
+                .to_log => {},
                 // GAP-puttrailingat: the parser guarantees this is the last item.
                 .hold => {
                     self.put_held = self.putBuf();
@@ -8313,6 +8331,16 @@ pub const Executor = struct {
                         // (BUG-putall-char).
                     } else if (specialPutList(v.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
+                    } else if (eqi(v.name, "_infile_") and v.fmt == null) {
+                        // The input record is written exactly as read: no
+                        // trailing separator blank, and an empty record adds
+                        // nothing.
+                        if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
+                        const rec = (self.pdv.get(v.name) orelse Value.missing);
+                        if (rec == .str and rec.str.len > 0) try self.putWriteSlice(rec.str);
+                        self.put_sep = null;
+                        need_space = true;
+                        owe_blank = false;
                     } else {
                         const pa = peelAlign(v.fmt);
                         // GAP-putcolonformat: `put x : fmt.` is MODIFIED LIST
@@ -8497,7 +8525,9 @@ pub const Executor = struct {
             defer self.put_unit = null;
             try self.putWriteSlice(v.name);
             try self.putWriteByte('=');
-            try self.appendValue(v.value);
+            // A never-assigned character variable holds no bytes yet lists as
+            // the one blank a blank value does.
+            if (v.value == .str and v.value.str.len == 0) try self.putWriteByte(' ') else try self.appendValue(v.value);
         }
         try self.putWriteSlice(unit.items);
         need_space.* = true;
@@ -8538,7 +8568,7 @@ pub const Executor = struct {
     /// The line length PUT wraps at, or null for no limit. SAS 9.4: the log
     /// and FILE PRINT use the LINESIZE system option; an external file uses its
     /// LRECL (FILE or FILENAME, default 32767) and ignores LINESIZE. The
-    /// `_ERROR_` dump is a diagnostic: not wrapped.
+    /// `_ERROR_` dump is log output and wraps at LINESIZE.
     /// With no OPTIONS LINESIZE= the log and FILE PRINT wrap at 132, the batch
     /// default (D-036; opensas models batch SAS, D-024). The SAS 9.4 manuals
     /// available here (Statements Reference, FILE LINESIZE=; Concepts, LINESIZE=
@@ -8546,8 +8576,7 @@ pub const Executor = struct {
     /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
     /// ponytail: 132 is a constant, not a per-run-mode table.
     fn putLineSize(self: *Executor) ?usize {
-        if (self.put_redirect != null) return null;
-        if (self.file) |f| if (!f.print_log) return f.lrecl orelse 32767;
+        if (self.put_redirect == null) if (self.file) |f| if (!f.print_log) return f.lrecl orelse 32767;
         return if (io.global_linesize == 0) 132 else io.global_linesize;
     }
 
