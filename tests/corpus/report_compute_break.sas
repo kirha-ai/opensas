@@ -1,11 +1,8 @@
 /* compute-at-break: a COMPUTED column filled ON each BREAK/RBREAK SUMMARIZE row
    by a `compute after` block, evaluated over that row's AGGREGATED (summed)
-   values — pct = revenue / units. The break subtotal (reg) and the grand total
-   (rbreak) each show pct computed from their own summed revenue/units; the GROUP
-   detail rows leave pct blank (only compute-after drives it).
-     E subtotal: units=5, revenue=25 -> pct=5
-     W subtotal: units=5, revenue=45 -> pct=9
-     grand:      units=10, revenue=70 -> pct=7  */
+   values. A bare analysis column is MISSING inside a compute block (its
+   statistic is only reachable as revenue.sum), so pct = revenue / units is
+   missing on the subtotal and grand-total rows as well as on the GROUP rows. */
 data sales;
   input reg $ prod $ units revenue;
   datalines;
