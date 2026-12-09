@@ -152,6 +152,12 @@ pub const Evaluator = struct {
     /// live PDV here (GH#48). The parser folds `{lo:hi}` subscripts to 1-based
     /// offsets at parse time (ARRAY-lobound), so the span checked is always 1..N.
     fn evalArrayRef(self: *Evaluator, ar: ast.ArrayRef) Error!Value {
+        return self.pdv.get(try self.arrayElemName(ar)) orelse Value.missing;
+    }
+
+    /// The backing variable NAME of an array element reference: evaluates the
+    /// subscript once and range-checks it (an out-of-range subscript aborts).
+    fn arrayElemName(self: *Evaluator, ar: ast.ArrayRef) Error![]const u8 {
         const elements = if (ar.special) |k| try specialArrayMembers(self.arena, self.pdv, ar.name, k) else ar.elements;
         const x = try self.toNum(try self.eval(ar.index));
         // Compare against bounds as a float first: a huge/negative subscript may
@@ -163,7 +169,7 @@ pub const Evaluator = struct {
         if (std.math.isNan(x) or xf < 1 or xf > @as(f64, @floatFromInt(elements.len)))
             return self.subscriptOor(xf, ar.name, ar.line);
         const i: i64 = @intFromFloat(xf);
-        return self.pdv.get(elements[@intCast(i - 1)]) orelse Value.missing;
+        return elements[@intCast(i - 1)];
     }
 
     /// BUG-arrayoorerror: SAS 9.4 treats an out-of-range array subscript as an
@@ -500,6 +506,14 @@ pub const Evaluator = struct {
                     }
                 }
             };
+            // BUG-substrpadded: the SOURCE of SUBSTR / SUBSTRN is the variable's
+            // full declared width, trailing blanks included — `length c $10;
+            // c='ab'; substr(c,1,3)` is valid in SAS ('ab '), and its position and
+            // length checks run against 10, not the 2 stored bytes.
+            if (ai == 0 and (std.ascii.eqlIgnoreCase(c.name, "substr") or std.ascii.eqlIgnoreCase(c.name, "substrn"))) {
+                try argv.append(self.arena, try self.evalPadded(arg));
+                continue;
+            }
             try argv.append(self.arena, try self.eval(arg));
         }
         if (self.call_fn) |f| {
@@ -628,6 +642,32 @@ pub const Evaluator = struct {
     /// padding is needed here, never truncation. ponytail: array ELEMENTS of a
     /// char array arrive as `.array_ref` (value only) and stay unpadded —
     /// resolve-and-pad them too if a fixture ever needs it.
+    /// BUG-substrpadded: the value of a bare char VARIABLE or ARRAY ELEMENT read
+    /// padded to its declared length — what SAS's fixed-width storage hands a
+    /// function. Anything else (literal, computed expression, numeric, a var
+    /// with no declared length) evaluates unchanged.
+    fn evalPadded(self: *Evaluator, e: *const ast.Expr) Error!Value {
+        const name, const v = switch (e.*) {
+            .variable => |n| .{ n, try self.evalVariable(n) },
+            .array_ref => |ar| blk: {
+                const n = try self.arrayElemName(ar);
+                break :blk .{ n, self.pdv.get(n) orelse Value.missing };
+            },
+            else => return self.eval(e),
+        };
+        const s = switch (v) {
+            .str => |s| s,
+            .num => return v,
+        };
+        const i = self.pdv.indexOf(name) orelse return v;
+        const vr = self.pdv.vars.items[i];
+        if (vr.type != .char or vr.len == 0 or s.len >= vr.len) return v;
+        const out = try self.arena.alloc(u8, vr.len);
+        @memcpy(out[0..s.len], s);
+        @memset(out[s.len..], ' ');
+        return .{ .str = out };
+    }
+
     fn concatStr(self: *Evaluator, e: *const ast.Expr, v: Value) Error![]const u8 {
         const s = try self.toStr(v);
         if (e.* != .variable) return s;

@@ -1224,17 +1224,16 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
     const s = try toStr(ev, args[0]);
     const posf = toNum(args[1]);
     if (isMiss(posf)) return .{ .str = "" };
-    // SAS 9.4: a NONPOSITIVE position is INVALID for SUBSTR (read) — it logs a NOTE
-    // that the 2nd argument is invalid and returns the WHOLE remainder from the
-    // (clamped) start to the end, IGNORING length. This is deliberately UNLIKE
-    // SUBSTRN, which begins at char 1 with the length reduced (SAS 9.4 functions
-    // ref, SUBSTRN comparison table, p.1535). Was: clamp start→1 but keep length →
-    // 'he' instead of 'hello' (SUBSTR-posclamp, silent-wrong). MISC-fnseterror:
-    // SAS also sets _ERROR_=1 alongside the NOTE.
+    // A NONPOSITIVE position is INVALID for SUBSTR (read): NOTE naming the 2nd
+    // argument, _ERROR_=1 (MISC-fnseterror) and a BLANK result, length ignored —
+    // the same outcome as a position past the end below. Live SAS 9.4 returns
+    // blank for `substr('hello',0)`, `substr('hello',0,2)` and
+    // `substr('hello',-1,3)` alike. SUBSTRN differs: it starts at char 1 with the
+    // length reduced, silently.
     if (posf < 1) {
         note(ev, "Invalid second argument to function SUBSTR.", .{});
         try ev.setError();
-        return .{ .str = s };
+        return .{ .str = "" };
     }
     // Compare against string bounds as floats first — pos may be huge and not fit
     // i64, so guard before @intFromFloat (which panics on overflow).
@@ -5733,10 +5732,10 @@ test "MISC-fnseterror: invalid function argument sets _ERROR_=1 via the PDV (NOT
     h.prime();
     var e = h.ev();
 
-    // SUBSTR nonpositive position → NOTE + _ERROR_=1, value still the remainder.
+    // SUBSTR nonpositive position → NOTE + _ERROR_=1, blank value (BUG-substrpadded).
     try h.pdv.set("_error_", .{ .num = 0 });
     const r1 = try dispatch(&e, "substr", &.{ strV("hello"), numV(0), numV(2) });
-    try t.expectEqualStrings("hello", r1.str);
+    try t.expectEqualStrings("", r1.str);
     try t.expectEqual(@as(f64, 1), h.pdv.get("_error_").?.num);
     try t.expectEqual(@as(usize, 1), h.diags.count());
     try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "Invalid second argument to function SUBSTR") != null);
@@ -6622,7 +6621,7 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     // guards: absurd pos/len must clamp, not panic on @intFromFloat overflow
     try t.expectEqualStrings("", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(1e19) })).str);
     try t.expectEqualStrings("abcde", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(1), numV(1e19) })).str);
-    try t.expectEqualStrings("abcde", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(-1e19) })).str);
+    try t.expectEqualStrings("", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(-1e19) })).str); // pos<1 → blank
     try t.expectEqual(@as(f64, 3), (try dispatch(&e, "index", &.{ strV("abcde"), strV("cd") })).num);
     try t.expectEqual(@as(f64, 0), (try dispatch(&e, "index", &.{ strV("abcde"), strV("zz") })).num);
 

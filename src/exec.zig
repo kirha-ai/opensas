@@ -7138,33 +7138,42 @@ pub const Executor = struct {
     /// past the string, or a non-positive pos/len, is a no-op (as SAS, with a NOTE).
     fn runSubstrAssign(self: *Executor, sa: ast.SubstrAssign) Error!void {
         var cur = self.curText(sa.target);
-        // An OMITTED-length SUBSTR lvalue spans to the target's DECLARED width, so
-        // the splice window reaches the declared end (SAS) — pad the working copy to
-        // `vr.len` first (BUG-substrlvalue-declared). Was: window limited to the
-        // current (trimmed) length, so `substr(t $5, 2)='XXXX'` wrote only 1 char →
-        // `aX` instead of `aXXXX` (data loss). An EXPLICIT length is untouched; a var
-        // with no declared LENGTH (len==0) keeps current behavior. ponytail: local to
-        // this path — global fixed-width char storage is the deferred EPIC-charfixedwidth.
-        if (sa.len == null) {
-            const declared = if (self.pdv.indexOf(sa.target)) |ix| self.pdv.vars.items[ix].len else 0;
-            if (declared > cur.len) {
-                const padded = try self.arena.alloc(u8, declared);
-                @memcpy(padded[0..cur.len], cur);
-                @memset(padded[cur.len..], ' ');
-                cur = padded;
-            }
+        const stored_len = cur.len;
+        // The SUBSTR lvalue works on the target's DECLARED width, trailing blanks
+        // included: the working copy is padded to `vr.len` so an omitted length
+        // spans to the declared end (BUG-substrlvalue-declared) and a position or
+        // length inside the declared width but past the stored bytes is valid
+        // (BUG-substrpadded: `length c $6; c='ab'; substr(c,5,1)='X'` → 'ab  X').
+        // A var with no declared LENGTH (len==0) uses its current value's width.
+        // ponytail: local to this path — global fixed-width char storage is the
+        // deferred EPIC-charfixedwidth.
+        const declared = if (self.pdv.indexOf(sa.target)) |ix| self.pdv.vars.items[ix].len else 0;
+        if (declared > cur.len) {
+            const padded = try self.arena.alloc(u8, declared);
+            @memcpy(padded[0..cur.len], cur);
+            @memset(padded[cur.len..], ' ');
+            cur = padded;
         }
+        // An invalid position or length leaves the target UNCHANGED and is
+        // diagnosed like the read form: NOTE naming the argument + _ERROR_=1.
+        // Position: missing, < 1, or past the declared width. Length: missing,
+        // <= 0, or running past the declared width (an exact fit is valid).
         const pf = toF64(try self.ev.eval(sa.pos));
-        if (std.math.isNan(pf) or pf < 1) return;
-        const p0 = @as(usize, @intFromFloat(@floor(pf))) - 1; // 0-based start
-        if (p0 >= cur.len) {
-            self.diags.note(0, "SUBSTR: position past the value of {s} — assignment ignored", .{sa.target}) catch {};
+        if (std.math.isNan(pf) or pf < 1 or pf > @as(f64, @floatFromInt(cur.len))) {
+            self.diags.note(0, "Invalid second argument to function SUBSTR.", .{}) catch {};
+            try self.ev.setError();
             return;
         }
+        const p0 = @as(usize, @intFromFloat(@floor(pf))) - 1; // 0-based start
         const avail = cur.len - p0; // can't extend the string
         const n: usize = if (sa.len) |le| blk: {
             const lf = toF64(try self.ev.eval(le));
-            break :blk if (std.math.isNan(lf) or lf < 0) avail else @min(@as(usize, @intFromFloat(@floor(lf))), avail);
+            if (std.math.isNan(lf) or lf < 1 or @floor(lf) > @as(f64, @floatFromInt(avail))) {
+                self.diags.note(0, "Invalid third argument to function SUBSTR.", .{}) catch {};
+                try self.ev.setError();
+                return;
+            }
+            break :blk @intFromFloat(@floor(lf));
         } else avail;
         // the replacement text (char RHS; a numeric RHS is rendered compactly)
         const repl = switch (try self.ev.eval(sa.value)) {
@@ -7176,9 +7185,13 @@ pub const Executor = struct {
         try buf.appendSlice(self.arena, cur[0..p0]);
         try buf.appendSlice(self.arena, w);
         try buf.appendSlice(self.arena, cur[p0 + w.len ..]);
-        try self.pdv.set(sa.target, .{ .str = buf.items });
+        // Drop the padding blanks added above again (storage stays unpadded);
+        // blanks the value already held are kept.
+        const keep = @max(stored_len, std.mem.trimEnd(u8, buf.items, " ").len);
+        const out = buf.items[0..@min(keep, buf.items.len)];
+        try self.pdv.set(sa.target, .{ .str = out });
         // `substr(_infile_,…) =` edits the held record too (BUG-infilevarnoop).
-        if (eqi(sa.target, "_infile_")) self.writeInfileBuffer(buf.items);
+        if (eqi(sa.target, "_infile_")) self.writeInfileBuffer(out);
     }
 
     // ── hash objects ─────────────────────────────────────────────────────

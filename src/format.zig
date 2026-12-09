@@ -1937,7 +1937,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         if (eqi(spec.name, "quote")) {
             var q: std.ArrayList(u8) = .empty;
             try q.append(arena, '"');
-            for (raw) |c| {
+            // $QUOTE drops the value's trailing blanks (a $10 variable holding
+            // 'ab' renders "ab"); leading blanks stay inside the quotes.
+            for (std.mem.trimEnd(u8, raw, " ")) |c| {
                 if (c == '"') try q.append(arena, '"');
                 try q.append(arena, c);
             }
