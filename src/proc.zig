@@ -7505,6 +7505,11 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
             }
         }
     }
+    // A BASE= variable DATA= does not supply takes missing values, with a
+    // warning (SAS 9.4: "Variable y was not found on DATA file.").
+    for (base.columns.items, 0..) |bc, k| if (seen[k] != null and map[k] == null) {
+        diags.warn(ln, "Variable {s} was not found on DATA file.", .{bc.name}) catch {};
+    };
     for (data.columns.items) |dc| if (!for (seen) |nm| {
         if (nm != null and eqi(nm.?, dc.name)) break true;
     } else false) {
@@ -7715,7 +7720,7 @@ fn appendBaseView(arena: std.mem.Allocator, diags: *diag.Diagnostics, base: *con
 /// data set options on both sides (Procedures Guide, APPEND, printed p.110:
 /// "You can use data set options with the BASE= and DATA= options"), then the
 /// row append. `wstmt` is the WHERE statement, which restricts DATA= only.
-fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args: AppendArgs, wstmt: ?[]const Token, ln: usize) diag.Error!void {
+fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args: AppendArgs, wstmt: ?[]const Token, attrs: AppendAttrs, ln: usize) diag.Error!void {
     const arena = cx.arena;
     const diags = cx.diags;
     var i: usize = 0;
@@ -7756,7 +7761,125 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
         try applyBaseOptions(arena, diags, src, args.base_opts);
     }
     const base = try appendTarget(cx, bn, src);
+    try applyAppendAttrs(diags, base, attrs, ln);
     try appendRows(cx, proc, bn, base, null, src, args.force, ln);
+}
+
+/// The FORMAT and LABEL statements of a PROC APPEND step. SAS 9.4 applies them
+/// only when the step CREATES BASE=; an existing BASE= keeps its attributes.
+const AppendAttrs = struct {
+    fmt_names: []const []const u8 = &.{},
+    fmt_specs: []const ?[]const u8 = &.{}, // null = remove the format
+    lbl_names: []const []const u8 = &.{},
+    lbl_texts: []const []const u8 = &.{},
+};
+
+/// Read the statements after the PROC APPEND header: WHERE (handled by
+/// whereStmtToks), FORMAT, LABEL and the global statements legal mid-step.
+/// Anything else is an error, never a silent skip.
+fn appendStmtAttrs(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token) diag.Error!AppendAttrs {
+    var fnames: std.ArrayList([]const u8) = .empty;
+    var fspecs: std.ArrayList(?[]const u8) = .empty;
+    var lnames: std.ArrayList([]const u8) = .empty;
+    var ltexts: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < toks.len and toks[i].tag != .semicolon) i += 1; // the header
+    while (i < toks.len and toks[i].tag != .eof) {
+        if (toks[i].tag == .semicolon) {
+            i += 1;
+            continue;
+        }
+        const kw = toks[i];
+        var j = i;
+        while (j < toks.len and toks[j].tag != .semicolon and toks[j].tag != .eof) j += 1;
+        const stmt = toks[i..j];
+        i = j;
+        if (tkKw(kw, "run") or tkKw(kw, "quit")) break;
+        if (tkKw(kw, "where") or (kw.tag == .name and @import("parser.zig").isMidStepSkippable(kw.text))) continue;
+        if (tkKw(kw, "label")) {
+            var k: usize = 1;
+            while (k < stmt.len) {
+                if (stmt[k].tag == .name and atTag(stmt, k + 1, .eq) and atTag(stmt, k + 2, .string)) {
+                    try lnames.append(arena, stmt[k].text);
+                    try ltexts.append(arena, stmt[k + 2].text);
+                    k += 3;
+                } else return diags.fail(error.ParseError, stmt[k].line, "PROC APPEND: LABEL statement: expected variable='label'", .{});
+            }
+        } else if (tkKw(kw, "format")) {
+            // `format v1 v2 fmt1 v3 fmt2 …;` — a format applies to every variable
+            // named since the previous one; trailing variables lose their format.
+            var pending: std.ArrayList([]const u8) = .empty;
+            var k: usize = 1;
+            while (k < stmt.len) {
+                if (try appendFmtSpec(arena, stmt, &k)) |spec| {
+                    const named = try namedWd(arena, spec);
+                    for (pending.items) |vn| {
+                        try fnames.append(arena, vn);
+                        try fspecs.append(arena, named);
+                    }
+                    pending.clearRetainingCapacity();
+                } else if (stmt[k].tag == .name) {
+                    try pending.append(arena, stmt[k].text);
+                    k += 1;
+                } else return diags.fail(error.ParseError, stmt[k].line, "PROC APPEND: unexpected token in FORMAT statement", .{});
+            }
+            for (pending.items) |vn| {
+                try fnames.append(arena, vn);
+                try fspecs.append(arena, null);
+            }
+        } else return diags.fail(error.ParseError, kw.line, "PROC APPEND: statement {s} is not supported", .{kw.text});
+    }
+    return .{ .fmt_names = fnames.items, .fmt_specs = fspecs.items, .lbl_names = lnames.items, .lbl_texts = ltexts.items };
+}
+
+/// A format spec at stmt[k] (`$char8.`, `5.2`, `date9.`, `dollar8.2`), advancing
+/// `k` past it; null when stmt[k] is a variable name.
+fn appendFmtSpec(arena: std.mem.Allocator, stmt: []const Token, k: *usize) !?[]const u8 {
+    var j = k.*;
+    var buf: std.ArrayList(u8) = .empty;
+    if (atTag(stmt, j, .dollar)) {
+        try buf.append(arena, '$');
+        j += 1;
+    }
+    if (atTag(stmt, j, .name)) {
+        const name_is_fmt = atTag(stmt, j + 1, .dot) or (atTag(stmt, j + 1, .number) and stmt[j + 1].text.len > 0 and stmt[j + 1].text[0] == '.');
+        if (buf.items.len == 0 and !name_is_fmt) return null;
+        try buf.appendSlice(arena, stmt[j].text);
+        j += 1;
+    }
+    if (atTag(stmt, j, .number)) {
+        try buf.appendSlice(arena, stmt[j].text);
+        j += 1;
+    }
+    if (atTag(stmt, j, .dot)) {
+        try buf.append(arena, '.');
+        j += 1;
+    }
+    if (buf.items.len == 0) return null;
+    k.* = j;
+    return buf.items;
+}
+
+/// Apply the step's FORMAT/LABEL statements to a BASE= the step just created.
+fn applyAppendAttrs(diags: *diag.Diagnostics, base: *Dataset, attrs: AppendAttrs, ln: usize) diag.Error!void {
+    for (attrs.fmt_names, attrs.fmt_specs) |nm, spec| {
+        const ix = base.indexOf(nm) orelse
+            return diags.fail(error.ExecError, ln, "PROC APPEND: FORMAT variable {s} is not in the data set", .{nm});
+        if (spec) |sp| {
+            const col_char = base.columns.items[ix].type == .char;
+            if (col_char != format.specIsChar(sp)) {
+                if (col_char)
+                    return diags.fail(error.ExecError, ln, "The numeric format {s} cannot be used with character variable {s}.", .{ sp, nm });
+                return diags.fail(error.ExecError, ln, "The character format {s} cannot be used with numeric variable {s}.", .{ sp, nm });
+            }
+        }
+        base.columns.items[ix].format = spec;
+    }
+    for (attrs.lbl_names, attrs.lbl_texts) |nm, txt| {
+        if (base.indexOf(nm) == null)
+            return diags.fail(error.ExecError, ln, "PROC APPEND: LABEL variable {s} is not in the data set", .{nm});
+        base.setLabel(nm, txt);
+    }
 }
 
 /// PROC APPEND BASE=b DATA=d [FORCE]; — add DATA='s rows to BASE= IN PLACE; the
@@ -7780,7 +7903,8 @@ pub fn runAppend(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const raw = if (args.data) |dn| lib.find(dn) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: DATA= dataset {s} not found", .{dn}) else lastDataset(lib) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: no DATA= dataset to append", .{});
-    try appendRun(cx, "PROC APPEND", bn, raw, args, try whereStmtToks(arena, toks), toks[1].line);
+    const attrs = try appendStmtAttrs(arena, diags, toks);
+    try appendRun(cx, "PROC APPEND", bn, raw, args, try whereStmtToks(arena, toks), attrs, toks[1].line);
 }
 
 /// GAP-sysinfometa: PROC DATASETS MODIFY stores a nameless numeric `w.d`
@@ -7829,6 +7953,38 @@ fn dsDeleteNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, line_no:
     const lref = try std.ascii.allocUpperString(arena, if (dot) |d| member[0..d] else libname orelse "WORK");
     const mem = try std.ascii.allocUpperString(arena, if (dot) |d| member[d + 1 ..] else member);
     try diags.note(line_no, "The file {s}.{s}{s} (memtype=DATA) was not found, but appears on a DELETE statement.", .{ lref, mem, suffix });
+}
+
+/// The WHERE statement (last one wins) between PROC DATASETS statement index
+/// `from` and the end of its RUN group, as `where=(…)` option tokens, and
+/// whether that stretch holds another APPEND.
+fn dsAppendWhere(arena: std.mem.Allocator, toks: []const Token, from: usize) !struct { where: ?[]const Token, other_append: bool } {
+    var i = from;
+    var where: ?[]const Token = null;
+    var other = false;
+    while (i < toks.len and toks[i].tag != .eof) {
+        var j = i;
+        while (j < toks.len and toks[j].tag != .semicolon and toks[j].tag != .eof) j += 1;
+        const stmt = toks[i..j];
+        i = if (j < toks.len and toks[j].tag == .semicolon) j + 1 else j;
+        if (stmt.len == 0) continue;
+        if (tkKw(stmt[0], "run") or tkKw(stmt[0], "quit")) break;
+        if (tkKw(stmt[0], "append")) other = true;
+        if (tkKw(stmt[0], "where")) {
+            if (stmt.len == 1) {
+                where = null; // a bare WHERE cancels
+                continue;
+            }
+            const out = try arena.alloc(Token, stmt.len - 1 + 4);
+            out[0] = .{ .tag = .name, .text = "where" };
+            out[1] = .{ .tag = .eq };
+            out[2] = .{ .tag = .lparen };
+            @memcpy(out[3 .. 3 + stmt.len - 1], stmt[1..]);
+            out[out.len - 1] = .{ .tag = .rparen };
+            where = out;
+        }
+    }
+    return .{ .where = where, .other_append = other };
 }
 
 pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
@@ -7911,6 +8067,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     }
 
     var cur: ?*Dataset = null; // the MODIFY target, if any
+    var append_in_group = false; // an APPEND ran earlier in this RUN group
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "quit")) break;
         // slice this sub-statement up to its ';'
@@ -7921,7 +8078,10 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         if (stmt.len == 0) continue;
         const kw = stmt[0];
 
-        if (tkKw(kw, "run")) {
+        if (tkKw(kw, "where") and append_in_group) {
+            // consumed by the APPEND before it in this RUN group (dsAppendWhere)
+        } else if (tkKw(kw, "run")) {
+            append_in_group = false;
             cur = null; // RUN commits a batch; MODIFY context ends
         } else if (tkKw(kw, "modify")) {
             cur = if (stmt.len >= 2 and stmt[1].tag == .name) lib.find(try dsQualify(arena, libname, stmt[1].text)) else null;
@@ -8010,8 +8170,17 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             const dn = try dsQualify(arena, libname, args.data.?);
             const d = lib.find(dn) orelse
                 return diags.fail(error.ExecError, stmt[0].line, "PROC DATASETS: APPEND DATA= dataset {s} not found", .{dn});
+            // A WHERE statement later in the same RUN group filters DATA= (SAS
+            // 9.4 run). With a second APPEND in that group which one it filters
+            // is not established: fail loud.
+            const ws = try dsAppendWhere(arena, toks, i);
+            if (ws.where != null and ws.other_append) {
+                unsupported("PROC DATASETS: WHERE in a RUN group with more than one APPEND");
+                continue;
+            }
             // BASE= absent → SAS auto-creates it as a copy of DATA= (BUG-datasetschange F3).
-            try appendRun(cx, "PROC DATASETS", bn, d, args, null, stmt[0].line);
+            try appendRun(cx, "PROC DATASETS", bn, d, args, ws.where, .{}, stmt[0].line);
+            append_in_group = true;
         } else if (tkKw(kw, "rename") or tkKw(kw, "format") or tkKw(kw, "informat") or tkKw(kw, "label")) {
             const ds = cur orelse {
                 unsupported("PROC DATASETS: attribute statement outside MODIFY");
@@ -12597,6 +12766,53 @@ test "PROC APPEND data set options on DATA= and BASE= (GAP-appenddsoptions)" {
         try t.expectEqualStrings(case[1], diags.list.items[diags.list.items.len - 1].message);
         try t.expectEqual(@as(usize, 3), lib.find("b").?.rows.items.len); // nothing appended
     }
+}
+
+test "PROC APPEND FORMAT/LABEL on a new BASE=, missing-variable warning, DATASETS WHERE (GAP-appendmore)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "d");
+    _ = try d.addColumn("x", .num);
+    _ = try d.addColumn("c", .char);
+    try d.appendRow(&.{ numV(1), .{ .str = "z" } });
+    try d.appendRow(&.{ numV(2), .{ .str = "y" } });
+    try lib.put("d", d);
+    var diags = diag.Diagnostics.init(a);
+    const cx: ProcCtx = .{ .arena = a, .lib = &lib, .diags = &diags };
+    // a new BASE= takes the step's FORMAT and LABEL statements…
+    try runAppend(cx, try lex.tokenize(a, "proc append base=n data=d; format x 5.2; label x='Ex'; run;", &diags));
+    const n = lib.find("n").?;
+    try t.expectEqualStrings("F5.2", n.columns.items[0].format.?);
+    try t.expectEqualStrings("Ex", n.columns.items[0].label.?);
+    // …an existing one keeps its attributes
+    try runAppend(cx, try lex.tokenize(a, "proc append base=n data=d; format x 6.1; label x='Other'; run;", &diags));
+    try t.expectEqualStrings("F5.2", n.columns.items[0].format.?);
+    try t.expectEqualStrings("Ex", n.columns.items[0].label.?);
+    try t.expectEqual(@as(usize, 4), n.rows.items.len);
+    // a BASE= variable DATA= lacks takes missing values with SAS's warning
+    const yb = try a.create(Dataset);
+    yb.* = Dataset.init(a, "yb");
+    _ = try yb.addColumn("x", .num);
+    _ = try yb.addColumn("c", .char);
+    _ = try yb.addColumn("y", .num);
+    try yb.appendRow(&.{ numV(9), .{ .str = "q" }, numV(5) });
+    try lib.put("yb", yb);
+    try runAppend(cx, try lex.tokenize(a, "proc append base=yb data=d; run;", &diags));
+    try t.expectEqual(@as(usize, 3), yb.rows.items.len);
+    try t.expectEqualStrings("Variable y was not found on DATA file.", diags.list.items[diags.list.items.len - 1].message);
+    // an unknown statement is an error, not a silent skip
+    try t.expect(std.meta.isError(runAppend(cx, try lex.tokenize(a, "proc append base=n data=d; zork x; run;", &diags))));
+    // PROC DATASETS: a WHERE after APPEND in its RUN group filters DATA=
+    var out: std.ArrayList(u8) = .empty;
+    try runDatasets(cx, &out, try lex.tokenize(a, "proc datasets lib=work nolist; append base=w data=d; where c='z'; quit;", &diags));
+    try t.expectEqual(@as(usize, 1), lib.find("w").?.rows.items.len);
+    // two APPENDs with a WHERE in one RUN group: which one it filters is not established
+    g_test_last_unsup = "";
+    try runDatasets(cx, &out, try lex.tokenize(a, "proc datasets lib=work nolist; append base=w2 data=d; append base=w3 data=d; where c='z'; quit;", &diags));
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "more than one APPEND") != null);
 }
 
 test "PROC COMPARE data set options: loud where not established or invalid (GAP-comparedsoptions)" {
