@@ -6372,6 +6372,16 @@ pub const Executor = struct {
                 }
             }
         }
+        // CALL SLEEP(n <, unit>): suspends the step for n units of `unit`
+        // seconds (0.001 by default). It changes no variable.
+        // ponytail: like the SLEEP function, a batch run does not actually
+        // suspend, so DATETIME() read around it shows no elapsed time.
+        if (eqi(c.name, "sleep")) {
+            if (c.args.len < 1 or c.args.len > 2)
+                return self.diags.fail(error.ExecError, 0, "CALL SLEEP requires 1 or 2 arguments; {d} given", .{c.args.len});
+            for (c.args) |*a| _ = try self.ev.eval(a);
+            return;
+        }
         // An unsupported CALL routine silently mutating nothing is dangerous for a
         // clinical pipeline — make it a hard ERROR, not a note (CLIN-failloud).
         // NOTE-callnohalt: SAS also ABORTS the step on that ERROR — returning
@@ -8525,9 +8535,14 @@ pub const Executor = struct {
             defer self.put_unit = null;
             try self.putWriteSlice(v.name);
             try self.putWriteByte('=');
-            // A never-assigned character variable holds no bytes yet lists as
-            // the one blank a blank value does.
-            if (v.value == .str and v.value.str.len == 0) try self.putWriteByte(' ') else try self.appendValue(v.value);
+            // A variable with a format lists its formatted value, trimmed as in
+            // named output (`y=10.00`, `d=04OCT2014`). A never-assigned
+            // character variable holds no bytes yet lists as the one blank a
+            // blank value does.
+            if (self.resolveFormat(v.name)) |f| {
+                const text = std.mem.trim(u8, try format.apply(self.arena, v.value, peelAlign(f).fmt orelse f), " ");
+                try self.putWriteSlice(if (text.len == 0) " " else text);
+            } else if (v.value == .str and v.value.str.len == 0) try self.putWriteByte(' ') else try self.appendValue(v.value);
         }
         try self.putWriteSlice(unit.items);
         need_space.* = true;
@@ -17373,7 +17388,7 @@ test "D-009 §5c: hash gaps exit 2; a typo'd hash method still exits 1" {
 
 test "D-009 §5c: an unwritten CALL routine exits 2; a misspelled one still exits 1" {
     // SPLIT, gap arm: names the Functions ref's dictionary lists.
-    for ([_][]const u8{ "compcost", "module", "wto", "sleep", "is8601_convert" }) |r| {
+    for ([_][]const u8{ "compcost", "module", "wto", "pokelong", "is8601_convert" }) |r| {
         diag.resetGap();
         var f = fixture();
         defer f.deinit();

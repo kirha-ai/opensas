@@ -1823,8 +1823,30 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
 
     // OUTPUT OUT=ds — one dataset PER OUTPUT statement, each with its OWN stat
     // columns (per BY group, per CLASS group, or one row) (BUG-meansoutmultistmt).
-    for (out_stmts.items) |os| {
+    for (out_stmts.items, 1..) |*os, stmt_no| {
         const oname = os.name orelse continue; // no OUT= → nothing to build (as before)
+        var out_alpha = alpha;
+        // A statistic column whose name an earlier one of the same OUTPUT
+        // statement already took (`lclm= uclm=` on one variable) is left out
+        // with SAS's warnings; the first keeps the name.
+        {
+            const upper = try std.ascii.allocUpperString(arena, oname);
+            const shown = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{upper}) else upper;
+            var kept: std.ArrayList(OutStat) = .empty;
+            for (os.stats.items) |st| {
+                const dup = for (kept.items) |k| {
+                    if (std.ascii.eqlIgnoreCase(k.name, st.name)) break true;
+                } else false;
+                if (dup) try diags.warnStatus(0, "Variable {s} already exists on file {s}.", .{ st.name, shown }) else try kept.append(arena, st);
+            }
+            if (kept.items.len < os.stats.items.len) {
+                try diags.warnStatus(0, "The duplicate variables will not be included in the output data set of the output statement number {d}.", .{stmt_no});
+                // The limits stay those of the statement as written: LCLM= with
+                // a dropped UCLM= is still the two-sided limit.
+                out_alpha = alpha * clmAlphaOut(os.stats.items, alpha) / clmAlphaOut(kept.items, alpha);
+                os.stats = kept;
+            }
+        }
         // Restricting the OUTPUT dataset to the requested _TYPE_s isn't wired —
         // emit nothing rather than a silently unfiltered dataset.
         if (combos_req)
@@ -1840,7 +1862,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                 return diags.fail(error.ParseError, 0, "PROC MEANS: ID statement with OUTPUT OUT= and no explicit statistic list is not yet supported", .{});
             try buildMeansOutputDefault(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, acols.items, wcol, nway, vardef, class_order, alpha, fmt_levels.items);
         } else
-            try buildMeansOutput(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, wcol, icols.items, os.stats.items, nway, true, vardef, class_order, descending, alpha, fmt_levels.items);
+            try buildMeansOutput(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, wcol, icols.items, os.stats.items, nway, true, vardef, class_order, descending, out_alpha, fmt_levels.items);
         if (os.opts.len > 0) if (lib.find(oname)) |od|
             try io.applyDatasetOptions(arena, od, os.opts, diags, false); // out=X(keep=/drop=) — BUG-procoutkeep
     }
@@ -1895,7 +1917,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     for (slices) |bs| {
         if (bs.rep) |r| try appendByLine(arena, out, ds, r, obcols.items);
         for (acols.items) |ci|
-            try emitMeansBlock(arena, out, ds.columns.items[ci].name, bs.rows, ci, wcol, chosen, vardef, maxdec, alpha);
+            try emitMeansBlock(arena, out, try analysisTitleName(arena, ds.columns.items[ci]), bs.rows, ci, wcol, chosen, vardef, maxdec, alpha);
     }
 }
 
@@ -1926,12 +1948,36 @@ fn emitMeansBlock(arena: std.mem.Allocator, out: *std.ArrayList(u8), name: []con
         const spec = if (sk == .n or sk == .nmiss)
             try std.fmt.allocPrint(arena, "{d}.", .{w})
         else
-            try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 });
+            try statSpec(arena, sk, w, maxdec);
         // non-finite (±inf, e.g. from x=1e400) is a SAS missing → "." (BUG-procinf)
         try out.appendSlice(arena, if (std.math.isFinite(val)) try format.apply(arena, .{ .num = val }, spec) else try rjust(arena, ".", w));
     }
     try out.append(arena, '\n');
     try appendBlockRule(arena, out, content);
+}
+
+/// The variable's label, when it has one.
+fn meansLabel(c: Column) ?[]const u8 {
+    const l = std.mem.trimEnd(u8, c.label orelse return null, " ");
+    return if (l.len == 0) null else l;
+}
+
+/// "x" or "x Weight in kg": the "Analysis Variable :" title shows the label
+/// after the name.
+fn analysisTitleName(arena: std.mem.Allocator, c: Column) ![]const u8 {
+    const l = meansLabel(c) orelse return c.name;
+    return std.fmt.allocPrint(arena, "{s} {s}", .{ c.name, l });
+}
+
+/// The listing format of a decimal statistic: t Value prints with 2 decimals
+/// and Pr > |t| as PVALUE.4 (<.0001) whatever MAXDEC= says; the others take
+/// MAXDEC= decimals, 7 by default.
+fn statSpec(arena: std.mem.Allocator, sk: StatKind, w: usize, maxdec: ?u8) ![]const u8 {
+    return switch (sk) {
+        .t => try std.fmt.allocPrint(arena, "{d}.2", .{w}),
+        .probt => try std.fmt.allocPrint(arena, "pvalue{d}.4", .{w}),
+        else => try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }),
+    };
 }
 
 /// The block's underline: 5 leading spaces, then dashes filling the rest of the
@@ -1955,12 +2001,18 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
     const hdrs = try arena.alloc([]const u8, stats.len); // ALPHA-aware headers (BUG-meansoptnoop)
     for (stats, 0..) |sk, j| hdrs[j] = try statHeaderA(arena, sk, alpha);
     const val_alpha = clmAlphaKinds(stats, alpha); // one-sided when LCLM or UCLM alone
-    var content: usize = wname;
+    // A Label column follows Variable when any analysis variable has a label.
+    var wlabel: usize = 0;
+    for (acols) |ci| if (meansLabel(ds.columns.items[ci])) |l| {
+        wlabel = @max(wlabel, @max(l.len, "Label".len));
+    };
+    var content: usize = wname + if (wlabel > 0) wlabel + 4 else 0;
     for (stats, 0..) |sk, j| content += @max(16, statWidth(sk, hdrs[j]));
     const rule_len = content; // oracle: rule spans all displayed columns
 
     // header
     try out.appendSlice(arena, try ljust(arena, "Variable", wname));
+    if (wlabel > 0) try out.print(arena, "    {s}", .{try ljust(arena, "Label", wlabel)});
     for (stats, 0..) |sk, j| try out.appendSlice(arena, try rjust(arena, hdrs[j], @max(16, statWidth(sk, hdrs[j]))));
     try out.append(arena, '\n');
     try appendRule(arena, out, rule_len);
@@ -1969,6 +2021,7 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
     for (acols) |ci| {
         const s = computeStatsV(rows, ci, wcol, vardef);
         try out.appendSlice(arena, try ljust(arena, ds.columns.items[ci].name, wname));
+        if (wlabel > 0) try out.print(arena, "    {s}", .{try ljust(arena, meansLabel(ds.columns.items[ci]) orelse "", wlabel)});
         for (stats, 0..) |sk, j| {
             const w = @max(16, statWidth(sk, hdrs[j]));
             if (sk == .n) {
@@ -1978,7 +2031,7 @@ fn emitMeansCombined(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
             } else {
                 const val = statValueA(sk, s, val_alpha);
                 try out.appendSlice(arena, if (std.math.isFinite(val)) // ±inf → "." (BUG-procinf)
-                    try format.apply(arena, .{ .num = val }, try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }))
+                    try format.apply(arena, .{ .num = val }, try statSpec(arena, sk, w, maxdec))
                 else
                     try rjust(arena, ".", w));
             }
@@ -2016,7 +2069,7 @@ fn emitMeansClassTable(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *D
     for (stats, 0..) |sk, j| content += statWidth(sk, hdrs[j]);
 
     try out.append(arena, '\n');
-    try appendCentered(arena, out, try std.fmt.allocPrint(arena, "Analysis Variable : {s}", .{ds.columns.items[acol].name}));
+    try appendCentered(arena, out, try std.fmt.allocPrint(arena, "Analysis Variable : {s}", .{try analysisTitleName(arena, ds.columns.items[acol])}));
     try out.append(arena, '\n');
     for (ccols, 0..) |ci, i| try out.appendSlice(arena, try ljust(arena, ds.columns.items[ci].name, wc[i] + 2));
     for (stats, 0..) |sk, j| try out.appendSlice(arena, try rjust(arena, hdrs[j], statWidth(sk, hdrs[j])));
@@ -2034,7 +2087,7 @@ fn emitMeansClassTable(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *D
             } else {
                 const val = statValueA(sk, s, val_alpha);
                 try out.appendSlice(arena, if (std.math.isFinite(val))
-                    try format.apply(arena, .{ .num = val }, try std.fmt.allocPrint(arena, "{d}.{d}", .{ w, maxdec orelse 7 }))
+                    try format.apply(arena, .{ .num = val }, try statSpec(arena, sk, w, maxdec))
                 else
                     try rjust(arena, ".", w));
             }
@@ -15026,7 +15079,7 @@ test "GAP-meansoutguards: MEANS/UNIVARIATE OUTPUT OUT= silent drops fail loud (c
     }
 }
 
-test "BUG-meansoutdupname/meansoutnamecount: OUTPUT dup names + name-count mismatch fail loud (captured)" {
+test "BUG-meansoutdupname/meansoutnamecount: OUTPUT dup names warn and keep the first; name-count mismatch fails loud (captured)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -15039,15 +15092,19 @@ test "BUG-meansoutdupname/meansoutnamecount: OUTPUT dup names + name-count misma
     for ([_][2]f64{ .{ 1, 10 }, .{ 2, 20 } }) |r| try ds.appendRow(&.{ numV(r[0]), numV(r[1]) });
     try lib.put("d", ds);
 
-    // (a) bare `mean= std=` reuse the analysis-var name → TWO columns both named
-    // `x` — a structurally broken dataset SAS refuses ("Variable x already exists").
+    // (a) bare `mean= std=` both take the analysis-var name: SAS keeps the
+    // first (MEAN) as `x`, warns about the second and leaves it out.
     {
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc means data=d noprint; var x; output out=od mean= std=; run;", &diags);
-        try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks));
-        try t.expect(std.mem.indexOf(u8, try diags.render(), "duplicate column name x in OUTPUT OUT=od") != null);
-        try t.expect(lib.find("od") == null); // no broken dataset produced
+        try runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        const r = try diags.render();
+        try t.expect(std.mem.indexOf(u8, r, "Variable x already exists on file WORK.OD.") != null);
+        try t.expect(std.mem.indexOf(u8, r, "output statement number 1.") != null);
+        const od = lib.find("od").?;
+        try t.expectEqual(@as(usize, 3), od.columns.items.len); // _TYPE_ _FREQ_ x
+        try t.expectEqual(@as(f64, 1.5), od.rows.items[0][2].num);
     }
     // (b) name count ≠ var count: fewer names silently dropped vars, more names
     // cloned a value into duplicate columns — both must fail loud.
