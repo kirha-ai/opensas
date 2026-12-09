@@ -1,0 +1,47 @@
+Obs   g   _TYPE_   _FREQ_        mx   maxid    maxy
+
+  1            0        8   3.85714   s6       60.0
+  2   a        1        4   3.75000   s6       60.0
+  3   b        1        4   4.00000   s5       50.0
+Obs   g   _TYPE_   _FREQ_   lo_1   lo_2   id_1   id_2   id_3   x_1   x_2   x_3
+
+  1            0        8   s1     s2     s8     s7     s6       .     6     6
+  2   a        1        4   s1     s2     s7     s6     s2       6     6     2
+  3   b        1        4   s3     s4     s8     s5     s4       .     5     4
+Obs   _TYPE_   _FREQ_   hi   lom
+
+  1        0        8   s7   s8
+Obs   g   _TYPE_   _FREQ_   first_1   first_2
+
+  1            0        8   s1        s2
+  2   a        1        4   s1        s2
+  3   b        1        4   s3        s4
+Obs   g   _TYPE_   _FREQ_   t       sy
+
+  1            0        8   s7   360.0
+  2   a        1        4   s7   160.0
+  3   b        1        4   s5   200.0
+maxid label: Subject
+maxid type: C
+maxy format: 5.1
+Obs   g   _TYPE_   _FREQ_   id   _OBS_
+
+  1            0        8   s6       7
+  2   a        1        4   s6       7
+  3   b        1        4   s5       6
+Obs   g   _TYPE_   _FREQ_   top_1   top_2   _OBS_1   _OBS_2
+
+  1            0        5   s6      s7           3        4
+  2   a        1        3   s6      s7           3        4
+  3   b        1        2   s5                   2        .
+Obs   g   _WAY_   _TYPE_   _LEVEL_   _FREQ_   lo   _OBS_
+
+  1           0        0         1        7   s1       1
+  2           1        1         1        1   s9       4
+  3   a       1        1         2        3   s1       1
+  4   b       1        1         3        3   s3       3
+Obs   k   _TYPE_   _FREQ_   id   x   _OBS_
+
+  1   1        0        4   s9   9       3
+  2   2        0        3   s6   6       7
+  3   3        0        2   s8   .       9

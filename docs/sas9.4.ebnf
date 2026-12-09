@@ -913,7 +913,8 @@ proc_means     = "PROC" ( "MEANS" | "SUMMARY" ) [ "DATA" "=" dataset ] (* opensa
                  { "VAR"   var_list ";"
                  | "CLASS" var_list ";"
                  | "BY"    var_list ";"
-                 | "OUTPUT" "OUT" "=" dataset { output_stat } ";" }
+                 | "OUTPUT" "OUT" "=" dataset { output_stat | output_idgroup }
+                   [ "/" { "AUTONAME" | "AUTOLABEL" | "WAYS" | "LEVELS" } ] ";" }
                  step_boundary ;
 stat_keyword   = "N"|"MEAN"|"STD"|"MIN"|"MAX"|"SUM"|"MEDIAN"|"P25"|"P75"  (* opensas *)
                | "RANGE"|"NMISS"|"STDERR"|"CV"|"VAR"|"MAXDEC" "=" number ; (* opensas *)
@@ -924,6 +925,11 @@ stat_keyword   = "N"|"MEAN"|"STD"|"MIN"|"MAX"|"SUM"|"MEDIAN"|"P25"|"P75"  (* ope
 output_stat    = stat_keyword "=" var_list ;                      (* opensas *)
                  (* OUTPUT OUT= builds a summary dataset, one column per stat=
                    (fixtures means_output_id, means_output_names) *)
+output_idgroup = "IDGROUP" "(" { ( "MIN" | "MAX" ) "(" var_list ")" | "MISSING"
+                 | "OBS" | "LAST" } "OUT" [ "[" number "]" ] "(" var_list ")"
+                 "=" [ var_list ] ")" ;                              (* opensas *)
+                 (* means_idgroup; / WAYS / LEVELS, TYPES/WAYS with OUTPUT:
+                   means_output_ways_levels *)
 
 (* 5.4 PROC FREQ — GAP-freq-table-complete / FEAT-freq-tests; oracle evidence in docs/findings.
    Missing TABLES defaults to one-way requests excluding BY/WEIGHT variables.
