@@ -31,6 +31,7 @@ Obs   Table     Name1     Label1       Value1        nValue1
   2   Table x   DF_PCHI   DF           2            2.000000
   3   Table x   P_PCHI    Pr > ChiSq   0.1653       0.165299
 c1
+c1
 C|c1|1 |Table |2 |256 |
 C|c1|2 |Name1 |2 |7 |
 C|c1|3 |Label1 |2 |10 |
@@ -44,6 +45,7 @@ Obs   Table     Name1      Label1                   Value1        nValue1
   2   Table x   DF_LRCHI   DF                       2            2.000000
   3   Table x   P_LRCHI    Asymptotic Pr >  ChiSq   0.1455       0.145519
   4   Table x   XP_LRCHI   Exact      Pr >= ChiSq   0.1813       0.181280
+l1
 l1
 C|l1|1 |Table |2 |256 |
 C|l1|2 |Name1 |2 |8 |
@@ -92,6 +94,7 @@ Obs   Table     Name1      Label1                   Value1        nValue1
   5   Table x   XPT_PCHI   Exact      Pr  = ChiSq   0.0565       0.056507
   6   Table x   XMP_PCHI   Exact Mid p-Value        0.1530       0.153027
 c2
+c2
 C|c2|1 |Table |2 |256 |
 C|c2|2 |Name1 |2 |8 |
 C|c2|3 |Label1 |2 |22 |
@@ -107,6 +110,7 @@ Obs   Table     Name1       Label1                   Value1        nValue1
   4   Table x   XP_LRCHI    Exact      Pr >= ChiSq   0.1813       0.181280
   5   Table x   XPT_LRCH    Exact      Pr  = ChiSq   0.0565       0.056507
   6   Table x   XMP_LRCHI   Exact Mid p-Value        0.1530       0.153027
+l2
 l2
 C|l2|1 |Table |2 |256 |
 C|l2|2 |Name1 |2 |9 |
@@ -139,6 +143,7 @@ Obs   Table     Name1     Label1                   cValue1         nValue1
   2   Table x   DF_PCHI   DF                       2              2.000000
   3   Table x   P_PCHI    Asymptotic Pr >  ChiSq   0.1653         0.165299
   4   Table x   XP_PCHI   Exact      Pr >= ChiSq   0.181280       0.181280
+c3
 c3
 C|c3|1 |Table |2 |256 |
 C|c3|2 |Name1 |2 |7 |
@@ -183,6 +188,7 @@ Obs   Table     Name1      Label1                   cValue1           nValue1
   4   Table x   XP_PCHI    Exact      Pr >= ChiSq   0.18128008       0.181280
   5   Table x   XPT_PCHI   Exact      Pr  = ChiSq   0.05650674       0.056507
 c4
+c4
 C|c4|1 |Table |2 |256 |
 C|c4|2 |Name1 |2 |8 |
 C|c4|3 |Label1 |2 |22 |
@@ -196,6 +202,7 @@ Obs   Table     Name1      Label1                   cValue1           nValue1
   3   Table x   P_LRCHI    Asymptotic Pr >  ChiSq   0.1455           0.145519
   4   Table x   XP_LRCHI   Exact      Pr >= ChiSq   0.18128008       0.181280
   5   Table x   XPT_LRCH   Exact      Pr  = ChiSq   0.05650674       0.056507
+l4
 l4
 C|l4|1 |Table |2 |256 |
 C|l4|2 |Name1 |2 |8 |
@@ -228,6 +235,7 @@ Obs   Table     Name1     Label1                   cValue1         nValue1
   2   Table x   DF_PCHI   DF                       2              2.000000
   3   Table x   P_PCHI    Asymptotic Pr >  ChiSq   0.1653         0.165299
   4   Table x   XP_PCHI   Exact      Pr >= ChiSq    0.18128       0.181280
+c5
 c5
 C|c5|1 |Table |2 |256 |
 C|c5|2 |Name1 |2 |7 |
@@ -276,6 +284,7 @@ Obs   Table     Name1     Label1       Value1        nValue1
   2   Table x   DF_PCHI   DF           2            2.000000
   3   Table x   P_PCHI    Pr > ChiSq   0.1653       0.165299
 c6
+c6
 C|c6|1 |Table |2 |256 |
 C|c6|2 |Name1 |2 |7 |
 C|c6|3 |Label1 |2 |10 |
@@ -288,6 +297,7 @@ Obs   Table     Name1      Label1                  Value1        nValue1
   1   Table x   _LRCHI_    Chi-Square              3.8549       3.854895
   2   Table x   DF_LRCHI   DF                      2            2.000000
   3   Table x   P_LRCHI    Asymptotic Pr > ChiSq   0.1455       0.145519
+l6
 l6
 C|l6|1 |Table |2 |256 |
 C|l6|2 |Name1 |2 |8 |
@@ -322,6 +332,7 @@ Obs   Table     Name1      Label1                   cValue1           nValue1
   3   Table x   P_PCHI     Asymptotic Pr >  ChiSq   0.1653           0.165299
   4   Table x   XP_PCHI    Exact      Pr >= ChiSq    1.813E-01       0.181280
   5   Table x   XMP_PCHI   Exact Mid p-Value         1.530E-01       0.153027
+c7
 c7
 C|c7|1 |Table |2 |256 |
 C|c7|2 |Name1 |2 |8 |
@@ -390,6 +401,7 @@ Obs   Table     Name1      Label1       Value1        nValue1
   5   Table y   DF_LRCHI   DF           1            1.000000
   6   Table y   P_LRCHI    Pr > ChiSq   0.7962       0.796179
 l8
+l8
 C|l8|1 |Table |2 |256 |
 C|l8|2 |Name1 |2 |8 |
 C|l8|3 |Label1 |2 |10 |
@@ -424,6 +436,7 @@ Obs   Table     Name1      Label1                   Value1        nValue1
   3   Table x   P_PCHI     Asymptotic Pr >  ChiSq   0.1653       0.165299
   4   Table x   XP_PCHI    Exact      Pr >= ChiSq     0.18       0.181280
   5   Table x   XPT_PCHI   Exact      Pr  = ChiSq     0.06       0.056507
+c9
 c9
 C|c9|1 |Table |2 |256 |
 C|c9|2 |Name1 |2 |8 |

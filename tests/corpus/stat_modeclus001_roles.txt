@@ -95,6 +95,7 @@ The MODECLUS Procedure
 ----------------------------------------------
      12         0            3               0
      12         1            4               0
+P3 method0 by freq id missing
 rows=60 ok=1
 
 P4 dr cr

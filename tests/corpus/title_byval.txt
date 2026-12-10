@@ -6,13 +6,10 @@ Obs   x
 
   1   1
   2   2
-End of A
 
-Group: B
-Var: Treatment Group | first=B
 Treatment Group=B
 
 Obs   x
 
   3   3
-End of B
+End of #byval(g)
