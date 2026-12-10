@@ -751,6 +751,9 @@ pub const Parser = struct {
         return self.p.diags.fail(error.ParseError, opt_tok.line, "attrib {s}=: '{s}' is not a {s} specification (a {s} name needs its trailing '.', e.g. {s}.)", .{ opt, self.p.peek().text, opt, opt, self.p.peek().text });
     }
 
+    /// The largest INFILE LRECL= SAS accepts (1 GiB - 1).
+    const max_infile_lrecl: usize = 1073741823;
+
     /// `infile "path" [DLM=|DELIMITER= "x"] [DSD] [FIRSTOBS=n];` — external text
     /// input. DSD with no DLM defaults the delimiter to a comma.
     fn parseInfile(self: *Parser) Error!ast.Stmt {
@@ -785,12 +788,21 @@ pub const Parser = struct {
                 _ = self.p.eat(.eq);
                 if (self.p.check(.number)) inf.firstobs = std.fmt.parseInt(usize, self.p.advance().text, 10) catch 1;
             } else if (self.atKw("lrecl")) {
-                // ponytail: accept-and-ignore — we read full lines, so logical
-                // record length has no runtime effect. Consume the value so it
-                // doesn't hit the fail-loud else (ISS-infilelrecl).
+                // LRECL=n: an external record longer than n is truncated to n
+                // (exec readInfileLines). Instream data has no record length to
+                // set — SAS rejects the option there before the step runs.
+                const kw = self.p.advance();
+                if (inf.inline_data) return self.p.diags.fail(error.ParseError, kw.line, "Invalid context (INFILE CARDS) for option name LRECL.", .{});
+                _ = try self.p.expect(.eq, "'=' after INFILE LRECL");
+                const n = try self.p.expect(.number, "a length after INFILE LRECL=");
+                const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
+                if (v == 0 or v > max_infile_lrecl) return self.p.diags.fail(error.ParseError, n.line, "Invalid value for the LRECL option.", .{});
+                inf.lrecl = v;
+            } else if (self.atKw("length")) {
+                // LENGTH=variable: the length of the record INPUT last read.
                 _ = self.p.advance();
-                _ = self.p.eat(.eq);
-                if (self.p.check(.number)) _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after INFILE LENGTH");
+                inf.length_var = (try self.p.expect(.name, "a variable name after LENGTH=")).text;
             } else if (self.atKw("flowover")) {
                 _ = self.p.advance();
                 inf.overflow = .flowover;
@@ -816,12 +828,15 @@ pub const Parser = struct {
                 inf.obs = std.fmt.parseInt(usize, n.text, 10) catch
                     return self.p.diags.fail(error.ParseError, n.line, "INFILE OBS= expects an integer", .{});
             } else if (self.atKw("linesize") or self.atKw("ls")) {
-                // LINESIZE=/LS=n (FEAT-infileobslinesize) — cap each record at n columns.
+                // LINESIZE=/LS=n (FEAT-infileobslinesize) — cap each external record at n columns (DATALINES are read whole).
                 _ = self.p.advance();
                 _ = self.p.eat(.eq);
                 const n = try self.p.expect(.number, "a length after LINESIZE=");
                 inf.linesize = std.fmt.parseInt(usize, n.text, 10) catch
                     return self.p.diags.fail(error.ParseError, n.line, "INFILE LINESIZE= expects an integer", .{});
+                // SAS 9.4: "ERROR 7-322: 10 <= LS <= 32767." — the step does not run.
+                if (inf.linesize.? < 10 or inf.linesize.? > 32767)
+                    return self.p.diags.fail(error.ParseError, n.line, "INFILE LINESIZE={s}: 10 <= LS <= 32767", .{n.text});
             } else if (self.atKw("unbuffered") or self.atKw("unbuf")) {
                 // GAP-infileoptrc (3b): UNBUFFERED (alias UNBUF) is a documented
                 // INFILE option (Statements Ref printed p.138, marker
@@ -842,37 +857,21 @@ pub const Parser = struct {
                 // unimplemented → same gap class as EOF= above, same split
                 // off the rc-1 typo catch-all. Same ERROR text; only rc moves.
                 return failGap(self.p.diags, self.p.peek().line, "INFILE option {s} is not supported", .{self.p.peek().text});
-            } else if (self.atKw("nopad")) {
-                // NOPAD is the documented DEFAULT of the same PAD|NOPAD entry
-                // (printed p.135) — accept-and-ignore is truthful here, not a
-                // silent no-op: opensas never pads, so the option asks for
-                // exactly what happens (D-018: the split must be right in both
-                // directions; leaving the default at typo-rc would be the
-                // mirror-image error).
+            } else if (self.atKw("nopad") or self.atKw("pad")) {
+                // PAD|NOPAD (printed p.135; NOPAD is the default): PAD reads an
+                // external record shorter than the LRECL as blank-padded to it.
+                // Instream records are 80-column card images either way.
+                inf.pad = self.atKw("pad");
                 _ = self.p.advance();
-            } else if (self.atKw("pad") or self.atKw("dlmstr")) {
-                // GAP-ebnfholes-tick356: PAD (printed p.135, marker "=== pdf
-                // 146 ===") and DLMSTR= (printed p.128, marker "=== pdf 139
-                // ===", self-confirmed "DLMSTR= on page 128") are DOCUMENTED
-                // INFILE options opensas has not implemented → gap rc 2
-                // (D-009), split off the rc-1 typo catch-all below.
-                // PAD deliberately stays loud rather than accept-and-ignore:
-                // it pads short records to LRECL=, and LRECL= is a no-op here,
-                // so there is nothing to pad TO (BUG-infilepadinert — loud
-                // beats lying). Same ERROR text on both arms; only rc moves.
+            } else if (self.atKw("dlmstr")) {
+                // GAP-ebnfholes-tick356: DLMSTR= (printed p.128) is a DOCUMENTED
+                // INFILE option opensas has not implemented → gap rc 2 (D-009),
+                // split off the rc-1 typo catch-all below.
                 return failGap(self.p.diags, self.p.peek().line, "INFILE option {s} is not supported", .{self.p.peek().text});
             } else {
                 // House rule: an unrecognized INFILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed record-boundary option (e.g. MISSOVER)
                 // silently corrupts data (BUG-infilemissover).
-                // BUG-infilepadinert: PAD used to take this loud path too — it was
-                // once parsed, stored, and never read, the lone silent hole in
-                // this wall (D-002); it is now the NAMED failGap arm above (rc 2),
-                // still loud, because it pads short records out to LRECL= and
-                // LRECL= is a documented accept-and-ignore no-op
-                // (ISS-infilelrecl), so there is nothing to pad TO until that
-                // lands — loud beats lying. (ast.Infile.pad is now vestigial;
-                // ast.zig is another dev's file.)
                 const opt = self.p.peek();
                 return self.p.diags.fail(error.ParseError, opt.line, "INFILE option {s} is not supported", .{opt.text});
             }
@@ -904,6 +903,11 @@ pub const Parser = struct {
             } else if (self.atKw("dsd")) {
                 _ = self.p.advance();
                 f.dsd = true;
+            } else if (f.print_log and (self.atKw("notitles") or self.atKw("notitle")) and std.ascii.eqlIgnoreCase(f.path, "print")) {
+                // NOTITLES/NOTITLE (statements ref, FILE): no title lines on
+                // the pages of FILE PRINT. TITLES (the default) stays loud below.
+                _ = self.p.advance();
+                f.notitles = true;
             } else if (self.atKw("lrecl") and !f.print_log) {
                 _ = self.p.advance();
                 _ = try self.p.expect(.eq, "'=' after FILE LRECL");
@@ -1093,7 +1097,7 @@ pub const Parser = struct {
                 const name = self.p.advance().text;
                 if (self.p.eat(.minus)) {
                     const last = try self.p.expect(.name, "name after '-' in length range");
-                    try expandRange(self.p.arena, &group, name, last.text);
+                    try expandVarRange(self.p.arena, self.p.diags, last.line, &group, name, last.text);
                 } else try group.append(self.p.arena, name);
             }
             try all_names.appendSlice(self.p.arena, group.items);
@@ -1559,7 +1563,7 @@ pub const Parser = struct {
                 // non-name is an initial value, not a range — leave it for values.
                 if (self.p.check(.minus) and self.peekNext().tag == .name) {
                     _ = self.p.advance(); // '-'
-                    try expandRange(self.p.arena, &elems, name, self.p.advance().text);
+                    try expandVarRangeTok(self.p.arena, self.p.diags, &elems, name, self.p.advance());
                 } else {
                     try elems.append(self.p.arena, name);
                 }
@@ -1755,7 +1759,7 @@ pub const Parser = struct {
             if (arr_index == null and self.p.check(.minus) and self.peekNext().tag == .name) {
                 _ = self.p.advance(); // '-'
                 range = .empty;
-                try expandRange(self.p.arena, &range.?, name, self.p.advance().text);
+                try expandVarRangeTok(self.p.arena, self.p.diags, &range.?, name, self.p.advance());
             }
             var is_char = self.p.eat(.dollar);
             // INPUT error-suppression modifier `?`/`??` between the var and its
@@ -1837,8 +1841,11 @@ pub const Parser = struct {
         // the dimension; the optional initial-value `(…)` list comes AFTER the element
         // list, so position disambiguates them (BUG-arrayparendim; real SDTM macro
         // libraries use `array bits (&n) &varlist;`).
-        const paren_dim = self.p.eat(.lparen);
-        if (!paren_dim) _ = try self.p.expect(.lbrace, "'{{' array dimension");
+        // No dimension at all (`array q k1-k3;`, `array s $ g;`): the members
+        // set the size, as `{*}` (SAS 9.4 run: dim(q) is 3).
+        const no_dim = !self.p.check(.lparen) and !self.p.check(.lbrace);
+        const paren_dim = !no_dim and self.p.eat(.lparen);
+        if (!paren_dim and !no_dim) _ = try self.p.expect(.lbrace, "'{{' array dimension");
         // GAP-multidimarray: one or more comma-separated dimensions, each `n` or
         // `lo:hi` (ARRAY-lobound-impl per dimension). SAS 9.4: "the number of
         // elements is the product of the dimensions." `dims` records each lo/size
@@ -1846,7 +1853,8 @@ pub const Parser = struct {
         // auto-generation. A single `*` (1-D only) infers its size from the members.
         var dims_list: std.ArrayList(pe.ArrayDim) = .empty;
         const dim_line = self.p.peek().line;
-        while (true) {
+        if (no_dim) try dims_list.append(self.p.arena, .{ .lo = 1, .size = 0 });
+        while (!no_dim) {
             // A bound may be NEGATIVE (`array x[-3:3]`, GAP-arraybounds-batch): a
             // leading `.minus` belongs to the bound, not to a range operator.
             const neg = self.p.eat(.minus);
@@ -1877,7 +1885,7 @@ pub const Parser = struct {
         }
         if (paren_dim)
             _ = try self.p.expect(.rparen, "')' after array dimension")
-        else
+        else if (!no_dim)
             _ = try self.p.expect(.rbrace, "'}}' after array dimension");
 
         // An inferred (`*`) size needs the member list to resolve — only makes sense
@@ -1939,7 +1947,7 @@ pub const Parser = struct {
                 const first = self.p.advance().text;
                 if (self.p.eat(.minus)) {
                     const last = (try self.p.expect(.name, "range end variable")).text;
-                    try expandRange(self.p.arena, &elems, first, last);
+                    try expandVarRange(self.p.arena, self.p.diags, self.p.peek().line, &elems, first, last);
                 } else {
                     try elems.append(self.p.arena, first);
                 }
@@ -2015,11 +2023,15 @@ pub const Parser = struct {
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {
-        _ = self.p.advance(); // put
+        const is_putlog = eqi(self.p.advance().text, "putlog"); // put | putlog
         var items: std.ArrayList(ast.PutItem) = .empty;
+        if (is_putlog) try items.append(self.p.arena, .to_log);
         var cur_line: usize = 1; // notional PUT line, for `#n` (GAP-putcolptr)
+        var after_column = false; // the previous item was column output
         while (!self.p.check(.semicolon) and !self.p.check(.eof)) {
             const t = self.p.peek();
+            const prev_column = after_column;
+            after_column = false;
             // OVERPRINT directive (overstrike the previous line) — a PUT keyword, not
             // a variable. Unsupported → fail loud like the sibling @(expr)/-C/@@
             // directives, rather than misreading it as an uninitialized var "overprint".
@@ -2069,16 +2081,20 @@ pub const Parser = struct {
                 while (cur_line < n) : (cur_line += 1) try items.append(self.p.arena, .newline);
                 continue;
             }
-            // `-R` / `-L` alignment modifier — right/left-justify the PRECEDING item's
-            // formatted field within its width (GAP-putalign). Carried into exec by a
-            // leading marker byte on the item's fmt ('>' right, '<' left); exec peels
-            // it. ponytail: `-C` (center) is not supported → fail loud, not dropped.
+            // `-R` / `-L` / `-C` alignment modifier — right/left-justify or center
+            // the PRECEDING item's formatted field within its width (GAP-putalign,
+            // GAP-printlayout). Carried into exec by a leading marker byte on the
+            // item's fmt ('>' right, '<' left, '^' center); exec peels it.
             if (t.tag == .minus and self.tokAt(1).tag == .name) {
                 const mod = self.tokAt(1).text;
-                const marker: ?u8 = if (eqi(mod, "r")) '>' else if (eqi(mod, "l")) '<' else null;
+                const marker: ?u8 = if (eqi(mod, "r")) '>' else if (eqi(mod, "l")) '<' else if (eqi(mod, "c")) '^' else null;
                 if (marker) |m| {
                     if (items.items.len == 0)
                         return self.p.diags.fail(error.ParseError, t.line, "put: -{s} alignment has no preceding value", .{mod});
+                    // SAS 9.4 rejects an alignment after column output
+                    // (`put x 3-8 .3 -l;`: "Expecting a name.").
+                    if (prev_column)
+                        return self.p.diags.fail(error.ParseError, t.line, "put: -{s} alignment cannot follow column output", .{mod});
                     _ = self.p.advance(); // '-'
                     _ = self.p.advance(); // R / L
                     if (!try attachAlign(self.p.arena, &items.items[items.items.len - 1], m))
@@ -2099,7 +2115,7 @@ pub const Parser = struct {
                 _ = self.p.advance(); // '-'
                 const last = self.p.advance(); // last name
                 var names: std.ArrayList([]const u8) = .empty;
-                try expandRange(self.p.arena, &names, t.text, last.text);
+                try expandVarRange(self.p.arena, self.p.diags, last.line, &names, t.text, last.text);
                 for (names.items) |nm| try items.append(self.p.arena, .{ .variable = .{ .name = nm, .fmt = null } });
                 continue;
             }
@@ -2136,7 +2152,7 @@ pub const Parser = struct {
                     const nm = self.p.advance().text;
                     if (self.p.check(.minus) and self.peekNext().tag == .name) {
                         _ = self.p.advance(); // '-'
-                        try expandRange(self.p.arena, &names, nm, self.p.advance().text);
+                        try expandVarRangeTok(self.p.arena, self.p.diags, &names, nm, self.p.advance());
                     } else try names.append(self.p.arena, nm);
                 }
                 _ = try self.p.expect(.rparen, "')' after PUT group variable list");
@@ -2280,7 +2296,25 @@ pub const Parser = struct {
                     // Statement: Named" entry's syntax is `variable=<format.>`
                     // with no `:`/`~` slot (Statements ref printed p.302), so a
                     // colon after `x=` stays the rc-1 catch-all below.
-                    if (self.p.eat(.eq)) break :blk .{ .named = .{ .name = t.text, .fmt = try self.tryFormatSpec() } };
+                    if (self.p.eat(.eq)) {
+                        // SAS 9.4 refuses named output of the I/O buffers
+                        // (BUG-pathnamefileref): `put _infile_=;` / `_file_=`.
+                        if (std.ascii.eqlIgnoreCase(t.text, "_infile_") or std.ascii.eqlIgnoreCase(t.text, "_file_"))
+                            return self.p.diags.fail(error.ParseError, t.line, "The _INFILE_ and _FILE_ variables cannot be referenced when using named I/O.", .{});
+                        break :blk .{ .named = .{ .name = t.text, .fmt = try self.tryFormatSpec() } };
+                    }
+                    // Column output `var <$> start-end <.decimals>` (Statements
+                    // ref, PUT Statement: Column): the value fills columns
+                    // start..end — a number right-aligned with `.decimals`
+                    // decimals (none without), a character value left-aligned —
+                    // which is `@start var w.d` / `@start var $w.` (SAS 9.4:
+                    // x=3.14159 `put x 10-17 .2;` writes `3.14` ending in
+                    // column 17, `put x 1-8;` writes `       3`).
+                    if (try self.putColumnOutput(t)) |col| {
+                        try items.append(self.p.arena, .{ .col = col.start });
+                        after_column = true;
+                        break :blk .{ .variable = .{ .name = t.text, .fmt = col.fmt } };
+                    }
                     break :blk .{ .variable = .{ .name = t.text, .fmt = try self.tryModifiedList(t) } };
                 },
                 // A bare NUMERIC literal is a value operand — SAS formats/writes it
@@ -2354,7 +2388,7 @@ pub const Parser = struct {
                 // expander KEEP/ARRAY/RETAIN route through.
                 if (self.p.check(.minus) and self.peekNext().tag == .name) {
                     _ = self.p.advance(); // '-'
-                    try expandRange(self.p.arena, &pending, name, self.p.advance().text);
+                    try expandVarRangeTok(self.p.arena, self.p.diags, &pending, name, self.p.advance());
                 } else {
                     try pending.append(self.p.arena, name);
                 }
@@ -2419,6 +2453,38 @@ pub const Parser = struct {
     /// the source byte on .caret's `text`, so the parser names it as its own
     /// GAP arm (rc 2) instead of letting it fall into the typo catch-all. A
     /// `^` in the same slot IS a typo and keeps rc 1 (GAP-puttildemodifier).
+    /// PUT column output after variable `t`: `<$> start-end <.decimals>`, as
+    /// the start column and the equivalent format; null when the next tokens
+    /// are not a column range.
+    fn putColumnOutput(self: *Parser, t: Token) Error!?struct { start: usize, fmt: []const u8 } {
+        const char = self.tokAt(0).tag == .dollar;
+        const k: usize = @intFromBool(char);
+        const a0 = self.tokAt(k);
+        const a2 = self.tokAt(k + 2);
+        if (a0.tag != .number or self.tokAt(k + 1).tag != .minus or a2.tag != .number) return null;
+        const start = std.fmt.parseInt(usize, a0.text, 10) catch return null;
+        const end = std.fmt.parseInt(usize, a2.text, 10) catch return null;
+        if (start == 0 or end < start)
+            return self.p.diags.fail(error.ParseError, t.line, "put: column range {d}-{d} is invalid", .{ start, end });
+        if (end > max_put_ptr)
+            return self.p.diags.fail(error.ParseError, t.line, "put: column {d} exceeds the {d} line-size ceiling", .{ end, max_put_ptr });
+        self.p.pos += k + 3;
+        const w = end - start + 1;
+        var dec: ?[]const u8 = null;
+        if (self.p.check(.number) and startsWithDot(self.p.peek().text)) {
+            const d = self.p.advance().text;
+            if (char) return self.p.diags.fail(error.ParseError, t.line, "put: .decimals is not valid with character column output", .{});
+            _ = std.fmt.parseInt(usize, d[1..], 10) catch
+                return self.p.diags.fail(error.ParseError, t.line, "put: invalid column output decimals {s}", .{d});
+            dec = d[1..];
+        }
+        const fmt = if (char)
+            try std.fmt.allocPrint(self.p.arena, "${d}.", .{w})
+        else
+            try std.fmt.allocPrint(self.p.arena, "{d}.{s}", .{ w, dec orelse "" });
+        return .{ .start = start, .fmt = fmt };
+    }
+
     fn tryModifiedList(self: *Parser, t: Token) Error!?[]const u8 {
         if (self.p.check(.caret) and std.mem.eql(u8, self.p.peek().text, "~"))
             return failGap(self.p.diags, t.line, "put: the '~' modifier (DSD-quoted modified list output) is not supported", .{});
@@ -2566,7 +2632,7 @@ pub const Parser = struct {
             } else if (vars and self.p.eat(.minus)) {
                 const last = try self.p.expect(.name, "name after '-' in " ++ kw ++ " range");
                 const at = names.items.len;
-                try expandRange(self.p.arena, &names, name, last.text);
+                try expandVarRange(self.p.arena, self.p.diags, last.line, &names, name, last.text);
                 // STAT-KEEPDROP-001: a KEEP numbered-range member carries a
                 // leading \x05 so the executor knows it was not written
                 // literally (exec.scan strips it; SAS 9.4 `keep x1-x3; drop x2;`
@@ -2675,6 +2741,12 @@ pub const Parser = struct {
                     const rhs = try self.p.arena.create(ast.Expr);
                     rhs.* = .{ .variable = "_setobs_" };
                     try self.pending.append(self.p.arena, .{ .assign = .{ .target = optvar, .value = rhs } });
+                    // The SET's options define their variables in written
+                    // order, ahead of the data set's columns (SAS 9.4: `set x
+                    // nobs=nn end=last;` -> PUT _ALL_ lists nn last v): a
+                    // position-only sentinel exec drops with end=/point=.
+                    if (std.mem.eql(u8, kw, "set"))
+                        try names.append(self.p.arena, try std.fmt.allocPrint(self.p.arena, "\x00nobs={s}", .{optvar}));
                 } else if (optvar.len > 0 and
                     (std.ascii.eqlIgnoreCase(base, "end") or std.ascii.eqlIgnoreCase(base, "point")))
                 {
@@ -3351,7 +3423,7 @@ fn expandOf(a: std.mem.Allocator, toks: []const Token, diags: *diag.Diagnostics)
                 }
                 if (i + 2 < toks.len and toks[i + 1].tag == .minus and toks[i + 2].tag == .name) {
                     var names: std.ArrayList([]const u8) = .empty; // NAME - NAME range
-                    try expandRange(a, &names, toks[i].text, toks[i + 2].text);
+                    try expandVarRange(a, diags, line, &names, toks[i].text, toks[i + 2].text);
                     for (names.items) |nm| {
                         if (!first) try out.append(a, .{ .tag = .comma, .line = line });
                         try out.append(a, .{ .tag = .name, .text = nm, .line = line });
@@ -3458,9 +3530,107 @@ pub fn nameRangeGuard(toks: []const Token, diags: *diag.Diagnostics, ds_options_
         if (list_pos) {
             diag.markGap();
             const r = nameRangeAt(toks, i).?;
-            return diags.fail(error.ParseError, t.line, "the name range list {s}{s}{s} is only supported by opensas in a function OF list, CALL MISSING, ARRAY {{*}}, PUT (list) (=), the KEEP/DROP statements and PROC PRINT VAR/ID and PROC MEANS VAR (not in this statement or option).", .{ t.text, if (r.len == 4) "--" else if (eqi(r.kind, "numeric")) "-numeric-" else "-character-", toks[i + r.len - 1].text });
+            return diags.fail(error.ParseError, t.line, "the name range list {s}{s}{s} is only supported by opensas in a function OF list, CALL MISSING, ARRAY {{*}}, PUT (list) (=), the KEEP/DROP statements and PROC PRINT VAR/ID and PROC MEANS VAR/CLASS/ID (not in this statement or option).", .{ t.text, if (r.len == 4) "--" else if (eqi(r.kind, "numeric")) "-numeric-" else "-character-", toks[i + r.len - 1].text });
         }
     }
+}
+
+/// BUG-meansvarrange: a numbered range list (`v1-v3`, `v3-v1`) in a Base
+/// procedure's variable-list statement. Those procedures hand-scan their
+/// statements name by name and skipped the `-`, so `var v1-v3` analyzed only
+/// the endpoints v1 and v3 — v2 silently dropped (MEANS VAR/CLASS/ID, PRINT
+/// VAR/ID/SUM, SORT and every PROC BY, TRANSPOSE VAR...). Rewrite each range
+/// into its member names ONCE, ahead of every procedure scanner, so they all
+/// see the same expanded list (SAS 9.4: data set order is irrelevant, the
+/// members are the numbered names, descending ranges count down, and
+/// `by descending v3-v1` applies DESCENDING to the first member only).
+/// Positions: the list statements below (up to an option `/`), and the
+/// statistic and output-name lists of a MEANS/SUMMARY OUTPUT statement
+/// (`mean(v1-v3)=m1-m3`) outside an `out=` data set option. A `name - name`
+/// pair there that is not a numbered range is a loud rc-1 ERROR, never the
+/// two endpoints. A statement whose keyword is followed by `=` is an
+/// assignment (a REPORT COMPUTE block), not a list.
+pub fn expandProcNumberedRanges(a: std.mem.Allocator, diags: *diag.Diagnostics, proc: []const u8, toks: []const Token) Error![]const Token {
+    const procs = [_][]const u8{ "print", "means", "summary", "sort", "transpose", "tabulate", "report", "compare", "rank", "standard" };
+    const list_stmts = [_][]const u8{ "var", "class", "by", "id", "sum", "copy", "with", "column", "columns", "ranks", "weight", "freq", "idlabel", "pageby", "sumby" };
+    const is_proc = for (procs) |p| {
+        if (eqi(proc, p)) break true;
+    } else false;
+    if (!is_proc) return toks;
+    const with_output = eqi(proc, "means") or eqi(proc, "summary");
+    var out: std.ArrayList(Token) = .empty;
+    var changed = false;
+    var at_start = true;
+    var in_list = false; // inside a list position of the current statement
+    var is_output = false;
+    var skip_depth: usize = 0; // inside an OUTPUT `out=name(...)` option group
+    var i: usize = 0;
+    while (i < toks.len) : (i += 1) {
+        const t = toks[i];
+        if (t.tag == .semicolon) {
+            at_start = true;
+            in_list = false;
+            is_output = false;
+            skip_depth = 0;
+            try out.append(a, t);
+            continue;
+        }
+        if (at_start) {
+            at_start = false;
+            const assign = i + 1 < toks.len and toks[i + 1].tag == .eq;
+            in_list = false;
+            is_output = false;
+            if (t.tag == .name and !assign) {
+                for (list_stmts) |k| if (eqi(t.text, k)) {
+                    in_list = true;
+                };
+                if (with_output and eqi(t.text, "output")) is_output = true;
+            }
+            try out.append(a, t);
+            continue;
+        }
+        if (in_list and t.tag == .slash) in_list = false;
+        if (is_output) {
+            // `out=name(keep=... where=(...))`: data set options, not lists.
+            if (skip_depth > 0) {
+                if (t.tag == .lparen) skip_depth += 1;
+                if (t.tag == .rparen) skip_depth -= 1;
+            } else if (t.tag == .lparen and i >= 3 and toks[i - 1].tag == .name and toks[i - 2].tag == .eq and toks[i - 3].tag == .name and eqi(toks[i - 3].text, "out")) {
+                skip_depth = 1;
+            } else if (t.tag == .slash) is_output = false;
+        }
+        const listy = in_list or (is_output and skip_depth == 0);
+        if (listy and t.tag == .name) {
+            if (nameRangeAt(toks, i)) |r| { // `a--b` / `a-numeric-b`: resolved downstream
+                try out.appendSlice(a, toks[i .. i + r.len]);
+                i += r.len - 1;
+                continue;
+            }
+            if (i + 2 < toks.len and toks[i + 1].tag == .minus and toks[i + 2].tag == .name) {
+                const first = t.text;
+                const last = toks[i + 2].text;
+                if (!isNumberedRange(first, last)) {
+                    // SAS 9.4 procedure messages (`var v-w;`, `var x1-y2;`).
+                    const f = splitNumSuffix(first);
+                    const l = splitNumSuffix(last);
+                    if (f.digits == 0 or l.digits == 0) {
+                        const bad = if (f.digits == 0) first else last;
+                        return diags.fail(error.ParseError, t.line, "{s} does not have a numeric suffix.", .{std.ascii.allocUpperString(a, bad) catch bad});
+                    }
+                    return diags.fail(error.ParseError, t.line, "Either roots don't match or start suffix after end suffix.", .{});
+                }
+                var names: std.ArrayList([]const u8) = .empty;
+                try expandRange(a, &names, first, last);
+                for (names.items, 0..) |nm, k|
+                    try out.append(a, .{ .tag = .name, .text = nm, .line = t.line, .col = t.col, .range_inner = k > 0 and k + 1 < names.items.len });
+                changed = true;
+                i += 2;
+                continue;
+            }
+        }
+        try out.append(a, t);
+    }
+    return if (changed) out.items else toks;
 }
 
 /// Token-level scan of an array's dimension spec, starting at the `{`/`[` token:
@@ -3547,17 +3717,18 @@ fn isOfStar(toks: []const Token, i: usize) bool {
         toks[i + 3].tag == .star and toks[i + 4].tag == .rbrace;
 }
 
-/// Expand a numbered variable range `a1-a5` into `a1 a2 a3 a4 a5`. When the two
-/// names don't share a prefix + numeric suffix, fall back to just the endpoints.
+/// Expand a numbered variable range `a1-a5` into `a1 a2 a3 a4 a5`. A
+/// descending range `a3-a1` counts down (`a3 a2 a1`): SAS 9.4 accepts it in
+/// KEEP, ARRAY and the procedure VAR/BY/ID lists alike (BUG-meansvarrange).
+/// When the two names don't share a prefix + numeric suffix, fall back to
+/// just the endpoints (isNumberedRange tells the callers that must reject it).
 /// Zero-padded endpoints (`ds00-ds02` → `ds00 ds01 ds02`) reproduce the literal
 /// member names: SAS numbered-range names must match the padding or the members
 /// aren't found.
 pub fn expandRange(a: std.mem.Allocator, out: *std.ArrayList([]const u8), first: []const u8, last: []const u8) std.mem.Allocator.Error!void {
     const f = splitNumSuffix(first);
     const l = splitNumSuffix(last);
-    if (f.digits == 0 or l.digits == 0 or f.num > l.num or
-        !std.ascii.eqlIgnoreCase(first[0 .. first.len - f.digits], last[0 .. last.len - l.digits]))
-    {
+    if (!isNumberedRange(first, last)) {
         try out.append(a, first);
         try out.append(a, last);
         return;
@@ -3566,16 +3737,45 @@ pub fn expandRange(a: std.mem.Allocator, out: *std.ArrayList([]const u8), first:
     // Leading zeros present when the digit run is wider than the value needs
     // (`00`: 2 digits, value 0). Pad every generated suffix to the widest
     // endpoint; `ds0-ds2` (no padding) stays plain integers.
-    const padded = f.digits > decWidth(f.num);
+    const padded = f.digits > decWidth(f.num) or l.digits > decWidth(l.num);
     const width = @max(f.digits, l.digits);
-    var n = f.num;
-    while (n <= l.num) : (n += 1) {
+    const count = @max(f.num, l.num) - @min(f.num, l.num) + 1;
+    for (0..count) |k| {
+        const n = if (f.num <= l.num) f.num + k else f.num - k;
         if (padded) {
             try out.append(a, try std.fmt.allocPrint(a, "{[p]s}{[n]d:0>[w]}", .{ .p = prefix, .n = n, .w = width }));
         } else {
             try out.append(a, try std.fmt.allocPrint(a, "{s}{d}", .{ prefix, n }));
         }
     }
+}
+
+/// Do `first`-`last` form a numbered range list (both names carry a numeric
+/// suffix after the same alphabetic prefix, case-insensitively)?
+pub fn isNumberedRange(first: []const u8, last: []const u8) bool {
+    const f = splitNumSuffix(first);
+    const l = splitNumSuffix(last);
+    return f.digits > 0 and l.digits > 0 and
+        std.ascii.eqlIgnoreCase(first[0 .. first.len - f.digits], last[0 .. last.len - l.digits]);
+}
+
+/// expandRange for a DATA-step variable list (LENGTH, RETAIN, ARRAY, INPUT,
+/// FORMAT, KEEP/DROP, OF, PUT groups, KEEP=/DROP=): a `name-name` pair that
+/// is not a numbered range is SAS 9.4's ERROR, never the two endpoints
+/// (`keep k-w;` kept k and w; `sum(of k-w)` added them).
+pub fn expandVarRange(a: std.mem.Allocator, diags: *diag.Diagnostics, line: usize, out: *std.ArrayList([]const u8), first: []const u8, last: []const u8) Error!void {
+    if (!isNumberedRange(first, last)) {
+        const f = splitNumSuffix(first);
+        const l = splitNumSuffix(last);
+        if (f.digits == 0 or l.digits == 0)
+            return diags.fail(error.ParseError, line, "Missing numeric suffix on a numbered variable list ({s}-{s}).", .{ first, last });
+        return diags.fail(error.ParseError, line, "Alphabetic prefixes for enumerated variables ({s}-{s}) are different.", .{ first, last });
+    }
+    try expandRange(a, out, first, last);
+}
+
+fn expandVarRangeTok(a: std.mem.Allocator, diags: *diag.Diagnostics, out: *std.ArrayList([]const u8), first: []const u8, last: Token) Error!void {
+    try expandVarRange(a, diags, last.line, out, first, last.text);
 }
 
 /// Number of decimal digits in `n` (0 → 1).
@@ -4037,10 +4237,15 @@ test "infile: record-boundary options parse; an unknown option fails loud (BUG-i
 
     // an unrecognized INFILE option is a hard error, not a silent no-op.
     try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines wombat;"));
-    // BUG-infilepadinert: PAD was accepted and never read — a silent no-op, the
-    // one hole in the fail-loud wall (D-002). It pads to LRECL=, which is itself
-    // inert (ISS-infilelrecl), so loud-unsupported is the honest behavior.
-    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines pad;"));
+    // PAD / LRECL= / LENGTH= parse into the spec; LRECL= on instream data and
+    // a zero LRECL are errors, as in SAS.
+    const q = try prog(a, &diags, "infile \"/tmp/x.dat\" lrecl=5 pad length=len;\ninfile \"/tmp/x.dat\" nopad;");
+    try testing.expectEqual(@as(?usize, 5), q[0].infile.lrecl);
+    try testing.expect(q[0].infile.pad and !q[1].infile.pad);
+    try testing.expectEqualStrings("len", q[0].infile.length_var.?);
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines lrecl=4;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" lrecl=0;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" length=;"));
 }
 
 test "infile: END=name parses; END with no name fails loud (FEAT-infileend)" {
@@ -4064,10 +4269,14 @@ test "infile: OBS=/LINESIZE=/LS= parse; junk fails loud (FEAT-infileobslinesize)
     const a = arena.allocator();
     var diags = diag.Diagnostics.init(a);
 
-    const p = try prog(a, &diags, "infile datalines obs=2;\ninfile datalines linesize=80;\ninfile datalines ls=3;");
+    const p = try prog(a, &diags, "infile datalines obs=2;\ninfile datalines linesize=80;\ninfile datalines ls=10;");
     try testing.expectEqual(@as(?usize, 2), p[0].infile.obs);
     try testing.expectEqual(@as(?usize, 80), p[1].infile.linesize);
-    try testing.expectEqual(@as(?usize, 3), p[2].infile.linesize);
+    try testing.expectEqual(@as(?usize, 10), p[2].infile.linesize);
+    // SAS 9.4 range 10..32767 (BUG-pathnamefileref)
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines ls=9;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines linesize=32768;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "input; put _infile_=;"));
 
     // no value / a non-number fails loud, unknown options still fail loud
     try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines obs=;"));
@@ -4645,8 +4854,9 @@ test "SET nobs= desugars to `v = _setobs_`; end= rides the name list as a sentin
     try testing.expect(p[0] == .drop); // prepended _setobs_ drop
     try testing.expectEqualStrings("_setobs_", p[0].drop[0]);
     try testing.expectEqualStrings("a", p[1].set[0]); // options are not dataset names
-    try testing.expectEqual(@as(usize, 2), p[1].set.len); // "a" + the end= sentinel
-    try testing.expectEqualStrings("\x00end=e", p[1].set[1]); // exec pulls this out
+    try testing.expectEqual(@as(usize, 3), p[1].set.len); // "a" + the nobs= and end= sentinels
+    try testing.expectEqualStrings("\x00nobs=n", p[1].set[1]); // written order (PDV position)
+    try testing.expectEqualStrings("\x00end=e", p[1].set[2]); // exec pulls this out
     // nobs= injected right after the set
     try testing.expectEqualStrings("n", p[2].assign.target);
     try testing.expectEqualStrings("_setobs_", p[2].assign.value.variable);
@@ -4689,7 +4899,7 @@ test "SET/MERGE unknown option (KEY=/CUROBS=) fails LOUD; supported ones stay qu
     var diags3 = diag.Diagnostics.init(a);
     const p = try prog(a, &diags3, "set m(keep=id where=(id > 1)) nobs=n end=e point=p;");
     try testing.expect(!diags3.hasErrors());
-    try testing.expectEqualStrings("\x00point=p", p[1].set[2]); // sentinel still rides along
+    try testing.expectEqualStrings("\x00point=p", p[1].set[3]); // sentinel still rides along (after nobs=, end=)
 }
 
 test "sum statement desugars to retain 0 + var = sum(var, expr)" {
@@ -4912,12 +5122,8 @@ test "D-009: a recognized-but-unsupported syntax gap exits 2, a real syntax erro
         // the leftover of that landing, now pinned at the same rc 2.
         "infile \"f\" eov=v;", // INFILE EOV=variable
         "infile datalines eov=v;", // instream spelling
-        // GAP-ebnfholes-tick356: PAD (printed p.135, marker "=== pdf 146 ===")
-        // and DLMSTR= (printed p.128, marker "=== pdf 139 ===") — documented,
-        // unimplemented, same split off the catch-all. NOPAD, the documented
-        // DEFAULT of the same entry, is accepted-inert (pinned below at rc 0).
-        "infile \"f\" pad;", // INFILE PAD
-        "infile datalines pad;", // instream spelling
+        // GAP-ebnfholes-tick356: DLMSTR= (printed p.128, marker "=== pdf 139
+        // ===") — documented, unimplemented, same split off the catch-all.
         "infile \"f\" dlmstr='~!';", // INFILE DLMSTR= (multi-char delimiter)
         "infile datalines dlmstr='~!';", // instream spelling
     };
@@ -5583,6 +5789,58 @@ test "BUG-xstmtsilentnoop: X and DM-to-a-FILE emit a NOTE instead of vanishing; 
     try testing.expectEqual(@as(usize, 2), q.len);
     try testing.expect(q[0] == .assign);
     try testing.expect(q[1] == .assign);
+}
+
+test "BUG-meansvarrange: numbered ranges expand in Base procedure list statements" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { proc: []const u8, src: []const u8, want: []const u8 };
+    const cases = [_]Case{
+        .{ .proc = "means", .src = "proc means; var v1-v3; run;", .want = "proc means ; var v1 v2 v3 ; run ;" },
+        .{ .proc = "means", .src = "proc means; class k3-k1 / missing; var y; run;", .want = "proc means ; class k3 k2 k1 / missing ; var y ; run ;" },
+        .{ .proc = "sort", .src = "proc sort; by descending g2-g1; run;", .want = "proc sort ; by descending g2 g1 ; run ;" },
+        .{ .proc = "print", .src = "proc print; id x08-x10; sum s1-s2; run;", .want = "proc print ; id x08 x09 x10 ; sum s1 s2 ; run ;" },
+        // OUTPUT statistic/name lists expand; the OUT= data set option does not.
+        .{ .proc = "summary", .src = "proc summary; output out=o(where=(v1-v2>0)) mean(v1-v2)=m1-m2; run;", .want = "proc summary ; output out = o ( where = ( v1 - v2 > 0 ) ) mean ( v1 v2 ) = m1 m2 ; run ;" },
+        // name range lists are left for the procedure; WHERE is an expression;
+        // a COMPUTE-block assignment is not a list; FREQ resolves its own.
+        .{ .proc = "means", .src = "proc means; where v1-v2 > 0; var a--b; run;", .want = "proc means ; where v1 - v2 > 0 ; var a - - b ; run ;" },
+        .{ .proc = "report", .src = "proc report; column a1-a2; compute x; by=a1-a2; endcomp; run;", .want = "proc report ; column a1 a2 ; compute x ; by = a1 - a2 ; endcomp ; run ;" },
+        .{ .proc = "freq", .src = "proc freq; tables v1-v3; run;", .want = "proc freq ; tables v1 - v3 ; run ;" },
+    };
+    for (cases) |c| {
+        var d = diag.Diagnostics.init(a);
+        const toks = try expandProcNumberedRanges(a, &d, c.proc, try lex.tokenize(a, c.src, &d));
+        var got: std.ArrayList(u8) = .empty;
+        for (toks) |t| {
+            if (t.tag == .eof) break;
+            if (got.items.len > 0) try got.append(a, ' ');
+            try got.appendSlice(a, switch (t.tag) {
+                .semicolon => ";",
+                .minus => "-",
+                .slash => "/",
+                .eq => "=",
+                .lparen => "(",
+                .rparen => ")",
+                .gt => ">",
+                else => t.text,
+            });
+        }
+        try testing.expectEqualStrings(c.want, got.items);
+    }
+    // Not a numbered range: a loud rc-1 ERROR, never the two endpoints.
+    for ([_][]const u8{ "proc means; var k1-k; run;", "proc means; var k1-y3; run;" }) |src| {
+        var d = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, expandProcNumberedRanges(a, &d, "means", try lex.tokenize(a, src, &d)));
+        try testing.expect(d.hasErrors());
+    }
+    // expandRange counts a descending range down, keeping zero padding.
+    var names: std.ArrayList([]const u8) = .empty;
+    try expandRange(a, &names, "ds02", "ds00");
+    try testing.expectEqual(@as(usize, 3), names.items.len);
+    try testing.expectEqualStrings("ds02", names.items[0]);
+    try testing.expectEqualStrings("ds00", names.items[2]);
 }
 
 test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arithmetic and OF ranges parse" {

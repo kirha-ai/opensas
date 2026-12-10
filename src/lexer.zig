@@ -22,6 +22,11 @@ const eval = @import("eval.zig"); // typed-constant value conversions ('…'d/t/
 
 pub const Error = diag.Error;
 
+/// The bytes macro.zig leaves for a macro-quoted `'` / `"` that stands outside
+/// any string literal in program text (its mask_squote / mask_dquote).
+pub const masked_squote: u8 = 0x18;
+pub const masked_dquote: u8 = 0x19;
+
 pub const Tag = enum {
     number, // numeric literal; `text` is the source digits
     string, // char literal; `text` is the content, quotes already stripped
@@ -72,6 +77,9 @@ pub const Token = struct {
     /// 1-based column of the token's first byte in the lexed text (0 when a
     /// token is synthesized). PROC NLIN prints it in its missing-values NOTE.
     col: usize = 0,
+    /// A name a procedure numbered range (`k1-k5`) expanded to that is not
+    /// one of its endpoints: SAS checks only the endpoints for existence.
+    range_inner: bool = false,
 };
 
 /// Tokenize `src` into an arena-allocated slice that always ends with `.eof`
@@ -458,6 +466,19 @@ fn lexOp(arena: std.mem.Allocator, out: *std.ArrayList(Token), src: []const u8, 
             try emit(arena, out, .caret, "", line);
             return i + 2;
         }
+    }
+
+    // A quotation mark the macro processor quoted (`%str(%')`, a lone quote in
+    // %BQUOTE text) reaches the compiler as data, not as a quote: it neither
+    // opens nor closes a string, so `x=&open.text';` cannot pair it with the
+    // source quote (SAS 9.4: ERROR 386-185 / 200-322, the step stops).
+    // macro.zig keeps such a quote as this byte outside a string literal.
+    if (src[i] == masked_squote or src[i] == masked_dquote) {
+        try diags.numberedError("200-322", if (src[i] == masked_squote)
+            "The symbol ' is not recognized: a macro-quoted quotation mark is not a quote (%UNQUOTE the value to make it one)."
+        else
+            "The symbol \" is not recognized: a macro-quoted quotation mark is not a quote (%UNQUOTE the value to make it one).");
+        return error.LexError;
     }
 
     const tag: Tag = switch (src[i]) {

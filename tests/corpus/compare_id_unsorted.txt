@@ -1,0 +1,123 @@
+S swap 192
+R swap COMPARE 1 k=1 v=10
+R swap BASE 1 k=2 v=20
+R swap COMPARE 2 k=2 v=20
+R swap DIF 1 k=2 v=0
+R swap PERCENT 1 k=2 v=0
+R swap BASE 2 k=1 v=10
+S swap2 192
+R swap2 BASE 1 k=1 v=10
+R swap2 BASE 2 k=2 v=20
+R swap2 COMPARE 1 k=2 v=20
+R swap2 DIF 1 k=2 v=0
+R swap2 PERCENT 1 k=2 v=0
+R swap2 COMPARE 2 k=1 v=10
+S rev3 192
+R rev3 COMPARE 1 k=1 v=10
+R rev3 COMPARE 2 k=2 v=20
+R rev3 BASE 1 k=3 v=30
+R rev3 COMPARE 3 k=3 v=30
+R rev3 DIF 1 k=3 v=0
+R rev3 PERCENT 1 k=3 v=0
+R rev3 BASE 2 k=2 v=20
+R rev3 BASE 3 k=1 v=10
+S late3 192
+R late3 BASE 1 k=1 v=10
+R late3 BASE 2 k=2 v=20
+R late3 BASE 3 k=3 v=30
+R late3 COMPARE 1 k=3 v=30
+R late3 DIF 1 k=3 v=0
+R late3 PERCENT 1 k=3 v=0
+R late3 COMPARE 2 k=1 v=10
+R late3 COMPARE 3 k=2 v=20
+S dup 192
+R dup BASE 1 k=1 v=10
+R dup COMPARE 1 k=1 v=10
+R dup DIF 1 k=1 v=0
+R dup PERCENT 1 k=1 v=0
+R dup BASE 2 k=1 v=10
+R dup COMPARE 2 k=1 v=10
+R dup DIF 2 k=1 v=0
+R dup PERCENT 2 k=1 v=0
+R dup COMPARE 3 k=1 v=10
+R dup BASE 3 k=2 v=20
+R dup COMPARE 4 k=2 v=20
+R dup DIF 3 k=2 v=0
+R dup PERCENT 3 k=2 v=0
+R dup BASE 4 k=1 v=10
+S dup2 192
+R dup2 BASE 1 k=1 v=10
+R dup2 COMPARE 1 k=1 v=10
+R dup2 DIF 1 k=1 v=0
+R dup2 PERCENT 1 k=1 v=0
+R dup2 COMPARE 2 k=1 v=10
+R dup2 BASE 2 k=2 v=20
+R dup2 COMPARE 3 k=2 v=20
+R dup2 DIF 2 k=2 v=0
+R dup2 PERCENT 2 k=2 v=0
+R dup2 BASE 3 k=1 v=10
+S both 192
+R both BASE 1 k=2 v=20
+R both BASE 2 k=3 v=30
+R both COMPARE 1 k=3 v=30
+R both DIF 1 k=3 v=0
+R both PERCENT 1 k=3 v=0
+R both BASE 3 k=1 v=10
+R both COMPARE 2 k=1 v=10
+R both DIF 2 k=1 v=0
+R both PERCENT 2 k=1 v=0
+R both COMPARE 3 k=2 v=20
+S same 0
+R same BASE 1 k=3 v=30
+R same COMPARE 1 k=3 v=30
+R same DIF 1 k=3 v=0
+R same PERCENT 1 k=3 v=0
+R same BASE 2 k=1 v=10
+R same COMPARE 2 k=1 v=10
+R same DIF 2 k=1 v=0
+R same PERCENT 2 k=1 v=0
+R same BASE 3 k=2 v=20
+R same COMPARE 3 k=2 v=20
+R same DIF 3 k=2 v=0
+R same PERCENT 3 k=2 v=0
+S after 128
+R after BASE 1 k=1 v=10
+R after COMPARE 1 k=1 v=10
+R after DIF 1 k=1 v=0
+R after PERCENT 1 k=1 v=0
+R after BASE 2 k=3 v=30
+R after COMPARE 2 k=3 v=30
+R after DIF 2 k=3 v=0
+R after PERCENT 2 k=3 v=0
+R after BASE 3 k=2 v=20
+R after COMPARE 3 k=2 v=20
+R after DIF 3 k=2 v=0
+R after PERCENT 3 k=2 v=0
+R after BASE 4 k=4 v=40
+R after COMPARE 4 k=4 v=40
+R after DIF 4 k=4 v=0
+R after PERCENT 4 k=4 v=0
+R after COMPARE 5 k=5 v=50
+S descu 192
+R descu COMPARE 1 k=3 v=30
+R descu COMPARE 2 k=2 v=20
+R descu BASE 1 k=1 v=10
+R descu COMPARE 3 k=1 v=10
+R descu DIF 1 k=1 v=0
+R descu PERCENT 1 k=1 v=0
+R descu BASE 2 k=3 v=30
+R descu BASE 3 k=2 v=20
+S bygrp 192
+R bygrp COMPARE 1 g=1 k=1 v=10
+R bygrp BASE 1 g=1 k=2 v=20
+R bygrp COMPARE 2 g=1 k=2 v=20
+R bygrp DIF 1 g=1 k=2 v=0
+R bygrp PERCENT 1 g=1 k=2 v=0
+R bygrp BASE 2 g=1 k=1 v=10
+R bygrp BASE 3 g=2 k=1 v=10
+R bygrp BASE 4 g=2 k=2 v=20
+R bygrp COMPARE 3 g=2 k=2 v=20
+R bygrp DIF 1 g=2 k=2 v=0
+R bygrp PERCENT 1 g=2 k=2 v=0
+R bygrp COMPARE 4 g=2 k=3 v=30
+S bound 0

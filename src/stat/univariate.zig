@@ -67,6 +67,18 @@ fn names(a: Allocator, t: []const Token, i: *usize) ![][]const u8 {
     }
     return list.toOwnedSlice(a);
 }
+/// The names after an OUTPUT `stat=`: a numbered range `m1-m3` stands for
+/// its members (SAS 9.4 run).
+fn statNames(a: Allocator, d: *diag.Diagnostics, t: []const Token, i: *usize) diag.Error![][]const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    while (!end(t, i.*) and !option(t, i.*) and (t[i.*].tag == .name or t[i.*].tag == .string or t[i.*].tag == .comma)) : (i.* += 1) {
+        if (t[i.*].tag == .name and i.* + 2 < t.len and t[i.* + 1].tag == .minus and t[i.* + 2].tag == .name) {
+            try @import("../parser.zig").expandVarRange(a, d, t[i.*].line, &list, t[i.*].text, t[i.* + 2].text);
+            i.* += 2;
+        } else if (t[i.*].tag != .comma) try list.append(a, t[i.*].text);
+    }
+    return list.toOwnedSlice(a);
+}
 const ClassLevel = struct {
     first: usize = std.math.maxInt(usize),
     count: usize = 0,
@@ -396,7 +408,7 @@ pub fn parseOutput(a: Allocator, d: *diag.Diagnostics, t: []const Token, i: *usi
                 }
                 return d.fail(error.ParseError, 0, "PROC UNIVARIATE: OUTPUT keyword {s}= is not a UNIVARIATE statistic", .{key});
             }
-            const ns = try names(a, t, i);
+            const ns = try statNames(a, d, t, i);
             if (ns.len == 0) return d.fail(error.ParseError, 0, "UNIVARIATE: OUTPUT statistic needs a name", .{});
             for (ns, 0..) |n, j| try o.req.append(a, .{ .key = key, .name = n, .var_index = j });
         }
@@ -800,6 +812,16 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
                     };
                 }
             };
+            // Names beyond the last VAR variable are ignored (SAS 9.4 run:
+            // `n=n1 n2 n3` with two variables writes n1 and n2).
+            {
+                var w: usize = 0;
+                for (spec.req.items) |r| if (r.pct != null or r.var_index < acols.len) {
+                    spec.req.items[w] = r;
+                    w += 1;
+                };
+                spec.req.items.len = w;
+            }
             var unique: std.ArrayList(Request) = .empty;
             for (spec.req.items) |r| {
                 var duplicate = od.indexOf(r.name) != null;

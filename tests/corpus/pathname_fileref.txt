@@ -1,0 +1,18 @@
+f1 default 1
+f1 F 1
+f1 f 1
+f1 L blank 1
+f1 X 1
+f1 trailing 1
+f1 leading blank 1
+both default lib 1
+both L 1
+both F 1
+nope blank 1
+t nonblank 1
+f1 macro 1
+both macro lib 1
+nope macro blank 1
+t macro nonblank 1
+read back: written through the TEMP path
+t after clear blank 1

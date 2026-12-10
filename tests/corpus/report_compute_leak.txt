@@ -1,6 +1,5 @@
-grp    pts  tag    big    lastbig
-
-a       10  low      .          .
-        30  y       30         30
-         5  low      .         30
-        40  w       40         40
+  grp             pts  tag             big    lastbig
+  a                10  low               .          .
+                   30  y                30         30
+                    5  low               .         30
+                   40  w                40         40

@@ -2,10 +2,10 @@
    pinned end-to-end through main's exit path (the in-source `D-009 §5c` tests
    pin exitCode(gapHit, hasErrors); only a fixture pins the PROCESS rc).
 
-   `do i = 1 to n; set a; end;` is ordinary SAS 9.4 — the SET reads one
-   observation per iteration. opensas models only the DOW (DO UNTIL/WHILE)
-   shape, so refusing it is an opensas GAP: rc 2, "file an opensas issue",
-   not rc 1 "fix your SAS". The message is unchanged; only the rc moved.
+   A DO-loop SET beside another SET statement (`set a; do until (e); set b
+   end=e; end;`) is ordinary SAS 9.4. opensas models a DO-loop SET only as
+   the step's single SET, so refusing it is an opensas GAP: rc 2, "file an
+   opensas issue", not rc 1 "fix your SAS".
 
    The PROC PRINT above proves the guard DISCRIMINATES rather than rejecting
    every SET-in-a-DO: the DOW form still runs and produces its total.
@@ -31,7 +31,8 @@ proc print data=ok noobs;
 run;
 
 data b;
-  do i = 1 to 2;
-    set a;
+  set a;
+  do until (e);
+    set a end=e;
   end;
 run;

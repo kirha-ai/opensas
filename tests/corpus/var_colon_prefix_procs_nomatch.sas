@@ -1,11 +1,8 @@
-/* GAP-varcolonprefix-procs: a prefix that matches NO column is the SAME
-   loud rc-1 ERROR the OF (eval.zig: "the name prefix '{s}' matched no
-   variables") and PRINT (main.zig: "Variable X not found.") expansion arms
-   already emit — a third disagreeing empty-match behaviour would replace
-   one inconsistency with another. The doc (Language Reference: Concepts printed p.70 Table 4.5)
-   settles only the matching rule; D-002 + the two precedents settle the
-   rest: a typo'd prefix is the user's error (D-009), never a silent
-   zero-variable analysis.
+/* GAP-meansmisc: in PROC MEANS a name prefix list that matches no
+   variable is a WARNING (SAS 9.4 run: "No variables found beginning with
+   'ZZ' in data set WORK.T.") and drops out of the VAR list; the emptied
+   list analyzes the default variables. Invented data. Expected output:
+   SAS 9.4 listing of this program.
    expect-rc: 1 */
 data t;
   x1 = 1; y = 2;

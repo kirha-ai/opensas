@@ -1,6 +1,8 @@
-/* BUG-byvaltitle: #BYVAL(var)/#BYVAR(var) in a TITLE/FOOTNOTE re-resolve per
-   BY group — the current group's FORMATTED value / the variable's label (or
-   name) — stamped above each BY group, not printed literally once. */
+/* BUG-byvaltitle: #BYVAL(var)/#BYVAR(var) in a TITLE resolve to the
+   FORMATTED value / the label (or name) of the first BY group on the page.
+   With BYLINE the BY groups share a page, so the titles print once; a
+   FOOTNOTE does not resolve them and prints as written (GAP-printlayout,
+   SAS 9.4 listing of this program). */
 options nodate nonumber;
 data d;
   input g $ x;

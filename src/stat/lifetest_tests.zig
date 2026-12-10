@@ -626,15 +626,16 @@ test "STAT-LIFETEST-002 tied event rows in the listing and still-unsupported sha
 test "STAT-LIFETEST-002 time column decimals follow six significant digits of the largest time" {
     // SAS listings (corpus stat_lifetest_getting_started, _exposed_sex,
     // _display_magnitudes): largest time below 10 -> 5 decimals, [10, 100)
-    // -> 4, [100, 1000) -> 3, [1000, 10000) -> 2; larger or negative times
-    // have no listing and stay gaps.
+    // -> 4, [100, 1000) -> 3, [1000, 10000) -> 2, [10000, 100000) -> 1;
+    // larger or negative times have no listing and stay gaps.
     const cases = [_]struct { times: []const f64, want: ?usize }{
         .{ .times = &.{ 0, 1, 7 }, .want = 5 },
         .{ .times = &.{ 11, 76 }, .want = 4 },
         .{ .times = &.{ 156, 378 }, .want = 3 },
         .{ .times = &.{ 0, 99.5, 100 }, .want = 3 },
         .{ .times = &.{ 1100, 6100 }, .want = 2 },
-        .{ .times = &.{12000}, .want = null },
+        .{ .times = &.{12000}, .want = 1 },
+        .{ .times = &.{100000}, .want = null },
         .{ .times = &.{ -1, 3 }, .want = null },
     };
     for (cases) |c| {
@@ -1149,8 +1150,7 @@ test "FEAT-graph-lifetestsurvival BY groups, intervals of the time variable and 
     // Life-table graphs and unsupported shapes keep the missing-graph warning.
     for ([_]struct { []const u8, []const u8 }{
         .{ "proc lifetest data=plotted method=lt noprint intervals=0 to 8 by 2; time time*status(0);", "life-table graphs" },
-        .{ "proc lifetest data=plotted noprint; time d;", "of negative times" },
-        .{ "proc lifetest data=plotted(where=(grp='A')) noprint; time time*status(0); strata grp;", "of a single stratum" },
+        .{ "proc lifetest data=plotted noprint; time d;", "over this time range" },
     }) |case| {
         const missing = try drawn(&fx, case[0]);
         try expectEqual(@as(u8, 2), missing.rc);
@@ -1159,4 +1159,230 @@ test "FEAT-graph-lifetestsurvival BY groups, intervals of the time variable and 
     }
     // An interval variable in a role that would read its interval number.
     try expectEqual(@as(u8, 2), (try fx.outcome("proc lifetest data=plotted; time time*status(0); strata n(2); freq n;")).rc);
+}
+
+/// Invented data for the WEIGHT, FREQ and STRATA plot: times 1 to 12, every
+/// fifth one censored, two strata, integer FREQ and quarter-step weights.
+fn weightedFreq(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "wf");
+    for ([_][]const u8{ "t", "c", "g", "f", "w" }) |name| _ = try ds.addColumn(name, .num);
+    var i: usize = 1;
+    while (i <= 12) : (i += 1) {
+        const x: f64 = @floatFromInt(i);
+        try ds.appendRow(&.{ .{ .num = x }, .{ .num = if (i % 5 == 0) 1 else 0 }, .{ .num = @floatFromInt(i % 2) }, .{ .num = @floatFromInt(1 + i % 3) }, .{ .num = 1 + @as(f64, @floatFromInt(i % 4)) / 4 } });
+    }
+    return ds;
+}
+
+test "GAP-lifetestlimits survival plot of WEIGHT with FREQ and STRATA, and of a single stratum" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(weightedFreq);
+    const a = fx.a();
+    // Curve points of a SAS run (ODS OUTPUT SurvivalPlot= of this program).
+    const wf = try drawn(&fx, "proc lifetest data=wf noprint; time t*c(1); strata g; weight w; freq f;");
+    try expectEqual(@as(u8, 0), wf.rc);
+    try closeList(&.{ 0, 1, 2, 0.7, 4, 0.56667, 6, 0.46667, 8, 0.26667, 12, 0, 0, 1, 1, 0.86111, 3, 0.76389, 7, 0.49653, 9, 0.40104, 11, 0 }, try numbers(a, wf.svgs[0].bytes, "data-points"));
+    try closeList(&.{ 10, 5 }, try numbers(a, wf.svgs[0].bytes, "data-x"));
+    try closeList(&.{ 0.26667, 0.76389 }, try numbers(a, wf.svgs[0].bytes, "data-y"));
+    try expect(has(wf.svgs[0].bytes, "Adjusted Product-Limit Survival Estimates</title>"));
+    // One STRATA level: the one-sample plot, filed under Stratum1, no legend.
+    const one = try drawn(&fx, "proc lifetest data=wf(where=(g=0)) noprint; time t*c(1); strata g;");
+    try expectEqual(@as(u8, 0), one.rc);
+    try expectEqual(@as(usize, 1), one.svgs.len);
+    try expect(!has(one.svgs[0].bytes, "class=\"legend\""));
+    try expect(has(one.svgs[0].bytes, "Product-Limit Survival Estimate</title>"));
+    try expect(has(one.log, "Path:       Lifetest.Stratum1.SurvivalPlot"));
+}
+
+test "GAP-lifetestlimits negative times are deleted observations" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(plotted);
+    // plotted.d = -time: the zero times stay, the others are invalid.
+    const a = fx.a();
+    var d = diag.Diagnostics.init(a);
+    const s = try fx.spec(&d, "proc lifetest data=plotted; time d;");
+    const sel = try lifetest.select(a, s, fx.lib.find("plotted").?.rows.items);
+    try expectEqual(@as(usize, 2), sel.obs.len);
+    try expectEqual(@as(usize, 16), sel.read);
+}
+
+/// One step with ODS TRACE ON: the ODS TRACE records of the listing tables.
+fn traced(fx: *Fixture, source: []const u8) ![]const u8 {
+    const a = fx.a();
+    diag.resetGap();
+    defer diag.resetGap();
+    const d = try a.create(diag.Diagnostics);
+    d.* = diag.Diagnostics.init(a);
+    const listing: proc.OdsListing = .{ .trace = d };
+    var session: proc.native_graphics.Session = .{ .arena = a, .diags = d, .ods = .on, .listing = &listing };
+    var out: std.ArrayList(u8) = .empty;
+    lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = d, .graphics = &session, .listing = &listing }, &out, try lex.tokenize(a, source, d)) catch |err| try expectEqual(error.ParseError, err);
+    try session.flush();
+    return d.render();
+}
+
+fn position(text: []const u8, needle: []const u8) usize {
+    return std.mem.indexOf(u8, text, needle) orelse std.math.maxInt(usize);
+}
+
+test "GAP-lifetestlimits ODS TRACE names the product-limit tables in the SAS order" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(weightedFreq);
+    const strata = try traced(&fx, "proc lifetest data=wf; time t*c(1); strata g;");
+    const order = [_][]const u8{
+        "Path:       Lifetest.Stratum1.ProductLimitEstimates", "Path:       Lifetest.Stratum1.TimeSummary.Quartiles", "Path:       Lifetest.Stratum1.TimeSummary.Means",
+        "Path:       Lifetest.Stratum2.ProductLimitEstimates", "Path:       Lifetest.Stratum2.TimeSummary.Quartiles", "Path:       Lifetest.Stratum2.TimeSummary.Means",
+        "Path:       Lifetest.CensoredSummary",                "Path:       Lifetest.StrataHomogeneity.HomStats",      "Path:       Lifetest.StrataHomogeneity.LogrankHomCov",
+        "Path:       Lifetest.StrataHomogeneity.WilcoxonHomCov", "Path:       Lifetest.StrataHomogeneity.HomTests",    "Path:       Lifetest.SurvivalPlot",
+    };
+    var last: usize = 0;
+    for (order) |path| {
+        const at = position(strata, path);
+        try expect(at != std.math.maxInt(usize) and at >= last);
+        last = at;
+    }
+    try expect(has(strata, "Name:       HomTests\nLabel:      Homogeneity Tests\nTemplate:   Stat.Lifetest.HomTests"));
+    // One sample: the plot sits between the estimates and the censoring summary.
+    const single = try traced(&fx, "proc lifetest data=wf; time t*c(1);");
+    try expect(position(single, "Lifetest.Stratum1.TimeSummary.Means") < position(single, "Lifetest.Stratum1.SurvivalPlot"));
+    try expect(position(single, "Lifetest.Stratum1.SurvivalPlot") < position(single, "Lifetest.CensoredSummary"));
+    try expect(!has(single, "StrataHomogeneity"));
+    // NOTABLE drops the estimates, BY groups prefix their number.
+    try fx.init(plotted);
+    const notable = try traced(&fx, "proc lifetest data=plotted notable; time time*status(0); by grp;");
+    try expect(!has(notable, "ProductLimitEstimates"));
+    try expect(has(notable, "Path:       Lifetest.ByGroup1.CensoredSummary") and has(notable, "Path:       Lifetest.ByGroup2.CensoredSummary"));
+}
+
+test "BUG-lifetestweightfreq weighted homogeneity with FREQ" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tight = struct {
+        fn f(want: f64, got: f64) !void {
+            try std.testing.expectApproxEqAbs(want, got, 1e-12 * @max(1, @abs(want)));
+        }
+    }.f;
+    // The weightedFreq data (t = i, c = every fifth, g = i mod 2, f = 1 + i
+    // mod 3, w = 1 + (i mod 4)/4); values of a SAS run (ODS OUTPUT HomStats,
+    // LogrankHomCov, WilcoxonHomCov).
+    var obs: [12]lifetest.Obs = undefined;
+    for (&obs, 1..) |*o, i| o.* = .{ .time = @floatFromInt(i), .event = i % 5 != 0, .stratum = i % 2, .freq = @floatFromInt(1 + i % 3), .weight = 1 + @as(f64, @floatFromInt(i % 4)) / 4 };
+    const h = try lifetest.weightedHomogeneity(a, &obs, 2);
+    try tight(1.07569976734048, h.logrank[0]);
+    try tight(41.125, h.wilcoxon[0]);
+    try tight(15.8186880278969, h.logrank_cov[0]);
+    try tight(-15.818688027897, h.logrank_cov[1]);
+    try tight(8755.5861095092, h.wilcoxon_cov[0]);
+    const lr = try lifetest.quadraticForm(a, h.logrank, h.logrank_cov, 2);
+    const wx = try lifetest.quadraticForm(a, h.wilcoxon, h.wilcoxon_cov, 2);
+    try tight(0.07314955497041, lr.chi);
+    try tight(0.19316418156897, wx.chi);
+}
+
+/// Invented data for SurvivalPlot= layouts: character STRATA variables of
+/// lengths 3, 12 and 17 with the same two levels, a weight and a second
+/// numeric STRATA variable.
+fn plotLayouts(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "pl");
+    for ([_][]const u8{ "s3", "s12", "s17" }) |name| _ = try ds.addColumn(name, .char);
+    ds.setLen("s3", 3);
+    ds.setLen("s12", 12);
+    ds.setLen("s17", 17);
+    for ([_][]const u8{ "t", "c", "w", "h" }) |name| _ = try ds.addColumn(name, .num);
+    var i: usize = 1;
+    while (i <= 12) : (i += 1) {
+        const level: []const u8 = if (i % 2 == 0) "aa" else "b";
+        try ds.appendRow(&.{ .{ .str = level }, .{ .str = level }, .{ .str = level }, .{ .num = @floatFromInt((i * 5) % 13 + 1) }, .{ .num = if (i % 4 == 0) 1 else 0 }, .{ .num = 1 + @as(f64, @floatFromInt(i % 3)) / 2 }, .{ .num = @floatFromInt(i % 3) } });
+    }
+    return ds;
+}
+
+/// One NOPRINT step with ODS GRAPHICS ON and `ods output SurvivalPlot=sp;`.
+fn plotData(fx: *Fixture, source: []const u8) !struct { rc: u8, ds: ?*Dataset, log: []const u8 } {
+    const a = fx.a();
+    diag.resetGap();
+    defer diag.resetGap();
+    const d = try a.create(diag.Diagnostics);
+    d.* = diag.Diagnostics.init(a);
+    var capture: @import("../ods.zig").Capture = .{};
+    try capture.parse(a, d, try lex.tokenize(a, "ods output SurvivalPlot=sp;", d));
+    var session: proc.native_graphics.Session = .{ .arena = a, .diags = d, .ods = .on };
+    var out: std.ArrayList(u8) = .empty;
+    lifetest.run(.{ .arena = a, .lib = &fx.lib, .diags = d, .graphics = &session, .capture = &capture }, &out, try lex.tokenize(a, source, d)) catch |err| try expectEqual(error.ParseError, err);
+    return .{ .rc = diag.exitCode(diag.gapHit(), d.hasErrors()), .ds = capture.requests.items[0].result, .log = try d.render() };
+}
+
+test "GAP-graphodsoutput SurvivalPlot= Stratum length and fail-loud shapes" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(plotLayouts);
+    // SAS runs: the character variable length rounded up to a multiple of 8
+    // (3 -> 8, 12 -> 16, 17 -> 24), labelled by the variable name; NOPRINT
+    // still creates the data set.
+    for ([_]struct { []const u8, usize }{ .{ "s3", 8 }, .{ "s12", 16 }, .{ "s17", 24 } }) |case| {
+        const r = try plotData(&fx, try std.fmt.allocPrint(fx.a(), "proc lifetest data=pl noprint; time t*c(1); strata {s};", .{case[0]}));
+        try expectEqual(@as(u8, 0), r.rc);
+        const ds = r.ds.?;
+        const col = ds.columns.items[ds.indexOf("Stratum").?];
+        try expectEqual(case[1], col.len.?);
+        try expect(std.mem.eql(u8, case[0], col.label.?));
+        try expect(std.mem.eql(u8, "Product-Limit Survival Curves", ds.label.?));
+        try expect(std.mem.eql(u8, "1.", ds.columns.items[ds.indexOf("AtRisk").?].format.?));
+        // The first level sorts first: "aa", time-0 row with all six at risk.
+        try expect(std.mem.eql(u8, "aa", ds.rows.items[0][ds.indexOf("Stratum").?].str));
+        try expectEqual(@as(f64, 6), ds.rows.items[0][ds.indexOf("AtRisk").?].num);
+    }
+    // Shapes without a SAS run stop the step instead of creating a data set.
+    for ([_][]const u8{
+        "proc lifetest data=pl noprint; time t*c(1); strata s3; weight w;",
+        "proc lifetest data=pl noprint; time t*c(1); strata s3 h;",
+    }) |source| {
+        const r = try plotData(&fx, source);
+        try expectEqual(@as(u8, 2), r.rc);
+        try expect(r.ds == null);
+        try expect(has(r.log, "ODS OUTPUT SurvivalPlot="));
+    }
+}
+
+/// Two strata under a 120-long character variable and a 13-character name.
+fn wideStrata(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "wide");
+    _ = try ds.addColumn("t", .num);
+    _ = try ds.addColumn("c", .num);
+    _ = try ds.addColumn("w120", .char);
+    _ = try ds.addColumn("treatmentarms", .char);
+    _ = try ds.addColumn("c3", .char);
+    ds.setLen("w120", 120);
+    ds.setLen("treatmentarms", 3);
+    ds.setLen("c3", 3);
+    const rows = [_]struct { f64, f64, []const u8 }{ .{ 1, 1, "a" }, .{ 2, 0, "a" }, .{ 3, 1, "a" }, .{ 2, 1, "b" }, .{ 4, 1, "b" }, .{ 5, 0, "b" } };
+    for (rows) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] }, .{ .str = r[2] }, .{ .str = r[2] }, .{ .str = r[2] } });
+    return ds;
+}
+
+test "BUG-lifetestlisting character STRATA widths follow the length and wide layouts stay loud" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(wideStrata);
+    // $3: the censoring-summary rule is 55 + 3 dashes (SAS run).
+    const ok = try fx.outcome("proc lifetest data=wide notable; time t*c(0); strata c3;");
+    try expectEqual(@as(u8, 0), ok.rc);
+    try expect(has(ok.out, "\n" ++ "-" ** 58 ++ "\n"));
+    // A table wider than the line and a name SAS splits over header lines
+    // have no verified layout.
+    for ([_][]const u8{
+        "proc lifetest data=wide notable; time t*c(0); strata w120;",
+        "proc lifetest data=wide notable; time t*c(0); strata treatmentarms;",
+    }) |source| {
+        const r = try fx.outcome(source);
+        try expectEqual(@as(u8, 2), r.rc);
+        try expectEqual(@as(usize, 0), r.out.len);
+    }
 }

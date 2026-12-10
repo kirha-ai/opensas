@@ -15,9 +15,8 @@
 //!
 //! ponytail — deliberately NOT the full SAS macro facility:
 //!   * one global symbol table (no `%local`/`%global`, no nested `%macro`)
-//!   * `&x`/`%x` inside SINGLE quotes resolve in macro-statement text only
-//!     (the SAS rule — see `sq_masks_triggers`); compiler-bound single-quoted
-//!     strings stay inert, also the SAS rule (printed p.38).
+//!   * `&x`/`%x` inside SINGLE quotes stay inert outside a "…" string, in
+//!     program text and macro statements alike (the SAS rule — see `sq_inert`).
 //!   * `%eval` is integer-only (`**` exponentiates); `%sysevalf` covers floats.
 //!     `%do i=… %to …` and `%do %while/%until` iterate; `%global`/`%local` share
 //!     the one global table (no real scoping). `%sysfunc` supports a string-fn
@@ -28,6 +27,7 @@ const diag = @import("diag.zig");
 const lex = @import("lexer.zig"); // bindVars re-resolves &vars inside string tokens
 const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step table
 const eval = @import("eval.zig");
+const sas_io = @import("io.zig"); // %PUT wraps at the LINESIZE option
 const format = @import("format.zig"); // %sysfunc output-format apply + error suppression
 const sysfunc_args = @import("sysfunc_args.zig"); // %sysfunc argument types and expression evaluation
 const Pdv = @import("pdv.zig").Pdv;
@@ -117,13 +117,17 @@ const mask_word: u8 = 0x17;
 /// cannot keep the commas of a %SYSFUNC argument list together
 /// (GAP-sysfuncmore; SAS 9.4: `%sysfunc(catx(-,%str(%')a,b,c))` joins three).
 /// Quotes that pair stay as written.
-const mask_squote: u8 = 0x18;
-const mask_dquote: u8 = 0x19;
+const mask_squote: u8 = lex.masked_squote;
+const mask_dquote: u8 = lex.masked_dquote;
+/// A parenthesis written `%(` or `%)` in quoting-function text: data, never
+/// nesting — `%qsysfunc(catx(-,%str(%(),x))` passes `(` as the first item.
+const mask_lparen: u8 = 0x1A;
+const mask_rparen: u8 = 0x1B;
 
 /// True for any quoting-sentinel byte — the 0x01-0x19 range MINUS the real
 /// whitespace control chars 0x09-0x0D, which appear verbatim in every program.
 fn isSentinel(c: u8) bool {
-    return c >= mask_amp and c <= mask_dquote and (c < '\t' or c > '\r');
+    return c >= mask_amp and c <= mask_rparen and (c < '\t' or c > '\r');
 }
 
 /// True for a group A mnemonic operator word (Table 7.6), case-insensitively.
@@ -143,19 +147,34 @@ fn isMnemonic(w: []const u8) bool {
 /// plus `& % ' " ( )`). Existing sentinel bytes pass through untouched (nested
 /// %str inside %str), so masking is idempotent. Borrowed slice back if nothing
 /// masked. unmaskTriggers reverses it all at the text's exit points.
-fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool) Error![]const u8 {
+/// `sq_open`: `&`/`%` inside a paired '…' are left unmasked (the %NRSTR rule:
+/// `%nrstr('&t')` masks the quotes' content no further than the quotes do, so
+/// the reference resolves once the value lands in a "…" string).
+/// `all_quotes`: every quotation mark is masked, paired or not — the %BQUOTE,
+/// %NRBQUOTE, %SUPERQ and Q-function rule (SAS 9.4: `x=%bquote('abc');` is
+/// ERROR 386-185/200-322, while `x=%str('abc');` and `x=%nrquote('abc');`
+/// assign abc). A masked quote is data: it is a character inside a "…" string
+/// of the program and an unrecognized symbol outside one (unmaskProgram).
+fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool, comptime sq_open: bool, comptime all_quotes: bool) Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var changed = false;
     var pair_end: ?usize = null; // the closing quote of the pair being read
+    var in_sq = false; // that pair is single-quoted
     var i: usize = 0;
     while (i < s.len) {
         const c = s[i];
         var lone: ?u8 = null;
-        if (c == '\'' or c == '"') {
+        if (all_quotes and (c == '\'' or c == '"')) {
+            lone = if (c == '"') mask_dquote else mask_squote;
+        } else if (c == '\'' or c == '"') {
             if (pair_end) |e| {
-                if (i == e) pair_end = null;
+                if (i == e) {
+                    pair_end = null;
+                    in_sq = false;
+                }
             } else if (quoteEnd(s, i)) |e| {
                 pair_end = e;
+                in_sq = c == '\'';
             } else lone = if (c == '"') mask_dquote else mask_squote;
         }
         const sent: ?u8 = lone orelse switch (c) {
@@ -173,8 +192,8 @@ fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool) Erro
             ';' => mask_semi,
             '#' => mask_hash,
             ',' => mask_comma,
-            '&' => if (triggers) mask_amp else null,
-            '%' => if (triggers) mask_pct else null,
+            '&' => if (triggers and !(sq_open and in_sq)) mask_amp else null,
+            '%' => if (triggers and !(sq_open and in_sq)) mask_pct else null,
             else => null,
         };
         if (sent) |m| {
@@ -207,17 +226,34 @@ fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool) Erro
     return if (changed) out.items else s;
 }
 
-/// Replace every real '&'/'%' plus all of group A with sentinels (borrowed
-/// slice back if none) — the NR-fn / %superq / Q-form-result rule.
+/// Replace every real '&'/'%', every quotation mark and all of group A with
+/// sentinels (borrowed slice back if none) — the %NRBQUOTE / %SUPERQ /
+/// Q-form-result rule.
 fn maskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, true);
+    return maskQuoted(a, s, true, false, true);
+}
+
+/// %NRQUOTE: triggers and group A masked, but paired quotes stay quotes.
+fn maskNrquote(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    return maskQuoted(a, s, true, false, false);
+}
+
+/// The %NRSTR form of maskTriggers: triggers inside a paired '…' stay live,
+/// paired quotes stay quotes.
+fn maskNrstr(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    return maskQuoted(a, s, true, true, false);
+}
+
+/// %BQUOTE: group A and every quotation mark; `&`/`%` were resolved.
+fn maskBquote(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    return maskQuoted(a, s, false, false, true);
 }
 
 /// Group A only (BUG-macrogroupamasking): the .resolve quoting fns
 /// (%str/%quote/%bquote) leave `&`/`%` resolved/live but mask group A — the
 /// quoted comma/blank/operator/mnemonic is data, never syntax.
 fn maskGroupA(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, false);
+    return maskQuoted(a, s, false, false, false);
 }
 
 /// Render every quoting sentinel back to its literal character(s) for text
@@ -235,6 +271,40 @@ fn unmaskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
     };
     if (!any) return s;
     var out: std.ArrayList(u8) = .empty;
+    try unmaskInto(a, &out, s);
+    return out.items;
+}
+
+/// Program text leaving the macro layer for the step compiler: unmask as
+/// unmaskTriggers does, except a macro-quoted quote OUTSIDE every string
+/// literal and block comment, which stays its sentinel byte so the lexer
+/// rejects it loudly. SAS 9.4 does not pair such a quote with a source quote:
+/// `%let open=%str(%'); x=&open.text';` and `x=&q.abc&q;` are errors, while
+/// `x="&q.abc";` holds the apostrophe as data.
+fn unmaskProgram(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    if (std.mem.indexOfAny(u8, s, &.{ mask_squote, mask_dquote }) == null) return unmaskTriggers(a, s);
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        const c = s[i];
+        var end: ?usize = null; // last index of a literal or comment starting here
+        if (c == '\'' or c == '"') {
+            end = quoteEnd(s, i) orelse s.len - 1;
+        } else if (c == '/' and i + 1 < s.len and s[i + 1] == '*') {
+            end = if (std.mem.indexOfPos(u8, s, i + 2, "*/")) |e| e + 1 else s.len - 1;
+        }
+        if (end) |e| {
+            try unmaskInto(a, &out, s[i .. e + 1]);
+            i = e + 1;
+        } else {
+            if (c == mask_squote or c == mask_dquote) try out.append(a, c) else try unmaskInto(a, &out, s[i .. i + 1]);
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
+fn unmaskInto(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) Error!void {
     for (s) |c| switch (c) {
         mask_amp => try out.append(a, '&'),
         mask_pct => try out.append(a, '%'),
@@ -256,9 +326,10 @@ fn unmaskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
         mask_word => {}, // the prefix marks; the word's letters were kept verbatim
         mask_squote => try out.append(a, '\''),
         mask_dquote => try out.append(a, '"'),
+        mask_lparen => try out.append(a, '('),
+        mask_rparen => try out.append(a, ')'),
         else => try out.append(a, c),
     };
-    return out.items;
 }
 
 /// MCOMPILENOTE= values (Macro Ref ch.20 p.454): NONE default, NOAUTOCALL skips
@@ -315,24 +386,60 @@ const State = struct {
     /// the automatics are seeded exactly once per State.
     auto_seeded: bool = false,
     /// TRUE while scanning COMPILER-BOUND text (program source, macro bodies,
-    /// %if/%do branch text): a single-quoted string there is a SAS string
-    /// literal, and the word scanner does not pass &/% inside it to the macro
-    /// processor — Macro Language Ref printed p.38 ("Macro Variable
-    /// Reference": "Macro variable references that are enclosed in single
-    /// quotation marks are not resolved", the TITLE-statement example) — so
-    /// process() copies the quoted span verbatim. FALSE while scanning MACRO
-    /// statement text via resolveText (%LET values, %PUT text, macro function
-    /// arguments, %IF conditions): to the macro processor quotation marks are
-    /// ordinary characters, and ONLY the NR quoting functions mask & and % —
-    /// printed p.7 ("You must use a macro quoting function to mask the special
-    /// characters", about assigning a value containing ampersands to a macro
-    /// variable), Table 7.2 printed p.100 (`%name &name`: "%NRSTR, %NRBQUOTE,
-    /// and %NRQUOTE mask these patterns"), printed p.342 ("In addition, %NRSTR
-    /// also masks the following characters: & %"). This is the settled answer
-    /// behind BUG-letsinglequoteampunresolved / NOTE-putsinglequoteamp: a
-    /// single quote does NOT mask `&` in the macro language, only in SAS
-    /// statements.
-    sq_masks_triggers: bool = true,
+    /// %if/%do branch text); FALSE while resolveText scans MACRO statement text
+    /// (%LET values, %PUT text, macro function and call arguments, %IF
+    /// conditions). Step-boundary bookkeeping (&SYSINFO, MPRINT) only applies
+    /// to compiler-bound text. Single-quote masking does NOT depend on it:
+    /// see `sq_inert`.
+    compiler_bound: bool = true,
+    /// The single-quote rule. Outside a "double-quoted" string, a '…' span is
+    /// opaque to the macro processor in EVERY context: compiler-bound text,
+    /// %PUT text, %LET values, %IF/%WHILE/%UNTIL conditions, %DO bounds, macro
+    /// function / %SYSFUNC / macro call arguments, parameter defaults, %STR,
+    /// %QUOTE and %NRQUOTE arguments — `&`/`%` inside it are left as text
+    /// (`%put '&t' "&t";` prints `'&t' "RESOLVED"`; `%let e='&t';` stores
+    /// `'&t'`). The same holds when a resolved value is rescanned (`%put &e;`
+    /// prints `'&t'`). Inside "…" a single quote is an ordinary character.
+    /// This flag is TRUE where single quotes never mask:
+    ///   * the arguments of %BQUOTE/%NRBQUOTE (`%bquote('&t')` → 'RESOLVED');
+    ///   * text resolved inside an enclosing "…" string — a macro function's
+    ///     arguments (`"%upcase('&t')"` → "'RESOLVED'"), a macro called there
+    ///     (its %LET values too), and the rescan of a value referenced there
+    ///     (`"&e"` → "'RESOLVED'").
+    sq_inert: bool = false,
+    /// The output buffer of the macro invocation now executing, while its
+    /// body text is scanned. Where that text is TEXT — a macro called in
+    /// macro statement text (`%put [%m];`, `%let v=%m;`) or inside a "…"
+    /// string — SAS's compiled-body blank rules show (`bodyText`):
+    ///   * blanks that end a text run before a macro statement (%LET, %IF,
+    ///     %DO, %END, %PUT, %*, a %label:, …), before %MEND, before %END and
+    ///     before a %THEN/%ELSE branch's `;` are dropped (`%macro m; MCALL
+    ///     %mend;` is `MCALL`, `A %let q=1;   B` is `A   B`);
+    ///   * blanks are dropped while the invocation has produced nothing yet
+    ///     (`lead_mark`), so `%do i=1 %to 3; x&i %end;` is `x1 x2 x3`;
+    ///   * `/* … */` comments are dropped and a line end is one blank.
+    /// Only literal body text: a resolved value or a call's result keeps its
+    /// blanks. In program text the blanks stay — there SAS keeps the token
+    /// boundary a macro statement makes (`y=12 %let q=1;3` is two tokens),
+    /// which plain text can only keep as a blank.
+    body_out: ?*std.ArrayList(u8) = null,
+    /// &SYSCC folding (`foldSyscc`): the diagnostics before this index are
+    /// already accounted for, or were recorded by a step and do not count.
+    syscc_mark: usize = 0,
+    lead_mark: usize = 0,
+    /// Set by processSeg for the one process() frame it starts: that text
+    /// ends where a macro statement begins, so its trailing blanks drop.
+    seg_end: bool = false,
+    /// TRUE while the text being produced lands inside a "double-quoted" string
+    /// of an enclosing scan (a macro called as `title "%m";`): a quote that a
+    /// resolution leaves there is a character of that string, not an opening
+    /// quote (BUG-macrounbalancedquote). resolveText clears it — macro
+    /// statement text and function arguments are scanned on their own.
+    dq_outer: bool = false,
+    /// >0 while a quoting function (%STR/%QUOTE/%BQUOTE/%NRBQUOTE/%NRQUOTE)
+    /// resolves its argument: the quotes it yields are masked data, so a lone
+    /// one there is never unbalanced (BUG-macrounbalancedquote).
+    quoting_depth: usize = 0,
     /// A Session is a real user-facing run; the free `expand` is the CLI setup
     /// pass (junk diags) or a unit test. %PUT writes a plain log line straight
     /// to stderr only in a real run (GAP-macroputnote); everywhere else it
@@ -397,6 +504,8 @@ const State = struct {
     /// Autocall resolves bare SASAUTOS entries through the current binding.
     fileref_fn: ?*const fn ([]const u8) ?[]const u8 = null,
     fileref_bind_fn: ?*const fn ([]const u8, []const u8) void = null,
+    fileref_temp_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME TEMP
+    fileref_clear_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME CLEAR
 
     /// Open the local symbol table for an invocation of macro `owner`.
     fn pushScope(st: *State, owner: []const u8) Error!void {
@@ -588,14 +697,30 @@ pub fn setAutocallDir(dir: ?[]const u8) void {
     setAutocallDirs(if (dir) |d| &[_][]const u8{d} else &[_][]const u8{});
 }
 
-/// Literal directory entry for CLI and callers without filerefs.
+/// Literal directory entry for CLI and callers without filerefs. This is the
+/// session's starting list: `resetPerRun` restores it before each program.
 pub fn setAutocallDirs(dirs: []const []const u8) void {
     g_sasautos_count = 0;
     for (dirs) |d| {
-        if (g_sasautos_count == max_autocall_dirs) return;
+        if (g_sasautos_count == max_autocall_dirs) break;
         g_sasautos_dirs[g_sasautos_count] = .{ .text = d };
         g_sasautos_count += 1;
     }
+    g_base_dirs = g_sasautos_dirs;
+    g_base_count = g_sasautos_count;
+}
+
+/// The CLI/session autocall list, restored by `resetPerRun`.
+var g_base_dirs: [max_autocall_dirs]AutocallSpec = undefined;
+var g_base_count: usize = 0;
+
+/// Undo a prior program's OPTIONS SASAUTOS= / NOMAUTOSOURCE: one process can
+/// run several programs (`main.interpret` calls this at the start of each),
+/// and each starts from the session's list with MAUTOSOURCE on.
+pub fn resetPerRun() void {
+    g_sasautos_dirs = g_base_dirs;
+    g_sasautos_count = g_base_count;
+    g_mautosource = true;
 }
 
 /// OPTIONS SASAUTOS= replaces the list, retaining bare filerefs for late lookup.
@@ -626,8 +751,7 @@ pub fn expand(a: std.mem.Allocator, src: []const u8, diags: *diag.Diagnostics) E
 
 /// The read-only automatic macro variables SAS seeds at session start
 /// (GAP-macroautovars). Called once per State from process(). &SYSERR starts
-/// "0" and flips to a sticky "4" at the first step error (the process() flush
-/// path); the date/time stamps are the session-start wall clock, per SAS.
+/// "0" and takes each step's code as it ends (Session.stepEnded); the date/time stamps are the session-start wall clock, per SAS.
 /// ponytail: a %let can still overwrite these (SAS makes them read-only), and
 /// there is no env override for the clock (0.16's env API needs a process Init
 /// the macro layer doesn't carry) — add one if reproducible stamps are needed.
@@ -657,11 +781,13 @@ fn seedAutomatics(st: *State) Error!void {
         .macos => "macOS",
         else => "Linux",
     });
-    // &SYSCC/&SYSRC: condition/return codes, 0 clean. &SYSCC flips sticky to 4
-    // at the first step error in the same process() flush hook as &SYSERR;
+    // &SYSCC/&SYSRC: condition/return codes, 0 clean. &SYSCC rises with each
+    // step's code (Session.stepEnded) and with macro messages (foldSyscc);
     // &SYSRC stays 0 (the host-command layer that would set it doesn't exist).
     try st.setVar("syscc", "0");
     try st.setVar("sysrc", "0");
+    try st.setVar("syserrortext", "");
+    try st.setVar("syswarningtext", "");
     // &SYSLAST/&SYSNOBS: SAS's session-start values. The live refresh (name +
     // obs of the last CREATED dataset) lives in exec.zig's Library, out of the
     // macro layer's reach — plumb it through the step-flush callback if needed.
@@ -720,6 +846,22 @@ pub const Session = struct {
         try self.st.setVar(name, val);
     }
 
+    /// A DATA or PROC step just ran: &SYSERR takes the step's own code (0
+    /// clean, 4 a warning, 1012 a failed DATA step or PROC SQL, 3000 another
+    /// failed PROC — SAS 9.4) and &SYSCC rises to it, never lower, until a
+    /// `%let syscc=` resets it. `stepCode` computes the code.
+    pub fn stepEnded(self: *Session, code: u32) Error!void {
+        try self.st.setVar("syserr", try std.fmt.allocPrint(self.st.a, "{d}", .{code}));
+        if (code > 0) try raiseSyscc(&self.st, code);
+    }
+
+    /// A statement outside any step failed or warned (an invalid open-code
+    /// statement, an OPTIONS error): &SYSCC rises to `code`; &SYSERR keeps
+    /// the last step's code, as in SAS.
+    pub fn raiseCondition(self: *Session, code: u32) Error!void {
+        if (code > 0) try raiseSyscc(&self.st, code);
+    }
+
     /// GAP-macrooptfamily: flush-time re-apply of the MREPLACE|NOMREPLACE and
     /// MCOMPILENOTE= OPTIONS statements. The scan-time hook (applyOptionsStmt)
     /// already applied the value (resolved — BUG-mcompilenotevarlate); main.zig's
@@ -740,11 +882,21 @@ pub const Session = struct {
         self.st.fileref_bind_fn = cb;
     }
 
+    pub fn setFilerefTempBinder(self: *Session, cb: ?*const fn ([]const u8) void) void {
+        self.st.fileref_temp_fn = cb;
+    }
+
+    pub fn setFilerefClearer(self: *Session, cb: ?*const fn ([]const u8) void) void {
+        self.st.fileref_clear_fn = cb;
+    }
+
     pub fn expand(self: *Session, src: []const u8) Error![]const u8 {
         self.st.plain_put = true; // a Session is a real run (GAP-macroputnote)
         var out: std.ArrayList(u8) = .empty;
+        self.st.syscc_mark = self.st.diags.count(); // the steps run since are not macro messages
         try process(&self.st, src, &out);
-        return unmaskTriggers(self.st.a, out.items);
+        try foldSyscc(&self.st);
+        return unmaskProgram(self.st.a, out.items);
     }
 
     /// Like `expand`, but interleaves execution: at each top-level `run;`/`quit;`
@@ -773,8 +925,10 @@ pub const Session = struct {
         }
         var out: std.ArrayList(u8) = .empty;
         self.st.plain_put = true; // a Session is a real run (GAP-macroputnote)
+        self.st.syscc_mark = self.st.diags.count();
         try process(&self.st, src, &out);
-        return unmaskTriggers(self.st.a, out.items);
+        try foldSyscc(&self.st);
+        return unmaskProgram(self.st.a, out.items);
     }
 };
 
@@ -844,7 +998,7 @@ pub fn expandForExecute(text: []const u8) Error!?[]const u8 {
     }
     var out: std.ArrayList(u8) = .empty;
     try process(st, text, &out);
-    return try unmaskTriggers(st.a, out.items);
+    return try unmaskProgram(st.a, out.items);
 }
 
 /// GH#13 GAP-callexecutemacro — the first macro TRIGGER still present in text
@@ -858,7 +1012,7 @@ pub fn expandForExecute(text: []const u8) Error!?[]const u8 {
 /// an opensas gap, which D-009 says must be rc 2.
 ///
 /// Quote handling mirrors `process`: `/* … */` and `'…'` spans are skipped
-/// because the macro processor never scanned them either (`sq_masks_triggers`),
+/// because the macro processor never scanned them either (`sq_inert`),
 /// so a legitimate `put '%done';` is not a false positive. Inside `"…"` SAS
 /// DOES resolve triggers, so a surviving one there is genuinely unresolved.
 pub fn residualTrigger(text: []const u8) ?[]const u8 {
@@ -1129,7 +1283,7 @@ pub fn warnUnresolvedIn(toks: []const lex.Token, diags: *diag.Diagnostics) diag.
         .amp => if (i + 1 < toks.len and toks[i + 1].tag == .name)
             try warnIfPending(toks[i + 1].text, t.line, diags),
         // `"… &name …"` — the reference rides inside the literal's text
-        .string => try warnUnresolvedRaw(t.text, t.line, diags),
+        .string => try warnUnresolvedRaw(t.text, t.line, diags, false),
         else => {},
     };
 }
@@ -1137,11 +1291,33 @@ pub fn warnUnresolvedIn(toks: []const lex.Token, diags: *diag.Diagnostics) diag.
 /// The same discharge over RAW text rather than a token stream: every `&name`
 /// still standing in `text` gets the pending-warning treatment. Used for string
 /// literals inside a step or a global statement, and for `%PUT` text
-/// (NOTE-putunresolvedwarn).
-fn warnUnresolvedRaw(text: []const u8, line: usize, diags: *diag.Diagnostics) Error!void {
+/// (NOTE-putunresolvedwarn). `sq_skip`: %PUT text follows the single-quote
+/// rule (`sq_inert`) — a '…' span outside "…" was never scanned, so a
+/// reference standing there is text, not an unresolved one.
+fn warnUnresolvedRaw(text: []const u8, line: usize, diags: *diag.Diagnostics, sq_skip: bool) Error!void {
     if (g_unresolved.count() == 0) return;
     var k: usize = 0;
+    var in_dq = false;
+    var q: usize = 0; // quote state is tracked up to here
     while (std.mem.indexOfScalarPos(u8, text, k, '&')) |at| {
+        if (sq_skip) {
+            var masked = false;
+            while (q < at) : (q += 1) {
+                if (text[q] == '"') in_dq = !in_dq else if (text[q] == '\'' and !in_dq) {
+                    const close = quoteEnd(text, q) orelse text.len;
+                    if (close > at) {
+                        masked = true;
+                        break;
+                    }
+                    q = close;
+                }
+            }
+            if (masked) {
+                k = (quoteEnd(text, q) orelse text.len - 1) + 1;
+                q = k;
+                continue;
+            }
+        }
         var e = at + 1;
         if (e < text.len and isNameStart(text[e])) {
             while (e < text.len and isNameChar(text[e])) e += 1;
@@ -1192,6 +1368,10 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
         st.mprint_cursor = prior_cursor;
     };
 
+    const seg_end = st.seg_end;
+    st.seg_end = false;
+    // Start of the literal text run the body blank rules may trim (`body_out`).
+    var lit_floor = out.items.len;
     var i: usize = 0;
     // Inside a "double-quoted" string SAS still resolves &/% but a ' is a literal
     // char, not a single-quote delimiter. Track dq state so an apostrophe inside
@@ -1236,15 +1416,14 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // so `%calls`/`&vars` inside it pass through inert (BUG-macrocomment).
             const rel = std.mem.indexOf(u8, src[i + 2 ..], "*/");
             const end = if (rel) |r| i + 2 + r + 2 else src.len;
-            try out.appendSlice(st.a, src[i..end]);
+            if (!bodyText(st, out, in_dq)) try out.appendSlice(st.a, src[i..end]);
             i = end;
-        } else if (!in_dq and st.sq_masks_triggers and c == '\'') {
-            // '...' single-quoted string in COMPILER-BOUND text: SAS masks & and
-            // % inside single quotes there (double quotes still expand — printed
-            // p.38). A doubled '' is an embedded quote. Macro-STATEMENT text
-            // takes the other branch (sq_masks_triggers is false inside
-            // resolveText): quotes are ordinary characters to the macro
-            // processor and triggers inside them resolve normally.
+        } else if (!in_dq and !st.sq_inert and c == '\'') {
+            // '...' single-quoted string: & and % inside it stay text, in
+            // program text and macro statement text alike (double quotes
+            // still expand; `sq_inert` lists where single quotes do not
+            // mask). A doubled '' is an embedded quote; an unclosed quote
+            // runs to the end of this text.
             var j = i + 1;
             while (j < src.len) : (j += 1) {
                 if (src[j] == '\'') {
@@ -1264,17 +1443,69 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // works: `&&`→`&` then rescan until stable (BUG-macroindirect).
             var j = i;
             while (j < src.len and (src[j] == '&' or isNameChar(src[j]) or src[j] == '.')) j += 1;
-            try out.appendSlice(st.a, try resolveAmpRun(st, src[i..j]));
+            const sq_mask = !in_dq and !st.dq_outer and !st.sq_inert;
+            const val = try resolveAmpRun(st, src[i..j], sq_mask);
+            if (!(quoteCheckApplies(st, in_dq) and try unbalancedResolution(st, val))) {
+                if (liveCall(val, sq_mask)) {
+                    // The resolved value is rescanned for macro calls too: a
+                    // CALL SYMPUT value `%m` runs %m, and so does `'%m'`
+                    // referenced inside "…" (`%let v=%nrstr('%m');` then
+                    // `"&v"` is `"'MC'"`). Outside "…" a '…' span — its
+                    // quotes real or macro-quoted — still masks it.
+                    const saved_inert = st.sq_inert;
+                    const saved_dq = st.dq_outer;
+                    st.sq_inert = saved_inert or !sq_mask;
+                    st.dq_outer = saved_dq or in_dq;
+                    defer {
+                        st.sq_inert = saved_inert;
+                        st.dq_outer = saved_dq;
+                    }
+                    try process(st, val, out);
+                } else try out.appendSlice(st.a, val);
+            }
             i = j;
+            lit_floor = out.items.len;
         } else if (!in_dq and c == '%' and i + 1 < src.len and src[i + 1] == '*') {
             // `%* … ;` macro comment — skip to the terminating ';', emit nothing.
             // `%*` isn't a name-start so it would otherwise leak the `%` to the
             // lexer (BUG-barepct: a real utility macro's `%** … ** ;` → LexError).
+            if (bodyText(st, out, in_dq)) trimTo(out, lit_floor);
             var e = i + 2;
-            while (e < src.len and src[e] != ';') e += 1;
+            // In a macro body the comment's quotes pair, as they did when
+            // the definition was read (findBalancedMend): `%* it's;` runs on
+            // to the `;` after the closing quote.
+            while (e < src.len and src[e] != ';') {
+                if (st.macro_call_depth > 0 and (src[e] == '\'' or src[e] == '"')) e = skipQuoted(src, e) else e += 1;
+            }
             i = if (e < src.len) e + 1 else e;
         } else if (c == '%' and i + 1 < src.len and isNameStart(src[i + 1])) {
+            // BUG-opencodeinvalid: SAS runs open-code statements as it reads
+            // them, so a statement before a %PUT is handled (a TITLE takes
+            // effect, an invalid statement logs ERROR 180-322) before the %PUT
+            // writes. Hand complete open-code statements over first; text that
+            // opens a DATA/PROC step waits for its boundary as before.
+            // ponytail: only a %PUT written here; one inside a called macro
+            // still writes before the statements that precede the call.
+            if (st.exec_fn != null and !in_dq and stmtKw(src, i + 1, "put") and
+                stmtBoundary(out.items) and openCodeOnly(out.items))
+            {
+                try traceGenerated(st, out);
+                try foldSyscc(st);
+                try st.exec_fn.?(st.exec_ctx.?, try unmaskProgram(st.a, out.items));
+                st.syscc_mark = st.diags.count();
+                out.clearRetainingCapacity();
+                st.mprint_cursor = 0;
+            }
+            if (bodyText(st, out, in_dq) and macroStmtAt(src, i)) trimTo(out, lit_floor);
+            const mark = out.items.len;
+            const check = quoteCheckApplies(st, in_dq) and resultFnAt(src, i);
+            const saved_dq = st.dq_outer;
+            st.dq_outer = saved_dq or in_dq;
             i = try handlePercent(st, src, i, out);
+            st.dq_outer = saved_dq;
+            if (check and out.items.len >= mark and try unbalancedResolution(st, out.items[mark..]))
+                out.shrinkRetainingCapacity(mark);
+            lit_floor = out.items.len;
         } else if (st.exec_fn != null and !in_dq and
             (c == 'r' or c == 'R' or c == 'q' or c == 'Q') and
             stmtBoundary(out.items) and
@@ -1292,19 +1523,14 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             try out.appendSlice(st.a, src[i..e]);
             i = e;
             try traceGenerated(st, out);
-            try st.exec_fn.?(st.exec_ctx.?, try unmaskTriggers(st.a, out.items));
+            try foldSyscc(st);
+            try st.exec_fn.?(st.exec_ctx.?, try unmaskProgram(st.a, out.items));
+            st.syscc_mark = st.diags.count();
             out.clearRetainingCapacity();
             st.mprint_cursor = 0;
-            // GAP-macroautovars: a step just RAN — refresh &SYSERR. The callback
-            // records step failures in diags and swallows them, so a sticky
-            // 4-once-any-step-errored is all that's observable from here; clean
-            // steps keep the seeded 0. (SAS resets SYSERR per step; sticky
-            // matches our syntax-check halt — after a step error later steps
-            // are skipped, so a following %if &syserr must still fire.)
-            if (st.diags.hasStepErrors()) {
-                try st.setVar("syserr", "4");
-                try st.setVar("syscc", "4"); // F5: session condition code mirrors &SYSERR
-            }
+            // &SYSERR/&SYSCC were set by the step driver as each step ended
+            // (Session.stepEnded); a step skipped after an earlier error
+            // leaves both at the failing step's code.
         } else if (!in_dq and (c == 'f' or c == 'F') and st.plain_put and stmtBoundary(out.items) and stmtKw(src, i, "filename")) {
             // `FILENAME ref "path";` is a global statement, but main.zig's
             // handler runs after macro expansion of this chunk. Publish the
@@ -1396,12 +1622,18 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // handleGlobal remains the authority as before.
             if (out.items.len > mark) try applyOptionsStmt(st, out.items[mark..], .macro_family);
             i = se;
-        } else if (st.exec_fn != null and st.sq_masks_triggers and !in_dq and
+        } else if (st.exec_fn != null and st.compiler_bound and !in_dq and
             (c == 'd' or c == 'D' or c == 'p' or c == 'P') and
             stmtBoundary(out.items) and (stmtKw(src, i, "data") or stmtKw(src, i, "proc")))
         {
             st.step_head = true;
             try out.append(st.a, c);
+            i += 1;
+        } else if (bodyText(st, out, in_dq) and (c == ' ' or c == '\t' or c == '\n' or c == '\r')) {
+            // Body blank rules (`body_out`): nothing produced yet → dropped;
+            // a line end reads as one blank.
+            if (out.items.len != st.lead_mark and c != '\r')
+                try out.append(st.a, if (c == '\n') ' ' else c);
             i += 1;
         } else {
             try out.append(st.a, c);
@@ -1410,14 +1642,122 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // first statement has been read, so text later in the step (a
             // macro statement too) no longer sees a PROC COMPARE's mask, while
             // the DATA / PROC statement itself still does.
-            if (c == ';' and !in_dq and st.step_head and st.sq_masks_triggers) {
+            if (c == ';' and !in_dq and st.step_head and st.compiler_bound) {
                 st.step_head = false;
                 try st.setVar("sysinfo", "0");
             }
         }
         try traceGenerated(st, out);
     }
+    if (seg_end and bodyText(st, out, in_dq)) trimTo(out, lit_floor);
     try traceGenerated(st, out);
+}
+
+/// &SYSCC after macro-processor messages (SAS 9.4 runs): an ERROR sets 1012,
+/// a WARNING (`Apparent symbolic reference … not resolved`, a %SUBSTR range
+/// warning) sets 4; the code only ever rises (`%let syscc=5;` then a WARNING
+/// leaves 5) until a `%let syscc=` resets it. Messages a step records are not
+/// folded here (`syscc_mark` skips them); a step raises it to its own code in
+/// the step driver (Session.stepEnded).
+fn foldSyscc(st: *State) Error!void {
+    const items = st.diags.list.items;
+    if (st.syscc_mark > items.len) st.syscc_mark = items.len;
+    var level: u32 = 0;
+    for (items[st.syscc_mark..]) |d| {
+        if (d.plain) continue;
+        switch (d.severity) {
+            .err => level = @max(level, 1012),
+            .warning => level = @max(level, 4),
+            .note => {},
+        }
+    }
+    st.syscc_mark = items.len;
+    if (level > 0) try raiseSyscc(st, level);
+}
+
+/// &SYSERRORTEXT / &SYSWARNINGTEXT: the text of the last ERROR / WARNING the
+/// session wrote, without its `ERROR:` (or `ERROR 180-322:`) prefix; empty
+/// until the first one. Refreshed when referenced.
+/// ponytail: a %SUPERQ or SYMGET read sees the value as of the last `&` reference.
+fn refreshDiagText(st: *State, sev: diag.Severity, name: []const u8) Error!void {
+    const items = st.diags.list.items;
+    var k = items.len;
+    while (k > 0) {
+        k -= 1;
+        const d = items[k];
+        if (d.severity != sev) continue;
+        var msg = d.message;
+        // A numbered message carries its prefix in the text: "ERROR 13-12: …".
+        const word = if (sev == .err) "ERROR " else "WARNING ";
+        if (std.mem.startsWith(u8, msg, word)) {
+            if (std.mem.indexOf(u8, msg, ": ")) |c| msg = msg[c + 2 ..];
+        }
+        try st.setVar(name, msg);
+        return;
+    }
+}
+
+fn raiseSyscc(st: *State, level: u32) Error!void {
+    const cur = std.fmt.parseInt(u32, std.mem.trim(u8, st.getVar("syscc") orelse "0", " "), 10) catch 0;
+    if (level > cur) try st.setVar("syscc", try std.fmt.allocPrint(st.a, "{d}", .{level}));
+}
+
+/// True when a resolved value holds a `%name` the rescan runs: an unmasked
+/// `%` before a name start, outside a '…' span when `sq_mask` (a span whose
+/// quotes a quoting function masked counts too) and outside `/* … */`.
+fn liveCall(val: []const u8, sq_mask: bool) bool {
+    if (std.mem.indexOfScalar(u8, val, '%') == null) return false;
+    var i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        const c = val[i];
+        if (sq_mask and (c == '\'' or c == mask_squote)) {
+            const e = std.mem.indexOfScalarPos(u8, val, i + 1, c) orelse return false;
+            i = e;
+        } else if (c == '/' and i + 1 < val.len and val[i + 1] == '*') {
+            const e = std.mem.indexOfPos(u8, val, i + 2, "*/") orelse return false;
+            i = e + 1;
+        } else if (c == '%' and i + 1 < val.len and isNameStart(val[i + 1])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// True while `out` receives the literal text of the executing macro body in
+/// a text context, where SAS's compiled-body blank rules show (`body_out`).
+fn bodyText(st: *const State, out: *const std.ArrayList(u8), in_dq: bool) bool {
+    return !in_dq and st.body_out == out and (!st.compiler_bound or st.dq_outer);
+}
+
+/// Drop trailing blanks of `out`, but none at or before `floor`.
+fn trimTo(out: *std.ArrayList(u8), floor: usize) void {
+    var n = out.items.len;
+    while (n > floor) : (n -= 1) switch (out.items[n - 1]) {
+        ' ', '\t', '\n', '\r' => {},
+        else => break,
+    };
+    out.shrinkRetainingCapacity(n);
+}
+
+/// `%word` at `at` starts a macro statement (or a `%label:`), as opposed to
+/// a macro call or a macro function.
+fn macroStmtAt(src: []const u8, at: usize) bool {
+    var e = at + 1;
+    while (e < src.len and isNameChar(src[e])) e += 1;
+    const w = src[at + 1 .. e];
+    if (w.len == 0) return false;
+    if (e < src.len and src[e] == ':') return true;
+    const stmts = .{ "let", "if", "do", "end", "else", "put", "local", "global", "goto", "return", "abort", "symdel", "syscall", "sysexec", "macro", "mend", "input", "window", "display", "copy", "include" };
+    inline for (stmts) |k| if (eqi(w, k)) return true;
+    return false;
+}
+
+/// process() one text segment that ends where a macro statement (or %MEND,
+/// %END, a branch's `;`) begins — its trailing blanks drop in a text context.
+fn processSeg(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
+    st.seg_end = true;
+    defer st.seg_end = false;
+    try process(st, src, out);
 }
 
 fn traceLine(st: *State, comptime fmt: []const u8, args: anytype) Error!void {
@@ -1469,7 +1809,7 @@ fn traceGenerated(st: *State, out: *std.ArrayList(u8)) Error!void {
     if (st.mprint_cursor > out.items.len) st.mprint_cursor = 0;
     const fresh = out.items[st.mprint_cursor..];
     st.mprint_cursor = out.items.len;
-    if (!st.plain_put or !st.mprint or st.macro_call_depth == 0 or !st.sq_masks_triggers) return;
+    if (!st.plain_put or !st.mprint or st.macro_call_depth == 0 or !st.compiler_bound) return;
     for (fresh) |ch| {
         // Watermark the pending statement with whoever is executing as its first
         // character lands. While the buffer is empty this just tracks the current
@@ -1536,6 +1876,39 @@ fn stmtBoundary(emitted: []const u8) bool {
         }
     }
     return true; // start of the buffer
+}
+
+/// True when `text` holds at least one statement and none of its statements
+/// opens a DATA or PROC step (`data=` / `proc=` assignments do not).
+fn openCodeOnly(text: []const u8) bool {
+    var any = false;
+    var at_start = true;
+    var k: usize = 0;
+    while (k < text.len) {
+        const c = text[k];
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
+            k += 1;
+            continue;
+        }
+        if (c == '/' and k + 1 < text.len and text[k + 1] == '*') {
+            const close = std.mem.indexOfPos(u8, text, k + 2, "*/") orelse return false;
+            k = close + 2;
+            continue;
+        }
+        if (at_start and (stmtKw(text, k, "data") or stmtKw(text, k, "proc"))) {
+            const nx = skipWs(text, k + 4);
+            if (nx >= text.len or text[nx] != '=') return false;
+        }
+        any = true;
+        at_start = false;
+        if (c == '\'' or c == '"') {
+            k = (std.mem.indexOfScalarPos(u8, text, k + 1, c) orelse return false) + 1;
+            continue;
+        }
+        if (c == ';') at_start = true;
+        k += 1;
+    }
+    return any;
 }
 
 /// `src[i..]` begins with keyword `word` (case-insensitive) not followed by a
@@ -1812,9 +2185,11 @@ fn parseBareWord(stmt: []const u8, p: *usize) []const u8 {
     return stmt[s..p.*];
 }
 
-/// Read-time FILENAME apply for the simple DISK form main.zig implements:
-/// `filename REF "path";` or `filename REF disk "path";`. It is deliberately
-/// permissive and silent; the real statement handler validates the full surface.
+/// Read-time FILENAME apply for the simple forms main.zig implements:
+/// `filename REF "path";` / `filename REF disk "path";` bind, `filename REF
+/// temp …;` binds a new temporary file, `filename REF clear;` unbinds. It is
+/// deliberately permissive and silent; the real statement handler validates
+/// the full surface (and keeps a read-time TEMP binding's file).
 fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     const bind = st.fileref_bind_fn orelse return;
     var p: usize = "filename".len;
@@ -1824,6 +2199,17 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     p = skipOptsSpace(stmt, p);
     if (p < stmt.len and isNameStart(stmt[p])) {
         const device = parseBareWord(stmt, &p);
+        if (eqi(device, "temp")) {
+            // TEMP: bind a fresh temporary file now, so a %SYSFUNC(PATHNAME())
+            // later in the same read sees it (BUG-pathnamefileref).
+            if (st.fileref_temp_fn) |bindTemp| bindTemp(try st.a.dupe(u8, name));
+            return;
+        }
+        if (eqi(device, "clear")) {
+            // CLEAR: unbind now, so PATHNAME() read after it is blank.
+            if (st.fileref_clear_fn) |clear| clear(name);
+            return;
+        }
         if (!eqi(device, "disk")) return;
         p = skipOptsSpace(stmt, p);
     }
@@ -1954,22 +2340,39 @@ fn parseMindelim(st: *State, text: []const u8, from: usize, end: *usize) ?u8 {
 /// `&&`→`&` and replaces a defined `&name` with its value; the result is rescanned
 /// until nothing changes. This is what makes `&&var&i` (macro-array) indirection
 /// resolve. An undefined `&name` is left verbatim (stops that chain).
-fn resolveAmpRun(st: *State, run: []const u8) Error![]const u8 {
+///
+/// `sq_mask`: the rescan of a resolved value keeps the single-quote rule
+/// (`sq_inert`) — outside "…", a '…' span in the value stays text, so with
+/// e=`'&t'` `%put &e;` prints `'&t'`; in a "…" context (`sq_mask` false) it
+/// resolves. The value's own "…" spans are tracked for the same reason.
+fn resolveAmpRun(st: *State, run: []const u8, sq_mask: bool) Error![]const u8 {
     var cur = run;
     var pass: usize = 0;
     while (pass < 20) : (pass += 1) {
         if (std.mem.indexOfScalar(u8, cur, '&') == null) break;
         var out: std.ArrayList(u8) = .empty;
         var changed = false;
+        var in_dq = false;
         var i: usize = 0;
         while (i < cur.len) {
-            if (cur[i] == '&' and i + 1 < cur.len and cur[i + 1] == '&') {
+            if (sq_mask and cur[i] == '"') {
+                in_dq = !in_dq;
+                try out.append(st.a, '"');
+                i += 1;
+            } else if (sq_mask and !in_dq and cur[i] == '\'') {
+                const e = if (quoteEnd(cur, i)) |q| q + 1 else cur.len;
+                try out.appendSlice(st.a, cur[i..e]);
+                i = e;
+            } else if (cur[i] == '&' and i + 1 < cur.len and cur[i + 1] == '&') {
                 try out.append(st.a, '&'); // && → & (deferred to the next scan)
                 i += 2;
                 changed = true;
             } else if (cur[i] == '&' and i + 1 < cur.len and isNameStart(cur[i + 1])) {
                 var j = i + 1;
                 while (j < cur.len and isNameChar(cur[j])) j += 1;
+                if (eqi(cur[i + 1 .. j], "syscc")) try foldSyscc(st);
+                if (eqi(cur[i + 1 .. j], "syserrortext")) try refreshDiagText(st, .err, "syserrortext");
+                if (eqi(cur[i + 1 .. j], "syswarningtext")) try refreshDiagText(st, .warning, "syswarningtext");
                 if (st.getVar(cur[i + 1 .. j])) |val| {
                     if (st.symbolgen) try traceLine(st, "SYMBOLGEN:  Macro variable {s} resolves to {s}", .{ try upperDup(st.a, cur[i + 1 .. j]), try unmaskTriggers(st.a, val) });
                     try out.appendSlice(st.a, val);
@@ -2014,6 +2417,12 @@ fn handlePercent(st: *State, src: []const u8, at: usize, out: *std.ArrayList(u8)
     // process() handles the jump target itself.
     if (word.len > 0 and j < src.len and src[j] == ':') return j + 1;
     if (eqi(word, "goto")) return handleGoto(st, src, j);
+    // A `%mend` inside a "…" literal of a macro body did not end the
+    // definition (findBalancedMend skips quotes); run, it is plain text.
+    if (eqi(word, "mend") and st.dq_outer) {
+        try out.appendSlice(st.a, src[at..j]);
+        return j;
+    }
 
     // `%return;` — early exit from the current macro. Set the unwind flag; process()
     // and the enclosing %do/%if bail immediately, and handleCall clears it at the
@@ -2355,10 +2764,15 @@ fn macroValueEnd(src: []const u8, from: usize, quote_eof: ?*bool) usize {
 /// (BUG-macrodowhilehang).
 fn nestedLet(text: []const u8) bool {
     var k: usize = 0;
+    var in_dq = false;
     while (k < text.len) {
-        // Quotation marks do NOT mask a `%` in macro statement text (the
-        // sq_masks_triggers rule), so a quoted '%let' is a live nested %LET,
-        // not inert text — no quote skip here.
+        // A single-quoted '%let' outside "…" is text (`sq_inert`), not a
+        // nested %LET.
+        if (text[k] == '"') in_dq = !in_dq;
+        if (text[k] == '\'' and !in_dq) {
+            k = (quoteEnd(text, k) orelse return false) + 1;
+            continue;
+        }
         if (text[k] == '%' and k + 1 < text.len and isNameStart(text[k + 1])) {
             var w = k + 1;
             while (w < text.len and isNameChar(text[w])) w += 1;
@@ -2442,9 +2856,17 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     // enclosing macro's local) updates in place — SAS updates the nearest
     // EXISTING scope, never shadows. Only the brand-new case declares, riding
     // the same SavedVar scope %local uses, so popScope discards it at %mend.
+    // &SYSERR belongs to the step driver: SAS 9.4 refuses the assignment and
+    // keeps the value.
+    if (eqi(name, "syserr")) {
+        try st.diags.macroErr(0, "Attempt to assign a value to a read-only symbolic variable (SYSERR).", .{});
+        return if (k < src.len) k + 1 else k;
+    }
     if (st.scopes.items.len > 0 and st.findLocal(name) == null and st.getVar(name) == null)
         try st.declareLocal(name);
     try st.setVar(name, val);
+    // `%let syscc=0;` resets the condition code: earlier messages no longer count.
+    if (eqi(name, "syscc")) st.syscc_mark = st.diags.count();
     return if (k < src.len) k + 1 else k; // past ';'
 }
 
@@ -2458,7 +2880,9 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
 /// lexer → "unexpected character '%'" — either way it is consumed here.
 fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     const k = macroValueEnd(src, from, null);
-    const raw = std.mem.trim(u8, src[from..k], " \t\r\n");
+    // A %PUT statement written over several lines is one line of text: each
+    // line end reads as a blank (SAS 9.4: `%put [a` / `b];` writes `[a b]`).
+    const raw = try lineEndsAsBlanks(st.a, std.mem.trim(u8, src[from..k], " \t\r\n"));
     if (st.mlogic and st.macro_call_depth > 0)
         try traceLine(st, "MLOGIC({s}):  %PUT {s}", .{ st.scopes.items[st.scopes.items.len - 1].owner, raw });
     // F7 (GAP-macroautofeatures): a bare _ALL_/_USER_/_GLOBAL_/_LOCAL_/
@@ -2506,12 +2930,48 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     // Emitted BEFORE the line: SAS's word scanner warns when the resolution
     // fails, i.e. before the text is written.
     if (own_error) {
-        try writeLog(st, try unmaskTriggers(st.a, text), .plain);
+        try writeLog(st, try wrapPutText(st.a, try unmaskTriggers(st.a, text)), .plain);
     } else {
-        try warnUnresolvedRaw(text, 0, st.diags);
-        try writeLog(st, try unmaskTriggers(st.a, text), .note);
+        try warnUnresolvedRaw(text, 0, st.diags, !st.sq_inert);
+        try writeLog(st, try wrapPutText(st.a, try unmaskTriggers(st.a, text)), .note);
     }
     return if (k < src.len) k + 1 else k; // past the ';'
+}
+
+/// `s` with each `\n` (or `\r\n`) replaced by one blank; borrowed when none.
+fn lineEndsAsBlanks(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    if (std.mem.indexOfScalar(u8, s, '\n') == null) return s;
+    var out: std.ArrayList(u8) = .empty;
+    for (s, 0..) |c, i| {
+        if (c == '\r' and i + 1 < s.len and s[i + 1] == '\n') continue;
+        try out.append(a, if (c == '\n') ' ' else c);
+    }
+    return out.items;
+}
+
+/// A %PUT line longer than LINESIZE (132 when unset, as for the DATA step PUT)
+/// continues on the next line: it breaks after the last blank within the first
+/// LINESIZE columns, the blank staying on the first line, or at column LINESIZE
+/// when the window holds no blank.
+fn wrapPutText(a: std.mem.Allocator, text: []const u8) Error![]const u8 {
+    const ls: usize = if (sas_io.global_linesize == 0) 132 else sas_io.global_linesize;
+    if (text.len <= ls) return text;
+    var out: std.ArrayList(u8) = .empty;
+    var rest = text;
+    while (rest.len > ls) {
+        var cut: usize = ls;
+        if (std.mem.lastIndexOfScalar(u8, rest[0..ls], ' ')) |i| {
+            cut = i + 1;
+        } else {
+            while (cut > 0 and rest[cut] & 0xc0 == 0x80) cut -= 1; // never inside a UTF-8 character
+            if (cut == 0) cut = ls;
+        }
+        try out.appendSlice(a, rest[0..cut]);
+        try out.append(a, '\n');
+        rest = rest[cut..];
+    }
+    try out.appendSlice(a, rest);
+    return out.items;
 }
 
 /// Write one %PUT or trace line. A real run (Session, plain_put) sends it to
@@ -2665,11 +3125,9 @@ fn handleMacro(st: *State, src: []const u8, from: usize) Error!usize {
                 is_kw = true;
                 k += 1;
                 const ds = k;
-                while (k < src.len and src[k] != ',' and src[k] != ')') {
-                    if (src[k] == '/' and k + 1 < src.len and src[k + 1] == '*') {
-                        k = skipBlockComment(src, k);
-                    } else k += 1;
-                }
+                // A default ends at a top-level `,`/`)`: parens nest and
+                // quotes pair, so `p=%str(abc)` and `p='a,b'` stay whole.
+                k = scanMacroArg(src, k);
                 def = try stripBlockComments(st.a, src[ds..k]);
             }
             if (pname.len > 0) {
@@ -2771,8 +3229,7 @@ fn handleMacro(st: *State, src: []const u8, from: usize) Error!usize {
     // that its own `%mend` closes, so the outer def isn't truncated at the first
     // (inner) `%mend` (BUG-nestedmacro). The inner def stays in the body text and
     // registers when the outer macro runs (process() → handleMacro), per SAS
-    // scoping. ponytail: like findKeyword, doesn't skip `%macro`/`%mend` that
-    // appear inside comments/strings — no real macro file does that.
+    // scoping. Quoted literals and `/* */` comments are skipped (see there).
     const mend = findBalancedMend(src, k);
     const be = mend orelse src.len;
     // A rejected option list (bad_opt) leaves the macro UNDEFINED, like SAS
@@ -2835,6 +3292,8 @@ fn handleMacro(st: *State, src: []const u8, from: usize) Error!usize {
 /// `%m(a,b)` — bind params to (macro-expanded) args, expand the body into `out`.
 fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *std.ArrayList(u8)) Error!usize {
     var k = skipWs(src, from);
+    // Blanks after a call without an argument list stay text (`A %m B`).
+    if (k >= src.len or src[k] != '(') k = from;
     const m = st.getMacro(name).?;
     // Entry is a boundary: the caller's half-built statement flushes under the
     // CALLER before this macro's first trace line (oracle `mordlogic`:
@@ -2908,7 +3367,14 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
     for (m.params) |p| {
         try st.declareLocal(p.name);
         if (p.is_keyword) {
-            try st.setVar(p.name, kw.get(try lowerDup(st.a, p.name)) orelse p.default);
+            // A default holding a macro call (`p=%str(abc)`) is resolved when
+            // it binds; one holding only `&` references keeps resolving on
+            // reference, as before.
+            const def = if (std.mem.indexOfScalar(u8, p.default, '%') != null)
+                std.mem.trim(u8, try resolveText(st, p.default), " ")
+            else
+                p.default;
+            try st.setVar(p.name, kw.get(try lowerDup(st.a, p.name)) orelse def);
         } else if (pi < pos.items.len) {
             try st.setVar(p.name, pos.items[pi]);
             pi += 1;
@@ -2944,7 +3410,18 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
     st.minoperator = prev_minop or m.minop;
     st.mindelimiter = if (m.has_mindelim) m.mindelim else prev_mindelim;
     st.macro_call_depth += 1;
-    try process(st, m.body, out); // depth-guarded inside process()
+    // The body's text is a segment: blanks before %MEND drop, and leading
+    // blanks drop until the invocation has produced something (see
+    // `body_out`). Saved/restored around nested invocations.
+    const saved_body_out = st.body_out;
+    const saved_lead = st.lead_mark;
+    st.body_out = out;
+    st.lead_mark = out.items.len;
+    defer {
+        st.body_out = saved_body_out;
+        st.lead_mark = saved_lead;
+    }
+    try processSeg(st, m.body, out); // depth-guarded inside process()
     // Return is the other boundary — BEFORE the depth decrement, so the drain still
     // runs at the depth that generated the text. A text-less body leaves `pending`
     // untouched and flushes nothing, which is the whole point of the watermark:
@@ -3059,7 +3536,15 @@ fn macroFn(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), ki
     // unmasked above, re-masking only '&' would let a quoted comma escape the Q
     // form as a live argument delimiter. Plain %scan/%substr return unmasked, as
     // plain %sysfunc does — SAS's non-Q functions do not quote their result.
-    try out.appendSlice(st.a, if (quote) try maskTriggers(st.a, res) else res);
+    // That unquoted result is rescanned, under the single-quote rule
+    // (`sq_inert`): `%substr(%str('&t'),2,2)` is `&t`, which resolves, while
+    // `%upcase('&t')` stays `'&T'`.
+    try out.appendSlice(st.a, if (quote)
+        try maskTriggers(st.a, res)
+    else if (std.mem.indexOfAny(u8, res, "&%") != null)
+        try resolveText(st, res)
+    else
+        res);
     return k;
 }
 
@@ -3429,13 +3914,23 @@ fn handleMask(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8),
         return pa.end;
     }
     const folded = try foldPctEscapes(st.a, pa.text);
-    const text = switch (mode) {
-        .resolve, .resolve_mask => try resolveText(st, folded),
+    st.quoting_depth += 1;
+    // %BQUOTE/%NRBQUOTE read their argument without quote pairing, so a
+    // single quote masks nothing there: `%bquote('&t')` → 'RESOLVED'.
+    const saved_inert = st.sq_inert;
+    if (eqi(fname, "bquote") or eqi(fname, "nrbquote")) st.sq_inert = true;
+    const text_r: Error![]const u8 = switch (mode) {
+        .resolve, .resolve_mask => resolveText(st, folded),
         .mask_only => folded,
     };
+    st.sq_inert = saved_inert;
+    st.quoting_depth -= 1;
+    const text = try text_r;
+    const bq = eqi(fname, "bquote") or eqi(fname, "nrbquote");
     try out.appendSlice(st.a, switch (mode) {
-        .resolve => try maskGroupA(st.a, text),
-        .mask_only, .resolve_mask => try maskTriggers(st.a, text),
+        .resolve => if (bq) try maskBquote(st.a, text) else try maskGroupA(st.a, text),
+        .mask_only => try maskNrstr(st.a, text),
+        .resolve_mask => if (bq) try maskTriggers(st.a, text) else try maskNrquote(st.a, text),
     });
     return pa.end;
 }
@@ -3447,8 +3942,8 @@ fn isPctEscapable(c: u8) bool {
 }
 
 /// Fold `%`-escaped specials in quoting-fn argument text (BUG-macropctmask):
-/// `%x` → literal `x` for x ∈ {%, &, (, ), ', "}. A folded `&`, `%` or quote
-/// comes out SENTINEL-masked so no later rescan re-fires or pairs it — `%str(a%%b)` stored and
+/// `%x` → literal `x` for x ∈ {%, &, (, ), ', "}. A folded `&`, `%`, quote or
+/// parenthesis comes out SENTINEL-masked so no later rescan re-fires or pairs it — `%str(a%%b)` stored and
 /// referenced must yield `a%b`, never warn about an apparent macro B.
 fn foldPctEscapes(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
     var found = false;
@@ -3470,6 +3965,8 @@ fn foldPctEscapes(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
                 '%' => mask_pct,
                 '\'' => mask_squote,
                 '"' => mask_dquote,
+                '(' => mask_lparen,
+                ')' => mask_rparen,
                 else => c,
             });
             i += 2;
@@ -3653,6 +4150,12 @@ fn envScan(buf: []const u8, name: []const u8) ?[]const u8 {
 /// optional output format is ignored.
 fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), quote: bool) Error!usize {
     const pa = sysfuncParen(src, from) orelse return from;
+    // BUG-sysfuncescapedparen: a call without its closing `)` is an ERROR in
+    // SAS 9.4 and yields nothing; the macro goes on.
+    if (!pa.closed) {
+        try st.diags.macroErr(0, "Expected close parenthesis after macro function invocation not found.", .{});
+        return pa.end;
+    }
     const inner = try resolveText(st, pa.text); // nested %sysfunc already resolved
     const lp = std.mem.indexOfScalar(u8, inner, '(') orelse {
         try st.diags.note(0, "%sysfunc without a function call", .{});
@@ -3662,6 +4165,14 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     // The function's own arguments end at the ')' MATCHING its '(' (balanced) — the
     // old lastIndexOf grabbed a trailing format's own text and dropped it.
     const mrp = matchParen(inner, lp);
+    // A real quote without a partner (from source text or a resolved value, e.g.
+    // a CALL SYMPUT value `it's`) opens a string in SAS, which then reads on past
+    // the statement looking for the closing quote and swallows what follows.
+    // That cannot be reproduced faithfully: fail loud, the call yields nothing.
+    if (unpairedQuote(inner[lp + 1 .. mrp])) {
+        try st.diags.macroErr(0, "Unbalanced quotation mark in the arguments of %SYSFUNC function {s}: SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ or %BQUOTE.", .{try upperDup(st.a, fname)});
+        return pa.end;
+    }
     var fargs: std.ArrayList([]const u8) = .empty;
     try splitTopArgs(st.a, inner[lp + 1 .. mrp], &fargs);
     // A masked &/%/',' (from %nrstr/%superq/%str) survived the split as its
@@ -3711,8 +4222,22 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         if (kind == .char) continue;
         const tr = std.mem.trim(u8, arg.*, " \t");
         if (plainNumber(tr)) continue;
-        if (sysfunc_args.evalNumeric(tr)) |x| {
+        const res = sysfunc_args.evaluate(tr);
+        // BUG-sysfuncescapedparen: a numeric or either-type argument with text
+        // left where an operator belongs (a `)` without its `(`, `a(b)`) is an
+        // ERROR in SAS 9.4 even when the argument then passes as text:
+        // `%sysfunc(catx(-,%str(%)),x))` logs it and still yields `)-x`.
+        // Character arguments (UPCASE, the CATX separator) never evaluate.
+        if (res.required_operator and kind != .unknown)
+            try st.diags.macroErr(0, "Required operator not found in expression: {s}", .{tr});
+        if (res.value) |x| {
             arg.* = if (std.math.isNan(x)) "." else try std.fmt.allocPrint(st.a, "{d}", .{x});
+        } else if (kind == .either and sysfunc_args.groupedText(try unmaskTriggers(st.a, tr)) != null) {
+            // An either-type argument that is one parenthesized character
+            // operand passes as that operand: `cats(%str(%(a%)))` is `a`,
+            // and the empty group `cats(%str(%(%)))` is a missing value `.`.
+            const g = sysfunc_args.groupedText(try unmaskTriggers(st.a, tr)).?;
+            arg.* = if (g.len == 0) "." else g;
         } else if (kind == .num) {
             try st.diags.macroErr(0, "Argument {d} to function {s} referenced by the %SYSFUNC or %QSYSFUNC macro function is not a number.", .{ i + 1, try upperDup(st.a, fname) });
             try st.diags.macroErr(0, "Invalid arguments detected in %SYSCALL, %SYSFUNC, or %QSYSFUNC argument list.  Execution of %SYSCALL statement or %SYSFUNC or %QSYSFUNC function reference is terminated.", .{});
@@ -3808,8 +4333,8 @@ fn quoteEnd(s: []const u8, at: usize) ?usize {
 /// The last index of a quoted string or block comment that starts at `at`:
 /// parentheses and commas inside it do not count in a %SYSFUNC call (SAS 9.4:
 /// `%sysfunc(length("a)b"))` is 5). Null when none starts there, or it does
-/// not end: that character is then ordinary text.
-/// ponytail: SAS reads on past the statement for the missing quote.
+/// not end: that character is then ordinary text here (handleSysfunc rejects
+/// an argument list holding one: SAS reads on past the statement for it).
 fn spanEnd(s: []const u8, at: usize) ?usize {
     if (s[at] == '\'' or s[at] == '"') return quoteEnd(s, at);
     if (!std.mem.startsWith(u8, s[at..], "/*")) return null;
@@ -3817,14 +4342,87 @@ fn spanEnd(s: []const u8, at: usize) ?usize {
     return close + 1;
 }
 
+/// True when `s` holds a real quote that no later quote of the same kind closes.
+/// Quotes masked by a quoting function are sentinels and never count.
+fn unpairedQuote(s: []const u8) bool {
+    var k: usize = 0;
+    while (k < s.len) : (k += 1) {
+        if (s[k] == '\'' or s[k] == '"') {
+            k = quoteEnd(s, k) orelse return true;
+        } else if (spanEnd(s, k)) |e| k = e;
+    }
+    return false;
+}
+
+/// Whether a resolution at this point of a scan is checked for a lone quote:
+/// not inside a "double-quoted" string (this scan's or an enclosing one's —
+/// `put "&q";` prints it's), and not inside a quoting function's argument.
+fn quoteCheckApplies(st: *const State, in_dq: bool) bool {
+    return !in_dq and !st.dq_outer and st.quoting_depth == 0;
+}
+
+/// True for `%word` calls whose result is resolved text (a macro function),
+/// as opposed to macro statements, macro invocations and %INCLUDE, whose
+/// output is source text the scan checks as it reads it.
+fn resultFnAt(src: []const u8, at: usize) bool {
+    var e = at + 1;
+    while (e < src.len and isNameChar(src[e])) e += 1;
+    const w = src[at + 1 .. e];
+    const fns = .{ "scan", "qscan", "substr", "qsubstr", "upcase", "qupcase", "lowcase", "qlowcase", "left", "qleft", "trim", "qtrim", "cmpres", "qcmpres", "sysfunc", "qsysfunc", "unquote", "sysget", "superq" };
+    inline for (fns) |f| if (eqi(w, f)) return true;
+    return false;
+}
+
+/// BUG-macrounbalancedquote: a macro-variable value or macro-function result
+/// that leaves a real quote without a partner (a CALL SYMPUT value `it's`,
+/// `%sysfunc(upcase(%superq(q)))`) opens a string in SAS, which reads on past
+/// the statement for the closing quote and swallows the program after it.
+/// That is never what the program means: report a loud ERROR (stopping the
+/// macro, as SAS does inside one) and the caller drops the resolved text.
+/// Quotes masked by a quoting function are sentinels and never count.
+/// ponytail: the check covers one resolved value at a time; a resolved quote
+/// meant to pair with a source quote or another value (`&open.text'`) errors
+/// too — quote such text with %STR(%') instead.
+fn unbalancedResolution(st: *State, text: []const u8) Error!bool {
+    if (!unpairedQuote(text)) return false;
+    try st.diags.macroErr(0, "Unbalanced quotation mark after macro resolution: {s} — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.", .{try unmaskTriggers(st.a, text)});
+    try stopMacro(st);
+    return true;
+}
+
 /// `parenArg` for %SYSFUNC source text, where quoted parentheses do not count.
-/// A call that does not close that way is read as `parenArg` reads it.
+/// A call without its closing `)` comes back with `closed` false and `end`
+/// where SAS 9.4 resumes: it reads the function call `fn(…)` and an optional
+/// `, format`, then takes the next token in place of the `)` it expected
+/// (`%put [%sysfunc(cats(a,b)] tail;` writes `[ tail`; a newline before the
+/// token is skipped). A `;` is left in place: it still ends the statement.
+/// When the function's own parenthesis does not close either, SAS reads on to
+/// the end of the program, and so does this.
 fn sysfuncParen(src: []const u8, from: usize) ?Paren {
     const k = skipWs(src, from);
     if (k >= src.len or src[k] != '(') return null;
     const end = matchParen(src, k);
-    if (end == src.len) return parenArg(src, from);
-    return .{ .text = src[k + 1 .. end], .end = end + 1, .closed = true };
+    if (end < src.len) return .{ .text = src[k + 1 .. end], .end = end + 1, .closed = true };
+    const rest: Paren = .{ .text = src[k + 1 ..], .end = src.len, .closed = false };
+    var r = skipWs(src, k + 1);
+    while (r < src.len and isNameChar(src[r])) r += 1;
+    r = skipWs(src, r);
+    if (r >= src.len or src[r] != '(') return rest;
+    const fe = matchParen(src, r);
+    if (fe == src.len) return rest;
+    r = skipWs(src, fe + 1);
+    if (r < src.len and src[r] == ',') {
+        r = skipWs(src, r + 1);
+        while (r < src.len and (isNameChar(src[r]) or src[r] == '$' or src[r] == '.')) r += 1;
+        r = skipWs(src, r);
+    }
+    const tok = r;
+    if (r < src.len and src[r] != ';') {
+        if (isNameChar(src[r])) {
+            while (r < src.len and isNameChar(src[r])) r += 1;
+        } else r += 1;
+    }
+    return .{ .text = src[k + 1 .. tok], .end = r, .closed = false };
 }
 
 /// The index just past a `%sysfunc(…)` / `%qsysfunc(…)` call starting at `at`,
@@ -4139,16 +4737,29 @@ fn handleIf(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) E
 
     var k = skipWs(src, then_at + "%then".len);
     const tb = branchUnit(src, k);
-    if (cond) try process(st, src[tb.cs..tb.ce], out);
+    if (cond) try processBranch(st, src, then_at + "%then".len, tb, out);
     k = tb.after;
 
     const p = skipWs(src, k);
     if (matchKeyword(src, p, "else")) {
         const eb = branchUnit(src, skipWs(src, p + "%else".len));
-        if (!cond) try process(st, src[eb.cs..eb.ce], out);
+        if (!cond) try processBranch(st, src, p + "%else".len, eb, out);
         k = eb.after;
     }
     return k;
+}
+
+/// Run one %THEN/%ELSE branch. In body text (`body_out`) a single-statement
+/// branch keeps the blanks after %THEN/%ELSE (`[%if 1 %then  B  ;]` is
+/// `[  B]` in SAS), so it starts at `raw`, not at the skipped-to first
+/// character; a `%do;` block or a nested
+/// %IF starts where branchUnit put it. Both end before a macro statement or
+/// the branch's `;`, a segment end (see processSeg).
+fn processBranch(st: *State, src: []const u8, raw: usize, b: Branch, out: *std.ArrayList(u8)) Error!void {
+    const k = skipWs(src, raw);
+    if (matchKeyword(src, k, "if")) return process(st, src[b.cs..b.ce], out);
+    const cs = if (matchKeyword(src, k, "do") or !bodyText(st, out, false)) b.cs else raw;
+    try processSeg(st, src[cs..b.ce], out);
 }
 
 /// `%do i = start %to stop [%by step]; BODY %end;` — iterate at macro time,
@@ -4161,7 +4772,7 @@ fn handleDo(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) E
     if (k < src.len and src[k] == ';') {
         const body_start = k + 1;
         const end_at = matchingEnd(src, body_start) orelse src.len;
-        try process(st, src[body_start..end_at], out);
+        try processSeg(st, src[body_start..end_at], out);
         return pastEnd(src, end_at);
     }
 
@@ -4189,14 +4800,14 @@ fn handleDo(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) E
         // process() returns, so an in-body jump iterates normally.
         if (is_until) {
             while (guard < max_loop_iters) : (guard += 1) {
-                try process(st, body, out);
+                try processSeg(st, body, out);
                 if (st.returning) break; // %return: stop the loop AND the macro
                 if (st.goto_target != null) break; // %goto out of the loop
                 if (try evalCond(st, pa.text)) break;
             }
         } else {
             while (guard < max_loop_iters and try evalCond(st, pa.text)) : (guard += 1) {
-                try process(st, body, out);
+                try processSeg(st, body, out);
                 if (st.returning) break;
                 if (st.goto_target != null) break;
             }
@@ -4302,7 +4913,7 @@ fn handleDo(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) E
             const top = v; // value the body saw this pass — the advancement reference
             var buf: [24]u8 = undefined;
             try st.setVar(var_name, std.fmt.bufPrint(&buf, "{d}", .{v}) catch unreachable);
-            try process(st, body, out);
+            try processSeg(st, body, out);
             if (st.returning) break; // %return: stop iterating and unwind the macro
             // %goto whose label is NOT in this body leaves the loop NOW — the
             // search-then-report idiom reads &i at the jump, not the terminal
@@ -4605,15 +5216,10 @@ fn handleEval(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8))
         try st.diags.note(0, "%eval without parentheses", .{});
         return k;
     }
-    // balanced parens
-    var depth: usize = 1;
-    var i = k + 1;
-    const cs = i;
-    while (i < src.len and depth > 0) : (i += 1) {
-        if (src[i] == '(') depth += 1 else if (src[i] == ')') depth -= 1;
-        if (depth == 0) break;
-    }
-    const resolved = try resolveText(st, src[cs..i]);
+    // balanced parens; a `%(`/`%)` escape is text and does not nest
+    const pa = parenArg(src, k).?;
+    const i = pa.end - @intFromBool(pa.closed); // on the closing ')' (or the end)
+    const resolved = try resolveText(st, pa.text);
     // GAP-sysfuncmore: a %EVAL that raises an ERROR resolves to nothing, not
     // 0 (SAS 9.4: `%put A=[%eval(3.5)];` is `A=[]`, likewise
     // `%eval(abc+1)` and `%eval(1/0)`).
@@ -4670,6 +5276,17 @@ fn tokenizeEval(a: std.mem.Allocator, s: []const u8, minop: bool) Error![]const 
         }
         if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
             i += 1;
+        } else if ((c == '\'' or c == '"') and quoteEnd(s, i) != null) {
+            // A quoted string is ONE character operand, quotes included:
+            // blanks, operators and `&` inside it are text, so `"John Smith"
+            // = "John Smith"` and `'a & b' = 'a & b'` compare true and
+            // `"1+1" = "2"` false. Operand characters glued after the close
+            // quote belong to the same operand.
+            var j = quoteEnd(s, i).? + 1;
+            while (j < s.len and isOperandChar(s[j]) and
+                !(s[j] == 0xC2 and j + 1 < s.len and s[j + 1] == 0xAC)) j += 1;
+            try out.append(a, .{ .op = .str_, .text = try unmaskTriggers(a, s[i..j]) });
+            i = j;
         } else if (isOperandChar(c)) {
             var j = i;
             // …and the operand scan must STOP at the glyph too, or a glued
@@ -5076,13 +5693,22 @@ fn resolveText(st: *State, text: []const u8) Error![]const u8 {
     // A failed return-to-pool must not fail the call: the scratch just
     // orphans (pre-fix behavior for that one buffer); output is unaffected.
     defer st.scratch_pool.append(st.a, tmp) catch {};
-    // Every resolveText caller hands over MACRO statement text (see
-    // sq_masks_triggers): single quotes must NOT mask &/% in this scan.
-    // Save/restore — an enclosing compiler-bound process() scan owns the
-    // true value and needs it back when this resolution returns.
-    const saved_mask = st.sq_masks_triggers;
-    st.sq_masks_triggers = false;
-    defer st.sq_masks_triggers = saved_mask;
+    // Every resolveText caller hands over MACRO statement text, not
+    // compiler-bound text. Save/restore — an enclosing compiler-bound
+    // process() scan owns the true value and needs it back afterwards.
+    const saved_bound = st.compiler_bound;
+    st.compiler_bound = false;
+    defer st.compiler_bound = saved_bound;
+    // Inside an enclosing "…" string a single quote is an ordinary character,
+    // so it does not mask triggers in this text either (`sq_inert`).
+    const saved_inert = st.sq_inert;
+    st.sq_inert = saved_inert or st.dq_outer;
+    defer st.sq_inert = saved_inert;
+    // For the lone-quote check the quotes of the enclosing scan do not reach
+    // into this text: a macro function's arguments are checked on their own.
+    const saved_dq = st.dq_outer;
+    st.dq_outer = false;
+    defer st.dq_outer = saved_dq;
     try process(st, text, &tmp);
     return st.a.dupe(u8, tmp.items);
 }
@@ -5098,11 +5724,22 @@ fn matchKeyword(src: []const u8, i: usize, word: []const u8) bool {
 
 /// Find the `%mend` that closes the macro whose body starts at `from`, matching
 /// nested `%macro`/`%mend` pairs so an inner definition is skipped (BUG-nestedmacro).
+/// The macro compiler pairs quotes while it reads the body: a `%mend`/`%macro`
+/// inside a '…' or "…" literal or a `/* … */` comment is text. Quotes pair
+/// everywhere else, an apostrophe in a `*` or `%*` comment included (SAS 9.4:
+/// `%* don't;` opens a literal that runs to the next `'`, so the body's own
+/// `%mend` is swallowed). `%'`/`%"` are macro-quoted characters, not quotes.
 fn findBalancedMend(src: []const u8, from: usize) ?usize {
     var i = from;
     var depth: usize = 0;
     while (i < src.len) : (i += 1) {
-        if (matchKeyword(src, i, "macro")) {
+        if (src[i] == '%' and i + 1 < src.len and (src[i + 1] == '\'' or src[i + 1] == '"')) {
+            i += 1;
+        } else if (src[i] == '\'' or src[i] == '"') {
+            i = skipQuoted(src, i) - 1;
+        } else if (src[i] == '/' and i + 1 < src.len and src[i + 1] == '*') {
+            i = skipBlockComment(src, i) - 1;
+        } else if (matchKeyword(src, i, "macro")) {
             depth += 1;
         } else if (matchKeyword(src, i, "mend")) {
             if (depth == 0) return i;
@@ -5292,9 +5929,8 @@ test "ISS-letquotedsemi: a quoted ; in a %let value is literal, not the terminat
     // `%let SEP=";";` — the `;` inside the quotes is part of the value; only the
     // trailing `;` ends the statement. &SEP resolves to the two-quote-plus text.
     try expectExpand("%let SEP=\";\";x=&SEP;", "x=\";\";");
-    // single quotes too (the terminator rule is the same — quote BALANCING is
-    // quote-kind-blind; what single quotes no longer do is mask &/% in macro
-    // statement text, sq_masks_triggers); and a longer value with an interior ;
+    // single quotes too (quote BALANCING is quote-kind-blind); and a longer
+    // value with an interior ;
     try expectExpand("%let a=';';[&a]", "[';']");
     try expectExpand("%let m=\"a;b\";[&m]", "[\"a;b\"]");
     // a doubled quote inside the value is not the close, so the ; after it is still
@@ -5321,45 +5957,83 @@ test "LETQUOTE-eof: an unclosed quote in a %let value warns instead of silently 
     try std.testing.expectEqualStrings("", try clean.render());
 }
 
-test "BUG-letsinglequoteampunresolved: %LET resolves & inside single quotes at STORAGE time" {
-    // The settled rule (see `sq_masks_triggers`): a single quote masks &/% in
-    // COMPILER-BOUND text only (Macro Language Ref printed p.38, the TITLE
-    // example). In a MACRO statement the macro processor resolves triggers
-    // inside both quote kinds; masking requires an NR quoting function
-    // (printed p.7: "You must use a macro quoting function to mask the special
-    // characters" — about assigning a value containing ampersands to a macro
-    // variable; Table 7.2 printed p.100, `%name &name`: "%NRSTR, %NRBQUOTE,
-    // and %NRQUOTE mask these patterns"; printed p.342: "In addition, %NRSTR
-    // also masks the following characters: & %").
-    //
-    // %LET therefore resolves at ASSIGNMENT time and stores the RESOLVED text
-    // (the %LET entry's own examples resolve the RHS "before assignment",
-    // printed p.403-404). We stored the raw text and resolved at reference
-    // time — invisible to `&q` (it renders right either way, which is why QA
-    // F2 survived) but wrong three ways: SYMGET handed a DATA step the literal
-    // 'AT&t' at rc 0 (silent wrong value crossing into stored data), %SUPERQ
-    // read the unresolved text, and a later `%let t=…` retroactively changed
-    // `&q` — late binding SAS never does. The double-quoted form was already
-    // correct; arm one pins both quote kinds to the SAME snapshot semantics.
+test "BUG-macrosinglequote: %LET stores & inside single quotes unresolved" {
+    // The single-quote rule (`sq_inert`), measured on SAS 9.4:
+    // `%let e='&t'; %put &e;` prints `'&t'`, `%put %superq(e);` prints `'&t'`,
+    // and the stored reference resolves later only where single quotes are
+    // ordinary characters — inside a "…" string (`x="&e";` gives 'RESOLVED'),
+    // with the value of t at that time.
     try expectExpand(
-        "%let t=RESOLVED;%let q='AT&t';[&q][%superq(q)]%let t=CHANGED;[&q]",
-        "['ATRESOLVED']['ATRESOLVED']['ATRESOLVED']",
+        "%let t=RESOLVED;%let q='AT&t';[&q][%superq(q)]%let t=CHANGED;[&q]\"&q\"",
+        "['AT&t']['AT&t']['AT&t']\"'ATCHANGED'\"",
     );
-    // Double quotes: unchanged — already storage-time, same result.
+    // Double quotes: resolved at storage time.
     try expectExpand(
         "%let t=RESOLVED;%let q=\"AT&t\";[&q][%superq(q)]%let t=CHANGED;[&q]",
         "[\"ATRESOLVED\"][\"ATRESOLVED\"][\"ATRESOLVED\"]",
     );
-    // Masking still works — through %NRSTR, the doc's route, not the quotes.
-    try expectExpand("%let t=RESOLVED;%let q=%nrstr('AT&t');[&q]", "['AT&t']");
-    // A quoted nested %LET is a LIVE nested %LET under the same rule (quotes
-    // don't mask `%` either): the nestedLet guard must see through them.
+    // A single quote inside "…" is ordinary: `%let y="'&t'";` resolves.
+    try expectExpand("%let t=R;%let y=\"'&t'\";[&y]", "[\"'R'\"]");
+    // %NRSTR masks a reference inside "…" but not inside '…': in a "…"
+    // string `%nrstr('&t')` resolves and `%nrstr("&t")` does not.
+    try expectExpand("%let t=R;%let q=%nrstr('AT&t');[&q]\"&q\"", "['AT&t']\"'ATR'\"");
+    try expectExpand("%let t=R;%let q=%nrstr(\"AT&t\");[&q]\"&q\"", "[\"AT&t\"]\"\"AT&t\"\"");
+    // A quoted '%let' is text, not a nested %LET statement.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diags = diag.Diagnostics.init(arena.allocator());
-    _ = try expand(arena.allocator(), "%let q='%let';", &diags);
-    try std.testing.expect(diags.hasErrors());
-    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "not valid inside a %LET value") != null);
+    const outp = try expand(arena.allocator(), "%let q='%let';[&q]", &diags);
+    try std.testing.expectEqualStrings("['%let']", outp);
+    try std.testing.expect(!diags.hasErrors());
+}
+
+test "BUG-macrosinglequote: single quotes mask & and % in every macro context" {
+    // Each arm is a SAS 9.4 measurement (the %PUT line SAS prints).
+    const S = struct {
+        fn log(src: []const u8, want: []const u8) !void {
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            var d = diag.Diagnostics.init(a);
+            _ = try expand(a, src, &d);
+            try std.testing.expectEqualStrings(want, try d.render());
+        }
+    };
+    const pre = "%let t=RESOLVED;%macro m;MC%mend;";
+    // %PUT text: '…' masks & and %, "…" resolves; ' inside "…" is ordinary.
+    try S.log(pre ++ "%put '&t' \"&t\" '%m' \"%m\";", "NOTE: '&t' \"RESOLVED\" '%m' \"MC\"\n");
+    try S.log(pre ++ "%put \"a'&t'b\" 'a\"&t\"b' '&t'&t'&t';", "NOTE: \"a'RESOLVED'b\" 'a\"&t\"b' '&t'RESOLVED'&t'\n");
+    // A rescanned value keeps the rule: `%put &e;` vs `%put "&e";`.
+    try S.log(pre ++ "%let e='&t';%put &e \"&e\" %length(&e);", "NOTE: '&t' \"'RESOLVED'\" 4\n");
+    // %IF conditions and %EVAL: a quoted string is one operand.
+    try S.log(pre ++ "%macro c;%if '&t'='RESOLVED' %then %put T;%else %put F;%if '&t'='&t' %then %put T;%mend;%c",
+        "NOTE: F\nNOTE: T\n");
+    try S.log(pre ++ "%put %eval('&t' = '&t') %eval('a & b' = 'a & b') %eval(\"a b\"=\"a b\") %eval(\"1+1\"=\"2\");", "NOTE: 1 1 1 0\n");
+    // %DO bounds: %length('&n') is 4.
+    try S.log("%let n=3;%macro d;%do i=1 %to %length('&n');%put &i;%end;%mend;%d", "NOTE: 1\nNOTE: 2\nNOTE: 3\nNOTE: 4\n");
+    // Macro function and %SYSFUNC arguments; a non-Q result is rescanned.
+    try S.log(pre ++ "%put %upcase('&t') %length('&t') %index('&t',t) %sysfunc(cats('&t',x)) %substr(%str('&t'),2,2) %qsubstr('&t',2,2);",
+        "NOTE: '&T' 4 3 '&t'x RESOLVED &t\n");
+    // Macro call arguments, keyword values and parameter defaults.
+    try S.log(pre ++ "%macro a(p);[&p]%mend;%macro k(p='&t');%put [&p];%mend;%put %a('&t') %a('%m') %a(\"'&t'\");%k()",
+        "NOTE: ['&t'] ['%m'] [\"'RESOLVED'\"]\nNOTE: ['&t']\n");
+    // Quoting functions: %STR/%NRSTR/%QUOTE keep the rule, %BQUOTE/%NRBQUOTE
+    // do not pair quotes and resolve.
+    try S.log(pre ++ "%put %str('&t') %nrstr('&t') %quote('&t') %bquote('&t') %nrbquote('%m') %str(%'&t%');",
+        "NOTE: '&t' '&t' '&t' 'RESOLVED' 'MC' 'RESOLVED'\n");
+    // Inside an enclosing "…" string, a macro function's arguments resolve.
+    try S.log(pre ++ "%put \"%upcase('&t')\" \"%sysfunc(cats('&t'))\";", "NOTE: \"'RESOLVED'\" \"'RESOLVED'\"\n");
+    // Quotes protect ; and , in macro statements.
+    try S.log(pre ++ "%put 'a;b' &t;%macro r(p);%put [&p];%mend;%r('e,f' &t)", "NOTE: 'a;b' RESOLVED\nNOTE: ['e,f' RESOLVED]\n");
+    // Compiler-bound text: '…' stays inert, "…" resolves.
+    try expectExpand(pre ++ "%let e='&t';put '&t %m' \"&t\" &e \"&e\";", "put '&t %m' \"RESOLVED\" '&t' \"'RESOLVED'\";");
+    // BUG-macrounbalancedquote interplay: a quoted reference to a value with
+    // a lone quote is never resolved, so it prints as written, no ERROR.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d = diag.Diagnostics.init(arena.allocator());
+    _ = try expand(arena.allocator(), "%let q=it%str(%')s;%put '&q' \"&q\";", &d);
+    try std.testing.expectEqualStrings("NOTE: '&q' \"it's\"\n", try d.render());
 }
 
 test "%macro / %mend and %name(args) invocation" {
@@ -5577,7 +6251,7 @@ test "BUG-undefmacro: unresolved %FOO(args) warns + drops instead of LexError" {
     // what matters is a POSITIONAL + KEYWORD arg list on an UNDEFINED macro,
     // which is where the parens-balancing swallow used to give up.
     const out = try expand(a, "%macro ok;Z%mend;a %MAKE_TABLE(dm, keep=x) %ok b", &diags);
-    try std.testing.expectEqualStrings("a  Zb", out);
+    try std.testing.expectEqualStrings("a  Z b", out);
     try std.testing.expectEqualStrings(
         "WARNING: Apparent invocation of macro MAKE_TABLE not resolved.\n",
         try diags.render(),
@@ -6330,11 +7004,10 @@ test "BUG-macrodowhilehang: nested %let in a %let value errors loud, never hangs
     try expectExpand("%macro w;%let i=1;%do %while(&i <= 3);[&i]%let i=%eval(&i+1);%end;%mend;%w", "[1][2][3]");
     try expectExpand("%macro u;%let k=0;%do %until(&k >= 3);[&k]%let k=%eval(&k+1);%end;%mend;%u", "[0][1][2]");
     // NR-quoted `%let` TEXT is a value, not a statement — must NOT error.
-    // %nrstr is the ONLY in-value route that masks `%` (printed p.342: "In
-    // addition, %NRSTR also masks the following characters: & %"); %str and
-    // quotation marks do not (%str(%let) expanding to empty is pre-existing
-    // %str semantics, untouched here; a quoted '%let' is a LIVE nested %LET
-    // under the sq_masks_triggers rule and errors — pinned by the ticket test).
+    // %nrstr masks `%` (printed p.342: "In addition, %NRSTR also masks the
+    // following characters: & %"); %str does not (%str(%let) expanding to
+    // empty is pre-existing %str semantics, untouched here). A single-quoted
+    // '%let' is text too — pinned by the BUG-macrosinglequote test.
     var arena2 = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena2.deinit();
     var diags2 = diag.Diagnostics.init(arena2.allocator());
@@ -7543,47 +8216,35 @@ test "NOTE-putunresolvedwarn: %PUT warns for a reference it prints unresolved (p
     try S.log("%let known=ok;%put R[&known];", "NOTE: R[ok]\n");
 
     // THE SAME FALSE-POSITIVE CONTROLS as the step path, because they run
-    // through the SAME `g_unresolved` gate — but every arm here rests on the
-    // rule that actually governs MACRO statements (NOTE-putsinglequoteamp):
+    // through the SAME `g_unresolved` gate (NOTE-putsinglequoteamp):
     //
     //   * `a & b` is not a trigger — Macro Ref printed p.21 defines a macro
     //     trigger as "an ampersand (&) or percent sign (%) followed by a
     //     nonblank character", so the blank disqualifies it;
-    //   * `'AT&T'` WARNS — quotation marks are ordinary characters to the
-    //     macro processor; masking `&` requires an NR quoting function
-    //     (printed p.7: "You must use a macro quoting function to mask the
-    //     special characters", about assigning a value containing ampersands
-    //     to a macro variable; Table 7.2 printed p.100, `%name &name`:
-    //     "%NRSTR, %NRBQUOTE, and %NRQUOTE mask these patterns"; printed
-    //     p.342: "In addition, %NRSTR also masks the following characters:
-    //     & %"). 85087c38 asserted SILENCE here citing printed p.38 — but
-    //     p.38 ("Macro Variable Reference") is the SAS-STATEMENT rule: its
-    //     own example is a TITLE statement, i.e. quoted string literals in
-    //     compiler-bound text. It does not govern %PUT, and the old arm
-    //     passed only because T was never recorded as a trigger — a control
-    //     passing by accident (QA F3);
-    //   * `%nrstr(&hidden)` is the masking route the rule names, and is
-    //     explicitly warning-free (printed p.106). This arm also proves the
-    //     scan happens BEFORE unmaskTriggers — one line later the sentinel
-    //     is a plain `&` and would have matched.
+    //   * `'AT&T'` is SILENT — %PUT text follows the single-quote rule
+    //     (`sq_inert`): SAS 9.4 prints `%put B='&t' "&t";` as
+    //     `B='&t' "RESOLVED"`, so the quoted reference is never scanned and
+    //     never warns, defined or not;
+    //   * `%nrstr(&hidden)` is warning-free (printed p.106). This arm also
+    //     proves the scan happens BEFORE unmaskTriggers — one line later the
+    //     sentinel is a plain `&` and would have matched.
     try S.log("%put R[a & b];", "NOTE: R[a & b]\n");
-    try S.log("%put R['AT&T'];", "WARNING: Apparent symbolic reference T not resolved.\n" ++
-        "NOTE: R['AT&T']\n");
+    try S.log("%put R['AT&T'];", "NOTE: R['AT&T']\n");
     try S.log("%put R[%nrstr(&hidden)];", "NOTE: R[&hidden]\n");
 
-    // The rule cuts both ways (QA F3a): a DEFINED reference RESOLVES inside
-    // single quotes in %PUT text, exactly as it does inside double quotes.
-    try S.log("%let t=RESOLVED;%put A['AT&t'];", "NOTE: A['ATRESOLVED']\n");
+    // A DEFINED reference inside single quotes stays text too; inside double
+    // quotes it resolves.
+    try S.log("%let t=RESOLVED;%put A['AT&t'];", "NOTE: A['AT&t']\n");
     try S.log("%let t=RESOLVED;%put A[\"AT&t\"];", "NOTE: A[\"ATRESOLVED\"]\n");
+    // A single quote inside "…" is an ordinary character.
+    try S.log("%let t=RESOLVED;%put A[\"a'&t'b\"];", "NOTE: A[\"a'RESOLVED'b\"]\n");
 
-    // And the warning no longer rides NAME HISTORY (QA F3b): before the fix
-    // a single-quoted reference warned iff the same name had failed ELSEWHERE
-    // first. Same text, same outcome, either order.
-    try S.log("%put P2['AT&TT'];", "WARNING: Apparent symbolic reference TT not resolved.\n" ++
-        "NOTE: P2['AT&TT']\n");
+    // The warning does not ride NAME HISTORY: an unresolved name warns where
+    // it is scanned, and a quoted occurrence of the same name stays silent in
+    // either order.
+    try S.log("%put P2['AT&TT'];", "NOTE: P2['AT&TT']\n");
     try S.log("%put P0[&tt];%put P2['AT&TT'];", "WARNING: Apparent symbolic reference TT not resolved.\n" ++
         "NOTE: P0[&tt]\n" ++
-        "WARNING: Apparent symbolic reference TT not resolved.\n" ++
         "NOTE: P2['AT&TT']\n");
 
     // An undefined automatic (&SYS*) is warned EAGERLY by resolveAmpRun and
@@ -7598,71 +8259,58 @@ test "NOTE-putunresolvedwarn: %PUT warns for a reference it prints unresolved (p
         "NOTE: NOPE=&nope.\n");
 }
 
-test "GAP-macroautovars: &SYSERR is 0 clean and flips sticky after a step error" {
+test "BUG-sysccsteperr: &SYSERR takes each step's code, &SYSCC keeps the highest" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Fake step-runner: a flushed step containing "bad" records a step error
-    // (the real CLI callback does the same via runExpanded), else clean.
-    const Fake = struct {
-        fn run(ctx: *anyopaque, text: []const u8) Error!void {
-            const d: *diag.Diagnostics = @ptrCast(@alignCast(ctx));
-            if (std.mem.indexOf(u8, text, "bad") != null)
-                try d.report(.err, 0, "mock step error", .{});
+    // Fake step driver: the code the step's own text names, as main.zig's
+    // runExpanded reports it through Session.stepEnded. Each flushed text is
+    // kept, so the values resolved between steps can be read back.
+    const Ctx = struct {
+        s: Session,
+        seen: std.ArrayList(u8) = .empty,
+        fn run(ptr: *anyopaque, text: []const u8) Error!void {
+            const c: *@This() = @ptrCast(@alignCast(ptr));
+            try c.seen.appendSlice(c.s.st.a, text);
+            const code: u32 = if (std.mem.indexOf(u8, text, "data baddata") != null)
+                1012
+            else if (std.mem.indexOf(u8, text, "proc badproc") != null)
+                3000
+            else if (std.mem.indexOf(u8, text, "data warn") != null) 4 else 0;
+            if (code > 4) try c.s.st.diags.report(.err, 0, "mock step error", .{});
+            try c.s.stepEnded(code);
         }
     };
-    // clean run: %if &syserr=0 takes the true branch (the clinical idiom)
-    var d1 = diag.Diagnostics.init(a);
-    var s1 = Session.init(a, &d1);
-    const clean = try s1.expandExec(
-        "data _null_; x=1; run;\n%if &syserr=0 %then CLEAN;%else ERR;",
-        &d1,
-        Fake.run,
+    var d = diag.Diagnostics.init(a);
+    var c: Ctx = .{ .s = Session.init(a, &d) };
+    const rest = try c.s.expandExec(
+        "data _null_; x=1; run;\n[&syserr][&syscc]" ++
+            "data baddata; run;\n[&syserr][&syscc]" ++
+            "data _null_; run;\n[&syserr][&syscc]" ++
+            "proc badproc; run;\n[&syserr][&syscc]" ++
+            "data baddata; run;\n[&syserr][&syscc]" ++
+            "%let syscc=0;data warn; run;\n[&syserr][&syscc]" ++
+            "%if &syserr ne 0 %then FIRES;",
+        @ptrCast(&c),
+        Ctx.run,
     );
-    try std.testing.expectEqualStrings("\nCLEAN", clean);
-    // after a step error the branch flips (and stays flipped — sticky)
-    var d2 = diag.Diagnostics.init(a);
-    var s2 = Session.init(a, &d2);
-    const errored = try s2.expandExec(
-        "data bad; run;\n%if &syserr=0 %then CLEAN;%else ERR;\n%if &syserr ne 0 %then ABORT;",
-        &d2,
-        Fake.run,
+    try c.seen.appendSlice(a, rest);
+    var vals: std.ArrayList(u8) = .empty; // just the bracketed values
+    var it = std.mem.tokenizeAny(u8, c.seen.items, "\n");
+    while (it.next()) |line| if (std.mem.startsWith(u8, line, "[")) {
+        const e = std.mem.lastIndexOfScalar(u8, line, ']').?;
+        try vals.appendSlice(a, line[0 .. e + 1]);
+        if (std.mem.endsWith(u8, line, "FIRES")) try vals.appendSlice(a, "FIRES");
+    };
+    try std.testing.expectEqualStrings(
+        "[0][0][1012][1012][0][1012][3000][3000][1012][3000][4][4]FIRES",
+        vals.items,
     );
-    try std.testing.expectEqualStrings("\nERR\nABORT", errored);
 }
 
 test "GAP-macroautofeatures: F5 seeds &SYSSCPL/&SYSCC/&SYSRC/&SYSLAST/&SYSNOBS" {
     // sysscpl is platform-dependent → assert non-empty; the rest are fixed.
     try expectExpand("%if &sysscpl ne %then S;%else N;[&syscc][&sysrc][&syslast][&sysnobs]", "S[0][0][_NULL_][0]");
-}
-
-test "GAP-macroautofeatures: &SYSCC is 0 clean and flips sticky after a step error" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const Fake = struct {
-        fn run(ctx: *anyopaque, text: []const u8) Error!void {
-            const d: *diag.Diagnostics = @ptrCast(@alignCast(ctx));
-            if (std.mem.indexOf(u8, text, "bad") != null)
-                try d.report(.err, 0, "mock step error", .{});
-        }
-    };
-    var d1 = diag.Diagnostics.init(a);
-    var s1 = Session.init(a, &d1);
-    const clean = try s1.expandExec(
-        "data _null_; x=1; run;\n%if &syscc=0 %then CLEAN;%else ERR;",
-        &d1,
-        Fake.run,
-    );
-    try std.testing.expectEqualStrings("\nCLEAN", clean);
-    var d2 = diag.Diagnostics.init(a);
-    var s2 = Session.init(a, &d2);
-    const errored = try s2.expandExec(
-        "data bad; run;\n%if &syscc=0 %then CLEAN;%else ERR;",
-        &d2,
-        Fake.run,
-    );
-    try std.testing.expectEqualStrings("\nERR", errored);
 }
 
 test "GAP-macroautofeatures: %SYSGET reads the environment, warns when unset" {
@@ -8069,4 +8717,165 @@ test "STAT-COMMON-001: runtime identity reaches macro expansion and SYMGET" {
     try std.testing.expectEqualStrings(expected, (try functions.dispatch(&ev, "symget", &.{.{ .str = "SySvLoNg4" }})).str);
     try std.testing.expectEqualStrings("9.4", (try functions.dispatch(&ev, "symget", &.{.{ .str = "sysver" }})).str);
     try std.testing.expectEqualStrings("", try diags.render());
+}
+
+test "BUG-putfilemore: %PUT wraps at LINESIZE, after the last blank in the window" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    defer sas_io.global_linesize = 0;
+    sas_io.global_linesize = 80;
+    var d1 = diag.Diagnostics.init(a);
+    _ = try expand(a, "%put aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii;", &d1);
+    try std.testing.expectEqualStrings("NOTE: aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg \nhhhhhhhhhh iiiiiiiiii\n", try d1.render());
+    // no blank in the window: cut at the line size; the blank starts the next line
+    var d2 = diag.Diagnostics.init(a);
+    _ = try expand(a, "%put " ++ "a" ** 80 ++ " bbb;", &d2);
+    try std.testing.expectEqualStrings("NOTE: " ++ "a" ** 80 ++ "\n bbb\n", try d2.render());
+}
+
+test "BUG-sysfuncescapedparen: escaped parens are data in %SYSFUNC; an unpaired quote fails loud" {
+    // `%(`/`%)` inside %str never nest or close the argument list (SAS 9.4 runs).
+    try expectExpand("%qsysfunc(catx(-,%str(%(),x))", "(-x");
+    try expectExpand("%sysfunc(catx(-,%str(%)),x))", ")-x");
+    try expectExpand("%sysfunc(length(%str(a%(b)))", "3");
+    try expectExpand("%let p=%str(%();%sysfunc(catx(-,&p,x))", "(-x");
+    try expectExpand("%eval(1+%sysfunc(length(%str(%())))", "2");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A real quote with no partner: SAS reads on past the statement, so the
+    // call is rejected loudly and yields nothing.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "[%sysfunc(cats(it's,x))]", &d1));
+    try std.testing.expect(std.mem.indexOf(u8, try d1.render(), "Unbalanced quotation mark") != null);
+    // A quote masked by a quoting function and a paired quote are fine.
+    var d2 = diag.Diagnostics.init(a);
+    // (Inside a "…" string: the unquoted result's lone quote is data there.)
+    try std.testing.expectEqualStrings("\"IT'S\"", try expand(a, "\"%sysfunc(upcase(it%str(%')s))\"", &d2));
+    try std.testing.expectEqualStrings("5", try expand(a, "%sysfunc(length(\"a'b\"))", &d2));
+    try std.testing.expectEqualStrings("", try d2.render());
+}
+
+test "BUG-macrounbalancedquote: a lone quote left by macro resolution is a loud ERROR" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const S = struct {
+        /// Expands `src` with q holding the unquoted value `it's` (as CALL
+        /// SYMPUT stores it); `bad` says whether the ERROR is wanted.
+        fn run(al: std.mem.Allocator, src: []const u8, want: []const u8, bad: bool) !void {
+            var d = diag.Diagnostics.init(al);
+            functions.clearLetVars();
+            g_unresolved = .empty;
+            var st = State{ .a = al, .diags = &d };
+            try st.setVar("q", "it's");
+            var out: std.ArrayList(u8) = .empty;
+            try process(&st, src, &out);
+            try std.testing.expectEqualStrings(want, try unmaskTriggers(al, out.items));
+            const msg = std.mem.indexOf(u8, try d.render(), "Unbalanced quotation mark after macro resolution: ") != null;
+            try std.testing.expectEqual(bad, msg);
+            try std.testing.expectEqual(bad, d.hasErrors());
+        }
+    };
+    // Open code: the reference, an unquoted function result, %UNQUOTE, and a
+    // macro-function argument (even inside a "…" string) all fail loud and
+    // yield nothing.
+    try S.run(a, "y = &q;", "y = ;", true);
+    try S.run(a, "[%sysfunc(upcase(%superq(q)))]", "[]", true);
+    try S.run(a, "[%upcase(%superq(q))]", "[]", true);
+    try S.run(a, "[%unquote(%superq(q))]", "[]", true);
+    try S.run(a, "title \"%upcase(&q)\";", "title \"\";", true);
+    // Inside another string the quote is data: `put "&q";` prints it's.
+    try S.run(a, "put \"&q\";", "put \"it's\";", false);
+    try S.run(a, "title \"%sysfunc(upcase(%superq(q)))\";", "title \"IT'S\";", false);
+    // Masked by a quoting function (or a Q-form result): data, no error.
+    try S.run(a, "[%superq(q)][%bquote(&q)][%nrbquote(&q)][%qupcase(%superq(q))]", "[it's][it's][it's][IT'S]", false);
+    try S.run(a, "[%qsysfunc(upcase(%superq(q)))][%str(it%'s)]", "[IT'S][it's]", false);
+    // ponytail pinned: the check is per resolution, so a source quote that
+    // would pair with the resolved one does not rescue it.
+    try S.run(a, "[&q.']", "[']", true);
+    // Macro statements: %PUT text, a %LET value and a macro argument.
+    try S.run(a, "%let s=&q;[%superq(s)]", "[]", true);
+    try S.run(a, "%let s=%superq(q);[%superq(s)][&s]", "[it's][it's]", false);
+    try S.run(a, "%macro m(v); [%superq(v)] %mend;%m(&q)", " [] ", true);
+    // A macro called inside a "…" string: its resolved text is string data
+    // (the body's blanks before %MEND and its leading blanks drop there).
+    try S.run(a, "%macro n; &q %mend;title \"%n\";", "title \"it's\";", false);
+}
+
+test "BUG-sysfuncescapedparen: required-operator ERROR and unclosed %SYSFUNC (captured reporter)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4: an either-type argument `)` logs the ERROR and passes as text.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[)-x]", try expand(a, "[%sysfunc(catx(-,%str(%)),x))]", &d1));
+    try std.testing.expect(std.mem.indexOf(u8, try d1.render(), "ERROR: Required operator not found in expression: )") != null);
+    // Character arguments never evaluate: no ERROR.
+    var d2 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[a)b][)][1+(]", try expand(a, "[%sysfunc(catx(%str(%)),a,b))][%sysfunc(upcase(%str(%))))][%sysfunc(cats(1+,%str(%()))]", &d2));
+    try std.testing.expect(!d2.hasErrors());
+    // An unclosed call: ERROR, empty result, the next token stands in for `)`.
+    var d3 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[ y] tail", try expand(a, "[%sysfunc(cats(a,b) x y] tail", &d3));
+    try std.testing.expect(std.mem.indexOf(u8, try d3.render(), "ERROR: Expected close parenthesis after macro function invocation not found.") != null);
+    // A `;` is not taken: it still ends the %LET.
+    var d4 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "%let g=%sysfunc(cats(%bquote(a(b),c));[&g]", &d4));
+    try std.testing.expect(d4.hasErrors());
+}
+
+test "resetPerRun: a program's SASAUTOS= and NOMAUTOSOURCE do not reach the next program" {
+    setAutocallDirs(&.{"tests/autocall"});
+    defer setAutocallDirs(&.{});
+    setAutocallSpecs(&.{ .{ .text = "a" }, .{ .text = "b" } }); // OPTIONS SASAUTOS=(a b)
+    setMautosource(false); // OPTIONS NOMAUTOSOURCE
+    resetPerRun();
+    try std.testing.expectEqual(@as(usize, 1), g_sasautos_count);
+    try std.testing.expectEqualStrings("tests/autocall", g_sasautos_dirs[0].text);
+    try std.testing.expect(g_mautosource);
+}
+
+test "GAP-macromisc: %MEND search pairs quotes; body blanks; value rescan; default calls" {
+    // A `%mend` inside a '…' or "…" literal or a /* */ comment of the body is
+    // text; an apostrophe in a `%*` comment opens a literal (SAS 9.4).
+    try expectExpand("%macro m;\"x '%mend' y\" B%mend;%m", "\"x '%mend' y\" B");
+    try expectExpand("%macro m;'x \"%mend\" y'%mend;%m", "'x \"%mend\" y'");
+    try expectExpand("%macro m;/* %mend */q%mend;%m", "/* %mend */q");
+    try expectExpand("%macro m;%* it's;Q%mend;'%mend;%put x;%m", "");
+    // Called in text (a "…" string, %LET), the body's blanks follow SAS:
+    // blanks before a macro statement / %MEND / %END drop, and so do leading
+    // blanks until the call has produced something; comments drop; a line
+    // end is one blank. Resolved values keep theirs.
+    try expectExpand("%macro b; MCALL %mend;\"[%b]\"", "\"[MCALL]\"");
+    try expectExpand("%macro b; A %let q=1;   B%mend;%let v=[%b];&v", "[A   B]");
+    try expectExpand("%macro b; A%let q=1;B %mend;%let v=[%b];&v", "[AB]");
+    try expectExpand("%macro b; %do i=1 %to 3; x&i %end; %mend;%let v=[%b];&v", "[x1 x2 x3]");
+    try expectExpand("%macro b; A %if 1 %then %do;  B  %end;  %else %do; Z %end;  C  %mend;%let v=[%b];&v", "[A  B  C]");
+    try expectExpand("%macro b;[%if 1 %then  B  ;]%mend;%let v=%b;&v", "[  B]");
+    try expectExpand("%macro b; A /* c */ B %mend;%let v=[%b];&v", "[A  B]");
+    try expectExpand("%macro b; a\nb\n  c\n%mend;%let v=[%b];&v", "[a b   c]");
+    try expectExpand("%macro c; MC %mend;%macro b; A %c B %mend;%let v=[%b];&v", "[A MC B]");
+    try expectExpand("%macro b(p); x &p %mend;%let v=[%b()];&v", "[x ]");
+    try expectExpand("%macro b; \"a  %let q=1;  b\" %mend;%let v=[%b];&v", "[\"a    b\"]");
+    // In program text the blanks stay: a macro statement still separates
+    // tokens there (`y=12 %let q=1;3` is two tokens in SAS).
+    try expectExpand("%macro b;y=12 %let q=1;3;%mend;%b", "y=12 3;");
+    // A resolved value is rescanned for macro calls: inside "…" a '…' span
+    // does not mask them; outside "…" it does.
+    try expectExpand("%macro mc; MC %mend;%let v=%nrstr('%mc');\"&v\" &v", "\"'MC'\" '%mc'");
+    try expectExpand("%macro mc; MC %mend;%let w=%nrstr(%mc);\"&w\" &w", "\"%mc\" %mc");
+    // A keyword default holding a macro call: parens nest in the header.
+    try expectExpand("%macro mk(p=%str(abc), q='a,b');[&p][&q]%mend;%mk()", "[abc]['a,b']");
+}
+
+test "GAP-sysccmacro: &SYSCC is 1012 after a macro ERROR, 4 after a WARNING, never lowered" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("A0;B4;C1012;D0;E5;", try expand(a,
+        "A&syscc;%put &nosuch;B&syscc;%let x=%eval(a+1);C&syscc;%let syscc=0;D&syscc;" ++
+        "%let syscc=5;%put &nosuch2;E&syscc;", &d1));
 }

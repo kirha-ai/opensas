@@ -5,9 +5,9 @@
    order. The classic idiom is the labelled subroutine block at the bottom of
    the step, called from before the SET (step o1); o2 is the reverse direction
    (label block before the SET, called after it); o3 is the in-range control
-   (call and label both after the SET). A bare GOTO across the read stays a
-   hard ERROR (pinned by the exec.zig "crosses the driving" unit test) — a
-   GOTO can skip or re-run the read, a LINK cannot.
+   (call and label both after the SET). A GOTO over the read skips it
+   (BUG-conditionalset, pinned by an exec.zig unit test) — a GOTO can skip or
+   re-run the read, a LINK cannot.
    COLUMN ORDER IS LOAD-BEARING in report 2 (mult k x, GAP-varorder-assignset):
    the PDV is built at COMPILE time in TEXTUAL order, so `mult = 10;` inside the
    labelled block owns the earlier slot even though it EXECUTES after the read —

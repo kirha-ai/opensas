@@ -140,10 +140,12 @@ filename_stmt  = "FILENAME" fileref [ device ] [ quoted_path ]
                  honored — a later INFILE/FILE naming the fileref resolves the path
                  (fixture filename_infile, GAP-filenameref); a device other than
                  DISK fails loud; forms with no path stay accepted-inert. Trailing
-                 name=value options (GAP-filenameopt): LRECL= / TERMSTR=CRLF|CR|
-                 LF|NL / RECFM=V accepted inert — the full-line reader splits on
-                 \n and trims \r, observing none of them (GH#64 ISS-infilelrecl
-                 reasoning); RECFM=<fixed-length> and any unknown option FAIL
+                 name=value options (GAP-filenameopt): LRECL= honored — the
+                 record length a FILE wraps at and an INFILE truncates to
+                 (BUG-infilelrecl, fixture infile_lrecl), also on FILENAME TEMP;
+                 TERMSTR=CRLF|CR|LF|NL / RECFM=V accepted inert — the reader
+                 splits on \n and trims \r, observing none of them;
+                 RECFM=<fixed-length> and any unknown option FAIL
                  LOUD naming it (captured-diagnostics test in src/main.zig).
                  Fixture global_stmt_opts. POSITION: valid mid-step too —
                  main.segments hoists it out of a DATA/PROC step and EXECUTES it
@@ -182,7 +184,8 @@ missing_stmt   = "MISSING" letter { letter } ";" ;
 options_stmt   = "OPTIONS" { name [ "=" value ] } ";" ;           (* opensas *)
                  (* honored: FMERR/NOFMERR, NOTES/NONOTES, YEARCUTOFF=, OBS=/FIRSTOBS=
                    (global read bound — fixture global_obs_firstobs, BUG-globalobs),
-                   MISSING=, DKRICOND=/DKROCOND=,
+                   MISSING=, DKRICOND=/DKROCOND=, LRECL= (1-32767, the default
+                   external record length — fixture infile_lrecl),
                    BYLINE/NOBYLINE, VALIDVARNAME=; numeric LINESIZE=/PAGESIZE=
                    (LS=/PS=) and PAGESIZE=MIN/MAX are captured for unpaginated
                    listings; a ~70-name allowlist of genuinely
@@ -417,19 +420,20 @@ infile_option  = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "STOPOVER"                                     (* opensas: honored — a short
                  record is a LOUD data error, rc 1 (fixture infile_stopover,
                  GAP-inputlow-tick287 F12) *)
-               | "LRECL" "=" number                            (* accepted-INERT: records
-                 are read whole, so logical record length has no runtime effect
-                 (ISS-infilelrecl; fixture infile_lrecl pins the parse).
-                 Accepted-inert → NOT marked (the include_option convention) *)
-               | "NOPAD"                                        (* accepted-inert: the
-                 documented DEFAULT of the PAD|NOPAD entry (printed p.135) —
-                 opensas never pads, so the option asks for exactly what happens
-                 (D-018). Accepted-inert → NOT marked *)
-               | "PAD" | "DLMSTR" "=" value                    (* documented but NOT
-                 implemented (printed p.135 / p.128) — NAMED gaps, rc 2
-                 (GAP-ebnfholes-tick356, split off the rc-1 typo catch-all;
-                 fixtures rc_infile_pad, infile_pad_failsloud, rc_infile_dlmstr).
-                 NOT marked *)
+               | "LRECL" "=" number                            (* opensas: honored — an
+                 external record longer than n is truncated to n (default: the
+                 FILENAME LRECL=, else OPTIONS LRECL=, 32767), with the NOTE "One
+                 or more lines were truncated."; an error on instream data
+                 (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "PAD" | "NOPAD"                                (* opensas: honored — PAD
+                 reads an external record blank-padded to the LRECL; NOPAD is the
+                 default (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "LENGTH" "=" name                              (* opensas: honored — temp
+                 var, the length of the record INPUT last read; retained, 0 before
+                 the first INPUT (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "DLMSTR" "=" value                             (* documented but NOT
+                 implemented (printed p.128) — NAMED gap, rc 2
+                 (GAP-ebnfholes-tick356, fixture rc_infile_dlmstr). NOT marked *)
                | "UNBUFFERED" | "UNBUF"                         (* documented (printed
                  p.138) but NOT implemented — named gap, rc 2 (GAP-infileoptrc,
                  fixture rc_infile_unbuffered). NOT marked *)
@@ -504,7 +508,7 @@ file_option    = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                  DLM= sets the PUT list separator and DSD quotes values
                  (file_dlm_dsd, BUG-fileopts) *)
                | "LRECL" "=" number                              (* opensas: external
-                 files only — the line length PUT wraps at (default 32767; also
+                 files only — the line length PUT wraps at (default OPTIONS LRECL=, 32767; also
                  taken from FILENAME LRECL=) (put_linesize) *)
                | "MOD" | "PRINT" | "FOOTNOTES" | "NOFOOTNOTES"     (* documented FILE
                  options (Statements: FILE — MOD appends to an existing file,
@@ -913,7 +917,8 @@ proc_means     = "PROC" ( "MEANS" | "SUMMARY" ) [ "DATA" "=" dataset ] (* opensa
                  { "VAR"   var_list ";"
                  | "CLASS" var_list ";"
                  | "BY"    var_list ";"
-                 | "OUTPUT" "OUT" "=" dataset { output_stat } ";" }
+                 | "OUTPUT" "OUT" "=" dataset { output_stat | output_idgroup }
+                   [ "/" { "AUTONAME" | "AUTOLABEL" | "WAYS" | "LEVELS" } ] ";" }
                  step_boundary ;
 stat_keyword   = "N"|"MEAN"|"STD"|"MIN"|"MAX"|"SUM"|"MEDIAN"|"P25"|"P75"  (* opensas *)
                | "RANGE"|"NMISS"|"STDERR"|"CV"|"VAR"|"MAXDEC" "=" number ; (* opensas *)
@@ -924,6 +929,11 @@ stat_keyword   = "N"|"MEAN"|"STD"|"MIN"|"MAX"|"SUM"|"MEDIAN"|"P25"|"P75"  (* ope
 output_stat    = stat_keyword "=" var_list ;                      (* opensas *)
                  (* OUTPUT OUT= builds a summary dataset, one column per stat=
                    (fixtures means_output_id, means_output_names) *)
+output_idgroup = "IDGROUP" "(" { ( "MIN" | "MAX" ) "(" var_list ")" | "MISSING"
+                 | "OBS" | "LAST" } "OUT" [ "[" number "]" ] "(" var_list ")"
+                 "=" [ var_list ] ")" ;                              (* opensas *)
+                 (* means_idgroup; / WAYS / LEVELS, TYPES/WAYS with OUTPUT:
+                   means_output_ways_levels *)
 
 (* 5.4 PROC FREQ — GAP-freq-table-complete / FEAT-freq-tests; oracle evidence in docs/findings.
    Missing TABLES defaults to one-way requests excluding BY/WEIGHT variables.
@@ -1088,14 +1098,26 @@ proc_transpose = "PROC" "TRANSPOSE" [ "DATA" "=" dataset ]        (* opensas *)
                  step_boundary ;
 
 (* 5.6 PROC REPORT / TABULATE (structure) *)
-proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" } ";" (* opensas:
+proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" | "MISSING"
+                 | "HEADLINE" | "HEADSKIP" | "NOCENTER" | "SPACING" "=" int
+                 | "SPLIT" "=" string } ";" (* opensas:
                  `dataset` carries its "(" ds_option { ds_option } ")" group —
                  WHERE=/OBS=/FIRSTOBS=/KEEP=/DROP=/RENAME= are applied to the
-                 input, in either order with NOWD (report_dsoptions*); any
-                 other proc-statement option (HEADLINE/HEADSKIP/NOCENTER/…)
-                 FAILS LOUD *)
-                 { "COLUMN" { var } ";"
-                 | "DEFINE" var "/" { report_usage } [ string ] ";"
+                 input, in either order with NOWD (report_dsoptions*). The
+                 listing follows SAS's layout (report_layout): SPACING before
+                 every column, the first too; WIDTH=, else the format width,
+                 else 9 for numeric (BESTw.) and the length for character
+                 columns; headers split at SPLIT= and wrapped, no blank line
+                 under them unless HEADSKIP; spanning headers centered; a LINE
+                 without a pointer centered. Any other proc-statement option
+                 (CENTER/PANELS=/…), a report wider than the line size and a
+                 spanning header longer than its columns FAIL LOUD *)
+                 { "COLUMN" { var [ "=" alias ] } ";" (* opensas: `var=alias` is
+                 a column of its own named by the alias — it takes the alias's
+                 DEFINE, its header defaults to the variable name, and a compute
+                 block reads and assigns it by the alias (report_column_alias) *)
+                 | "DEFINE" var "/" { report_usage | "WIDTH" "=" int | "SPACING" "=" int
+                   | "FORMAT" "=" format } [ string ] ";"
                  | report_compute }
                  step_boundary ;
 report_compute = "COMPUTE" ( var | ( "BEFORE" | "AFTER" ) [ var ] ) ";" (* opensas *)
@@ -1104,20 +1126,36 @@ compute_stmt   = var "=" expression ";"
                | "IF" expression "THEN" compute_stmt [ "ELSE" compute_stmt ] ; (* opensas:
                  a report-item block runs on detail rows and on BREAK/RBREAK SUMMARIZE
                  lines, in COLUMN order, then the block attached to the break; the
-                 target is a computed column, a character data set column or a numeric
-                 DISPLAY column; the value is arithmetic over numeric columns, or one
+                 target is a computed column, a character data set column, a numeric
+                 DISPLAY column, an alias, or an analysis column's compound name
+                 `var.stat` (its own statistic; another statistic or an alias's
+                 compound name is SAS's "variable type … is invalid" error) — the
+                 bare name of an analysis column is missing and assigning it
+                 changes nothing; a plain block also runs on every GROUP row
+                 (report_compute_compound); the value is arithmetic over numeric columns, or one
                  string literal / character variable (truncated to the target's
                  length); the automatic _BREAK_ is blank on a detail row, _RBREAK_ on
                  an RBREAK line and the break variable's name on a BREAK line
                  (report_rbreak_compute_label, report_break_var_compute).
+                 A computed column shows a value only from its own block or a block
+                 of a column to its right (else missing); a bare analysis column in
+                 a block is missing; analysis plus computed columns give one summary
+                 row (report_computed_columns). A DEFINE of a name outside COLUMN
+                 is ignored with a warning, whatever usage it sets.
                  FAILS LOUD: CALL DEFINE, DO groups, functions and concatenation,
-                 compound names (x.sum), an IF directly inside THEN, a plain compute
-                 block in a GROUP report, COMPUTE var "/" CHARACTER *)
+                 a compound name on a non-analysis column, an assignment to a
+                 numeric GROUP/ORDER variable, an IF directly inside THEN,
+                 COMPUTE var "/" CHARACTER *)
 report_usage   = "DISPLAY"|"ANALYSIS"|"GROUP"|"ORDER"|"ACROSS"|"SUM"|"MEAN" ; (* opensas: GROUP
                  collapses rows; SUM/MEAN pick the analysis stat (SUM default for a
                  numeric); DISPLAY/ANALYSIS shown as-is (ANALYSIS is the usage
-                 marker, the stat word carries the stat); ORDER sorts ascending on
-                 the underlying value and blanks repeats (qa_report_order_num) —
+                 marker, the stat word carries the stat); ORDER sorts and blanks
+                 repeats (qa_report_order_num). GROUP/ORDER levels are the
+                 FORMATTED values by default (ORDER=INTERNAL: the values) —
+                 same text is one level, sorted by that text, a numeric without
+                 a format as right-aligned BESTw. (report_order_formatted); an
+                 observation with a missing GROUP/ORDER value is dropped unless
+                 the MISSING option makes it a level (report_missing_group) —
                  all four usages HONOURED, enumeration per GAP-reportusage.
                  NOT marked: ACROSS FAILS LOUD "UNSUPPORTED: PROC REPORT ACROSS"
                  (probe-verified still loud, the arm names it; captured test

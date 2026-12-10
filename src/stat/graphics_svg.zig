@@ -37,14 +37,21 @@ pub const Session = struct {
     prepared: std.ArrayList(Artifact) = .empty,
     /// SVGs kept across PROC flushes when `io` is null (D-022 embedded consumer).
     retained: std.ArrayList(Graphic) = .empty,
+    /// Graph objects queued since the last `clear`, also when the listing
+    /// selection dropped them: an ODS OUTPUT request for one of them that no
+    /// producer published is a gap (main.zig), not the not-created warning.
+    /// Reset by `begin` at the start of each step; `flush` keeps it.
+    drawn: std.ArrayList(graph_ods.Name) = .empty,
     /// As `queue` for a graph whose ODS TRACE record its procedure places
     /// among its tables; false when the selection drops the graph.
     pub fn queueUntraced(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !bool {
+        try self.drawn.append(self.arena, object.name);
         if (self.listing) |dest| if (!dest.accepts(object.path)) return false;
         try self.prepared.append(self.arena, .{ .order = order, .kind = kind, .bytes = bytes });
         return true;
     }
     pub fn queue(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !void {
+        try self.drawn.append(self.arena, object.name);
         if (self.listing) |dest| {
             if (!dest.accepts(object.path)) return;
             if (object.grseg) |entry| {
@@ -56,6 +63,11 @@ pub const Session = struct {
     pub fn clear(self: *Session) void {
         self.pending.clearRetainingCapacity();
         self.prepared.clearRetainingCapacity();
+    }
+    /// A new step: also forgets the graph objects the last one drew.
+    pub fn begin(self: *Session) void {
+        self.clear();
+        self.drawn.clearRetainingCapacity();
     }
 
     pub fn configure(self: *Session, toks: []const lex.Token) diag.Error!void {

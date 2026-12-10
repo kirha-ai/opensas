@@ -1,0 +1,10 @@
+to the log
+also log _N_=1
+file holds: to the file
+c=  d=  x=1 _ERROR_=0 _N_=1
+[abc]
+abcx
+[]
+x
+[def]
+defx

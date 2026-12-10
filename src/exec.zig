@@ -716,6 +716,11 @@ const LineSource = struct {
     spec: ast.Infile, // options (dlm/dsd/overflow/end_var…)
     lines: [][]const u8 = &.{}, // records (file content or the datalines block)
     li: LineInputState = .{}, // saved cursor — live in `Executor.li` while current
+    // Which of `lines` were truncated (LRECL=/LINESIZE=), and whether the
+    // record just past an OBS= window was: the step-end "One or more lines
+    // were truncated." NOTE counts only records the step read (noteTruncated).
+    trunc: []const bool = &.{},
+    trunc_next: bool = false,
 };
 
 pub const Executor = struct {
@@ -725,6 +730,10 @@ pub const Executor = struct {
     ev: *eval.Evaluator,
     lib: *Library,
     log: std.ArrayList(u8) = .empty, // `put` output, for the CLI to print
+    // GAP-printlayout: FILE PRINT writes listing pages — the TITLE lines
+    // (rendered by the caller) open each page.
+    print_titles: []const u8 = "",
+    print_page_open: bool = false, // a FILE PRINT page has been started
     // ISS-errordump: while set, putBuf/putSep route THERE instead of the FILE/log
     // stdout buffer — the `_ERROR_=1` observation dump reuses putAllVars verbatim
     // (same var order, same skip list, same value rendering) but must never land
@@ -810,6 +819,10 @@ pub const Executor = struct {
     drv_modify: ?*const ast.Stmt = null,
     driver_stmt: ?*const ast.Stmt = null, // resolved post-scan by buildDriver's priority
     split_pc: ?usize = null, // op index where driver_stmt's ops begin (compileProgram)
+    // IN=/END= flags of the source statements, recorded when seedSourceAutos
+    // places them (before the declare walk's special lists snapshot).
+    src_flag_vars: std.ArrayList([]const u8) = .empty,
+    read_at_node: bool = false, // BUG-conditionalset: driver_stmt reads when control reaches it (driverRead)
     // BUG-linkacrossset: the LINK return stack is executor-wide (was local to
     // runProgramRange) so a LINK issued in one half of the split op stream can
     // run its label block in the OTHER half and RETURN — Language Reference: Concepts p.485 Table
@@ -879,6 +892,10 @@ pub const Executor = struct {
     dl_lines: ?[][]const u8 = null,
     in_items: ?[]const ast.InputItem = null,
     li: LineInputState = .{}, // datalines/infile read cursor (run-time INPUT; PG-atptr)
+    // readInfileLines' per-record truncation flags for the source it just
+    // read (copied into its LineSource).
+    read_trunc: []const bool = &.{},
+    read_trunc_next: bool = false,
     by_vars: ?[]const []const u8 = null, // `by …;` grouping vars (SET input assumed sorted)
     by_desc: []const bool = &.{}, // per-key descending flag, len == by_vars.len (BY DESCENDING, GAP-batch-qa107)
     by_notsorted: bool = false, // BY NOTSORTED: skip the sorted check; groups form on consecutive equal values
@@ -929,6 +946,14 @@ pub const Executor = struct {
     // `_INFILE_` was referenced this step (BUG-infilebufvar): maybeNoteUninit
     // defines it as a char automatic; execInput then publishes each record.
     refs_infile: bool = false,
+    /// A reading statement (SET/MERGE/UPDATE/MODIFY/INPUT) read data in the
+    /// current iteration — an iteration that read nothing ends the step
+    /// after its output ("DATA STEP stopped due to looping.").
+    read_ran: bool = false,
+    // Instream `_INFILE_` length after an `_infile_ = …` write (null → none):
+    // SAS keeps the written length as the card buffer's length, so a later
+    // record no longer than it pads only to it (see infileRecord).
+    infile_len: ?usize = null,
     pending_label: []const u8 = "", // GOTO/LINK target, carried out to runProgram
     // Flattened step body (BUG-controlflownesting): the whole program compiled to
     // a linear op stream with resolved label offsets — labels at ANY nesting depth
@@ -986,6 +1011,10 @@ pub const Executor = struct {
         // a SAS compile-time error — reported here, and the hasStepErrors() gate
         // below halts the step before a single observation is written (F3).
         try self.compileProgram(program);
+        // An explicit format width SAS rejects (`put x percent3.;`,
+        // `y = put(x, hour1.);`, `format x 33.;`) is a compile-time ERROR
+        // 29-185: the step does not run (SAS 9.4 M9).
+        for (program) |*s| try self.checkFmtWidthsStmt(s);
 
         try self.expandPrefixLists(); // ISS-setdslist: `set a:;` → all a-prefixed members
         try self.extractSetOptions(program); // pull end=/point= sentinels out of every source list
@@ -1044,6 +1073,14 @@ pub const Executor = struct {
             self.special_snap_gap = "a LENGTH or ATTRIB statement after another declaring statement";
         };
         try self.declareVars(program[0..declare_split]);
+        // A SET inside a DO loop: the loop's index is defined by its DO
+        // statement, ahead of the SET's columns (SAS 9.4: `do i=1 to 2; set x
+        // end=e; end;` -> i e v).
+        if (declare_split < program.len and program[declare_split] == .do_) switch (program[declare_split].do_.header) {
+            .iter => |it| _ = try self.pdv.reserve(it.name),
+            .list => |l| _ = try self.pdv.reserve(l.name),
+            else => {},
+        };
 
         // Then the SET/MERGE input columns, in schema order — SAS orders output
         // variables by first appearance, and the input dataset (which SET names
@@ -1112,6 +1149,7 @@ pub const Executor = struct {
         // referenced" WARNING plus an uninitialized NOTE (BUG-multiinfilelastwins).
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |ev| _ = try self.pdv.define(ev, .num);
+            if (sp.spec.length_var) |lv| _ = try self.pdv.define(lv, .num);
         }
 
         // SAS builds the WHOLE PDV at compile time: every variable a statement
@@ -1232,7 +1270,7 @@ pub const Executor = struct {
             if (self.dl_lines != null) {
                 const spec: ast.Infile = .{ .path = "datalines", .inline_data = true };
                 const lines = try self.readInfileLines(spec);
-                try self.sources.append(self.arena, .{ .spec = spec, .lines = lines, .li = .{ .lines = lines } });
+                try self.sources.append(self.arena, .{ .spec = spec, .lines = lines, .li = .{ .lines = lines }, .trunc = self.read_trunc, .trunc_next = self.read_trunc_next });
             }
         } else {
             // The DATALINES device is ONE physical instream — every
@@ -1251,7 +1289,7 @@ pub const Executor = struct {
                     sp.src = dl_dev.?;
                 } else {
                     const lines = try self.readInfileLines(sp.spec);
-                    try self.sources.append(self.arena, .{ .spec = sp.spec, .lines = lines, .li = .{ .lines = lines } });
+                    try self.sources.append(self.arena, .{ .spec = sp.spec, .lines = lines, .li = .{ .lines = lines }, .trunc = self.read_trunc, .trunc_next = self.read_trunc_next });
                     sp.src = self.sources.items.len - 1;
                     if (sp.spec.inline_data) dl_dev = sp.src;
                 }
@@ -1299,6 +1337,12 @@ pub const Executor = struct {
         for (self.last_names) |nm| try self.keepReadFlag(nm);
         if (self.set_end_var) |ev| try self.keepReadFlag(ev);
         for (self.extra_end_vars.items) |ev| try self.keepReadFlag(ev);
+        // INFILE LENGTH= likewise: 0 until the first INPUT, then the last
+        // record's length carried into the next iteration (SAS 9.4).
+        for (self.infile_specs.items) |sp| {
+            if (sp.spec.length_var) |lv| try self.keepReadFlag(lv);
+            if (sp.spec.end_var) |ev| try self.keepReadFlag(ev);
+        }
         switch (driver) {
             .sets => |*sd| for (sd.in_vars) |iv| {
                 if (iv) |v| try self.keepReadFlag(v);
@@ -1357,97 +1401,62 @@ pub const Executor = struct {
             self.ev.state_arena = saved_state;
         }
 
-        // BUG-setstmtorder: statements textually BEFORE the driving SET/MERGE/
-        // UPDATE/MODIFY execute BEFORE its read (Language Reference: Concepts Ch.24 — the read happens
-        // where the statement sits; p.616 Example 2's hash priming is the
-        // canonical victim). The flattened op stream splits at the driver's
-        // statement index: each iteration runs the prefix, then loadNext, then
-        // the suffix. Only a DIRECT top-level driver splits (driver_stmt/
-        // split_pc stay null otherwise): a nested one — IF branch, DO body,
-        // DOW, POINT= — keeps read-first (BUG-nestedsetdriver / BUG-setpoint /
-        // DOWLOOP depend on it), and the .once/.lines drivers have no read to
-        // split around. SET-source vars are auto-retained (buildDriver), so a
-        // prefix sees missing on iteration 1 and the last-read values on later
-        // ones, like SAS.
-        const split: ?usize = if (self.split_pc != null and self.dow_set == null)
-            switch (driver) {
-                .sets, .merge, .update, .modify => self.split_pc,
-                else => null,
-            }
-        else
-            null;
+        // BUG-setstmtorder / BUG-conditionalset: the driving SET/MERGE/UPDATE/
+        // MODIFY reads WHERE the statement sits (Language Reference: Concepts
+        // Ch.24; p.616 Example 2's hash priming is the canonical victim), and
+        // ONLY when control reaches it: the statements before it run first, and
+        // a DELETE / RETURN / GOTO that leaves the iteration before the node
+        // skips the read altogether (`if _n_=2 then delete; set x;` reads
+        // nothing on iteration 2, and that iteration ends the step on the
+        // looping rule below). So a DIRECT top-level driver reads at its node
+        // (driverRead, fired from runProgramRange). A nested one — DOW, POINT= —
+        // keeps its own node read / read-first path, and the .once/.lines
+        // drivers have no driver read. SET-source vars are auto-retained
+        // (buildDriver), so statements before the read see missing on
+        // iteration 1 and the last-read values on later ones, like SAS.
+        self.read_at_node = self.split_pc != null and self.dow_set == null and switch (driver) {
+            .sets, .merge, .update, .modify => true,
+            else => false,
+        };
+        // A step whose iterations may read nothing: the looping rule applies.
+        // POINT=-driven steps keep their own stop rules (DEC-pointrepeatstop).
+        const looping_rule = !self.point_driven and switch (driver) {
+            .sets, .merge, .update, .modify, .lines => true,
+            .once => self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0,
+        };
 
         while (true) {
             for (self.pdv.vars.items) |*v| {
                 if (!self.isRetained(v.name)) v.value = missingOf(v.type);
             }
-            // The pre-driver prefix runs BEFORE the read, with `_N_`/`_ERROR_`
-            // already live — `if _n_=1 then …` priming blocks are the point of
-            // the prefix (p.613/p.616's hash boilerplate). STOP in the prefix
-            // ends the step with no read and no output; DELETE/RETURN suppress
-            // the suffix like an unsplit runProgramRange, but the read still
-            // happens — SAS halts neither at DELETE/RETURN, and the driver
-            // must advance or the loop never terminates.
-            var prefix_flow: Flow = .normal;
-            if (split) |sp| {
-                self.n_iter += 1;
-                try self.pdv.set("_n_", .{ .num = @floatFromInt(self.n_iter) });
-                try self.pdv.set("_error_", .{ .num = 0 });
-                self.obs_handled = false;
-                prefix_flow = try self.runProgramRange(0, sp);
-                if (prefix_flow == .stop) break;
-            }
-            if (!try self.loadNext(&driver)) break;
+            self.read_ran = false;
+            // The node-read path gates nothing here: every iteration starts and
+            // the driver's own statement stops the step at end of file.
+            if (!self.read_at_node and !try self.loadNext(&driver)) break;
             // `_N_` — the automatic DATA-step iteration counter (1-based), set
             // after the reset so `if _n_=1 then …` (declare-once idioms) works.
-            // (The split path bumped these before the prefix already.)
-            if (split == null) {
-                self.n_iter += 1;
-                try self.pdv.set("_n_", .{ .num = @floatFromInt(self.n_iter) });
-                // `_ERROR_` — automatic error flag, reset to 0 at the top of each
-                // iteration (SAS); pdv.set raises it to 1 the moment an invalid
-                // char→num conversion happens during the step (CHARNUM-errorvar).
-                try self.pdv.set("_error_", .{ .num = 0 });
-                self.obs_handled = false; // MODIFY REPLACE/REMOVE reset (FEAT-datamodify-rest)
-            }
-            // UPDATE detects duplicate master keys during loadNext, before the
-            // per-iteration _ERROR_ reset above. SAS flags each extra master row.
-            if (driver == .update and driver.update.duplicate_master)
-                try self.pdv.set("_error_", .{ .num = 1 });
-            // `_IORC_` (BUG-modifybynomatch / BUG-modifybymasterdriven): MODIFY
-            // return-code automatic — 0 (_SOK) on a matched read, _DSENMR
-            // (1230015) when modifyNext flagged this obs as a transaction with
-            // no master match, and a DISTINCT non-SAS sentinel for _DSEMTR
-            // (consecutive repeats of the same unmatched key, p.599 Table 23.4):
-            // _DSEMTR's numeric value is oracle-blocked (NOTE-modifydsemtr —
-            // %sysrc(_dsemtr) fails loud by design, GAP-sysrcmacro), so a
-            // negative stand-in no %SYSRC comparison can silently match is used
-            // rather than a guessed number (a wrong code compared against %SYSRC
-            // silently takes the wrong branch — this ticket's failure class).
-            // _ERROR_ is re-raised post-reset so the program sees the condition
-            // and can clear it (Language Reference: Concepts p.601 revised program); obs_handled blocks
-            // the implicit REPLACE from fabricating the unmatched row into the
-            // rebuilt master.
-            if (self.modify_names != null) {
-                const iorc: f64 = switch (self.modify_nomatch) {
-                    .none => 0,
-                    .first => 1230015,
-                    .subsequent => -1230015, // _DSEMTR sentinel — see above
-                };
-                try self.pdv.set("_iorc_", .{ .num = iorc });
-                if (self.modify_nomatch != .none) {
-                    try self.pdv.set("_error_", .{ .num = 1 });
-                    self.obs_handled = true;
+            self.n_iter += 1;
+            try self.pdv.set("_n_", .{ .num = @floatFromInt(self.n_iter) });
+            // `_ERROR_` — automatic error flag, reset to 0 at the top of each
+            // iteration (SAS); pdv.set raises it to 1 the moment an invalid
+            // char→num conversion happens during the step (CHARNUM-errorvar).
+            try self.pdv.set("_error_", .{ .num = 0 });
+            self.obs_handled = false; // MODIFY REPLACE/REMOVE reset (FEAT-datamodify-rest)
+            if (!self.read_at_node) {
+                // A top-of-iteration read (POINT=-driven .once, DOW gate, .lines
+                // gate) counts as this iteration's read only for the real
+                // dataset drivers; the DOW gate reads nothing (dowRead does).
+                switch (driver) {
+                    .sets => if (self.dow_set == null) {
+                        self.read_ran = true;
+                    },
+                    .merge, .update, .modify => self.read_ran = true,
+                    else => {},
                 }
-            }
-            // first./last. flags: peek-based applyBy for SET; MERGE sets its own
-            // inside mergeNext from the group machinery (BUG-mergefirstlast). A DOW
-            // SET computes first./last. at each inner read (dowRead), not here.
-            if (self.by_vars) |bys| {
-                if (driver == .sets and self.dow_set == null) try self.applyBy(&driver, bys);
+                try self.afterDriverRead(&driver);
             }
 
-            const flow = if (prefix_flow != .normal) prefix_flow else try self.runProgramRange(if (split) |sp| sp else 0, self.ops.len);
+            const flow = try self.runProgramRange(0, self.ops.len);
             // BUG-modifybynomatch: an unhandled no-match (the program left _ERROR_
             // set) is the Language Reference: Concepts p.600 ERROR. Reported per iteration, but the step
             // CONTINUES: halting mid-rebuild would truncate the re-emitted master,
@@ -1496,6 +1505,16 @@ pub const Executor = struct {
             // `if _error_ then stop;` idiom ends the step before any further
             // dump could repeat.
             try self.dumpErrorObs();
+
+            // An iteration that executed no reading statement would repeat
+            // forever: SAS ends the step after it, its observation already
+            // written (`if _n_<=2 then set x;` writes 3 observations; `if
+            // _n_=2 then delete; set x;` writes 1; `n + 1; if n <= 2 then input
+            // x;` over 3 records writes 3, SAS 9.4) and notes it.
+            if (looping_rule and !self.read_ran) {
+                self.diags.report(.note, 0, "DATA STEP stopped due to looping.", .{}) catch {};
+                break;
+            }
 
             // Row boundary: the survivors of the top-of-loop reset are exactly
             // the retained vars — their char cells may point into the current
@@ -1581,12 +1600,15 @@ pub const Executor = struct {
             }
         }
 
+        self.noteTruncated();
         try self.releasePutHold(); // GAP-puttrailingat: the step ends a held line
+        try self.printPageEnd();
         // FILE: flush the buffered `put` output to the external file. A
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output already went to the log via putBuf.
         if (self.file) |f| if (!f.print_log) if (self.io) |io_| {
-            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch {};
+            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch |e|
+                return self.diags.fail(error.ExecError, 0, "Cannot write to the external file {s}: {t}.", .{ f.path, e });
         };
     }
 
@@ -1663,12 +1685,12 @@ pub const Executor = struct {
             try self.guardInertDow(s);
             switch (s.*) {
                 .do_ => {
+                    // Any DO form: an iterative `do i=1 to 2; set a; end;`
+                    // reads one observation per DO iteration exactly like the
+                    // DOW form (BUG-conditionalset: SAS 9.4 writes (i=3, 2nd
+                    // obs), (i=3, 4th obs) over 5 observations, the third
+                    // iteration's second read stopping the step).
                     const inner = findSetStmt(s) orelse continue;
-                    if (s.do_.header != .until_ and s.do_.header != .while_) {
-                        diag.markGap(); // `do i=1 to n; set a; end;` is valid SAS — our gap, rc 2 (D-009)
-                        self.diags.report(.err, 0, "a SET inside an iterative DO loop (without POINT=) is not supported; use DO UNTIL/WHILE (a DOW loop) or POINT=", .{}) catch {};
-                        return error.ExecError;
-                    }
                     var total: usize = 0;
                     for (program) |*ps| total += countSetsStmt(ps);
                     if (total != 1) {
@@ -1808,6 +1830,7 @@ pub const Executor = struct {
                 .infile => |inf| {
                     try self.infile_specs.append(self.arena, .{ .stmt = s, .spec = inf });
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
+                    if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
                 },
                 .file => |f| self.file = f,
                 .format => |items| for (items) |it| {
@@ -2306,8 +2329,12 @@ pub const Executor = struct {
     /// (SAS 9.4: `set one(in=ina) end=eof; array nn{*} _numeric_;` -> dim 2).
     fn isFlagVar(self: *Executor, name: []const u8) bool {
         for (self.uninit_exempt.items) |n| if (eqi(n, name)) return true;
+        for (self.src_flag_vars.items) |n| if (eqi(n, name)) return true;
         if (self.set_end_var) |e| if (eqi(e, name)) return true;
-        for (self.infile_specs.items) |sp| if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
+        for (self.infile_specs.items) |sp| {
+            if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
+            if (sp.spec.length_var) |e| if (eqi(e, name)) return true;
+        }
         for (self.extra_sets.items) |es| if (es.end_var) |e| if (eqi(e, name)) return true;
         return false;
     }
@@ -2604,7 +2631,7 @@ pub const Executor = struct {
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
                 inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
                     if (eqi(c.name, f)) return 200;
@@ -2616,7 +2643,7 @@ pub const Executor = struct {
                     const ps = format.parseSpec(c.args[1].str);
                     return if (ps.is_char and ps.w > 0) ps.w else null;
                 }
-                if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
+                if (eqi(c.name, "put") and c.args.len >= 2) switch (c.args[1]) {
                     .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
                     .str => |spec| {
                         const ps = format.parseSpec(spec);
@@ -2718,7 +2745,10 @@ pub const Executor = struct {
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
                 {
-                    if (self.exprDescLen(a.value)) |L| try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
+                    if (self.exprDescLen(a.value)) |L| {
+                        try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
+                        self.pdv.stampDescLen(a.target, L);
+                    }
                 }
                 try w.assigned.append(self.arena, a.target);
                 try w.mentioned.append(self.arena, a.target);
@@ -3090,8 +3120,9 @@ pub const Executor = struct {
         var seen_driver = !set_is_point_lookup and
             (self.merge_names != null or self.update_names != null or self.modify_names != null);
         for (program) |*s| {
-            const dow = s.* == .do_ and (s.do_.header == .until_ or s.do_.header == .while_);
-            try self.extractNestedSetOpts(s, &seen_driver, false, dow);
+            // Any top-level DO drives its SET at the node (detectDowSet) —
+            // DO UNTIL/WHILE and the iterative forms alike.
+            try self.extractNestedSetOpts(s, &seen_driver, false, s.* == .do_);
         }
         // MODIFY: POINT=/END= direct-access is NOT implemented in the modify
         // driver. Without this guard the parser's `\x00opt=var` sentinel stayed
@@ -3284,6 +3315,9 @@ pub const Executor = struct {
                     self.set_point_var = body[eq + 1 ..];
                     continue;
                 }
+                // nobs= rides only for its PDV position (seedSourceAutos); the
+                // value comes from the desugared `v = _setobs_` assignment.
+                if (eqi(body[0..eq], "nobs")) continue;
             }
             try real.append(self.arena, nm);
         }
@@ -3332,8 +3366,31 @@ pub const Executor = struct {
     /// an unread record (SAS: that write lands in the stale buffer, invisible).
     /// The PDV value itself is set by the callers.
     fn writeInfileBuffer(self: *Executor, text: []const u8) void {
+        self.infile_len = text.len;
         if ((self.li.hold_iter or self.li.hold_across) and self.li.cur < self.li.lines.len)
             self.li.lines[self.li.cur] = text;
+    }
+
+    /// The `_INFILE_` value for record `li`. An instream (DATALINES/CARDS)
+    /// record is a card image: SAS 9.4 pads it with blanks to the card width —
+    /// 80, or the longest record read so far rounded up to a multiple of 80
+    /// (`abc` is 80 long, after a 170-byte record 240) — so `put _infile_`
+    /// writes the trailing blanks, LENGTHC(_infile_) is 80 and LENGTH() the
+    /// text's own length. After `_infile_ = v` the buffer takes v's length,
+    /// and a later record no longer than that pads only to it (`_infile_ =
+    /// 'XXX'` then reading `bbb` gives `bbb`); a longer one restores the card
+    /// width. An external file's record is kept as read.
+    fn infileRecord(self: *Executor, li: usize, rec: []const u8) Error![]const u8 {
+        if (!io.card_image) return rec;
+        var w = io.effLen(li, rec);
+        if (self.infile_len) |l| {
+            if (rec.len <= l) w = l else self.infile_len = null;
+        }
+        if (w <= rec.len) return rec;
+        const buf = try self.arena.alloc(u8, w);
+        @memcpy(buf[0..rec.len], rec);
+        @memset(buf[rec.len..], ' ');
+        return buf;
     }
 
     /// Run one INPUT statement against the shared line cursor. Resumes mid-record
@@ -3345,6 +3402,7 @@ pub const Executor = struct {
     /// column reads don't advance it, so mixing a column read with a trailing-@ hold
     /// across statements can misalign — list/formatted input composes cleanly.
     fn execInput(self: *Executor, items: []const ast.InputItem) Error!Flow {
+        self.read_ran = true;
         const full = self.li.lines;
         if (full.len == 0) {
             // BUG-inputnosourcefabricates: NO INFILE and NO DATALINES at all —
@@ -3361,7 +3419,16 @@ pub const Executor = struct {
                 self.diags.report(.err, 0, "No DATALINES or INFILE statement.", .{}) catch {};
                 return error.ExecError;
             }
-            return .normal; // declared source is empty: INPUT reads nothing
+            // A declared but EMPTY source (0-record file, 0-line datalines):
+            // the INPUT is at end of file at once and stops the step, like
+            // any other INPUT past the last record (SAS 9.4: 0 observations,
+            // and the statements before it ran once). Without an Io an
+            // external file was never opened: that read stays unobservable
+            // (the inert .once shape buildDriver keeps for it).
+            const opened = if (self.infile) |inf| inf.inline_data or self.io != null else true;
+            if (!opened) return .normal;
+            self.li.eof = true;
+            return .stop;
         }
         if (self.li.cur >= full.len) {
             self.li.eof = true;
@@ -3373,9 +3440,17 @@ pub const Executor = struct {
         const patched = try self.patchInformats(items);
         const hold = inputHold(patched);
         // STAT-INPUT-001: DATALINES/CARDS records read as 80-column card images.
-        io.card_image = if (self.infile) |inf| inf.inline_data else true;
-        if (io.card_image) try io.setCardBlock(self.arena, full);
-        defer io.card_image = false;
+        // INFILE PAD reads an external record as a blank-padded image of its
+        // LRECL — the same fixed-width reading rules as an instream card.
+        const instream = if (self.infile) |inf| inf.inline_data else true;
+        const pad = if (self.infile) |inf| !inf.inline_data and inf.pad else false;
+        io.card_image = instream or pad;
+        io.pad_len = if (pad) self.infile.?.lrecl orelse io.global_lrecl else 0;
+        if (instream) try io.setCardBlock(self.arena, full);
+        defer {
+            io.card_image = false;
+            io.pad_len = 0;
+        }
         // Resume mid-record only when the line is currently held; a fresh read starts
         // at column 0 (readList tokenizes lines[cur] from the start with pos = 0).
         const continuing = self.li.hold_iter or self.li.hold_across;
@@ -3507,7 +3582,12 @@ pub const Executor = struct {
         // `_INFILE_` (BUG-infilebufvar): publish the raw record this INPUT just
         // consumed (`last` is the record index readList finished on). The slice
         // borrows the datalines/infile arena text — stable for the whole step.
-        if (self.refs_infile and last < full.len) try self.pdv.set("_infile_", .{ .str = full[last] });
+        if (self.refs_infile and last < full.len) try self.pdv.set("_infile_", .{ .str = try self.infileRecord(last, full[last]) });
+        // INFILE LENGTH= : the length of that record — an instream card's
+        // width (80), a PAD record's LRECL, else the record as read (after
+        // LRECL truncation, trailing blanks included).
+        if (self.infile) |inf| if (inf.length_var) |lv| if (last < full.len)
+            try self.pdv.set(lv, .{ .num = @floatFromInt(io.effLen(last, full[last])) });
         // END= from the post-advance position (`last` is the shared high-water
         // value) — not the iteration-top guess, which went stale the moment
         // this INPUT consumed more than one record (BUG-infileendmultirec).
@@ -3536,6 +3616,7 @@ pub const Executor = struct {
         // for order/typing, it only preserves that runtime registration path.
         if (self.merge_names != null or self.update_names != null or self.modify_names != null) {
             if (firstInputStmt(program)) |i| try self.seedSetColumnsInStmt(&program[i]);
+            if (self.driver_stmt) |ds| try self.seedSourceAutos(ds);
             const drv = self.merge_names orelse self.update_names orelse self.modify_names.?;
             for (drv) |name| {
                 if (try self.resolveDataset(name, false, null)) |ds| {
@@ -3546,18 +3627,53 @@ pub const Executor = struct {
         }
         const names = self.set_names orelse self.merge_names orelse
             self.update_names orelse self.modify_names orelse return;
+        // A conditional SET textually before the driving one owns the earlier
+        // slots too (SAS 9.4: `if _n_=1 then set y; set x;` -> w v).
+        if (firstInputStmt(program)) |i| try self.seedSetColumnsInStmt(&program[i]);
+        if (self.driver_stmt) |ds| try self.seedSourceAutos(ds);
         for (names) |name| {
             if (try self.resolveDataset(name, false, null)) |ds| try self.seedColumnsOf(ds);
+        }
+    }
+
+    /// The variables a source statement creates itself — IN= flags (data set
+    /// order), then END=/POINT=/NOBS= in written order — take their PDV slots
+    /// ahead of the statement's data set columns (SAS 9.4: `k=1; set x(in=a)
+    /// end=last nobs=nn;` -> PUT _ALL_ lists k a last nn v; `merge x(in=a)
+    /// y(in=b) end=e;` -> a b e v w). Position only: no value is written.
+    fn seedSourceAutos(self: *Executor, s: *const ast.Stmt) Error!void {
+        const raw: []const []const u8 = switch (s.*) {
+            .set, .merge, .update, .modify => |n| n,
+            else => return,
+        };
+        for (raw) |nm| {
+            if (nm.len > 0 and nm[0] == 0) {
+                const body = nm[1..];
+                const eq = std.mem.indexOfScalar(u8, body, '=') orelse continue;
+                const opt = body[0..eq];
+                if (eqi(opt, "end") or eqi(opt, "point") or eqi(opt, "nobs"))
+                    _ = try self.pdv.define(body[eq + 1 ..], .num);
+                if (eqi(opt, "end")) try self.src_flag_vars.append(self.arena, body[eq + 1 ..]);
+                continue;
+            }
+            if (try self.inVarOf(nm)) |iv| {
+                _ = try self.pdv.define(iv, .num);
+                try self.src_flag_vars.append(self.arena, iv);
+            }
         }
     }
 
     fn seedSetColumnsInStmt(self: *Executor, s: *const ast.Stmt) Error!void {
         switch (s.*) {
             .set => |node_names| {
-                const names = if (s == self.drv_set)
-                    (self.set_names orelse node_names)
-                else
-                    (self.extra_src_names.get(s) orelse node_names);
+                // Not an extra: the SET driver, or a nested source promoted to
+                // it (DO loop, POINT=) — its own variables go here, its columns
+                // right after (seedInputColumns' driver loop). Beside a MERGE/
+                // UPDATE/MODIFY driver such a SET (a POINT= lookup) seeds here.
+                try self.seedSourceAutos(s);
+                const set_drives = self.merge_names == null and self.update_names == null and self.modify_names == null;
+                const names = self.extra_src_names.get(s) orelse
+                    (if (set_drives) return else (self.set_names orelse node_names));
                 for (names) |name| {
                     if (try self.resolveDataset(name, false, null)) |ds| try self.seedColumnsOf(ds);
                 }
@@ -3770,6 +3886,7 @@ pub const Executor = struct {
                 // extractSetOptions walk — the raw node list still carries
                 // `\x00end=e`, which leaked into "File  end=e does not exist".
                 const names = self.extra_src_names.get(s) orelse node_names;
+                try self.seedSourceAutos(s);
                 var dss: std.ArrayList(*Dataset) = .empty;
                 var invs: std.ArrayList(?[]const u8) = .empty;
                 for (names) |name| {
@@ -3944,6 +4061,7 @@ pub const Executor = struct {
                 try io.loadRow(self.pdv, ds, es.ri, es.slots[es.di]);
                 try self.stampObs(ds);
                 es.ri += 1;
+                self.read_ran = true;
                 for (es.in_vars, 0..) |iv, d| if (iv) |v|
                     try self.pdv.set(v, .{ .num = if (d == es.di) 1 else 0 });
                 // end= (BUG-nestedsetopts): 1 when this read was the last obs.
@@ -3993,6 +4111,9 @@ pub const Executor = struct {
     /// silent 0-obs step (ISS-infilemissing). No Io (unit tests) → no records.
     fn readInfileLines(self: *Executor, inf: ast.Infile) Error![][]const u8 {
         var lines: [][]const u8 = &.{};
+        var trunc: []bool = &.{}; // per record of `lines`: cut to LRECL=
+        self.read_trunc = &.{};
+        self.read_trunc_next = false;
         if (inf.inline_data) {
             // INFILE DATALINES/CARDS: the block is already in dl_lines (set
             // from the `.datalines` stmt); don't read a file.
@@ -4002,28 +4123,62 @@ pub const Executor = struct {
             // io.readList's record-windowing want a slice; true pull-streaming
             // would have to cross io.zig). One record over the line-buffer size
             // fails LOUD (StreamTooLong), never truncated.
+            // LRECL (INFILE, its FILENAME, else the LRECL system option): a
+            // longer record is truncated to it, and the step's log says "One
+            // or more lines were truncated." The `_INFILE_` buffer holds at
+            // most 32767 bytes, so a larger LRECL is an error when the step
+            // uses it (SAS does not run the step).
+            const lrecl = inf.lrecl orelse io.global_lrecl;
+            if (self.refs_infile and lrecl > io.default_lrecl)
+                return self.diags.fail(error.ExecError, 0, "The LRECL / LINESIZE for infile \"{s}\" exceeds the maximum allowable length for an _INFILE_ or _INFILE_= variable (32,767). The DATA STEP will not be executed.", .{inf.path});
             const opened: ?Io.File = Io.Dir.cwd().openFile(io_, inf.path, .{}) catch null;
             if (opened) |file| {
                 defer file.close(io_);
-                var rbuf: [256 * 1024]u8 = undefined; // line buffer (SAS LRECL max is 1 MiB; 256 KiB covers the corpus)
+                var rbuf: [256 * 1024]u8 = undefined; // line buffer: records up to 256 KiB are read whole
                 var fr = file.reader(io_, &rbuf);
                 var list: std.ArrayList([]const u8) = .empty;
+                var tlist: std.ArrayList(bool) = .empty;
                 // Buffer slices are transient → dupe each record into the arena.
                 // null = EOF; "\n" never yields a phantom trailing "" and a blank
                 // final record survives (no pop needed, unlike splitScalar).
-                while (fr.interface.takeDelimiter('\n') catch |err| switch (err) {
-                    error.StreamTooLong => {
-                        self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
-                        return error.ExecError;
-                    },
-                    error.ReadFailed => {
-                        self.diags.report(.err, 0, "I/O error reading INFILE file, {s}", .{inf.path}) catch {};
-                        return error.ExecError;
-                    },
-                }) |ln| {
-                    try list.append(self.arena, std.mem.trimEnd(u8, try self.arena.dupe(u8, ln), "\r"));
+                while (true) {
+                    const ln = fr.interface.takeDelimiter('\n') catch |err| switch (err) {
+                        error.StreamTooLong => {
+                            // A record longer than the buffer: when the LRECL
+                            // fits in the buffer, keep its first LRECL bytes and
+                            // skip the rest; otherwise the record cannot be held
+                            // whole → loud, never silently cut short.
+                            const head = fr.interface.buffered();
+                            if (lrecl > head.len) {
+                                self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
+                                return error.ExecError;
+                            }
+                            try list.append(self.arena, try self.arena.dupe(u8, head[0..lrecl]));
+                            try tlist.append(self.arena, true);
+                            _ = fr.interface.discardDelimiterInclusive('\n') catch |e| switch (e) {
+                                error.EndOfStream => {},
+                                error.ReadFailed => {
+                                    self.diags.report(.err, 0, "I/O error reading INFILE file, {s}", .{inf.path}) catch {};
+                                    return error.ExecError;
+                                },
+                            };
+                            continue;
+                        },
+                        error.ReadFailed => {
+                            self.diags.report(.err, 0, "I/O error reading INFILE file, {s}", .{inf.path}) catch {};
+                            return error.ExecError;
+                        },
+                    } orelse break;
+                    var rec = std.mem.trimEnd(u8, ln, "\r");
+                    const cut = rec.len > lrecl;
+                    if (cut) rec = rec[0..lrecl];
+                    try list.append(self.arena, try self.arena.dupe(u8, rec));
+                    try tlist.append(self.arena, cut);
                 }
+                // The truncation NOTE waits for the step's end: SAS prints it
+                // only when a truncated record was read (noteTruncated).
                 lines = list.items;
+                trunc = tlist.items;
             } else {
                 // AUDIT-errhaltclass: HALT, matching the two sibling arms just
                 // above (StreamTooLong / ReadFailed) — three error arms in one
@@ -4097,25 +4252,64 @@ pub const Executor = struct {
         const eff_obs: ?usize = inf.obs orelse
             (if (io.global_obs != std.math.maxInt(usize)) io.global_obs else null);
         const skip = if (eff_firstobs > 0) eff_firstobs - 1 else 0;
+        if (trunc.len != lines.len) { // instream data: no LRECL cut
+            trunc = try self.arena.alloc(bool, lines.len);
+            @memset(trunc, false);
+        }
         lines = if (skip < lines.len) lines[skip..] else &.{};
+        trunc = if (skip < trunc.len) trunc[skip..] else &.{};
         if (eff_obs) |ob| {
             const take = if (ob > skip) ob - skip else 0;
-            lines = if (take < lines.len) lines[0..take] else lines;
+            if (take < lines.len) {
+                // Hitting the OBS= limit still fetches the next record, so its
+                // truncation counts once the step reads to the end (SAS 9.4).
+                self.read_trunc_next = trunc[take] or
+                    (if (inf.linesize) |ls| !inf.inline_data and lines[take].len > ls else false);
+                lines = lines[0..take];
+                trunc = trunc[0..take];
+            }
         }
-        if (inf.linesize) |ls| {
+        if (inf.linesize) |ls| if (!inf.inline_data) {
+            // LINESIZE= cuts an external record like LRECL= does — same NOTE.
+            // SAS 9.4 ignores it for DATALINES/CARDS: the card image is read
+            // whole and no NOTE is written.
             const capped = try self.arena.alloc([]const u8, lines.len);
-            for (lines, 0..) |ln, i| capped[i] = ln[0..@min(ln.len, ls)];
+            for (lines, 0..) |ln, i| {
+                capped[i] = ln[0..@min(ln.len, ls)];
+                if (ln.len > ls) trunc[i] = true;
+            }
             lines = capped;
-        }
+        };
+        self.read_trunc = trunc;
         return lines;
+    }
+
+    /// SAS 9.4's "One or more lines were truncated." NOTE, once per INFILE
+    /// source, only when the step READ a record that LRECL=/LINESIZE= cut:
+    /// every record before the cursor, the held one, and — when an INPUT ran
+    /// into the end of an OBS= window — the record just past it, which SAS
+    /// fetches before stopping. A truncated record that FIRSTOBS= skips, or
+    /// that a STOP keeps the step from reaching, draws no NOTE.
+    /// ponytail: the .lines driver detects the end at the top of an iteration,
+    /// so a STOP placed before the INPUT of the iteration that would hit the
+    /// OBS= end still counts the record past the window.
+    fn noteTruncated(self: *Executor) void {
+        for (self.sources.items, 0..) |src, i| {
+            const li = if (self.cur_src != null and self.cur_src.? == i) self.li else src.li;
+            const held = li.hold_iter or li.hold_across;
+            const upto = @min(src.trunc.len, li.cur + @intFromBool(held));
+            const hit = std.mem.indexOfScalar(bool, src.trunc[0..upto], true) != null or
+                (li.eof and src.trunc_next);
+            if (hit) self.diags.report(.note, 0, "One or more lines were truncated.", .{}) catch {};
+        }
     }
 
     /// Make sources[idx] the current line source (BUG-multiinfilelastwins):
     /// the live cursor `li` swaps with the selected source's saved one (each
     /// file keeps its own read position for the whole step — selecting a
-    /// source never rewinds it), the INPUT options and END= target follow,
-    /// and the END= flag is preset exactly like the .lines gate does — BEFORE
-    /// the next INPUT, 1 when no record remains past the one it will read.
+    /// source never rewinds it) and the INPUT options and END= target follow.
+    /// The END= flag itself changes only when an INPUT reads (SAS 9.4: it is
+    /// still 0 between the INFILE and the INPUT that reads the last record).
     fn selectSource(self: *Executor, idx: usize) Error!void {
         if (self.cur_src) |old| self.sources.items[old].li = self.li;
         self.cur_src = idx;
@@ -4123,7 +4317,6 @@ pub const Executor = struct {
         self.li = src.li;
         self.infile = src.spec;
         self.infile_end_var = src.spec.end_var;
-        try self.setInfileEnd(self.li.cur);
     }
 
     /// runStmt `.infile` arm: executing an INFILE selects its source (SAS: an
@@ -4136,7 +4329,6 @@ pub const Executor = struct {
         try self.selectSource(sp.src);
         self.infile = sp.spec;
         self.infile_end_var = sp.spec.end_var;
-        try self.setInfileEnd(self.li.cur);
     }
 
     fn buildDriver(self: *Executor) Error!Driver {
@@ -4435,10 +4627,10 @@ pub const Executor = struct {
 
     /// INFILE END= (FEAT-infileend): publish the flag from ONE authoritative
     /// record position — 1 when no record remains past `last_rec`
-    /// (BUG-infileendmultirec). Iteration-top / source-switch callers pass
-    /// `li.cur` (the record the next INPUT will read); execInput passes the
-    /// record it actually consumed, so `/`, `#n` and multi-INPUT iterations —
-    /// every record-advance path — agree through this one predicate.
+    /// (BUG-infileendmultirec). Only execInput calls it, with the record it
+    /// actually consumed, so `/`, `#n` and multi-INPUT iterations — every
+    /// record-advance path — agree through this one predicate. Between
+    /// INPUTs the flag keeps its value (retained, 0 before the first read).
     /// REVERT-infileendmultirec: …EXCEPT where the reference forbids the flag
     /// entirely, in which case it stays 0 forever (infileEndRestricted).
     fn setInfileEnd(self: *Executor, last_rec: usize) Error!void {
@@ -4543,31 +4735,22 @@ pub const Executor = struct {
                 return true;
             },
             .lines => {
-                // The read happens at run time in execInput; this only gates whether
-                // another iteration runs.
-                if (self.li.eof) return false;
-                if (self.li.cur >= self.li.lines.len) {
-                    // BUG-multiinfilelastwins (Language Reference: Concepts Table 20.4 row 5): the step
-                    // stops when EOF is FIRST reached on ANY of the files — but
-                    // an exhausted CURRENT source is not EOF while another source
-                    // still holds records; the iteration may switch to it. Stop
-                    // only once every source is spent.
-                    for (self.sources.items, 0..) |src, i|
-                        if (self.cur_src == null or i != self.cur_src.?)
-                            if (src.li.cur < src.lines.len) return true;
-                    self.li.eof = true;
-                    return false;
-                }
-                // INFILE END= preset BEFORE the iteration's INPUT — 1 when no
-                // record remains past the one this INPUT will read; execInput
-                // re-publishes from the post-read position (BUG-infileendmultirec).
-                try self.setInfileEnd(self.li.cur);
-                return true;
+                // The read happens at run time in execInput, so an iteration
+                // always starts: SAS runs the statements before the INPUT that
+                // finds end of file (`put 'pre'; input x;` prints `pre` once
+                // more), and that INPUT stops the step without output (Language
+                // Reference: Concepts Table 20.4 — the step stops when EOF is
+                // first reached on any file). An iteration that executes no
+                // INPUT ends the step after its output (BUG-eofiteration).
+                return !self.li.eof;
             },
-            // DOWLOOP-impl: a DOW SET reads at its node (dowRead) each DO iteration,
-            // so the outer loop only GATES on remaining rows — never consume here.
+            // DOWLOOP-impl: a DOW SET reads at its node (dowRead) each DO
+            // iteration, so the outer loop never consumes here — and never
+            // gates either: SAS runs the statements before the loop on the
+            // iteration whose SET finds end of file (BUG-conditionalset), and
+            // dowRead's .stop ends the step there.
             .sets => |*sd| {
-                if (self.dow_set != null) return setsHasMore(sd);
+                if (self.dow_set != null) return true;
                 return self.setsConsume(sd);
             },
             .merge => |*md| return self.mergeNext(md),
@@ -4670,6 +4853,58 @@ pub const Executor = struct {
         }
     }
 
+    /// BUG-conditionalset: the direct top-level driver's read, fired when
+    /// control reaches its statement. End of file ends the step there (.stop:
+    /// the statements before it ran, the observation is not written).
+    fn driverRead(self: *Executor) Error!Flow {
+        const d = self.driver_ptr orelse return .normal;
+        if (!try self.loadNext(d)) return .stop;
+        self.read_ran = true;
+        try self.afterDriverRead(d);
+        return .normal;
+    }
+
+    /// The per-read automatics a driver read publishes: UPDATE's duplicate
+    /// master flag, MODIFY's `_IORC_`, and SET's BY first./last. flags.
+    fn afterDriverRead(self: *Executor, driver: *Driver) Error!void {
+        // UPDATE detects duplicate master keys during loadNext, before the
+        // per-iteration _ERROR_ reset. SAS flags each extra master row.
+        if (driver.* == .update and driver.update.duplicate_master)
+            try self.pdv.set("_error_", .{ .num = 1 });
+        // `_IORC_` (BUG-modifybynomatch / BUG-modifybymasterdriven): MODIFY
+        // return-code automatic — 0 (_SOK) on a matched read, _DSENMR
+        // (1230015) when modifyNext flagged this obs as a transaction with
+        // no master match, and a DISTINCT non-SAS sentinel for _DSEMTR
+        // (consecutive repeats of the same unmatched key, p.599 Table 23.4):
+        // _DSEMTR's numeric value is oracle-blocked (NOTE-modifydsemtr —
+        // %sysrc(_dsemtr) fails loud by design, GAP-sysrcmacro), so a
+        // negative stand-in no %SYSRC comparison can silently match is used
+        // rather than a guessed number (a wrong code compared against %SYSRC
+        // silently takes the wrong branch — this ticket's failure class).
+        // _ERROR_ is re-raised post-reset so the program sees the condition
+        // and can clear it (Language Reference: Concepts p.601 revised program); obs_handled blocks
+        // the implicit REPLACE from fabricating the unmatched row into the
+        // rebuilt master.
+        if (self.modify_names != null) {
+            const iorc: f64 = switch (self.modify_nomatch) {
+                .none => 0,
+                .first => 1230015,
+                .subsequent => -1230015, // _DSEMTR sentinel — see above
+            };
+            try self.pdv.set("_iorc_", .{ .num = iorc });
+            if (self.modify_nomatch != .none) {
+                try self.pdv.set("_error_", .{ .num = 1 });
+                self.obs_handled = true;
+            }
+        }
+        // first./last. flags: peek-based applyBy for SET; MERGE sets its own
+        // inside mergeNext from the group machinery (BUG-mergefirstlast). A DOW
+        // SET computes first./last. at each inner read (dowRead), not here.
+        if (self.by_vars) |bys| {
+            if (driver.* == .sets and self.dow_set == null) try self.applyBy(driver, bys);
+        }
+    }
+
     /// DOWLOOP-impl: the DOW SET's read, fired at the SET node on each DO-loop
     /// iteration. SAS 9.4: the inner SET reads the NEXT obs, and BY first./last.
     /// are computed here (so `do until(last.grp)` can terminate the group). EOF at
@@ -4679,6 +4914,7 @@ pub const Executor = struct {
         switch (d.*) {
             .sets => |*sd| {
                 if (!try self.setsConsume(sd)) return .stop;
+                self.read_ran = true;
                 if (self.by_vars) |bys| try self.applyBy(d, bys);
                 return .normal;
             },
@@ -5641,7 +5877,8 @@ pub const Executor = struct {
                 .stmt => |s| {
                     // stamp FORMAT/INFORMAT/LABEL onto vars defined so far (EXEC-varattr)
                     self.maybeApplyAttrs();
-                    switch (try self.runStmt(s)) {
+                    const is_driver = self.read_at_node and self.driver_stmt == s;
+                    switch (if (is_driver) try self.driverRead() else try self.runStmt(s)) {
                         .normal => pc += 1,
                         .returned => {
                             if (self.link_stack.items.len > base) {
@@ -5739,6 +5976,78 @@ pub const Executor = struct {
             c.patch(xf.op, target);
         }
         self.ops = c.ops.items;
+    }
+
+    fn checkFmtWidth(self: *Executor, fmt: ?[]const u8) Error!void {
+        var f = fmt orelse return;
+        // the PUT item's alignment / modified-list marker bytes
+        while (f.len > 0 and (f[0] == '<' or f[0] == '>' or f[0] == ':')) f = f[1..];
+        if (try format.staticWidthError(self.arena, f)) |msg|
+            self.diags.report(.err, 0, "{s}", .{msg}) catch {};
+    }
+
+    fn checkFmtWidthsStmt(self: *Executor, s: *const ast.Stmt) Error!void {
+        switch (s.*) {
+            .put => |items| for (items) |it| switch (it) {
+                .variable => |v| try self.checkFmtWidth(v.fmt),
+                .named => |n| try self.checkFmtWidth(n.fmt),
+                .array_elem => |ae| {
+                    try self.checkFmtWidth(ae.fmt);
+                    if (ae.index) |ix| try self.checkFmtWidthsExpr(ix);
+                },
+                .col_expr => |e| try self.checkFmtWidthsExpr(e),
+                else => {},
+            },
+            .format => |items| for (items) |it| try self.checkFmtWidth(it.fmt),
+            .assign => |a| try self.checkFmtWidthsExpr(a.value),
+            .array_assign => |a| {
+                try self.checkFmtWidthsExpr(a.array.index);
+                try self.checkFmtWidthsExpr(a.value);
+            },
+            .substr_assign => |a| {
+                try self.checkFmtWidthsExpr(a.pos);
+                if (a.len) |l| try self.checkFmtWidthsExpr(l);
+                try self.checkFmtWidthsExpr(a.value);
+            },
+            .if_ => |i| {
+                try self.checkFmtWidthsExpr(i.cond);
+                if (i.then_branch) |b| try self.checkFmtWidthsStmt(b);
+                if (i.else_branch) |b| try self.checkFmtWidthsStmt(b);
+            },
+            .do_ => |d| {
+                switch (d.header) {
+                    .iter => |it| {
+                        try self.checkFmtWidthsExpr(it.start);
+                        try self.checkFmtWidthsExpr(it.stop);
+                        if (it.by) |b| try self.checkFmtWidthsExpr(b);
+                    },
+                    .while_, .until_ => |e| try self.checkFmtWidthsExpr(e),
+                    else => {},
+                }
+                for (d.body) |*b| try self.checkFmtWidthsStmt(b);
+            },
+            .call_ => |c| for (c.args) |*arg| try self.checkFmtWidthsExpr(arg),
+            .where_ => |e| try self.checkFmtWidthsExpr(e),
+            else => {},
+        }
+    }
+
+    fn checkFmtWidthsExpr(self: *Executor, e: *const ast.Expr) Error!void {
+        switch (e.*) {
+            .call => |c| {
+                // PUT's format argument (the parser rebuilt it as a string)
+                if (eqi(c.name, "put") and c.args.len >= 2 and c.args[1] == .str)
+                    try self.checkFmtWidth(c.args[1].str);
+                for (c.args) |*arg| try self.checkFmtWidthsExpr(arg);
+            },
+            .unary => |u| try self.checkFmtWidthsExpr(u.operand),
+            .binary => |b| {
+                try self.checkFmtWidthsExpr(b.lhs);
+                try self.checkFmtWidthsExpr(b.rhs);
+            },
+            .array_ref => |r| try self.checkFmtWidthsExpr(r.index),
+            else => {},
+        }
     }
 
     fn runStmts(self: *Executor, stmts: []const ast.Stmt) Error!Flow {
@@ -5944,6 +6253,7 @@ pub const Executor = struct {
                             const ds = self.set_point_dss[si];
                             try io.loadRow(self.pdv, ds, local - 1, self.set_point_slots[si]);
                             try self.stampObs(ds);
+                            self.read_ran = true;
                         }
                     }
                 } else if (self.dow_set == s) {
@@ -6370,6 +6680,16 @@ pub const Executor = struct {
                     return;
                 }
             }
+        }
+        // CALL SLEEP(n <, unit>): suspends the step for n units of `unit`
+        // seconds (0.001 by default). It changes no variable.
+        // ponytail: like the SLEEP function, a batch run does not actually
+        // suspend, so DATETIME() read around it shows no elapsed time.
+        if (eqi(c.name, "sleep")) {
+            if (c.args.len < 1 or c.args.len > 2)
+                return self.diags.fail(error.ExecError, 0, "CALL SLEEP requires 1 or 2 arguments; {d} given", .{c.args.len});
+            for (c.args) |*a| _ = try self.ev.eval(a);
+            return;
         }
         // An unsupported CALL routine silently mutating nothing is dangerous for a
         // clinical pipeline — make it a hard ERROR, not a note (CLIN-failloud).
@@ -7124,33 +7444,42 @@ pub const Executor = struct {
     /// past the string, or a non-positive pos/len, is a no-op (as SAS, with a NOTE).
     fn runSubstrAssign(self: *Executor, sa: ast.SubstrAssign) Error!void {
         var cur = self.curText(sa.target);
-        // An OMITTED-length SUBSTR lvalue spans to the target's DECLARED width, so
-        // the splice window reaches the declared end (SAS) — pad the working copy to
-        // `vr.len` first (BUG-substrlvalue-declared). Was: window limited to the
-        // current (trimmed) length, so `substr(t $5, 2)='XXXX'` wrote only 1 char →
-        // `aX` instead of `aXXXX` (data loss). An EXPLICIT length is untouched; a var
-        // with no declared LENGTH (len==0) keeps current behavior. ponytail: local to
-        // this path — global fixed-width char storage is the deferred EPIC-charfixedwidth.
-        if (sa.len == null) {
-            const declared = if (self.pdv.indexOf(sa.target)) |ix| self.pdv.vars.items[ix].len else 0;
-            if (declared > cur.len) {
-                const padded = try self.arena.alloc(u8, declared);
-                @memcpy(padded[0..cur.len], cur);
-                @memset(padded[cur.len..], ' ');
-                cur = padded;
-            }
+        const stored_len = cur.len;
+        // The SUBSTR lvalue works on the target's DECLARED width, trailing blanks
+        // included: the working copy is padded to `vr.len` so an omitted length
+        // spans to the declared end (BUG-substrlvalue-declared) and a position or
+        // length inside the declared width but past the stored bytes is valid
+        // (BUG-substrpadded: `length c $6; c='ab'; substr(c,5,1)='X'` → 'ab  X').
+        // A var with no declared LENGTH (len==0) uses its current value's width.
+        // ponytail: local to this path — global fixed-width char storage is the
+        // deferred EPIC-charfixedwidth.
+        const declared = if (self.pdv.indexOf(sa.target)) |ix| self.pdv.vars.items[ix].len else 0;
+        if (declared > cur.len) {
+            const padded = try self.arena.alloc(u8, declared);
+            @memcpy(padded[0..cur.len], cur);
+            @memset(padded[cur.len..], ' ');
+            cur = padded;
         }
+        // An invalid position or length leaves the target UNCHANGED and is
+        // diagnosed like the read form: NOTE naming the argument + _ERROR_=1.
+        // Position: missing, < 1, or past the declared width. Length: missing,
+        // <= 0, or running past the declared width (an exact fit is valid).
         const pf = toF64(try self.ev.eval(sa.pos));
-        if (std.math.isNan(pf) or pf < 1) return;
-        const p0 = @as(usize, @intFromFloat(@floor(pf))) - 1; // 0-based start
-        if (p0 >= cur.len) {
-            self.diags.note(0, "SUBSTR: position past the value of {s} — assignment ignored", .{sa.target}) catch {};
+        if (std.math.isNan(pf) or pf < 1 or pf > @as(f64, @floatFromInt(cur.len))) {
+            self.diags.note(0, "Invalid second argument to function SUBSTR.", .{}) catch {};
+            try self.ev.setError();
             return;
         }
+        const p0 = @as(usize, @intFromFloat(@floor(pf))) - 1; // 0-based start
         const avail = cur.len - p0; // can't extend the string
         const n: usize = if (sa.len) |le| blk: {
             const lf = toF64(try self.ev.eval(le));
-            break :blk if (std.math.isNan(lf) or lf < 0) avail else @min(@as(usize, @intFromFloat(@floor(lf))), avail);
+            if (std.math.isNan(lf) or lf < 1 or @floor(lf) > @as(f64, @floatFromInt(avail))) {
+                self.diags.note(0, "Invalid third argument to function SUBSTR.", .{}) catch {};
+                try self.ev.setError();
+                return;
+            }
+            break :blk @intFromFloat(@floor(lf));
         } else avail;
         // the replacement text (char RHS; a numeric RHS is rendered compactly)
         const repl = switch (try self.ev.eval(sa.value)) {
@@ -7162,9 +7491,13 @@ pub const Executor = struct {
         try buf.appendSlice(self.arena, cur[0..p0]);
         try buf.appendSlice(self.arena, w);
         try buf.appendSlice(self.arena, cur[p0 + w.len ..]);
-        try self.pdv.set(sa.target, .{ .str = buf.items });
+        // Drop the padding blanks added above again (storage stays unpadded);
+        // blanks the value already held are kept.
+        const keep = @max(stored_len, std.mem.trimEnd(u8, buf.items, " ").len);
+        const out = buf.items[0..@min(keep, buf.items.len)];
+        try self.pdv.set(sa.target, .{ .str = out });
         // `substr(_infile_,…) =` edits the held record too (BUG-infilevarnoop).
-        if (eqi(sa.target, "_infile_")) self.writeInfileBuffer(buf.items);
+        if (eqi(sa.target, "_infile_")) self.writeInfileBuffer(out);
     }
 
     // ── hash objects ─────────────────────────────────────────────────────
@@ -8146,7 +8479,23 @@ pub const Executor = struct {
         try b.append(self.arena, '\n');
     }
 
+    /// PUTLOG writes to the log even while a FILE statement is active: the
+    /// external-file destination and its column pointer are set aside for the
+    /// statement and restored afterwards.
     fn runPut(self: *Executor, items: []const ast.PutItem) Error!void {
+        if (items.len == 0 or items[0] != .to_log) return self.runPutBody(items);
+        const saved_file = self.file;
+        const saved_cursor = self.put_cursor;
+        self.file = null;
+        self.put_cursor = null;
+        defer {
+            self.file = saved_file;
+            self.put_cursor = saved_cursor;
+        }
+        return self.runPutBody(items);
+    }
+
+    fn runPutBody(self: *Executor, items: []const ast.PutItem) Error!void {
         // GAP-puttrailingat: continuing a held line, the previous statement's
         // last item spaces this one as if both were in one statement
         // (`put x @; put y;` writes `1 2`).
@@ -8181,10 +8530,12 @@ pub const Executor = struct {
         // `file … dlm=x;` is in effect; with an explicit DLM the delimiter
         // separates items even when one carries its own format (the fmt
         // blank-suppression is the space-list rule only).
+        try self.printPageStart();
         const sep = self.putSep();
         const dlm_on = self.file != null and self.file.?.dlm != null;
         for (items) |item| {
             switch (item) {
+                .to_log => {},
                 // GAP-puttrailingat: the parser guarantees this is the last item.
                 .hold => {
                     self.put_held = self.putBuf();
@@ -8305,6 +8656,7 @@ pub const Executor = struct {
                     // `put _page_;` — page eject (form-feed), not a PDV lookup
                     // (BUG-putpage: fell through to missing → printed ".").
                     if (eqi(v.name, "_page_")) {
+                        try self.printPageEnd(); // the next FILE PRINT write opens a new page
                         try self.putRaw("\x0c"); // takes no column of the new page
                         need_space = false;
                         owe_blank = false;
@@ -8313,6 +8665,16 @@ pub const Executor = struct {
                         // (BUG-putall-char).
                     } else if (specialPutList(v.name)) |kind| {
                         try self.putAllVars(kind, &need_space, &owe_blank);
+                    } else if (eqi(v.name, "_infile_") and v.fmt == null) {
+                        // The input record is written exactly as read: no
+                        // trailing separator blank, and an empty record adds
+                        // nothing.
+                        if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
+                        const rec = (self.pdv.get(v.name) orelse Value.missing);
+                        if (rec == .str and rec.str.len > 0) try self.putWriteSlice(rec.str);
+                        self.put_sep = null;
+                        need_space = true;
+                        owe_blank = false;
                     } else {
                         const pa = peelAlign(v.fmt);
                         // GAP-putcolonformat: `put x : fmt.` is MODIFIED LIST
@@ -8460,7 +8822,9 @@ pub const Executor = struct {
         self.put_redirect = &buf;
         defer self.put_redirect = null;
         try self.putAllVars(.all, &need_space, &owe_blank);
-        try self.diags.note(0, "{s}", .{buf.items});
+        // Plain log text, as SAS 9.4 writes it: no `NOTE: ` prefix, so the
+        // LINESIZE wrap (putWrapWidth) spans the whole line.
+        try self.diags.plainLine(buf.items);
     }
 
     /// The label SAS prints for a `put name=;` item: the variable's DEFINED case
@@ -8497,7 +8861,14 @@ pub const Executor = struct {
             defer self.put_unit = null;
             try self.putWriteSlice(v.name);
             try self.putWriteByte('=');
-            try self.appendValue(v.value);
+            // A variable with a format lists its formatted value, trimmed as in
+            // named output (`y=10.00`, `d=04OCT2014`). A never-assigned
+            // character variable holds no bytes yet lists as the one blank a
+            // blank value does.
+            if (self.resolveFormat(v.name)) |f| {
+                const text = std.mem.trim(u8, try format.apply(self.arena, v.value, peelAlign(f).fmt orelse f), " ");
+                try self.putWriteSlice(if (text.len == 0) " " else text);
+            } else if (v.value == .str and v.value.str.len == 0) try self.putWriteByte(' ') else try self.appendValue(v.value);
         }
         try self.putWriteSlice(unit.items);
         need_space.* = true;
@@ -8525,6 +8896,37 @@ pub const Executor = struct {
         return &self.log;
     }
 
+    /// The FILE PRINT destination (not NOTITLES-specific), when it is the PUT target.
+    fn filePrint(self: *Executor) ?ast.File {
+        if (self.put_redirect != null) return null;
+        const f = self.file orelse return null;
+        return if (f.print_log and eqi(f.path, "print")) f else null;
+    }
+
+    /// GAP-printlayout: the first PUT to FILE PRINT in a step, and the first
+    /// after `put _page_;`, opens a listing page: the current TITLE lines come
+    /// first unless FILE PRINT NOTITLES (SAS 9.4: each DATA step writing to
+    /// FILE PRINT starts a page). ponytail: a page opened in the middle of a
+    /// held output line (`put 'a' @;` to the log, then FILE PRINT) gets no
+    /// titles.
+    fn printPageStart(self: *Executor) Error!void {
+        const f = self.filePrint() orelse return;
+        if (self.print_page_open) return;
+        self.print_page_open = true;
+        if (f.notitles or self.print_titles.len == 0) return;
+        const buf = self.putBuf().items;
+        const start = self.curLineStart();
+        const line = buf[start..];
+        if (self.put_cursor != null or !(line.len == 0 or std.mem.eql(u8, line, "\x0c"))) return;
+        try self.putBuf().appendSlice(self.arena, self.print_titles);
+    }
+
+    /// GAP-printlayout: close the FILE PRINT page. It carries no footnotes
+    /// (SAS 9.4: the FILE statement's default is NOFOOTNOTES).
+    fn printPageEnd(self: *Executor) Error!void {
+        self.print_page_open = false;
+    }
+
     fn putWriteByte(self: *Executor, c: u8) Error!void {
         try self.putWriteSlice((&c)[0..1]);
     }
@@ -8537,8 +8939,8 @@ pub const Executor = struct {
 
     /// The line length PUT wraps at, or null for no limit. SAS 9.4: the log
     /// and FILE PRINT use the LINESIZE system option; an external file uses its
-    /// LRECL (FILE or FILENAME, default 32767) and ignores LINESIZE. The
-    /// `_ERROR_` dump is a diagnostic: not wrapped.
+    /// LRECL (FILE or FILENAME, else OPTIONS LRECL=, default 32767) and ignores LINESIZE. The
+    /// `_ERROR_` dump is log output and wraps at LINESIZE.
     /// With no OPTIONS LINESIZE= the log and FILE PRINT wrap at 132, the batch
     /// default (D-036; opensas models batch SAS, D-024). The SAS 9.4 manuals
     /// available here (Statements Reference, FILE LINESIZE=; Concepts, LINESIZE=
@@ -8546,8 +8948,7 @@ pub const Executor = struct {
     /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
     /// ponytail: 132 is a constant, not a per-run-mode table.
     fn putLineSize(self: *Executor) ?usize {
-        if (self.put_redirect != null) return null;
-        if (self.file) |f| if (!f.print_log) return f.lrecl orelse 32767;
+        if (self.put_redirect == null) if (self.file) |f| if (!f.print_log) return f.lrecl orelse io.global_lrecl;
         return if (io.global_linesize == 0) 132 else io.global_linesize;
     }
 
@@ -8713,7 +9114,7 @@ pub const Executor = struct {
         try self.putWriteSlice(q.items);
     }
 
-    const PutAlign = enum { none, left, right };
+    const PutAlign = enum { none, left, right, center };
 
     /// Peel a PUT alignment marker ('>' right / '<' left) that parsePut prepended to
     /// the explicit put format (GAP-putalign). Marker only ever rides an explicit put
@@ -8725,6 +9126,7 @@ pub const Executor = struct {
         const al: PutAlign = switch (f[0]) {
             '>' => .right,
             '<' => .left,
+            '^' => .center,
             else => return .{ .fmt = fmt, .al = .none },
         };
         const rest = f[1..];
@@ -8770,6 +9172,12 @@ pub const Executor = struct {
         if (al == .right) {
             @memset(out[0..pad], ' ');
             @memcpy(out[pad..], trimmed);
+        } else if (al == .center) {
+            // `-C`: an odd blank goes to the right (SAS 9.4: `put x 6.3 -c;`
+            // of 3.14159 writes `3.142 `).
+            const lp = pad / 2;
+            @memset(out, ' ');
+            @memcpy(out[lp..][0..trimmed.len], trimmed);
         } else {
             @memcpy(out[0..trimmed.len], trimmed);
             @memset(out[trimmed.len..], ' ');
@@ -9893,6 +10301,10 @@ fn inputHold(items: []const ast.InputItem) InputHold {
 fn recordShort(line: []const u8, from: usize, items: []const ast.InputItem, dlm: ?[]const u8) bool {
     var need: usize = 0;
     for (items) |it| if (it.name.len > 0) {
+        // An instream record is an 80-column card image (io.card_image): a
+        // formatted or column read inside it never runs short, so STOPOVER
+        // does not fire for it (SAS 9.4: `input a $2. b $4.` on `AB`).
+        if (io.card_image and it.informat != null and !it.list_mod) continue;
         need += 1;
     };
     if (need == 0) return false;
@@ -9960,6 +10372,7 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 /// missing entry would mistype, as numeric missing instead of blank.
 const char_fns = [_][]const u8{
     "put",       "putc",      "substr",  "trim",     "trimn",     "left",
+    "ksubstr",   "ksubstrb",
     "right",     "strip",     "upcase",  "lowcase",  "propcase",  "compress",
     "compbl",    "cat",       "cats",    "catt",     "catx",      "catq",
     "scan",      "translate", "tranwrd", "transtrn", "repeat",    "reverse",
@@ -9974,7 +10387,7 @@ const char_fns = [_][]const u8{
     "__assignc",
 };
 
-fn isCharFn(name: []const u8) bool {
+pub fn isCharFn(name: []const u8) bool {
     for (char_fns) |f| if (eqi(f, name)) return true;
     return false;
 }
@@ -11035,20 +11448,55 @@ test "DOWLOOP-impl: `do until(last.grp); set x; by grp; ...` sums per group, one
     try t.expectEqual(@as(f64, 30), out.row(1)[ti].num); // 30
 }
 
-test "DOWLOOP-impl: a SET in an ITERATIVE DO (no POINT=) still fails LOUD, not silent/hang" {
+test "BUG-conditionalset: a SET in an iterative DO reads once per DO iteration; EOF at the SET stops the step" {
+    // data o; do i=1 to 2; set a; end; run; over 5 obs — SAS 9.4 writes
+    // (i=3, v=2) and (i=3, v=4); the third pass reads obs 5, then its second
+    // read finds end of file and stops the step without output.
     var f = fixture();
     defer f.deinit();
     f.prime();
     var x = f.exec();
-    const nx = [_][]const u8{"x"};
-    const body = [_]ast.Stmt{.{ .set = &nx }};
+    const a_ds = f.newDs("a");
+    _ = try a_ds.addColumn("v", .num);
+    for (1..6) |k| try a_ds.appendRow(&.{.{ .num = @floatFromInt(k) }});
+    try f.lib.put("a", a_ds);
+    const na = [_][]const u8{"a"};
+    const body = [_]ast.Stmt{.{ .set = &na }};
     const prog = [_]ast.Stmt{.{ .do_ = .{
-        .header = .{ .iter = .{ .name = "i", .start = f.num(1), .stop = f.num(3), .by = null } },
+        .header = .{ .iter = .{ .name = "i", .start = f.num(1), .stop = f.num(2), .by = null } },
         .body = &body,
     } }};
-    var out = Dataset.init(f.a(), "work.out");
-    try t.expectError(error.ExecError, x.run(&prog, &out));
-    try t.expect(diagsHave(&f.diags, "iterative DO"));
+    var out = Dataset.init(f.a(), "o");
+    try x.run(&prog, &out);
+    try t.expect(!f.diags.hasErrors());
+    try t.expectEqual(@as(usize, 2), out.rowCount());
+    try t.expectEqual(@as(f64, 2), out.row(0)[out.indexOf("v").?].num);
+    try t.expectEqual(@as(f64, 4), out.row(1)[out.indexOf("v").?].num);
+    try t.expectEqual(@as(f64, 3), out.row(1)[out.indexOf("i").?].num);
+}
+
+test "BUG-conditionalset: a DELETE before the driving SET skips its read; that iteration ends the step on looping" {
+    // data o; if _n_=2 then delete; set a; run; — iteration 2 reads nothing,
+    // so SAS 9.4 stops there: 1 observation, "DATA STEP stopped due to looping."
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const a_ds = f.newDs("a");
+    _ = try a_ds.addColumn("v", .num);
+    for (1..6) |k| try a_ds.appendRow(&.{.{ .num = @floatFromInt(k) }});
+    try f.lib.put("a", a_ds);
+    const na = [_][]const u8{"a"};
+    const del: ast.Stmt = .delete;
+    const prog = [_]ast.Stmt{
+        .{ .if_ = .{ .cond = f.bin(.eq, f.vbl("_n_"), f.num(2)), .then_branch = &del, .else_branch = null } },
+        .{ .set = &na },
+    };
+    var out = Dataset.init(f.a(), "o");
+    try x.run(&prog, &out);
+    try t.expect(!f.diags.hasErrors());
+    try t.expectEqual(@as(usize, 1), out.rowCount());
+    try t.expect(diagsNote(&f.diags, "DATA STEP stopped due to looping."));
 }
 
 test "BUG-dowinsideifhang: SET in an IF-wrapped DO UNTIL terminates (reads at the node, EOF stops the step)" {
@@ -11192,9 +11640,10 @@ test "BUG-setstmtorder: a nested driver (IF-branch SET) keeps read-first — no 
     try t.expectEqual(@as(f64, 99), out.row(1)[out.indexOf("p").?].num);
 }
 
-test "BUG-setstmtorder: a GOTO crossing the driving SET fails LOUD (no silent jump-drop)" {
-    // The split cannot model a transfer over the read (SAS would skip/re-run
-    // it) — D-002: a visible ERROR, never a silently truncated jump.
+test "BUG-conditionalset: a GOTO over the driving SET skips its read; that iteration ends the step on looping" {
+    // goto skid; set a; skid: x=1; — the driver reads at its node, so the
+    // jump reads nothing: SAS 9.4 writes the iteration (k missing, x=1) and
+    // stops with "DATA STEP stopped due to looping."
     var f = fixture();
     defer f.deinit();
     f.prime();
@@ -11213,8 +11662,11 @@ test "BUG-setstmtorder: a GOTO crossing the driving SET fails LOUD (no silent ju
         .{ .assign = .{ .target = "x", .value = f.num(1) } },
     };
     var out = Dataset.init(f.a(), "o");
-    try t.expectError(error.ExecError, x.run(&prog, &out));
-    try t.expect(diagsHave(&f.diags, "crosses the driving"));
+    try x.run(&prog, &out);
+    try t.expect(!f.diags.hasErrors());
+    try t.expectEqual(@as(usize, 1), out.rowCount());
+    try t.expect(std.math.isNan(out.row(0)[out.indexOf("k").?].num));
+    try t.expect(diagsNote(&f.diags, "DATA STEP stopped due to looping."));
 }
 
 test "BUG-controlflownesting: a LINK from INSIDE a DO loop resumes at the call site, not after the loop (F1)" {
@@ -11490,7 +11942,7 @@ test "GH#13 GAP-callexecutemacro: a trigger that SURVIVES expansion is a loud rc
     diag.resetGap();
 
     // And a single-quoted literal percent is NOT a false positive: the macro
-    // processor never scans '…' (sq_masks_triggers), so neither do we.
+    // processor never scans '…' (the single-quote rule, `sq_inert`), so neither do we.
     try t.expect(macro.residualTrigger("put 'progress: 50%done';") == null);
     try t.expect(macro.residualTrigger("/* %leftover */ put 'x';") == null);
     try t.expect(macro.residualTrigger("put \"%still_here\";") != null);
@@ -12046,7 +12498,43 @@ test "REVERT-infileendmultirec: INFILE END= over DATALINES never reaches 1 (0,0,
     try t.expect(!diagsHave(&f.diags, "uninitialized"));
 }
 
-test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates each record" {
+test "BUG-eofiteration: the EOF iteration runs up to the INPUT; an iteration with no INPUT ends the step" {
+    // `x = 1; output; input y;` over 2 records: the third iteration writes
+    // its OUTPUT row before the INPUT finds end of file → 3 rows (SAS 9.4).
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const items = [_]ast.InputItem{.{ .name = "y", .type = .num }};
+    const lines = [_][]const u8{ "5", "6" };
+    const prog = [_]ast.Stmt{
+        .{ .assign = .{ .target = "x", .value = f.num(1) } },
+        .{ .output = &.{} },
+        .{ .input = &items },
+        .{ .datalines = &lines },
+    };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 3), out.rowCount());
+
+    // `if 0 then input y;`: the first iteration executes no INPUT — its
+    // observation is written and the step stops with the looping NOTE.
+    var g = fixture();
+    defer g.deinit();
+    g.prime();
+    var y = g.exec();
+    const in_stmt: ast.Stmt = .{ .input = &items };
+    const prog2 = [_]ast.Stmt{
+        .{ .if_ = .{ .cond = g.num(0), .then_branch = &in_stmt, .else_branch = null } },
+        .{ .datalines = &lines },
+    };
+    var out2 = Dataset.init(g.a(), "work.out2");
+    try y.run(&prog2, &out2);
+    try t.expectEqual(@as(usize, 1), out2.rowCount());
+    try t.expect(diagsNote(&g.diags, "DATA STEP stopped due to looping."));
+}
+
+test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= leaves DATALINES whole" {
     var f = fixture();
     defer f.deinit();
     f.prime();
@@ -12067,14 +12555,15 @@ test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates ea
     try t.expectEqual(@as(f64, 10), out.row(0)[xi].num);
     try t.expectEqual(@as(f64, 20), out.row(1)[xi].num);
 
-    // LINESIZE=3 truncates a longer record: columns past 3 are not available to INPUT.
+    // LINESIZE= does not apply to DATALINES (SAS 9.4 reads the whole card
+    // image; external files are cut — see the BUG-pathnamefileref NOTE test).
     var f2 = fixture();
     defer f2.deinit();
     f2.prime();
     var x2 = f2.exec();
-    const citems = [_]ast.InputItem{.{ .name = "s", .type = .char }};
-    const clines = [_][]const u8{"abcdef"};
-    const cinf: ast.Infile = .{ .path = "datalines", .inline_data = true, .linesize = 3 };
+    const citems = [_]ast.InputItem{ .{ .name = "r", .type = .char }, .{ .name = "s", .type = .char } };
+    const clines = [_][]const u8{"aaaaa bbbbbbbbb"};
+    const cinf: ast.Infile = .{ .path = "datalines", .inline_data = true, .linesize = 10 };
     const cprog = [_]ast.Stmt{
         .{ .infile = cinf },
         .{ .input = &citems },
@@ -12083,7 +12572,8 @@ test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates ea
     var out2 = Dataset.init(f2.a(), "work.out");
     try x2.run(&cprog, &out2);
     try t.expectEqual(@as(usize, 1), out2.rowCount());
-    try t.expectEqualStrings("abc", out2.row(0)[out2.indexOf("s").?].str);
+    try t.expectEqualStrings("aaaaa", out2.row(0)[out2.indexOf("r").?].str);
+    try t.expectEqualStrings("bbbbbbbb", out2.row(0)[out2.indexOf("s").?].str); // not cut at column 10
 }
 
 test "BUG-multiinfilelastwins: two INFILEs keep independent cursors; EOF on the first stops the step (Language Reference: Concepts Table 20.4 row 5)" {
@@ -12138,6 +12628,84 @@ test "BUG-multiinfilelastwins: two INFILEs keep independent cursors; EOF on the 
     try t.expect(out.indexOf("e1") == null and out.indexOf("e2") == null); // temporaries
     try t.expect(!diagsWarn(&f.diags, "never been referenced"));
     try t.expect(!diagsHave(&f.diags, "uninitialized"));
+}
+
+test "BUG-infilelrecl: the default LRECL 32767 truncates (even past the line buffer); LENGTH= and the NOTE follow" {
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const io_ = std.Io.Threaded.global_single_threaded.io();
+    const fa = "/tmp/opensas_infilelrecl_fa.txt";
+    // the third record (300 KiB) is longer than the 256 KiB line buffer
+    const long = try f.a().alloc(u8, 300 * 1024);
+    @memset(long, 'z');
+    const data = try std.mem.concat(f.a(), u8, &.{ "abcdefghij\nabc\n", long, "\nend\n" });
+    try Io.Dir.cwd().writeFile(io_, .{ .sub_path = fa, .data = data });
+    defer Io.Dir.cwd().deleteFile(io_, fa) catch {};
+    x.io = io_;
+
+    const items = [_]ast.InputItem{.{ .name = "w", .type = .char }};
+    const prog = [_]ast.Stmt{
+        .{ .infile = .{ .path = fa, .length_var = "l" } },
+        .{ .input = &items },
+        .{ .assign = .{ .target = "k", .value = f.vbl("l") } },
+    };
+    var out = Dataset.init(f.a(), "work.lr");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 4), out.rowCount());
+    const ki = out.indexOf("k").?;
+    for ([_]f64{ 10, 3, 32767, 3 }, 0..) |want, r| try t.expectEqual(want, out.row(r)[ki].num);
+    try t.expect(out.indexOf("l") == null); // LENGTH= is a temporary
+    try t.expect(diagsNote(&f.diags, "One or more lines were truncated."));
+
+    // an LRECL over 32767 cannot fit the _INFILE_ buffer: the step does not run
+    var g = fixture();
+    defer g.deinit();
+    g.prime();
+    var y = g.exec();
+    y.io = io_;
+    const prog2 = [_]ast.Stmt{
+        .{ .infile = .{ .path = fa, .lrecl = 40000 } },
+        .{ .input = &items },
+        .{ .assign = .{ .target = "c", .value = g.vbl("_infile_") } },
+    };
+    var out2 = Dataset.init(g.a(), "work.lr2");
+    try t.expectError(error.ExecError, y.run(&prog2, &out2));
+    try t.expect(diagsHave(&g.diags, "exceeds the maximum allowable length for an _INFILE_"));
+}
+
+test "BUG-pathnamefileref: the truncation NOTE counts only records the step read (SAS 9.4)" {
+    const io_ = std.Io.Threaded.global_single_threaded.io();
+    const r3 = "/tmp/opensas_truncnote_r3.txt"; // the LAST record is long
+    const r2 = "/tmp/opensas_truncnote_r2.txt"; // the MIDDLE record is long
+    try Io.Dir.cwd().writeFile(io_, .{ .sub_path = r3, .data = "aa\nbb\ncccccccccccccccc\n" });
+    defer Io.Dir.cwd().deleteFile(io_, r3) catch {};
+    try Io.Dir.cwd().writeFile(io_, .{ .sub_path = r2, .data = "aa\ncccccccccccccccc\nbb\n" });
+    defer Io.Dir.cwd().deleteFile(io_, r2) catch {};
+    const Case = struct { inf: ast.Infile, stop: bool = false, note: bool };
+    const cases = [_]Case{
+        .{ .inf = .{ .path = r3, .lrecl = 5 }, .note = true }, // read to the end
+        .{ .inf = .{ .path = r3, .lrecl = 5, .obs = 2 }, .note = true }, // OBS= end fetches record 3
+        .{ .inf = .{ .path = r3, .lrecl = 5, .obs = 1 }, .note = false }, // …record 2 is short
+        .{ .inf = .{ .path = r2, .lrecl = 5, .obs = 1 }, .note = true }, // …record 2 is long
+        .{ .inf = .{ .path = r2, .lrecl = 5, .firstobs = 3 }, .note = false }, // skipped
+        .{ .inf = .{ .path = r2, .lrecl = 5 }, .stop = true, .note = false }, // STOP after record 1
+        .{ .inf = .{ .path = r3, .linesize = 10 }, .note = true }, // LINESIZE= cuts too
+    };
+    for (cases) |c| {
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        x.io = io_;
+        const items = [_]ast.InputItem{.{ .name = "w", .type = .char }};
+        const with_stop = [_]ast.Stmt{ .{ .infile = c.inf }, .{ .input = &items }, .stop };
+        const plain = [_]ast.Stmt{ .{ .infile = c.inf }, .{ .input = &items } };
+        var out = Dataset.init(f.a(), "work.tn");
+        try x.run(if (c.stop) &with_stop else &plain, &out);
+        try t.expectEqual(c.note, diagsNote(&f.diags, "One or more lines were truncated."));
+    }
 }
 
 test "BUG-multiinfilelastwins: two `infile datalines` share ONE instream cursor — no rewind (Language Reference: Concepts Table 21.5 row 10)" {
@@ -13444,6 +14012,7 @@ test "MODIFY-BY no-match: ERROR + _IORC_=_DSENMR, unmatched row NOT fabricated (
     // transaction row (id=3), automatics last.
     const dump = f.diags.list.items[f.diags.list.items.len - 1];
     try t.expectEqual(diag.Severity.note, dump.severity);
+    try t.expect(dump.plain); // plain log text: no `NOTE: ` prefix (SAS 9.4)
     try t.expectEqualStrings("id=3 v=30 _ERROR_=1 _N_=2", dump.message);
 }
 
@@ -16303,12 +16872,14 @@ test "POINT= out-of-range obs is a NOTE + _ERROR_=1 and the step CONTINUES (NOTE
         // Both failing passes still note (the pass-5 one for obs 5 is the last
         // POINT= NOTE) — and ISS-errordump now appends the end-of-iteration PDV
         // dump after them: the whole DO loop is ONE DATA-step iteration, so the
-        // dump fires once, holding the retained (stale) last-read k, the
-        // exhausted index (real SAS leaves i at 6), and the automatics last.
+        // dump fires once, holding the exhausted index (real SAS leaves i at
+        // 6), the retained (stale) last-read k, and the automatics last. PDV
+        // order: the DO index, then the SET's columns (SAS 9.4: `do i=1 to 2;
+        // set x end=e; end; put _all_;` -> i e v).
         try t.expect(diagsNote(&f.diags, "SET POINT= invalid observation number 5: a has 3 observations"));
         const last = f.diags.list.items[f.diags.list.items.len - 1];
         try t.expectEqual(diag.Severity.note, last.severity);
-        try t.expectEqualStrings("k=30 i=6 _ERROR_=1 _N_=1", last.message);
+        try t.expectEqualStrings("i=6 k=30 _ERROR_=1 _N_=1", last.message);
     }
 }
 
@@ -17145,23 +17716,6 @@ test "D-009 §5c: the closed doc lists that SPLIT a gap from a typo are exactly 
 }
 
 test "D-009 §5c: a valid-SAS DATA-step shape exec.zig doesn't model exits 2, not 1" {
-    // `do i=1 to 3; set a; end;` — real SAS reads one obs per iteration.
-    {
-        diag.resetGap();
-        var f = fixture();
-        defer f.deinit();
-        f.prime();
-        var x = f.exec();
-        const nx = [_][]const u8{"a"};
-        const body = [_]ast.Stmt{.{ .set = &nx }};
-        const prog = [_]ast.Stmt{.{ .do_ = .{
-            .header = .{ .iter = .{ .name = "i", .start = f.num(1), .stop = f.num(3), .by = null } },
-            .body = &body,
-        } }};
-        var out = Dataset.init(f.a(), "o");
-        try t.expectError(error.ExecError, x.run(&prog, &out));
-        try t.expectEqual(@as(u8, 2), rcOf(&f));
-    }
     // A DOW loop plus a second SET — several SET statements in one step is
     // ordinary SAS; opensas models exactly one DOW read.
     {
@@ -17222,28 +17776,6 @@ test "D-009 §5c: a valid-SAS DATA-step shape exec.zig doesn't model exits 2, no
         const n1 = [_][]const u8{ "a", "\x00point=p" };
         const n2 = [_][]const u8{ "b", "\x00point=q" };
         const prog = [_]ast.Stmt{ .{ .set = &n1 }, .{ .set = &n2 } };
-        var out = Dataset.init(f.a(), "o");
-        try t.expectError(error.ExecError, x.run(&prog, &out));
-        try t.expectEqual(@as(u8, 2), rcOf(&f));
-    }
-    // A GOTO that jumps over the driving SET — legal SAS control flow.
-    {
-        diag.resetGap();
-        var f = fixture();
-        defer f.deinit();
-        f.prime();
-        var x = f.exec();
-        const a_ds = f.newDs("a");
-        _ = try a_ds.addColumn("k", .num);
-        try a_ds.appendRow(&.{.{ .num = 1 }});
-        try f.lib.put("a", a_ds);
-        const nx = [_][]const u8{"a"};
-        const prog = [_]ast.Stmt{
-            .{ .goto = "skip" },
-            .{ .set = &nx },
-            .{ .label = "skip" },
-            .{ .assign = .{ .target = "y", .value = f.num(1) } },
-        };
         var out = Dataset.init(f.a(), "o");
         try t.expectError(error.ExecError, x.run(&prog, &out));
         try t.expectEqual(@as(u8, 2), rcOf(&f));
@@ -17344,7 +17876,7 @@ test "D-009 §5c: hash gaps exit 2; a typo'd hash method still exits 1" {
 
 test "D-009 §5c: an unwritten CALL routine exits 2; a misspelled one still exits 1" {
     // SPLIT, gap arm: names the Functions ref's dictionary lists.
-    for ([_][]const u8{ "compcost", "module", "wto", "sleep", "is8601_convert" }) |r| {
+    for ([_][]const u8{ "compcost", "module", "wto", "pokelong", "is8601_convert" }) |r| {
         diag.resetGap();
         var f = fixture();
         defer f.deinit();

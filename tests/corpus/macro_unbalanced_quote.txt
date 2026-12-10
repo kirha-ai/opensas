@@ -1,0 +1,10 @@
+it's
+t=IT'S
+superq: it's
+bquote: it's
+nrbquote: it's
+qsysfunc: IT'S
+qupcase: IT'S
+plain ref: empty
+sysfunc: empty
+upcase: empty

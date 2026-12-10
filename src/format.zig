@@ -65,8 +65,39 @@ pub const UserFmt = struct {
     name: []const u8, // base name, no `$`/width/`.` (compared case-insensitively)
     is_char: bool, // defined as `$NAME` (character keys)
     is_picture: bool = false, // PICTURE format: labels are digit-selector templates
+    // FUZZ= factor: a numeric value within `fuzz` of a range's ends matches it
+    // (see fuzzCmp). SAS default 1E-12 for numeric/picture formats, 0 for
+    // character formats — where it is stored (CNTLOUT round-trip) but never
+    // applied: a character key matches exactly.
+    fuzz: f64 = default_fuzz,
     entries: []const UserFmtEntry,
+    // Format-level widths from a CNTLIN= DEFAULT/MIN/MAX column (0 → computed:
+    // DEFAULT the longest label, MIN 1, MAX max(40, DEFAULT)). DEFAULT is the
+    // width a width-less reference renders at; MIN/MAX are carried for CNTLOUT=.
+    default_w: usize = 0,
+    min_w: usize = 0,
+    max_w: usize = 0,
 };
+
+/// SAS's computed LENGTH of a user format (its DEFAULT unless CNTLIN= set
+/// one): the longest label — a PICTURE's template plus PREFIX, a nested
+/// `[fmt w.]` label its width w, a width-less nested built-in its default
+/// width. At least 1; null when a nested width is unknown.
+pub fn userFmtLongest(uf: UserFmt) ?usize {
+    var w: usize = 1;
+    for (uf.entries) |e| {
+        const n = if (e.nested) blk: {
+            const sp = parseSpec(e.label);
+            if (sp.w != 0) break :blk sp.w;
+            break :blk builtinDefaultWidth(sp, null, false) orelse return null;
+        } else if (uf.is_picture) pictureEntryWidth(e) else e.label.len;
+        w = @max(w, n);
+    }
+    return w;
+}
+
+/// SAS's default FUZZ= for a numeric VALUE/PICTURE format.
+pub const default_fuzz: f64 = 1e-12;
 
 // ponytail: a single process-wide catalog — the interpreter runs one program at a
 // time; main clears it per program, proc.zig replaces it. Not threaded through
@@ -77,22 +108,26 @@ var user_catalog: []const UserFmt = &.{};
 // Without this, `put(x, $FMT.)` over N rows costs O(N × entries): lookupUserFmt
 // scans every entry per call. A controlled-terminology codelist has hundreds–
 // thousands of entries, so a real SDTM decode is quadratic. We index each
-// format's entries ONCE (at setUserFormats): discrete CHAR → key hashmap,
-// discrete NUMERIC (all-single-value formats) → numeric key hashmap, and true
-// low-high RANGE formats → entries sorted by `lo` for a binary search
-// (PERF-fmtrangescan) — kept only when the ranges are provably non-overlapping,
-// so the unique containing range IS the linear first-match and output is
-// byte-identical. Overlapping ranges (first-match-by-definition-order) keep the
-// linear scan. `fmt_index[i]`
+// format's entries ONCE (at setUserFormats): discrete CHAR → key hashmap, and
+// every NUMERIC (VALUE or PICTURE) format → entries sorted by `lo` for SAS's
+// fuzzed binary search (PERF-fmtrangescan, BUG-fmtfuzz) — kept only when the
+// ranges are provably non-overlapping. Overlapping ranges (only possible from
+// a `.sas7bcat` catalog) keep the linear scan. `fmt_index[i]`
 // pairs with `user_catalog[i]`; borrowed key/label slices live as long as the
 // catalog does, so the index is rebuilt/dropped in lockstep with it.
 const FmtIndex = struct {
     char_map: std.StringHashMapUnmanaged(*const UserFmtEntry) = .empty,
-    num_map: std.AutoHashMapUnmanaged(u64, *const UserFmtEntry) = .empty,
+    // Numeric MISSING keys (.A=, .=) by NaN bit pattern: a missing value
+    // matches only its exact key, never through FUZZ.
+    nan_map: std.AutoHashMapUnmanaged(u64, *const UserFmtEntry) = .empty,
     other: ?*const UserFmtEntry = null, // precomputed OTHER= entry (first wins), so a miss is O(1)
-    indexed: bool = false, // false → lookupUserFmt uses the linear fallback (overlapping ranges / OOM)
-    // Numeric entries (ranges + any discrete singles) sorted by (lo,hi),
-    // VERIFIED pairwise non-overlapping at build. Empty → no range path.
+    // char: discrete keys only, served by char_map. numeric: `ranges` built
+    // (non-overlapping) and served by the fuzzed binary search. false → the
+    // linear fallback in lookupUserFmt (char ranges, overlapping numeric
+    // ranges, OOM).
+    indexed: bool = false,
+    // Non-missing numeric entries sorted by (lo,hi), VERIFIED pairwise
+    // non-overlapping at build — SAS's own lookup order (see rangeLookup).
     ranges: []const UserFmtEntry = &.{},
 };
 var fmt_index: []FmtIndex = &.{};
@@ -138,9 +173,7 @@ pub fn resetPerRun() void {
 
 /// Build `fmt_index` for `c`. Best-effort: on OOM the whole index is dropped and
 /// every format falls back to the linear scan (slower, but correct).
-/// ponytail: numeric keys hashed by IEEE bit-pattern — matches the `lo==hi` `==`
-/// the linear scan does for real codelist codes; a -0.0/0.0 mismatch (never in a
-/// codelist) or NaN (excluded by the caller) is the only gap. Owns its own page-
+/// Owns its own page-
 /// arena rather than threading proc.zig's allocator through setUserFormats.
 fn buildIndex(c: []const UserFmt) void {
     if (idx_arena) |*a| a.deinit();
@@ -155,7 +188,6 @@ fn buildIndex(c: []const UserFmt) void {
     };
     for (idx) |*fi| fi.* = .{};
     for (c, 0..) |uf, i| {
-        if (uf.is_picture) continue; // pictures render via renderPicture, never lookupUserFmt
         buildOne(a, uf, &idx[i]) catch {
             arena.deinit();
             return;
@@ -189,49 +221,39 @@ fn buildOne(a: std.mem.Allocator, uf: UserFmt, fi: *FmtIndex) !void {
         fi.indexed = !has_range;
         return;
     }
-    // Numeric: hash-index only if EVERY non-OTHER entry is a single discrete value.
-    var all_discrete = true;
-    for (uf.entries) |e| {
-        if (e.is_other) continue;
-        // BIT-compare, not `!=`: a special-missing key (.A=, from a sas7bcat
-        // catalog or CNTLIN START=.A — NOTE-sas7bcatspecialmiss) is a NaN whose
-        // lo==hi must still count as ONE discrete value (NaN != NaN by IEEE).
-        if (@as(u64, @bitCast(e.lo)) != @as(u64, @bitCast(e.hi)) or e.lo_excl or e.hi_excl) {
-            all_discrete = false;
-            break;
-        }
+    // Numeric (VALUE and PICTURE): missing keys hash by NaN bits; every other
+    // entry goes to the sorted range table the fuzzed binary search walks —
+    // discrete codes included, since FUZZ makes even `1=` a [1-f,1+f] range.
+    for (uf.entries, 0..) |e, k| {
+        if (e.is_other or !std.math.isNan(e.lo) or @as(u64, @bitCast(e.lo)) != @as(u64, @bitCast(e.hi))) continue;
+        const gop = try fi.nan_map.getOrPut(a, @bitCast(e.lo));
+        if (!gop.found_existing) gop.value_ptr.* = &uf.entries[k];
     }
-    if (all_discrete) {
-        for (uf.entries, 0..) |e, k| {
-            if (e.is_other) continue;
-            const gop = try fi.num_map.getOrPut(a, @bitCast(e.lo));
-            if (!gop.found_existing) gop.value_ptr.* = &uf.entries[k];
-        }
-        fi.indexed = true;
-        return;
-    }
-    // A true range is present: sort the non-OTHER entries by (lo,hi) once for an
-    // O(log R) lookup (PERF-fmtrangescan). Empty result → overlap/NaN → linear.
     fi.ranges = try sortedRanges(a, uf.entries);
+    // An all-OTHER/all-missing format has nothing to search but is still served.
+    var n_num: usize = 0;
+    for (uf.entries) |e| {
+        if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) n_num += 1;
+    }
+    fi.indexed = fi.ranges.len == n_num;
 }
 
-/// The non-OTHER entries sorted by (lo,hi) for the binary-search range path — or
-/// an empty slice when the format must keep the linear scan: NaN bounds, or any
-/// OVERLAP (sorted adjacent pair not provably disjoint), where SAS first-match
-/// by definition order is the tie-break a bsearch can't reproduce. When every
-/// adjacent pair is disjoint, at most ONE entry can contain any value, so the
-/// bsearch match is exactly the linear first-match (byte-identical output).
-/// Touching endpoints count as disjoint only when an exclusion flag separates
-/// them (`0-<5` and `<5-10` share no value).
+/// The non-OTHER, non-missing entries sorted by (lo,hi) for the binary-search
+/// path — or an empty slice when the format must keep the linear scan: any
+/// OVERLAP (sorted adjacent pair not provably disjoint; only a `.sas7bcat`
+/// catalog format can carry one — PROC FORMAT VALUE/PICTURE/CNTLIN= reject it,
+/// proc.zig checkRangeOverlap). Touching endpoints count as disjoint only when
+/// an exclusion flag separates them (`0-<5` and `<5-10` share no value); PROC
+/// FORMAT sets that flag on the later of two touching ranges, as SAS does.
+/// Missing keys live in `nan_map`.
 fn sortedRanges(a: std.mem.Allocator, entries: []const UserFmtEntry) ![]const UserFmtEntry {
     var n: usize = 0;
-    for (entries) |e| if (!e.is_other) {
-        if (std.math.isNan(e.lo) or std.math.isNan(e.hi)) return &.{}; // unordered bound → linear
+    for (entries) |e| if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) {
         n += 1;
     };
     const s = try a.alloc(UserFmtEntry, n);
     n = 0;
-    for (entries) |e| if (!e.is_other) {
+    for (entries) |e| if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) {
         s[n] = e;
         n += 1;
     };
@@ -249,25 +271,67 @@ fn sortedRanges(a: std.mem.Allocator, entries: []const UserFmtEntry) ![]const Us
     return s;
 }
 
-/// Binary-search the sorted, verified-non-overlapping ranges for the entry whose
-/// [lo,hi] contains `x` (endpoint exclusions honoured); null on no match — the
-/// caller then applies OTHER=/default, exactly like the linear scan. The probe
-/// lands on the LAST entry with lo <= x, the only possible match — except at an
-/// exclusion-split boundary (`0-5` / `5<-10`, x=5) where the LEFT NEIGHBOUR
-/// holds it, so both are probed. Same lo_ok/hi_ok test as the linear scan.
-fn rangeLookup(r: []const UserFmtEntry, x: f64) ?UserFmtEntry {
-    var lo: usize = 0;
-    var hi: usize = r.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
-        if (r[mid].lo <= x) lo = mid + 1 else hi = mid;
+/// Where `x` sits relative to entry `e` under FUZZ factor `fuzz`: `.eq` a
+/// match, `.lt` left of it, `.gt` right of it. SAS 9.4 widens every range to
+/// [lo-fuzz, hi+fuzz] (computed in floating point, so `value (fuzz=.2) 2=`
+/// matches 2.2) — absolute, not relative to the magnitude, and a negative
+/// FUZZ narrows the range. A `<` exclusion removes ONLY the exact endpoint:
+/// under `0-<0.3` the value 0.3 misses but 0.3+1E-13 (and 0.1+0.2) match
+/// through the fuzz. FUZZ=0 is the exact test.
+fn fuzzCmp(e: UserFmtEntry, x: f64, fuzz: f64) std.math.Order {
+    if (x < e.lo - fuzz) return .lt;
+    if (x > e.hi + fuzz) return .gt;
+    if (e.lo_excl and x == e.lo) return .lt;
+    if (e.hi_excl and x == e.hi) return .gt;
+    return .eq;
+}
+
+/// SAS's lookup over a format's sorted ranges: a closed-interval binary search
+/// (mid = (lo+hi)/2 over [0, n-1]) whose probes use the fuzzed test, returning
+/// the FIRST probed range that matches. When fuzzed ranges overlap (a FUZZ=
+/// wider than half the gap between codes) the winner is the probe order's,
+/// not the nearest or the exact one: `value (fuzz=.2) 1='A' 1.1='B'` shows
+/// 1.1 as A; with codes 1,1.1,…,1.7 the value 1.7 shows as 1.5's label.
+/// Null on no match — the caller then applies OTHER=/default.
+fn rangeLookup(r: []const UserFmtEntry, x: f64, fuzz: f64) ?UserFmtEntry {
+    var lo: isize = 0;
+    var hi: isize = @as(isize, @intCast(r.len)) - 1;
+    while (lo <= hi) {
+        const mid = @divFloor(lo + hi, 2);
+        const e = r[@intCast(mid)];
+        switch (fuzzCmp(e, x, fuzz)) {
+            .eq => return e,
+            .lt => hi = mid - 1,
+            .gt => lo = mid + 1,
+        }
     }
-    var back: usize = 0;
-    while (back < 2 and back < lo) : (back += 1) {
-        const e = r[lo - 1 - back];
-        const lo_ok = if (e.lo_excl) x > e.lo else x >= e.lo;
-        const hi_ok = if (e.hi_excl) x < e.hi else x <= e.hi;
-        if (lo_ok and hi_ok) return e;
+    return null;
+}
+
+/// The numeric entry of format `uf` (catalog slot `i`) that `v` matches, OTHER
+/// excluded — the caller falls back to OTHER=. A numeric MISSING value matches
+/// only its exact missing KEY (bit-equal, so .A finds .A's label and never
+/// .B's — NOTE-sas7bcatspecialmiss); `v == .num` keeps a char value's failed
+/// numeric parse out of the missing path.
+fn numEntryFor(uf: UserFmt, i: usize, v: Value) ?UserFmtEntry {
+    const x = valToNum(v);
+    const fi: ?*const FmtIndex = if (i < fmt_index.len) &fmt_index[i] else null;
+    if (std.math.isNan(x)) {
+        if (v != .num) return null;
+        if (fi) |f| if (f.indexed) return if (f.nan_map.get(@bitCast(x))) |ep| ep.* else null;
+        for (uf.entries) |e| {
+            if (!e.is_other and @as(u64, @bitCast(e.lo)) == @as(u64, @bitCast(x)) and
+                @as(u64, @bitCast(e.hi)) == @as(u64, @bitCast(x))) return e;
+        }
+        return null;
+    }
+    if (fi) |f| if (f.indexed) return rangeLookup(f.ranges, x, uf.fuzz);
+    // Linear fallback (overlapping `.sas7bcat` ranges, or no index): first
+    // fuzzed match in definition order.
+    // ponytail: SAS rejects overlapping ranges outright (PROC FORMAT here does
+    // too); this only keeps such a catalog deterministic.
+    for (uf.entries) |e| {
+        if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi) and fuzzCmp(e, x, uf.fuzz) == .eq) return e;
     }
     return null;
 }
@@ -325,6 +389,7 @@ fn userFmtDefaultWidth(v: Value, spec: Spec) usize {
     for (user_catalog) |uf| {
         const type_ok = uf.is_char == spec.is_char or (uf.is_char and !spec.is_char and v == .str);
         if (!type_ok or !eqi(uf.name, spec.name)) continue;
+        if (uf.default_w != 0) return uf.default_w; // CNTLIN= DEFAULT
         var maxw: usize = 0;
         for (uf.entries) |e| maxw = @max(maxw, e.label.len);
         return maxw;
@@ -332,10 +397,20 @@ fn userFmtDefaultWidth(v: Value, spec: Spec) usize {
     return 0;
 }
 
+/// The CNTLIN= DEFAULT of the user format `spec` names (0 when none was set).
+fn userFmtSetDefault(v: Value, spec: Spec) usize {
+    for (user_catalog) |uf| {
+        const type_ok = uf.is_char == spec.is_char or (uf.is_char and !spec.is_char and v == .str);
+        if (type_ok and eqi(uf.name, spec.name)) return uf.default_w;
+    }
+    return 0;
+}
+
 /// GAP-charlenunknown: the length SAS 9.4 gives `put(x, fmt.)` with NO width,
 /// for the supported formats; null = not
 /// recorded. A user format: its longest label (a PICTURE: template plus
-/// PREFIX; a nested `[fmt w.]` label: w, unknown without w). `$`, `$CHAR`,
+/// PREFIX; a nested `[fmt w.]` label: w, 40 for a width-less built-in,
+/// unknown for another width-less one). `$`, `$CHAR`,
 /// `$UPCASE`: the source length `src_len` (`$.` is an ERROR in the DATA step);
 /// `$HEX` twice that; `$QUOTE` source + 2 in the DATA step, the source length
 /// in PROC SQL. ponytail: a format whose width-less rendering HERE can be
@@ -346,14 +421,27 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
     if (spec.w != 0 or spec.d != 0) return null;
     for (user_catalog) |uf| {
         if (spec.name.len == 0 or uf.is_char != spec.is_char or !eqi(uf.name, spec.name)) continue;
+        if (uf.default_w != 0) return uf.default_w; // CNTLIN= DEFAULT
         var w: usize = 1;
         for (uf.entries) |e| {
-            const n = if (e.nested) parseSpec(e.label).w else e.label.len + if (uf.is_picture) e.prefix.len else 0;
-            if (e.nested and n == 0) return null;
+            var n = if (e.nested) parseSpec(e.label).w else if (uf.is_picture) pictureEntryWidth(e) else e.label.len;
+            if (e.nested and n == 0) {
+                // A width-less nested built-in (`[best.]`, `[date.]`,
+                // `[comma.]`) makes the format 40 long (SAS 9.4 M9:
+                // lengthc(put(1, f.)) is 40, also beside a shorter label).
+                const sp = parseSpec(e.label);
+                if (builtinDefaultWidth(sp, null, false) == null and numFmtDefaultWD(sp.name) == null) return null;
+                n = 40;
+            }
             w = @max(w, n);
         }
         return w;
     }
+    return builtinDefaultWidth(spec, src_len, sql);
+}
+
+/// putDefaultWidth's built-in arm (no user-catalog lookup).
+fn builtinDefaultWidth(spec: Spec, src_len: ?usize, sql: bool) ?usize {
     if (spec.is_char) {
         const n = src_len orelse return null;
         if ((spec.name.len == 0 and sql) or eqi(spec.name, "char") or eqi(spec.name, "upcase")) return n;
@@ -369,7 +457,7 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
         .{ 5, .{ "monyy", "julian", "hhmm", "mmss" } },
         .{ 6, .{ "comma", "commax", "dollar", "dollarx", "percent", "negparen", "euro", "eurox", "pvalue", "yymmn", "yyq" } },
         .{ 7, .{ "date", "dtdate", "yymm", "yymmc", "mmyy", "mmyys" } },
-        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "e8601tm", "b8601tm" } },
+        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "mmddyyb", "mmddyyc", "mmddyyd", "mmddyyn", "mmddyyp", "mmddyys", "ddmmyyb", "ddmmyyc", "ddmmyyd", "ddmmyyn", "ddmmyyp", "ddmmyys", "e8601tm", "b8601tm" } },
         .{ 9, .{ "monname", "downame" } },
         .{ 10, .{ "e8601da", "e8601dn", "b8601da", "nengo" } },
         .{ 11, .{"timeampm"} },
@@ -383,12 +471,69 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
     return null;
 }
 
+/// The valid explicit width range of a numeric format, where opensas checks it
+/// centrally (SAS 9.4: a width outside it is ERROR 29-185 at compile time).
+/// Measured on SAS 9.4 for widths 1-12; the upper bound is the measured one
+/// where it lies in that span, else the global cap (checkWidth). Formats with
+/// their own range checks in the renderers are not listed.
+fn numWidthRange(name: []const u8) ?[2]usize {
+    const inf = std.math.maxInt(usize);
+    const table = .{
+        .{ 2, inf, .{ "dollar", "dollarx", "roman", "time", "tod", "hhmm", "mmss", "hour", "day", "year", "timeampm" } },
+        .{ 2, 10, .{ "yymmdd", "mmddyy", "ddmmyy" } },
+        .{ 2, 4, .{"dtyear"} },
+        .{ 3, inf, .{ "weekdate", "weekdatx", "worddate", "worddatx", "qtrr", "julday" } },
+        .{ 4, inf, .{ "percent", "percentn", "fract", "yyq", "yymmn" } },
+        .{ 5, inf, .{ "words", "wordf", "yymm", "mmyy" } },
+        .{ 5, 7, .{ "monyy", "julian", "dtmonyy" } },
+        .{ 5, 9, .{"dtdate"} },
+        .{ 5, 11, .{"date"} },
+        .{ 7, inf, .{ "e", "datetime", "dateampm" } },
+        .{ 10, inf, .{"nldate"} },
+    };
+    inline for (table) |row| inline for (row[2]) |n| if (eqi(name, n)) return .{ row[0], row[1] };
+    return null;
+}
+
+/// The width (and decimals) SAS ASSIGNS to a width-less numeric format, as
+/// the VFORMAT / VFORMATW / VFORMATD family reports it: `format x f.;`
+/// → VFORMAT `F1.`, `best.` → `BEST12.`, `d.` → `D12.3` (live SAS 9.4,
+/// BUG-substrpadded). This is the attribute the format carries, not always
+/// the rendered width (`f.` is stored as F1. yet still renders the value).
+/// Null for a name not in the table (user formats included): the caller keeps
+/// the bare `NAME.` form.
+pub fn numFmtDefaultWD(name: []const u8) ?[2]usize {
+    const table = .{
+        .{ 1, 0, .{ "f", "z", "qtr", "weekday", "pd" } },
+        .{ 2, 0, .{ "day", "month", "hour" } },
+        .{ 3, 0, .{ "qtrr", "julday", "octal" } },
+        .{ 4, 0, .{ "year", "dtyear", "ib", "rb", "dtyyqc" } },
+        .{ 5, 0, .{ "monyy", "julian", "hhmm", "mmss", "dtmonyy" } },
+        .{ 6, 0, .{ "comma", "commax", "dollar", "dollarx", "percent", "percentn", "negparen", "euro", "eurox", "yymmn", "yyq", "roman", "nlnum" } },
+        .{ 6, 4, .{"pvalue"} },
+        .{ 7, 0, .{ "date", "dtdate", "yymm", "mmyy" } },
+        .{ 8, 0, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "e8601tm", "hex", "binary" } },
+        .{ 9, 0, .{ "monname", "downame" } },
+        .{ 10, 0, .{ "e8601da", "b8601da", "words", "wordf", "fract", "nengo" } },
+        .{ 11, 0, .{ "timeampm", "ssn" } },
+        .{ 12, 0, .{ "best", "e", "numx" } },
+        .{ 12, 3, .{"d"} },
+        .{ 16, 0, .{"datetime"} },
+        .{ 18, 0, .{ "worddate", "worddatx" } },
+        .{ 19, 0, .{ "e8601dt", "dateampm" } },
+        .{ 20, 0, .{"nldate"} },
+        .{ 29, 0, .{ "weekdate", "weekdatx", "dtwkdatx" } },
+    };
+    inline for (table) |row| inline for (row[2]) |n| if (eqi(name, n)) return .{ row[0], row[1] };
+    return null;
+}
+
 /// SAS 9.4 DEFAULT width for the width-less date formats (BUG-fmtdefwidth-date,
 /// doc-finder tick250; Language Reference: Concepts p.147/164 "Write SAS date values in recognizable
 /// forms": `MONYY.`→`MAR13`, `JULIAN.`→`13076` — both 5, the 2-DIGIT-year form).
 /// The word/name formats pad into their field: WORDDATE/WORDDATX 18, WEEKDATE/
 /// WEEKDATX 29 (right-justified), MONNAME/DOWNAME 9. 0 = keep the renderer's
-/// natural form (every other format; DTMONYY/DTWKDATX/PDJULIAN/NLDATE included).
+/// natural form (every other format; DTWKDATX/PDJULIAN/NLDATE included).
 /// DATETIME's default is the one this table was missing (NOTE-datetimewidth):
 /// `DATETIMEw.d — w Default 16, Range 7–40` with the entry's own worked example
 /// `put x datetime.;` → `14MAR18:22:25:33` (SAS 9.4 Formats and Informats:
@@ -416,6 +561,14 @@ fn dateDefaultWidth(name: []const u8) usize {
     // This is also the blank-pad half of the TOD contrast (NOTE-todhourpad):
     // TOD ZERO-pads its hour, TIME BLANK-pads it. Two rules, both cited.
     if (eqi(name, "time")) return 8;
+    // The date-PART formats right-justify into their default field too (live
+    // SAS 9.4: `put d month.` of a March date is ` 3`, `julday.` of 15MAR2020
+    // ` 75`, `qtrr.` `  I`), and width-less DTMONYY is DTMONYY5. → `MAR20`.
+    if (eqi(name, "qtr") or eqi(name, "weekday")) return 1;
+    if (eqi(name, "day") or eqi(name, "month")) return 2;
+    if (eqi(name, "julday") or eqi(name, "qtrr")) return 3;
+    if (eqi(name, "year") or eqi(name, "dtyear")) return 4;
+    if (eqi(name, "dtmonyy")) return 5;
     // ponytail: DATEw. (Default 7, p.172) and TODw.d (Default 8, p.483) need no
     // entry — each renderer's natural w==0 form is ALREADY its documented
     // default width (`date.` == `date7.`; TOD's zero-padded hour makes its body
@@ -432,85 +585,114 @@ fn dateDefaultWidth(name: []const u8) usize {
 /// If `spec` names an installed PICTURE format whose range matches `v`, return the
 /// matching entry (its `.label` is the digit template + PREFIX/MULT). Null otherwise
 /// — a named-but-unmatched picture falls through to a raw render (isUserFmtName).
-fn pictureEntryFor(v: Value, spec: Spec) ?UserFmtEntry {
+const PicHit = struct { e: UserFmtEntry, default_w: usize };
+fn pictureEntryFor(v: Value, spec: Spec) ?PicHit {
     if (user_catalog.len == 0 or spec.name.len == 0) return null;
-    for (user_catalog) |uf| {
+    for (user_catalog, 0..) |uf, i| {
         if (!uf.is_picture or !eqi(uf.name, spec.name)) continue;
-        const x = valToNum(v);
-        if (std.math.isNan(x)) return null;
-        for (uf.entries) |e| {
-            if (e.is_other) continue;
-            const lo_ok = if (e.lo_excl) x > e.lo else x >= e.lo;
-            const hi_ok = if (e.hi_excl) x < e.hi else x <= e.hi;
-            if (lo_ok and hi_ok) return e;
-        }
-        for (uf.entries) |e| if (e.is_other) return e;
+        if (std.math.isNan(valToNum(v))) return null;
+        const dw = pictureFmtWidth(uf);
+        if (numEntryFor(uf, i, v)) |e| return .{ .e = e, .default_w = dw }; // same fuzzed lookup as VALUE
+        for (uf.entries) |e| if (e.is_other) return .{ .e = e, .default_w = dw };
         return null;
     }
     return null;
 }
 
-/// Render a numeric PICTURE. Digit selectors ('0'–'9') consume the value's decimal
-/// digits right-to-left; a leading position with no digit prints a blank under a `0`
-/// selector (leading zeros SUPPRESSED) and '0' under a nonzero selector (zero-fill)
-/// — SAS 9.4 semantics: "nines print zeros, zeros suppress" (BUG-picturedigitsel).
-/// Non-selector chars are message/literal chars. In the leading SUPPRESSED
-/// region of a `0`-selector template (before the first significant digit),
-/// message chars print as blanks and PREFIX= hugs the first significant digit
-/// (BUG-picturesep); once significant digits start, message chars print verbatim.
+/// The width one PICTURE range contributes to its format's DEFAULT: the
+/// template length, plus the PREFIX length only when the prefix is longer
+/// than 2 characters (SAS 9.4: '00009' with prefix '$' → 5, '0009' with
+/// prefix 'AB' → 4, '0009' with prefix 'ABC' → 7, '9' with prefix 'AB' → 1).
+pub fn pictureEntryWidth(e: UserFmtEntry) usize {
+    return e.label.len + if (e.prefix.len > 2) e.prefix.len else 0;
+}
+
+/// A PICTURE format's DEFAULT width: the widest of its ranges (at least 1).
+fn pictureFmtWidth(uf: UserFmt) usize {
+    if (uf.default_w != 0) return uf.default_w;
+    var w: usize = 1;
+    for (uf.entries) |e| w = @max(w, pictureEntryWidth(e));
+    return w;
+}
+
+/// A PICTURE template's implicit MULT= (no explicit one): 10^(digit selectors
+/// after the '.'), 1 without a decimal point — the value CNTLOUT= reports.
+pub fn pictureDefaultMult(tmpl: []const u8) f64 {
+    const dot = std.mem.indexOfScalar(u8, tmpl, '.') orelse return 1;
+    var m: f64 = 1;
+    for (tmpl[dot + 1 ..]) |c| if (c >= '0' and c <= '9') {
+        m *= 10;
+    };
+    return m;
+}
+
+/// The absolute fuzz a PICTURE adds to its scaled value before taking the
+/// integer part (see renderPicture, BUG-picturefuzz).
+const picture_trunc_fuzz: f64 = 1e-7;
+
+/// Render a numeric PICTURE into a field of width `w` (the format width, or
+/// the format's DEFAULT when the reference has none). Digit selectors
+/// ('0'–'9') take the value's decimal digits right-to-left; a selector left
+/// without a digit is a forced '0' under a nonzero selector and empty under
+/// '0' ("nines print zeros, zeros suppress", BUG-picturedigitsel). The
+/// significant part starts at the leftmost position holding a digit (real or
+/// forced); every template character left of it — message characters
+/// included — is dropped (BUG-picturesep). SAS 9.4 then builds PREFIX +
+/// significant part and right-aligns it in the field: shorter pads with
+/// blanks on the left, longer keeps its RIGHTMOST `w` characters (the prefix
+/// truncates first, then high digits) — BUG-pictureprefix: '009.9%' with
+/// prefix '-' at width 7 renders 500 as " -50.0%". No significant digit at
+/// all (0 under an all-'0' template) is an all-blank field, prefix included.
 /// MULT scales the value first.
 /// ponytail: magnitude only (SAS default drops the sign on plain pictures); a
-/// value wider than the template drops its high digits. Add sign/fill
-/// options when a program needs them.
-fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry) Error![]const u8 {
+/// value wider than the template drops its high digits, as SAS does.
+fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry, w: usize, name: []const u8) Error![]const u8 {
     // MULT= scales the value before picturing. SAS default: if the picture has a
     // decimal point and no explicit MULT=, the multiplier is 10^(digit selectors
     // after the '.') so the fractional part fills the trailing selectors
     // (BUG-picturedecimal) — else the value was rounded to an integer and the
     // digits landed in the wrong selectors (12.5 with '0009.99' → "000 .13").
-    var mult: f64 = if (e.mult == 0) 1 else e.mult;
-    if (e.mult == 0) if (std.mem.indexOfScalar(u8, e.label, '.')) |dot| {
-        var ndec: usize = 0;
-        for (e.label[dot + 1 ..]) |c| if (c >= '0' and c <= '9') {
-            ndec += 1;
-        };
-        var m: f64 = 1;
-        for (0..ndec) |_| m *= 10;
-        mult = m;
-    };
+    const mult: f64 = if (e.mult == 0) pictureDefaultMult(e.label) else e.mult;
     // SAS 9.4 TRUNCATES the scaled value by default — rounding is opt-in via the
-    // PICTURE `(round)` option (BUG-picturetrunc, GAP-pictureround). Zig's
-    // @intFromFloat already truncates toward 0, so the default is a bare cast
-    // (12.35×10 → 123, not 124); `(round)` rounds the scaled value first (3.98
-    // under '009.9' → 39.8 → 40 → `4.0`). @round is ties-away-from-zero, and the
-    // magnitude is already non-negative — matches SAS half-up rounding.
+    // PICTURE `(round)` option (BUG-picturetrunc, GAP-pictureround): 12.35×10 →
+    // 123, not 124; `(round)` adds one half first (3.98 under '009.9' → 39.8 →
+    // 40 → `4.0`, half-up on the non-negative magnitude). Either way the
+    // integer part is taken with an ABSOLUTE fuzz of 1E-7 on the SCALED value
+    // (BUG-picturefuzz): a scaled value at most 1E-7 below an integer counts as
+    // that integer, so 0.3-1E-13 under '9.99' (29.99999999999 scaled) prints
+    // `0.30` while 0.3-1E-6 prints `0.29`. The factor is fixed — the format's
+    // FUZZ= option (range matching) does not change it — and it applies after
+    // MULT= (explicit or implicit) and to the `(round)` half-up alike.
     const scaled0 = @abs(x) * mult;
-    const scaled = if (e.round) @round(scaled0) else scaled0;
-    // Guard the @intFromFloat: a scaled magnitude ≥ 2^64 (or inf) traps the
-    // cast (BUG-pictureoverflowpanic, QA fuzz tick158). Per SAS a value that
-    // cannot fit the picture fills the field with asterisks, like any numeric
-    // format that cannot represent the value. `!(scaled < 2^64)` also catches
-    // NaN. In-range values are unchanged.
-    if (!(scaled < 18446744073709551616.0)) {
-        const out = try arena.alloc(u8, e.prefix.len + e.label.len);
+    const scaled = @floor(scaled0 + picture_trunc_fuzz + @as(f64, if (e.round) 0.5 else 0));
+    const out = try arena.alloc(u8, w);
+    // A scaled magnitude of 1E16 or more (17+ digits, past the 16-selector
+    // maximum) is written by SAS 9.4 in an E-notation form threaded through
+    // the selectors ('99999' → "01E16", "92E17"), not as digits. That form is
+    // not implemented: fail loud and fill the field with asterisks — never
+    // the digit-truncated zeros a plain render would give. Also guards the
+    // @intFromFloat below (≥ 2^64 traps, BUG-pictureoverflowpanic); `!(… <
+    // 1e16)` catches NaN too.
+    if (!(scaled < 1e16)) {
+        reportPictureLarge(name);
         @memset(out, '*');
         return out;
     }
-    const n: u64 = @intFromFloat(scaled);
-    var digbuf: [24]u8 = undefined;
-    const digs = std.fmt.bufPrint(&digbuf, "{d}", .{n}) catch unreachable;
     const tmpl = e.label;
-    // SAS requires one selector digit per picture; a NONZERO selector zero-FILLs
-    // (never suppressed) and keeps the old path: prefix at field start, message
-    // chars verbatim (`$000,042`). Only all-`0` templates take the suppression
-    // logic below (BUG-picturesep).
-    var zero_fill = false;
-    for (tmpl) |c| if (c >= '1' and c <= '9') {
-        zero_fill = true;
-        break;
+    // Digits beyond the selector count are dropped BEFORE picturing, so the
+    // kept low digits suppress like any value ('009.99' on 1E11 → " $0.00").
+    var nsel: usize = 0;
+    for (tmpl) |c| if (c >= '0' and c <= '9') {
+        nsel += 1;
     };
-    const out = try arena.alloc(u8, e.prefix.len + tmpl.len);
-    const body = out[e.prefix.len..];
+    var n: u64 = @intFromFloat(scaled);
+    if (nsel < 20) n %= std.math.pow(u64, 10, nsel);
+    var digbuf: [24]u8 = undefined;
+    // A zero value has NO significant digits: '0' selectors stay empty (an
+    // all-'0' template renders a blank field) and only nonzero selectors
+    // force zeros.
+    const digs = if (n == 0) "" else std.fmt.bufPrint(&digbuf, "{d}", .{n}) catch unreachable;
+    const body = try arena.alloc(u8, tmpl.len);
     var di = digs.len;
     var ti = tmpl.len;
     var sig_start: usize = tmpl.len;
@@ -522,20 +704,42 @@ fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry) Error![]cons
                 di -= 1;
                 body[ti] = digs[di];
                 sig_start = ti;
-            } else body[ti] = if (c == '0') ' ' else '0';
+            } else if (c != '0') {
+                body[ti] = '0'; // a nonzero selector forces a zero
+                sig_start = ti;
+            } else body[ti] = ' ';
         } else body[ti] = c;
     }
-    if (!zero_fill and sig_start < tmpl.len) {
-        // Leading suppressed region: blank the message chars too, and slide
-        // PREFIX= up against the first significant digit. The significant tail
-        // body[sig_start..] already sits at out[sig_start + prefix.len..], so
-        // only the blanks + prefix need writing.
-        @memset(out[0..sig_start], ' ');
-        @memcpy(out[sig_start .. sig_start + e.prefix.len], e.prefix);
-        return out;
+    @memset(out, ' ');
+    if (sig_start == tmpl.len) return out; // nothing significant: blank field
+    const sig = body[sig_start..];
+    // Right-align PREFIX + significant part, keeping its rightmost w chars.
+    var o = w;
+    var k = sig.len;
+    while (k > 0 and o > 0) : (k -= 1) {
+        o -= 1;
+        out[o] = sig[k - 1];
     }
-    @memcpy(out[0..e.prefix.len], e.prefix);
+    k = e.prefix.len;
+    while (k > 0 and o > 0) : (k -= 1) {
+        o -= 1;
+        out[o] = e.prefix[k - 1];
+    }
     return out;
+}
+
+/// Does a range of the user VALUE format `spec_text` cover `v` (an OTHER=
+/// range covers every value)? null when `spec_text` names no user VALUE
+/// format (a built-in, a PICTURE, an unknown name). PROC MEANS CLASS
+/// `/ PRELOADFMT EXCLUSIVE` keeps only covered values.
+pub fn userFmtCovers(v: Value, spec_text: []const u8) ?bool {
+    const spec = parseSpec(spec_text);
+    var named = false;
+    for (user_catalog) |uf| {
+        if (!uf.is_picture and uf.is_char == spec.is_char and eqi(uf.name, spec.name)) named = true;
+    }
+    if (!named) return null;
+    return lookupUserFmt(v, spec) != null;
 }
 
 fn lookupUserFmt(v: Value, spec: Spec) ?UserFmtEntry {
@@ -551,76 +755,43 @@ fn lookupUserFmt(v: Value, spec: Spec) ?UserFmtEntry {
         // through to the default renderers.
         const type_ok = uf.is_char == spec.is_char or (uf.is_char and !spec.is_char and v == .str);
         if (!type_ok or !eqi(uf.name, spec.name)) continue;
+        if (!uf.is_char) {
+            // Numeric: the fuzzed binary search (PERF-fmtrangescan, O(log R)),
+            // or its linear twin; a miss → OTHER-or-null.
+            if (numEntryFor(uf, i, v)) |e| return e;
+            if (i < fmt_index.len and fmt_index[i].indexed) return if (fmt_index[i].other) |op| op.* else null;
+            for (uf.entries) |e| if (e.is_other) return e;
+            return null;
+        }
+        const s = switch (v) {
+            .str => |cs| std.mem.trimEnd(u8, cs, " "),
+            .num => return null, // a `$fmt` on a numeric value: leave to the default
+        };
         // Indexed fast path (PERF-fmtscan): O(1) discrete lookup, precomputed
-        // OTHER. Semantics match the linear scan below exactly — first-match
-        // (getOrPut kept the first duplicate), $fmt-on-numeric → null, miss →
-        // OTHER-or-null, numeric-missing → its exact missing key, else OTHER-or-null.
+        // OTHER. First-match (getOrPut kept the first duplicate), miss →
+        // OTHER-or-null, exactly like the linear scan below. Character keys
+        // match exactly — FUZZ never applies to them.
         if (i < fmt_index.len and fmt_index[i].indexed) {
             const fi = &fmt_index[i];
-            if (uf.is_char) {
-                const s = switch (v) {
-                    .str => |cs| std.mem.trimEnd(u8, cs, " "),
-                    .num => return null,
-                };
-                if (fi.char_map.get(s)) |ep| return ep.*;
-            } else {
-                const x = valToNum(v);
-                // A numeric MISSING value also consults the map: a special-missing
-                // KEY (.A=) is hashed by its NaN bits and matches only that exact
-                // missing (NOTE-sas7bcatspecialmiss). `v == .num` keeps a char
-                // value's failed num parse out of the missing path.
-                if (!std.math.isNan(x) or v == .num) if (fi.num_map.get(@bitCast(x))) |ep| return ep.*;
-            }
+            if (fi.char_map.get(s)) |ep| return ep.*;
             return if (fi.other) |op| op.* else null;
         }
-        // Sorted-range fast path (PERF-fmtrangescan): O(log R) bsearch over the
-        // verified-non-overlapping ranges. Same NaN-skip and OTHER-or-null miss
-        // semantics as the linear scan below.
-        if (i < fmt_index.len and !uf.is_char and fmt_index[i].ranges.len > 0) {
-            const fi = &fmt_index[i];
-            const x = valToNum(v);
-            if (!std.math.isNan(x)) if (rangeLookup(fi.ranges, x)) |e| return e;
-            return if (fi.other) |op| op.* else null;
-        }
-        // ── linear fallback: overlapping-range formats, or index unavailable (OOM) ──
-        if (uf.is_char) {
-            const s = switch (v) {
-                .str => |cs| std.mem.trimEnd(u8, cs, " "),
-                .num => return null, // a `$fmt` on a numeric value: leave to the default
-            };
-            for (uf.entries) |e| {
-                if (e.is_other) continue;
-                const lo = std.mem.trimEnd(u8, e.skey, " ");
-                if (e.skey_hi.len == 0) {
-                    if (std.mem.eql(u8, lo, s)) return e;
-                } else {
-                    // Char range 'A'-'C' (GAP-fmtcharrange): bytewise lexical match
-                    // on the trimmed value (SAS collating order); `<` excludes an
-                    // endpoint exactly like the numeric range path below.
-                    // ponytail: a value with bytes < 0x20 sorts differently than
-                    // SAS blank-padding — control chars never appear in codelists.
-                    const hi = std.mem.trimEnd(u8, e.skey_hi, " ");
-                    const lo_ok = if (e.lo_excl) std.mem.order(u8, s, lo) == .gt else std.mem.order(u8, s, lo) != .lt;
-                    const hi_ok = if (e.hi_excl) std.mem.order(u8, s, hi) == .lt else std.mem.order(u8, s, hi) != .gt;
-                    if (lo_ok and hi_ok) return e;
-                }
-            }
-        } else {
-            const x = valToNum(v);
-            if (std.math.isNan(x)) {
-                // A numeric MISSING value matches an exact missing KEY only
-                // (bit-equal, so .A finds .A's label and never .B's) —
-                // NOTE-sas7bcatspecialmiss. `v == .num` keeps a char value out.
-                if (v == .num) for (uf.entries) |e| {
-                    if (!e.is_other and @as(u64, @bitCast(e.lo)) == @as(u64, @bitCast(x)) and
-                        @as(u64, @bitCast(e.hi)) == @as(u64, @bitCast(x))) return e;
-                };
+        // ── linear fallback: char ranges, or index unavailable (OOM) ──
+        for (uf.entries) |e| {
+            if (e.is_other) continue;
+            const lo = std.mem.trimEnd(u8, e.skey, " ");
+            if (e.skey_hi.len == 0) {
+                if (std.mem.eql(u8, lo, s)) return e;
             } else {
-                for (uf.entries) |e| {
-                    const lo_ok = if (e.lo_excl) x > e.lo else x >= e.lo;
-                    const hi_ok = if (e.hi_excl) x < e.hi else x <= e.hi;
-                    if (!e.is_other and lo_ok and hi_ok) return e;
-                }
+                // Char range 'A'-'C' (GAP-fmtcharrange): bytewise lexical match
+                // on the trimmed value (SAS collating order); `<` excludes an
+                // endpoint exactly like the numeric range path.
+                // ponytail: a value with bytes < 0x20 sorts differently than
+                // SAS blank-padding — control chars never appear in codelists.
+                const hi = std.mem.trimEnd(u8, e.skey_hi, " ");
+                const lo_ok = if (e.lo_excl) std.mem.order(u8, s, lo) == .gt else std.mem.order(u8, s, lo) != .lt;
+                const hi_ok = if (e.hi_excl) std.mem.order(u8, s, hi) == .lt else std.mem.order(u8, s, hi) != .gt;
+                if (lo_ok and hi_ok) return e;
             }
         }
         for (uf.entries) |e| if (e.is_other) return e; // catch-all
@@ -1392,6 +1563,10 @@ pub fn parseTimeSecs(s0: []const u8) ?f64 {
             s = std.mem.trimEnd(u8, s[0 .. s.len - 2], " ");
         }
     }
+    // A leading minus negates the whole time: `-1:00:00.5` is -3600.5 and
+    // `-0:30` is -1800 (SAS 9.4), not -1 h plus the positive rest.
+    const neg = s.len > 1 and s[0] == '-';
+    if (neg) s = s[1..];
     var h: f64 = 0;
     var m: f64 = 0;
     var sec: f64 = 0;
@@ -1412,7 +1587,8 @@ pub fn parseTimeSecs(s0: []const u8) ?f64 {
             if (h < 12) h += 12;
         } else if (h == 12) h = 0;
     }
-    return h * 3600 + m * 60 + sec;
+    const v = h * 3600 + m * 60 + sec;
+    return if (neg) -v else v;
 }
 
 /// HHMMSSw. informat (BUG-hhmmssinformat): the `hh:mm:ss` colon form, OR
@@ -1680,6 +1856,19 @@ fn reportNumFmtOnChar(spec_text: []const u8) void {
     }
 }
 
+/// A PICTURE applied to a value whose scaled magnitude is 1E16 or more — SAS
+/// writes an E-notation form opensas does not implement (a gap, rc 2).
+fn reportPictureLarge(name: []const u8) void {
+    if (g_nofmterr) return;
+    g_fmt_error = true;
+    diag.markGap();
+    if (@import("builtin").is_test) {
+        g_test_last_err = std.fmt.bufPrint(&g_test_err_buf, "PICTURE format {s}: a value scaled to 1E16 or more is not supported.", .{name}) catch "picture-large";
+    } else {
+        std.debug.print("ERROR: PICTURE format {s}: a value scaled to 1E16 or more is not supported.\n", .{name});
+    }
+}
+
 /// A nested-format label chain (`=[fmtname]`) looped back on itself — SAS:
 /// "ERROR: Format reference is circular". Same loud-then-fallback pattern (and
 /// TEST-quietnoise capture) as reportUnknownFormat.
@@ -1768,7 +1957,7 @@ fn invalidNumeric(field: []const u8) Value {
 /// pattern (BUG-unknownfmtsilent). `options nofmterr` suppresses it, like the
 /// other format errors.
 fn checkWidth(spec_text: []const u8, spec: Spec) usize {
-    const cap: usize = if (spec.is_char) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else 32;
+    const cap = widthCap(spec);
     if (spec.w <= cap) return spec.w;
     if (!g_nofmterr) {
         g_fmt_error = true;
@@ -1779,6 +1968,34 @@ fn checkWidth(spec_text: []const u8, spec: Spec) usize {
         }
     }
     return cap;
+}
+
+/// The largest width SAS accepts for a format.
+fn widthCap(spec: Spec) usize {
+    // WORDS is a text-producing numeric format: SAS renders it at any width.
+    return if (spec.is_char or eqi(spec.name, "words")) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else if (eqi(spec.name, "weekdate") or eqi(spec.name, "weekdatx") or eqi(spec.name, "dtwkdatx")) 37 else if (eqi(spec.name, "dateampm")) 40 else if (eqi(spec.name, "nldate")) 200 else 32;
+}
+
+/// The compile-time half of checkWidth + numWidthRange: the ERROR text for a
+/// format spec whose explicit width SAS rejects when it compiles the step
+/// (`percent3.`, `hour1.`, `33.2`: ERROR 29-185, the step does not run), or
+/// null. No side effect. A user format of that name, a name the dictionary
+/// does not list, a width-less spec and `options nofmterr` pass. The per-renderer ranges stay run-time checks.
+pub fn staticWidthError(arena: std.mem.Allocator, spec_text: []const u8) Error!?[]const u8 {
+    if (g_nofmterr) return null;
+    const spec = parseSpec(spec_text);
+    if (spec.w == 0) return null;
+    for (user_catalog) |uf| if (eqi(uf.name, spec.name)) return null;
+    // an unknown name is reported where it is used, not here
+    if (spec.name.len > 0 and !isDocumentedFormat(spec.name, spec.is_char)) return null;
+    const cap = widthCap(spec);
+    if (spec.w > cap) return try std.fmt.allocPrint(arena, "Width specified for format {s} is invalid (maximum {d}).", .{ spec_text, cap });
+    if (spec.is_char) return null;
+    const r = numWidthRange(spec.name) orelse return null;
+    if (spec.w >= r[0] and spec.w <= r[1]) return null;
+    if (r[1] == std.math.maxInt(usize))
+        return try std.fmt.allocPrint(arena, "Width specified for format {s} is invalid (minimum {d}).", .{ spec_text, r[0] });
+    return try std.fmt.allocPrint(arena, "Width specified for format {s} is invalid (valid {d}-{d}).", .{ spec_text, r[0], r[1] });
 }
 
 /// GH#2 ISS-e8601dt-width: the PER-FORMAT width range — a documented `w Range`
@@ -1792,6 +2009,14 @@ fn checkWidthRange(spec_text: []const u8, w: usize, lo: usize, hi: usize) void {
     if (w == 0 or (lo <= w and w <= hi)) return;
     if (g_nofmterr) return;
     g_fmt_error = true;
+    if (hi == std.math.maxInt(usize)) { // a minimum only (numWidthRange)
+        if (@import("builtin").is_test) {
+            g_test_last_err = std.fmt.bufPrint(&g_test_err_buf, "Width specified for format {s} is invalid (minimum {d}).", .{ spec_text, lo }) catch "invalid-format-width";
+        } else {
+            std.debug.print("ERROR: Width specified for format {s} is invalid (minimum {d}).\n", .{ spec_text, lo });
+        }
+        return;
+    }
     if (@import("builtin").is_test) {
         g_test_last_err = if (lo == hi)
             std.fmt.bufPrint(&g_test_err_buf, "Width specified for format {s} is invalid (must be {d}).", .{ spec_text, lo }) catch "invalid-format-width"
@@ -1854,7 +2079,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // A user-defined PICTURE format renders the value through its digit template
     // (PICTURE-format). Checked before VALUE lookup so a picture's template is
     // never mistaken for a literal label.
-    if (pictureEntryFor(v, spec)) |e| return renderPicture(arena, valToNum(v), e);
+    if (pictureEntryFor(v, spec)) |hit| return renderPicture(arena, valToNum(v), hit.e, if (spec.w == 0) hit.default_w else spec.w, spec.name);
     // A user-defined VALUE format wins over every built-in: `put(x, sexf.)` shows
     // the decoded label (BUG-userformat).
     if (lookupUserFmt(v, spec)) |e| {
@@ -1876,7 +2101,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // one to w — SAS left-justifies a value label into its field. renderChar
         // returns the label verbatim when w==0 (`f.` → format default width), so
         // the width-less path is unchanged.
-        return renderChar(arena, e.label, spec.w);
+        // A CNTLIN= DEFAULT narrower/wider than the longest label is the
+        // width-less width: the label truncates or pads to it, as in SAS.
+        return renderChar(arena, e.label, if (spec.w == 0) userFmtSetDefault(v, spec) else spec.w);
     }
     // SAS caps a format width (numeric 32 / $char 32767) and rejects larger at
     // compile time; the uncapped parseSpec width fed `arena.alloc(u8, w)`
@@ -1884,6 +2111,10 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // a ~4 GB alloc (BUG-fmtwidthunbounded). After the user-format lookups so a
     // defined VALUE format's width-free label render is untouched.
     spec.w = checkWidth(spec_text, spec);
+    // BUG-bestwidthless: an explicit width outside a format's range is a
+    // compile error in SAS (`percent3.`: "ERROR 29-185: Width specified for
+    // format PERCENT is invalid."), not an asterisk fill.
+    if (!spec.is_char) if (numWidthRange(spec.name)) |r| checkWidthRange(spec_text, spec.w, r[0], r[1]);
     // GAP-fmtdefwidth-num: a named numeric format with NO explicit width renders
     // at its documented SAS DEFAULT width, right-justified into it (SAS 9.4
     // Formats Reference: COMMA/COMMAX/DOLLAR/DOLLARX/NEGPAREN/PERCENT all default
@@ -1892,11 +2123,20 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // carry their own defaults; NLNUM/Z keep prior behavior (unverified default).
     if (spec.w == 0 and (eqi(spec.name, "comma") or eqi(spec.name, "commax") or
         eqi(spec.name, "dollar") or eqi(spec.name, "dollarx") or
-        eqi(spec.name, "negparen") or eqi(spec.name, "percent") or
+        eqi(spec.name, "negparen") or eqi(spec.name, "percent") or eqi(spec.name, "percentn") or
         // GAP-fmtwrite-unimpl: EURO/EUROX (pp.215/218, Default 6) and the
         // locale-invariant NLPCTI/NLPCTN (pp.417/418, Default 6).
         eqi(spec.name, "euro") or eqi(spec.name, "eurox") or
-        eqi(spec.name, "nlpcti") or eqi(spec.name, "nlpctn"))) spec.w = 6;
+        eqi(spec.name, "nlpcti") or eqi(spec.name, "nlpctn") or
+        // NLNUM. is NLNUM6. (SAS 9.4: `put 1234567 nlnum.` is `1.23E6`).
+        eqi(spec.name, "nlnum"))) spec.w = 6;
+    // Width-less F/Z/E/HEX/WORDS render at their SAS defaults too (SAS 9.4 runs:
+    // `put(1.5,f.)` and `put(1.5,z.)` are `2` — width 1, so `put(12,f.)` is `*`;
+    // `put(1.5,e.)` is `1.50000E+00`; `put(1.5,hex.)` is `00000001`;
+    // `put(1234,words.)` is `one thous*`). $HEX keeps twice the value length.
+    if (spec.w == 0 and !spec.is_char) {
+        if (eqi(spec.name, "f") or eqi(spec.name, "z")) spec.w = 1 else if (eqi(spec.name, "e")) spec.w = 12 else if (eqi(spec.name, "hex")) spec.w = 8 else if (eqi(spec.name, "words") or eqi(spec.name, "wordf")) spec.w = 10 else if (eqi(spec.name, "octal")) spec.w = 3 else if (eqi(spec.name, "binary")) spec.w = 8;
+    }
     // BUG-fmtdefwidth-date: the width-less DATE formats do the same — render at
     // the documented DEFAULT width (MONYY/JULIAN 5 ⇒ 2-digit year: `put x monyy.`
     // is `JUL20`, not `JUL2020`; word/name formats pad into their field). w==0
@@ -1924,7 +2164,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         if (eqi(spec.name, "quote")) {
             var q: std.ArrayList(u8) = .empty;
             try q.append(arena, '"');
-            for (raw) |c| {
+            // $QUOTE drops the value's trailing blanks (a $10 variable holding
+            // 'ab' renders "ab"); leading blanks stay inside the quotes.
+            for (std.mem.trimEnd(u8, raw, " ")) |c| {
                 if (c == '"') try q.append(arena, '"');
                 try q.append(arena, c);
             }
@@ -1997,12 +2239,31 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "yymmddd")) return renderYymmddX(arena, valToNum(v), spec.w, '-');
     if (eqi(spec.name, "yymmddp")) return renderYymmddX(arena, valToNum(v), spec.w, '.');
     if (eqi(spec.name, "yymmdds")) return renderYymmddX(arena, valToNum(v), spec.w, '/');
+    // MMDDYYxw. / DDMMYYxw. — the YYMMDDx ladder with the month-day-year or
+    // day-month-year order. Width range 2-10; the N variant 2-8.
+    inline for (.{ .{ "mmddyy", DateOrder.mdy }, .{ "ddmmyy", DateOrder.dmy } }) |fam| {
+        if (spec.name.len == 7 and startsWithCI(spec.name, fam[0])) {
+            const sep: ?u8 = switch (std.ascii.toLower(spec.name[6])) {
+                'b' => ' ',
+                'c' => ':',
+                'd' => '-',
+                'n' => null,
+                'p' => '.',
+                's' => '/',
+                else => 0,
+            };
+            if (sep == null or sep.? != 0) {
+                checkWidthRange(spec_text, spec.w, 2, if (sep == null) 8 else 10);
+                return renderDateX(arena, valToNum(v), spec.w, sep, fam[1]);
+            }
+        }
+    }
     if (eqi(spec.name, "worddate"))
         return renderWordDate(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "weekdate")) // BUG-datefmtcluster: "Saturday, July 4, 2020"
         return renderWeekDate(arena, valToNum(v), spec.w);
-    if (eqi(spec.name, "nldate")) // en_US NLDATE renders like WORDDATE ("July 4, 2020")
-        return renderWordDate(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "nldate")) // en_US: "June 15, 2020" or 06/15/2020
+        return renderNlDate(arena, valToNum(v), spec.w);
     // BUG-datefmtcluster: the rest of the date write-format family (all leaked raw)
     if (eqi(spec.name, "weekdatx")) return renderWeekDatx(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "worddatx")) return renderWordDatx(arena, valToNum(v), spec.w);
@@ -2029,7 +2290,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "mmyyp")) return renderYymm(arena, valToNum(v), spec.w, '.', true);
     if (eqi(spec.name, "mmyys")) return renderYymm(arena, valToNum(v), spec.w, '/', true);
     if (eqi(spec.name, "time"))
-        return renderTime(arena, valToNum(v), spec.w, spec.d, false, false);
+        return renderTimeLadder(arena, valToNum(v), spec.w, spec.d, false);
     // WRITE-side date/time cluster (BUG-dateformats) — all fell through to the
     // numeric renderer and printed the raw SAS number.
     if (eqi(spec.name, "monyy")) return renderMonyy(arena, valToNum(v), spec.w);
@@ -2111,10 +2372,12 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "nengo")) return renderNengo(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "julday")) return renderJulday(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "pdjulian")) return renderJulian(arena, valToNum(v), spec.w); // yyyyddd, JULIAN twin
-    if (eqi(spec.name, "dateampm")) return renderDateAmpm(arena, valToNum(v), spec.w);
-    if (eqi(spec.name, "mmss")) return renderMmss(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "dateampm")) return renderDateAmpm(arena, valToNum(v), spec.w, spec.d);
+    if (eqi(spec.name, "mmss")) return renderUnitPair(arena, valToNum(v), spec.w, spec.d, 1.0, 5);
     if (eqi(spec.name, "roman")) return renderRoman(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "words")) return renderWords(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "wordf")) return renderWordsOrF(arena, valToNum(v), spec.w, true);
+    if (eqi(spec.name, "octal")) return renderOctal(arena, valToNum(v), spec.w);
     // NL* en_US approximations, same house pattern as NLDATE→WORDDATE above.
     if (eqi(spec.name, "nldatm")) return renderNldatm(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "nltime")) return renderTime(arena, valToNum(v), spec.w, 0, false, false);
@@ -2130,12 +2393,12 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "nlpcti")) return renderNlpcti(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "nlpctn")) return renderNlpctn(arena, valToNum(v), spec.w, spec.d);
     // Time hour:minute + component formats (GAP-timeformats).
-    if (eqi(spec.name, "hhmm")) return renderHhmm(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "hhmm")) return renderUnitPair(arena, valToNum(v), spec.w, spec.d, 60.0, 5);
     if (eqi(spec.name, "hour")) return renderHour(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "minute")) return renderMinute(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "second")) return renderSecond(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "binary")) return renderBinaryNum(arena, valToNum(v), spec.w);
-    if (eqi(spec.name, "timeampm")) return renderTimeAmpm(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "timeampm")) return renderTimeAmpm(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "tod")) return renderTod(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "z"))
         return renderNum(arena, valToNum(v), spec.w, spec.d, false, false, true); // zero-padded
@@ -2145,7 +2408,14 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         checkWidthRange(spec_text, w, 3, 32);
         if (w < 3) return stars(arena, w);
         const explicit_d = std.mem.indexOfScalar(u8, spec_text, '.') orelse spec_text.len;
-        const d = if (explicit_d + 1 < spec_text.len) spec.d else @min(4, w - 2);
+        const has_d = explicit_d + 1 < spec_text.len;
+        // A width-less decimal is 4, and must be less than the width: SAS
+        // 9.4 rejects `pvalue3.`/`pvalue4.` (ERROR 156-185).
+        if (!has_d and w <= 4) {
+            checkDecimalRangeMin(spec_text, 4, 1, w - 1);
+            return stars(arena, w);
+        }
+        const d = if (has_d) spec.d else @min(4, w - 2);
         if (d == 0 or d > @min(30, w - 1)) {
             checkDecimalRangeMin(spec_text, d, 1, @min(30, w - 1));
             return stars(arena, w);
@@ -2176,21 +2446,21 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         return renderNum(arena, x, w, d, false, false, false);
     }
     if (eqi(spec.name, "percent"))
-        return renderPercent(arena, valToNum(v), spec.w, spec.d);
+        return renderPercentN(arena, valToNum(v), spec.w, spec.d, false);
     if (eqi(spec.name, "e"))
         return renderE(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "best")) {
         // BESTw. shows the value to the most digits that fit in w columns (keeping
-        // decimals when they fit), then right-justifies. No width → the BEST12.
-        // value, unpadded (the default list-output path).
+        // decimals when they fit), then right-justifies. No width is BEST12.:
+        // right-justified in 12 columns too (SAS 9.4: `put x best.;` of
+        // 1234.5678 writes `   1234.5678`; BUG-bestwidthless).
         const w = if (spec.w > 0) spec.w else 12;
         const bx = valToNum(v);
-        // OPTIONS MISSING= applies under an explicit BESTw. too (SAS:
-        // missing='*' gives `       *` for `put m best8.`).
-        if (spec.w > 0 and std.math.isNan(bx) and Value.missingChar(bx) == '.')
-            return justRight(arena, try arena.dupe(u8, &[_]u8{@import("io.zig").global_missing}), spec.w);
-        const s = try bestNumW(arena, bx, w);
-        return if (spec.w > 0) justRight(arena, s, spec.w) else s;
+        // OPTIONS MISSING= applies under BESTw. too (SAS: missing='*' gives
+        // `       *` for `put m best8.`).
+        if (std.math.isNan(bx) and Value.missingChar(bx) == '.')
+            return justRight(arena, try arena.dupe(u8, &[_]u8{@import("io.zig").global_missing}), w);
+        return justRight(arena, try bestNumW(arena, bx, w), w);
     }
     // NLNUM (en_US locale numeric) groups like COMMA (BUG-fmtxnlneg).
     if (eqi(spec.name, "nlnum"))
@@ -2225,8 +2495,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "fract")) return renderFract(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "d")) return renderD(arena, valToNum(v), spec.w, spec.d);
     const dollar = eqi(spec.name, "dollar");
-    if (isKnownNumFmt(spec.name)) // plain w.d, COMMA, DOLLAR, or a recognized numeric name
-        return renderNum(arena, valToNum(v), spec.w, spec.d, dollar or eqi(spec.name, "comma"), dollar, false);
+    if (dollar or eqi(spec.name, "comma")) return renderCommaDollar(arena, valToNum(v), spec.w, spec.d, dollar);
+    if (isKnownNumFmt(spec.name)) // plain w.d or a recognized numeric name
+        return renderNum(arena, valToNum(v), spec.w, spec.d, false, false, false);
     // A DEFINED user VALUE format whose value matched no range (and had no OTHER=)
     // is NOT unknown — SAS renders the raw value with no error (BUG-formatexclrange).
     if (isUserFmtName(v, spec)) return switch (v) {
@@ -2237,8 +2508,19 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // NOTE-numfmtdefwidth: numeric twin of the CHAR path above — an unmatched
         // numeric value with no explicit width right-justifies in the format's
         // default (widest-label) width, the same source userFmtDefaultWidth feeds char.
-        .num => renderNum(arena, valToNum(v), if (spec.w == 0) userFmtDefaultWidth(v, spec) else spec.w, spec.d, false, false, false),
+        // The value renders as BESTw. (BUG-fmtfuzz): 0.3 in a 2-column format
+        // is `.3`, not the rounded `0` of a w.0 render.
+        .num => blk: {
+            const x = valToNum(v);
+            const w = if (spec.w == 0) userFmtDefaultWidth(v, spec) else spec.w;
+            if (std.math.isNan(x) or spec.d > 0 or w == 0) break :blk renderNum(arena, x, w, spec.d, false, false, false);
+            break :blk justRight(arena, try bestNumW(arena, x, w), w);
+        },
     };
+    // PERCENTNw.d, NUMXw.d and SSNw. (BUG-bestwidthless; SAS 9.4 runs).
+    if (eqi(spec.name, "percentn")) return renderPercentN(arena, valToNum(v), spec.w, spec.d, true);
+    if (eqi(spec.name, "numx")) return renderNumx(arena, valToNum(v), if (spec.w == 0) 12 else spec.w, spec.d);
+    if (eqi(spec.name, "ssn")) return renderSsn(arena, valToNum(v), spec_text, spec.w);
     // An unrecognized/unsupported format name — fail loud (BUG-unknownfmtsilent),
     // then render a plain fallback so the remaining output still lands.
     reportUnknownFormat(spec.name, false);
@@ -2277,6 +2559,25 @@ fn renderHexChar(arena: std.mem.Allocator, s: []const u8, w: usize) Error![]cons
 /// zero-padded to `w` digits (low `w` digits kept if it overflows). Non-finite →
 /// blanks. Negatives render as their two's-complement bit pattern truncated to
 /// the field's `4*w` bits (SAS: -5 hex4. → FFFB).
+/// OCTALw. — the integer part (truncated) as `w` octal digits, zero-padded.
+/// A negative value is two's complement masked to the field (`octal6.` of -2
+/// is `777776`); an oversized value keeps its low digits (`octal2.` of 64 is
+/// `00`). Missing is right-justified. Default w 3 (live SAS 9.4).
+fn renderOctal(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    const overflow = !std.math.isFinite(x) or @abs(x) >= 18446744073709551616.0;
+    var v: u128 = if (overflow) std.math.maxInt(u128) else @intFromFloat(@trunc(@abs(x)));
+    if (x < 0 and !overflow) v = 0 -% v;
+    const out = try arena.alloc(u8, w);
+    var i: usize = w;
+    while (i > 0) {
+        i -= 1;
+        out[i] = '0' + @as(u8, @intCast(v & 7));
+        v >>= 3;
+    }
+    return out;
+}
+
 fn renderHexNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (!std.math.isFinite(x)) return renderChar(arena, "", w); // missing → blanks
     // HEXw. with w>=16 shows the raw 8-byte IEEE double, big-endian, as 16 hex
@@ -2381,6 +2682,25 @@ fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bo
     const best = try bestNumW(arena, x, w); // BESTw / Ew notation sized to the field
     if (fits(best.len, w)) return finish(arena, best, w, zero);
     return stars(arena, w); // nothing fits → all asterisks (SAS)
+}
+
+/// COMMAw.d / DOLLARw.d (SAS 9.4 runs over widths 5-12): the grouped form
+/// with all `d` decimals (DOLLAR: `$` before the sign, `$-1,234.50`); when it
+/// does not fit, DOLLAR tries `$` without grouping, still with all `d`
+/// decimals; then the value is written as plain `w.d` (fewer decimals, then
+/// E notation): `comma6.2` of 1234.5 is `1234.5`, `dollar7.2` is `1234.50`,
+/// `dollar8.2` is `$1234.50`, `comma12.3` of 123456789 is `123456789.00`.
+fn renderCommaDollar(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, dollar: bool) Error![]const u8 {
+    if (std.math.isNan(x)) return renderNum(arena, x, w, d_in, true, dollar, false);
+    const d = @min(d_in, 15);
+    const forms = [_]bool{ true, false };
+    for (forms) |commas| {
+        if (!commas and !dollar) break;
+        const body = (try buildFixed(arena, x, d, commas, false)) orelse break;
+        const full = if (dollar) try std.fmt.allocPrint(arena, "${s}", .{body}) else body;
+        if (w == 0 or full.len <= w) return justRight(arena, full, w);
+    }
+    return renderNum(arena, x, w, d, false, false, false);
 }
 
 /// The fixed `w.d` body (sign, optional `$`, grouped/plain integer, `.` + `d`
@@ -2491,6 +2811,8 @@ fn eMantissa(ax: f64, exp: i32) f64 {
 }
 
 fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
+    // A special missing writes its letter (SAS 9.4: `.B` under E10. is `         B`).
+    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{Value.missingChar(x)}), w);
     if (!std.math.isFinite(x)) return justRight(arena, ".", w);
     const neg = x < 0;
     const ax = @abs(x);
@@ -2502,8 +2824,20 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]cons
         while (ae >= 10) : (ae = @divTrunc(ae, 10)) c += 1;
         if (c > exp_digits) exp_digits = c;
     }
-    const overhead = (if (neg) @as(usize, 1) else 0) + 2 + 2 + exp_digits; // sign + "d." + "E±" + exp
-    var d: usize = if (d_in > 0) @min(d_in, 15) else (if (w > overhead) w - overhead else 0);
+    // The default mantissa width keeps a SIGN position even for a positive value
+    // (SAS 9.4: `put(1.5,e12.)` is ` 1.50000E+00`, `-1.5` gives `-1.50000E+00`),
+    // except at the narrowest width where only the positive value gains a decimal
+    // from it (`e7.`: `1.5E+00`, `-2.E+00`).
+    const overhead = 1 + 2 + 2 + exp_digits; // sign + "d." + "E±" + exp
+    const narrow_pos = !neg and d_in == 0 and w == overhead;
+    var d: usize = if (d_in > 0) @min(d_in, 15) else if (narrow_pos) 1 else (if (w > overhead) w - overhead else 0);
+    if (d_in == 0 and d == 0 and w == overhead) {
+        // `-2.E+00`: the decimal point stays when no decimal digit fits
+        const body = try buildEBody(arena, ax, exp, exp_digits, neg, 0);
+        const e_at = std.mem.indexOfScalar(u8, body, 'E') orelse return justRight(arena, body, w);
+        const dotted = try std.mem.concat(arena, u8, &.{ body[0..e_at], ".", body[e_at..] });
+        if (dotted.len <= w) return justRight(arena, dotted, w);
+    }
     // Fit ladder (BUG-percentfit): reduce mantissa decimals until the body fits
     // `w`; still too wide → asterisk-fill like SAS, never overflow the field.
     while (true) : (d -= 1) {
@@ -2562,35 +2896,69 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
     return body.items;
 }
 
-/// PERCENTw.d — scale by 100, render like `w.d`, append `%`; negatives are
-/// wrapped in parentheses (SAS convention), then right-justified in `w`.
-fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
+/// PERCENTw.d — scale by 100 and lay the field out as SAS does: one slot for
+/// `(` (blank when positive), the number right-justified in the inner `w-3`
+/// columns, then `%`, then one slot for `)` (blank when positive). So
+/// `percent8.1` of 0.256 is `  25.6% ` and of -0.256 `( 25.6%)`. The inner
+/// field fits like `w.d`: decimals drop first (`percent6.1` → `  26% `), then
+/// the E form (`percent6.` of 12.3456 → ` 1E3% `), then asterisks (`percent4.`
+/// of 1 → ` *% `) — live SAS 9.4 (BUG-substrpadded).
+///
+/// PERCENTNw.d (`minus`) lays out the same field but writes a minus sign
+/// right before the number and blanks both paren slots (SAS 9.4:
+/// `percentn.` of -0.25 is ` -25% `, `percentn5.` `-25% `).
+fn renderPercentN(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, minus: bool) Error![]const u8 {
     if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 2);
     const scaled = x * 100.0;
     const neg = scaled < 0;
-    // Fit ladder (BUG-percentfit): reduce decimals until `num%` / `(num%)` fits
-    // `w`; still too wide → asterisk-fill like SAS, never overflow the field.
-    var d: usize = @min(d_in, 15);
-    while (true) : (d -= 1) {
-        if (try buildFixed(arena, @abs(scaled), d, false, false)) |num| {
-            var body: std.ArrayList(u8) = .empty;
-            if (neg) try body.append(arena, '(');
-            try body.appendSlice(arena, num);
-            try body.append(arena, '%');
-            if (neg) try body.append(arena, ')');
-            if (w == 0 or body.items.len <= w) return justRight(arena, body.items, w);
-        } else if (w == 0) {
-            // Too big for the integer path, no width to fit → old BEST fallback.
-            var body: std.ArrayList(u8) = .empty;
-            if (neg) try body.append(arena, '(');
-            try body.appendSlice(arena, try bestNumW(arena, @abs(scaled), 0));
-            try body.append(arena, '%');
-            if (neg) try body.append(arena, ')');
-            return body.items;
-        } else break; // too big for the integer path → asterisks below
-        if (d == 0) break;
+    if (w == 0) {
+        // No field (internal callers only): natural form.
+        var body: std.ArrayList(u8) = .empty;
+        if (neg) try body.append(arena, '(');
+        const num = (try buildFixed(arena, @abs(scaled), @min(d_in, 15), false, false)) orelse try bestNumW(arena, @abs(scaled), 0);
+        try body.appendSlice(arena, num);
+        try body.append(arena, '%');
+        if (neg) try body.append(arena, ')');
+        return body.items;
     }
-    return stars(arena, w);
+    if (w < 4) return stars(arena, w);
+    const inner_w = w - 3;
+    // The inner field is an ordinary w.d field: decimals drop first, then the
+    // BEST fallback (`percent6.2` of 123.456 → ` 1E4% `), then asterisks.
+    const inner = try renderNum(arena, @abs(scaled), inner_w, @min(d_in, 15), false, false, false);
+    const out = try arena.alloc(u8, w);
+    out[0] = if (neg and !minus) '(' else ' ';
+    @memcpy(out[1 .. 1 + inner_w], inner);
+    out[w - 2] = '%';
+    out[w - 1] = if (neg and !minus) ')' else ' ';
+    if (neg and minus) {
+        var k: usize = 1;
+        while (k < 1 + inner_w and out[k] == ' ') k += 1;
+        out[k - 1] = '-';
+    }
+    return out;
+}
+
+/// NUMXw.d — the w.d field with a comma as the decimal separator (SAS 9.4:
+/// `numx10.2` of 1234.5678 is `   1234,57`, `numx.` is NUMX12.).
+fn renderNumx(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
+    const s = try renderNum(arena, x, w, d, false, false, false);
+    if (std.mem.indexOfScalar(u8, s, '.') == null or std.math.isNan(x)) return s;
+    const m = try arena.dupe(u8, s);
+    for (m) |*c| if (c.* == '.') {
+        c.* = ',';
+    };
+    return m;
+}
+
+/// SSNw. — a nine-digit integer as `ddd-dd-dddd`, zero-padded, fraction
+/// truncated; a value that is missing, negative or over nine digits writes
+/// `...-..-....` (SAS 9.4 runs). The width must be 11 (ERROR 29-185 else).
+fn renderSsn(arena: std.mem.Allocator, x: f64, spec_text: []const u8, w: usize) Error![]const u8 {
+    checkWidthRange(spec_text, w, 11, 11);
+    if (std.math.isNan(x) or x < 0 or x >= 1e9) return arena.dupe(u8, "...-..-....");
+    const n: u64 = @intFromFloat(@trunc(x));
+    return std.fmt.allocPrint(arena, "{d:0>3}-{d:0>2}-{d:0>4}", .{ n / 1_000_000, (n / 10_000) % 100, n % 10_000 });
 }
 
 /// NLPCTIw.d — percentage of the INTERNATIONAL expression (SAS 9.4 Formats
@@ -2896,6 +3264,13 @@ fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error
     // GAP-missingalign: NEGPAREN10.2 is `      .   ` in SAS (one column kept
     // for the parenthesis). ponytail: NEGPARENw. without decimals was not run.
     if (std.math.isNan(x)) return if (d_in > 0) missingAtPoint(arena, Value.missingChar(x), w, d_in, 1) else justRight(arena, missStr(x), w);
+    // When the parenthesized form of the magnitude does not fit `w`, SAS 9.4
+    // writes COMMAw.d instead, for either sign (`negparen6.` of -1234.5 is
+    // `-1,235` and of 1234.5678 ` 1,235`; `negparen9.2` of -1234.5 is
+    // `-1,234.50`).
+    if (w > 0) if (try buildFixed(arena, @abs(x), @min(d_in, 15), true, false)) |mag| {
+        if (mag.len + 2 > w) return renderNum(arena, x, w, d_in, true, false, false);
+    };
     // Fit ladder (BUG-percentfit): reduce decimals until the parenthesized /
     // blank-padded body fits `w`; then BESTw/Ew like renderNum; still too wide
     // → asterisk-fill like SAS, never overflow the field.
@@ -2929,7 +3304,7 @@ const DateFamily = enum { date, seconds };
 /// fills with asterisks outside 01JAN1582..31DEC20000 (for a datetime or a time
 /// value: the same days in seconds; tests/corpus/fmt_date_range).
 fn dateFamily(name: []const u8) ?DateFamily {
-    for ([_][]const u8{ "date", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "yymmddb", "yymmddc", "yymmddd", "yymmddp", "yymmdds", "worddate", "worddatx", "weekdate", "weekdatx", "nldate", "julian", "julday", "pdjulian", "qtr", "qtrr", "yyq", "yyqc", "weekday", "month", "day", "yymmn", "yymm", "yymmc", "yymmd", "yymmp", "yymms", "mmyy", "mmyyc", "mmyyd", "mmyyn", "mmyyp", "mmyys", "monyy", "monname", "downame", "year", "yymon", "e8601da", "b8601da", "nengo" }) |n|
+    for ([_][]const u8{ "date", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "yymmddb", "yymmddc", "yymmddd", "yymmddp", "yymmdds", "mmddyyb", "mmddyyc", "mmddyyd", "mmddyyn", "mmddyyp", "mmddyys", "ddmmyyb", "ddmmyyc", "ddmmyyd", "ddmmyyn", "ddmmyyp", "ddmmyys", "worddate", "worddatx", "weekdate", "weekdatx", "nldate", "julian", "julday", "pdjulian", "qtr", "qtrr", "yyq", "yyqc", "weekday", "month", "day", "yymmn", "yymm", "yymmc", "yymmd", "yymmp", "yymms", "mmyy", "mmyyc", "mmyyd", "mmyyn", "mmyyp", "mmyys", "monyy", "monname", "downame", "year", "yymon", "e8601da", "b8601da", "nengo" }) |n|
         if (eqi(name, n)) return .date;
     for ([_][]const u8{ "datetime", "dtdate", "dtmonyy", "dtyear", "dtwkdatx", "e8601dt", "e8601dz", "e8601dn", "b8601dt", "b8601dz", "b8601dn", "dateampm", "nldatm", "tod", "time", "timeampm", "nltime", "hhmm", "hour", "mmss", "e8601tm", "b8601tm" }) |n|
         if (eqi(name, n)) return .seconds;
@@ -2973,7 +3348,7 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
     // 4-digit year at the wide widths (DATE9 / MMDDYY10), else 2-digit. Built by
     // hand: `{d:0>4}` on a signed year prints a stray '+'.
     const four_digit_year = switch (style) {
-        .date => w == 9 or w >= 11, // w≥10's hyphens cost 2 cols → 4-digit year at w≥11
+        .date => w >= 9, // DATE9/DATE10 ddMMMyyyy, DATE11 dd-MMM-yyyy
         .mmddyy, .ddmmyy, .yymmdd => w >= 10,
     };
     const yd: usize = if (four_digit_year) 4 else 2;
@@ -2981,12 +3356,12 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
     // then separators. w=0 (no width given) = the default full form.
     //   MMDDYY/DDMMYY: w2-3 first part, w4 +second, w5 separated pair,
     //   w6-7 compact 6-char (no separators), w8+ separated. YYMMDD: same
-    //   ladder with '-' and year first. DATE: w5-6 ddMMM, w7+ ddMMMyy(yy),
-    //   w≥10 hyphenated (BUG-putdate11).
+    //   ladder with '-' and year first. DATE: w5-6 ddMMM, w7-8 ddMMMyy,
+    //   w9-10 ddMMMyyyy (right-justified), w11 dd-MMM-yyyy (BUG-putdate11).
     var body: std.ArrayList(u8) = .empty;
     switch (style) {
-        .date => { // ddMMMyy(yy); w≥10 → hyphenated dd-MMM-yy(yy) (BUG-putdate11)
-            const hyph = w >= 10;
+        .date => { // ddMMMyy(yy); w≥11 → hyphenated dd-MMM-yyyy (BUG-putdate11)
+            const hyph = w >= 11;
             try appendPadded(arena, &body, ymd.d, 2);
             if (hyph) try body.append(arena, '-');
             try body.appendSlice(arena, months[ymd.m - 1]);
@@ -3024,72 +3399,145 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
 }
 
 /// YYMMDDxw. — year-month-day with a suffix-selected separator (`sep`); `null`
-/// sep is the N variant (no separators → `yyyymmdd` when it fits). The N variant
-/// takes a 4-digit year at w≥8 (default 8); the separated variants only at w≥10,
-/// matching base YYMMDD.
-fn renderYymmddX(arena: std.mem.Allocator, x: f64, w: usize, sep: ?u8) Error![]const u8 {
+/// sep is the N variant. The same width ladder as YYMMDD (SAS 9.4 runs):
+/// w2-3 `yy`, w4 `yymm`, w5 `yy<sep>mm` (N: `yymm` right-justified), w6-7
+/// `yymmdd`, w8-9 `yy<sep>mm<sep>dd` (N: w8 `yyyymmdd`), w10 `yyyy<sep>mm<sep>dd`.
+/// No width means 8.
+fn renderYymmddX(arena: std.mem.Allocator, x: f64, w0: usize, sep: ?u8) Error![]const u8 {
+    return renderDateX(arena, x, w0, sep, .ymd);
+}
+
+const DateOrder = enum { ymd, mdy, dmy };
+
+/// The YYMMDDx / MMDDYYx / DDMMYYx ladder: the same rungs in the order the
+/// format names (MMDDYYB5 `07 04`, MMDDYYN8 `07042020`, DDMMYYS10 `04/07/2020`).
+fn renderDateX(arena: std.mem.Allocator, x: f64, w0: usize, sep: ?u8, order: DateOrder) Error![]const u8 {
+    const w = if (w0 == 0) 8 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
+    if (w < 2) return stars(arena, w);
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
-    const four = if (sep == null) (w == 0 or w >= 8) else (w >= 10);
+    const four = if (sep == null) w >= 8 else w >= 10;
+    const seps = sep != null and (w == 5 or w >= 8);
+    // The three parts in output order; 0 marks the year.
+    const parts: [3]u32 = switch (order) {
+        .ymd => .{ 0, ymd.m, ymd.d },
+        .mdy => .{ ymd.m, ymd.d, 0 },
+        .dmy => .{ ymd.d, ymd.m, 0 },
+    };
+    const n_parts: usize = if (w >= 6) 3 else if (w >= 4) 2 else 1;
     var body: std.ArrayList(u8) = .empty;
-    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
-    if (sep) |c| try body.append(arena, c);
-    try appendPadded(arena, &body, ymd.m, 2);
-    if (sep) |c| try body.append(arena, c);
-    try appendPadded(arena, &body, ymd.d, 2);
+    for (parts[0..n_parts], 0..) |part, i| {
+        if (i > 0 and seps) try body.append(arena, sep.?);
+        if (part == 0)
+            try appendYear(arena, &body, ymd.y, if (four) 4 else 2)
+        else
+            try appendPadded(arena, &body, part, 2);
+    }
     return justRight(arena, body.items, w);
 }
 
-/// WORDDATEw. — `Month d, yyyy` (full month name, no leading zero on the day).
-fn renderWordDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    const xr = @round(x);
-    if (!(xr >= sas_day_min and xr <= sas_day_max))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
-    const s = try std.fmt.allocPrint(arena, "{s} {d}, {d}", .{ full_months[ymd.m - 1], ymd.d, ymd.y });
-    return justRight(arena, s, w);
-}
+/// The WORDDATE/WORDDATX/WEEKDATE/WEEKDATX/DTWKDATX width ladder (SAS 9.4
+/// runs; every rung right-justified):
+///   WORDDATE  w3-8 `Mmm`, w9-11 `Month`, w12-17 `Mmm d, yyyy`, w18+ `Month d, yyyy`
+///   WORDDATX  the same rungs with `d Mmm yyyy` / `d Month yyyy`
+///   WEEKDATE  w3-8 `Ddd`, w9-14 `Dayname`, w15-16 `Ddd, Mmm d, yy`,
+///             w17-22 `Ddd, Mmm d, yyyy`, w23-28 `Dayname, Mmm d, yyyy`,
+///             w29+ `Dayname, Month d, yyyy`
+///   WEEKDATX  the same rungs with the day before the month (`Ddd, d Mmm yy`)
+/// Below w3 nothing fits: asterisks.
+const WordStyle = struct { weekday: bool, day_first: bool };
 
-/// WEEKDATEw. — the day of week and date, "Saturday, July 4, 2020" (default w=29).
-/// ponytail: full form at w≥29/none, the 3-letter day at w 3–8; the middle widths
-/// use an abbreviated form truncated to fit rather than SAS's exact per-width ladder.
-fn renderWeekDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+fn renderWordLadder(arena: std.mem.Allocator, x: f64, w0: usize, style: WordStyle) Error![]const u8 {
+    const w = if (w0 == 0) @as(usize, if (style.weekday) 29 else 18) else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
     if (!(xr >= sas_day_min and xr <= sas_day_max))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
+    if (w < 3) return stars(arena, w);
     const sasday = @as(i64, @intFromFloat(xr));
     const ymd = civilFromDays(sasday - unix_epoch_sas_day);
-    const dow: usize = @intCast(@mod(sasday + 5, 7)); // SAS day 0 is a Friday
-    const full = try std.fmt.allocPrint(arena, "{s}, {s} {d}, {d}", .{ day_names[dow], full_months[ymd.m - 1], ymd.d, ymd.y });
-    if (w == 0 or w >= full.len) return justRight(arena, full, w);
-    if (w <= 8) return justRight(arena, day_names[dow][0..3], w); // just the day, abbreviated
-    const abbr = try std.fmt.allocPrint(arena, "{s}, {s} {d}, {d}", .{ day_names[dow][0..3], full_months[ymd.m - 1][0..3], ymd.d, ymd.y });
-    return justRight(arena, abbr[0..@min(abbr.len, w)], w);
+    const dayname = day_names[@intCast(@mod(sasday + 5, 7))]; // SAS day 0 is a Friday
+    const month = full_months[ymd.m - 1];
+    // The date part, by rung: abbreviated month and/or 2-digit year.
+    const datePart = struct {
+        fn f(a: std.mem.Allocator, y: i64, mo: []const u8, d: u32, day_first: bool, two_digit_year: bool, abbr: bool) Error![]const u8 {
+            // A year past 9999 is written whole beside a full month name and cut
+            // to its first four digits beside an abbreviated one (SAS 9.4 runs).
+            var yb: std.ArrayList(u8) = .empty;
+            if (two_digit_year) {
+                try appendYear(a, &yb, y, 2);
+            } else {
+                try appendPadded(a, &yb, @intCast(y), 4);
+                if (abbr and yb.items.len > 4) yb.items.len = 4;
+            }
+            return if (day_first)
+                std.fmt.allocPrint(a, "{d} {s} {s}", .{ d, mo, yb.items })
+            else
+                std.fmt.allocPrint(a, "{s} {d}, {s}", .{ mo, d, yb.items });
+        }
+    }.f;
+    const d: u32 = @intCast(ymd.d);
+    const text: []const u8 = if (!style.weekday) blk: {
+        if (w <= 8) break :blk month[0..3];
+        if (w <= 11) break :blk month;
+        if (w <= 17) break :blk try datePart(arena, ymd.y, month[0..3], d, style.day_first, false, true);
+        break :blk try datePart(arena, ymd.y, month, d, style.day_first, false, false);
+    } else blk: {
+        if (w <= 8) break :blk dayname[0..3];
+        if (w <= 14) break :blk dayname;
+        if (w <= 16) break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname[0..3], try datePart(arena, ymd.y, month[0..3], d, style.day_first, true, true) });
+        if (w <= 22) break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname[0..3], try datePart(arena, ymd.y, month[0..3], d, style.day_first, false, true) });
+        if (w <= 28) break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname, try datePart(arena, ymd.y, month[0..3], d, style.day_first, false, true) });
+        break :blk try std.fmt.allocPrint(arena, "{s}, {s}", .{ dayname, try datePart(arena, ymd.y, month, d, style.day_first, false, false) });
+    };
+    return justRight(arena, text, w);
+}
+
+/// WORDDATEw. — `Month d, yyyy` (default w 18).
+fn renderWordDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordLadder(arena, x, w, .{ .weekday = false, .day_first = false });
+}
+
+/// WEEKDATEw. — "Saturday, July 4, 2020" (default w 29).
+fn renderWeekDate(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordLadder(arena, x, w, .{ .weekday = true, .day_first = false });
 }
 
 /// WEEKDATXw. — day-of-week then day-before-month: "Thursday, 16 January 2020".
 fn renderWeekDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    const xr = @round(x);
-    if (!(xr >= sas_day_min and xr <= sas_day_max)) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    const sasday = @as(i64, @intFromFloat(xr));
-    const ymd = civilFromDays(sasday - unix_epoch_sas_day);
-    const dow: usize = @intCast(@mod(sasday + 5, 7));
-    const full = try std.fmt.allocPrint(arena, "{s}, {d} {s} {d}", .{ day_names[dow], ymd.d, full_months[ymd.m - 1], ymd.y });
-    if (w != 0 and w <= 8) return justRight(arena, day_names[dow][0..3], w);
-    return justRight(arena, full, w);
+    return renderWordLadder(arena, x, w, .{ .weekday = true, .day_first = true });
 }
 
 /// WORDDATXw. — day before month: "16 January 2020".
 fn renderWordDatx(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordLadder(arena, x, w, .{ .weekday = false, .day_first = true });
+}
+
+/// NLDATEw. under the en_US locale (SAS 9.4 runs): `Month dd, yyyy` (2-digit
+/// day) when it fits in w, else `mm/dd/yyyy`; LEFT-justified. Default w 20,
+/// range 10-200.
+fn renderNlDate(arena: std.mem.Allocator, x: f64, w0: usize) Error![]const u8 {
+    const w = if (w0 == 0) 20 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const ymd = ymdFromSasDay(x) orelse return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    return justRight(arena, try std.fmt.allocPrint(arena, "{d} {s} {d}", .{ ymd.d, full_months[ymd.m - 1], ymd.y }), w);
+    var long: std.ArrayList(u8) = .empty;
+    try long.appendSlice(arena, full_months[ymd.m - 1]);
+    try long.append(arena, ' ');
+    try appendPadded(arena, &long, ymd.d, 2);
+    try long.appendSlice(arena, ", ");
+    try appendPadded(arena, &long, @intCast(@mod(ymd.y, 10000)), 4); // a year past 9999 keeps its last four digits
+    if (long.items.len <= w) return justLeft(arena, long.items, w);
+    var short: std.ArrayList(u8) = .empty;
+    try appendPadded(arena, &short, ymd.m, 2);
+    try short.append(arena, '/');
+    try appendPadded(arena, &short, ymd.d, 2);
+    try short.append(arena, '/');
+    try appendPadded(arena, &short, @intCast(@mod(ymd.y, 10000)), 4);
+    if (short.items.len <= w) return justLeft(arena, short.items, w);
+    return stars(arena, w);
 }
 
 /// JULIANw. — `yyddd` (w≤5) or `yyyyddd` (w≥7): 16JAN2020 → 20016 / 2020016.
@@ -3198,6 +3646,78 @@ fn decimalDigits(n: u64) usize {
     var value = n;
     while (value >= 10) : (value /= 10) digits += 1;
     return digits;
+}
+
+/// TIMEw.d and TODw.d — the field ladder (SAS 9.4 M9, GAP-meansleft). The
+/// longest of `h:mm:ss[.f]`, `h:mm`, `h` that fits w is written; when not even
+/// the hours fit, the field is asterisk-filled (`525937` under TIME6., `*****`
+/// under TIME5., `525937:00` under TIME9.). The fraction takes what room is
+/// left after `h:mm:ss.` (d shrinks: `3:25:45.68` under TIME10.3) and the
+/// seconds round at the digits shown; the shorter forms truncate. TOD writes
+/// the time of day (value mod 86400) and zero-pads a one-digit hour only when
+/// the padded form still fits (`03:25:46` under TOD8., `3:25:46` under TOD7.,
+/// `3:25:45.68` under TOD10.2). Default w 8.
+fn renderTimeLadder(arena: std.mem.Allocator, x_in: f64, w0: usize, d: usize, tod: bool) Error![]const u8 {
+    const w = if (w0 == 0) 8 else w0;
+    if (std.math.isNan(x_in)) return justRight(arena, missStr(x_in), w);
+    const limit: f64 = if (tod) 3.0e12 else 1.0e11; // guard @intFromFloat; TOD takes datetimes
+    if (!(x_in > -limit and x_in < limit))
+        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x_in}), w);
+    const x = if (tod) @mod(x_in, 86400.0) else x_in;
+    const sign = if (x < 0) "-" else "";
+    const ax = @abs(x);
+    const full_len = sign.len + decimalDigits(@intFromFloat(@floor(ax) / 3600.0)) + 6;
+    const dd: usize = if (d > 0 and w > full_len + 1) @min(@min(d, 6), w - full_len - 1) else 0;
+    const p: u64 = @intFromFloat(pow10f(@intCast(dd)));
+    const units: u64 = @intFromFloat(@round(ax * @as(f64, @floatFromInt(p))));
+    var total = units / p;
+    if (tod) total %= 86400; // 86399.6 rounds to the next midnight
+    const h = total / 3600;
+    const m = (total % 3600) / 60;
+    const s = total % 60;
+    const pad = if (tod and h < 10) "0" else "";
+    const forms = [_][]const u8{
+        if (dd > 0)
+            try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}:{d:0>2}.{d:0>[5]}", .{ sign, h, m, s, units % p, dd })
+        else
+            try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}:{d:0>2}", .{ sign, h, m, s }),
+        try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}", .{ sign, h, m }),
+        try std.fmt.allocPrint(arena, "{s}{d}", .{ sign, h }),
+    };
+    for (forms) |f| {
+        if (f.len > w) continue;
+        if (pad.len > 0 and f.len < w) return justRight(arena, try std.fmt.allocPrint(arena, "0{s}", .{f}), w);
+        return justRight(arena, f, w);
+    }
+    return stars(arena, w);
+}
+
+/// HHMMw.d (hours:minutes, the minutes with d decimals) and MMSSw.d
+/// (minutes:seconds, the seconds with d decimals) — the shared field ladder
+/// (SAS 9.4 M9, GAP-meansleft). The full form is built at d decimals; too wide
+/// for w, it is cut at w while `hh:mm` stays whole (`1000:00.` under HHMM8.2,
+/// `205:45.6` under MMSS8.2 — truncated, not rounded); narrower still, the
+/// leading unit alone (`100` under HHMM5. for 99:59:59, which rounds to
+/// 100:00); when that does not fit either, `**` right-justified in w. `unit`
+/// is the seconds per sub-unit (60 for HHMM: minutes; 1 for MMSS: seconds).
+fn renderUnitPair(arena: std.mem.Allocator, x: f64, w0: usize, d_in: usize, unit: f64, default_w: usize) Error![]const u8 {
+    const w = if (w0 == 0) default_w else w0;
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    if (!(x > -1.0e11 and x < 1.0e11))
+        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
+    const d: usize = @min(d_in, 6);
+    const sign = if (x < 0) "-" else "";
+    const p: u64 = @intFromFloat(pow10f(@intCast(d)));
+    const units: u64 = @intFromFloat(@round(@abs(x) / unit * @as(f64, @floatFromInt(p))));
+    const sub = units / p; // whole sub-units (minutes for HHMM, seconds for MMSS)
+    const lead = sub / 60;
+    const pair = try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}", .{ sign, lead, sub % 60 });
+    const full = if (d > 0) try std.fmt.allocPrint(arena, "{s}.{d:0>[2]}", .{ pair, units % p, d }) else pair;
+    if (full.len <= w) return justRight(arena, full, w);
+    if (pair.len <= w) return full[0..w];
+    const lead_s = try std.fmt.allocPrint(arena, "{s}{d}", .{ sign, lead });
+    if (lead_s.len <= w) return justRight(arena, lead_s, w);
+    return justRight(arena, "**", w);
 }
 
 fn renderTime(arena: std.mem.Allocator, x: f64, w: usize, d: usize, zero_pad_hour: bool, fit_fraction: bool) Error![]const u8 {
@@ -3354,8 +3874,9 @@ fn renderDatetime(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]
 /// are the oracles (decisions.md D-025 — the GH#2 fix trusted the field and
 /// regressed). ponytail/needs-oracle: the doc pins only the w=16 rung, but a
 /// `:ss` (3 columns) can't partially render (the renderDatetime ladder's rule),
-/// so 17-18 interpolate the same seconds-less body, right-justified into the
-/// wider field (1-2 leading blanks) — real SAS unprobed for 17/18.
+/// so 17 writes the seconds-less body right-justified; 18 does too for a
+/// 2-digit hour, and for a 1-digit hour writes `h:mm:ss` (SAS 9.4 runs).
+/// Without `.d` the value is rounded to the nearest second first.
 /// `.d` fractional seconds (Range 0-6, checked at dispatch) use as many
 /// digits as fit after the decimal point, matching the runtime width probes.
 fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
@@ -3372,9 +3893,17 @@ fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
         total += 1;
         frac = 0;
     }
+    if (dd == 0) total = @intFromFloat(@round(x)); // no decimals: the nearest second
     const day = @divFloor(total, 86400);
     const secs = total - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
+    const hh: u32 = @intCast(@divFloor(secs, 3600));
+    // w18 shows the seconds only by dropping the leading zero of a
+    // single-digit hour (`2021-01-03T0:01:00`); a 2-digit hour keeps hh:mm.
+    // The hour is judged before rounding: 23:59:59.6 stays on the hh:mm rung
+    // and prints `T00:00` of the next day.
+    const unrounded_hour = @divFloor(@as(i64, @intFromFloat(fx)) - @divFloor(@as(i64, @intFromFloat(fx)), 86400) * 86400, 3600);
+    const short_hour = width == 18 and unrounded_hour < 10;
     var body: std.ArrayList(u8) = .empty;
     try appendPadded(arena, &body, @intCast(ymd.y), 4);
     try body.append(arena, '-');
@@ -3382,10 +3911,10 @@ fn renderE8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
     try body.append(arena, '-');
     try appendPadded(arena, &body, ymd.d, 2);
     try body.append(arena, 'T');
-    try appendPadded(arena, &body, @intCast(@divFloor(secs, 3600)), 2);
+    try appendPadded(arena, &body, hh, if (short_hour) 1 else 2);
     try body.append(arena, ':');
     try appendPadded(arena, &body, @intCast(@divFloor(@mod(secs, 3600), 60)), 2);
-    if (width >= 19) { // seconds only when the whole `:ss` fits (16-18 omit them)
+    if (width >= 19 or short_hour) { // seconds only when the whole `:ss` fits
         try body.append(arena, ':');
         try appendPadded(arena, &body, @intCast(@mod(secs, 60)), 2);
         if (dd > 0) {
@@ -3513,6 +4042,7 @@ fn renderB8601Dt(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]c
         total += 1;
         frac = 0;
     }
+    if (dd == 0) total = @intFromFloat(@round(x)); // no decimals: the nearest second
     const day = @divFloor(total, 86400);
     const secs = total - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
@@ -3657,54 +4187,99 @@ fn renderNengo(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
     return stars(arena, w); // only w==1 reaches here (doc Range 2–10)
 }
 
-/// DATEAMPMw. — a SAS datetime as `ddMMMyy:hh:mm:ss AM/PM` (1679097600 →
-/// `17MAR13:12:00:00 AM`, Language Reference: Concepts p.150). Default w 19. ponytail: full form only;
-/// SAS's narrow-width component-drop ladder is not implemented (a small w shows
-/// the full form, like the other justRight overflow paths).
-fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+/// Seconds rounded to `d` decimals: the whole seconds and the fraction as a
+/// `d`-digit integer (`frac_digits` of them significant).
+/// ponytail: rounding stops at 6 decimals (µs); digits past the 6th are 0.
+const RoundedSecs = struct { whole: i64, frac: u64, frac_digits: usize };
+
+fn roundSecs(x: f64, d: usize) RoundedSecs {
+    const dd = @min(d, 6);
+    const fl = @floor(x);
+    const p10 = pow10f(@intCast(dd));
+    var whole: i64 = @intFromFloat(fl);
+    var frac: u64 = @intFromFloat(@round((x - fl) * p10));
+    if (@as(f64, @floatFromInt(frac)) >= p10) { // rounding carried into the seconds
+        whole += 1;
+        frac = 0;
+    }
+    return .{ .whole = whole, .frac = frac, .frac_digits = dd };
+}
+
+/// The first `k` of the `d` fraction digits of `r` (k <= d), truncated.
+fn fracText(arena: std.mem.Allocator, r: RoundedSecs, d: usize, k: usize) Error![]const u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    if (r.frac_digits > 0) try appendPadded(arena, &buf, @intCast(r.frac), r.frac_digits);
+    while (buf.items.len < d) try buf.append(arena, '0');
+    return buf.items[0..k];
+}
+
+/// DATEAMPMw.d — a SAS datetime as `ddMMMyy:hh:mm:ss AM/PM` (1679097600 →
+/// `17MAR13:12:00:00 AM`, Language Reference: Concepts p.150). Default w 19.
+/// The value is rounded to `d` decimals, then the width picks the rung (SAS
+/// 9.4 runs; right-justified): w7-8 `ddMMMyy`, w9 `ddMMMyyyy`, w10-12
+/// `ddMMMyy:HH` (24-hour), w13-15 `ddMMMyy:hh AM`, w16-18 `ddMMMyy:hh:mm AM`,
+/// w19+ `ddMMMyy:hh:mm:ss AM`, with a 4-digit year from w 22+d. With `.d` the
+/// seconds take a fraction cut to the room left: `.dd` in full, fewer digits
+/// rounded to one digit more and cut (10.456 at DATEAMPM22.3 → `10.45`), a
+/// bare `.` when only the dot fits; with no dot (and on the shorter rungs) the
+/// seconds are rounded to the whole second. A carry from that second rounding
+/// moves the hour on WITHOUT wrapping the day or AM/PM (23:59:59.6 at
+/// DATEAMPM19.1 → `15JUN20:12:00:00 PM`, 12:59:59.96 at DATEAMPM16.2 →
+/// `13:00 PM`) — SAS 9.4 writes exactly that.
+fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 19 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const total: i64 = @intFromFloat(@floor(x));
-    const day = @divFloor(total, 86400);
-    const secs = total - day * 86400; // 0..86399
+    if (width < 7) return stars(arena, width);
+    const r = roundSecs(x, d);
+    const day = @divFloor(r.whole, 86400);
+    const secs = r.whole - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
     const h = @divFloor(secs, 3600);
+    const four = width == 9 or width >= 22 + d;
+    // Fraction digits that fit after the dot; -1 = not even the dot.
+    const room: isize = if (width >= 19) @as(isize, @intCast(width)) - @as(isize, if (four) 21 else 19) - 1 else -1;
+    const digits: usize = if (d > 0 and room >= 1) @min(d, @as(usize, @intCast(room))) else 0;
+    // Short of room, the fraction is rounded to one digit more than is written
+    // and then cut (59.96 at DATEAMPM21.2 → `59.9`, at DATEAMPM20.2 → `60.`,
+    // 10.456 at DATEAMPM21.3 → `10.4`); with no dot, to the whole second.
+    const prec: usize = if (d > 0 and room < @as(isize, @intCast(d))) @intCast(room + 1) else d;
+    // Rounded from the value itself (10.456 at DATEAMPM19.1 → `10`, not the
+    // `.5` of 10.456 at one decimal), measured from the hour of the value at d.
+    const rp = if (prec < d) roundSecs(x, prec) else r;
+    const rest: i64 = @max(0, rp.whole - (day * 86400 + h * 3600));
+    const fp = rp.frac;
+    const fp_digits = rp.frac_digits;
+    const carry = @divFloor(rest, 3600);
     var h12 = @mod(h, 12);
     if (h12 == 0) h12 = 12;
     var body: std.ArrayList(u8) = .empty;
     try appendPadded(arena, &body, ymd.d, 2);
     try body.appendSlice(arena, months[ymd.m - 1]);
-    try appendPadded(arena, &body, @intCast(@mod(ymd.y, 100)), 2);
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(h12), 2);
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@divFloor(@mod(secs, 3600), 60)), 2);
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@mod(secs, 60)), 2);
-    try body.append(arena, ' ');
-    try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
+    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
+    if (width >= 10 and width <= 12) {
+        try body.append(arena, ':');
+        try appendPadded(arena, &body, @intCast(h + carry), 2);
+    } else if (width >= 13) {
+        try body.append(arena, ':');
+        try appendPadded(arena, &body, @intCast(h12 + carry), 2);
+        if (width >= 16) {
+            try body.append(arena, ':');
+            try appendPadded(arena, &body, @intCast(@divFloor(@mod(rest, 3600), 60)), 2);
+        }
+        if (width >= 19) {
+            try body.append(arena, ':');
+            try appendPadded(arena, &body, @intCast(@mod(rest, 60)), 2);
+            if (d > 0 and room >= 0) {
+                try body.append(arena, '.');
+                try body.appendSlice(arena, try fracText(arena, .{ .whole = 0, .frac = fp, .frac_digits = fp_digits }, @max(prec, digits), digits));
+            }
+        }
+        try body.append(arena, ' ');
+        try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
+    }
     return justRight(arena, body.items, width);
-}
-
-/// MMSSw. — a SAS time as `mm:ss`; minutes are the whole value's minute count
-/// and may exceed 59. When `mm:ss` doesn't fit `w`, the minutes alone are
-/// written (19434 s → `323` at the default w 5, Language Reference: Concepts p.150).
-fn renderMmss(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    const width = if (w == 0) 5 else w;
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
-    if (!(x > -1.0e11 and x < 1.0e11))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const total: i64 = @intFromFloat(@floor(@abs(x)));
-    const mm = @divFloor(total, 60);
-    var body: std.ArrayList(u8) = .empty;
-    if (x < 0) try body.append(arena, '-');
-    try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{mm}));
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@mod(total, 60)), 2);
-    if (body.items.len <= width) return justRight(arena, body.items, width);
-    return justRight(arena, try std.fmt.allocPrint(arena, "{s}{d}", .{ if (x < 0) "-" else "", mm }), width);
 }
 
 const RomanNumeral = struct { v: u64, s: []const u8 };
@@ -3715,22 +4290,30 @@ const roman_numerals = [_]RomanNumeral{
 };
 
 /// ROMANw. — a positive integer in Roman numerals (M repeated past 3999).
-/// Non-integers are truncated toward zero; non-positive values render as plain
-/// Arabic numbers (SAS leaves those unconverted). Default w 6.
+/// Non-integers are truncated toward zero; zero is `0` and a negative value
+/// is `-` plus the numeral of its magnitude. Default w 6. The result is
+/// LEFT-justified in the field and one wider than w is asterisks (SAS 9.4:
+/// `put 7 roman.` is `VII   `, `0` `0     `, `-5` `-V    `, `1999`
+/// `******`, `-3.9` under ROMAN3. `***`).
 fn renderRoman(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 6 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e15 and x < 1.0e15))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const n: i64 = @intFromFloat(@trunc(x));
-    if (n <= 0) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{n}), width);
-    var rem: u64 = @intCast(n);
     var body: std.ArrayList(u8) = .empty;
-    for (roman_numerals) |nm| while (rem >= nm.v) {
-        try body.appendSlice(arena, nm.s);
-        rem -= nm.v;
-    };
-    return justRight(arena, body.items, width);
+    if (n == 0) {
+        try body.append(arena, '0');
+    } else {
+        if (n < 0) try body.append(arena, '-');
+        var rem: u64 = @abs(n);
+        for (roman_numerals) |nm| while (rem >= nm.v) {
+            try body.appendSlice(arena, nm.s);
+            rem -= nm.v;
+        };
+    }
+    if (body.items.len > width) return stars(arena, width);
+    return renderChar(arena, body.items, width);
 }
 
 const word_ones = [_][]const u8{ "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen" };
@@ -3778,28 +4361,46 @@ fn spellWords(arena: std.mem.Allocator, body: *std.ArrayList(u8), n_in: u64) Err
     }
 }
 
-/// WORDSw. — a number in English words, LEFT-justified and truncated/padded to w
-/// (a rare left-justified numeric format). Negatives get a leading "minus"; a
-/// decimal part renders as "point" + digit words (−2.5 → "minus two point
-/// five"). ponytail: |x| ≥ 1e15 → plain digits, and an E-notation-scale decimal
-/// part stops at the exponent — the oracle (sas-functions-ref p.680) verifies
-/// the integer form only.
+/// WORDSw. — a number in English words, LEFT-justified into w. Negatives get
+/// a leading "minus"; a fraction is written as truncated hundredths
+/// ("one and ninety-nine hundredths" for 1.999); a value too long for w keeps
+/// w-1 characters plus `*`. Missing is "missing" and |x| >= 1e15 is
+/// "large number" (SAS 9.4 runs).
 fn renderWords(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return renderChar(arena, ".", w);
-    if (!std.math.isFinite(x) or @abs(x) >= 1.0e15)
-        return renderChar(arena, try bestNum(arena, x), w);
+    return renderWordsOrF(arena, x, w, false);
+}
+
+/// WORDS (`fraction` false: "... and NN hundredths", omitted when zero) and
+/// WORDF (`fraction` true: always "... and NN/100", `three and 00/100`) share
+/// the integer spelling, the truncated hundredths and the `*` overflow cut.
+fn renderWordsOrF(arena: std.mem.Allocator, x: f64, w: usize, fraction: bool) Error![]const u8 {
     var body: std.ArrayList(u8) = .empty;
-    if (x < 0) try body.appendSlice(arena, "minus ");
-    const int_part: u64 = @intFromFloat(@trunc(@abs(x)));
-    if (int_part == 0) try body.appendSlice(arena, "zero") else try spellWords(arena, &body, int_part);
-    const bs = try bestNum(arena, @abs(x));
-    if (std.mem.indexOfScalar(u8, bs, '.')) |dot| {
-        try body.appendSlice(arena, " point");
-        for (bs[dot + 1 ..]) |c| {
-            if (c < '0' or c > '9') break; // E-notation tail — stop at the exponent
-            try body.append(arena, ' ');
-            try body.appendSlice(arena, word_ones[c - '0']);
+    if (std.math.isNan(x)) {
+        try body.appendSlice(arena, "missing");
+    } else if (!std.math.isFinite(x) or @abs(x) >= 1.0e15) {
+        try body.appendSlice(arena, "large number");
+    } else {
+        if (x < 0) try body.appendSlice(arena, "minus ");
+        const ax = @abs(x);
+        const int_part: u64 = @intFromFloat(@trunc(ax));
+        if (int_part == 0) try body.appendSlice(arena, "zero") else try spellWords(arena, &body, int_part);
+        // hundredths are TRUNCATED (1.999 → 99); the small fuzz absorbs the
+        // binary representation error (10.1 → 10, not 9)
+        const cents: u64 = @intFromFloat(@floor((ax - @trunc(ax)) * 100 + 1e-7));
+        if (fraction) {
+            try body.appendSlice(arena, " and ");
+            try appendPadded(arena, &body, @intCast(@min(cents, 99)), 2);
+            try body.appendSlice(arena, "/100");
+        } else if (cents > 0) {
+            try body.appendSlice(arena, " and ");
+            try spellWords(arena, &body, @min(cents, 99));
+            try body.appendSlice(arena, " hundredths");
         }
+    }
+    if (w > 0 and body.items.len > w) {
+        const cut = try arena.dupe(u8, body.items[0..w]);
+        cut[w - 1] = '*';
+        return cut;
     }
     return renderChar(arena, body.items, w);
 }
@@ -3830,26 +4431,62 @@ fn renderNldatm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     return justRight(arena, body.items, w);
 }
 
-/// TIMEAMPMw. — a SAS time as 12-hour `h:mm:ss AM/PM` (seconds dropped at w<11).
-fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+/// TIMEAMPMw.d — a SAS time as 12-hour `h:mm:ss AM/PM`, default w 11 (SAS 9.4 runs).
+/// The value is rounded to `d` decimals and taken as a time of day (25:30 is
+/// 1:30 AM, -1:00 is 11 PM); the hour and AM/PM come from that. With `.d` the
+/// seconds keep as many fraction digits as fit (ROUNDED to them: 9:05:10.456
+/// at TIMEAMPM12.3 → `9:05:10.5 AM`; never a bare dot); a rounding carry there
+/// moves the 12-hour clock on WITHOUT wrapping it or AM/PM (12:59:59.96 at
+/// TIMEAMPM13.2 → `13:00:00.0 PM`, 23:59:59.6 at TIMEAMPM12.1 → `12:00:00 PM`)
+/// — SAS 9.4 writes exactly that. Narrower: `h:mm AM`, then `h AM` from w5,
+/// then `AM`.
+fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w0: usize, d: usize) Error![]const u8 {
+    const w = if (w0 == 0) 11 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    const total: i64 = @intFromFloat(@floor(@abs(x)));
+    const r = roundSecs(x, d);
+    const total: i64 = @mod(r.whole, 86400);
     const h = @divFloor(total, 3600);
     var h12 = @mod(h, 12);
     if (h12 == 0) h12 = 12;
-    var body: std.ArrayList(u8) = .empty;
-    try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{h12})); // hour, no leading zero
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@divFloor(@mod(total, 3600), 60)), 2);
-    if (w == 0 or w >= 11) { // seconds
-        try body.append(arena, ':');
-        try appendPadded(arena, &body, @intCast(@mod(total, 60)), 2);
+    const ampm: []const u8 = if (h >= 12) "PM" else "AM";
+    const rest = total - h * 3600; // 0..3599
+    // `h:mm:ss[.f…] AM` at k fraction digits (k <= d), rounded to them.
+    var k = d;
+    while (true) : (k -= 1) {
+        var whole = rest;
+        var frac: u64 = 0;
+        if (k < r.frac_digits) { // round the d-digit fraction to k digits
+            const div = std.math.pow(u64, 10, r.frac_digits - k);
+            frac = (r.frac + div / 2) / div;
+            if (frac >= std.math.pow(u64, 10, k)) {
+                whole += 1;
+                frac = 0;
+            }
+        } else frac = r.frac;
+        const hour = h12 + @divFloor(whole, 3600);
+        var body: std.ArrayList(u8) = .empty;
+        try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}:{d:0>2}:{d:0>2}", .{ hour, @as(u64, @intCast(@divFloor(@mod(whole, 3600), 60))), @as(u64, @intCast(@mod(whole, 60))) }));
+        if (k > 0) {
+            try body.append(arena, '.');
+            const kd = @min(k, r.frac_digits);
+            if (kd > 0) try appendPadded(arena, &body, @intCast(frac), kd);
+            for (kd..k) |_| try body.append(arena, '0');
+        }
+        try body.append(arena, ' ');
+        try body.appendSlice(arena, ampm);
+        if (body.items.len <= w) return justRight(arena, body.items, w);
+        if (k == 0) break;
     }
-    try body.append(arena, ' ');
-    try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
-    return justRight(arena, body.items, w);
+    // The longest of `h:mm AM` / `h AM` that fits w, else `AM`.
+    const mm: u32 = @intCast(@divFloor(rest, 60));
+    const hm = try std.fmt.allocPrint(arena, "{d}:{d:0>2} {s}", .{ h12, mm, ampm });
+    if (hm.len <= w) return justRight(arena, hm, w);
+    const ho = try std.fmt.allocPrint(arena, "{d} {s}", .{ h12, ampm });
+    if (w >= 5 and ho.len <= w) return justRight(arena, ho, w);
+    if (w >= 2) return justRight(arena, ampm, w);
+    return stars(arena, w);
 }
 
 /// TODw.d — the time-of-day of a SAS datetime (its seconds-of-day) as `hh:mm:ss<.ff>`.
@@ -3859,50 +4496,24 @@ fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// formats" and again p.150 "Write SAS time values as time values"); the sibling rows
 /// there (TIMEAMPM, HHMM, HOUR) all keep the bare single-digit hour, so TOD's leading
 /// zero is deliberate. We blank-padded both.
-/// `@mod` on the FLOAT (not `@floor` then integer `@mod`) keeps the sub-second part, so
-/// a `.d` renders its fractional seconds and TOD rounds the way TIMEw.d already does —
-/// the pre-floor made TODw.d silently incapable of `.ff` and split the two on rounding
-/// (`5445.5` → TIME8. `1:30:46` but TOD8. `1:30:45`) (NOTE-todfloorfrac).
+/// `@mod` on the FLOAT keeps the sub-second part, so a `.d` renders its fractional
+/// seconds and TOD rounds the way TIMEw.d does (`5445.5` → `01:30:46`).
 fn renderTod(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    if (!(x > -3.0e12 and x < 3.0e12))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    return renderTime(arena, @mod(x, 86400.0), w, d, true, false);
+    return renderTimeLadder(arena, x, w, d, true);
 }
 
-/// HHMMw.d — a SAS time (seconds since midnight) as `hh:mm` (no seconds). Hour is
-/// NOT zero-padded (SAS writes a leading blank for a single-digit hour); minute is
-/// zero-padded to 2. Rounds to the nearest minute on the seconds (SAS). Default w 5.
-/// ponytail: whole minutes only — the fractional-minute `.d` variant is not rendered;
-/// add when a program needs sub-minute HHMM.
-fn renderHhmm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    const width = if (w == 0) 5 else w;
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
-    if (!(x > -1.0e11 and x < 1.0e11))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const total_min: i64 = @intFromFloat(@round(@abs(x) / 60.0)); // nearest minute
-    var body: std.ArrayList(u8) = .empty;
-    if (x < 0) try body.append(arena, '-');
-    try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{@divFloor(total_min, 60)})); // hh, no pad
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@mod(total_min, 60)), 2); // mm
-    return justRight(arena, body.items, width);
-}
-
-/// HOURw.d — the hour of a SAS time. d=0 → the integer hour, ROUNDED on the
-/// fractional hour (minutes): `put 45000 hour.` (12h30m) → 13, `43200` (12h00m)
-/// → 12. SAS 9.4 Formats Reference (HOUR format Details): "SAS rounds hours based
-/// on the value of minutes in the SAS time value." d>0 → value/3600 with d
-/// decimals (11.5). Default w 2. ponytail: no hour-of-day wrap (>24h prints as-is);
-/// SAS uses asterisks for out-of-0–24-range values, a display nicety we skip.
+/// HOURw.d — the hour count of a SAS time, |value|/3600 written as w.d (the
+/// sign is dropped: -12345 is `3` under HOUR2.), ROUNDED: `put 45000 hour.`
+/// (12h30m) → 13. SAS 9.4 Formats Reference (HOUR format Details): "SAS rounds
+/// hours based on the value of minutes in the SAS time value." No hour-of-day
+/// wrap; a count too wide for w takes the w.d overflow (BEST: `1E3` under
+/// HOUR3., `**` under HOUR2. for 100 hours). Default w 2.
 fn renderHour(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 2 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    if (d > 0) return renderNum(arena, x / 3600.0, w, d, false, false, false);
-    const h: i64 = @intFromFloat(@round(x / 3600.0));
-    return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{h}), width);
+    return renderNum(arena, @abs(x) / 3600.0, width, d, false, false, false);
 }
 
 /// MINUTEw. — the minute component (0–59) of a SAS time. Default w 2, blank-padded
@@ -4306,6 +4917,18 @@ fn wideE(arena: std.mem.Allocator, x: f64, w: usize, sign: usize, e_in: i32) Err
     return std.fmt.allocPrint(arena, "{s}{s}.{s}E{d}", .{ neg, digits[0..1], frac, ee });
 }
 
+test "staticWidthError: a width SAS rejects at compile time" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expect((try staticWidthError(a, "percent3.")) != null);
+    try std.testing.expect((try staticWidthError(a, "hour1.")) != null);
+    try std.testing.expect((try staticWidthError(a, "33.2")) != null);
+    try std.testing.expect((try staticWidthError(a, "percent4.")) == null);
+    try std.testing.expect((try staticWidthError(a, "percent.")) == null);
+    try std.testing.expect((try staticWidthError(a, "$200.")) == null);
+}
+
 test "STAT-BEST-001 wide BEST truncates to 16 characters besides the sign (SAS 9.4 BEST17.-BEST32.)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -4468,10 +5091,21 @@ fn expectFmt(expected: []const u8, x: Value, spec: []const u8) !void {
 test "Ew. scientific format + BEST rounding-overflow residual (BUG-eformat)" {
     // Ew. — fixed mantissa decimals (as many as fit in w), signed >=2-digit
     // exponent, trailing mantissa zeros kept, right-justified.
-    try expectFmt("1.2340E+03", .{ .num = 1234 }, "e10.");
-    try expectFmt("1.2346E+04", .{ .num = 12345.678 }, "e10.");
-    try expectFmt("1.230000E-04", .{ .num = 0.000123 }, "e12.");
-    try expectFmt("-1.23400E+03", .{ .num = -1234 }, "e12."); // sign eats one decimal
+    // The default decimals keep a sign position for positive values too
+    // (SAS 9.4 runs); only e7. gives a positive value that slot.
+    try expectFmt(" 1.234E+03", .{ .num = 1234 }, "e10.");
+    try expectFmt(" 1.235E+04", .{ .num = 12345.678 }, "e10.");
+    try expectFmt(" 1.23000E-04", .{ .num = 0.000123 }, "e12.");
+    try expectFmt("-1.23400E+03", .{ .num = -1234 }, "e12.");
+    try expectFmt(" 1.50000E+00", .{ .num = 1.5 }, "e.");
+    try expectFmt("1.5E+00", .{ .num = 1.5 }, "e7.");
+    try expectFmt("-2.E+00", .{ .num = -1.5 }, "e7.");
+    try expectFmt(" 0.0E+00", .{ .num = 0 }, "e8.");
+    // width-less F/Z are width 1, HEX is width 8 (GAP-sqlputvlength)
+    try expectFmt("2", .{ .num = 1.5 }, "f.");
+    try expectFmt("2", .{ .num = 1.5 }, "z.");
+    try expectFmt("00000001", .{ .num = 1.5 }, "hex.");
+    try expectFmt("FFFFFFFF", .{ .num = -1 }, "hex.");
     try expectFmt("         .", Value.missing, "e10."); // missing → "." right-justified
     try expectFmt("1.23E+03", .{ .num = 1234 }, "e8.2"); // explicit Ew.d honours d
 
@@ -4499,19 +5133,22 @@ test "BUG-fmtnumoverflow: HEX/BINARY/E guard huge + denormal doubles (no SIGABRT
 }
 
 test "BUG-percentfit: PERCENT/NEGPAREN/E reduce decimals, then asterisk-fill" {
-    // SAS never overflows the field: percent6.2 of 123.456 drops to 0 decimals.
-    try expectFmt("12346%", .{ .num = 123.456 }, "percent6.2");
-    // in-width percent is byte-identical (right-justified, decimals kept).
-    try expectFmt(" 12.3%", .{ .num = 0.1234 }, "percent6.1");
-    try expectFmt("  (5.0%)", .{ .num = -0.05 }, "percent8.1");
-    // negparen that can't fit even at d=0 → all asterisks.
-    try expectFmt("******", .{ .num = 12345678 }, "negparen6.");
+    // SAS never overflows the field: the inner w-3 field of percent6.2 holds
+    // 12345.6 only in E form (live SAS 9.4: ` 1E4% `).
+    try expectFmt(" 1E4% ", .{ .num = 123.456 }, "percent6.2");
+    try expectFmt("(1E4%)", .{ .num = -123.456 }, "percent6.2");
+    // decimals drop first: 12.34 in a 3-wide inner field → 12.
+    try expectFmt("  12% ", .{ .num = 0.1234 }, "percent6.1");
+    try expectFmt("(  5.0%)", .{ .num = -0.05 }, "percent8.1");
+    try expectFmt(" *% ", .{ .num = 1 }, "percent4."); // inner width 1 → asterisk
+    // negparen whose parenthesized form does not fit → COMMA6. (SAS 9.4).
+    try expectFmt("1.23E7", .{ .num = 12345678 }, "negparen6.");
     // in-width negparen unchanged (parens for neg, reserved blank for pos).
     try expectFmt("   (1,234)", .{ .num = -1234 }, "negparen10.");
     try expectFmt(" (1,234,567.89)", .{ .num = -1234567.89 }, "negparen15.2");
-    // E: explicit d reduced to fit; w too small for any E-body → asterisks.
+    // E: explicit d reduced to fit. A width below 7 is invalid for E
+    // (SAS 9.4: ERROR 29-185), covered by the BUG-bestwidthless test.
     try expectFmt("9.88131292E-324", .{ .num = 1e-323 }, "e15.10");
-    try expectFmt("*****", .{ .num = -1234 }, "e5.");
 }
 
 test "WRITE-side date/time cluster: MONYY/MONNAME/DOWNAME/YEAR/DATETIME/TIMEAMPM/TOD (BUG-dateformats)" {
@@ -4568,11 +5205,9 @@ test "width-less TIME renders at its documented DEFAULT 8, blank-padding a 1-dig
     // NOTE-todhourpad) and its body is already 8 wide, so it needs no default.
     try expectFmt("05:23:54", .{ .num = 19434 }, "tod.");
     try expectFmt("05:23:54", .{ .num = 19434 }, "tod8.");
-    // justRight never truncates (`s.len >= w` returns s), so a value WIDER than
-    // the default field still prints in full — a 100-hour duration and its
-    // negative are unchanged by giving TIME a default width at all.
-    try expectFmt("100:00:00", .{ .num = 360000 }, "time.");
-    try expectFmt("-100:00:00", .{ .num = -360000 }, "time.");
+    // A value too wide for h:mm:ss in the field drops the seconds (SAS 9.4 M9).
+    try expectFmt("  100:00", .{ .num = 360000 }, "time.");
+    try expectFmt(" -100:00", .{ .num = -360000 }, "time.");
 }
 
 test "HEXw. / $HEXw. formats encode to uppercase hex (BUG-hexformat)" {
@@ -5161,7 +5796,7 @@ test "DATEw.: SAS day → ddMMMyy(yy)" {
     try expectFmt("*********", .{ .num = 1e300 }, "date9.");
     // BUG-putdate11: w≥10 → hyphenated dd-MMM-yy(yy); 21989 = mdy(3,15,2020)
     try expectFmt("15-MAR-2020", .{ .num = 21989 }, "date11.");
-    try expectFmt(" 15-MAR-20", .{ .num = 21989 }, "date10."); // 2-digit year, right-justified
+    try expectFmt(" 15MAR2020", .{ .num = 21989 }, "date10."); // 4-digit year, right-justified (SAS 9.4)
     try expectFmt("15MAR2020", .{ .num = 21989 }, "date9."); // non-hyphen neighbors intact
     try expectFmt("15MAR20", .{ .num = 21989 }, "date7.");
 }
@@ -5170,6 +5805,27 @@ test "MMDDYYw.: SAS day → mm/dd/yy(yy)" {
     try expectFmt("01/01/1960", .{ .num = 0 }, "MMDDYY10.");
     try expectFmt("01/01/60", .{ .num = 0 }, "mmddyy8."); // 2-digit year
     try expectFmt("01/15/1960", .{ .num = 14 }, "mmddyy10.");
+}
+
+test "DATEAMPMw.d/TIMEAMPMw.d fractions and MMDDYYx/DDMMYYx ladders (BUG-ampmfraction)" {
+    // 15JUN2020:09:05:10 = 1907831110; 15JUN2020:23:59:59.6 = 1907884799.6
+    try expectFmt("15JUN20:09:05:10.00 AM", .{ .num = 1907831110 }, "dateampm22.2");
+    try expectFmt("15JUN20:09:05:10. AM", .{ .num = 1907831110 }, "dateampm20.2");
+    try expectFmt("15JUN20:12:00:00 PM", .{ .num = 1907884799.6 }, "dateampm19.1");
+    try expectFmt("15JUN20:11:59:59. PM", .{ .num = 1907884799.6 }, "dateampm20.1");
+    try expectFmt(" 12:00:00 PM", .{ .num = 86399.6 }, "timeampm12.1");
+    try expectFmt("11:59:59.6 PM", .{ .num = 86399.6 }, "timeampm13.1");
+    try expectFmt("13:00:00.0 PM", .{ .num = 46799.96 }, "timeampm13.2");
+    try expectFmt("9:05:10.5 AM", .{ .num = 32710.456 }, "timeampm12.3");
+    try expectFmt(" 9:05:10 AM", .{ .num = 32710.456 }, "timeampm11.2");
+    // 22100 = 04JUL2020
+    try expectFmt("07 04", .{ .num = 22100 }, "mmddyyb5.");
+    try expectFmt(" 0704", .{ .num = 22100 }, "mmddyyn5.");
+    try expectFmt("07042020", .{ .num = 22100 }, "mmddyyn8.");
+    try expectFmt(" 07:04:20", .{ .num = 22100 }, "mmddyyc9.");
+    try expectFmt("04.07.2020", .{ .num = 22100 }, "ddmmyyp10.");
+    try expectFmt("04/07/20", .{ .num = 22100 }, "ddmmyys.");
+    try expectFmt(" 040720", .{ .num = 22100 }, "ddmmyyd7.");
 }
 
 test "DDMMYY/YYMMDD/TIME/WORDDATE date pictures" {
@@ -5196,9 +5852,9 @@ test "DDMMYY/YYMMDD/TIME/WORDDATE date pictures" {
 
 test "BUG-datefmtcluster: WEEKDATE / NLDATE write formats (July 4 2020 is a Saturday)" {
     try expectFmt("       Saturday, July 4, 2020", .{ .num = 22100 }, "weekdate."); // default 29, right-justified (BUG-fmtdefwidth-date)
-    try expectFmt("   Saturday, July 4, 2020", .{ .num = 22100 }, "weekdate25."); // right-justified in 25
+    try expectFmt("    Saturday, Jul 4, 2020", .{ .num = 22100 }, "weekdate25."); // w23-28 rung: abbreviated month
     try expectFmt("Sat", .{ .num = 22100 }, "weekdate3."); // narrow → day abbreviation
-    try expectFmt("July 4, 2020", .{ .num = 22100 }, "nldate."); // en_US NLDATE = WORDDATE (natural form; NLDATE default-width uncontested)
+    try expectFmt("July 04, 2020       ", .{ .num = 22100 }, "nldate."); // en_US: 2-digit day, left-justified in the default 20
     try expectFmt("                            .", .{ .num = std.math.nan(f64) }, "weekdate."); // missing → "." right-justified in 29
 }
 
@@ -5210,7 +5866,7 @@ test "BUG-datefmtcluster: the rest of the date write-family (d=21930 = Thu 16JAN
     try expectFmt("20016", d, "julian."); // width-less → default 5, yyddd (BUG-fmtdefwidth-date)
     try expectFmt("2020016", d, "julian7.");
     try expectFmt("1", d, "qtr."); // quarter number
-    try expectFmt("I", d, "qtrr."); // roman quarter
+    try expectFmt("  I", d, "qtrr."); // roman quarter, default width 3
     try expectFmt("2020Q1", d, "yyq6.");
     try expectFmt("2020:1", d, "yyqc6.");
     try expectFmt("5", d, "weekday1."); // Thursday = 5 (1=Sunday)
@@ -5250,25 +5906,26 @@ test "Zw.d: zero-padded, sign-aware" {
 }
 
 test "PERCENTw.d: ×100, trailing %, parens for negatives" {
-    try expectFmt("    7.5%", .{ .num = 0.075 }, "percent8.1"); // formats_z_percent.sas
-    try expectFmt("50%", .{ .num = 0.5 }, "percent3."); // no decimals
-    try expectFmt("  (5.0%)", .{ .num = -0.05 }, "percent8.1"); // negative → parens
+    // one column each for `(` and `)` (blank when positive) — live SAS 9.4
+    try expectFmt("   7.5% ", .{ .num = 0.075 }, "percent8.1"); // formats_z_percent.sas
+    try expectFmt(" 50% ", .{ .num = 0.5 }, "percent5."); // no decimals
+    try expectFmt("(  5.0%)", .{ .num = -0.05 }, "percent8.1"); // negative → parens
 }
 
 test "GAP-fmtdefwidth-num: omitted width → SAS default 6, right-justified" {
-    try expectFmt("   50%", .{ .num = 0.5 }, "percent."); // PERCENT default w=6
-    try expectFmt(" (50%)", .{ .num = -0.5 }, "percent."); // negative → parens, still 6
+    try expectFmt("  50% ", .{ .num = 0.5 }, "percent."); // PERCENT default w=6
+    try expectFmt("( 50%)", .{ .num = -0.5 }, "percent."); // negative → parens, still 6
     try expectFmt(" 1,235", .{ .num = 1235 }, "comma."); // COMMA default w=6
     try expectFmt("  $100", .{ .num = 100 }, "dollar."); // DOLLAR default w=6
-    try expectFmt("1,235 ", .{ .num = 1235 }, "negparen."); // positive reserves close-paren col
+    try expectFmt(" 1,235", .{ .num = 1235 }, "negparen."); // (1,235) does not fit → COMMA6. (SAS 9.4)
     try expectFmt("  (12)", .{ .num = -12 }, "negparen.");
     try expectFmt(" 1.235", .{ .num = 1235 }, "commax."); // COMMAX default w=6
     try expectFmt("     .", .{ .num = std.math.nan(f64) }, "comma."); // missing right-justified
     // explicit widths are byte-identical (untouched by the default)
-    try expectFmt("    7.5%", .{ .num = 0.075 }, "percent8.1");
+    try expectFmt("   7.5% ", .{ .num = 0.075 }, "percent8.1");
     try expectFmt("  1,234.50", .{ .num = 1234.5 }, "comma10.2");
-    // too wide for 6 → the normal fit ladder, never overflow
-    try expectFmt("******", .{ .num = 12345678 }, "negparen.");
+    // too wide for the parens → COMMA6., never overflow (SAS 9.4: 1.23E7)
+    try expectFmt("1.23E7", .{ .num = 12345678 }, "negparen.");
 }
 
 test "parseSpec pieces" {
@@ -5673,16 +6330,23 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt(" 76", .{ .num = 19434 }, "julday3."); // Language Reference: Concepts p.146
     try expectFmt("2020186", .{ .num = 22100 }, "pdjulian7."); // yyyyddd, JULIAN twin
     try expectFmt("MCCXXXIV", .{ .num = 1234 }, "roman8.");
-    try expectFmt("  MCML", .{ .num = 1950 }, "roman6.");
-    try expectFmt("     0", .{ .num = 0 }, "roman."); // non-positive → Arabic
-    try expectFmt(" -3", .{ .num = -3.9 }, "roman3."); // truncated, negative → Arabic
-    try expectFmt("two thousand one hundred five", .{ .num = 2105 }, "words."); // p.680
-    try expectFmt("one thousand two hundred thirty-four", .{ .num = 1234 }, "words.");
-    try expectFmt("minus two point five", .{ .num = -2.5 }, "words.");
-    try expectFmt("zero", .{ .num = 0 }, "words.");
-    try expectFmt("four hundred thousan", .{ .num = 400501 }, "words20."); // truncated, left-justified
+    // Left-justified; zero is 0, a negative value `-` + numeral (SAS 9.4 runs).
+    try expectFmt("MCML  ", .{ .num = 1950 }, "roman6.");
+    try expectFmt("0     ", .{ .num = 0 }, "roman.");
+    try expectFmt("-V    ", .{ .num = -5 }, "roman.");
+    try expectFmt("***", .{ .num = -3.9 }, "roman3."); // -III does not fit
+    // WORDS (SAS 9.4 runs): default width 10, an over-long value keeps w-1
+    // characters plus `*`, a fraction is truncated hundredths.
+    try expectFmt("two thousand one hundred five", .{ .num = 2105 }, "words29."); // p.680
+    try expectFmt("one thousand two hundred thirty-four    ", .{ .num = 1234 }, "words40.");
+    try expectFmt("one thous*", .{ .num = 1234 }, "words.");
+    try expectFmt("minus two and fifty hundredths", .{ .num = -2.5 }, "words30.");
+    try expectFmt("one and ninety-nine hundredths", .{ .num = 1.999 }, "words30.");
+    try expectFmt("ten and ten hundredths", .{ .num = 10.1 }, "words22.");
+    try expectFmt("zero      ", .{ .num = 0 }, "words.");
+    try expectFmt("four hundred thousa*", .{ .num = 400501 }, "words20."); // truncated, left-justified
     try expectFmt("17MAR13:12:00:00 AM", .{ .num = 1679097600 }, "dateampm."); // Language Reference: Concepts p.150
-    try expectFmt("    04JUL20:02:05:06 PM", .{ .num = 1909490706 }, "dateampm23.");
+    try expectFmt("  04JUL2020:02:05:06 PM", .{ .num = 1909490706 }, "dateampm23."); // w22+: 4-digit year
     try expectFmt("  323", .{ .num = 19434 }, "mmss."); // minutes only when mm:ss can't fit (Language Reference: Concepts)
     try expectFmt("61:01", .{ .num = 3661 }, "mmss5.");
     try expectFmt("  845:06", .{ .num = 50706 }, "mmss8.");
@@ -5697,6 +6361,14 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt("14:05:06", .{ .num = 50706 }, "nltime.");
     try expectFmt(" $1,234.00", .{ .num = 1234 }, "nlmny10.");
     try expectFmt("                  .", .{ .num = std.math.nan(f64) }, "dateampm."); // missing, padded to 19
+}
+
+test "BUG-printsumby: a special missing under Ew. writes its letter" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("         B", try apply(a, Value.specialMissing('B'), "e10."));
+    try std.testing.expectEqualStrings("         .", try apply(a, Value.missing, "e10."));
 }
 
 test "special missing renders as its letter (G-specialmiss)" {
@@ -5964,7 +6636,7 @@ test "PVALUE displays finite probabilities and strict lower bounds at SAS precis
     }
     try std.testing.expectEqualStrings("  <.0001", try apply(a, .{ .num = 1e-42 }, "PVALUE8.4"));
     try std.testing.expectEqualStrings("0.1000", try apply(a, .{ .num = 0.1 }, "PVALUE."));
-    try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3."));
+    try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3.1"));
     try std.testing.expectEqualStrings(" .    ", try apply(a, Value.missing, "PVALUE6.4")); // GAP-missingalign
     try std.testing.expectEqualStrings("   _    ", try apply(a, Value.specialMissing('_'), "PVALUE8.4")); // at the decimal point (GAP-missingalign; SAS: put a pvalue6.4 is ` A    `)
     try std.testing.expectEqualStrings(" A    ", try apply(a, Value.specialMissing('A'), "PVALUE6.4")); // at the decimal point (GAP-missingalign)
@@ -6192,6 +6864,48 @@ test "PICTURE truncates the scaled value by default; rounding is opt-in (BUG-pic
     try t.expectEqualStrings("  12.5", try apply(a, .{ .num = 12.5 }, "p.")); // exact .5 unaffected
 }
 
+test "PICTURE takes the integer part of the scaled value with a 1E-7 fuzz (BUG-picturefuzz)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // SAS 9.4: a scaled value within 1E-7 below an integer is that integer —
+    // absolute, after MULT=, independent of the format's FUZZ= option.
+    const q = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "9.99" }};
+    const i = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "999999999999" }};
+    const m = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "999999", .mult = 0.001 }};
+    const r = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "999999999999", .round = true }};
+    const cat = [_]UserFmt{
+        .{ .name = "pq", .is_char = false, .is_picture = true, .entries = &q },
+        .{ .name = "pz", .is_char = false, .is_picture = true, .fuzz = 0, .entries = &q },
+        .{ .name = "pi", .is_char = false, .is_picture = true, .entries = &i },
+        .{ .name = "pm", .is_char = false, .is_picture = true, .entries = &m },
+        .{ .name = "pr", .is_char = false, .is_picture = true, .entries = &r },
+    };
+    setUserFormats(&cat);
+    defer clearUserFormats();
+    // Runtime f64 arithmetic, as SAS computes it (a comptime `0.3 - 1e-13`
+    // folds at higher precision).
+    const rt = struct {
+        fn f(x: f64) f64 {
+            var y = x;
+            _ = &y;
+            return y;
+        }
+    }.f;
+    try t.expectEqualStrings("0.30", try apply(a, .{ .num = rt(0.3) - rt(1e-13) }, "pq."));
+    try t.expectEqualStrings("0.30", try apply(a, .{ .num = rt(0.3) - rt(1e-10) }, "pz.")); // FUZZ=0 too
+    try t.expectEqualStrings("0.29", try apply(a, .{ .num = rt(0.3) - rt(1e-9) }, "pq.")); // 29.9999999 scaled: 1E-7+ below
+    try t.expectEqualStrings("0.07", try apply(a, .{ .num = rt(0.07) - rt(1e-9) }, "pq."));
+    try t.expectEqualStrings("000000000007", try apply(a, .{ .num = rt(7) - rt(1e-7) }, "pi."));
+    try t.expectEqualStrings("000000000006", try apply(a, .{ .num = rt(7) - rt(1.05e-7) }, "pi."));
+    try t.expectEqualStrings("000123456789", try apply(a, .{ .num = rt(123456789) - rt(1e-7) }, "pi."));
+    try t.expectEqualStrings("000007", try apply(a, .{ .num = rt(7000) - rt(1e-4) }, "pm.")); // 7 - 1E-7 after MULT
+    try t.expectEqualStrings("000006", try apply(a, .{ .num = rt(7000) - rt(2e-4) }, "pm."));
+    try t.expectEqualStrings("000000000001", try apply(a, .{ .num = rt(0.5) - rt(1e-7) }, "pr.")); // (round) too
+    try t.expectEqualStrings("000000000000", try apply(a, .{ .num = rt(0.5) - rt(2e-7) }, "pr."));
+}
+
 test "PICTURE (round) rounds the scaled value to the last selector (GAP-pictureround)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -6233,6 +6947,48 @@ test "PICTURE digit selectors: `0` suppresses leading zeros, nonzero zero-fills 
     try t.expectEqualStrings(" 700", try apply(a, .{ .num = 700 }, "pz."));
     try t.expectEqualStrings("0007", try apply(a, .{ .num = 7 }, "pn."));
     try t.expectEqualStrings("0700", try apply(a, .{ .num = 700 }, "pn."));
+}
+
+test "PICTURE prefix hugs the first significant digit and right-aligns in the width (BUG-pictureprefix)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // SAS 9.4 runs: '009.9%' prefix '-' mult=1000 with a width-7 sibling range
+    // → -0.5 renders " -50.0%" (was "- 50.0%"); '099,999' prefix '$' → 5 is
+    // "$00,005"; '0009' prefix 'USD ' at width 6 → "D 1234" (prefix cut);
+    // 0 under '000,000' is blank; '009.99' drops digits past its selectors
+    // before suppressing (1E9×100 → " $0.00").
+    const pct = [_]UserFmtEntry{
+        .{ .lo = -std.math.inf(f64), .hi = 0, .hi_excl = true, .label = "009.9%", .prefix = "-", .mult = 1000 },
+        .{ .lo = 0, .hi = std.math.inf(f64), .label = "009.99%" },
+    };
+    const cp = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "099,999", .prefix = "$" }};
+    const usd = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "0009", .prefix = "USD " }};
+    const z = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "000,000", .prefix = "$" }};
+    const dp = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "009.99", .prefix = "$" }};
+    const cat = [_]UserFmt{
+        .{ .name = "pct", .is_char = false, .is_picture = true, .entries = &pct },
+        .{ .name = "cpic", .is_char = false, .is_picture = true, .entries = &cp },
+        .{ .name = "usd", .is_char = false, .is_picture = true, .entries = &usd },
+        .{ .name = "z", .is_char = false, .is_picture = true, .entries = &z },
+        .{ .name = "dpic", .is_char = false, .is_picture = true, .entries = &dp },
+    };
+    setUserFormats(&cat);
+    defer clearUserFormats();
+    try t.expectEqualStrings(" -50.0%", try apply(a, .{ .num = -0.5 }, "pct."));
+    try t.expectEqualStrings("   -50.0%", try apply(a, .{ .num = -0.5 }, "pct9."));
+    try t.expectEqualStrings("$00,005", try apply(a, .{ .num = 5 }, "cpic."));
+    try t.expectEqualStrings("   USD 5", try apply(a, .{ .num = 5 }, "usd.")); // DEFAULT 4+4: prefix > 2 chars
+    try t.expectEqualStrings("D 1234", try apply(a, .{ .num = 1234 }, "usd6."));
+    try t.expectEqualStrings("       ", try apply(a, .{ .num = 0 }, "z."));
+    try t.expectEqualStrings(" $0.00", try apply(a, .{ .num = 1e9 }, "dpic."));
+    // 1E16 or more after MULT: SAS's E-notation form is a loud gap, asterisks.
+    g_fmt_error = false;
+    try t.expectEqualStrings("******", try apply(a, .{ .num = 1e15 }, "dpic."));
+    try t.expect(formatErrored());
+    g_fmt_error = false;
+    diag.resetGap();
 }
 
 test "format/informat width beyond the SAS cap fails loud + clamps (BUG-fmtwidthunbounded)" {
@@ -6453,12 +7209,78 @@ test "DT-prefixed formats write the date part of a datetime (GAP-dtformats)" {
     try expectFmt("01JAN20", dt, "dtdate7."); // width variant → 2-digit year
     try expectFmt("JAN2020", dt, "dtmonyy7.");
     try expectFmt("2020", dt, "dtyear4.");
-    try expectFmt("Wednesday, 1 January 2020", dt, "dtwkdatx."); // WEEKDATX: non-padded day
+    try expectFmt("    Wednesday, 1 January 2020", dt, "dtwkdatx."); // default w 29, right-justified
     // a missing datetime renders "." (right-justified) like every date format, no fail-loud
     g_fmt_error = false;
     g_nofmterr = false;
     try expectFmt("        .", Value.missing, "dtdate9.");
     try t.expect(!formatErrored());
+}
+
+test "BUG-fmtfuzz: VALUE ranges match within FUZZ (default 1E-12), SAS's binary-search order" {
+    const dec = [_]UserFmtEntry{.{ .lo = 0.3, .hi = 0.3, .label = "x3" }};
+    const lvl = [_]UserFmtEntry{ // given unsorted: the index sorts
+        .{ .lo = 2, .hi = 2, .label = "B" },
+        .{ .lo = 1, .hi = 1, .label = "A" },
+        .{ .lo = 3, .hi = 3, .label = "C" },
+    };
+    const oct = [_]UserFmtEntry{
+        .{ .lo = 1, .hi = 1, .label = "A" },     .{ .lo = 1.1, .hi = 1.1, .label = "B" },
+        .{ .lo = 1.2, .hi = 1.2, .label = "C" }, .{ .lo = 1.3, .hi = 1.3, .label = "D" },
+        .{ .lo = 1.4, .hi = 1.4, .label = "E" }, .{ .lo = 1.5, .hi = 1.5, .label = "F" },
+        .{ .lo = 1.6, .hi = 1.6, .label = "G" }, .{ .lo = 1.7, .hi = 1.7, .label = "H" },
+    };
+    const exa = [_]UserFmtEntry{
+        .{ .lo = 0, .hi = 1, .hi_excl = true, .label = "a" },
+        .{ .lo = 1, .hi = 2, .label = "b" },
+    };
+    const ovl = [_]UserFmtEntry{ // overlapping (CNTLIN shape) → linear, still fuzzed
+        .{ .lo = 0, .hi = 5, .label = "lo" },
+        .{ .lo = 3, .hi = 9, .label = "hi" },
+    };
+    const chr = [_]UserFmtEntry{.{ .skey = "a", .label = "x" }};
+    const cat = [_]UserFmt{
+        .{ .name = "dec", .is_char = false, .entries = &dec },
+        .{ .name = "decz", .is_char = false, .fuzz = 0, .entries = &dec },
+        .{ .name = "lvl", .is_char = false, .fuzz = 0.2, .entries = &lvl },
+        .{ .name = "oct", .is_char = false, .fuzz = 0.2, .entries = &oct },
+        .{ .name = "exa", .is_char = false, .entries = &exa },
+        .{ .name = "ovl", .is_char = false, .entries = &ovl },
+        .{ .name = "chr", .is_char = true, .fuzz = 1, .entries = &chr },
+        .{ .name = "pic", .is_char = false, .is_picture = true, .fuzz = 0.2, .entries = &exa },
+    };
+    setUserFormats(&cat);
+    defer clearUserFormats();
+    const L = struct {
+        fn l(x: f64, name: []const u8) ?[]const u8 {
+            return if (lookupUserFmt(.{ .num = x }, .{ .name = name })) |e| e.label else null;
+        }
+    }.l;
+    var tenth: f64 = 0.1; // runtime: a comptime 0.1 + 0.2 folds to exactly 0.3
+    _ = &tenth;
+    const sum = tenth + 0.2; // 0.30000000000000004
+    try t.expect(sum != 0.3);
+    try t.expectEqualStrings("x3", L(sum, "dec").?);
+    try t.expectEqualStrings("x3", L(0.3 + 9e-13, "dec").?);
+    try t.expect(L(0.3 + 1.1e-12, "dec") == null);
+    try t.expect(L(sum, "decz") == null); // FUZZ=0 is exact
+    try t.expectEqualStrings("B", L(2.2, "lvl").?); // 2+0.2 in floating point
+    try t.expect(L(2.25, "lvl") == null);
+    // closed-interval bsearch probe order, not nearest / exact
+    try t.expectEqualStrings("F", L(1.55, "oct").?);
+    try t.expectEqualStrings("F", L(1.7, "oct").?);
+    try t.expectEqualStrings("D", L(1.45, "oct").?);
+    try t.expectEqualStrings("H", L(1.9, "oct").?);
+    try t.expectEqualStrings("A", L(0.8, "oct").?);
+    // `<` removes only the exact endpoint
+    try t.expectEqualStrings("b", L(1, "exa").?);
+    try t.expectEqualStrings("a", L(1 + 1e-13, "exa").?);
+    try t.expectEqualStrings("lo", L(5 + 1e-13, "ovl").?);
+    // character keys never fuzz
+    try t.expect(lookupUserFmt(.{ .str = "b" }, .{ .name = "chr", .is_char = true }) == null);
+    // PICTURE range selection shares the fuzzed lookup
+    try t.expectEqualStrings("a", pictureEntryFor(.{ .num = -0.15 }, .{ .name = "pic" }).?.e.label);
+    try t.expectEqualStrings("b", pictureEntryFor(.{ .num = 1 }, .{ .name = "pic" }).?.e.label);
 }
 
 test "PERF-fmtscan: definition-time index equals the linear scan (discrete, first-match, range fallback)" {
@@ -6485,8 +7307,9 @@ test "PERF-fmtscan: definition-time index equals the linear scan (discrete, firs
     setUserFormats(&cat);
     defer clearUserFormats();
 
-    // discrete numeric → indexed; first-match on the duplicate; miss & missing → OTHER
-    try t.expect(fmt_index[0].indexed);
+    // duplicate numeric key (CNTLIN-only shape) → overlap → linear scan; first-match
+    // on the duplicate; miss & missing → OTHER
+    try t.expect(!fmt_index[0].indexed);
     try t.expectEqualStrings("one", lookupUserFmt(.{ .num = 1 }, .{ .name = "nf" }).?.label);
     try t.expectEqualStrings("two", lookupUserFmt(.{ .num = 2 }, .{ .name = "nf" }).?.label);
     try t.expectEqualStrings("other-n", lookupUserFmt(.{ .num = 9 }, .{ .name = "nf" }).?.label);
@@ -6498,9 +7321,75 @@ test "PERF-fmtscan: definition-time index equals the linear scan (discrete, firs
     try t.expectEqualStrings("Beta", lookupUserFmt(.{ .str = "B" }, .{ .name = "cf", .is_char = true }).?.label);
     try t.expectEqualStrings("other-c", lookupUserFmt(.{ .str = "Z" }, .{ .name = "cf", .is_char = true }).?.label);
 
-    // range format → NOT indexed; linear fallback still resolves the ranges; no OTHER → null
-    try t.expect(!fmt_index[2].indexed);
+    // non-overlapping range format → the sorted binary-search index; no OTHER → null
+    try t.expect(fmt_index[2].indexed);
     try t.expectEqualStrings("Fail", lookupUserFmt(.{ .num = 30 }, .{ .name = "gf" }).?.label);
     try t.expectEqualStrings("Pass", lookupUserFmt(.{ .num = 75 }, .{ .name = "gf" }).?.label);
     try t.expect(lookupUserFmt(.{ .num = 200 }, .{ .name = "gf" }) == null);
+}
+
+test "BUG-bestwidthless: width-less numeric formats render at the SAS default width" {
+    // Each arm is a SAS 9.4 PUT-statement measurement.
+    try expectFmt("   1234.5678", .{ .num = 1234.5678 }, "best.");
+    try expectFmt("        1E15", .{ .num = 1e15 }, "best.");
+    try expectFmt("           .", Value.missing, "best.");
+    try expectFmt(" 1,235", .{ .num = 1234.5678 }, "nlnum.");
+    try expectFmt("1.23E6", .{ .num = 1234567 }, "nlnum.");
+    try expectFmt("00000111", .{ .num = 7 }, "binary.");
+    try expectFmt("00101100", .{ .num = 300 }, "binary.");
+    // ROMAN: left-justified, asterisks when the numeral is wider than w.
+    try expectFmt("VII   ", .{ .num = 7 }, "roman.");
+    try expectFmt("III   ", .{ .num = 3.7 }, "roman.");
+    try expectFmt("******", .{ .num = 1999 }, "roman.");
+    try expectFmt("MCMXCIX   ", .{ .num = 1999 }, "roman10.");
+    try expectFmt("0     ", .{ .num = 0 }, "roman.");
+    // MMSS rounds the seconds to d decimals.
+    try expectFmt("62:06", .{ .num = 3725.5 }, "mmss.");
+    try expectFmt(" 1:00", .{ .num = 59.5 }, "mmss.");
+    try expectFmt("60:00", .{ .num = 3599.6 }, "mmss.");
+    try expectFmt(" 62:05.5", .{ .num = 3725.5 }, "mmss8.1");
+    // NEGPAREN: COMMAw.d for either sign when the parenthesized form does not fit.
+    try expectFmt(" 1,235", .{ .num = 1234.5678 }, "negparen.");
+    try expectFmt("-1,235", .{ .num = -1234.5 }, "negparen.");
+    try expectFmt(" 1,235 ", .{ .num = 1234.5678 }, "negparen7.");
+    try expectFmt("(1,235)", .{ .num = -1234.5 }, "negparen7.");
+    try expectFmt("-1,234.50", .{ .num = -1234.5 }, "negparen9.2");
+    try expectFmt("    5 ", .{ .num = 5 }, "negparen.");
+    try expectFmt("1.23E7", .{ .num = 12345678 }, "negparen6.");
+    // PERCENTN, NUMX, SSN.
+    try expectFmt("  25% ", .{ .num = 0.25 }, "percentn.");
+    try expectFmt(" -25% ", .{ .num = -0.25 }, "percentn.");
+    try expectFmt("-12.34% ", .{ .num = -0.1234 }, "percentn8.2");
+    try expectFmt("-12.3% ", .{ .num = -0.1234 }, "percentn7.2");
+    try expectFmt(" *% ", .{ .num = 0.1234 }, "percentn4.");
+    try expectFmt(" 1E3% ", .{ .num = 12.5 }, "percentn.");
+    try expectFmt("        1235", .{ .num = 1234.5678 }, "numx.");
+    try expectFmt("   1234,57", .{ .num = 1234.5678 }, "numx10.2");
+    try expectFmt("    -1,5", .{ .num = -1.5 }, "numx8.1");
+    try expectFmt("123-45-6789", .{ .num = 123456789 }, "ssn.");
+    try expectFmt("000-00-0012", .{ .num = 12.7 }, "ssn11.");
+    try expectFmt("...-..-....", .{ .num = 1234567890 }, "ssn.");
+    try expectFmt("...-..-....", .{ .num = -5 }, "ssn.");
+}
+
+test "BUG-bestwidthless: a width outside the format's range is a loud ERROR" {
+    // SAS 9.4 rejects each of these at compile time (ERROR 29-185 / 156-185).
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    g_nofmterr = false;
+    for ([_][]const u8{ "percent3.", "percentn3.", "e6.", "dollar1.", "roman1.", "words4.", "fract3.", "date4.", "date12.", "yymmdd11.", "monyy8.", "julian4.", "time1.", "datetime6.", "dtdate10.", "dtyear5.", "weekdate2.", "qtrr2.", "nldate9.", "ssn10.", "pvalue3.", "pvalue4." }) |spec| {
+        g_fmt_error = false;
+        g_test_last_err = "";
+        _ = try apply(a, .{ .num = 1 }, spec);
+        try t.expect(formatErrored());
+        try t.expect(std.mem.indexOf(u8, g_test_last_err, spec) != null);
+    }
+    // The smallest valid widths stay clean.
+    for ([_][]const u8{ "percent4.", "e7.", "dollar2.", "roman2.", "words5.", "date5.", "date11.", "yymmdd10.", "monyy7.", "datetime7.", "dtyear4.", "nldate10.", "ssn11.", "pvalue5." }) |spec| {
+        g_fmt_error = false;
+        _ = try apply(a, .{ .num = 1 }, spec);
+        try t.expect(!formatErrored());
+    }
+    g_fmt_error = false;
 }

@@ -1,0 +1,7 @@
+str outside x=abc
+nrstr outside x=abc
+quote outside x=abc
+nrquote outside x=abc
+unquote outside x=abc
+inside x='abc' y=ait'sb 5 eq
+rc 0 0 0 0 1012 1012 1012 1012 1012 0

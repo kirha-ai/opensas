@@ -5,8 +5,8 @@
    the bare word "readonly" anywhere, hiding the typo while binding read-write).
    POSITIVE CONTROL, the important half: honoured options (ACCESS=TEMP binds
    read-write; ACCESS=READONLY still reads fine) and the legitimately-inert
-   piles (COMPRESS=/REUSE= — on-disk storage properties; LRECL=/TERMSTR=/
-   RECFM=V — the full-line reader observes none of them) must keep binding,
+   piles (COMPRESS=/REUSE= — on-disk storage properties; TERMSTR=/RECFM=V —
+   the line reader observes neither; LRECL=32767 is the default) must keep binding,
    registering, and READING at exit 0. The loud arms (bogusopt=, acces=,
    access=bogus, lrelc=, recfm=f) are pinned by the captured-diagnostics test
    in src/main.zig — never a real aborting process. */

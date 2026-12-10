@@ -1,0 +1,5 @@
+x '%mend' y
+x "%mend" y
+m3 ran
+[abc] ['a,b']
+[x] ['a,b']

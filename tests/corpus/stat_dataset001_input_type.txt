@@ -1,9 +1,10 @@
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
-           N            Mean
-     -----------------------
-           6       3.5000000
-     -----------------------
+                                                       Analysis Variable : x
+
+                                                         N            Mean
+                                                         -----------------
+                                                         6       3.5000000
+                                                         -----------------
 override=COV nobs=6 member=(blank)

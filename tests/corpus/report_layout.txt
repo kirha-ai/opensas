@@ -1,0 +1,82 @@
+                      c
+                      o
+                      d      Value
+  grp   longname      e      Label          w       x
+  a     abcdefghijkl  X          1         10     1.3
+  a     xy            Y          2         20     2.5
+  b     z             Z          3  1.23457E9     3.8
+  A
+  very
+  long
+  head    Another
+  er         long
+  for     numeric
+  grp      header
+  a             1
+  a             2
+  b             3
+              Val
+               ue
+        long  Lab
+  grp   name   el             w
+  a     abcd    1            10
+  a     xy      2            20
+  b     z       3    1234567890
+                  Value
+     grp          Label        w
+     a                1       10
+     a                2       20
+     b                31.23457E9
+            Value
+  grp       Label
+  ---------------
+
+  a             1
+  a             2
+  b             3
+          Value
+grp       Label
+---------------
+a             1
+a             2
+b             3
+  A/B
+  C       Top/Mid
+
+  a             1
+  a             2
+  b             3
+            Value
+            Label
+  a             1
+  a             2
+  b             3
+  -----Span------            Two
+            Value      Inner
+  grp       Label          w  longname
+  a             1         10  abcdefghijkl
+  a             2         20  xy
+  b             3  1.23457E9  z
+                T
+                U
+  S         Value        Wide
+  grp       Label          w       x
+  a             1         10     1.3
+  a             2         20     2.5
+  b             3  1.23457E9     3.8
+  _______S_______
+            Value  ====E====
+  grp       Label          w
+  a             1         10
+  a             2         20
+  b             3  1.23457E9
+            Value
+  grp       Label
+  a             3
+  b             3
+                6
+   Total line
+    at five     6
+ x           6y
+        6
+  a      b

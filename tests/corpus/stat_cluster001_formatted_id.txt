@@ -1,0 +1,28 @@
+
+The CLUSTER Procedure
+Average Linkage Cluster Analysis
+
+Root-Mean-Square Distance Between Observations    2.160247
+
+
+                             Cluster History
+  Number
+      of                                                 Norm RMS
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+       2    A               B                       2      0.4629       
+       1    CL2             C                       3      1.1802       
+
+The CLUSTER Procedure
+Single Linkage Cluster Analysis
+
+Mean Distance Between Observations           2
+
+
+                             Cluster History
+  Number                                                     Norm
+      of                                                  Minimum
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+       2    Alpha           Bravo                   2         0.5       
+       1    CL2             Charlie                 3           1       

@@ -1,5 +1,5 @@
 caught-pos
-a=[hello ]
+a=[  ]
 caught-len
 b=[ello ]
 caught-dom
