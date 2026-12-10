@@ -1012,7 +1012,19 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // zeros dropped) — not a fixed `w.d`. The generic engine treats it as
         // `w.` (d=0) and would round 36.2 → "36"; handle it here, right-justified.
         if (bestWidth(spec)) |w| return .{ .str = try bestFmt(ev.arena, toNum(v), w) };
-        return .{ .str = try format.apply(ev.arena, v, spec) };
+        const text = try format.apply(ev.arena, v, spec);
+        // The PUT function returns a ROMAN or NLDATE result without the
+        // trailing blanks of its left-justified field, while PUTN and the PUT
+        // statement keep them (SAS 9.4: lengthc(put(7,roman6.)) is 3,
+        // lengthc(putn(7,'roman6.')) 6; BUG-bestwidthless).
+        if (eqi(name, "put")) {
+            const sp = format.parseSpec(spec);
+            if (!sp.is_char and (eqi(sp.name, "roman") or eqi(sp.name, "nldate"))) {
+                const trimmed = std.mem.trimEnd(u8, text, " ");
+                return .{ .str = if (trimmed.len == 0) text[0..1] else trimmed };
+            }
+        }
+        return .{ .str = text };
     }
 
     // ── system / environment: correct in a base session with no options set

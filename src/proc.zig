@@ -13190,7 +13190,8 @@ test "PROC FORMAT nested-format label =[fmtname] renders via the named format (B
     try t.expectEqualStrings("big", try format.apply(a, numV(150), "bnest."));
     try t.expectEqualStrings("neg", try format.apply(a, numV(-3), "nbr.")); // negative range
     try t.expectEqualStrings("zero", try format.apply(a, numV(0), "nbr."));
-    try t.expectEqualStrings("42.5", try format.apply(a, numV(42.5), "nbr.")); // [best.]
+    // [best.] is BEST12.: right-justified in 12 columns (SAS 9.4 run).
+    try t.expectEqualStrings("        42.5", try format.apply(a, numV(42.5), "nbr."));
 }
 
 test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overlap (BUG-fmtprocbatch)" {

@@ -5646,7 +5646,17 @@ fn flushLine(a: std.mem.Allocator, out: *std.ArrayList(u8), line: *std.ArrayList
 /// Render a cell: apply the column's `format` (F1) when it has one, else the
 /// compact default.
 fn fmtCell(a: std.mem.Allocator, v: sas.Value, fmt: ?[]const u8) ![]const u8 {
-    if (fmt) |spec| return sas.format.apply(a, v, spec);
+    if (fmt) |spec| {
+        const text = try sas.format.apply(a, v, spec);
+        // PROC PRINT sizes a width-less BEST. column to the values, not to
+        // BEST12.'s 12 columns (SAS 9.4: `format x best.;` of 1234.5678
+        // prints a 9-wide column, `best12.` a 12-wide one), so the padding
+        // a PUT statement writes is dropped here (BUG-bestwidthless).
+        const sp = sas.format.parseSpec(spec);
+        if (!sp.is_char and sp.w == 0 and std.ascii.eqlIgnoreCase(sp.name, "best"))
+            return std.mem.trimStart(u8, text, " ");
+        return text;
+    }
     return fmtValue(a, v);
 }
 

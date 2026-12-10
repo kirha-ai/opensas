@@ -461,6 +461,30 @@ fn builtinDefaultWidth(spec: Spec, src_len: ?usize, sql: bool) ?usize {
     return null;
 }
 
+/// The valid explicit width range of a numeric format, where opensas checks it
+/// centrally (SAS 9.4: a width outside it is ERROR 29-185 at compile time).
+/// Measured on SAS 9.4 for widths 1-12; the upper bound is the measured one
+/// where it lies in that span, else the global cap (checkWidth). Formats with
+/// their own range checks in the renderers are not listed.
+fn numWidthRange(name: []const u8) ?[2]usize {
+    const inf = std.math.maxInt(usize);
+    const table = .{
+        .{ 2, inf, .{ "dollar", "dollarx", "roman", "time", "tod", "hhmm", "mmss", "hour", "day", "year", "timeampm" } },
+        .{ 2, 10, .{ "yymmdd", "mmddyy", "ddmmyy" } },
+        .{ 2, 4, .{"dtyear"} },
+        .{ 3, inf, .{ "weekdate", "weekdatx", "worddate", "worddatx", "qtrr", "julday" } },
+        .{ 4, inf, .{ "percent", "percentn", "fract", "yyq", "yymmn" } },
+        .{ 5, inf, .{ "words", "wordf", "yymm", "mmyy" } },
+        .{ 5, 7, .{ "monyy", "julian", "dtmonyy" } },
+        .{ 5, 9, .{"dtdate"} },
+        .{ 5, 11, .{"date"} },
+        .{ 7, inf, .{ "e", "datetime", "dateampm" } },
+        .{ 10, inf, .{"nldate"} },
+    };
+    inline for (table) |row| inline for (row[2]) |n| if (eqi(name, n)) return .{ row[0], row[1] };
+    return null;
+}
+
 /// The width (and decimals) SAS ASSIGNS to a width-less numeric format, as
 /// the VFORMAT / VFORMATW / VFORMATD family reports it: `format x f.;`
 /// → VFORMAT `F1.`, `best.` → `BEST12.`, `d.` → `D12.3` (live SAS 9.4,
@@ -1926,6 +1950,14 @@ fn checkWidthRange(spec_text: []const u8, w: usize, lo: usize, hi: usize) void {
     if (w == 0 or (lo <= w and w <= hi)) return;
     if (g_nofmterr) return;
     g_fmt_error = true;
+    if (hi == std.math.maxInt(usize)) { // a minimum only (numWidthRange)
+        if (@import("builtin").is_test) {
+            g_test_last_err = std.fmt.bufPrint(&g_test_err_buf, "Width specified for format {s} is invalid (minimum {d}).", .{ spec_text, lo }) catch "invalid-format-width";
+        } else {
+            std.debug.print("ERROR: Width specified for format {s} is invalid (minimum {d}).\n", .{ spec_text, lo });
+        }
+        return;
+    }
     if (@import("builtin").is_test) {
         g_test_last_err = if (lo == hi)
             std.fmt.bufPrint(&g_test_err_buf, "Width specified for format {s} is invalid (must be {d}).", .{ spec_text, lo }) catch "invalid-format-width"
@@ -2020,6 +2052,10 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // a ~4 GB alloc (BUG-fmtwidthunbounded). After the user-format lookups so a
     // defined VALUE format's width-free label render is untouched.
     spec.w = checkWidth(spec_text, spec);
+    // BUG-bestwidthless: an explicit width outside a format's range is a
+    // compile error in SAS (`percent3.`: "ERROR 29-185: Width specified for
+    // format PERCENT is invalid."), not an asterisk fill.
+    if (!spec.is_char) if (numWidthRange(spec.name)) |r| checkWidthRange(spec_text, spec.w, r[0], r[1]);
     // GAP-fmtdefwidth-num: a named numeric format with NO explicit width renders
     // at its documented SAS DEFAULT width, right-justified into it (SAS 9.4
     // Formats Reference: COMMA/COMMAX/DOLLAR/DOLLARX/NEGPAREN/PERCENT all default
@@ -2028,17 +2064,19 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // carry their own defaults; NLNUM/Z keep prior behavior (unverified default).
     if (spec.w == 0 and (eqi(spec.name, "comma") or eqi(spec.name, "commax") or
         eqi(spec.name, "dollar") or eqi(spec.name, "dollarx") or
-        eqi(spec.name, "negparen") or eqi(spec.name, "percent") or
+        eqi(spec.name, "negparen") or eqi(spec.name, "percent") or eqi(spec.name, "percentn") or
         // GAP-fmtwrite-unimpl: EURO/EUROX (pp.215/218, Default 6) and the
         // locale-invariant NLPCTI/NLPCTN (pp.417/418, Default 6).
         eqi(spec.name, "euro") or eqi(spec.name, "eurox") or
-        eqi(spec.name, "nlpcti") or eqi(spec.name, "nlpctn"))) spec.w = 6;
+        eqi(spec.name, "nlpcti") or eqi(spec.name, "nlpctn") or
+        // NLNUM. is NLNUM6. (SAS 9.4: `put 1234567 nlnum.` is `1.23E6`).
+        eqi(spec.name, "nlnum"))) spec.w = 6;
     // Width-less F/Z/E/HEX/WORDS render at their SAS defaults too (SAS 9.4 runs:
     // `put(1.5,f.)` and `put(1.5,z.)` are `2` — width 1, so `put(12,f.)` is `*`;
     // `put(1.5,e.)` is `1.50000E+00`; `put(1.5,hex.)` is `00000001`;
     // `put(1234,words.)` is `one thous*`). $HEX keeps twice the value length.
     if (spec.w == 0 and !spec.is_char) {
-        if (eqi(spec.name, "f") or eqi(spec.name, "z")) spec.w = 1 else if (eqi(spec.name, "e")) spec.w = 12 else if (eqi(spec.name, "hex")) spec.w = 8 else if (eqi(spec.name, "words") or eqi(spec.name, "wordf")) spec.w = 10 else if (eqi(spec.name, "octal")) spec.w = 3;
+        if (eqi(spec.name, "f") or eqi(spec.name, "z")) spec.w = 1 else if (eqi(spec.name, "e")) spec.w = 12 else if (eqi(spec.name, "hex")) spec.w = 8 else if (eqi(spec.name, "words") or eqi(spec.name, "wordf")) spec.w = 10 else if (eqi(spec.name, "octal")) spec.w = 3 else if (eqi(spec.name, "binary")) spec.w = 8;
     }
     // BUG-fmtdefwidth-date: the width-less DATE formats do the same — render at
     // the documented DEFAULT width (MONYY/JULIAN 5 ⇒ 2-digit year: `put x monyy.`
@@ -2276,7 +2314,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "julday")) return renderJulday(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "pdjulian")) return renderJulian(arena, valToNum(v), spec.w); // yyyyddd, JULIAN twin
     if (eqi(spec.name, "dateampm")) return renderDateAmpm(arena, valToNum(v), spec.w, spec.d);
-    if (eqi(spec.name, "mmss")) return renderMmss(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "mmss")) return renderMmss(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "roman")) return renderRoman(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "words")) return renderWords(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "wordf")) return renderWordsOrF(arena, valToNum(v), spec.w, true);
@@ -2311,7 +2349,14 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         checkWidthRange(spec_text, w, 3, 32);
         if (w < 3) return stars(arena, w);
         const explicit_d = std.mem.indexOfScalar(u8, spec_text, '.') orelse spec_text.len;
-        const d = if (explicit_d + 1 < spec_text.len) spec.d else @min(4, w - 2);
+        const has_d = explicit_d + 1 < spec_text.len;
+        // A width-less decimal is 4, and must be less than the width: SAS
+        // 9.4 rejects `pvalue3.`/`pvalue4.` (ERROR 156-185).
+        if (!has_d and w <= 4) {
+            checkDecimalRangeMin(spec_text, 4, 1, w - 1);
+            return stars(arena, w);
+        }
+        const d = if (has_d) spec.d else @min(4, w - 2);
         if (d == 0 or d > @min(30, w - 1)) {
             checkDecimalRangeMin(spec_text, d, 1, @min(30, w - 1));
             return stars(arena, w);
@@ -2342,21 +2387,21 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         return renderNum(arena, x, w, d, false, false, false);
     }
     if (eqi(spec.name, "percent"))
-        return renderPercent(arena, valToNum(v), spec.w, spec.d);
+        return renderPercentN(arena, valToNum(v), spec.w, spec.d, false);
     if (eqi(spec.name, "e"))
         return renderE(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "best")) {
         // BESTw. shows the value to the most digits that fit in w columns (keeping
-        // decimals when they fit), then right-justifies. No width → the BEST12.
-        // value, unpadded (the default list-output path).
+        // decimals when they fit), then right-justifies. No width is BEST12.:
+        // right-justified in 12 columns too (SAS 9.4: `put x best.;` of
+        // 1234.5678 writes `   1234.5678`; BUG-bestwidthless).
         const w = if (spec.w > 0) spec.w else 12;
         const bx = valToNum(v);
-        // OPTIONS MISSING= applies under an explicit BESTw. too (SAS:
-        // missing='*' gives `       *` for `put m best8.`).
-        if (spec.w > 0 and std.math.isNan(bx) and Value.missingChar(bx) == '.')
-            return justRight(arena, try arena.dupe(u8, &[_]u8{@import("io.zig").global_missing}), spec.w);
-        const s = try bestNumW(arena, bx, w);
-        return if (spec.w > 0) justRight(arena, s, spec.w) else s;
+        // OPTIONS MISSING= applies under BESTw. too (SAS: missing='*' gives
+        // `       *` for `put m best8.`).
+        if (std.math.isNan(bx) and Value.missingChar(bx) == '.')
+            return justRight(arena, try arena.dupe(u8, &[_]u8{@import("io.zig").global_missing}), w);
+        return justRight(arena, try bestNumW(arena, bx, w), w);
     }
     // NLNUM (en_US locale numeric) groups like COMMA (BUG-fmtxnlneg).
     if (eqi(spec.name, "nlnum"))
@@ -2412,6 +2457,10 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
             break :blk justRight(arena, try bestNumW(arena, x, w), w);
         },
     };
+    // PERCENTNw.d, NUMXw.d and SSNw. (BUG-bestwidthless; SAS 9.4 runs).
+    if (eqi(spec.name, "percentn")) return renderPercentN(arena, valToNum(v), spec.w, spec.d, true);
+    if (eqi(spec.name, "numx")) return renderNumx(arena, valToNum(v), if (spec.w == 0) 12 else spec.w, spec.d);
+    if (eqi(spec.name, "ssn")) return renderSsn(arena, valToNum(v), spec_text, spec.w);
     // An unrecognized/unsupported format name — fail loud (BUG-unknownfmtsilent),
     // then render a plain fallback so the remaining output still lands.
     reportUnknownFormat(spec.name, false);
@@ -2773,7 +2822,11 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
 /// field fits like `w.d`: decimals drop first (`percent6.1` → `  26% `), then
 /// the E form (`percent6.` of 12.3456 → ` 1E3% `), then asterisks (`percent4.`
 /// of 1 → ` *% `) — live SAS 9.4 (BUG-substrpadded).
-fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
+///
+/// PERCENTNw.d (`minus`) lays out the same field but writes a minus sign
+/// right before the number and blanks both paren slots (SAS 9.4:
+/// `percentn.` of -0.25 is ` -25% `, `percentn5.` `-25% `).
+fn renderPercentN(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, minus: bool) Error![]const u8 {
     if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 2);
     const scaled = x * 100.0;
     const neg = scaled < 0;
@@ -2793,11 +2846,38 @@ fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error!
     // BEST fallback (`percent6.2` of 123.456 → ` 1E4% `), then asterisks.
     const inner = try renderNum(arena, @abs(scaled), inner_w, @min(d_in, 15), false, false, false);
     const out = try arena.alloc(u8, w);
-    out[0] = if (neg) '(' else ' ';
+    out[0] = if (neg and !minus) '(' else ' ';
     @memcpy(out[1 .. 1 + inner_w], inner);
     out[w - 2] = '%';
-    out[w - 1] = if (neg) ')' else ' ';
+    out[w - 1] = if (neg and !minus) ')' else ' ';
+    if (neg and minus) {
+        var k: usize = 1;
+        while (k < 1 + inner_w and out[k] == ' ') k += 1;
+        out[k - 1] = '-';
+    }
     return out;
+}
+
+/// NUMXw.d — the w.d field with a comma as the decimal separator (SAS 9.4:
+/// `numx10.2` of 1234.5678 is `   1234,57`, `numx.` is NUMX12.).
+fn renderNumx(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
+    const s = try renderNum(arena, x, w, d, false, false, false);
+    if (std.mem.indexOfScalar(u8, s, '.') == null or std.math.isNan(x)) return s;
+    const m = try arena.dupe(u8, s);
+    for (m) |*c| if (c.* == '.') {
+        c.* = ',';
+    };
+    return m;
+}
+
+/// SSNw. — a nine-digit integer as `ddd-dd-dddd`, zero-padded, fraction
+/// truncated; a value that is missing, negative or over nine digits writes
+/// `...-..-....` (SAS 9.4 runs). The width must be 11 (ERROR 29-185 else).
+fn renderSsn(arena: std.mem.Allocator, x: f64, spec_text: []const u8, w: usize) Error![]const u8 {
+    checkWidthRange(spec_text, w, 11, 11);
+    if (std.math.isNan(x) or x < 0 or x >= 1e9) return arena.dupe(u8, "...-..-....");
+    const n: u64 = @intFromFloat(@trunc(x));
+    return std.fmt.allocPrint(arena, "{d:0>3}-{d:0>2}-{d:0>4}", .{ n / 1_000_000, (n / 10_000) % 100, n % 10_000 });
 }
 
 /// NLPCTIw.d — percentage of the INTERNATIONAL expression (SAS 9.4 Formats
@@ -3103,6 +3183,13 @@ fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error
     // GAP-missingalign: NEGPAREN10.2 is `      .   ` in SAS (one column kept
     // for the parenthesis). ponytail: NEGPARENw. without decimals was not run.
     if (std.math.isNan(x)) return if (d_in > 0) missingAtPoint(arena, Value.missingChar(x), w, d_in, 1) else justRight(arena, missStr(x), w);
+    // When the parenthesized form of the magnitude does not fit `w`, SAS 9.4
+    // writes COMMAw.d instead, for either sign (`negparen6.` of -1234.5 is
+    // `-1,235` and of 1234.5678 ` 1,235`; `negparen9.2` of -1234.5 is
+    // `-1,234.50`).
+    if (w > 0) if (try buildFixed(arena, @abs(x), @min(d_in, 15), true, false)) |mag| {
+        if (mag.len + 2 > w) return renderNum(arena, x, w, d_in, true, false, false);
+    };
     // Fit ladder (BUG-percentfit): reduce decimals until the parenthesized /
     // blank-padded body fits `w`; then BESTw/Ew like renderNum; still too wide
     // → asterisk-fill like SAS, never overflow the field.
@@ -4045,18 +4132,29 @@ fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]
 /// MMSSw. — a SAS time as `mm:ss`; minutes are the whole value's minute count
 /// and may exceed 59. When `mm:ss` doesn't fit `w`, the minutes alone are
 /// written (19434 s → `323` at the default w 5, Language Reference: Concepts p.150).
-fn renderMmss(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+/// MMSSw.d — minutes:seconds, the seconds ROUNDED to d decimals (SAS 9.4:
+/// 3725.5 is `62:06` under MMSS. and ` 62:05.5` under MMSS8.1).
+fn renderMmss(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
     const width = if (w == 0) 5 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const total: i64 = @intFromFloat(@floor(@abs(x)));
-    const mm = @divFloor(total, 60);
+    const d: usize = @min(d_in, 9);
+    const scale = pow10f(@intCast(d));
+    const units: i64 = @intFromFloat(@round(@abs(x) * scale)); // seconds × 10^d
+    const per_min: i64 = 60 * @as(i64, @intFromFloat(scale));
+    const mm = @divFloor(units, per_min);
+    const rest = @mod(units, per_min);
+    const unit: i64 = @intFromFloat(scale);
     var body: std.ArrayList(u8) = .empty;
     if (x < 0) try body.append(arena, '-');
     try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{mm}));
     try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@mod(total, 60)), 2);
+    try appendPadded(arena, &body, @intCast(@divFloor(rest, unit)), 2);
+    if (d > 0) {
+        try body.append(arena, '.');
+        try appendPadded(arena, &body, @intCast(@mod(rest, unit)), d);
+    }
     if (body.items.len <= width) return justRight(arena, body.items, width);
     return justRight(arena, try std.fmt.allocPrint(arena, "{s}{d}", .{ if (x < 0) "-" else "", mm }), width);
 }
@@ -4069,22 +4167,30 @@ const roman_numerals = [_]RomanNumeral{
 };
 
 /// ROMANw. — a positive integer in Roman numerals (M repeated past 3999).
-/// Non-integers are truncated toward zero; non-positive values render as plain
-/// Arabic numbers (SAS leaves those unconverted). Default w 6.
+/// Non-integers are truncated toward zero; zero is `0` and a negative value
+/// is `-` plus the numeral of its magnitude. Default w 6. The result is
+/// LEFT-justified in the field and one wider than w is asterisks (SAS 9.4:
+/// `put 7 roman.` is `VII   `, `0` `0     `, `-5` `-V    `, `1999`
+/// `******`, `-3.9` under ROMAN3. `***`).
 fn renderRoman(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 6 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e15 and x < 1.0e15))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const n: i64 = @intFromFloat(@trunc(x));
-    if (n <= 0) return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{n}), width);
-    var rem: u64 = @intCast(n);
     var body: std.ArrayList(u8) = .empty;
-    for (roman_numerals) |nm| while (rem >= nm.v) {
-        try body.appendSlice(arena, nm.s);
-        rem -= nm.v;
-    };
-    return justRight(arena, body.items, width);
+    if (n == 0) {
+        try body.append(arena, '0');
+    } else {
+        if (n < 0) try body.append(arena, '-');
+        var rem: u64 = @abs(n);
+        for (roman_numerals) |nm| while (rem >= nm.v) {
+            try body.appendSlice(arena, nm.s);
+            rem -= nm.v;
+        };
+    }
+    if (body.items.len > width) return stars(arena, width);
+    return renderChar(arena, body.items, width);
 }
 
 const word_ones = [_][]const u8{ "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen" };
@@ -4930,14 +5036,14 @@ test "BUG-percentfit: PERCENT/NEGPAREN/E reduce decimals, then asterisk-fill" {
     try expectFmt("  12% ", .{ .num = 0.1234 }, "percent6.1");
     try expectFmt("(  5.0%)", .{ .num = -0.05 }, "percent8.1");
     try expectFmt(" *% ", .{ .num = 1 }, "percent4."); // inner width 1 → asterisk
-    // negparen that can't fit even at d=0 → all asterisks.
-    try expectFmt("******", .{ .num = 12345678 }, "negparen6.");
+    // negparen whose parenthesized form does not fit → COMMA6. (SAS 9.4).
+    try expectFmt("1.23E7", .{ .num = 12345678 }, "negparen6.");
     // in-width negparen unchanged (parens for neg, reserved blank for pos).
     try expectFmt("   (1,234)", .{ .num = -1234 }, "negparen10.");
     try expectFmt(" (1,234,567.89)", .{ .num = -1234567.89 }, "negparen15.2");
-    // E: explicit d reduced to fit; w too small for any E-body → asterisks.
+    // E: explicit d reduced to fit. A width below 7 is invalid for E
+    // (SAS 9.4: ERROR 29-185), covered by the BUG-bestwidthless test.
     try expectFmt("9.88131292E-324", .{ .num = 1e-323 }, "e15.10");
-    try expectFmt("*****", .{ .num = -1234 }, "e5.");
 }
 
 test "WRITE-side date/time cluster: MONYY/MONNAME/DOWNAME/YEAR/DATETIME/TIMEAMPM/TOD (BUG-dateformats)" {
@@ -5708,15 +5814,15 @@ test "GAP-fmtdefwidth-num: omitted width → SAS default 6, right-justified" {
     try expectFmt("( 50%)", .{ .num = -0.5 }, "percent."); // negative → parens, still 6
     try expectFmt(" 1,235", .{ .num = 1235 }, "comma."); // COMMA default w=6
     try expectFmt("  $100", .{ .num = 100 }, "dollar."); // DOLLAR default w=6
-    try expectFmt("1,235 ", .{ .num = 1235 }, "negparen."); // positive reserves close-paren col
+    try expectFmt(" 1,235", .{ .num = 1235 }, "negparen."); // (1,235) does not fit → COMMA6. (SAS 9.4)
     try expectFmt("  (12)", .{ .num = -12 }, "negparen.");
     try expectFmt(" 1.235", .{ .num = 1235 }, "commax."); // COMMAX default w=6
     try expectFmt("     .", .{ .num = std.math.nan(f64) }, "comma."); // missing right-justified
     // explicit widths are byte-identical (untouched by the default)
     try expectFmt("   7.5% ", .{ .num = 0.075 }, "percent8.1");
     try expectFmt("  1,234.50", .{ .num = 1234.5 }, "comma10.2");
-    // too wide for 6 → the normal fit ladder, never overflow
-    try expectFmt("******", .{ .num = 12345678 }, "negparen.");
+    // too wide for the parens → COMMA6., never overflow (SAS 9.4: 1.23E7)
+    try expectFmt("1.23E7", .{ .num = 12345678 }, "negparen.");
 }
 
 test "parseSpec pieces" {
@@ -6121,9 +6227,11 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt(" 76", .{ .num = 19434 }, "julday3."); // Language Reference: Concepts p.146
     try expectFmt("2020186", .{ .num = 22100 }, "pdjulian7."); // yyyyddd, JULIAN twin
     try expectFmt("MCCXXXIV", .{ .num = 1234 }, "roman8.");
-    try expectFmt("  MCML", .{ .num = 1950 }, "roman6.");
-    try expectFmt("     0", .{ .num = 0 }, "roman."); // non-positive → Arabic
-    try expectFmt(" -3", .{ .num = -3.9 }, "roman3."); // truncated, negative → Arabic
+    // Left-justified; zero is 0, a negative value `-` + numeral (SAS 9.4 runs).
+    try expectFmt("MCML  ", .{ .num = 1950 }, "roman6.");
+    try expectFmt("0     ", .{ .num = 0 }, "roman.");
+    try expectFmt("-V    ", .{ .num = -5 }, "roman.");
+    try expectFmt("***", .{ .num = -3.9 }, "roman3."); // -III does not fit
     // WORDS (SAS 9.4 runs): default width 10, an over-long value keeps w-1
     // characters plus `*`, a fraction is truncated hundredths.
     try expectFmt("two thousand one hundred five", .{ .num = 2105 }, "words29."); // p.680
@@ -6417,7 +6525,7 @@ test "PVALUE displays finite probabilities and strict lower bounds at SAS precis
     }
     try std.testing.expectEqualStrings("  <.0001", try apply(a, .{ .num = 1e-42 }, "PVALUE8.4"));
     try std.testing.expectEqualStrings("0.1000", try apply(a, .{ .num = 0.1 }, "PVALUE."));
-    try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3."));
+    try std.testing.expectEqualStrings("<.1", try apply(a, .{ .num = 0.09 }, "PVALUE3.1"));
     try std.testing.expectEqualStrings(" .    ", try apply(a, Value.missing, "PVALUE6.4")); // GAP-missingalign
     try std.testing.expectEqualStrings("   _    ", try apply(a, Value.specialMissing('_'), "PVALUE8.4")); // at the decimal point (GAP-missingalign; SAS: put a pvalue6.4 is ` A    `)
     try std.testing.expectEqualStrings(" A    ", try apply(a, Value.specialMissing('A'), "PVALUE6.4")); // at the decimal point (GAP-missingalign)
@@ -7065,4 +7173,70 @@ test "PERF-fmtscan: definition-time index equals the linear scan (discrete, firs
     try t.expectEqualStrings("Fail", lookupUserFmt(.{ .num = 30 }, .{ .name = "gf" }).?.label);
     try t.expectEqualStrings("Pass", lookupUserFmt(.{ .num = 75 }, .{ .name = "gf" }).?.label);
     try t.expect(lookupUserFmt(.{ .num = 200 }, .{ .name = "gf" }) == null);
+}
+
+test "BUG-bestwidthless: width-less numeric formats render at the SAS default width" {
+    // Each arm is a SAS 9.4 PUT-statement measurement.
+    try expectFmt("   1234.5678", .{ .num = 1234.5678 }, "best.");
+    try expectFmt("        1E15", .{ .num = 1e15 }, "best.");
+    try expectFmt("           .", Value.missing, "best.");
+    try expectFmt(" 1,235", .{ .num = 1234.5678 }, "nlnum.");
+    try expectFmt("1.23E6", .{ .num = 1234567 }, "nlnum.");
+    try expectFmt("00000111", .{ .num = 7 }, "binary.");
+    try expectFmt("00101100", .{ .num = 300 }, "binary.");
+    // ROMAN: left-justified, asterisks when the numeral is wider than w.
+    try expectFmt("VII   ", .{ .num = 7 }, "roman.");
+    try expectFmt("III   ", .{ .num = 3.7 }, "roman.");
+    try expectFmt("******", .{ .num = 1999 }, "roman.");
+    try expectFmt("MCMXCIX   ", .{ .num = 1999 }, "roman10.");
+    try expectFmt("0     ", .{ .num = 0 }, "roman.");
+    // MMSS rounds the seconds to d decimals.
+    try expectFmt("62:06", .{ .num = 3725.5 }, "mmss.");
+    try expectFmt(" 1:00", .{ .num = 59.5 }, "mmss.");
+    try expectFmt("60:00", .{ .num = 3599.6 }, "mmss.");
+    try expectFmt(" 62:05.5", .{ .num = 3725.5 }, "mmss8.1");
+    // NEGPAREN: COMMAw.d for either sign when the parenthesized form does not fit.
+    try expectFmt(" 1,235", .{ .num = 1234.5678 }, "negparen.");
+    try expectFmt("-1,235", .{ .num = -1234.5 }, "negparen.");
+    try expectFmt(" 1,235 ", .{ .num = 1234.5678 }, "negparen7.");
+    try expectFmt("(1,235)", .{ .num = -1234.5 }, "negparen7.");
+    try expectFmt("-1,234.50", .{ .num = -1234.5 }, "negparen9.2");
+    try expectFmt("    5 ", .{ .num = 5 }, "negparen.");
+    try expectFmt("1.23E7", .{ .num = 12345678 }, "negparen6.");
+    // PERCENTN, NUMX, SSN.
+    try expectFmt("  25% ", .{ .num = 0.25 }, "percentn.");
+    try expectFmt(" -25% ", .{ .num = -0.25 }, "percentn.");
+    try expectFmt("-12.34% ", .{ .num = -0.1234 }, "percentn8.2");
+    try expectFmt("-12.3% ", .{ .num = -0.1234 }, "percentn7.2");
+    try expectFmt(" *% ", .{ .num = 0.1234 }, "percentn4.");
+    try expectFmt(" 1E3% ", .{ .num = 12.5 }, "percentn.");
+    try expectFmt("        1235", .{ .num = 1234.5678 }, "numx.");
+    try expectFmt("   1234,57", .{ .num = 1234.5678 }, "numx10.2");
+    try expectFmt("    -1,5", .{ .num = -1.5 }, "numx8.1");
+    try expectFmt("123-45-6789", .{ .num = 123456789 }, "ssn.");
+    try expectFmt("000-00-0012", .{ .num = 12.7 }, "ssn11.");
+    try expectFmt("...-..-....", .{ .num = 1234567890 }, "ssn.");
+    try expectFmt("...-..-....", .{ .num = -5 }, "ssn.");
+}
+
+test "BUG-bestwidthless: a width outside the format's range is a loud ERROR" {
+    // SAS 9.4 rejects each of these at compile time (ERROR 29-185 / 156-185).
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    g_nofmterr = false;
+    for ([_][]const u8{ "percent3.", "percentn3.", "e6.", "dollar1.", "roman1.", "words4.", "fract3.", "date4.", "date12.", "yymmdd11.", "monyy8.", "julian4.", "time1.", "datetime6.", "dtdate10.", "dtyear5.", "weekdate2.", "qtrr2.", "nldate9.", "ssn10.", "pvalue3.", "pvalue4." }) |spec| {
+        g_fmt_error = false;
+        g_test_last_err = "";
+        _ = try apply(a, .{ .num = 1 }, spec);
+        try t.expect(formatErrored());
+        try t.expect(std.mem.indexOf(u8, g_test_last_err, spec) != null);
+    }
+    // The smallest valid widths stay clean.
+    for ([_][]const u8{ "percent4.", "e7.", "dollar2.", "roman2.", "words5.", "date5.", "date11.", "yymmdd10.", "monyy7.", "datetime7.", "dtyear4.", "nldate10.", "ssn11.", "pvalue5." }) |spec| {
+        g_fmt_error = false;
+        _ = try apply(a, .{ .num = 1 }, spec);
+        try t.expect(!formatErrored());
+    }
+    g_fmt_error = false;
 }
