@@ -2742,6 +2742,8 @@ fn eMantissa(ax: f64, exp: i32) f64 {
 }
 
 fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
+    // A special missing writes its letter (SAS 9.4: `.B` under E10. is `         B`).
+    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{Value.missingChar(x)}), w);
     if (!std.math.isFinite(x)) return justRight(arena, ".", w);
     const neg = x < 0;
     const ax = @abs(x);
@@ -6268,6 +6270,14 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt("14:05:06", .{ .num = 50706 }, "nltime.");
     try expectFmt(" $1,234.00", .{ .num = 1234 }, "nlmny10.");
     try expectFmt("                  .", .{ .num = std.math.nan(f64) }, "dateampm."); // missing, padded to 19
+}
+
+test "BUG-printsumby: a special missing under Ew. writes its letter" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("         B", try apply(a, Value.specialMissing('B'), "e10."));
+    try std.testing.expectEqualStrings("         .", try apply(a, Value.missing, "e10."));
 }
 
 test "special missing renders as its letter (G-specialmiss)" {

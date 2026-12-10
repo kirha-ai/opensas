@@ -3341,7 +3341,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         if (sortInPlaceTarget(toks)) |src| if (lib.readonlyOut(src)) return lib.failReadonly(src);
         try sas.proc.runSort(pcx, toks);
     } else if (eqi(proc, "print")) {
-        try printProc(a, out, lib, diags, toks, if (print_bysubst) g else null);
+        try printProc(a, out, lib, diags, toks, if (print_bysubst) g else null, if (listing and !print_bysubst) g else null);
     } else if (eqi(proc, "means") or eqi(proc, "summary")) {
         try sas.proc.runMeans(pcx, out, toks);
     } else if (eqi(proc, "ttest")) {
@@ -4312,6 +4312,14 @@ const PrintOpts = struct {
     sums: ?[]const []const u8 = null, // `sum x;` totals
     by: ?[]const []const u8 = null, // `by g;` — section the listing per BY group
     id: ?[]const []const u8 = null, // `id v;` — v replaces the `Obs` column as the leftmost row identifier (F1)
+    sumby: ?[]const u8 = null, // `sumby b;` — subtotals only for BY level b and the levels before it
+    pageby: ?[]const u8 = null, // `pageby b;` — a new page when BY level b (or an earlier one) changes
+    sumlabel: bool = false, // `sumlabel` — subtotal lines show the BY variable's label
+    sumlabel_text: ?[]const u8 = null, // `sumlabel='t'` — subtotal lines show t
+    grand_label: ?[]const u8 = null, // `grandtotal_label='t'` — the grand total line shows t
+    // titles/footnotes re-emitted at a PAGEBY/NOBYLINE page break (BY listing
+    // without per-group #BYVAL titles; null in that mode or with no Globals)
+    page_g: ?*const Globals = null,
     // per-print label overrides from a `label v="text";` statement (parallel arrays).
     lbl_names: ?[]const []const u8 = null,
     lbl_texts: ?[]const []const u8 = null,
@@ -4377,6 +4385,17 @@ const PrintOpts = struct {
         return c.label orelse c.name;
     }
 
+    /// The label of BY column `c` on a subtotal line: SUMLABEL='t' gives t,
+    /// bare SUMLABEL the variable's label (per-print LABEL statement first),
+    /// otherwise the variable name — label mode does not change it.
+    fn sumLabelOf(self: PrintOpts, c: Column) []const u8 {
+        if (self.sumlabel_text) |t| return t;
+        if (!self.sumlabel) return c.name;
+        if (self.lbl_names) |names| for (names, self.lbl_texts.?) |n, t|
+            if (eqi(n, c.name)) return t;
+        return c.label orelse c.name;
+    }
+
     fn formatMatches(name: []const u8, c: Column) bool {
         return eqi(name, c.name) or eqi(name, "_all_") or
             (c.type == .num and eqi(name, "_numeric_")) or
@@ -4402,7 +4421,9 @@ var gutter: usize = 3;
 
 /// PROC PRINT: `proc print [data=NAME] [noobs]; [var a b;] [sum x;] run;`.
 /// ponytail: only these options/statements; anything else on the line is skipped.
-fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, toks: []const Token, g: ?*const Globals) !void {
+/// `g`: titles resolved per BY group (#BYVAL); `page_g`: the titles runProc
+/// already stamped, repeated at a PAGEBY/NOBYLINE page break.
+fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, toks: []const Token, g: ?*const Globals, page_g: ?*const Globals) !void {
     var target: ?[]const u8 = null;
     var opts: PrintOpts = .{};
     var vlist: std.ArrayList([]const u8) = .empty;
@@ -4450,6 +4471,23 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
         if (toks[i].tag == .name and eqi(toks[i].text, "nobyline")) {
             opts.nobyline = true;
             i += 1;
+            continue;
+        }
+        // `sumlabel` / `sumlabel='t'` / `grandtotal_label='t'`: the texts of
+        // the BY subtotal and grand total lines (see printTable's BY branch).
+        if (toks[i].tag == .name and eqi(toks[i].text, "sumlabel")) {
+            if (i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .string) {
+                opts.sumlabel_text = toks[i + 2].text;
+                i += 3;
+            } else {
+                opts.sumlabel = true;
+                i += 1;
+            }
+            continue;
+        }
+        if (toks[i].tag == .name and eqi(toks[i].text, "grandtotal_label") and i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .string) {
+            opts.grand_label = toks[i + 2].text;
+            i += 3;
             continue;
         }
         // F4 (D-002): an unrecognized PROC PRINT option is a typo or a real-but-
@@ -4557,10 +4595,16 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
             while (i < toks.len and toks[i].tag != .semicolon) i += 1;
             continue;
         }
-        // Real-but-unimplemented PROC PRINT statements get their own loud gap.
+        // `sumby b;` / `pageby b;` — exactly one BY variable name each.
         if (eqi(toks[i].text, "sumby") or eqi(toks[i].text, "pageby")) {
-            failLoud("PROC PRINT statement {s} is not supported yet", .{toks[i].text});
-            return;
+            const kw = toks[i].text;
+            if (!(i + 2 < toks.len and toks[i + 1].tag == .name and toks[i + 2].tag == .semicolon)) {
+                userErr(diags, "PROC PRINT {s} statement requires exactly one BY variable.", .{kw});
+                return;
+            }
+            if (eqi(kw, "sumby")) opts.sumby = toks[i + 1].text else opts.pageby = toks[i + 1].text;
+            i += 2;
+            continue;
         }
         // BUG-printsubstmtsilent: anything else is a typo (`vae x;`) — fail
         // loud naming it, matching the PROC-line options behavior.
@@ -4578,6 +4622,22 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
     if (fnames.items.len > 0) {
         opts.fmt_names = fnames.items;
         opts.fmt_specs = fspecs.items;
+    }
+    // SUMBY/PAGEBY name a BY variable (SAS 9.4 compile-time ERRORs, no output).
+    const by_names: []const []const u8 = if (opts.by) |bys| (try sas.proc.decodeProcBy(a, bys)).names else &.{};
+    if (opts.sumby != null or opts.pageby != null) {
+        if (opts.by == null) return userErr(diags, "PAGEBY or SUMBY statement used but no BY statement present.", .{});
+        for ([_]?[]const u8{ opts.sumby, opts.pageby }) |nm| if (nm) |n| {
+            for (by_names) |bn| {
+                if (eqi(bn, n)) break;
+            } else return userErr(diags, "PAGEBY or SUMBY variable not found in the BY list.", .{});
+        };
+    }
+    // ponytail: without BY, SAS truncates the GRANDTOTAL_LABEL= text to the
+    // Obs values' width and drops it under NOOBS; that layout is not modelled.
+    if (opts.grand_label != null and opts.by == null) {
+        sas.diag.markGap();
+        return userErr(diags, "PROC PRINT GRANDTOTAL_LABEL= without a BY statement is not supported by opensas.", .{});
     }
 
     const ds = if (target) |n| lib.find(n) else lastDataset(lib);
@@ -4603,6 +4663,17 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
     };
     if (opts.sums) |ss| opts.sums = try expandVarList(a, pcols, ss, diags) orelse return;
     if (opts.id) |ids| opts.id = try expandVarList(a, pcols, ids, diags) orelse return;
+    // ponytail: when every BY variable leads the ID statement in BY order SAS
+    // uses a special layout (no BY lines, the ID values printed once per
+    // group, BY values on the subtotal lines); not modelled, so loud.
+    if (opts.id) |ids| if (by_names.len > 0 and ids.len >= by_names.len) {
+        for (by_names, 0..) |bn, k| {
+            if (!eqi(bn, ids[k])) break;
+        } else {
+            sas.diag.markGap();
+            return userErr(diags, "PROC PRINT with the BY variables leading the ID statement (BY-group ID layout) is not supported by opensas.", .{});
+        }
+    };
     // NOTE-fmtnumoncharcoerce: the PROC-step FORMAT statement gets the same
     // compile-time type check as the DATA step's (exec.declareStmt) — a
     // numeric format on a char column (or a `$` on numeric) silently coerced
@@ -4635,6 +4706,7 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
     // WORK.E.`, empty listing, with and without NOOBS). printTable still
     // resolves the VAR/ID/SUM lists first so a misspelled name stays an ERROR.
     const empty = pin.ds.rowCount() == 0;
+    opts.page_g = page_g;
     if (g != null and !per_group and !empty) try g.?.emitTitles(a, out);
     try printTable(a, out, pin.ds, pin.srcobs, opts, diags, if (per_group) g.? else null);
     if (g != null and !per_group and !empty) try g.?.emitFootnotes(a, out);
@@ -4779,6 +4851,8 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     // (D-002): a var naming no column is a typo that would silently drop data →
     // fail loud and stop the step (SAS: "Variable X not found.").
     var sel: std.ArrayList(usize) = .empty;
+    const by_names: []const []const u8 = if (opts.by) |bys| (try sas.proc.decodeProcBy(a, bys)).names else &.{};
+    const n_id: usize = if (opts.id) |ids| ids.len else 0; // sel[0..n_id] are the ID columns
     if (opts.id) |ids| {
         opts.noobs = true; // ID takes the place of Obs
         for (ids) |vn| {
@@ -4795,8 +4869,22 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
             // dedups (ID var must not reappear among "all remaining columns").
             try sel.append(a, j);
         }
-    } else for (cols, 0..) |_, j| {
-        if (!containsIdx(sel.items, j)) try sel.append(a, j);
+    } else for (cols, 0..) |c, j| {
+        // Without VAR, SAS lists every variable except the ID and BY ones
+        // (the BY values are on the BY line).
+        if (!containsIdx(sel.items, j) and !nameIn(by_names, c.name)) try sel.append(a, j);
+    }
+    // SUMBY without SUM subtotals every numeric printed variable except the
+    // ID and BY variables (procedures guide, SUMBY "What Variables Are Summed?").
+    if (opts.sums == null and opts.sumby != null) {
+        var auto: std.ArrayList([]const u8) = .empty;
+        for (sel.items) |cj| {
+            const c = cols[cj];
+            if (c.type != .num or nameIn(by_names, c.name)) continue;
+            if (opts.id) |ids| if (nameIn(ids, c.name)) continue;
+            if (!nameIn(auto.items, c.name)) try auto.append(a, c.name);
+        }
+        opts.sums = auto.items;
     }
     // BUG-printsumnotinvar: a SUM var not already displayed (VAR/ID) is auto-
     // ADDED by SAS, appended after the VAR columns — else its column and grand
@@ -4922,13 +5010,86 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
                 try g.emitFootnotes(a, out);
             }
         }
+        // BY subtotals (procedures guide, SUM and SUMBY statements; SAS 9.4
+        // listings): when a BY group ends, every BY level whose value changes
+        // there — the innermost level, and each outer level up to the first one
+        // that changes — gets a subtotal line, innermost first, labelled with
+        // that BY variable, but only levels at or before SUMBY's and only when
+        // the level's group holds more than one observation. A `-` rule
+        // precedes the subtotal lines; after the last group a `=` rule and the
+        // grand total follow. Pass 1 computes the lines (they widen columns).
+        const nb = bcols.items.len;
+        const sum_lvl: usize = if (opts.sumby) |sb| (for (pb.names, 0..) |bn, k| {
+            if (eqi(bn, sb)) break k;
+        } else nb - 1) else nb - 1;
+        const page_lvl: ?usize = if (opts.pageby) |pg| (for (pb.names, 0..) |bn, k| {
+            if (eqi(bn, pg)) break k;
+        } else null) else null;
+        const has_sum = for (totals) |t| {
+            if (t != null) break true;
+        } else false;
+        // The label column: Obs, else the first printed column not summed
+        // (the first ID column under ID); none when every column is summed.
+        const label_k: ?usize = if (!opts.noobs) null else for (totals, 0..) |t, k| {
+            if (t == null) break k;
+        } else null;
+        const has_label = !opts.noobs or label_k != null;
+        const SumLine = struct { label: []const u8, tot: []const ?f64 };
+        var group_lines: std.ArrayList([]const SumLine) = .empty;
+        var group_brk: std.ArrayList(usize) = .empty; // level changing after each group (0 at the end)
+        {
+            const lvl_start = try a.alloc(usize, nb);
+            @memset(lvl_start, 0);
+            var s0: usize = 0;
+            while (s0 < nrows) {
+                var e0 = s0 + 1;
+                while (e0 < nrows and byRowsEqual(ds, s0, e0, bcols.items)) e0 += 1;
+                const brk: usize = if (e0 == nrows) 0 else for (0..nb) |k| {
+                    if (!byRowsEqual(ds, s0, e0, bcols.items[k .. k + 1])) break k;
+                } else nb - 1;
+                var lines: std.ArrayList(SumLine) = .empty;
+                if (has_sum) {
+                    var j = nb;
+                    while (j > brk) {
+                        j -= 1;
+                        if (j > sum_lvl or e0 - lvl_start[j] < 2) continue;
+                        const t = try rangeTotals(a, ds, cols, sidx, opts.sums.?, lvl_start[j], e0);
+                        for (t, 0..) |v, k| if (v) |x| {
+                            colw[k] = @max(colw[k], (try opts.cellFor(a, .{ .num = x }, cols, sidx[k])).len);
+                        };
+                        try lines.append(a, .{ .label = opts.sumLabelOf(cols[bcols.items[j]]), .tot = t });
+                    }
+                }
+                for (lvl_start[brk..]) |*ls| ls.* = e0;
+                try group_lines.append(a, lines.items);
+                try group_brk.append(a, brk);
+                s0 = e0;
+            }
+        }
+        // The label column widens to the longest label it may show.
+        if (has_sum and has_label) {
+            var lw: usize = if (opts.grand_label) |gl| gl.len else 0;
+            for (bcols.items[0 .. sum_lvl + 1]) |bj| lw = @max(lw, opts.sumLabelOf(cols[bj]).len);
+            if (label_k) |lk| colw[lk] = @max(colw[lk], lw) else w_obs = @max(w_obs, lw);
+        }
+        const sum_place: SumPlace = .{ .label_k = label_k, .n_id = n_id };
+
         var start: usize = 0;
-        var first = true;
-        while (start < nrows) {
+        var gi: usize = 0;
+        while (start < nrows) : (gi += 1) {
             var end = start + 1;
             while (end < nrows and byRowsEqual(ds, start, end, bcols.items)) end += 1;
-            if (!first) try out.append(a, '\n'); // blank line between groups
-            first = false;
+            if (gi > 0) {
+                // PAGEBY b: a new page when level b or an earlier one changed;
+                // `options nobyline;`: every BY group starts a new page
+                // (procedures guide, PAGEBY Interaction). A page repeats the
+                // titles/footnotes.
+                const brk = group_brk.items[gi - 1];
+                const new_page = (page_lvl != null and brk <= page_lvl.?) or sas.io.global_nobyline;
+                if (new_page) if (opts.page_g) |pg| try pg.emitFootnotes(a, out);
+                try out.append(a, '\n'); // blank line between groups / before the new page
+                if (new_page) if (opts.page_g) |pg| try pg.emitTitles(a, out);
+            }
             if (byvars) |bvs| {
                 for (bcols.items, 0..) |bj, k| bvs[k].value = try fmtCell(a, ds.row(start)[bj], opts.fmtFor(cols[bj]));
                 try titles.?.emitTitlesBy(a, out, bvs);
@@ -4940,14 +5101,17 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
             opts.lead_strip = try printLeadStrip(a, ds, sidx, opts, start, end);
             var rr = start;
             while (rr < end) : (rr += 1) try printDataRow(a, out, ds, rr, srcobs, cols, sidx, colw, w_obs, opts);
-            if (opts.sums != null)
-                try printTotalsRow(a, out, try rangeTotals(a, ds, cols, sidx, opts.sums.?, start, end), cols, sidx, colw, w_obs, opts);
+            const lines = group_lines.items[gi];
+            if (lines.len > 0) {
+                try printSumRule(a, out, '-', true, totals, sidx, colw, w_obs, opts, sum_place);
+                for (lines) |ln| try printSumLine(a, out, ln.label, ln.tot, cols, sidx, colw, w_obs, opts, sum_place);
+            }
+            if (end == nrows and has_sum) { // grand total across all groups
+                try printSumRule(a, out, '=', opts.grand_label != null, totals, sidx, colw, w_obs, opts, sum_place);
+                try printSumLine(a, out, opts.grand_label orelse "", totals, cols, sidx, colw, w_obs, opts, sum_place);
+            }
             if (byvars) |bvs| try titles.?.emitFootnotesBy(a, out, bvs);
             start = end;
-        }
-        if (opts.sums != null and nrows > 0) { // grand total across all groups
-            try out.append(a, '\n');
-            try printTotalsRow(a, out, totals, cols, sidx, colw, w_obs, opts);
         }
         return;
     }
@@ -5527,13 +5691,52 @@ fn printTotalsRow(a: std.mem.Allocator, out: *std.ArrayList(u8), totals: []const
     try flushLine(a, out, &line);
 }
 
+/// Where a BY subtotal block puts its label: the Obs column (label_k null
+/// with Obs shown) or printed column label_k; the first n_id columns are ID.
+const SumPlace = struct { label_k: ?usize, n_id: usize };
+
+/// A rule line under a BY subtotal block: `ch` under every summed column;
+/// with `mark_label`, also under the label column (Obs or label_k) and, for
+/// the `-` rule, under every ID column.
+fn printSumRule(a: std.mem.Allocator, out: *std.ArrayList(u8), ch: u8, mark_label: bool, totals: []const ?f64, sidx: []const usize, colw: []const usize, w_obs: usize, opts: PrintOpts, place: SumPlace) !void {
+    var line: std.ArrayList(u8) = .empty;
+    if (!opts.noobs) {
+        if (mark_label) try repeat(a, &line, ch, w_obs) else try pad(a, &line, w_obs);
+    }
+    for (sidx, 0..) |_, k| {
+        if (!(opts.noobs and k == 0)) try pad(a, &line, gutter);
+        const is_label = if (place.label_k) |lk| lk == k else false;
+        const marked = totals[k] != null or (mark_label and (is_label or (ch == '-' and k < place.n_id)));
+        if (marked) try repeat(a, &line, ch, colw[k]) else try pad(a, &line, colw[k]);
+    }
+    try flushLine(a, out, &line);
+}
+
+/// One BY subtotal / grand total line: `label` in the label column (Obs and
+/// numeric columns right-justified, character columns left), then the totals.
+fn printSumLine(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8, tot: []const ?f64, cols: []const Column, sidx: []const usize, colw: []const usize, w_obs: usize, opts: PrintOpts, place: SumPlace) !void {
+    var line: std.ArrayList(u8) = .empty;
+    if (!opts.noobs) try cellText(a, &line, label, w_obs, .right);
+    for (sidx, 0..) |cj, k| {
+        if (!(opts.noobs and k == 0)) try pad(a, &line, gutter);
+        if (tot[k]) |v| {
+            try cellText(a, &line, try opts.cellFor(a, .{ .num = v }, cols, cj), colw[k], .right);
+        } else if (if (place.label_k) |lk| lk == k else false) {
+            try cellText(a, &line, label, colw[k], if (cols[cj].type == .char) .left else .right);
+        } else try pad(a, &line, colw[k]);
+    }
+    try flushLine(a, out, &line);
+}
+
 /// The BY-group section header: `var=value …` from `row`, then a blank line.
 fn printByLine(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Dataset, row: usize, cols: []const Column, bcols: []const usize, opts: PrintOpts) !void {
     if (sas.io.global_nobyline or opts.nobyline) return; // `options nobyline;` (BUG-optionsstmtswallow) / `proc print nobyline;` (tick274)
     var line: std.ArrayList(u8) = .empty;
     for (bcols, 0..) |bj, k| {
         if (k > 0) try line.append(a, ' ');
-        try line.appendSlice(a, cols[bj].name);
+        // The BY line names a variable by its label (LABEL statement first),
+        // as SUMLABEL does (procedures guide, PRINT Example 6).
+        try line.appendSlice(a, (PrintOpts{ .sumlabel = true, .lbl_names = opts.lbl_names, .lbl_texts = opts.lbl_texts }).sumLabelOf(cols[bj]));
         try line.append(a, '=');
         try line.appendSlice(a, try fmtCell(a, ds.row(row)[bj], opts.fmtFor(cols[bj])));
     }
@@ -5827,6 +6030,12 @@ fn isUnimplSortseq(v: []const u8) bool {
 fn resolveCol(cols: []const Column, name: []const u8) ?usize {
     for (cols, 0..) |c, j| if (eqi(c.name, name)) return j;
     return null;
+}
+
+/// Is `name` (case-insensitively) one of `names`?
+fn nameIn(names: []const []const u8, name: []const u8) bool {
+    for (names) |n| if (eqi(n, name)) return true;
+    return false;
 }
 
 fn containsIdx(list: []const usize, x: usize) bool {
@@ -6606,13 +6815,23 @@ test "PROC PRINT unknown sub-statement fails loud; global TITLE mid-proc is exem
     try std.testing.expect(g_failed);
     try std.testing.expect(std.mem.indexOf(u8, g_test_last_err, "vae") != null);
 
-    // real-but-unimplemented PROC PRINT statements fail loud as gaps, not silent
-    g_failed = false;
-    g_test_last_err = "";
-    var d2 = sas.diag.Diagnostics.init(a);
-    try interpret(a, &out, &d2, mk ++ "proc print data=d; sumby x; run;\n", null);
-    try std.testing.expect(g_failed);
-    try std.testing.expect(std.mem.indexOf(u8, g_test_last_err, "sumby") != null);
+    // SUMBY/PAGEBY need a BY statement naming their variable (SAS 9.4 ERRORs)
+    for ([_][]const u8{
+        "proc print data=d; sumby x; run;\n",
+        "proc print data=d; by x; pageby y; run;\n",
+    }, [_][]const u8{
+        "PAGEBY or SUMBY statement used but no BY statement present.",
+        "PAGEBY or SUMBY variable not found in the BY list.",
+    }) |prog, want| {
+        out.clearRetainingCapacity();
+        var d2 = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d2, try std.mem.concat(a, u8, &.{ mk, prog }), null);
+        try std.testing.expect(d2.hasErrors());
+        var seen = false;
+        for (d2.list.items) |dg| seen = seen or std.mem.eql(u8, dg.message, want);
+        try std.testing.expect(seen);
+        try std.testing.expect(std.mem.indexOf(u8, out.items, "Obs") == null); // no listing
+    }
 
     // global statements are legal mid-PROC: title between proc and var runs clean
     g_failed = false;
@@ -6621,6 +6840,26 @@ test "PROC PRINT unknown sub-statement fails loud; global TITLE mid-proc is exem
     try interpret(a, &out, &d3, mk ++ "proc print data=d; title \"hi\"; var x; run;\n", null);
     try std.testing.expect(!g_failed and !d3.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, out.items, "Obs") != null); // listing printed
+}
+
+test "BUG-printsumby: unmodelled PROC PRINT subtotal layouts are loud gaps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const mk = "data d; g=1; x=1; output; x=2; output; run;\n";
+    for ([_][]const u8{
+        "proc print data=d; by g; id g; sum x; run;\n",
+        "proc print data=d grandtotal_label='All'; sum x; run;\n",
+    }) |prog| {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, try std.mem.concat(a, u8, &.{ mk, prog }), null);
+        try std.testing.expect(d.hasErrors());
+        var seen = false;
+        for (d.list.items) |dg| seen = seen or std.mem.indexOf(u8, dg.message, "not supported by opensas") != null;
+        try std.testing.expect(seen);
+        try std.testing.expect(std.mem.indexOf(u8, out.items, "Obs") == null);
+    }
 }
 
 test "BUG-libnamemidstepboth + BUG-filenamemidstep: mid-PROC globals EXECUTE (pre-pass/hoist); unsupported ODS OUTPUT stays loud" {

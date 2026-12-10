@@ -900,6 +900,12 @@ pub const Parser = struct {
             } else if (self.atKw("dsd")) {
                 _ = self.p.advance();
                 f.dsd = true;
+            } else if (f.print_log and (self.atKw("notitles") or self.atKw("notitle")) and std.ascii.eqlIgnoreCase(f.path, "print")) {
+                // NOTITLES/NOTITLE (statements ref, FILE): no title lines on
+                // the pages of FILE PRINT. ponytail: FILE PRINT output never
+                // carries titles here, so this is the only behaviour; TITLES
+                // (the default, which prints them) stays loud below.
+                _ = self.p.advance();
             } else if (self.atKw("lrecl") and !f.print_log) {
                 _ = self.p.advance();
                 _ = try self.p.expect(.eq, "'=' after FILE LRECL");
