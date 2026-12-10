@@ -834,6 +834,9 @@ pub const Parser = struct {
                 const n = try self.p.expect(.number, "a length after LINESIZE=");
                 inf.linesize = std.fmt.parseInt(usize, n.text, 10) catch
                     return self.p.diags.fail(error.ParseError, n.line, "INFILE LINESIZE= expects an integer", .{});
+                // SAS 9.4: "ERROR 7-322: 10 <= LS <= 32767." — the step does not run.
+                if (inf.linesize.? < 10 or inf.linesize.? > 32767)
+                    return self.p.diags.fail(error.ParseError, n.line, "INFILE LINESIZE={s}: 10 <= LS <= 32767", .{n.text});
             } else if (self.atKw("unbuffered") or self.atKw("unbuf")) {
                 // GAP-infileoptrc (3b): UNBUFFERED (alias UNBUF) is a documented
                 // INFILE option (Statements Ref printed p.138, marker
@@ -2287,7 +2290,13 @@ pub const Parser = struct {
                     // Statement: Named" entry's syntax is `variable=<format.>`
                     // with no `:`/`~` slot (Statements ref printed p.302), so a
                     // colon after `x=` stays the rc-1 catch-all below.
-                    if (self.p.eat(.eq)) break :blk .{ .named = .{ .name = t.text, .fmt = try self.tryFormatSpec() } };
+                    if (self.p.eat(.eq)) {
+                        // SAS 9.4 refuses named output of the I/O buffers
+                        // (BUG-pathnamefileref): `put _infile_=;` / `_file_=`.
+                        if (std.ascii.eqlIgnoreCase(t.text, "_infile_") or std.ascii.eqlIgnoreCase(t.text, "_file_"))
+                            return self.p.diags.fail(error.ParseError, t.line, "The _INFILE_ and _FILE_ variables cannot be referenced when using named I/O.", .{});
+                        break :blk .{ .named = .{ .name = t.text, .fmt = try self.tryFormatSpec() } };
+                    }
                     break :blk .{ .variable = .{ .name = t.text, .fmt = try self.tryModifiedList(t) } };
                 },
                 // A bare NUMERIC literal is a value operand — SAS formats/writes it
@@ -4204,10 +4213,14 @@ test "infile: OBS=/LINESIZE=/LS= parse; junk fails loud (FEAT-infileobslinesize)
     const a = arena.allocator();
     var diags = diag.Diagnostics.init(a);
 
-    const p = try prog(a, &diags, "infile datalines obs=2;\ninfile datalines linesize=80;\ninfile datalines ls=3;");
+    const p = try prog(a, &diags, "infile datalines obs=2;\ninfile datalines linesize=80;\ninfile datalines ls=10;");
     try testing.expectEqual(@as(?usize, 2), p[0].infile.obs);
     try testing.expectEqual(@as(?usize, 80), p[1].infile.linesize);
-    try testing.expectEqual(@as(?usize, 3), p[2].infile.linesize);
+    try testing.expectEqual(@as(?usize, 10), p[2].infile.linesize);
+    // SAS 9.4 range 10..32767 (BUG-pathnamefileref)
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines ls=9;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines linesize=32768;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "input; put _infile_=;"));
 
     // no value / a non-number fails loud, unknown options still fail loud
     try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines obs=;"));

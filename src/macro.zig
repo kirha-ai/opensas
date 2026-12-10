@@ -452,6 +452,8 @@ const State = struct {
     /// Autocall resolves bare SASAUTOS entries through the current binding.
     fileref_fn: ?*const fn ([]const u8) ?[]const u8 = null,
     fileref_bind_fn: ?*const fn ([]const u8, []const u8) void = null,
+    fileref_temp_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME TEMP
+    fileref_clear_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME CLEAR
 
     /// Open the local symbol table for an invocation of macro `owner`.
     fn pushScope(st: *State, owner: []const u8) Error!void {
@@ -809,6 +811,14 @@ pub const Session = struct {
 
     pub fn setFilerefBinder(self: *Session, cb: ?*const fn ([]const u8, []const u8) void) void {
         self.st.fileref_bind_fn = cb;
+    }
+
+    pub fn setFilerefTempBinder(self: *Session, cb: ?*const fn ([]const u8) void) void {
+        self.st.fileref_temp_fn = cb;
+    }
+
+    pub fn setFilerefClearer(self: *Session, cb: ?*const fn ([]const u8) void) void {
+        self.st.fileref_clear_fn = cb;
     }
 
     pub fn expand(self: *Session, src: []const u8) Error![]const u8 {
@@ -2093,9 +2103,11 @@ fn parseBareWord(stmt: []const u8, p: *usize) []const u8 {
     return stmt[s..p.*];
 }
 
-/// Read-time FILENAME apply for the simple DISK form main.zig implements:
-/// `filename REF "path";` or `filename REF disk "path";`. It is deliberately
-/// permissive and silent; the real statement handler validates the full surface.
+/// Read-time FILENAME apply for the simple forms main.zig implements:
+/// `filename REF "path";` / `filename REF disk "path";` bind, `filename REF
+/// temp …;` binds a new temporary file, `filename REF clear;` unbinds. It is
+/// deliberately permissive and silent; the real statement handler validates
+/// the full surface (and keeps a read-time TEMP binding's file).
 fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     const bind = st.fileref_bind_fn orelse return;
     var p: usize = "filename".len;
@@ -2105,6 +2117,17 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     p = skipOptsSpace(stmt, p);
     if (p < stmt.len and isNameStart(stmt[p])) {
         const device = parseBareWord(stmt, &p);
+        if (eqi(device, "temp")) {
+            // TEMP: bind a fresh temporary file now, so a %SYSFUNC(PATHNAME())
+            // later in the same read sees it (BUG-pathnamefileref).
+            if (st.fileref_temp_fn) |bindTemp| bindTemp(try st.a.dupe(u8, name));
+            return;
+        }
+        if (eqi(device, "clear")) {
+            // CLEAR: unbind now, so PATHNAME() read after it is blank.
+            if (st.fileref_clear_fn) |clear| clear(name);
+            return;
+        }
         if (!eqi(device, "disk")) return;
         p = skipOptsSpace(stmt, p);
     }

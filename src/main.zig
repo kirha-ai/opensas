@@ -218,6 +218,8 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     g_failed = false;
     sas.exec.g_abort_rc = null; // clear any prior run's ABORT (BUG-abortreturncode)
     temporary_filenames = .empty;
+    read_time_temps = .empty;
+    temp_alloc = a;
     defer cleanupTemporaryFilenames();
     fileref_count = 0; // new session: drop prior-run filerefs (their name/path slices point into the prior run's freed arena — wasm runs many programs per load)
     var lib = sas.exec.Library.init(a);
@@ -272,6 +274,11 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     var session = sas.macro.Session.init(a, diags);
     session.setFilerefResolver(findFileref);
     session.setFilerefBinder(registerFilerefReadTime);
+    session.setFilerefTempBinder(registerTemporaryFilenameReadTime);
+    session.setFilerefClearer(clearFileref);
+    // PATHNAME() resolves filerefs through the same registry (BUG-pathnamefileref).
+    sas.functions.fileref_path_fn = findFileref;
+    defer sas.functions.fileref_path_fn = null;
     // GH#13 GAP-callexecutemacro: publish the run's Session to the macro layer
     // so exec.zig's CALL EXECUTE can macro-process its argument at CALL TIME
     // (Macro Language: Reference printed p.123 — macro elements execute
@@ -2295,7 +2302,45 @@ fn cleanupTemporaryFilenames() void {
     }
     temporary_filenames = .empty;
 }
+// FILENAME TEMP filerefs bound when the macro layer READ their statement,
+// before the statement runs: `filename t temp; %let p=%sysfunc(pathname(t));`
+// resolves at read time, and the statement's later execution must keep that
+// same file rather than create a second one.
+var read_time_temps: std.ArrayList([]const u8) = .empty;
+var temp_alloc: std.mem.Allocator = undefined; // the run arena (set by interpret)
+
+/// Read-time FILENAME TEMP (macro.zig applyFilenameStmt): create the
+/// temporary file and bind the fileref now. Silent — a failure leaves the
+/// name unbound and the statement's execution reports it.
+fn registerTemporaryFilenameReadTime(name: []const u8) void {
+    for (read_time_temps.items) |n| if (eqi(n, name) and findFileref(name) != null) return; // bound, not yet executed
+    const path = createTemporaryFile(temp_alloc) catch return;
+    clearFileref(name);
+    temporary_filenames.append(temp_alloc, path) catch return;
+    registerFilerefReadTime(name, path);
+    read_time_temps.append(temp_alloc, name) catch {};
+}
+
+/// A fresh empty temporary file; its arena-owned path.
+fn createTemporaryFile(a: std.mem.Allocator) ![]const u8 {
+    const iov = std.Io.Threaded.global_single_threaded.io();
+    var dir = try Io.Dir.cwd().createDirPathOpen(iov, ".zig-cache/filename-temp", .{});
+    defer dir.close(iov);
+    var nonce: [16]u8 = undefined;
+    iov.random(&nonce);
+    const hex = std.fmt.bytesToHex(nonce, .lower);
+    const file = try dir.createFile(iov, &hex, .{ .exclusive = true });
+    file.close(iov);
+    return std.fmt.allocPrint(a, ".zig-cache/filename-temp/{s}", .{hex});
+}
+
 fn registerTemporaryFilename(a: std.mem.Allocator, d: *sas.diag.Diagnostics, line: usize, name: []const u8) sas.diag.Error!void {
+    // Already bound when the macro layer read this statement: keep that file.
+    for (read_time_temps.items, 0..) |n, i| if (eqi(n, name)) {
+        _ = read_time_temps.swapRemove(i);
+        if (findFileref(name) != null) return;
+        break;
+    };
     const iov = std.Io.Threaded.global_single_threaded.io();
     var dir = Io.Dir.cwd().createDirPathOpen(iov, ".zig-cache/filename-temp", .{}) catch return d.fail(error.ExecError, line, "FILENAME TEMP: cannot create work storage", .{});
     defer dir.close(iov);

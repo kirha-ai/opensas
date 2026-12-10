@@ -12217,14 +12217,15 @@ test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates ea
     try t.expectEqual(@as(f64, 10), out.row(0)[xi].num);
     try t.expectEqual(@as(f64, 20), out.row(1)[xi].num);
 
-    // LINESIZE=3 truncates a longer record: columns past 3 are not available to INPUT.
+    // LINESIZE=10 (the SAS minimum) truncates a longer record: columns past 10
+    // are not available to INPUT.
     var f2 = fixture();
     defer f2.deinit();
     f2.prime();
     var x2 = f2.exec();
-    const citems = [_]ast.InputItem{.{ .name = "s", .type = .char }};
-    const clines = [_][]const u8{"abcdef"};
-    const cinf: ast.Infile = .{ .path = "datalines", .inline_data = true, .linesize = 3 };
+    const citems = [_]ast.InputItem{ .{ .name = "r", .type = .char }, .{ .name = "s", .type = .char } };
+    const clines = [_][]const u8{"aaaaa bbbbbbbbb"};
+    const cinf: ast.Infile = .{ .path = "datalines", .inline_data = true, .linesize = 10 };
     const cprog = [_]ast.Stmt{
         .{ .infile = cinf },
         .{ .input = &citems },
@@ -12233,7 +12234,8 @@ test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates ea
     var out2 = Dataset.init(f2.a(), "work.out");
     try x2.run(&cprog, &out2);
     try t.expectEqual(@as(usize, 1), out2.rowCount());
-    try t.expectEqualStrings("abc", out2.row(0)[out2.indexOf("s").?].str);
+    try t.expectEqualStrings("aaaaa", out2.row(0)[out2.indexOf("r").?].str);
+    try t.expectEqualStrings("bbbb", out2.row(0)[out2.indexOf("s").?].str); // columns 7-10 only
 }
 
 test "BUG-multiinfilelastwins: two INFILEs keep independent cursors; EOF on the first stops the step (Language Reference: Concepts Table 20.4 row 5)" {

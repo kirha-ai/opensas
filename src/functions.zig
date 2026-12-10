@@ -456,6 +456,11 @@ fn macroVarValue(name: []const u8) ?[]const u8 {
     return letVar(name);
 }
 
+/// The FILENAME fileref registry's lookup (fileref → path), installed by the
+/// interpreter driver (main.zig owns the registry). Null → no filerefs:
+/// PATHNAME then answers librefs only.
+pub var fileref_path_fn: ?*const fn ([]const u8) ?[]const u8 = null;
+
 pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
     conv_ev = ev; // stash for the ev-less leaf `toNum` (see conv_ev docs)
     // Internal assignment desugar — the parser's `truncate` rewrites `c = rhs`
@@ -542,25 +547,43 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         return .{ .num = dsfns.exist(try toStr(ev, args[0])) };
     }
     if (eqi(name, "pathname")) {
-        // PATHNAME(ref[, type]): the OS path bound to a libref — our LIBNAME map,
-        // via the dsfns libref binding (GAP-pathname). Blank for an unknown ref.
-        // SAS searches filerefs first then librefs; type 'F' restricts to filerefs.
-        // ponytail: no FILENAME store yet, so 'F' is always blank and the default
-        // search is librefs-only — extend when a program defines filerefs.
+        // PATHNAME(ref[, type]) — SAS 9.4 (BUG-pathnamefileref):
+        //   - no type (or any type but F/L): a LIBREF first, then a FILEREF —
+        //     a name that is both returns the library path, whichever was
+        //     assigned last;
+        //   - 'F' (any case): filerefs only; 'L': librefs only;
+        //   - a fileref returns its file path, FILENAME TEMP's included;
+        //   - an unassigned name returns blank with no message;
+        //   - trailing blanks are padding, a LEADING blank is part of the name
+        //     (' f1' → blank); a name over 8 characters is truncated with a
+        //     NOTE and its first 8 are looked up.
+        // Concatenated librefs/filerefs (`libname x (a b);`) are refused at
+        // their LIBNAME/FILENAME statement, so PATHNAME never sees one.
         if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);
+        var want_lib = true;
+        var want_file = true;
         if (args.len == 2) {
             const ty = std.mem.trim(u8, try toStr(ev, args[1]), " ");
-            if (ty.len > 0 and (ty[0] == 'F' or ty[0] == 'f')) return .{ .str = "" };
+            if (eqi(ty, "f")) want_lib = false;
+            if (eqi(ty, "l")) want_file = false;
         }
-        const ref = std.mem.trim(u8, try toStr(ev, args[0]), " ");
-        // WORK always has a physical temp path in real SAS, and study macros use
-        // PATHNAME(WORK) non-blankness as a health check (SPLIT: "LIBRARY WORK
-        // DOES NOT EXIST" killed gen-2 AE/CM — QA-pathnamework). Our WORK is
-        // in-memory; answer the OS temp root. ponytail: a real per-run WORK dir
-        // if a program ever writes through this path.
-        if (eqi(ref, "work")) return .{ .str = "/tmp" };
-        const dir = dsfns.librefDir(ref) orelse "";
-        return .{ .str = try ev.arena.dupe(u8, dir) };
+        var ref = std.mem.trimEnd(u8, try toStr(ev, args[0]), " ");
+        if (ref.len > 8) {
+            note(ev, "In a call to the PATHNAME routine, the fileref/libref {s} exceeds 8 characters, and will be truncated.", .{ref});
+            ref = ref[0..8];
+        }
+        if (want_lib) {
+            // WORK always has a physical temp path in real SAS, and study macros
+            // use PATHNAME(WORK) non-blankness as a health check (SPLIT: "LIBRARY
+            // WORK DOES NOT EXIST" killed gen-2 AE/CM — QA-pathnamework). Our
+            // WORK is in-memory; answer the OS temp root. ponytail: a real
+            // per-run WORK dir if a program ever writes through this path.
+            if (eqi(ref, "work")) return .{ .str = "/tmp" };
+            if (dsfns.librefDir(ref)) |dir| return .{ .str = try ev.arena.dupe(u8, dir) };
+        }
+        if (want_file) if (fileref_path_fn) |lookup| if (lookup(ref)) |path|
+            return .{ .str = try ev.arena.dupe(u8, path) };
+        return .{ .str = "" };
     }
     if (eqi(name, "libref")) {
         // LIBREF(libref): 0 when the libref is assigned, else 70006 (GH#67
@@ -8089,7 +8112,7 @@ test "PRX regex functions wired through dispatch (prxparse/match/posn/paren/chan
     try t.expect((try dispatch(&e, "prxparse", &.{strV("/(unclosed/")})).isMissing());
 }
 
-test "PATHNAME(libref) returns the bound dir; blank for unknown ref / type 'F' (GAP-pathname)" {
+test "PATHNAME: libref, then fileref; F/L restrict; blank for an unknown ref (GAP-pathname, BUG-pathnamefileref)" {
     var h = harness();
     defer h.deinit();
     h.prime();
@@ -8099,12 +8122,35 @@ test "PATHNAME(libref) returns the bound dir; blank for unknown ref / type 'F' (
     bindLibrefs(&refs);
     defer bindLibrefs(&.{}); // test isolation — the slice dies with this frame
 
-    // case-insensitive libref, trimmed arg (the %sysfunc text route pads)
+    // case-insensitive libref; trailing blanks pad, a leading blank is part
+    // of the name (SAS 9.4)
     try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV("TARGET")})).str);
-    try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV(" target ")})).str);
-    // explicit type 'L' still resolves; 'F' (fileref) has no store → blank
+    try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV("target  ")})).str);
+    try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{strV(" target")})).str);
+    // explicit type 'L' still resolves; 'F' restricts to filerefs
     try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{ strV("target"), strV("L") })).str);
     try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{ strV("target"), strV("F") })).str);
+    // Filerefs (BUG-pathnamefileref): a libref wins the default search, 'F'
+    // picks the fileref; a fileref-only name resolves under the default and
+    // 'F' but not 'L'; any other type letter is the default search.
+    const Fr = struct {
+        fn find(n: []const u8) ?[]const u8 {
+            if (eqi(n, "target")) return "/study/target.txt";
+            if (eqi(n, "raw")) return "/study/raw.csv";
+            if (eqi(n, "longname")) return "/study/long.txt";
+            return null;
+        }
+    };
+    fileref_path_fn = Fr.find;
+    defer fileref_path_fn = null;
+    try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV("target")})).str);
+    try t.expectEqualStrings("/study/target.txt", (try dispatch(&e, "pathname", &.{ strV("target"), strV("f") })).str);
+    try t.expectEqualStrings("/study/raw.csv", (try dispatch(&e, "pathname", &.{strV("RAW")})).str);
+    try t.expectEqualStrings("/study/raw.csv", (try dispatch(&e, "pathname", &.{ strV("raw"), strV("F") })).str);
+    try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{ strV("raw"), strV("L") })).str);
+    try t.expectEqualStrings("/study/raw.csv", (try dispatch(&e, "pathname", &.{ strV("raw"), strV("X") })).str);
+    // over 8 characters: truncated to the first 8 (with a NOTE)
+    try t.expectEqualStrings("/study/long.txt", (try dispatch(&e, "pathname", &.{strV("longnamexyz")})).str);
     // unknown ref → blank
     try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{strV("nope")})).str);
     // WORK is never blank — real SAS always has a WORK temp dir; study macros
