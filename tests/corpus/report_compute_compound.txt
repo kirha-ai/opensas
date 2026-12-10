@@ -1,0 +1,71 @@
+grp    val     w    tot
+
+a        1    10     11
+a        2    20     22
+b        3    30     33
+grp    val     w    tot
+
+a        3    30      6
+b        3    30      6
+grp    val     w     tot
+
+a      1.5    30    31.5
+b        3    30      33
+grp    val     w
+
+a        1    10
+a        2    20
+b        3    30
+grp    val     w
+
+a        1    20
+a        2    40
+b        3    60
+grp    val      w
+
+a        3    130
+b        3    130
+grp    val     w    tot
+
+a        3    30     33
+a        3    30     33
+b        3    30     33
+b        3    30     33
+         6    60     66
+grp    val    tot
+
+a        3      .
+b        3      .
+         6     60
+  val     w    tot
+
+    6    60    0.1
+grp    val    tot
+
+a        1      0
+a        2      1
+b        3      1
+grp    val
+
+z        3
+z        3
+grp    val     w    tot
+
+a        1    10    110
+a        2    20    220
+b        3    30    330
+grp    val    w    tot
+
+a        1    1    101
+a        2    1    201
+b        3    1    301
+   w    val    tot
+
+  10      1     21
+  20      2     42
+  30      3     63
+grp     w    val    tot
+
+a      10      1      0
+       20      2      1
+b      30      3      0

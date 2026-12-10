@@ -1104,7 +1104,10 @@ proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" } "
                  input, in either order with NOWD (report_dsoptions*); any
                  other proc-statement option (HEADLINE/HEADSKIP/NOCENTER/…)
                  FAILS LOUD *)
-                 { "COLUMN" { var } ";"
+                 { "COLUMN" { var [ "=" alias ] } ";" (* opensas: `var=alias` is
+                 a column of its own named by the alias — it takes the alias's
+                 DEFINE, its header defaults to the variable name, and a compute
+                 block reads and assigns it by the alias (report_column_alias) *)
                  | "DEFINE" var "/" { report_usage } [ string ] ";"
                  | report_compute }
                  step_boundary ;
@@ -1114,8 +1117,13 @@ compute_stmt   = var "=" expression ";"
                | "IF" expression "THEN" compute_stmt [ "ELSE" compute_stmt ] ; (* opensas:
                  a report-item block runs on detail rows and on BREAK/RBREAK SUMMARIZE
                  lines, in COLUMN order, then the block attached to the break; the
-                 target is a computed column, a character data set column or a numeric
-                 DISPLAY column; the value is arithmetic over numeric columns, or one
+                 target is a computed column, a character data set column, a numeric
+                 DISPLAY column, an alias, or an analysis column's compound name
+                 `var.stat` (its own statistic; another statistic or an alias's
+                 compound name is SAS's "variable type … is invalid" error) — the
+                 bare name of an analysis column is missing and assigning it
+                 changes nothing; a plain block also runs on every GROUP row
+                 (report_compute_compound); the value is arithmetic over numeric columns, or one
                  string literal / character variable (truncated to the target's
                  length); the automatic _BREAK_ is blank on a detail row, _RBREAK_ on
                  an RBREAK line and the break variable's name on a BREAK line
@@ -1124,10 +1132,11 @@ compute_stmt   = var "=" expression ";"
                  of a column to its right (else missing); a bare analysis column in
                  a block is missing; analysis plus computed columns give one summary
                  row (report_computed_columns). A DEFINE of a name outside COLUMN
-                 warns when it only sets a label/format/width.
+                 is ignored with a warning, whatever usage it sets.
                  FAILS LOUD: CALL DEFINE, DO groups, functions and concatenation,
-                 compound names (x.sum), an IF directly inside THEN, a plain compute
-                 block in a GROUP report, COMPUTE var "/" CHARACTER *)
+                 a compound name on a non-analysis column, an assignment to a
+                 numeric GROUP/ORDER variable, an IF directly inside THEN,
+                 COMPUTE var "/" CHARACTER *)
 report_usage   = "DISPLAY"|"ANALYSIS"|"GROUP"|"ORDER"|"ACROSS"|"SUM"|"MEAN" ; (* opensas: GROUP
                  collapses rows; SUM/MEAN pick the analysis stat (SUM default for a
                  numeric); DISPLAY/ANALYSIS shown as-is (ANALYSIS is the usage
