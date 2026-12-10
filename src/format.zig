@@ -112,7 +112,7 @@ var user_catalog: []const UserFmt = &.{};
 // every NUMERIC (VALUE or PICTURE) format → entries sorted by `lo` for SAS's
 // fuzzed binary search (PERF-fmtrangescan, BUG-fmtfuzz) — kept only when the
 // ranges are provably non-overlapping. Overlapping ranges (only possible from
-// CNTLIN= or a catalog) keep the linear scan. `fmt_index[i]`
+// a `.sas7bcat` catalog) keep the linear scan. `fmt_index[i]`
 // pairs with `user_catalog[i]`; borrowed key/label slices live as long as the
 // catalog does, so the index is rebuilt/dropped in lockstep with it.
 const FmtIndex = struct {
@@ -240,10 +240,12 @@ fn buildOne(a: std.mem.Allocator, uf: UserFmt, fi: *FmtIndex) !void {
 
 /// The non-OTHER, non-missing entries sorted by (lo,hi) for the binary-search
 /// path — or an empty slice when the format must keep the linear scan: any
-/// OVERLAP (sorted adjacent pair not provably disjoint; only a CNTLIN= or
-/// catalog format can carry one — PROC FORMAT VALUE rejects it). Touching
-/// endpoints count as disjoint only when an exclusion flag separates them
-/// (`0-<5` and `<5-10` share no value). Missing keys live in `nan_map`.
+/// OVERLAP (sorted adjacent pair not provably disjoint; only a `.sas7bcat`
+/// catalog format can carry one — PROC FORMAT VALUE/PICTURE/CNTLIN= reject it,
+/// proc.zig checkRangeOverlap). Touching endpoints count as disjoint only when
+/// an exclusion flag separates them (`0-<5` and `<5-10` share no value); PROC
+/// FORMAT sets that flag on the later of two touching ranges, as SAS does.
+/// Missing keys live in `nan_map`.
 fn sortedRanges(a: std.mem.Allocator, entries: []const UserFmtEntry) ![]const UserFmtEntry {
     var n: usize = 0;
     for (entries) |e| if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) {
@@ -324,10 +326,10 @@ fn numEntryFor(uf: UserFmt, i: usize, v: Value) ?UserFmtEntry {
         return null;
     }
     if (fi) |f| if (f.indexed) return rangeLookup(f.ranges, x, uf.fuzz);
-    // Linear fallback (overlapping CNTLIN/catalog ranges, or no index): first
+    // Linear fallback (overlapping `.sas7bcat` ranges, or no index): first
     // fuzzed match in definition order.
-    // ponytail: SAS rejects overlapping ranges outright; this only keeps such a
-    // control dataset deterministic.
+    // ponytail: SAS rejects overlapping ranges outright (PROC FORMAT here does
+    // too); this only keeps such a catalog deterministic.
     for (uf.entries) |e| {
         if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi) and fuzzCmp(e, x, uf.fuzz) == .eq) return e;
     }
@@ -616,6 +618,10 @@ pub fn pictureDefaultMult(tmpl: []const u8) f64 {
     return m;
 }
 
+/// The absolute fuzz a PICTURE adds to its scaled value before taking the
+/// integer part (see renderPicture, BUG-picturefuzz).
+const picture_trunc_fuzz: f64 = 1e-7;
+
 /// Render a numeric PICTURE into a field of width `w` (the format width, or
 /// the format's DEFAULT when the reference has none). Digit selectors
 /// ('0'–'9') take the value's decimal digits right-to-left; a selector left
@@ -640,13 +646,17 @@ fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry, w: usize, na
     // digits landed in the wrong selectors (12.5 with '0009.99' → "000 .13").
     const mult: f64 = if (e.mult == 0) pictureDefaultMult(e.label) else e.mult;
     // SAS 9.4 TRUNCATES the scaled value by default — rounding is opt-in via the
-    // PICTURE `(round)` option (BUG-picturetrunc, GAP-pictureround). Zig's
-    // @intFromFloat already truncates toward 0, so the default is a bare cast
-    // (12.35×10 → 123, not 124); `(round)` rounds the scaled value first (3.98
-    // under '009.9' → 39.8 → 40 → `4.0`). @round is ties-away-from-zero, and the
-    // magnitude is already non-negative — matches SAS half-up rounding.
+    // PICTURE `(round)` option (BUG-picturetrunc, GAP-pictureround): 12.35×10 →
+    // 123, not 124; `(round)` adds one half first (3.98 under '009.9' → 39.8 →
+    // 40 → `4.0`, half-up on the non-negative magnitude). Either way the
+    // integer part is taken with an ABSOLUTE fuzz of 1E-7 on the SCALED value
+    // (BUG-picturefuzz): a scaled value at most 1E-7 below an integer counts as
+    // that integer, so 0.3-1E-13 under '9.99' (29.99999999999 scaled) prints
+    // `0.30` while 0.3-1E-6 prints `0.29`. The factor is fixed — the format's
+    // FUZZ= option (range matching) does not change it — and it applies after
+    // MULT= (explicit or implicit) and to the `(round)` half-up alike.
     const scaled0 = @abs(x) * mult;
-    const scaled = if (e.round) @round(scaled0) else scaled0;
+    const scaled = @floor(scaled0 + picture_trunc_fuzz + @as(f64, if (e.round) 0.5 else 0));
     const out = try arena.alloc(u8, w);
     // A scaled magnitude of 1E16 or more (17+ digits, past the 16-selector
     // maximum) is written by SAS 9.4 in an E-notation form threaded through
@@ -6751,6 +6761,48 @@ test "PICTURE truncates the scaled value by default; rounding is opt-in (BUG-pic
     try t.expectEqualStrings("  12.3", try apply(a, .{ .num = 12.35 }, "p."));
     try t.expectEqualStrings("  99.9", try apply(a, .{ .num = 99.99 }, "p."));
     try t.expectEqualStrings("  12.5", try apply(a, .{ .num = 12.5 }, "p.")); // exact .5 unaffected
+}
+
+test "PICTURE takes the integer part of the scaled value with a 1E-7 fuzz (BUG-picturefuzz)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // SAS 9.4: a scaled value within 1E-7 below an integer is that integer —
+    // absolute, after MULT=, independent of the format's FUZZ= option.
+    const q = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "9.99" }};
+    const i = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "999999999999" }};
+    const m = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "999999", .mult = 0.001 }};
+    const r = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "999999999999", .round = true }};
+    const cat = [_]UserFmt{
+        .{ .name = "pq", .is_char = false, .is_picture = true, .entries = &q },
+        .{ .name = "pz", .is_char = false, .is_picture = true, .fuzz = 0, .entries = &q },
+        .{ .name = "pi", .is_char = false, .is_picture = true, .entries = &i },
+        .{ .name = "pm", .is_char = false, .is_picture = true, .entries = &m },
+        .{ .name = "pr", .is_char = false, .is_picture = true, .entries = &r },
+    };
+    setUserFormats(&cat);
+    defer clearUserFormats();
+    // Runtime f64 arithmetic, as SAS computes it (a comptime `0.3 - 1e-13`
+    // folds at higher precision).
+    const rt = struct {
+        fn f(x: f64) f64 {
+            var y = x;
+            _ = &y;
+            return y;
+        }
+    }.f;
+    try t.expectEqualStrings("0.30", try apply(a, .{ .num = rt(0.3) - rt(1e-13) }, "pq."));
+    try t.expectEqualStrings("0.30", try apply(a, .{ .num = rt(0.3) - rt(1e-10) }, "pz.")); // FUZZ=0 too
+    try t.expectEqualStrings("0.29", try apply(a, .{ .num = rt(0.3) - rt(1e-9) }, "pq.")); // 29.9999999 scaled: 1E-7+ below
+    try t.expectEqualStrings("0.07", try apply(a, .{ .num = rt(0.07) - rt(1e-9) }, "pq."));
+    try t.expectEqualStrings("000000000007", try apply(a, .{ .num = rt(7) - rt(1e-7) }, "pi."));
+    try t.expectEqualStrings("000000000006", try apply(a, .{ .num = rt(7) - rt(1.05e-7) }, "pi."));
+    try t.expectEqualStrings("000123456789", try apply(a, .{ .num = rt(123456789) - rt(1e-7) }, "pi."));
+    try t.expectEqualStrings("000007", try apply(a, .{ .num = rt(7000) - rt(1e-4) }, "pm.")); // 7 - 1E-7 after MULT
+    try t.expectEqualStrings("000006", try apply(a, .{ .num = rt(7000) - rt(2e-4) }, "pm."));
+    try t.expectEqualStrings("000000000001", try apply(a, .{ .num = rt(0.5) - rt(1e-7) }, "pr.")); // (round) too
+    try t.expectEqualStrings("000000000000", try apply(a, .{ .num = rt(0.5) - rt(2e-7) }, "pr."));
 }
 
 test "PICTURE (round) rounds the scaled value to the last selector (GAP-pictureround)" {

@@ -12663,7 +12663,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             try entries.append(arena, e);
             label_start = entries.items.len;
         }
-        if (!is_char) try checkValueOverlap(diags, fname, entries.items, def_line);
+        try checkRangeOverlap(diags, fname, is_char, fuzz, entries.items, def_line);
         try cats.append(arena, .{ .name = fname, .is_char = is_char, .fuzz = fuzz, .entries = try entries.toOwnedSlice(arena) });
     }
     // Accumulate across PROC FORMAT steps (all share the program arena). A
@@ -12747,34 +12747,86 @@ fn parseNestedSpec(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []c
     return buf.items;
 }
 
-/// SAS rejects overlapping VALUE ranges at compile time unless MULTILABEL is set
-/// ("ERROR: These two ranges overlap"); opensas installed them and resolved
-/// first-match with no diagnostic (BUG-fmtoverlap). Sorted-adjacent disjointness
-/// is exactly the PERF-fmtrangescan criterion (format.zig sortedRanges): touching
-/// endpoints overlap unless an exclusion flag separates them. OTHER= entries are
-/// exempt (they match only after every range misses).
-/// ponytail: char-key duplicates/char-range overlaps and CNTLIN-built formats are
-/// unchecked — SAS errors on the former too; add when a study hits either.
-fn checkValueOverlap(diags: *diag.Diagnostics, fname: []const u8, entries: []const format.UserFmtEntry, def_line: usize) diag.Error!void {
-    const s = try diags.arena.alloc(format.UserFmtEntry, entries.len);
+/// SAS 9.4's compile-time range check for a VALUE/PICTURE statement or a
+/// CNTLIN= format (BUG-fmtoverlap, BUG-picturefuzz). Ranges are taken in
+/// sorted (start, end) order — definition order never matters:
+///   - the same range twice (`2=` and `2=`, `'a'=` and `'a'=`) is an error
+///     ("This range is repeated, or values overlap");
+///   - a range starting before the previous one ends is an error ("These two
+///     ranges overlap"), legal only under MULTILABEL (not supported);
+///   - TOUCHING ranges (`1-5` then `5-8`, or `5-8` with `5=`) are legal: the
+///     shared endpoint belongs to the EARLIER range in sorted order and SAS
+///     makes the later range's start exclusive — CNTLOUT= then reports
+///     SEXCL='Y' for it — so 5 formats under `1-5` (and under `5=` before
+///     `5-8`). Done here by setting `lo_excl` on that entry.
+/// FUZZ= plays no part in the check (`1-5` and `5.0000000000001-8` are
+/// disjoint). OTHER= entries and missing-value keys are exempt.
+/// ponytail: character ranges get the two errors but not the touching-start
+/// exclusion — a shared character endpoint resolves in definition order.
+fn checkRangeOverlap(diags: *diag.Diagnostics, fname: []const u8, is_char: bool, fuzz: f64, entries: []format.UserFmtEntry, def_line: usize) diag.Error!void {
+    const a = diags.arena;
+    // A CNTLIN= character FMTNAME may carry its `$` already.
+    const dollar: []const u8 = if (is_char and !(fname.len > 0 and fname[0] == '$')) "$" else "";
+    const idx = try a.alloc(usize, entries.len);
     var n: usize = 0;
-    for (entries) |e| if (!e.is_other) {
-        s[n] = e;
+    for (entries, 0..) |e, k| {
+        if (e.is_other) continue;
+        if (!is_char and (std.math.isNan(e.lo) or std.math.isNan(e.hi))) continue;
+        idx[n] = k;
         n += 1;
-    };
-    const r = s[0..n];
-    std.mem.sort(format.UserFmtEntry, r, {}, struct {
-        fn lt(_: void, x: format.UserFmtEntry, y: format.UserFmtEntry) bool {
-            return if (x.lo != y.lo) x.lo < y.lo else x.hi < y.hi;
+    }
+    const r = idx[0..n];
+    const RangeOrd = struct {
+        es: []const format.UserFmtEntry,
+        is_char: bool,
+        fn cLo(e: format.UserFmtEntry) []const u8 {
+            return std.mem.trimEnd(u8, e.skey, " ");
         }
-    }.lt);
+        fn cHi(e: format.UserFmtEntry) []const u8 {
+            return std.mem.trimEnd(u8, if (e.skey_hi.len > 0) e.skey_hi else e.skey, " ");
+        }
+        fn lt(c: @This(), x: usize, y: usize) bool {
+            const p = c.es[x];
+            const q = c.es[y];
+            if (c.is_char) {
+                const o = std.mem.order(u8, cLo(p), cLo(q));
+                if (o != .eq) return o == .lt;
+                const oh = std.mem.order(u8, cHi(p), cHi(q));
+                return if (oh != .eq) oh == .lt else x < y;
+            }
+            if (p.lo != q.lo) return p.lo < q.lo;
+            return if (p.hi != q.hi) p.hi < q.hi else x < y;
+        }
+    };
+    const ctx: RangeOrd = .{ .es = entries, .is_char = is_char };
+    std.mem.sort(usize, r, ctx, RangeOrd.lt);
     var k: usize = 0;
     while (k + 1 < r.len) : (k += 1) {
-        const p = r[k];
-        const c = r[k + 1];
-        if (!(p.hi < c.lo or (p.hi == c.lo and (p.hi_excl or c.lo_excl))))
-            return diags.fail(error.ParseError, def_line, "PROC FORMAT: ranges of format {s} overlap (only legal under the MULTILABEL option, which is not supported)", .{fname});
+        const p = entries[r[k]];
+        const c = &entries[r[k + 1]];
+        if (is_char) {
+            const plo = RangeOrd.cLo(p);
+            const phi = RangeOrd.cHi(p);
+            const clo = RangeOrd.cLo(c.*);
+            const chi = RangeOrd.cHi(c.*);
+            if (std.mem.eql(u8, plo, clo) and std.mem.eql(u8, phi, chi))
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: for format {s}{s}, this range is repeated, or values overlap: {s}-{s}", .{ dollar, fname, plo, phi });
+            if (std.mem.order(u8, phi, clo) == .gt)
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: these two ranges of format {s}{s} overlap: {s}-{s} and {s}-{s} (only legal under the MULTILABEL option, which is not supported)", .{ dollar, fname, plo, phi, clo, chi });
+            continue;
+        }
+        if (p.lo == c.lo and p.hi == c.hi)
+            return diags.fail(error.ParseError, def_line, "PROC FORMAT: for format {s}, this range is repeated, or values overlap: {s}-{s}", .{ fname, try rangeEnd(a, p.lo), try rangeEnd(a, p.hi) });
+        if (p.hi > c.lo)
+            return diags.fail(error.ParseError, def_line, "PROC FORMAT: these two ranges of format {s} overlap: {s}-{s} and {s}-{s} (fuzz={s}; only legal under the MULTILABEL option, which is not supported)", .{ fname, try rangeEnd(a, p.lo), try rangeEnd(a, p.hi), try rangeEnd(a, c.lo), try rangeEnd(a, c.hi), try format.bestNum(a, fuzz) });
+        if (p.hi == c.lo and !p.hi_excl) c.lo_excl = true;
     }
+}
+
+/// A numeric range endpoint as the overlap diagnostics print it.
+fn rangeEnd(a: std.mem.Allocator, x: f64) diag.Error![]const u8 {
+    if (std.math.isInf(x)) return if (x < 0) "LOW" else "HIGH";
+    return format.bestNum(a, x);
 }
 
 /// One SELECT/EXCLUDE entry: `name`, `$name` (a character format), or a
@@ -13082,6 +13134,9 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
         try g.entries.append(arena, e);
     }
     for (groups.items) |*g| {
+        // Repeated/overlapping control-dataset ranges error like the VALUE
+        // statement's; touching ones get the same exclusive later start.
+        try checkRangeOverlap(diags, g.name, g.is_char, g.fuzz, g.entries.items, line_no);
         var uf: format.UserFmt = .{ .name = g.name, .is_char = g.is_char, .is_picture = g.is_picture, .fuzz = g.fuzz, .min_w = g.min_w, .max_w = g.max_w, .entries = try g.entries.toOwnedSlice(arena) };
         // DEFAULT equal to the computed longest label is the ordinary format;
         // only a different one is kept as the width-less width. A picture
@@ -13180,6 +13235,7 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
         return;
     }
     const fname = toks[i].text;
+    const pic_line = toks[i].line;
     i += 1;
     // `picture NAME (format-options) range='template' …` — the POSITION-1
     // option group (the doc's syntax: `PICTURE name <(format-options)>`).
@@ -13268,6 +13324,7 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
         if (fmt_round) e.round = true;
         try entries.append(arena, e);
     }
+    try checkRangeOverlap(diags, fname, false, fuzz, entries.items, pic_line);
     try cats.append(arena, .{ .name = fname, .is_char = false, .is_picture = true, .fuzz = fuzz, .entries = try entries.toOwnedSlice(arena) });
     ip.* = i;
 }
@@ -13401,13 +13458,24 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
         try t.expect(diags.hasErrors());
         try t.expect(std.mem.indexOf(u8, try diags.render(), "overlap") != null);
     }
-    // Touching endpoints overlap too (0-5 and 5-10 share 5); an exclusion
-    // flag separates them and stays legal.
+    // Touching endpoints are legal (SAS 9.4): the later range's start becomes
+    // exclusive, so 5 formats as 'a' whatever the definition order.
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
-        const toks = try lex.tokenize(a, "proc format; value t 0-5='a' 5-10='b'; run;", &diags);
+        const toks = try lex.tokenize(a, "proc format; value t 5-10='b' 0-5='a'; run;", &diags);
+        try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
+        try t.expect(!diags.hasErrors());
+        try t.expectEqualStrings("a", try format.apply(a, .{ .num = 5 }, "t."));
+        try t.expectEqualStrings("b", try format.apply(a, .{ .num = 5.5 }, "t."));
+    }
+    // A repeated range errors (numeric and character).
+    inline for (.{ "proc format; value r 2='x' 2='y'; run;", "proc format; value $r 'a'='x' 'a'='y'; run;" }) |src| {
+        var diags = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        const toks = try lex.tokenize(a, src, &diags);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "repeated") != null);
     }
     {
         var diags = diag.Diagnostics.init(a);
@@ -19961,7 +20029,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc format; value f 1-2='a' 2-3='b'; run;", &d);
+        const toks = try lex.tokenize(a, "proc format; value f 1-2='a' 1.5-3='b'; run;", &d);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }

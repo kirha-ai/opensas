@@ -220,7 +220,12 @@ fn parseValueLabels(a: std.mem.Allocator, vs: []const u8, used: usize, cap: usiz
         try entries.append(a, e);
     }
     // ponytail: the catalog's stored FUZZ= is not decoded — the SAS default
-    // (1E-12 numeric, 0 character) applies.
+    // (1E-12 numeric, 0 character) applies. Its offset in this 32-bit layout is
+    // unknown: readstat does not parse it and no SAS-written 32-bit catalog
+    // with a non-default FUZZ= is available to locate it (64-bit catalogs,
+    // the ones current SAS writes, are rejected by `read`). The default differs
+    // only for a value within FUZZ= of a stored key but not within 1E-12 —
+    // decode it if such a catalog turns up.
     return .{ .name = try a.dupe(u8, base_name), .is_char = is_char, .fuzz = if (is_char) 0 else format.default_fuzz, .entries = try entries.toOwnedSlice(a) };
 }
 
