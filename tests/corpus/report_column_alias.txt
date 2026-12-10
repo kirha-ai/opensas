@@ -1,0 +1,60 @@
+grp    val    Alias
+
+a        1        1
+a        2        2
+b        3        3
+grp    S      M
+
+a      3    1.5
+b      3      3
+grp    val    val
+
+a        1      1
+a        2      2
+b        3      3
+grp    val    val    tot
+
+a        1      1      2
+a        2      2      4
+b        3      3      6
+grp    val    val    tot
+
+a        3    1.5    153
+b        3      3    303
+grp  G2    val
+
+a    a       1
+a    a       2
+b    b       3
+grp    val    Mx
+
+a        1     1
+         2     2
+a        3     2
+b        3     3
+b        3     3
+         6     3
+grp    val    val
+
+a        1     10
+a        2     20
+b        3     30
+grp    val
+
+a        1
+a        2
+b        3
+grp    val
+
+a        1
+a        2
+b        3
+grp    val
+
+a        1
+a        2
+b        3
+grp    val
+
+a        3
+b        3
