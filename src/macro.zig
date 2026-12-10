@@ -117,8 +117,8 @@ const mask_word: u8 = 0x17;
 /// cannot keep the commas of a %SYSFUNC argument list together
 /// (GAP-sysfuncmore; SAS 9.4: `%sysfunc(catx(-,%str(%')a,b,c))` joins three).
 /// Quotes that pair stay as written.
-const mask_squote: u8 = 0x18;
-const mask_dquote: u8 = 0x19;
+const mask_squote: u8 = lex.masked_squote;
+const mask_dquote: u8 = lex.masked_dquote;
 /// A parenthesis written `%(` or `%)` in quoting-function text: data, never
 /// nesting — `%qsysfunc(catx(-,%str(%(),x))` passes `(` as the first item.
 const mask_lparen: u8 = 0x1A;
@@ -252,6 +252,40 @@ fn unmaskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
     };
     if (!any) return s;
     var out: std.ArrayList(u8) = .empty;
+    try unmaskInto(a, &out, s);
+    return out.items;
+}
+
+/// Program text leaving the macro layer for the step compiler: unmask as
+/// unmaskTriggers does, except a macro-quoted quote OUTSIDE every string
+/// literal and block comment, which stays its sentinel byte so the lexer
+/// rejects it loudly. SAS 9.4 does not pair such a quote with a source quote:
+/// `%let open=%str(%'); x=&open.text';` and `x=&q.abc&q;` are errors, while
+/// `x="&q.abc";` holds the apostrophe as data.
+fn unmaskProgram(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    if (std.mem.indexOfAny(u8, s, &.{ mask_squote, mask_dquote }) == null) return unmaskTriggers(a, s);
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        const c = s[i];
+        var end: ?usize = null; // last index of a literal or comment starting here
+        if (c == '\'' or c == '"') {
+            end = quoteEnd(s, i) orelse s.len - 1;
+        } else if (c == '/' and i + 1 < s.len and s[i + 1] == '*') {
+            end = if (std.mem.indexOfPos(u8, s, i + 2, "*/")) |e| e + 1 else s.len - 1;
+        }
+        if (end) |e| {
+            try unmaskInto(a, &out, s[i .. e + 1]);
+            i = e + 1;
+        } else {
+            if (c == mask_squote or c == mask_dquote) try out.append(a, c) else try unmaskInto(a, &out, s[i .. i + 1]);
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
+fn unmaskInto(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) Error!void {
     for (s) |c| switch (c) {
         mask_amp => try out.append(a, '&'),
         mask_pct => try out.append(a, '%'),
@@ -277,7 +311,6 @@ fn unmaskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
         mask_rparen => try out.append(a, ')'),
         else => try out.append(a, c),
     };
-    return out.items;
 }
 
 /// MCOMPILENOTE= values (Macro Ref ch.20 p.454): NONE default, NOAUTOCALL skips
@@ -699,8 +732,7 @@ pub fn expand(a: std.mem.Allocator, src: []const u8, diags: *diag.Diagnostics) E
 
 /// The read-only automatic macro variables SAS seeds at session start
 /// (GAP-macroautovars). Called once per State from process(). &SYSERR starts
-/// "0" and flips to a sticky "4" at the first step error (the process() flush
-/// path); the date/time stamps are the session-start wall clock, per SAS.
+/// "0" and takes each step's code as it ends (Session.stepEnded); the date/time stamps are the session-start wall clock, per SAS.
 /// ponytail: a %let can still overwrite these (SAS makes them read-only), and
 /// there is no env override for the clock (0.16's env API needs a process Init
 /// the macro layer doesn't carry) — add one if reproducible stamps are needed.
@@ -730,11 +762,13 @@ fn seedAutomatics(st: *State) Error!void {
         .macos => "macOS",
         else => "Linux",
     });
-    // &SYSCC/&SYSRC: condition/return codes, 0 clean. &SYSCC flips sticky to 4
-    // at the first step error in the same process() flush hook as &SYSERR;
+    // &SYSCC/&SYSRC: condition/return codes, 0 clean. &SYSCC rises with each
+    // step's code (Session.stepEnded) and with macro messages (foldSyscc);
     // &SYSRC stays 0 (the host-command layer that would set it doesn't exist).
     try st.setVar("syscc", "0");
     try st.setVar("sysrc", "0");
+    try st.setVar("syserrortext", "");
+    try st.setVar("syswarningtext", "");
     // &SYSLAST/&SYSNOBS: SAS's session-start values. The live refresh (name +
     // obs of the last CREATED dataset) lives in exec.zig's Library, out of the
     // macro layer's reach — plumb it through the step-flush callback if needed.
@@ -793,6 +827,22 @@ pub const Session = struct {
         try self.st.setVar(name, val);
     }
 
+    /// A DATA or PROC step just ran: &SYSERR takes the step's own code (0
+    /// clean, 4 a warning, 1012 a failed DATA step or PROC SQL, 3000 another
+    /// failed PROC — SAS 9.4) and &SYSCC rises to it, never lower, until a
+    /// `%let syscc=` resets it. `stepCode` computes the code.
+    pub fn stepEnded(self: *Session, code: u32) Error!void {
+        try self.st.setVar("syserr", try std.fmt.allocPrint(self.st.a, "{d}", .{code}));
+        if (code > 0) try raiseSyscc(&self.st, code);
+    }
+
+    /// A statement outside any step failed or warned (an invalid open-code
+    /// statement, an OPTIONS error): &SYSCC rises to `code`; &SYSERR keeps
+    /// the last step's code, as in SAS.
+    pub fn raiseCondition(self: *Session, code: u32) Error!void {
+        if (code > 0) try raiseSyscc(&self.st, code);
+    }
+
     /// GAP-macrooptfamily: flush-time re-apply of the MREPLACE|NOMREPLACE and
     /// MCOMPILENOTE= OPTIONS statements. The scan-time hook (applyOptionsStmt)
     /// already applied the value (resolved — BUG-mcompilenotevarlate); main.zig's
@@ -827,7 +877,7 @@ pub const Session = struct {
         self.st.syscc_mark = self.st.diags.count(); // the steps run since are not macro messages
         try process(&self.st, src, &out);
         try foldSyscc(&self.st);
-        return unmaskTriggers(self.st.a, out.items);
+        return unmaskProgram(self.st.a, out.items);
     }
 
     /// Like `expand`, but interleaves execution: at each top-level `run;`/`quit;`
@@ -859,7 +909,7 @@ pub const Session = struct {
         self.st.syscc_mark = self.st.diags.count();
         try process(&self.st, src, &out);
         try foldSyscc(&self.st);
-        return unmaskTriggers(self.st.a, out.items);
+        return unmaskProgram(self.st.a, out.items);
     }
 };
 
@@ -929,7 +979,7 @@ pub fn expandForExecute(text: []const u8) Error!?[]const u8 {
     }
     var out: std.ArrayList(u8) = .empty;
     try process(st, text, &out);
-    return try unmaskTriggers(st.a, out.items);
+    return try unmaskProgram(st.a, out.items);
 }
 
 /// GH#13 GAP-callexecutemacro — the first macro TRIGGER still present in text
@@ -1422,7 +1472,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             {
                 try traceGenerated(st, out);
                 try foldSyscc(st);
-                try st.exec_fn.?(st.exec_ctx.?, try unmaskTriggers(st.a, out.items));
+                try st.exec_fn.?(st.exec_ctx.?, try unmaskProgram(st.a, out.items));
                 st.syscc_mark = st.diags.count();
                 out.clearRetainingCapacity();
                 st.mprint_cursor = 0;
@@ -1455,20 +1505,13 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             i = e;
             try traceGenerated(st, out);
             try foldSyscc(st);
-            try st.exec_fn.?(st.exec_ctx.?, try unmaskTriggers(st.a, out.items));
+            try st.exec_fn.?(st.exec_ctx.?, try unmaskProgram(st.a, out.items));
             st.syscc_mark = st.diags.count();
             out.clearRetainingCapacity();
             st.mprint_cursor = 0;
-            // GAP-macroautovars: a step just RAN — refresh &SYSERR. The callback
-            // records step failures in diags and swallows them, so a sticky
-            // 4-once-any-step-errored is all that's observable from here; clean
-            // steps keep the seeded 0. (SAS resets SYSERR per step; sticky
-            // matches our syntax-check halt — after a step error later steps
-            // are skipped, so a following %if &syserr must still fire.)
-            if (st.diags.hasStepErrors()) {
-                try st.setVar("syserr", "4");
-                try raiseSyscc(st, 4); // F5: never lowers a higher code
-            }
+            // &SYSERR/&SYSCC were set by the step driver as each step ended
+            // (Session.stepEnded); a step skipped after an earlier error
+            // leaves both at the failing step's code.
         } else if (!in_dq and (c == 'f' or c == 'F') and st.plain_put and stmtBoundary(out.items) and stmtKw(src, i, "filename")) {
             // `FILENAME ref "path";` is a global statement, but main.zig's
             // handler runs after macro expansion of this chunk. Publish the
@@ -1595,10 +1638,8 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
 /// a WARNING (`Apparent symbolic reference … not resolved`, a %SUBSTR range
 /// warning) sets 4; the code only ever rises (`%let syscc=5;` then a WARNING
 /// leaves 5) until a `%let syscc=` resets it. Messages a step records are not
-/// folded here (`syscc_mark` skips them); a failed step raises it to 4 at the
-/// interleaved step boundary.
-/// ponytail: SAS sets 1012 after a failed DATA step and 3000 after a failed
-/// PROC, where opensas keeps the step boundary's 4.
+/// folded here (`syscc_mark` skips them); a step raises it to its own code in
+/// the step driver (Session.stepEnded).
 fn foldSyscc(st: *State) Error!void {
     const items = st.diags.list.items;
     if (st.syscc_mark > items.len) st.syscc_mark = items.len;
@@ -1613,6 +1654,28 @@ fn foldSyscc(st: *State) Error!void {
     }
     st.syscc_mark = items.len;
     if (level > 0) try raiseSyscc(st, level);
+}
+
+/// &SYSERRORTEXT / &SYSWARNINGTEXT: the text of the last ERROR / WARNING the
+/// session wrote, without its `ERROR:` (or `ERROR 180-322:`) prefix; empty
+/// until the first one. Refreshed when referenced.
+/// ponytail: a %SUPERQ or SYMGET read sees the value as of the last `&` reference.
+fn refreshDiagText(st: *State, sev: diag.Severity, name: []const u8) Error!void {
+    const items = st.diags.list.items;
+    var k = items.len;
+    while (k > 0) {
+        k -= 1;
+        const d = items[k];
+        if (d.severity != sev) continue;
+        var msg = d.message;
+        // A numbered message carries its prefix in the text: "ERROR 13-12: …".
+        const word = if (sev == .err) "ERROR " else "WARNING ";
+        if (std.mem.startsWith(u8, msg, word)) {
+            if (std.mem.indexOf(u8, msg, ": ")) |c| msg = msg[c + 2 ..];
+        }
+        try st.setVar(name, msg);
+        return;
+    }
 }
 
 fn raiseSyscc(st: *State, level: u32) Error!void {
@@ -2289,6 +2352,8 @@ fn resolveAmpRun(st: *State, run: []const u8, sq_mask: bool) Error![]const u8 {
                 var j = i + 1;
                 while (j < cur.len and isNameChar(cur[j])) j += 1;
                 if (eqi(cur[i + 1 .. j], "syscc")) try foldSyscc(st);
+                if (eqi(cur[i + 1 .. j], "syserrortext")) try refreshDiagText(st, .err, "syserrortext");
+                if (eqi(cur[i + 1 .. j], "syswarningtext")) try refreshDiagText(st, .warning, "syswarningtext");
                 if (st.getVar(cur[i + 1 .. j])) |val| {
                     if (st.symbolgen) try traceLine(st, "SYMBOLGEN:  Macro variable {s} resolves to {s}", .{ try upperDup(st.a, cur[i + 1 .. j]), try unmaskTriggers(st.a, val) });
                     try out.appendSlice(st.a, val);
@@ -2772,6 +2837,12 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     // enclosing macro's local) updates in place — SAS updates the nearest
     // EXISTING scope, never shadows. Only the brand-new case declares, riding
     // the same SavedVar scope %local uses, so popScope discards it at %mend.
+    // &SYSERR belongs to the step driver: SAS 9.4 refuses the assignment and
+    // keeps the value.
+    if (eqi(name, "syserr")) {
+        try st.diags.macroErr(0, "Attempt to assign a value to a read-only symbolic variable (SYSERR).", .{});
+        return if (k < src.len) k + 1 else k;
+    }
     if (st.scopes.items.len > 0 and st.findLocal(name) == null and st.getVar(name) == null)
         try st.declareLocal(name);
     try st.setVar(name, val);
@@ -8168,71 +8239,58 @@ test "NOTE-putunresolvedwarn: %PUT warns for a reference it prints unresolved (p
         "NOTE: NOPE=&nope.\n");
 }
 
-test "GAP-macroautovars: &SYSERR is 0 clean and flips sticky after a step error" {
+test "BUG-sysccsteperr: &SYSERR takes each step's code, &SYSCC keeps the highest" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // Fake step-runner: a flushed step containing "bad" records a step error
-    // (the real CLI callback does the same via runExpanded), else clean.
-    const Fake = struct {
-        fn run(ctx: *anyopaque, text: []const u8) Error!void {
-            const d: *diag.Diagnostics = @ptrCast(@alignCast(ctx));
-            if (std.mem.indexOf(u8, text, "bad") != null)
-                try d.report(.err, 0, "mock step error", .{});
+    // Fake step driver: the code the step's own text names, as main.zig's
+    // runExpanded reports it through Session.stepEnded. Each flushed text is
+    // kept, so the values resolved between steps can be read back.
+    const Ctx = struct {
+        s: Session,
+        seen: std.ArrayList(u8) = .empty,
+        fn run(ptr: *anyopaque, text: []const u8) Error!void {
+            const c: *@This() = @ptrCast(@alignCast(ptr));
+            try c.seen.appendSlice(c.s.st.a, text);
+            const code: u32 = if (std.mem.indexOf(u8, text, "data baddata") != null)
+                1012
+            else if (std.mem.indexOf(u8, text, "proc badproc") != null)
+                3000
+            else if (std.mem.indexOf(u8, text, "data warn") != null) 4 else 0;
+            if (code > 4) try c.s.st.diags.report(.err, 0, "mock step error", .{});
+            try c.s.stepEnded(code);
         }
     };
-    // clean run: %if &syserr=0 takes the true branch (the clinical idiom)
-    var d1 = diag.Diagnostics.init(a);
-    var s1 = Session.init(a, &d1);
-    const clean = try s1.expandExec(
-        "data _null_; x=1; run;\n%if &syserr=0 %then CLEAN;%else ERR;",
-        &d1,
-        Fake.run,
+    var d = diag.Diagnostics.init(a);
+    var c: Ctx = .{ .s = Session.init(a, &d) };
+    const rest = try c.s.expandExec(
+        "data _null_; x=1; run;\n[&syserr][&syscc]" ++
+            "data baddata; run;\n[&syserr][&syscc]" ++
+            "data _null_; run;\n[&syserr][&syscc]" ++
+            "proc badproc; run;\n[&syserr][&syscc]" ++
+            "data baddata; run;\n[&syserr][&syscc]" ++
+            "%let syscc=0;data warn; run;\n[&syserr][&syscc]" ++
+            "%if &syserr ne 0 %then FIRES;",
+        @ptrCast(&c),
+        Ctx.run,
     );
-    try std.testing.expectEqualStrings("\nCLEAN", clean);
-    // after a step error the branch flips (and stays flipped — sticky)
-    var d2 = diag.Diagnostics.init(a);
-    var s2 = Session.init(a, &d2);
-    const errored = try s2.expandExec(
-        "data bad; run;\n%if &syserr=0 %then CLEAN;%else ERR;\n%if &syserr ne 0 %then ABORT;",
-        &d2,
-        Fake.run,
+    try c.seen.appendSlice(a, rest);
+    var vals: std.ArrayList(u8) = .empty; // just the bracketed values
+    var it = std.mem.tokenizeAny(u8, c.seen.items, "\n");
+    while (it.next()) |line| if (std.mem.startsWith(u8, line, "[")) {
+        const e = std.mem.lastIndexOfScalar(u8, line, ']').?;
+        try vals.appendSlice(a, line[0 .. e + 1]);
+        if (std.mem.endsWith(u8, line, "FIRES")) try vals.appendSlice(a, "FIRES");
+    };
+    try std.testing.expectEqualStrings(
+        "[0][0][1012][1012][0][1012][3000][3000][1012][3000][4][4]FIRES",
+        vals.items,
     );
-    try std.testing.expectEqualStrings("\nERR\nABORT", errored);
 }
 
 test "GAP-macroautofeatures: F5 seeds &SYSSCPL/&SYSCC/&SYSRC/&SYSLAST/&SYSNOBS" {
     // sysscpl is platform-dependent → assert non-empty; the rest are fixed.
     try expectExpand("%if &sysscpl ne %then S;%else N;[&syscc][&sysrc][&syslast][&sysnobs]", "S[0][0][_NULL_][0]");
-}
-
-test "GAP-macroautofeatures: &SYSCC is 0 clean and flips sticky after a step error" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const Fake = struct {
-        fn run(ctx: *anyopaque, text: []const u8) Error!void {
-            const d: *diag.Diagnostics = @ptrCast(@alignCast(ctx));
-            if (std.mem.indexOf(u8, text, "bad") != null)
-                try d.report(.err, 0, "mock step error", .{});
-        }
-    };
-    var d1 = diag.Diagnostics.init(a);
-    var s1 = Session.init(a, &d1);
-    const clean = try s1.expandExec(
-        "data _null_; x=1; run;\n%if &syscc=0 %then CLEAN;%else ERR;",
-        &d1,
-        Fake.run,
-    );
-    try std.testing.expectEqualStrings("\nCLEAN", clean);
-    var d2 = diag.Diagnostics.init(a);
-    var s2 = Session.init(a, &d2);
-    const errored = try s2.expandExec(
-        "data bad; run;\n%if &syscc=0 %then CLEAN;%else ERR;",
-        &d2,
-        Fake.run,
-    );
-    try std.testing.expectEqualStrings("\nERR", errored);
 }
 
 test "GAP-macroautofeatures: %SYSGET reads the environment, warns when unset" {

@@ -381,7 +381,11 @@ fn pendingYearcutoff(toks: []const Token) ?i64 {
 /// back into the macro session.
 fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     const a = ctx.a;
-    var toks = try sas.lexer.tokenize(a, text, ctx.diags);
+    var toks = sas.lexer.tokenize(a, text, ctx.diags) catch |e| {
+        // The step never ran, but it failed: &SYSERR/&SYSCC take its code.
+        if (e != error.OutOfMemory) try ctx.session.stepEnded(textStepCode(text));
+        return e;
+    };
     // NOTE-chunkrelativelineno: `text` is one rawSegments chunk (or a step
     // flushed from it), so its lines number from 1 — shift them back to
     // absolute source lines. Only when NO macro pass transformed the source:
@@ -480,7 +484,11 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
                 const nl = try parseLibnames(a, null, toks[seg.start..seg.end]);
                 for (nl.items) |lr| try rebindLibref(ctx, lr);
             }
+            const gmark = ctx.diags.count();
             try handleGlobal(a, ctx.globals, ctx.diags, ctx.session, toks[seg.start..seg.end]);
+            // A global statement that fails (an unknown OPTIONS name) raises
+            // &SYSCC to 1012, a warning to 4; &SYSERR keeps the last step's code.
+            try ctx.session.raiseCondition(diagCode(ctx.diags, gmark, 1012));
         } else if (seg.bad) {
             // BUG-opencodestmtswallow: the unrecognized open-code statement,
             // reported LOUD in source position — steps BEFORE it ran; this .err
@@ -500,6 +508,9 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             } else {
                 try ctx.diags.report(.err, bt.line, "Statement is not valid or it is used out of proper order: {s} (open code)", .{bt.text});
             }
+            // SAS 9.4: an invalid open-code statement (ERROR 180-322) sets
+            // &SYSCC to 3000 and leaves &SYSERR at the last step's code.
+            try ctx.session.raiseCondition(3000);
         } else if (seg.endsas) {
             // BUG-endsasexit: ENDSAS terminates the session NORMALLY (Language Reference: Concepts
             // p.10/p.487 step boundary) — stop reading input, keep the exit
@@ -536,6 +547,8 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // is the run-time value (SYMGET, the next chunk's macro text); the
             // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
+            const step_mark = ctx.diags.count();
+            defer ctx.session.stepEnded(stepCode(ctx.diags, step_mark, toks[seg.start..seg.end])) catch {};
             const bound_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
             const step_toks = try sas.parser.mergeWhereAugments(a, bound_toks, ctx.diags) orelse {
                 try ctx.diags.note(0, step_halt_note, .{});
@@ -576,6 +589,38 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     ctx.line_off = saved_off;
     var mit = ctx.lib.macro_vars.iterator();
     while (mit.next()) |e| try ctx.session.seedVar(e.key_ptr.*, e.value_ptr.*);
+}
+
+/// &SYSERR for the step whose diagnostics start at `mark` (SAS 9.4): 0 clean,
+/// 4 when it warned, and when it failed 1012 for a DATA step or PROC SQL, 3000
+/// for any other PROC. A NOTE (invalid data, a missing-value note) counts
+/// nothing: `x=input('abc',8.)` leaves &SYSERR 0.
+fn stepCode(diags: *const sas.diag.Diagnostics, mark: usize, toks: []const Token) u32 {
+    const is_proc = toks.len > 0 and eqi(toks[0].text, "proc");
+    const sql = is_proc and toks.len > 1 and eqi(toks[1].text, "sql");
+    return diagCode(diags, mark, if (is_proc and !sql) 3000 else 1012);
+}
+
+/// The failure code of a step whose text could not be tokenized: 3000 when
+/// it opens with PROC (other than PROC SQL), else 1012.
+fn textStepCode(text: []const u8) u32 {
+    var it = std.mem.tokenizeAny(u8, text, " \t\r\n;");
+    const first = it.next() orelse return 1012;
+    if (!eqi(first, "proc")) return 1012;
+    const second = it.next() orelse return 3000;
+    return if (second.len >= 3 and eqi(second[0..3], "sql") and (second.len == 3 or !std.ascii.isAlphanumeric(second[3]))) 1012 else 3000;
+}
+
+/// `err_code` when an ERROR was recorded at or after `mark`, 4 for a WARNING,
+/// else 0.
+fn diagCode(diags: *const sas.diag.Diagnostics, mark: usize, err_code: u32) u32 {
+    var code: u32 = 0;
+    for (diags.list.items[@min(mark, diags.list.items.len)..]) |d| switch (d.severity) {
+        .err => return err_code,
+        .warning => code = 4,
+        .note => {},
+    };
+    return code;
 }
 
 /// Callback invoked from macro expansion at each `run;`/`quit;` boundary. The
