@@ -4443,6 +4443,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     const lib = cx.lib;
     const diags = cx.diags; // COMPUTE reuses the DATA-step expr parser/evaluator, which report through this
     var in_name: ?[]const u8 = null;
+    var missing_opt = false; // MISSING: missing GROUP/ORDER values are valid levels
     var i: usize = 2; // past `proc report`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -4462,6 +4463,9 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             }
         } else if (tkKw(toks[i], "nowd") or tkKw(toks[i], "nowindows")) {
             i += 1; // the windowing toggle is meaningless under this harness — the one accepted no-op
+        } else if (tkKw(toks[i], "missing")) {
+            missing_opt = true;
+            i += 1;
         } else if (toks[i].tag == .name) {
             // HEADLINE/HEADSKIP/NOCENTER/… change the page layout we don't model —
             // fail loud (D-002), never silently emit the plain layout (FEAT-procreport-1).
@@ -4864,6 +4868,26 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         }
     };
     var rows = ds.rows.items;
+    // Without MISSING, an observation whose GROUP or ORDER variable is missing (a
+    // blank character value, any numeric missing) is left out of the report and
+    // of its BREAK/RBREAK totals; with MISSING it forms its own level (SAS 9.4
+    // runs, Procedures Guide PROC REPORT statement MISSING option).
+    if (!missing_opt) {
+        var keep: std.ArrayList([]const Value) = .empty;
+        var dropped = false;
+        for (rows) |row| {
+            var miss = false;
+            for (src.items, 0..) |maybe_ix, j| if (maybe_ix) |ix| {
+                if (!(meta[j].group or meta[j].order)) continue;
+                miss = miss or switch (row[ix]) {
+                    .num => |x| std.math.isNan(x),
+                    .str => |sv| std.mem.trim(u8, sv, " ").len == 0,
+                };
+            };
+            if (miss) dropped = true else try keep.append(arena, row);
+        }
+        if (dropped) rows = keep.items;
+    }
     if (okeys.items.len > 0) {
         rows = try arena.dupe([]const Value, rows);
         sortRows(rows, okeys.items);
