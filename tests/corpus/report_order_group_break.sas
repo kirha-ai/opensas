@@ -1,11 +1,9 @@
-/* QA tick205 GREEN: composition guard for the ORDER+GROUP collation rework
-   (a36edfd, BUG-reportordergroupmix). Mixes an ORDER var (region) with a GROUP
-   var (prod) AND break-after/rbreak SUMMARIZE. Verifies all three compose:
-   each (region, prod) is one summed row ordered by region then prod, repeated
-   ORDER values blank, the break-after line shows the region value with its
-   subtotal, and the grand total blanks it. Hand-verified sums:
-     East A 3+2=5, East B 5+6=11 -> East subtotal 16
-     West A 10+4=14, West B 7+1=8 -> West subtotal 22, grand 38. */
+/* QA tick205, corrected: an ORDER var (region) with a GROUP var (prod) and
+   BREAK AFTER / RBREAK SUMMARIZE. SAS 9.4 does not create groups when a report
+   has an ORDER column, so prod acts as an ORDER variable: one row per
+   observation ordered by region then prod, repeated values blank; the break
+   line shows the region with its subtotal (East 16, West 22) and the grand
+   total is 38 (SAS 9.4 run of this program). */
 data d;
   input region $ prod $ sales;
   datalines;
