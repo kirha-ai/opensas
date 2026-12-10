@@ -2261,9 +2261,9 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         const key = opt_toks[i].text;
         i += 2; // past `key =`
         if (eqiTok(key, "keep")) {
-            try collectNames(a, opt_toks, &i, &keep);
+            try collectNames(a, diags, opt_toks, &i, &keep);
         } else if (eqiTok(key, "drop")) {
-            try collectNames(a, opt_toks, &i, &drop);
+            try collectNames(a, diags, opt_toks, &i, &drop);
         } else if (eqiTok(key, "rename")) {
             if (i < opt_toks.len and opt_toks[i].tag == .lparen) {
                 i += 1;
@@ -2651,13 +2651,13 @@ fn extractWhere(a: std.mem.Allocator, toks: []const lex.Token) !?[]lex.Token {
 
 /// Collect bare variable names for a keep/drop list, stopping at the next option
 /// (a `name =`) or the end of the option tokens.
-fn collectNames(a: std.mem.Allocator, toks: []const lex.Token, i: *usize, out: *std.ArrayList([]const u8)) !void {
+fn collectNames(a: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const lex.Token, i: *usize, out: *std.ArrayList([]const u8)) !void {
     while (i.* < toks.len and toks[i.*].tag == .name) {
         if (i.* + 1 < toks.len and toks[i.* + 1].tag == .eq) break; // next option key
         // `a1-a3` numbered range: stopping at the `-` silently kept only `a1`
         // and DROPPED the rest, no diagnostic (QA-dsoptrange). Expand it here.
         if (i.* + 2 < toks.len and toks[i.* + 1].tag == .minus and toks[i.* + 2].tag == .name) {
-            try @import("parser.zig").expandRange(a, out, toks[i.*].text, toks[i.* + 2].text);
+            try @import("parser.zig").expandVarRange(a, diags, toks[i.*].line, out, toks[i.*].text, toks[i.* + 2].text);
             i.* += 3;
             continue;
         }

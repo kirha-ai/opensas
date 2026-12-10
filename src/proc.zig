@@ -1391,14 +1391,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             // Repeated VAR statements add up (SAS 9.4 run: `var x; var y;`
             // lists x and y).
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                // STAT-NAMERANGE-001: `var a--b;` — a `\x03first\x00last\x00kind`
-                // marker expandVarPrefixes resolves in data set order.
-                if (@import("parser.zig").nameRangeAt(toks, i)) |r| {
-                    try vars.append(arena, try std.fmt.allocPrint(arena, "\x03{s}\x00{s}\x00{s}", .{ toks[i].text, toks[i + r.len - 1].text, r.kind }));
-                    i += r.len - 1;
-                    continue;
-                }
-                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &vars); // GAP-varcolonprefix-procs: keep `pfx:`
+                if (try appendMeansListItem(arena, toks, &i, &vars)) continue;
             }
         } else if (tkKw(toks[i], "by")) {
             bys.clearRetainingCapacity(); // a repeated BY replaces (SAS run: `by g; by h;` checks only h)
@@ -1419,23 +1412,29 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     }
                     break;
                 }
-                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &classes); // GAP-varcolonprefix-procs: keep `pfx:`
+                if (try appendMeansListItem(arena, toks, &i, &classes)) continue;
             }
-        } else if (tkKw(toks[i], "weight")) {
-            i += 1; // `weight w;` — the (single) weight variable
+        } else if (tkKw(toks[i], "weight") or tkKw(toks[i], "freq")) {
+            // `weight w;` / `freq f;` — ONE variable (BUG-meansweight,
+            // BUG-meansfreqstmt). A second name (`weight w1-w2`) is a SAS
+            // syntax ERROR 22-322, never the last name silently kept.
+            const is_weight = tkKw(toks[i], "weight");
+            i += 1;
+            var got: ?[]const u8 = null;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                if (toks[i].tag == .name) weight_var = toks[i].text;
+                if (toks[i].tag != .name) continue;
+                if (got != null)
+                    return diags.fail(error.ParseError, toks[i].line, "Syntax error, expecting ;: the {s} statement takes one variable", .{if (is_weight) "WEIGHT" else "FREQ"});
+                got = toks[i].text;
             }
-        } else if (tkKw(toks[i], "freq")) {
-            i += 1; // `freq f;` — the frequency-count variable (BUG-meansfreqstmt)
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                if (toks[i].tag == .name) freq_var = toks[i].text;
-            }
+            if (is_weight) weight_var = got else freq_var = got;
         } else if (tkKw(toks[i], "id")) {
             i += 1; // `id v …;` — carry each id var's within-group MAX into OUTPUT (BUG-meansidnoop)
-            id_names.clearRetainingCapacity(); // repeated ID replaces (BUG-meansstmtreplace)
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
-                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &id_names); // GAP-varcolonprefix-procs: keep `pfx:`
+            // Repeated ID statements ACCUMULATE (SAS 9.4: `id k2; id k3;`
+            // carries both into OUT=), unlike VAR/CLASS/BY.
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                if (try appendMeansListItem(arena, toks, &i, &id_names)) continue;
+            }
         } else if (tkKw(toks[i], "output")) {
             // `output out=NAME  stat [(varlist)] = name1 name2 … ;` — one output col
             // per name, each mapping to its own analysis var (BUG-meansoutmulti).
@@ -1624,10 +1623,9 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var acols: std.ArrayList(usize) = .empty;
     if (vars.items.len > 0) {
         for (vars.items) |vn| {
-            const idx = ds.indexOf(vn) orelse {
-                diags.report(.err, 0, "VAR variable {s} not in {s}", .{ vn, ds.name }) catch {};
-                continue;
-            };
+            // An unknown VAR variable (also a `v1-v5` member the data lacks)
+            // stops the step before any output, as in SAS.
+            const idx = ds.indexOf(vn) orelse return diags.fail(error.ParseError, 0, "Variable {s} not found.", .{std.ascii.allocUpperString(arena, vn) catch vn});
             // A char var in the analysis list is a SAS type ERROR, not a column to
             // fabricate stats for (REOPEN-meansdefvar) — same message as main.zig.
             if (ds.columns.items[idx].type != .num)
@@ -1674,7 +1672,12 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
 
     // CLASS variable column indices (order = declaration order).
     var ccols: std.ArrayList(usize) = .empty;
-    for (classes.items) |cn| if (ds.indexOf(cn)) |idx| try ccols.append(arena, idx);
+    for (classes.items) |cn| {
+        // An unknown CLASS variable (a typo, or a `k1-k5` range member the
+        // data lacks) is SAS's step ERROR, never a silently shorter crossing.
+        const idx = ds.indexOf(cn) orelse return diags.fail(error.ParseError, 0, "Variable {s} not found.", .{std.ascii.allocUpperString(arena, cn) catch cn});
+        try ccols.append(arena, idx);
+    }
     // BY variable column indices — OUTPUT OUT= emits one row per BY group.
     var obcols: std.ArrayList(usize) = .empty;
     var obdesc: std.ArrayList(bool) = .empty; // BY direction per obcols entry (BUG-meansoutbydescending)
@@ -3396,7 +3399,7 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         if (!has_class) {
             const cells = try arena.alloc(Value, ncol);
             for (bycols, 0..) |ci, k| cells[k] = bg.rep[ci];
-            for (icols, 0..) |ci, k| cells[bycols.len + k] = idMax(ds, bg.rows, ci);
+            putIdCells(cells[bycols.len..], ds, bg.rows, icols);
             if (emit_meta) putMeta(cells, bycols.len + nid, shape, 0, 0, 1, bg.rows.len); // _TYPE_ = 0 (no CLASS)
             fillStats(cells, bycols.len + nid + meta, bg.rows, wcol, out_stats, vardef, alpha, ds);
             try o.appendRow(cells);
@@ -3431,7 +3434,7 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
                     else
                         g.rep[ci];
                 }
-                for (icols, 0..) |ci, k| cells[bycols.len + ccols.len + k] = idMax(ds, g.rows, ci);
+                putIdCells(cells[bycols.len + ccols.len ..], ds, g.rows, icols);
                 if (emit_meta) // UNIVARIATE passes false: no _TYPE_/_FREQ_ columns (BUG-univclass)
                     putMeta(cells, bycols.len + ccols.len + nid, shape, subcols.items.len, tp, level, g.rows.len);
                 fillStats(cells, bycols.len + ccols.len + nid + meta, g.rows, wcol, out_stats, vardef, alpha, ds);
@@ -3499,14 +3502,28 @@ fn meansOutCol(diags: *diag.Diagnostics, o: *Dataset, oname: []const u8, name: [
 
 /// The ID value for one output group: SAS carries the MAX the id var attains
 /// over the group's obs (a numeric missing never wins) (BUG-meansidnoop).
-fn idMax(ds: *const Dataset, rows: []const []const Value, ci: usize) Value {
-    var best: ?Value = null;
+/// The ID values of one OUTPUT row: SAS 9.4 takes them all from ONE
+/// observation, the one whose ID values are largest compared in ID order
+/// (missing lowest) — `id k2 k3;` with (2,1) and (1,2) carries 2 and 1, not
+/// each variable's own maximum (BUG-meansvarrange). A group with no rows
+/// gets missing values.
+fn putIdCells(cells: []Value, ds: *const Dataset, rows: []const []const Value, icols: []const usize) void {
+    var best: ?[]const Value = null;
     for (rows) |r| {
-        const v = r[ci];
-        if (v.isMissing()) continue;
-        if (best == null or cmpValue(best.?, v) == .lt) best = v;
+        const b = best orelse {
+            best = r;
+            continue;
+        };
+        for (icols) |ci| switch (cmpValue(b[ci], r[ci])) {
+            .lt => {
+                best = r;
+                break;
+            },
+            .gt => break,
+            .eq => {},
+        };
     }
-    return best orelse missingOf(ds.columns.items[ci].type);
+    for (icols, 0..) |ci, k| cells[k] = if (best) |r| r[ci] else missingOf(ds.columns.items[ci].type);
 }
 
 /// OUTPUT OUT= with NO statistics named → SAS's default long-form dataset: the 5
@@ -11220,6 +11237,23 @@ fn appendVarListName(arena: std.mem.Allocator, toks: []const Token, i: *usize, l
     } else try list.append(arena, toks[i.*].text);
 }
 
+/// One MEANS VAR/CLASS/ID list item at `i.*` (a name token, else nothing):
+/// STAT-NAMERANGE-001's name range `a--b` / `a-numeric-b` becomes a
+/// `\x03first\x00last\x00kind` marker expandVarPrefixes resolves in data
+/// set order; `pfx:` and plain names go through appendVarListName. Numbered
+/// ranges `v1-v3` arrive already expanded (parser.expandProcNumberedRanges).
+/// Leaves `i.*` on the item's last token, for the caller's `: (i += 1)`.
+fn appendMeansListItem(arena: std.mem.Allocator, toks: []const Token, i: *usize, list: *std.ArrayList([]const u8)) !bool {
+    if (toks[i.*].tag != .name) return false;
+    if (@import("parser.zig").nameRangeAt(toks, i.*)) |r| {
+        try list.append(arena, try std.fmt.allocPrint(arena, "\x03{s}\x00{s}\x00{s}", .{ toks[i.*].text, toks[i.* + r.len - 1].text, r.kind }));
+        i.* += r.len - 1;
+        return true;
+    }
+    try appendVarListName(arena, toks, i, list); // GAP-varcolonprefix-procs: keep `pfx:`
+    return true;
+}
+
 /// GAP-varcolonprefix-procs: THE one expander — any "pfx:" entries
 /// (appendVarListName's wire form; the name-prefix variable list, Language Reference: Concepts
 /// printed p.69 / p.70 Table 4.5) expand against the dataset's columns,
@@ -11250,6 +11284,17 @@ fn expandVarPrefixes(arena: std.mem.Allocator, ds: *Dataset, names: []const []co
             for (ds.columns.items[lo .. hi + 1]) |c| {
                 const num = c.type == .num;
                 if (eqi(kind, "all") or (eqi(kind, "numeric") and num) or (eqi(kind, "character") and !num))
+                    try out.append(arena, c.name);
+            }
+            continue;
+        }
+        // `_numeric_` / `_character_` / `_all_`: the special name lists, in
+        // data set order (BUG-meansvarrange: MEANS took them as one variable
+        // of that name — CLASS silently dropped, VAR a wrong ERROR).
+        if (eqi(n, "_numeric_") or eqi(n, "_character_") or eqi(n, "_all_")) {
+            for (ds.columns.items) |c| {
+                const num = c.type == .num;
+                if (eqi(n, "_all_") or (eqi(n, "_numeric_") == num))
                     try out.append(arena, c.name);
             }
             continue;

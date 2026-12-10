@@ -3232,13 +3232,16 @@ fn sortInPlaceTarget(toks: []const Token) ?[]const u8 {
 
 /// Dispatch a `proc <name> …; … run;` step by name. Each proc hand-parses its
 /// own tokens (parser.zig is A2's) — SORT lives in proc.zig; PRINT is below.
-fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, toks: []const Token, g: *Globals, reg_session: *?sas.reg.Session, glm_session: *?sas.glm.Session) sas.diag.Error!void {
-    if (toks.len < 2 or toks[1].tag != .name) {
+fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, raw_toks: []const Token, g: *Globals, reg_session: *?sas.reg.Session, glm_session: *?sas.glm.Session) sas.diag.Error!void {
+    if (raw_toks.len < 2 or raw_toks[1].tag != .name) {
         failLoud("PROC name missing or unrecognized", .{});
         return;
     }
-    const proc = toks[1].text;
+    const proc = raw_toks[1].text;
+    // BUG-meansvarrange: numbered range lists (`var v1-v3`) expand to their
+    // members once, here, for every Base procedure's list statements.
     defer ods_listing.endProc();
+    const toks = try sas.parser.expandProcNumberedRanges(a, diags, proc, raw_toks);
     // STAT-NAMERANGE-001: `data=d(keep=a--b)` (every procedure) and the Base
     // procedures' VAR/BY/CLASS... lists (`proc print; var a--b;`) used to take
     // only the endpoints silently — loud gap until resolved. The STAT
@@ -3246,7 +3249,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const base_lists = for ([_][]const u8{ "print", "means", "summary", "sort", "transpose", "tabulate", "report", "compare", "rank", "standard", "export", "append", "datasets", "contents", "delete" }) |b| {
         if (eqi(proc, b)) break true;
     } else false;
-    const resolved: []const []const u8 = if (eqi(proc, "print")) &.{ "var", "id" } else if (eqi(proc, "means")) &.{"var"} else &.{};
+    const resolved: []const []const u8 = if (eqi(proc, "print")) &.{ "var", "id" } else if (eqi(proc, "means") or eqi(proc, "summary")) &.{ "var", "class", "id" } else &.{};
     try sas.parser.nameRangeGuard(toks, diags, !base_lists, resolved);
     var discard: std.ArrayList(u8) = .empty;
     // STAT-CALIS-003: CALIS tests its tables itself (calis_groups.zig) and

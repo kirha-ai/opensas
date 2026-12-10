@@ -1093,7 +1093,7 @@ pub const Parser = struct {
                 const name = self.p.advance().text;
                 if (self.p.eat(.minus)) {
                     const last = try self.p.expect(.name, "name after '-' in length range");
-                    try expandRange(self.p.arena, &group, name, last.text);
+                    try expandVarRange(self.p.arena, self.p.diags, last.line, &group, name, last.text);
                 } else try group.append(self.p.arena, name);
             }
             try all_names.appendSlice(self.p.arena, group.items);
@@ -1559,7 +1559,7 @@ pub const Parser = struct {
                 // non-name is an initial value, not a range — leave it for values.
                 if (self.p.check(.minus) and self.peekNext().tag == .name) {
                     _ = self.p.advance(); // '-'
-                    try expandRange(self.p.arena, &elems, name, self.p.advance().text);
+                    try expandVarRangeTok(self.p.arena, self.p.diags, &elems, name, self.p.advance());
                 } else {
                     try elems.append(self.p.arena, name);
                 }
@@ -1755,7 +1755,7 @@ pub const Parser = struct {
             if (arr_index == null and self.p.check(.minus) and self.peekNext().tag == .name) {
                 _ = self.p.advance(); // '-'
                 range = .empty;
-                try expandRange(self.p.arena, &range.?, name, self.p.advance().text);
+                try expandVarRangeTok(self.p.arena, self.p.diags, &range.?, name, self.p.advance());
             }
             var is_char = self.p.eat(.dollar);
             // INPUT error-suppression modifier `?`/`??` between the var and its
@@ -1939,7 +1939,7 @@ pub const Parser = struct {
                 const first = self.p.advance().text;
                 if (self.p.eat(.minus)) {
                     const last = (try self.p.expect(.name, "range end variable")).text;
-                    try expandRange(self.p.arena, &elems, first, last);
+                    try expandVarRange(self.p.arena, self.p.diags, self.p.peek().line, &elems, first, last);
                 } else {
                     try elems.append(self.p.arena, first);
                 }
@@ -2100,7 +2100,7 @@ pub const Parser = struct {
                 _ = self.p.advance(); // '-'
                 const last = self.p.advance(); // last name
                 var names: std.ArrayList([]const u8) = .empty;
-                try expandRange(self.p.arena, &names, t.text, last.text);
+                try expandVarRange(self.p.arena, self.p.diags, last.line, &names, t.text, last.text);
                 for (names.items) |nm| try items.append(self.p.arena, .{ .variable = .{ .name = nm, .fmt = null } });
                 continue;
             }
@@ -2137,7 +2137,7 @@ pub const Parser = struct {
                     const nm = self.p.advance().text;
                     if (self.p.check(.minus) and self.peekNext().tag == .name) {
                         _ = self.p.advance(); // '-'
-                        try expandRange(self.p.arena, &names, nm, self.p.advance().text);
+                        try expandVarRangeTok(self.p.arena, self.p.diags, &names, nm, self.p.advance());
                     } else try names.append(self.p.arena, nm);
                 }
                 _ = try self.p.expect(.rparen, "')' after PUT group variable list");
@@ -2355,7 +2355,7 @@ pub const Parser = struct {
                 // expander KEEP/ARRAY/RETAIN route through.
                 if (self.p.check(.minus) and self.peekNext().tag == .name) {
                     _ = self.p.advance(); // '-'
-                    try expandRange(self.p.arena, &pending, name, self.p.advance().text);
+                    try expandVarRangeTok(self.p.arena, self.p.diags, &pending, name, self.p.advance());
                 } else {
                     try pending.append(self.p.arena, name);
                 }
@@ -2567,7 +2567,7 @@ pub const Parser = struct {
             } else if (vars and self.p.eat(.minus)) {
                 const last = try self.p.expect(.name, "name after '-' in " ++ kw ++ " range");
                 const at = names.items.len;
-                try expandRange(self.p.arena, &names, name, last.text);
+                try expandVarRange(self.p.arena, self.p.diags, last.line, &names, name, last.text);
                 // STAT-KEEPDROP-001: a KEEP numbered-range member carries a
                 // leading \x05 so the executor knows it was not written
                 // literally (exec.scan strips it; SAS 9.4 `keep x1-x3; drop x2;`
@@ -3352,7 +3352,7 @@ fn expandOf(a: std.mem.Allocator, toks: []const Token, diags: *diag.Diagnostics)
                 }
                 if (i + 2 < toks.len and toks[i + 1].tag == .minus and toks[i + 2].tag == .name) {
                     var names: std.ArrayList([]const u8) = .empty; // NAME - NAME range
-                    try expandRange(a, &names, toks[i].text, toks[i + 2].text);
+                    try expandVarRange(a, diags, line, &names, toks[i].text, toks[i + 2].text);
                     for (names.items) |nm| {
                         if (!first) try out.append(a, .{ .tag = .comma, .line = line });
                         try out.append(a, .{ .tag = .name, .text = nm, .line = line });
@@ -3459,9 +3459,106 @@ pub fn nameRangeGuard(toks: []const Token, diags: *diag.Diagnostics, ds_options_
         if (list_pos) {
             diag.markGap();
             const r = nameRangeAt(toks, i).?;
-            return diags.fail(error.ParseError, t.line, "the name range list {s}{s}{s} is only supported by opensas in a function OF list, CALL MISSING, ARRAY {{*}}, PUT (list) (=), the KEEP/DROP statements and PROC PRINT VAR/ID and PROC MEANS VAR (not in this statement or option).", .{ t.text, if (r.len == 4) "--" else if (eqi(r.kind, "numeric")) "-numeric-" else "-character-", toks[i + r.len - 1].text });
+            return diags.fail(error.ParseError, t.line, "the name range list {s}{s}{s} is only supported by opensas in a function OF list, CALL MISSING, ARRAY {{*}}, PUT (list) (=), the KEEP/DROP statements and PROC PRINT VAR/ID and PROC MEANS VAR/CLASS/ID (not in this statement or option).", .{ t.text, if (r.len == 4) "--" else if (eqi(r.kind, "numeric")) "-numeric-" else "-character-", toks[i + r.len - 1].text });
         }
     }
+}
+
+/// BUG-meansvarrange: a numbered range list (`v1-v3`, `v3-v1`) in a Base
+/// procedure's variable-list statement. Those procedures hand-scan their
+/// statements name by name and skipped the `-`, so `var v1-v3` analyzed only
+/// the endpoints v1 and v3 — v2 silently dropped (MEANS VAR/CLASS/ID, PRINT
+/// VAR/ID/SUM, SORT and every PROC BY, TRANSPOSE VAR...). Rewrite each range
+/// into its member names ONCE, ahead of every procedure scanner, so they all
+/// see the same expanded list (SAS 9.4: data set order is irrelevant, the
+/// members are the numbered names, descending ranges count down, and
+/// `by descending v3-v1` applies DESCENDING to the first member only).
+/// Positions: the list statements below (up to an option `/`), and the
+/// statistic and output-name lists of a MEANS/SUMMARY OUTPUT statement
+/// (`mean(v1-v3)=m1-m3`) outside an `out=` data set option. A `name - name`
+/// pair there that is not a numbered range is a loud rc-1 ERROR, never the
+/// two endpoints. A statement whose keyword is followed by `=` is an
+/// assignment (a REPORT COMPUTE block), not a list.
+pub fn expandProcNumberedRanges(a: std.mem.Allocator, diags: *diag.Diagnostics, proc: []const u8, toks: []const Token) Error![]const Token {
+    const procs = [_][]const u8{ "print", "means", "summary", "sort", "transpose", "tabulate", "report", "compare", "rank", "standard" };
+    const list_stmts = [_][]const u8{ "var", "class", "by", "id", "sum", "copy", "with", "column", "columns", "ranks", "weight", "freq", "idlabel", "pageby", "sumby" };
+    const is_proc = for (procs) |p| {
+        if (eqi(proc, p)) break true;
+    } else false;
+    if (!is_proc) return toks;
+    const with_output = eqi(proc, "means") or eqi(proc, "summary");
+    var out: std.ArrayList(Token) = .empty;
+    var changed = false;
+    var at_start = true;
+    var in_list = false; // inside a list position of the current statement
+    var is_output = false;
+    var skip_depth: usize = 0; // inside an OUTPUT `out=name(...)` option group
+    var i: usize = 0;
+    while (i < toks.len) : (i += 1) {
+        const t = toks[i];
+        if (t.tag == .semicolon) {
+            at_start = true;
+            in_list = false;
+            is_output = false;
+            skip_depth = 0;
+            try out.append(a, t);
+            continue;
+        }
+        if (at_start) {
+            at_start = false;
+            const assign = i + 1 < toks.len and toks[i + 1].tag == .eq;
+            in_list = false;
+            is_output = false;
+            if (t.tag == .name and !assign) {
+                for (list_stmts) |k| if (eqi(t.text, k)) {
+                    in_list = true;
+                };
+                if (with_output and eqi(t.text, "output")) is_output = true;
+            }
+            try out.append(a, t);
+            continue;
+        }
+        if (in_list and t.tag == .slash) in_list = false;
+        if (is_output) {
+            // `out=name(keep=... where=(...))`: data set options, not lists.
+            if (skip_depth > 0) {
+                if (t.tag == .lparen) skip_depth += 1;
+                if (t.tag == .rparen) skip_depth -= 1;
+            } else if (t.tag == .lparen and i >= 3 and toks[i - 1].tag == .name and toks[i - 2].tag == .eq and toks[i - 3].tag == .name and eqi(toks[i - 3].text, "out")) {
+                skip_depth = 1;
+            } else if (t.tag == .slash) is_output = false;
+        }
+        const listy = in_list or (is_output and skip_depth == 0);
+        if (listy and t.tag == .name) {
+            if (nameRangeAt(toks, i)) |r| { // `a--b` / `a-numeric-b`: resolved downstream
+                try out.appendSlice(a, toks[i .. i + r.len]);
+                i += r.len - 1;
+                continue;
+            }
+            if (i + 2 < toks.len and toks[i + 1].tag == .minus and toks[i + 2].tag == .name) {
+                const first = t.text;
+                const last = toks[i + 2].text;
+                if (!isNumberedRange(first, last)) {
+                    // SAS 9.4 procedure messages (`var v-w;`, `var x1-y2;`).
+                    const f = splitNumSuffix(first);
+                    const l = splitNumSuffix(last);
+                    if (f.digits == 0 or l.digits == 0) {
+                        const bad = if (f.digits == 0) first else last;
+                        return diags.fail(error.ParseError, t.line, "{s} does not have a numeric suffix.", .{std.ascii.allocUpperString(a, bad) catch bad});
+                    }
+                    return diags.fail(error.ParseError, t.line, "Either roots don't match or start suffix after end suffix.", .{});
+                }
+                var names: std.ArrayList([]const u8) = .empty;
+                try expandRange(a, &names, first, last);
+                for (names.items) |nm| try out.append(a, .{ .tag = .name, .text = nm, .line = t.line, .col = t.col });
+                changed = true;
+                i += 2;
+                continue;
+            }
+        }
+        try out.append(a, t);
+    }
+    return if (changed) out.items else toks;
 }
 
 /// Token-level scan of an array's dimension spec, starting at the `{`/`[` token:
@@ -3548,17 +3645,18 @@ fn isOfStar(toks: []const Token, i: usize) bool {
         toks[i + 3].tag == .star and toks[i + 4].tag == .rbrace;
 }
 
-/// Expand a numbered variable range `a1-a5` into `a1 a2 a3 a4 a5`. When the two
-/// names don't share a prefix + numeric suffix, fall back to just the endpoints.
+/// Expand a numbered variable range `a1-a5` into `a1 a2 a3 a4 a5`. A
+/// descending range `a3-a1` counts down (`a3 a2 a1`): SAS 9.4 accepts it in
+/// KEEP, ARRAY and the procedure VAR/BY/ID lists alike (BUG-meansvarrange).
+/// When the two names don't share a prefix + numeric suffix, fall back to
+/// just the endpoints (isNumberedRange tells the callers that must reject it).
 /// Zero-padded endpoints (`ds00-ds02` → `ds00 ds01 ds02`) reproduce the literal
 /// member names: SAS numbered-range names must match the padding or the members
 /// aren't found.
 pub fn expandRange(a: std.mem.Allocator, out: *std.ArrayList([]const u8), first: []const u8, last: []const u8) std.mem.Allocator.Error!void {
     const f = splitNumSuffix(first);
     const l = splitNumSuffix(last);
-    if (f.digits == 0 or l.digits == 0 or f.num > l.num or
-        !std.ascii.eqlIgnoreCase(first[0 .. first.len - f.digits], last[0 .. last.len - l.digits]))
-    {
+    if (!isNumberedRange(first, last)) {
         try out.append(a, first);
         try out.append(a, last);
         return;
@@ -3567,16 +3665,45 @@ pub fn expandRange(a: std.mem.Allocator, out: *std.ArrayList([]const u8), first:
     // Leading zeros present when the digit run is wider than the value needs
     // (`00`: 2 digits, value 0). Pad every generated suffix to the widest
     // endpoint; `ds0-ds2` (no padding) stays plain integers.
-    const padded = f.digits > decWidth(f.num);
+    const padded = f.digits > decWidth(f.num) or l.digits > decWidth(l.num);
     const width = @max(f.digits, l.digits);
-    var n = f.num;
-    while (n <= l.num) : (n += 1) {
+    const count = @max(f.num, l.num) - @min(f.num, l.num) + 1;
+    for (0..count) |k| {
+        const n = if (f.num <= l.num) f.num + k else f.num - k;
         if (padded) {
             try out.append(a, try std.fmt.allocPrint(a, "{[p]s}{[n]d:0>[w]}", .{ .p = prefix, .n = n, .w = width }));
         } else {
             try out.append(a, try std.fmt.allocPrint(a, "{s}{d}", .{ prefix, n }));
         }
     }
+}
+
+/// Do `first`-`last` form a numbered range list (both names carry a numeric
+/// suffix after the same alphabetic prefix, case-insensitively)?
+pub fn isNumberedRange(first: []const u8, last: []const u8) bool {
+    const f = splitNumSuffix(first);
+    const l = splitNumSuffix(last);
+    return f.digits > 0 and l.digits > 0 and
+        std.ascii.eqlIgnoreCase(first[0 .. first.len - f.digits], last[0 .. last.len - l.digits]);
+}
+
+/// expandRange for a DATA-step variable list (LENGTH, RETAIN, ARRAY, INPUT,
+/// FORMAT, KEEP/DROP, OF, PUT groups, KEEP=/DROP=): a `name-name` pair that
+/// is not a numbered range is SAS 9.4's ERROR, never the two endpoints
+/// (`keep k-w;` kept k and w; `sum(of k-w)` added them).
+pub fn expandVarRange(a: std.mem.Allocator, diags: *diag.Diagnostics, line: usize, out: *std.ArrayList([]const u8), first: []const u8, last: []const u8) Error!void {
+    if (!isNumberedRange(first, last)) {
+        const f = splitNumSuffix(first);
+        const l = splitNumSuffix(last);
+        if (f.digits == 0 or l.digits == 0)
+            return diags.fail(error.ParseError, line, "Missing numeric suffix on a numbered variable list ({s}-{s}).", .{ first, last });
+        return diags.fail(error.ParseError, line, "Alphabetic prefixes for enumerated variables ({s}-{s}) are different.", .{ first, last });
+    }
+    try expandRange(a, out, first, last);
+}
+
+fn expandVarRangeTok(a: std.mem.Allocator, diags: *diag.Diagnostics, out: *std.ArrayList([]const u8), first: []const u8, last: Token) Error!void {
+    try expandVarRange(a, diags, last.line, out, first, last.text);
 }
 
 /// Number of decimal digits in `n` (0 → 1).
@@ -5584,6 +5711,58 @@ test "BUG-xstmtsilentnoop: X and DM-to-a-FILE emit a NOTE instead of vanishing; 
     try testing.expectEqual(@as(usize, 2), q.len);
     try testing.expect(q[0] == .assign);
     try testing.expect(q[1] == .assign);
+}
+
+test "BUG-meansvarrange: numbered ranges expand in Base procedure list statements" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { proc: []const u8, src: []const u8, want: []const u8 };
+    const cases = [_]Case{
+        .{ .proc = "means", .src = "proc means; var v1-v3; run;", .want = "proc means ; var v1 v2 v3 ; run ;" },
+        .{ .proc = "means", .src = "proc means; class k3-k1 / missing; var y; run;", .want = "proc means ; class k3 k2 k1 / missing ; var y ; run ;" },
+        .{ .proc = "sort", .src = "proc sort; by descending g2-g1; run;", .want = "proc sort ; by descending g2 g1 ; run ;" },
+        .{ .proc = "print", .src = "proc print; id x08-x10; sum s1-s2; run;", .want = "proc print ; id x08 x09 x10 ; sum s1 s2 ; run ;" },
+        // OUTPUT statistic/name lists expand; the OUT= data set option does not.
+        .{ .proc = "summary", .src = "proc summary; output out=o(where=(v1-v2>0)) mean(v1-v2)=m1-m2; run;", .want = "proc summary ; output out = o ( where = ( v1 - v2 > 0 ) ) mean ( v1 v2 ) = m1 m2 ; run ;" },
+        // name range lists are left for the procedure; WHERE is an expression;
+        // a COMPUTE-block assignment is not a list; FREQ resolves its own.
+        .{ .proc = "means", .src = "proc means; where v1-v2 > 0; var a--b; run;", .want = "proc means ; where v1 - v2 > 0 ; var a - - b ; run ;" },
+        .{ .proc = "report", .src = "proc report; column a1-a2; compute x; by=a1-a2; endcomp; run;", .want = "proc report ; column a1 a2 ; compute x ; by = a1 - a2 ; endcomp ; run ;" },
+        .{ .proc = "freq", .src = "proc freq; tables v1-v3; run;", .want = "proc freq ; tables v1 - v3 ; run ;" },
+    };
+    for (cases) |c| {
+        var d = diag.Diagnostics.init(a);
+        const toks = try expandProcNumberedRanges(a, &d, c.proc, try lex.tokenize(a, c.src, &d));
+        var got: std.ArrayList(u8) = .empty;
+        for (toks) |t| {
+            if (t.tag == .eof) break;
+            if (got.items.len > 0) try got.append(a, ' ');
+            try got.appendSlice(a, switch (t.tag) {
+                .semicolon => ";",
+                .minus => "-",
+                .slash => "/",
+                .eq => "=",
+                .lparen => "(",
+                .rparen => ")",
+                .gt => ">",
+                else => t.text,
+            });
+        }
+        try testing.expectEqualStrings(c.want, got.items);
+    }
+    // Not a numbered range: a loud rc-1 ERROR, never the two endpoints.
+    for ([_][]const u8{ "proc means; var k1-k; run;", "proc means; var k1-y3; run;" }) |src| {
+        var d = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, expandProcNumberedRanges(a, &d, "means", try lex.tokenize(a, src, &d)));
+        try testing.expect(d.hasErrors());
+    }
+    // expandRange counts a descending range down, keeping zero padding.
+    var names: std.ArrayList([]const u8) = .empty;
+    try expandRange(a, &names, "ds02", "ds00");
+    try testing.expectEqual(@as(usize, 3), names.items.len);
+    try testing.expectEqualStrings("ds02", names.items[0]);
+    try testing.expectEqualStrings("ds00", names.items[2]);
 }
 
 test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arithmetic and OF ranges parse" {
