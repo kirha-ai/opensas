@@ -938,6 +938,9 @@ pub const Executor = struct {
     // `_INFILE_` was referenced this step (BUG-infilebufvar): maybeNoteUninit
     // defines it as a char automatic; execInput then publishes each record.
     refs_infile: bool = false,
+    /// An INPUT executed in the current iteration (the .lines driver's
+    /// looping check, BUG-eofiteration).
+    input_ran: bool = false,
     // Instream `_INFILE_` length after an `_infile_ = …` write (null → none):
     // SAS keeps the written length as the card buffer's length, so a later
     // record no longer than it pads only to it (see infileRecord).
@@ -1315,7 +1318,10 @@ pub const Executor = struct {
         for (self.extra_end_vars.items) |ev| try self.keepReadFlag(ev);
         // INFILE LENGTH= likewise: 0 until the first INPUT, then the last
         // record's length carried into the next iteration (SAS 9.4).
-        for (self.infile_specs.items) |sp| if (sp.spec.length_var) |lv| try self.keepReadFlag(lv);
+        for (self.infile_specs.items) |sp| {
+            if (sp.spec.length_var) |lv| try self.keepReadFlag(lv);
+            if (sp.spec.end_var) |ev| try self.keepReadFlag(ev);
+        }
         switch (driver) {
             .sets => |*sd| for (sd.in_vars) |iv| {
                 if (iv) |v| try self.keepReadFlag(v);
@@ -1464,6 +1470,7 @@ pub const Executor = struct {
                 if (driver == .sets and self.dow_set == null) try self.applyBy(&driver, bys);
             }
 
+            self.input_ran = false;
             const flow = if (prefix_flow != .normal) prefix_flow else try self.runProgramRange(if (split) |sp| sp else 0, self.ops.len);
             // BUG-modifybynomatch: an unhandled no-match (the program left _ERROR_
             // set) is the Language Reference: Concepts p.600 ERROR. Reported per iteration, but the step
@@ -1513,6 +1520,14 @@ pub const Executor = struct {
             // `if _error_ then stop;` idiom ends the step before any further
             // dump could repeat.
             try self.dumpErrorObs();
+
+            // An INPUT-driven iteration that executed no INPUT would repeat
+            // forever: SAS ends the step after it, its observation written
+            // (`n + 1; if n <= 2 then input x;` over 3 records writes 3 obs).
+            if (driver == .lines and !self.input_ran) {
+                self.diags.report(.note, 0, "DATA STEP stopped due to looping.", .{}) catch {};
+                break;
+            }
 
             // Row boundary: the survivors of the top-of-loop reset are exactly
             // the retained vars — their char cells may point into the current
@@ -3394,6 +3409,7 @@ pub const Executor = struct {
     /// column reads don't advance it, so mixing a column read with a trailing-@ hold
     /// across statements can misalign — list/formatted input composes cleanly.
     fn execInput(self: *Executor, items: []const ast.InputItem) Error!Flow {
+        self.input_ran = true;
         const full = self.li.lines;
         if (full.len == 0) {
             // BUG-inputnosourcefabricates: NO INFILE and NO DATALINES at all —
@@ -3410,7 +3426,16 @@ pub const Executor = struct {
                 self.diags.report(.err, 0, "No DATALINES or INFILE statement.", .{}) catch {};
                 return error.ExecError;
             }
-            return .normal; // declared source is empty: INPUT reads nothing
+            // A declared but EMPTY source (0-record file, 0-line datalines):
+            // the INPUT is at end of file at once and stops the step, like
+            // any other INPUT past the last record (SAS 9.4: 0 observations,
+            // and the statements before it ran once). Without an Io an
+            // external file was never opened: that read stays unobservable
+            // (the inert .once shape buildDriver keeps for it).
+            const opened = if (self.infile) |inf| inf.inline_data or self.io != null else true;
+            if (!opened) return .normal;
+            self.li.eof = true;
+            return .stop;
         }
         if (self.li.cur >= full.len) {
             self.li.eof = true;
@@ -4251,9 +4276,9 @@ pub const Executor = struct {
     /// Make sources[idx] the current line source (BUG-multiinfilelastwins):
     /// the live cursor `li` swaps with the selected source's saved one (each
     /// file keeps its own read position for the whole step — selecting a
-    /// source never rewinds it), the INPUT options and END= target follow,
-    /// and the END= flag is preset exactly like the .lines gate does — BEFORE
-    /// the next INPUT, 1 when no record remains past the one it will read.
+    /// source never rewinds it) and the INPUT options and END= target follow.
+    /// The END= flag itself changes only when an INPUT reads (SAS 9.4: it is
+    /// still 0 between the INFILE and the INPUT that reads the last record).
     fn selectSource(self: *Executor, idx: usize) Error!void {
         if (self.cur_src) |old| self.sources.items[old].li = self.li;
         self.cur_src = idx;
@@ -4261,7 +4286,6 @@ pub const Executor = struct {
         self.li = src.li;
         self.infile = src.spec;
         self.infile_end_var = src.spec.end_var;
-        try self.setInfileEnd(self.li.cur);
     }
 
     /// runStmt `.infile` arm: executing an INFILE selects its source (SAS: an
@@ -4274,7 +4298,6 @@ pub const Executor = struct {
         try self.selectSource(sp.src);
         self.infile = sp.spec;
         self.infile_end_var = sp.spec.end_var;
-        try self.setInfileEnd(self.li.cur);
     }
 
     fn buildDriver(self: *Executor) Error!Driver {
@@ -4573,10 +4596,10 @@ pub const Executor = struct {
 
     /// INFILE END= (FEAT-infileend): publish the flag from ONE authoritative
     /// record position — 1 when no record remains past `last_rec`
-    /// (BUG-infileendmultirec). Iteration-top / source-switch callers pass
-    /// `li.cur` (the record the next INPUT will read); execInput passes the
-    /// record it actually consumed, so `/`, `#n` and multi-INPUT iterations —
-    /// every record-advance path — agree through this one predicate.
+    /// (BUG-infileendmultirec). Only execInput calls it, with the record it
+    /// actually consumed, so `/`, `#n` and multi-INPUT iterations — every
+    /// record-advance path — agree through this one predicate. Between
+    /// INPUTs the flag keeps its value (retained, 0 before the first read).
     /// REVERT-infileendmultirec: …EXCEPT where the reference forbids the flag
     /// entirely, in which case it stays 0 forever (infileEndRestricted).
     fn setInfileEnd(self: *Executor, last_rec: usize) Error!void {
@@ -4681,26 +4704,14 @@ pub const Executor = struct {
                 return true;
             },
             .lines => {
-                // The read happens at run time in execInput; this only gates whether
-                // another iteration runs.
-                if (self.li.eof) return false;
-                if (self.li.cur >= self.li.lines.len) {
-                    // BUG-multiinfilelastwins (Language Reference: Concepts Table 20.4 row 5): the step
-                    // stops when EOF is FIRST reached on ANY of the files — but
-                    // an exhausted CURRENT source is not EOF while another source
-                    // still holds records; the iteration may switch to it. Stop
-                    // only once every source is spent.
-                    for (self.sources.items, 0..) |src, i|
-                        if (self.cur_src == null or i != self.cur_src.?)
-                            if (src.li.cur < src.lines.len) return true;
-                    self.li.eof = true;
-                    return false;
-                }
-                // INFILE END= preset BEFORE the iteration's INPUT — 1 when no
-                // record remains past the one this INPUT will read; execInput
-                // re-publishes from the post-read position (BUG-infileendmultirec).
-                try self.setInfileEnd(self.li.cur);
-                return true;
+                // The read happens at run time in execInput, so an iteration
+                // always starts: SAS runs the statements before the INPUT that
+                // finds end of file (`put 'pre'; input x;` prints `pre` once
+                // more), and that INPUT stops the step without output (Language
+                // Reference: Concepts Table 20.4 — the step stops when EOF is
+                // first reached on any file). An iteration that executes no
+                // INPUT ends the step after its output (BUG-eofiteration).
+                return !self.li.eof;
             },
             // DOWLOOP-impl: a DOW SET reads at its node (dowRead) each DO iteration,
             // so the outer loop only GATES on remaining rows — never consume here.
@@ -12244,6 +12255,42 @@ test "REVERT-infileendmultirec: INFILE END= over DATALINES never reaches 1 (0,0,
     // …and still 0 rather than MISSING: a restricted END= is defined, not unset,
     // so no "uninitialized" NOTE may appear.
     try t.expect(!diagsHave(&f.diags, "uninitialized"));
+}
+
+test "BUG-eofiteration: the EOF iteration runs up to the INPUT; an iteration with no INPUT ends the step" {
+    // `x = 1; output; input y;` over 2 records: the third iteration writes
+    // its OUTPUT row before the INPUT finds end of file → 3 rows (SAS 9.4).
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const items = [_]ast.InputItem{.{ .name = "y", .type = .num }};
+    const lines = [_][]const u8{ "5", "6" };
+    const prog = [_]ast.Stmt{
+        .{ .assign = .{ .target = "x", .value = f.num(1) } },
+        .{ .output = &.{} },
+        .{ .input = &items },
+        .{ .datalines = &lines },
+    };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 3), out.rowCount());
+
+    // `if 0 then input y;`: the first iteration executes no INPUT — its
+    // observation is written and the step stops with the looping NOTE.
+    var g = fixture();
+    defer g.deinit();
+    g.prime();
+    var y = g.exec();
+    const in_stmt: ast.Stmt = .{ .input = &items };
+    const prog2 = [_]ast.Stmt{
+        .{ .if_ = .{ .cond = g.num(0), .then_branch = &in_stmt, .else_branch = null } },
+        .{ .datalines = &lines },
+    };
+    var out2 = Dataset.init(g.a(), "work.out2");
+    try y.run(&prog2, &out2);
+    try t.expectEqual(@as(usize, 1), out2.rowCount());
+    try t.expect(diagsNote(&g.diags, "DATA STEP stopped due to looping."));
 }
 
 test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= leaves DATALINES whole" {
