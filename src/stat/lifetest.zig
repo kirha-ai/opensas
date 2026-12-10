@@ -1343,6 +1343,9 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
 const StrataCol = struct {
     index: usize,
     name: []const u8,
+    /// Stratum page headings name the variable by its label, or by its name
+    /// when it has no label or a blank one (SAS runs).
+    title: []const u8,
     labels: [][]const u8,
     /// A format is attached: labels are formatted values.
     formatted: bool,
@@ -1350,6 +1353,8 @@ const StrataCol = struct {
     numeric: bool,
     is_num: bool,
     width: usize,
+    /// Level column of the rank table (single STRATA variable).
+    rank_width: usize,
     /// Interval list: stratum page headings (`age < 3`, `age = 4.5`).
     heads: ?[][]const u8 = null,
 };
@@ -1391,9 +1396,10 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
     // An unformatted numeric STRATA variable prints in a 12-wide BEST12.
     // column (SAS listing).
     const numeric = info.type == .num and !formatted;
-    // ponytail: column widths are verified for names and levels that fit the
-    // reference's 8-character columns; wider text needs the template widths.
-    if (info.name.len > 8 and !formatted) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
+    const title = if (info.label) |l| (if (std.mem.trim(u8, l, " ").len > 0) l else info.name) else info.name;
+    // ponytail: from 13 characters SAS splits the name over several header
+    // lines; names up to 12 keep one line (SAS runs).
+    if (info.name.len > 12 and !formatted) return gap(cx, 0, "listing columns for variable names longer than 12 characters are not verified", .{});
     if (formatted and info.name.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
     if (multi and formatted and info.type != .num) return gap(cx, 0, "formatted character variables among several STRATA variables are not verified", .{});
     const labels = try a.alloc([]const u8, sel.levels.len);
@@ -1415,10 +1421,10 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
             const prefix: []const u8 = if (idx == 0) " <" else if (idx == cuts.len) ">=" else "  ";
             const rel: []const u8 = if (idx == 0) "<" else if (idx == cuts.len) ">=" else "=";
             label.* = try std.fmt.allocPrint(a, "{s}{s}", .{ prefix, text });
-            head.* = try std.fmt.allocPrint(a, "{s} {s} {s}", .{ info.name, rel, text });
+            head.* = try std.fmt.allocPrint(a, "{s} {s} {s}", .{ title, rel, text });
             if (label.len > 8) return gap(cx, 0, "listing columns for STRATA levels longer than 8 characters are not verified", .{});
         }
-        return .{ .index = v, .name = info.name, .labels = labels, .formatted = false, .numeric = false, .is_num = true, .width = 8, .heads = heads };
+        return .{ .index = v, .name = info.name, .title = title, .labels = labels, .formatted = false, .numeric = false, .is_num = true, .width = 8, .rank_width = @max(8, info.name.len), .heads = heads };
     }
     for (sel.levels, labels) |row, *label| {
         const val = row[v];
@@ -1441,19 +1447,39 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
             if (!std.math.isNan(x) and @abs(x) >= 1e8) return gap(cx, 0, "numeric STRATA levels of 1e8 or more are not verified", .{});
             label.* = if (std.math.isNan(x)) "." else std.mem.trim(u8, try format.bestNum(a, x), " ");
         } else label.* = std.mem.trimEnd(u8, val.str, " ");
-        if (label.len > 8 and !formatted) return gap(cx, 0, "listing columns for STRATA levels longer than 8 characters are not verified", .{});
+        if (label.len > 8 and numeric) return gap(cx, 0, "listing columns for STRATA levels longer than 8 characters are not verified", .{});
     }
-    // The column is 8 wide for a character variable, 12 for an unformatted
-    // numeric one and as wide as the name and levels for a formatted one;
-    // a formatted character variable keeps its 8-wide minimum (SAS run:
-    // `$sx.` labels Female/Male under `sex`).
-    var w: usize = if (numeric) 12 else 8;
+    // Column widths (SAS runs): an unformatted numeric variable prints in 12
+    // columns; a character variable in as many as the longer of its length
+    // and its name ($1 named `c1`: 2, $3: 3, $12: 12, $100: 100), its rank
+    // table level column the length rounded up to a multiple of 8 or the
+    // name if longer ($3: 8, $9-$16: 16, $17-$24: 24, $3 named
+    // `treatmentgrp`: 12). Under a user format a character variable uses the
+    // format width (its longest label) instead of the length for the rank
+    // table, and the longest of length, format width and name for the
+    // censoring summary ($1 under a 13-wide format: 13 and 16, $12 under a
+    // 6-wide one: 12 and 8). A formatted numeric variable is as wide as the
+    // name and levels.
+    const len = info.len orelse 8;
+    var w: usize = if (numeric) 12 else @max(len, info.name.len);
+    var rank_w: usize = @max(8, info.name.len);
+    if (info.type != .num) rank_w = @max((len + 7) / 8 * 8, info.name.len);
     if (formatted) {
-        w = if (info.type == .num) info.name.len else @max(8, info.name.len);
-        for (labels) |label| w = @max(w, label.len);
-        if (info.type != .num and w > 8) return gap(cx, 0, "formatted character STRATA columns wider than 8 are not verified", .{});
+        if (info.type == .num) {
+            w = info.name.len;
+            for (labels) |label| w = @max(w, label.len);
+        } else {
+            const spec = format.parseSpec(info.format.?);
+            var user = false;
+            for (format.userFormats()) |uf| user = user or (uf.is_char and std.ascii.eqlIgnoreCase(uf.name, spec.name));
+            const fw = if (user) format.putDefaultWidth(info.format.?, len, false) else null;
+            const fmt_w = fw orelse return gap(cx, 0, "STRATA columns for a character variable under this format are not verified", .{});
+            w = @max(@max(len, fmt_w), info.name.len);
+            rank_w = @max((fmt_w + 7) / 8 * 8, info.name.len);
+            for (labels) |label| if (label.len > fmt_w) return gap(cx, 0, "formatted STRATA levels wider than the format are not verified", .{});
+        }
     }
-    return .{ .index = v, .name = info.name, .labels = labels, .formatted = formatted, .numeric = numeric, .is_num = info.type == .num, .width = w };
+    return .{ .index = v, .name = info.name, .title = title, .labels = labels, .formatted = formatted, .numeric = numeric, .is_num = info.type == .num, .width = w, .rank_width = rank_w };
 }
 
 /// ORDER=FORMATTED: the strata (as indexes into `levels`) ordered by their
@@ -1551,7 +1577,7 @@ fn survivalPlot(a: A, s: Spec, sel: Selected) !Graph {
         const labels = try graphLabels(a, s, sel, v) orelse return .{ .unverified = "with these STRATA levels" };
         const formatted = info.format != null;
         any_formatted = any_formatted or formatted;
-        col.* = .{ .index = v, .name = info.label orelse info.name, .labels = labels, .formatted = formatted, .numeric = false, .is_num = info.type == .num, .width = 0 };
+        col.* = .{ .index = v, .name = info.label orelse info.name, .title = info.label orelse info.name, .labels = labels, .formatted = formatted, .numeric = false, .is_num = info.type == .num, .width = 0, .rank_width = 0 };
     }
     const count = if (!stratified) 1 else sel.levels.len;
     var order: []usize = undefined;
@@ -1909,7 +1935,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         var line: Out = .empty;
         try line.print(a, "Stratum {d}:", .{k + 1});
         for (shown, 0..) |col, n| {
-            if (col.heads) |heads| try line.print(a, "{s} {s}", .{ if (n == 0) "" else " ", heads[k] }) else try line.print(a, "{s} {s} = {s}", .{ if (n == 0) "" else " ", col.name, col.labels[k] });
+            if (col.heads) |heads| try line.print(a, "{s} {s}", .{ if (n == 0) "" else " ", heads[k] }) else try line.print(a, "{s} {s} = {s}", .{ if (n == 0) "" else " ", col.title, col.labels[k] });
         }
         try stratumPage(a, &body, s, sel, st, line.items, byline, indent, extra, tdec);
     };
@@ -1946,7 +1972,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     // title centres over the table).
     // Several variables: `Stratum` columns, numbers right-aligned in the
     // rank table and left-aligned in the covariance rows (SAS runs).
-    const rank_w = if (multi) strata_name.len else @max(8, strata_name.len);
+    const rank_w = if (multi) strata_name.len else single.rank_width;
     // Interval labels lose their leading spaces in the covariance tables.
     const cov_labels = try a.alloc([]const u8, labels.len);
     for (labels, cov_labels) |l, *c| c.* = std.mem.trimStart(u8, l, " ");
@@ -1954,6 +1980,18 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     for (cov_labels) |label| cov_w = @max(cov_w, label.len);
     // ponytail: a level wider than the rank column has no SAS listing.
     if (cov_w > rank_w) return gap(cx, 0, "rank tables with STRATA levels wider than the level column are not verified", .{});
+    // Covariance matrix columns: 14 wide, or the level plus 6 when longer
+    // (SAS runs: levels of 9 to 30 characters take 15 to 36 columns).
+    const cov_cols = try a.alloc(usize, K);
+    var cov_total: usize = cov_w;
+    for (cov_labels, cov_cols) |label, *c| {
+        c.* = @max(14, label.len + 6);
+        cov_total += c.*;
+    }
+    // ponytail: SAS compresses tables wider than LINESIZE (a $200 column at
+    // LINESIZE=160); the widest verified table is 155 at LINESIZE=160.
+    const ls = if (@import("../io.zig").global_linesize == 0) 132 else @import("../io.zig").global_linesize;
+    if (55 + w > ls or rank_w + 24 > ls or cov_total > ls) return gap(cx, 0, "LIFETEST tables wider than LINESIZE={d} are not verified", .{ls});
     try pageHead(a, &body, s, byline);
     try body.print(a, "\nTesting Homogeneity of Survival Curves for {s} over Strata\n\n\n", .{time_name});
     try body.appendNTimes(a, ' ', (rank_w + 9) / 2);
@@ -1968,18 +2006,18 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     }
     for ([_][]const u8{ "Log-Rank", "Wilcoxon" }, [_][]const f64{ h.logrank_cov, h.wilcoxon_cov }, 0..) |title, cov, m| {
         const heading = try std.fmt.allocPrint(a, "Covariance Matrix for the {s} Statistics", .{title});
-        const width = cov_w + 14 * K;
+        const width = cov_total;
         try body.appendSlice(a, "\n\n");
         // Centred with the odd space to the right (SAS runs: 46 wide -> 0,
         // 47 wide -> 1 leading space).
         if (width > heading.len) try body.appendNTimes(a, ' ', (width - heading.len) / 2);
         try body.print(a, "{s}\n \n", .{heading});
         try padLeft(a, &body, strata_name, cov_w);
-        for (cov_labels) |label| try padRight(a, &body, label, 14);
+        for (cov_labels, cov_cols) |label, cw| try padRight(a, &body, label, cw);
         try body.appendSlice(a, "\n\n");
         for (cov_labels, 0..) |label, r| {
             try padLeft(a, &body, label, cov_w);
-            for (0..K) |c| try padRight(a, &body, try covarianceText(a, cov[r * K + c], cov_dec[m * K + c]), 14);
+            for (0..K) |c| try padRight(a, &body, try covarianceText(a, cov[r * K + c], cov_dec[m * K + c]), cov_cols[c]);
             try body.append(a, '\n');
         }
     }

@@ -1349,3 +1349,40 @@ test "GAP-graphodsoutput SurvivalPlot= Stratum length and fail-loud shapes" {
         try expect(has(r.log, "ODS OUTPUT SurvivalPlot="));
     }
 }
+
+/// Two strata under a 120-long character variable and a 13-character name.
+fn wideStrata(a: A) !*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "wide");
+    _ = try ds.addColumn("t", .num);
+    _ = try ds.addColumn("c", .num);
+    _ = try ds.addColumn("w120", .char);
+    _ = try ds.addColumn("treatmentarms", .char);
+    _ = try ds.addColumn("c3", .char);
+    ds.setLen("w120", 120);
+    ds.setLen("treatmentarms", 3);
+    ds.setLen("c3", 3);
+    const rows = [_]struct { f64, f64, []const u8 }{ .{ 1, 1, "a" }, .{ 2, 0, "a" }, .{ 3, 1, "a" }, .{ 2, 1, "b" }, .{ 4, 1, "b" }, .{ 5, 0, "b" } };
+    for (rows) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] }, .{ .str = r[2] }, .{ .str = r[2] }, .{ .str = r[2] } });
+    return ds;
+}
+
+test "BUG-lifetestlisting character STRATA widths follow the length and wide layouts stay loud" {
+    var fx: Fixture = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer fx.arena.deinit();
+    try fx.init(wideStrata);
+    // $3: the censoring-summary rule is 55 + 3 dashes (SAS run).
+    const ok = try fx.outcome("proc lifetest data=wide notable; time t*c(0); strata c3;");
+    try expectEqual(@as(u8, 0), ok.rc);
+    try expect(has(ok.out, "\n" ++ "-" ** 58 ++ "\n"));
+    // A table wider than the line and a name SAS splits over header lines
+    // have no verified layout.
+    for ([_][]const u8{
+        "proc lifetest data=wide notable; time t*c(0); strata w120;",
+        "proc lifetest data=wide notable; time t*c(0); strata treatmentarms;",
+    }) |source| {
+        const r = try fx.outcome(source);
+        try expectEqual(@as(u8, 2), r.rc);
+        try expectEqual(@as(usize, 0), r.out.len);
+    }
+}
