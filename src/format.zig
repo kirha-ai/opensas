@@ -66,7 +66,30 @@ pub const UserFmt = struct {
     is_char: bool, // defined as `$NAME` (character keys)
     is_picture: bool = false, // PICTURE format: labels are digit-selector templates
     entries: []const UserFmtEntry,
+    // Format-level widths from a CNTLIN= DEFAULT/MIN/MAX column (0 → computed:
+    // DEFAULT the longest label, MIN 1, MAX max(40, DEFAULT)). DEFAULT is the
+    // width a width-less reference renders at; MIN/MAX are carried for CNTLOUT=.
+    default_w: usize = 0,
+    min_w: usize = 0,
+    max_w: usize = 0,
 };
+
+/// SAS's computed LENGTH of a user format (its DEFAULT unless CNTLIN= set
+/// one): the longest label — a PICTURE's template plus PREFIX, a nested
+/// `[fmt w.]` label its width w, a width-less nested built-in its default
+/// width. At least 1; null when a nested width is unknown.
+pub fn userFmtLongest(uf: UserFmt) ?usize {
+    var w: usize = 1;
+    for (uf.entries) |e| {
+        const n = if (e.nested) blk: {
+            const sp = parseSpec(e.label);
+            if (sp.w != 0) break :blk sp.w;
+            break :blk builtinDefaultWidth(sp, null, false) orelse return null;
+        } else e.label.len + if (uf.is_picture) e.prefix.len else 0;
+        w = @max(w, n);
+    }
+    return w;
+}
 
 // ponytail: a single process-wide catalog — the interpreter runs one program at a
 // time; main clears it per program, proc.zig replaces it. Not threaded through
@@ -325,9 +348,19 @@ fn userFmtDefaultWidth(v: Value, spec: Spec) usize {
     for (user_catalog) |uf| {
         const type_ok = uf.is_char == spec.is_char or (uf.is_char and !spec.is_char and v == .str);
         if (!type_ok or !eqi(uf.name, spec.name)) continue;
+        if (uf.default_w != 0) return uf.default_w; // CNTLIN= DEFAULT
         var maxw: usize = 0;
         for (uf.entries) |e| maxw = @max(maxw, e.label.len);
         return maxw;
+    }
+    return 0;
+}
+
+/// The CNTLIN= DEFAULT of the user format `spec` names (0 when none was set).
+fn userFmtSetDefault(v: Value, spec: Spec) usize {
+    for (user_catalog) |uf| {
+        const type_ok = uf.is_char == spec.is_char or (uf.is_char and !spec.is_char and v == .str);
+        if (type_ok and eqi(uf.name, spec.name)) return uf.default_w;
     }
     return 0;
 }
@@ -346,6 +379,7 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
     if (spec.w != 0 or spec.d != 0) return null;
     for (user_catalog) |uf| {
         if (spec.name.len == 0 or uf.is_char != spec.is_char or !eqi(uf.name, spec.name)) continue;
+        if (uf.default_w != 0) return uf.default_w; // CNTLIN= DEFAULT
         var w: usize = 1;
         for (uf.entries) |e| {
             const n = if (e.nested) parseSpec(e.label).w else e.label.len + if (uf.is_picture) e.prefix.len else 0;
@@ -354,6 +388,11 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
         }
         return w;
     }
+    return builtinDefaultWidth(spec, src_len, sql);
+}
+
+/// putDefaultWidth's built-in arm (no user-catalog lookup).
+fn builtinDefaultWidth(spec: Spec, src_len: ?usize, sql: bool) ?usize {
     if (spec.is_char) {
         const n = src_len orelse return null;
         if ((spec.name.len == 0 and sql) or eqi(spec.name, "char") or eqi(spec.name, "upcase")) return n;
@@ -491,6 +530,17 @@ fn pictureEntryFor(v: Value, spec: Spec) ?UserFmtEntry {
     return null;
 }
 
+/// A PICTURE template's implicit MULT= (no explicit one): 10^(digit selectors
+/// after the '.'), 1 without a decimal point — the value CNTLOUT= reports.
+pub fn pictureDefaultMult(tmpl: []const u8) f64 {
+    const dot = std.mem.indexOfScalar(u8, tmpl, '.') orelse return 1;
+    var m: f64 = 1;
+    for (tmpl[dot + 1 ..]) |c| if (c >= '0' and c <= '9') {
+        m *= 10;
+    };
+    return m;
+}
+
 /// Render a numeric PICTURE. Digit selectors ('0'–'9') consume the value's decimal
 /// digits right-to-left; a leading position with no digit prints a blank under a `0`
 /// selector (leading zeros SUPPRESSED) and '0' under a nonzero selector (zero-fill)
@@ -509,16 +559,7 @@ fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry) Error![]cons
     // after the '.') so the fractional part fills the trailing selectors
     // (BUG-picturedecimal) — else the value was rounded to an integer and the
     // digits landed in the wrong selectors (12.5 with '0009.99' → "000 .13").
-    var mult: f64 = if (e.mult == 0) 1 else e.mult;
-    if (e.mult == 0) if (std.mem.indexOfScalar(u8, e.label, '.')) |dot| {
-        var ndec: usize = 0;
-        for (e.label[dot + 1 ..]) |c| if (c >= '0' and c <= '9') {
-            ndec += 1;
-        };
-        var m: f64 = 1;
-        for (0..ndec) |_| m *= 10;
-        mult = m;
-    };
+    const mult: f64 = if (e.mult == 0) pictureDefaultMult(e.label) else e.mult;
     // SAS 9.4 TRUNCATES the scaled value by default — rounding is opt-in via the
     // PICTURE `(round)` option (BUG-picturetrunc, GAP-pictureround). Zig's
     // @intFromFloat already truncates toward 0, so the default is a bare cast
@@ -1923,7 +1964,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // one to w — SAS left-justifies a value label into its field. renderChar
         // returns the label verbatim when w==0 (`f.` → format default width), so
         // the width-less path is unchanged.
-        return renderChar(arena, e.label, spec.w);
+        // A CNTLIN= DEFAULT narrower/wider than the longest label is the
+        // width-less width: the label truncates or pads to it, as in SAS.
+        return renderChar(arena, e.label, if (spec.w == 0) userFmtSetDefault(v, spec) else spec.w);
     }
     // SAS caps a format width (numeric 32 / $char 32767) and rejects larger at
     // compile time; the uncapped parseSpec width fed `arena.alloc(u8, w)`

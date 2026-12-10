@@ -12338,6 +12338,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // one after the VALUE/PICTURE statements install (inverse, BUG-fmtcntlout);
     // LIBRARY=/LIB= are accepted as-is. Anything else errors — no silent skip.
     var cntlout: ?[]const u8 = null;
+    var cntlout_line: usize = 0;
     var sel_mode: ?bool = null; // SELECT (true) / EXCLUDE (false) restrict CNTLOUT=
     var sel_names: std.ArrayList(FmtSel) = .empty;
     while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) {
@@ -12346,6 +12347,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
                 try appendCntlin(arena, lib, diags, toks[i].line, toks[i + 2].text, &cats);
             } else if (tkKw(toks[i], "cntlout")) {
                 cntlout = toks[i + 2].text;
+                cntlout_line = toks[i].line;
             } else if (tkKw(toks[i], "library") or tkKw(toks[i], "lib")) {
                 // accepted — single process-wide catalog (GAP-permformat)
             } else {
@@ -12483,14 +12485,21 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         if (!is_char) try checkValueOverlap(diags, fname, entries.items, def_line);
         try cats.append(arena, .{ .name = fname, .is_char = is_char, .entries = try entries.toOwnedSlice(arena) });
     }
-    // Accumulate across PROC FORMAT steps (all share the program arena).
-    const existing = format.userFormats();
-    if (existing.len == 0) {
-        format.setUserFormats(try cats.toOwnedSlice(arena));
-    } else {
+    // Accumulate across PROC FORMAT steps (all share the program arena). A
+    // format defined again — in a later step, by CNTLIN= or twice in one step —
+    // REPLACES the earlier one of the same name and kind ($ or numeric/picture),
+    // as in SAS; a kept duplicate would win the first-match lookup with the old
+    // ranges and dump twice through CNTLOUT=.
+    if (cats.items.len > 0) {
         var merged: std.ArrayList(format.UserFmt) = .empty;
-        try merged.appendSlice(arena, existing);
-        try merged.appendSlice(arena, cats.items);
+        const all = [2][]const format.UserFmt{ format.userFormats(), cats.items };
+        for (all, 0..) |list, li| for (list, 0..) |uf, k| {
+            const later = if (li == 0) cats.items else cats.items[k + 1 ..];
+            const replaced = for (later) |nf| {
+                if (nf.is_char == uf.is_char and eqi(nf.name, uf.name)) break true;
+            } else false;
+            if (!replaced) try merged.append(arena, uf);
+        };
         format.setUserFormats(try merged.toOwnedSlice(arena));
     }
     // CNTLOUT= — dump the (whole, merged) catalog to a control dataset.
@@ -12502,7 +12511,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             } else false;
             if (sel_mode == null or hit == sel_mode.?) try picked.append(arena, uf);
         }
-        try dumpCntlout(arena, lib, name, picked.items);
+        try dumpCntlout(arena, lib, diags, cntlout_line, name, picked.items);
     }
 }
 
@@ -12614,19 +12623,19 @@ fn parseFmtSelect(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []co
 }
 
 /// CNTLOUT= — dump the catalog to a control dataset, the inverse of appendCntlin
-/// (BUG-fmtcntlout). As SAS 9.4 writes it: numeric and picture formats by
-/// name, then character formats by name; each format's ranges in start order
-/// with OTHER last; FMTNAME upper case; TYPE N/C/P; START/END the bound (a
-/// numeric bound right-aligned BEST16.), LOW/HIGH for an open end and
-/// **OTHER** for OTHER; HLO L/H/O; SEXCL/EEXCL Y/N. A nested-format label
-/// dumps in its source bracket form `[spec]`.
-/// ponytail: only FMTNAME, START, END, LABEL, TYPE, HLO, SEXCL, EEXCL — SAS's
-/// MIN/MAX/DEFAULT/LENGTH/FUZZ/PREFIX/MULT/FILL/NOEDIT/DECSEP/DIG3SEP/DATATYPE/
-/// LANGUAGE columns are not written.
-fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: []const format.UserFmt) diag.Error!void {
-    const ds = try arena.create(Dataset);
-    ds.* = Dataset.init(arena, name);
-    inline for (.{ "FMTNAME", "START", "END", "LABEL", "TYPE", "HLO", "SEXCL", "EEXCL" }) |n| _ = try ds.addColumn(n, .char);
+/// (BUG-fmtcntlout, BUG-cntloutcolumns). As SAS 9.4 writes it: numeric and
+/// picture formats by name, then character formats by name; each format's
+/// ranges in start order with OTHER last. The 21 columns, in SAS's order,
+/// types, lengths and labels (cntloutCols): FMTNAME upper case; START/END the
+/// bound (a numeric bound right-aligned BEST16.), LOW/HIGH for an open end
+/// and **OTHER** for OTHER; LABEL (a nested-format label as its upper-case
+/// spec with HLO 'F'); MIN 1, MAX max(40, DEFAULT), DEFAULT = LENGTH = the
+/// longest label (a picture's template plus prefix) unless CNTLIN= set them;
+/// FUZZ 1E-12 numeric / 0 character; PREFIX, MULT (a picture's effective
+/// multiplier, 0 for a VALUE format), FILL, NOEDIT 0; TYPE N/C/P; SEXCL/EEXCL
+/// Y/N; HLO R(ound) L(ow) H(igh) O(ther) F(ormat label); DECSEP '.' and
+/// DIG3SEP ',' for a picture; DATATYPE/LANGUAGE blank (both unsupported).
+fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, line_no: usize, name: []const u8, cats: []const format.UserFmt) diag.Error!void {
     const sorted = try arena.dupe(format.UserFmt, cats);
     std.mem.sort(format.UserFmt, sorted, {}, struct {
         fn lt(_: void, x: format.UserFmt, y: format.UserFmt) bool {
@@ -12634,8 +12643,20 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: 
             return std.ascii.lessThanIgnoreCase(x.name, y.name);
         }
     }.lt);
+    // Character column lengths: START/END at least 16, LABEL at least 1,
+    // PREFIX at least 2 — widened to the longest value written.
+    var key_len: usize = 16;
+    var label_len: usize = 1;
+    var prefix_len: usize = 2;
+    const OutRow = struct { cells: [21]Value };
+    var rows: std.ArrayList(OutRow) = .empty;
     for (sorted) |uf| {
         const ty: []const u8 = if (uf.is_char) "C" else if (uf.is_picture) "P" else "N";
+        const longest = format.userFmtLongest(uf) orelse
+            return failGap(diags, line_no, "PROC FORMAT: CNTLOUT= cannot compute the DEFAULT width of format {s} (a nested-format label without a width)", .{uf.name});
+        const default_w = if (uf.default_w != 0) uf.default_w else longest;
+        const min_w: usize = if (uf.min_w != 0) uf.min_w else 1;
+        const max_w = if (uf.max_w != 0) uf.max_w else @max(40, default_w);
         const entries = try arena.dupe(format.UserFmtEntry, uf.entries);
         const ByStart = struct {
             char: bool,
@@ -12646,14 +12667,14 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: 
             }
         };
         std.mem.sort(format.UserFmtEntry, entries, ByStart{ .char = uf.is_char }, ByStart.lt);
+        const fname = try std.ascii.allocUpperString(arena, uf.name);
         for (entries) |e| {
             var start: []const u8 = "";
             var end: []const u8 = "";
-            var hlo_buf: [2]u8 = undefined;
-            var hlo_len: usize = 0;
+            var hlo: std.ArrayList(u8) = .empty;
+            if (e.round) try hlo.append(arena, 'R');
             if (e.is_other) {
-                hlo_buf[hlo_len] = 'O';
-                hlo_len += 1;
+                try hlo.append(arena, 'O');
                 start = "**OTHER**";
                 end = "**OTHER**";
             } else if (uf.is_char) {
@@ -12661,30 +12682,82 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, name: []const u8, cats: 
                 end = if (e.skey_hi.len > 0) e.skey_hi else e.skey;
             } else {
                 if (std.math.isInf(e.lo) and e.lo < 0) {
-                    hlo_buf[hlo_len] = 'L';
-                    hlo_len += 1;
+                    try hlo.append(arena, 'L');
                     start = "LOW";
                 } else start = try format.apply(arena, .{ .num = e.lo }, "best16.");
                 if (std.math.isInf(e.hi) and e.hi > 0) {
-                    hlo_buf[hlo_len] = 'H';
-                    hlo_len += 1;
+                    try hlo.append(arena, 'H');
                     end = "HIGH";
                 } else end = try format.apply(arena, .{ .num = e.hi }, "best16.");
             }
-            const label = if (e.nested) try std.fmt.allocPrint(arena, "[{s}]", .{e.label}) else e.label;
-            const fname = try std.ascii.allocUpperString(arena, uf.name);
-            try ds.appendRow(&.{ strV(fname), strV(start), strV(end), strV(label), strV(ty), strV(hlo_buf[0..hlo_len]), strV(if (e.lo_excl) "Y" else "N"), strV(if (e.hi_excl) "Y" else "N") });
+            if (e.nested) try hlo.append(arena, 'F');
+            const label = if (e.nested) try std.ascii.allocUpperString(arena, e.label) else e.label;
+            key_len = @max(key_len, start.len, end.len);
+            label_len = @max(label_len, label.len);
+            prefix_len = @max(prefix_len, e.prefix.len);
+            const mult: f64 = if (!uf.is_picture) 0 else if (e.mult != 0) e.mult else format.pictureDefaultMult(e.label);
+            try rows.append(arena, .{ .cells = .{
+                strV(fname),                                     strV(start),                                 strV(end),
+                strV(label),                                     numV(@floatFromInt(min_w)),                  numV(@floatFromInt(max_w)),
+                numV(@floatFromInt(default_w)),                  numV(@floatFromInt(longest)),                numV(if (uf.is_char) 0 else 1e-12),
+                strV(e.prefix),                                  numV(mult),                                  strV(""),
+                numV(0),                                         strV(ty),                                    strV(if (e.lo_excl) "Y" else "N"),
+                strV(if (e.hi_excl) "Y" else "N"),               strV(hlo.items),                             strV(if (uf.is_picture) "." else ""),
+                strV(if (uf.is_picture) "," else ""),            strV(""),                                    strV(""),
+            } });
         }
     }
+    const ds = try arena.create(Dataset);
+    ds.* = Dataset.init(arena, name);
+    inline for (cntloutCols) |c| {
+        const k = try ds.addColumn(c[0], if (c[1] == 0) .num else .char);
+        const len: usize = if (c[1] == 0) c[2] else if (c[2] != 0) c[2] else if (std.mem.eql(u8, c[0], "LABEL")) label_len else if (std.mem.eql(u8, c[0], "PREFIX")) prefix_len else key_len;
+        ds.columns.items[k].len = len;
+        ds.columns.items[k].label = c[3];
+    }
+    for (rows.items) |r| try ds.appendRow(&r.cells);
     try lib.put(name, ds);
 }
+
+/// CNTLOUT= columns as SAS 9.4 writes them: name, 0 numeric / 1 character,
+/// length (0 → sized to the data: START/END, LABEL, PREFIX), variable label.
+const cntloutCols = .{
+    .{ "FMTNAME", 1, 32, "Format name" },
+    .{ "START", 1, 0, "Starting value for format" },
+    .{ "END", 1, 0, "Ending value for format" },
+    .{ "LABEL", 1, 0, "Format value label" },
+    .{ "MIN", 0, 3, "Minimum length" },
+    .{ "MAX", 0, 3, "Maximum length" },
+    .{ "DEFAULT", 0, 3, "Default length" },
+    .{ "LENGTH", 0, 3, "Format length" },
+    .{ "FUZZ", 0, 8, "Fuzz value" },
+    .{ "PREFIX", 1, 0, "Prefix characters" },
+    .{ "MULT", 0, 8, "Multiplier" },
+    .{ "FILL", 1, 1, "Fill character" },
+    .{ "NOEDIT", 0, 3, "Is picture string noedit?" },
+    .{ "TYPE", 1, 1, "Type of format" },
+    .{ "SEXCL", 1, 1, "Start exclusion" },
+    .{ "EEXCL", 1, 1, "End exclusion" },
+    .{ "HLO", 1, 13, "Additional information" },
+    .{ "DECSEP", 1, 1, "Decimal separator" },
+    .{ "DIG3SEP", 1, 1, "Three-digit separator" },
+    .{ "DATATYPE", 1, 8, "Date/time/datetime?" },
+    .{ "LANGUAGE", 1, 8, "Language for date strings" },
+};
 
 /// Build user formats from a CNTLIN= control dataset and append them to `cats`.
 /// Standard CDISC/SAS layout: one row per range with columns FMTNAME, START, END,
 /// LABEL, and optional TYPE ('C'→char keys, 'P'→PICTURE — the label is a digit
-/// template, not a literal: BUG-cntlinpicture) and HLO ('L'/'H'→low/high open ends,
-/// 'O'→OTHER). SEXCL/EEXCL='Y' mark an exclusive start/end endpoint (`0-<5`).
-/// Rows sharing a FMTNAME group into one format (GAP-permformat).
+/// template, not a literal: BUG-cntlinpicture; 'N'/blank numeric) and HLO
+/// ('L'/'H'→low/high open ends, 'O'→OTHER, 'R'→picture ROUND, 'F'→the label is
+/// a nested format spec). SEXCL/EEXCL='Y' mark an exclusive start/end endpoint
+/// (`0-<5`). Rows sharing a FMTNAME group into one format (GAP-permformat).
+/// The other CNTLOUT= columns (BUG-cntloutcolumns): DEFAULT is honoured (the
+/// width-less width), PREFIX/MULT build a picture; LENGTH is ignored (SAS
+/// recomputes it). Values opensas cannot honour fail loud (gap, rc 2): MIN
+/// other than 1, MAX under 40, a FUZZ other than 0/1E-12, FILL, NOEDIT,
+/// DECSEP/DIG3SEP other than '.'/',', DATATYPE, LANGUAGE, PREFIX/MULT on a
+/// non-picture, other TYPE (informats) or HLO letters.
 fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, line_no: usize, name: []const u8, cats: *std.ArrayList(format.UserFmt)) diag.Error!void {
     const ds = lib.find(name) orelse {
         // BUG-procmissingrc2: CNTLIN= naming an absent member is the user's
@@ -12706,18 +12779,31 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
     const i_hlo = ds.indexOf("hlo");
     const i_sexcl = ds.indexOf("sexcl");
     const i_eexcl = ds.indexOf("eexcl");
+    const i_default = ds.indexOf("default");
+    const i_min = ds.indexOf("min");
+    const i_max = ds.indexOf("max");
+    const i_fuzz = ds.indexOf("fuzz");
+    const i_prefix = ds.indexOf("prefix");
+    const i_mult = ds.indexOf("mult");
+    const i_fill = ds.indexOf("fill");
+    const i_noedit = ds.indexOf("noedit");
+    const i_decsep = ds.indexOf("decsep");
+    const i_dig3sep = ds.indexOf("dig3sep");
+    const i_datatype = ds.indexOf("datatype");
+    const i_language = ds.indexOf("language");
 
-    const Group = struct { name: []const u8, is_char: bool, is_picture: bool, entries: std.ArrayList(format.UserFmtEntry) };
+    const Group = struct { name: []const u8, is_char: bool, is_picture: bool, default_w: usize = 0, min_w: usize = 0, max_w: usize = 0, entries: std.ArrayList(format.UserFmtEntry) };
     var groups: std.ArrayList(Group) = .empty;
     for (ds.rows.items) |row| {
         const fname = std.mem.trimEnd(u8, cellStr(row, i_fmt), " ");
         if (fname.len == 0) continue;
-        const ty = cellStr(row, i_type);
+        const ty = std.mem.trim(u8, cellStr(row, i_type), " ");
+        if (ty.len > 0 and !(ty.len == 1 and hasCharCI("NCP", std.ascii.toUpper(ty[0]))))
+            return failGap(diags, line_no, "PROC FORMAT: CNTLIN= TYPE='{s}' (format {s}) is not supported (only N, C and P; informats are not implemented)", .{ ty, fname });
         const is_char = ty.len > 0 and (ty[0] == 'C' or ty[0] == 'c');
         // TYPE='P' — rebuild the same representation parsePicture installs
         // (is_picture UserFmt + numeric-range entries whose label is the digit
-        // template). PREFIX=/MULT= don't round-trip (CNTLOUT doesn't dump them);
-        // the template's implicit decimal-point mult does (renderPicture).
+        // template), with the row's PREFIX/MULT and HLO 'R'.
         const is_picture = ty.len > 0 and (ty[0] == 'P' or ty[0] == 'p');
         var gi: usize = groups.items.len;
         for (groups.items, 0..) |g, k| if (eqi(g.name, fname)) {
@@ -12726,15 +12812,63 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
         };
         if (gi == groups.items.len)
             try groups.append(arena, .{ .name = try arena.dupe(u8, fname), .is_char = is_char, .is_picture = is_picture, .entries = .empty });
+        const g = &groups.items[gi];
+
+        // Format-level widths: DEFAULT honoured; MIN/MAX only at values that
+        // change no rendering opensas does (it does not validate widths).
+        if (cellNum(row, i_default)) |d| {
+            if (!(d >= 1 and d <= 32767 and d == @floor(d)))
+                return diags.fail(error.ParseError, line_no, "PROC FORMAT: CNTLIN= DEFAULT={d} for format {s} is not a valid width", .{ d, fname });
+            if (g.default_w == 0) g.default_w = @intFromFloat(d);
+        }
+        if (cellNum(row, i_min)) |m| {
+            if (m != 1) return failGap(diags, line_no, "PROC FORMAT: CNTLIN= MIN={d} for format {s} is not supported (only MIN=1)", .{ m, fname });
+            g.min_w = 1;
+        }
+        if (cellNum(row, i_max)) |m| {
+            if (!(m >= 40 and m <= 32767 and m == @floor(m)))
+                return failGap(diags, line_no, "PROC FORMAT: CNTLIN= MAX={d} for format {s} is not supported (only MAX>=40)", .{ m, fname });
+            if (g.max_w == 0) g.max_w = @intFromFloat(m);
+        }
+        if (cellNum(row, i_fuzz)) |f| if (!(f == 0 or (!is_char and @abs(f - 1e-12) < 1e-20)))
+            return failGap(diags, line_no, "PROC FORMAT: CNTLIN= FUZZ={d} for format {s} is not supported (only 0 or the default 1E-12)", .{ f, fname });
+        if (cellNum(row, i_noedit)) |v| if (v != 0)
+            return failGap(diags, line_no, "PROC FORMAT: CNTLIN= NOEDIT={d} for format {s} is not supported (PICTURE NOEDIT is not implemented)", .{ v, fname });
+        inline for (.{
+            .{ i_fill, "FILL", "" },
+            .{ i_decsep, "DECSEP", "." },
+            .{ i_dig3sep, "DIG3SEP", "," },
+            .{ i_datatype, "DATATYPE", "" },
+            .{ i_language, "LANGUAGE", "" },
+        }) |c| {
+            const v = std.mem.trimEnd(u8, cellStr(row, c[0]), " ");
+            if (v.len > 0 and !std.mem.eql(u8, v, c[2]))
+                return failGap(diags, line_no, "PROC FORMAT: CNTLIN= " ++ c[1] ++ "='{s}' for format {s} is not supported", .{ v, fname });
+        }
 
         var e: format.UserFmtEntry = .{ .label = if (i_label) |il| try arena.dupe(u8, std.mem.trimEnd(u8, cellStr(row, il), " ")) else "" };
-        // SEXCL/EEXCL='Y' — exclusive range endpoints, read-side twin of the
-        // dumpCntlout ponytail (BUG-cntlinpicture). Without these an exclusive
-        // range (`0-<5`) rebuilds INCLUSIVE and a shared boundary maps to the
-        // wrong side. Same flags parseNumRange sets for a direct definition.
+        const prefix = std.mem.trimEnd(u8, cellStr(row, i_prefix), " ");
+        const mult = cellNum(row, i_mult) orelse 0;
+        if (is_picture) {
+            e.prefix = try arena.dupe(u8, prefix);
+            e.mult = mult; // 0 → the template's implicit multiplier
+        } else if (prefix.len > 0 or mult != 0)
+            return failGap(diags, line_no, "PROC FORMAT: CNTLIN= PREFIX/MULT on non-picture format {s} is not supported", .{fname});
+        // SEXCL/EEXCL='Y' — exclusive range endpoints, read-side twin of
+        // dumpCntlout (BUG-cntlinpicture). Without these an exclusive range
+        // (`0-<5`) rebuilds INCLUSIVE and a shared boundary maps to the wrong
+        // side. Same flags parseNumRange sets for a direct definition.
         if (hasCharCI(cellStr(row, i_sexcl), 'Y')) e.lo_excl = true;
         if (hasCharCI(cellStr(row, i_eexcl), 'Y')) e.hi_excl = true;
         const hlo = cellStr(row, i_hlo);
+        for (hlo) |ch| switch (std.ascii.toUpper(ch)) {
+            ' ', 'L', 'H', 'O', 'F' => {},
+            'R' => if (!is_picture)
+                return failGap(diags, line_no, "PROC FORMAT: CNTLIN= HLO 'R' (ROUND) on non-picture format {s} is not supported", .{fname}),
+            else => return failGap(diags, line_no, "PROC FORMAT: CNTLIN= HLO '{c}' (format {s}) is not supported (only L, H, O, R, F)", .{ ch, fname }),
+        };
+        if (hasCharCI(hlo, 'R')) e.round = true;
+        if (hasCharCI(hlo, 'F')) e.nested = true; // LABEL is a format spec (`DATE9.`)
         if (hasCharCI(hlo, 'O')) {
             e.is_other = true;
         } else if (is_char) {
@@ -12745,10 +12879,28 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
             e.lo = if (hasCharCI(hlo, 'L')) -std.math.inf(f64) else if (i_start) |is| toNum(row[is]) else 0;
             e.hi = if (hasCharCI(hlo, 'H')) std.math.inf(f64) else if (i_end) |ie| toNum(row[ie]) else e.lo;
         }
-        try groups.items[gi].entries.append(arena, e);
+        try g.entries.append(arena, e);
     }
-    for (groups.items) |*g|
-        try cats.append(arena, .{ .name = g.name, .is_char = g.is_char, .is_picture = g.is_picture, .entries = try g.entries.toOwnedSlice(arena) });
+    for (groups.items) |*g| {
+        var uf: format.UserFmt = .{ .name = g.name, .is_char = g.is_char, .is_picture = g.is_picture, .min_w = g.min_w, .max_w = g.max_w, .entries = try g.entries.toOwnedSlice(arena) };
+        // DEFAULT equal to the computed longest label is the ordinary format;
+        // only a different one is kept as the width-less width. A picture
+        // renders at its template width, so a different DEFAULT is a gap.
+        if (g.default_w != 0 and g.default_w != (format.userFmtLongest(uf) orelse 0)) {
+            if (uf.is_picture)
+                return failGap(diags, line_no, "PROC FORMAT: CNTLIN= DEFAULT={d} for picture format {s} is not supported (only its template width)", .{ g.default_w, g.name });
+            uf.default_w = g.default_w;
+        }
+        try cats.append(arena, uf);
+    }
+}
+
+/// A control-dataset numeric cell, null for a missing value or column (a
+/// character cell is read as a number, missing when blank).
+fn cellNum(row: []const Value, idx: ?usize) ?f64 {
+    const i = idx orelse return null;
+    const x = toNum(row[i]);
+    return if (std.math.isNan(x)) null else x;
 }
 
 /// A control-dataset cell as a string ("" for a numeric cell or a missing column).
@@ -12826,13 +12978,20 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
     // options the doc explicitly allows there. Split per the closed set: a
     // documented name failGaps (rc 2), anything else errors (rc 1) — both
     // NAMED. A name right after `=` is a VALUE, not an option — skip it.
+    // ROUND is honoured: it rounds every range of the format (CNTLOUT= HLO 'R').
+    var fmt_round = false;
     if (atTag(toks, i, .lparen)) {
         i += 1;
         while (i < toks.len and toks[i].tag != .rparen and toks[i].tag != .semicolon and toks[i].tag != .eof) {
             if (toks[i].tag == .name and toks[i - 1].tag != .eq) {
+                if (tkKw(toks[i], "round")) {
+                    fmt_round = true;
+                    i += 1;
+                    continue;
+                }
                 if (isPicturePos1Option(toks[i].text))
-                    return failGap(diags, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/FUZZ=/MAX=/MIN=/MULTILABEL/NOTSORTED/ROUND are not honoured)", .{toks[i].text});
-                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/FUZZ=/MAX=/MIN=/MULTILABEL/NOTSORTED/ROUND are not honoured)", .{toks[i].text});
+                    return failGap(diags, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/FUZZ=/MAX=/MIN=/MULTILABEL/NOTSORTED are not honoured)", .{toks[i].text});
+                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/FUZZ=/MAX=/MIN=/MULTILABEL/NOTSORTED are not honoured)", .{toks[i].text});
             }
             i += 1;
         }
@@ -12890,6 +13049,7 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
             }
             if (atTag(toks, i, .rparen)) i += 1;
         }
+        if (fmt_round) e.round = true;
         try entries.append(arena, e);
     }
     try cats.append(arena, .{ .name = fname, .is_char = false, .is_picture = true, .entries = try entries.toOwnedSlice(arena) });
@@ -13122,6 +13282,94 @@ test "PROC FORMAT CNTLOUT= dumps the catalog and CNTLIN= round-trips it (BUG-fmt
     try t.expectEqualStrings("Female", try format.apply(a, numV(2), "sexf."));
     try t.expectEqualStrings("Minor", try format.apply(a, numV(5), "agec."));
     try t.expectEqualStrings("Adult", try format.apply(a, numV(90), "agec."));
+}
+
+test "PROC FORMAT CNTLOUT= writes SAS's 21 columns; CNTLIN= honours DEFAULT/PREFIX/MULT/HLO R,F and fails loud on the rest (BUG-cntloutcolumns)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    format.clearUserFormats();
+    defer format.clearUserFormats();
+    defer diag.resetGap();
+    var lib = Library.init(a);
+
+    const toks1 = try lex.tokenize(a, "proc format cntlout=o; value agec low-<18='Minor' 18-high='Adult'; value $sx 'F'='Female'; picture pc (round) low-<0='009.9%' (prefix='-' mult=1000) 0-high='009.99%'; value dt low-high=[date9.]; run;", &diags);
+    try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks1);
+    const ds = lib.find("o").?;
+    const names = [_][]const u8{ "FMTNAME", "START", "END", "LABEL", "MIN", "MAX", "DEFAULT", "LENGTH", "FUZZ", "PREFIX", "MULT", "FILL", "NOEDIT", "TYPE", "SEXCL", "EEXCL", "HLO", "DECSEP", "DIG3SEP", "DATATYPE", "LANGUAGE" };
+    try t.expectEqual(names.len, ds.columns.items.len);
+    for (names, ds.columns.items) |n, c| try t.expectEqualStrings(n, c.name);
+    try t.expect(ds.columns.items[ds.indexOf("min").?].type == .num);
+    try t.expectEqual(@as(?usize, 3), ds.columns.items[ds.indexOf("default").?].len);
+    try t.expectEqual(@as(?usize, 7), ds.columns.items[ds.indexOf("label").?].len);
+    // rows: AGEC x2, DT, PC x2, SX
+    const r = ds.rows.items;
+    try t.expectEqual(@as(usize, 6), r.len);
+    const col = struct {
+        fn n(d: *const Dataset, row: []const Value, nm: []const u8) f64 {
+            return row[d.indexOf(nm).?].num;
+        }
+    };
+    try t.expectEqual(@as(f64, 1), col.n(ds, r[0], "min"));
+    try t.expectEqual(@as(f64, 40), col.n(ds, r[0], "max"));
+    try t.expectEqual(@as(f64, 5), col.n(ds, r[0], "default"));
+    try t.expectEqual(@as(f64, 1e-12), col.n(ds, r[0], "fuzz"));
+    try t.expectEqual(@as(f64, 0), col.n(ds, r[0], "mult"));
+    try t.expectEqualStrings("LHF", cellStr(r[2], ds.indexOf("hlo")));
+    try t.expectEqualStrings("DATE9.", cellStr(r[2], ds.indexOf("label")));
+    try t.expectEqual(@as(f64, 9), col.n(ds, r[2], "default"));
+    try t.expectEqualStrings("RL", cellStr(r[3], ds.indexOf("hlo")));
+    try t.expectEqualStrings("-", cellStr(r[3], ds.indexOf("prefix")));
+    try t.expectEqual(@as(f64, 1000), col.n(ds, r[3], "mult"));
+    try t.expectEqual(@as(f64, 100), col.n(ds, r[4], "mult"));
+    try t.expectEqualStrings(".", cellStr(r[4], ds.indexOf("decsep")));
+    try t.expectEqual(@as(f64, 0), col.n(ds, r[5], "fuzz"));
+
+    // Round trip: CNTLIN= replaces the formats, CNTLOUT= dumps them once.
+    const toks2 = try lex.tokenize(a, "proc format cntlin=o cntlout=o2; run;", &diags);
+    try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks2);
+    try t.expect(!diags.hasErrors());
+    try t.expectEqual(@as(usize, 6), lib.find("o2").?.rows.items.len);
+    try t.expectEqualStrings("01JAN1960", try format.apply(a, numV(0), "dt."));
+    try t.expectEqualStrings("  0.04%", try format.apply(a, numV(0.03996), "pc.")); // ROUND: 3.996 → 4
+
+    // DEFAULT honoured: a width-less reference renders at it.
+    const ctl = try a.create(Dataset);
+    ctl.* = Dataset.init(a, "ctl");
+    _ = try ctl.addColumn("fmtname", .char);
+    _ = try ctl.addColumn("start", .char);
+    _ = try ctl.addColumn("label", .char);
+    _ = try ctl.addColumn("default", .num);
+    try ctl.appendRow(&.{ strV("dw"), strV("1"), strV("abcdefghij"), numV(3) });
+    try lib.put("ctl", ctl);
+    const toks3 = try lex.tokenize(a, "proc format cntlin=ctl; run;", &diags);
+    try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks3);
+    try t.expectEqualStrings("abc", try format.apply(a, numV(1), "dw."));
+
+    // Unhonoured values fail loud (gap), naming the column.
+    inline for (.{
+        .{ "fill", "*", "FILL" },
+        .{ "type", "I", "TYPE" },
+        .{ "hlo", "M", "HLO" },
+        .{ "datatype", "date", "DATATYPE" },
+        .{ "noedit", "1", "NOEDIT" },
+        .{ "min", "2", "MIN" },
+        .{ "prefix", "$", "PREFIX" },
+    }) |case| {
+        var d2 = diag.Diagnostics.init(a);
+        const bad = try a.create(Dataset);
+        bad.* = Dataset.init(a, "bad");
+        _ = try bad.addColumn("fmtname", .char);
+        _ = try bad.addColumn("start", .char);
+        _ = try bad.addColumn("label", .char);
+        _ = try bad.addColumn(case[0], .char);
+        try bad.appendRow(&.{ strV("bf"), strV("1"), strV("x"), strV(case[1]) });
+        try lib.put("bad", bad);
+        const tk = try lex.tokenize(a, "proc format cntlin=bad; run;", &d2);
+        try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d2 }, tk));
+        try t.expect(std.mem.indexOf(u8, try d2.render(), case[2]) != null);
+    }
 }
 
 test "PROC DATASETS: APPEND, MODIFY RENAME, DELETE, CHANGE (CLIN-datasets)" {
