@@ -1098,17 +1098,26 @@ proc_transpose = "PROC" "TRANSPOSE" [ "DATA" "=" dataset ]        (* opensas *)
                  step_boundary ;
 
 (* 5.6 PROC REPORT / TABULATE (structure) *)
-proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" } ";" (* opensas:
+proc_report    = "PROC" "REPORT" { "DATA" "=" dataset | "NOWD" | "NOWINDOWS" | "MISSING"
+                 | "HEADLINE" | "HEADSKIP" | "NOCENTER" | "SPACING" "=" int
+                 | "SPLIT" "=" string } ";" (* opensas:
                  `dataset` carries its "(" ds_option { ds_option } ")" group —
                  WHERE=/OBS=/FIRSTOBS=/KEEP=/DROP=/RENAME= are applied to the
-                 input, in either order with NOWD (report_dsoptions*); any
-                 other proc-statement option (HEADLINE/HEADSKIP/NOCENTER/…)
-                 FAILS LOUD *)
+                 input, in either order with NOWD (report_dsoptions*). The
+                 listing follows SAS's layout (report_layout): SPACING before
+                 every column, the first too; WIDTH=, else the format width,
+                 else 9 for numeric (BESTw.) and the length for character
+                 columns; headers split at SPLIT= and wrapped, no blank line
+                 under them unless HEADSKIP; spanning headers centered; a LINE
+                 without a pointer centered. Any other proc-statement option
+                 (CENTER/PANELS=/…), a report wider than the line size and a
+                 spanning header longer than its columns FAIL LOUD *)
                  { "COLUMN" { var [ "=" alias ] } ";" (* opensas: `var=alias` is
                  a column of its own named by the alias — it takes the alias's
                  DEFINE, its header defaults to the variable name, and a compute
                  block reads and assigns it by the alias (report_column_alias) *)
-                 | "DEFINE" var "/" { report_usage } [ string ] ";"
+                 | "DEFINE" var "/" { report_usage | "WIDTH" "=" int | "SPACING" "=" int
+                   | "FORMAT" "=" format } [ string ] ";"
                  | report_compute }
                  step_boundary ;
 report_compute = "COMPUTE" ( var | ( "BEFORE" | "AFTER" ) [ var ] ) ";" (* opensas *)

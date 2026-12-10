@@ -94,7 +94,11 @@ const LineItem = union(enum) {
 const LineSpec = []const LineItem;
 
 // An emitted report row: normal formatted cells, or a raw free-text LINE line.
-const Row = union(enum) { cells: []const []const u8, line: []const u8 };
+const Row = union(enum) { cells: []const []const u8, line: LineOut };
+
+/// A rendered LINE statement: its text and whether it is centered in the report
+/// width (a LINE with no `@` pointer is; SAS 9.4 runs).
+const LineOut = struct { text: []const u8, center: bool };
 
 // ── proc input filtering: WHERE statement + data=NAME(...) dataset options ────
 //
@@ -4432,8 +4436,14 @@ const Define = struct {
     order_mode: GroupOrder = .formatted, // ORDER=INTERNAL|DATA|FREQ|FORMATTED sub-ordering (tick240 F3); FORMATTED is the default
     stat: ?StatKind = null,
     width: ?usize = null,
+    spacing: ?usize = null, // SPACING= blanks before this column
     format: ?[]const u8 = null,
+    out_w: usize = 0, // the column's printed width, set once the widths are known
 };
+
+/// A spanning header of COLUMN: its text lines over the columns `lo..hi` (COLUMN
+/// positions); nested groups are spans inside it.
+const RptSpan = struct { lo: usize, hi: usize, texts: std.ArrayList([]const u8) };
 
 /// A GROUP-usage source column plus how its levels sequence (tick240 F1/F3).
 const GCol = struct { ix: usize, desc: bool = false, mode: GroupOrder = .internal, rank: ?usize = null };
@@ -4444,6 +4454,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     const diags = cx.diags; // COMPUTE reuses the DATA-step expr parser/evaluator, which report through this
     var in_name: ?[]const u8 = null;
     var missing_opt = false; // MISSING: missing GROUP/ORDER values are valid levels
+    var headline = false; // HEADLINE: a line of dashes under the column headers
+    var headskip = false; // HEADSKIP: a blank line under the column headers
+    var proc_spacing: usize = 2; // SPACING=: blanks before each column
+    var split_ch: u8 = '/'; // SPLIT=: the header line-break character
     var i: usize = 2; // past `proc report`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -4466,10 +4480,27 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         } else if (tkKw(toks[i], "missing")) {
             missing_opt = true;
             i += 1;
+        } else if (tkKw(toks[i], "headline")) {
+            headline = true;
+            i += 1;
+        } else if (tkKw(toks[i], "headskip")) {
+            headskip = true;
+            i += 1;
+        } else if (tkKw(toks[i], "nocenter")) {
+            i += 1; // the listing is laid out uncentered already
+        } else if (tkKw(toks[i], "spacing") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
+            proc_spacing = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch {
+                unsupported("PROC REPORT: SPACING= must be a whole number");
+                return;
+            };
+            i += 3;
+        } else if (tkKw(toks[i], "split") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .string) and toks[i + 2].text.len == 1) {
+            split_ch = toks[i + 2].text[0];
+            i += 3;
         } else if (toks[i].tag == .name) {
-            // HEADLINE/HEADSKIP/NOCENTER/… change the page layout we don't model —
+            // CENTER, PANELS=, PS=/LS=, … change the page layout we don't model —
             // fail loud (D-002), never silently emit the plain layout (FEAT-procreport-1).
-            unsupported("PROC REPORT: proc-statement options (HEADLINE/HEADSKIP/NOCENTER/…)");
+            unsupported("PROC REPORT: proc-statement options (CENTER/PANELS=/LS=/…)");
             return;
         } else i += 1; // parens of data=(where=…) options etc.
     }
@@ -4477,6 +4508,8 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
 
     var cols: std.ArrayList([]const u8) = .empty; // output names: the alias of an `item=alias` column
     var col_vars: std.ArrayList([]const u8) = .empty; // parallel: the data set variable each column reads
+    var spans: std.ArrayList(RptSpan) = .empty; // spanning headers `('text' …)` of COLUMN
+    var span_stack: std.ArrayList(usize) = .empty;
     var defs: std.ArrayList(Define) = .empty;
     // ACROSS crossing (`define x / across;`) and comma-nested columns
     // (`column reg prod,sales;`) build a crosstab we don't implement — fail loud
@@ -4558,8 +4591,31 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                         try cols.append(arena, toks[i].text);
                         try col_vars.append(arena, toks[i].text);
                     },
-                    // spanning-header text and its parentheses
-                    .string, .lparen, .rparen => {},
+                    // `( 'text' … items )`: a spanning header over the items; its
+                    // strings come first, each one header line
+                    .lparen => {
+                        try span_stack.append(arena, spans.items.len);
+                        try spans.append(arena, .{ .lo = cols.items.len, .hi = cols.items.len, .texts = .empty });
+                    },
+                    .rparen => {
+                        const top = span_stack.pop() orelse {
+                            unsupported("PROC REPORT: unbalanced parentheses in the COLUMN statement");
+                            return;
+                        };
+                        spans.items[top].hi = cols.items.len;
+                    },
+                    .string => {
+                        const ok = span_stack.items.len > 0 and blk: {
+                            const sp = &spans.items[span_stack.items[span_stack.items.len - 1]];
+                            // only before the group's first item or nested group
+                            break :blk sp.lo == cols.items.len and spans.items.len - 1 == span_stack.items[span_stack.items.len - 1];
+                        };
+                        if (!ok) {
+                            unsupported("PROC REPORT: COLUMN header text outside the start of a parenthesized group");
+                            return;
+                        }
+                        try spans.items[span_stack.items[span_stack.items.len - 1]].texts.append(arena, toks[i].text);
+                    },
                     // `item=alias` is a column of its own, named by the alias: it
                     // reads `item`, takes the DEFINE of the alias, and a compute
                     // block reads and assigns its value by the alias name.
@@ -4649,7 +4705,8 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     if (end > i + 2) d.format = try joinFmt(arena, toks[i + 2 .. end]);
                     i = end - 1; // the loop's own += 1 lands on the next attribute
                 } else if (eqi(kw, "spacing") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
-                    i += 2; // page-layout knob we don't model — accept + skip (was already a no-op)
+                    d.spacing = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null;
+                    i += 2;
                 } else if (eqi(kw, "display")) d.display = true // explicit DISPLAY usage (BUG-reportanalysis)
                 else if (statFromKw(kw)) |sk| d.stat = sk // sum/mean/min/max/n → analysis stat
                 else {
@@ -4664,6 +4721,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             if (d.name.len > 0) try defs.append(arena, d);
         } else i += 1;
         if (atTag(toks, i, .semicolon)) i += 1;
+    }
+    if (span_stack.items.len > 0) {
+        unsupported("PROC REPORT: unbalanced parentheses in the COLUMN statement");
+        return;
     }
     if (across) {
         unsupported("PROC REPORT ACROSS");
@@ -4875,6 +4936,15 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         }
     }
 
+    // Each column's printed width (rptWidth); cells render to it.
+    for (src.items, 0..) |maybe_ix, j| {
+        const col: Column = if (maybe_ix) |ix| ds.columns.items[ix] else .{ .name = onames.items[j], .type = .num };
+        meta[j].out_w = rptWidth(meta[j], col, is_num[j]) orelse {
+            unsupported("PROC REPORT: the default width of this column's format is not known");
+            return;
+        };
+    }
+
     // GROUP and ORDER levels are the FORMATTED values unless ORDER=INTERNAL (the
     // DEFINE default is ORDER=FORMATTED): values with the same formatted text are
     // one level, and levels sort by that text — a numeric without a format by its
@@ -4959,11 +5029,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 const ix = maybe_ix orelse continue;
                 if (keyix[j] == ix) continue;
                 const col = ds.columns.items[ix];
-                const w = rptWidth(meta[j], col, is_num[j]) orelse {
-                    unsupported("PROC REPORT: the default width of this column's format is not known");
-                    return;
-                };
-                r[keyix[j]] = .{ .str = try rptFormatted(arena, row[ix], meta[j], col, w) };
+                r[keyix[j]] = .{ .str = try rptFormatted(arena, row[ix], meta[j], col, meta[j].out_w) };
             }
             e.* = r;
         }
@@ -5307,51 +5373,221 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     }
 
     // NOPRINT (tick240 F4): a `/ noprint` column is still computed and used for
-    // grouping/ordering above, but omitted from the printed table. `show` is the
-    // displayed projection; with no NOPRINT it is all n columns → byte-identical.
+    // grouping/ordering above, but omitted from the printed table.
     var show: std.ArrayList(usize) = .empty;
     for (0..n) |j| if (!meta[j].noprint) try show.append(arena, j);
-    const sh = show.items;
-    if (sh.len == 0) return; // every column suppressed → nothing to print
-
-    // widths from the actual output (grouped sums can be wider than any raw value);
-    // a raw LINE row lays out free-form and never constrains a column width.
-    const headers_s = try arena.alloc([]const u8, sh.len);
-    const is_num_s = try arena.alloc(bool, sh.len);
-    const widths = try arena.alloc(usize, sh.len);
-    for (sh, 0..) |j, k| {
-        var w = headers[j].len;
-        for (body.items) |row| if (row == .cells) {
-            w = @max(w, row.cells[j].len);
-        };
-        // A numeric column WITHOUT a format gets SAS's wider default (+2); a column
-        // with an explicit FORMAT= renders at exactly the format width — the same
-        // width PROC PRINT uses (BUG-reportnumwidth). rptCell already padded the cell
-        // to the format width, so dropping the +2 leaves the SAS-correct width; the
-        // 2-blank inter-column gutter is separate (emitReportLine, SPACING=2).
-        const has_fmt = meta[j].format != null or (src.items[j] != null and ds.columns.items[src.items[j].?].format != null);
-        if (is_num[j] and !has_fmt) w += 2;
-        // WIDTH= fixes the column width. ponytail: SAS would WRAP a longer
-        // header over several lines; we just never go narrower than it.
-        if (meta[j].width) |dw| w = @max(dw, headers[j].len);
-        headers_s[k] = headers[j];
-        is_num_s[k] = is_num[j];
-        widths[k] = w;
-    }
-
-    try emitReportLine(arena, out, headers_s, is_num_s, widths);
-    try out.append(arena, '\n'); // blank line under the header
+    if (show.items.len == 0) return; // every column suppressed → nothing to print
+    // an input without observations prints nothing, not even the headers (SAS 9.4 run)
+    if (ds.rows.items.len == 0) return;
+    const lay = (try rptLayout(arena, .{
+        .show = show.items,
+        .meta = meta,
+        .is_num = is_num,
+        .headers = headers,
+        .spans = spans.items,
+        .spacing = proc_spacing,
+        .split = split_ch,
+        .headline = headline,
+        .headskip = headskip,
+    })) orelse return;
+    try out.appendSlice(arena, lay.header);
     for (body.items) |row| switch (row) {
-        .cells => |texts| {
-            const proj = try arena.alloc([]const u8, sh.len);
-            for (sh, 0..) |j, k| proj[k] = texts[j];
-            try emitReportLine(arena, out, proj, is_num_s, widths);
-        },
+        .cells => |texts| try emitReportLine(arena, out, lay, texts),
         .line => |ln| {
-            try out.appendSlice(arena, std.mem.trimEnd(u8, ln, " "));
+            // a LINE without a pointer is centered in the report width, else it
+            // starts where its pointers put it
+            const txt = if (ln.center) std.mem.trim(u8, ln.text, " ") else std.mem.trimEnd(u8, ln.text, " ");
+            if (ln.center and txt.len < lay.total) for (0..(lay.total - txt.len) / 2) |_| try out.append(arena, ' ');
+            try out.appendSlice(arena, txt);
             try out.append(arena, '\n');
         },
     };
+}
+
+/// The listing layout of a report: where each shown column starts and how wide
+/// it is, the report's total width, and the rendered header block.
+const RptLayout = struct { show: []const usize, start: []const usize, width: []const usize, is_num: []const bool, total: usize, header: []const u8 };
+
+const RptLayoutIn = struct { show: []const usize, meta: []const Define, is_num: []const bool, headers: []const []const u8, spans: []const RptSpan, spacing: usize, split: u8, headline: bool, headskip: bool };
+
+/// Lay out the report as the SAS 9.4 listing does (SAS 9.4 runs): every shown
+/// column is preceded by its SPACING (the DEFINE's, else the PROC's, default 2)
+/// — the first column too — and is its printed width wide (rptWidth); a header
+/// is split at the SPLIT character and word-wrapped to the column width (a word
+/// longer than the width is broken), bottom-aligned, left-aligned over a
+/// character column and right-aligned over a numeric one; a spanning header sits
+/// right above the tallest of its columns, centered over them (aligned like the
+/// column when it spans one), truncated to their width, and a text that starts
+/// and ends with the same one of - = _ . * + is that character expanded to fill
+/// the span. HEADLINE underlines the headers with dashes and HEADSKIP adds a
+/// blank line; with neither the rows follow the headers directly. A report
+/// wider than the line size would be paneled — not modelled, fails loud.
+fn rptLayout(arena: std.mem.Allocator, in: RptLayoutIn) !?RptLayout {
+    const k_n = in.show.len;
+    const start = try arena.alloc(usize, k_n);
+    const width = try arena.alloc(usize, k_n);
+    const isn = try arena.alloc(bool, k_n);
+    var pos: usize = 0;
+    for (in.show, 0..) |j, k| {
+        pos += in.meta[j].spacing orelse in.spacing;
+        start[k] = pos;
+        width[k] = in.meta[j].out_w;
+        isn[k] = in.is_num[j];
+        pos += width[k];
+    }
+    const total = pos;
+    const ls: usize = if (io.global_linesize == 0) 132 else io.global_linesize;
+    if (total > ls) {
+        unsupported("PROC REPORT: a report wider than the line size (panels)");
+        return null;
+    }
+    // shown position of each COLUMN position (null = NOPRINT)
+    var max_j: usize = 0;
+    for (in.show) |j| max_j = @max(max_j, j);
+    const kof = try arena.alloc(?usize, max_j + 1);
+    @memset(kof, null);
+    for (in.show, 0..) |j, k| kof[j] = k;
+
+    // header lines per shown column
+    const labs = try arena.alloc([]const []const u8, k_n);
+    for (in.show, 0..) |j, k| labs[k] = try rptHeaderLines(arena, in.headers[j], width[k], in.split);
+    // height of a span: its text lines over the tallest of its direct members
+    const sp_h = try arena.alloc(usize, in.spans.len);
+    const sp_inner = try arena.alloc(usize, in.spans.len); // tallest member
+    var si = in.spans.len;
+    while (si > 0) {
+        si -= 1; // nested spans come later in the list: compute them first
+        const sp = in.spans[si];
+        var m: usize = 0;
+        for (sp.lo..sp.hi) |j| {
+            if (j > max_j) continue;
+            const k = kof[j] orelse continue;
+            if (innermostSpan(in.spans, j) == si) m = @max(m, labs[k].len);
+        }
+        for (in.spans[si + 1 ..], si + 1..) |c, ci| if (parentSpan(in.spans, ci) == si) {
+            _ = c;
+            m = @max(m, sp_h[ci]);
+        };
+        sp_inner[si] = m;
+        sp_h[si] = if (spanShown(in.spans[si], kof)) sp.texts.items.len + m else 0;
+    }
+    var h: usize = 0;
+    for (in.show, 0..) |j, k| if (innermostSpan(in.spans, j) == null) {
+        h = @max(h, labs[k].len);
+    };
+    for (in.spans, 0..) |_, s_i| if (parentSpan(in.spans, s_i) == null) {
+        h = @max(h, sp_h[s_i]);
+    };
+    const grid = try arena.alloc([]u8, h);
+    for (grid) |*g| {
+        g.* = try arena.alloc(u8, total);
+        @memset(g.*, ' ');
+    }
+    for (labs, 0..) |lines, k| for (lines, 0..) |ln, r| {
+        const row = h - lines.len + r;
+        const lt = ln[0..@min(ln.len, width[k])];
+        const at = if (isn[k]) start[k] + width[k] - lt.len else start[k];
+        @memcpy(grid[row][at .. at + lt.len], lt);
+    };
+    for (in.spans, 0..) |sp, s_i| {
+        if (sp_h[s_i] == 0) continue;
+        var first: ?usize = null;
+        var last: usize = 0;
+        for (sp.lo..sp.hi) |j| {
+            if (j > max_j) continue;
+            const k = kof[j] orelse continue;
+            if (first == null) first = k;
+            last = k;
+        }
+        const f = first.?;
+        const lo = start[f];
+        const w = start[last] + width[last] - lo;
+        const top = h - sp_inner[s_i] - sp.texts.items.len;
+        for (sp.texts.items) |txt| if (txt.len > w) {
+            // SAS cuts such a text in some reports and prints it whole in others
+            // (SAS 9.4 runs); the rule is not known — fail loud
+            unsupported("PROC REPORT: a spanning header longer than the columns it spans");
+            return null;
+        };
+        for (sp.texts.items, 0..) |txt, r| {
+            const row = grid[top + r];
+            const fill: ?u8 = if (txt.len >= 2 and txt[0] == txt[txt.len - 1] and std.mem.indexOfScalar(u8, "-=_.*+", txt[0]) != null) txt[0] else null;
+            const body_t = if (fill != null) txt[1 .. txt.len - 1] else txt;
+            const st = body_t[0..@min(body_t.len, w)];
+            const off = if (fill != null or f != last) (w - st.len) / 2 else if (isn[f]) w - st.len else 0;
+            if (fill) |c| @memset(row[lo .. lo + w], c);
+            @memcpy(row[lo + off .. lo + off + st.len], st);
+        }
+    }
+    var hdr: std.ArrayList(u8) = .empty;
+    for (grid) |g| {
+        try hdr.appendSlice(arena, std.mem.trimEnd(u8, g, " "));
+        try hdr.append(arena, '\n');
+    }
+    if (in.headline) {
+        for (0..start[0]) |_| try hdr.append(arena, ' ');
+        for (start[0]..total) |_| try hdr.append(arena, '-');
+        try hdr.append(arena, '\n');
+    }
+    if (in.headskip) try hdr.append(arena, '\n');
+    return .{ .show = in.show, .start = start, .width = width, .is_num = isn, .total = total, .header = hdr.items };
+}
+
+/// The innermost span over COLUMN position `j` (spans nest in list order).
+fn innermostSpan(spans: []const RptSpan, j: usize) ?usize {
+    var r: ?usize = null;
+    for (spans, 0..) |sp, i| if (sp.lo <= j and j < sp.hi) {
+        r = i;
+    };
+    return r;
+}
+
+/// The span directly enclosing span `i`.
+fn parentSpan(spans: []const RptSpan, i: usize) ?usize {
+    var r: ?usize = null;
+    for (spans[0..i], 0..) |sp, p| if (sp.lo <= spans[i].lo and spans[i].hi <= sp.hi) {
+        r = p;
+    };
+    return r;
+}
+
+/// True when a span covers at least one shown column.
+fn spanShown(sp: RptSpan, kof: []const ?usize) bool {
+    for (sp.lo..sp.hi) |j| if (j < kof.len and kof[j] != null) return true;
+    return false;
+}
+
+/// A column header's lines: split at `split`, each piece word-wrapped to `w`
+/// (a word longer than `w` is broken at `w`). A blank header has no lines.
+fn rptHeaderLines(arena: std.mem.Allocator, label: []const u8, w: usize, split: u8) ![]const []const u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    if (std.mem.trim(u8, label, " ").len == 0 or w == 0) return lines.items;
+    var pieces = std.mem.splitScalar(u8, label, split);
+    while (pieces.next()) |piece| {
+        var cur: std.ArrayList(u8) = .empty;
+        var words = std.mem.tokenizeScalar(u8, piece, ' ');
+        var any = false;
+        while (words.next()) |word0| {
+            any = true;
+            var word = word0;
+            if (cur.items.len > 0 and cur.items.len + 1 + word.len <= w) {
+                try cur.append(arena, ' ');
+                try cur.appendSlice(arena, word);
+                continue;
+            }
+            if (cur.items.len > 0) {
+                try lines.append(arena, cur.items);
+                cur = .empty;
+            }
+            while (word.len > w) {
+                try lines.append(arena, word[0..w]);
+                word = word[w..];
+            }
+            try cur.appendSlice(arena, word);
+        }
+        if (cur.items.len > 0 or !any) try lines.append(arena, cur.items);
+    }
+    return lines.items;
 }
 
 /// Compute state of a summary line: the shared PDV/evaluator, the report-item
@@ -6033,7 +6269,11 @@ fn lineFmtEnd(body: []const Token, start: usize) usize {
         i += 1;
         // named format's `.d` rides a number token (`comma10.2` = name + `.2`)
         if (atTag(body, i, .number) and body[i].text.len > 0 and body[i].text[0] == '.') return i + 1;
-    } else if (atTag(body, i, .number)) i += 1;
+    } else if (atTag(body, i, .number)) {
+        // a bare `w.` / `w.d` lexes as one number token holding its dot
+        if (std.mem.indexOfScalar(u8, body[i].text, '.') != null) return i + 1;
+        i += 1;
+    }
     if (atTag(body, i, .dot)) { // an explicit `.` (optionally `.d`) closes the format
         i += 1;
         if (atTag(body, i, .number)) i += 1;
@@ -6045,23 +6285,43 @@ fn lineFmtEnd(body: []const Token, start: usize) usize {
 /// Render one LINE template into a free-text line: literals verbatim, `@n` pads the
 /// cursor to column n (1-based), a var ref through its format (else compact). Values
 /// come from `pdv`, which the summary-row eval just bound to the aggregated values.
-fn renderLine(arena: std.mem.Allocator, spec: LineSpec, pdv: *Pdv) diag.Error![]const u8 {
+fn renderLine(arena: std.mem.Allocator, spec: LineSpec, pdv: *Pdv) diag.Error!LineOut {
     var buf: std.ArrayList(u8) = .empty;
-    for (spec) |it| switch (it) {
-        .lit => |s| try buf.appendSlice(arena, s),
-        // NOTE-lineoobcol: clamp @col to the default LINESIZE (132) so an
-        // out-of-range pointer (e.g. `line @9999 'x';`) caps at the line-size
-        // instead of padding thousands of spaces. ponytail: fixed 132 (SAS
-        // batch default); wire io.global_linesize here if a study sets LS=.
-        .at => |col| while (buf.items.len + 1 < @min(col, 132)) try buf.append(arena, ' '),
-        .var_ref => |vr| {
-            const v = pdv.get(vr.name) orelse Value.missing;
-            // a missing numeric item (for example a bare analysis column) writes nothing
-            if (v == .num and std.math.isNan(v.num)) continue;
-            try buf.appendSlice(arena, if (vr.fmt) |f| try format.apply(arena, v, f) else try cellText(arena, v));
-        },
-    };
-    return buf.items;
+    var cur: usize = 0; // output cursor; `@n` moves it, backwards too (text is overwritten)
+    var center = true;
+    for (spec) |it| {
+        const txt: []const u8 = switch (it) {
+            .lit => |s| s,
+            // NOTE-lineoobcol: a pointer past the line size (e.g. `line @9999
+            // 'x';`) makes the whole LINE an empty line (SAS 9.4 run).
+            .at => |col| {
+                center = false;
+                const ls: usize = if (io.global_linesize == 0) 132 else io.global_linesize;
+                if (col > ls) return .{ .text = "", .center = false };
+                cur = col -| 1;
+                continue;
+            },
+            .var_ref => |vr| blk: {
+                const v = pdv.get(vr.name) orelse Value.missing;
+                // a missing numeric item (for example a bare analysis column) writes nothing
+                if (v == .num and std.math.isNan(v.num)) continue;
+                if (vr.fmt) |f| break :blk try format.apply(arena, v, f);
+                // no format: BEST12. (right-aligned in 12 columns), as SAS writes it
+                if (v == .num) {
+                    const b = try format.bestNumW(arena, v.num, 12);
+                    const pad = try arena.alloc(u8, @max(b.len, 12));
+                    @memset(pad, ' ');
+                    @memcpy(pad[pad.len - b.len ..], b);
+                    break :blk pad;
+                }
+                break :blk try cellText(arena, v);
+            },
+        };
+        while (buf.items.len < cur + txt.len) try buf.append(arena, ' ');
+        @memcpy(buf.items[cur .. cur + txt.len], txt);
+        cur += txt.len;
+    }
+    return .{ .text = buf.items, .center = center };
 }
 
 /// parser_expr expects an eof-terminated token slice (mirrors sql.zig's withEof).
@@ -6076,6 +6336,8 @@ fn withReportEof(arena: std.mem.Allocator, toks: []const Token) ![]Token {
 /// as PROC PRINT honors it) through format.apply, else the compact default.
 fn rptCell(arena: std.mem.Allocator, v: Value, d: Define, col: Column) ![]const u8 {
     if (d.format orelse col.format) |spec| return format.apply(arena, v, spec);
+    // a numeric value without a format prints as BESTw. in the column width
+    if (v == .num and d.out_w > 0) return format.bestNumW(arena, v.num, d.out_w);
     return cellText(arena, v);
 }
 
@@ -6099,22 +6361,19 @@ fn fmtSpecEnd(toks: []const Token, start: usize) usize {
     return i;
 }
 
-fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), texts: []const []const u8, is_num: []const bool, widths: []const usize) !void {
-    var buf: std.ArrayList(u8) = .empty;
-    for (texts, 0..) |txt, j| {
-        if (j > 0) try buf.appendSlice(arena, "  "); // SPACING=2
-        // WIDTH= clips an over-wide value at the column width (SAS clips display
-        // values); with computed widths txt.len <= widths[j] always, so a no-op there.
-        const cell = if (txt.len > widths[j]) txt[0..widths[j]] else txt;
-        if (is_num[j]) {
-            for (cell.len..widths[j]) |_| try buf.append(arena, ' ');
-            try buf.appendSlice(arena, cell);
-        } else {
-            try buf.appendSlice(arena, cell);
-            for (cell.len..widths[j]) |_| try buf.append(arena, ' ');
-        }
+fn emitReportLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), lay: RptLayout, texts: []const []const u8) !void {
+    const buf = try arena.alloc(u8, lay.total);
+    @memset(buf, ' ');
+    for (lay.show, 0..) |j, k| {
+        // a numeric cell is right-aligned, a character one left-aligned; a value
+        // wider than the column is cut at its width
+        const raw = texts[j];
+        const txt = if (lay.is_num[k]) std.mem.trim(u8, raw, " ") else raw;
+        const cell = txt[0..@min(txt.len, lay.width[k])];
+        const at = if (lay.is_num[k]) lay.start[k] + lay.width[k] - cell.len else lay.start[k];
+        @memcpy(buf[at .. at + cell.len], cell);
     }
-    try out.appendSlice(arena, std.mem.trimEnd(u8, buf.items, " "));
+    try out.appendSlice(arena, std.mem.trimEnd(u8, buf, " "));
     try out.append(arena, '\n');
 }
 
@@ -18186,10 +18445,9 @@ test "proc report: char left, numeric right (matches proc_report.sas)" {
     try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
 
     const want =
-        "name     sales\n" ++
-        "\n" ++
-        "Alice      100\n" ++
-        "Bob        200\n";
+        "  name          sales\n" ++
+        "  Alice           100\n" ++
+        "  Bob             200\n";
     try t.expectEqualStrings(want, out.items);
 }
 
@@ -18217,10 +18475,9 @@ test "proc report: GROUP var + ANALYSIS SUM collapses to one row per level (BUG-
     try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
 
     const want =
-        "g     v\n" ++
-        "\n" ++
-        "a    30\n" ++
-        "b    70\n";
+        "  g                 v\n" ++
+        "  a                30\n" ++
+        "  b                70\n";
     try t.expectEqualStrings(want, out.items);
 }
 
@@ -18301,7 +18558,7 @@ test "proc report: a COMPUTED column reads an analysis column by its compound na
     const toks = try lex.tokenize(a,
         "proc report data=d nowd; column a b c; define a / display; define b / analysis sum; define c / computed; compute c; c=b.sum*2; endcomp; run;", &diags);
     try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
-    try t.expectEqualStrings("  a     b     c\n\n  1    10    20\n  2    20    40\n", out.items);
+    try t.expectEqualStrings("          a          b          c\n          1         10         20\n          2         20         40\n", out.items);
 
     // A compound name with another statistic than the column's, or on an alias,
     // stops the step with SAS's error (SAS 9.4 runs); one on a DISPLAY column is
@@ -18376,21 +18633,21 @@ test "proc report: DEFINE options — GROUP DESC / ORDER=FREQ / NOPRINT + fail-l
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc report data=d nowd; column g v; define g / group descending; define v / analysis sum; run;", &diags);
         try runReport(cx, &out, toks);
-        try t.expectEqualStrings("g     v\n\nC    11\nB     9\nA     1\n", out.items);
+        try t.expectEqualStrings("  g                 v\n  C                11\n  B                 9\n  A                 1\n", out.items);
     }
     // F3 ORDER=FREQ: ascending group frequency A(1),C(2),B(3) (SAS 9.4 run).
     {
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc report data=d nowd; column g v; define g / group order=freq; define v / analysis sum; run;", &diags);
         try runReport(cx, &out, toks);
-        try t.expectEqualStrings("g     v\n\nA     1\nC    11\nB     9\n", out.items);
+        try t.expectEqualStrings("  g                 v\n  A                 1\n  C                11\n  B                 9\n", out.items);
     }
     // F4 NOPRINT: v is summed for grouping but its column is omitted.
     {
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc report data=d nowd; column g v; define g / group; define v / analysis sum noprint; run;", &diags);
         try runReport(cx, &out, toks);
-        try t.expectEqualStrings("g\n\nA\nB\nC\n", out.items);
+        try t.expectEqualStrings("  g\n  A\n  B\n  C\n", out.items);
     }
     // F2 unrecognized analysis STATISTIC (pctsum) → fail loud, never silent SUM.
     {
@@ -18417,7 +18674,7 @@ test "proc report: DEFINE options — GROUP DESC / ORDER=FREQ / NOPRINT + fail-l
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc report data=d nowd; column g v; define g / group; define nosuch / display; run;", &d2);
         try runReport(.{ .arena = a, .lib = &lib, .diags = &d2 }, &out, toks);
-        try t.expectEqualStrings("g     v\n\nA     1\nB     9\nC    11\n", out.items);
+        try t.expectEqualStrings("  g                 v\n  A                 1\n  B                 9\n  C                11\n", out.items);
         try t.expectEqualStrings("nosuch is not in the report definition.", d2.list.items[0].message);
         try t.expect(d2.list.items[0].severity == .warning);
     }
@@ -18473,14 +18730,13 @@ test "proc report: ORDER sorts + blanks repeats, WIDTH=/FORMAT= honored (FEAT-pr
     try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
 
     // rows sorted by g (stable: a{2,3} then b{1,4}); g prints only on change;
-    // v through 8.2 right-justified at WIDTH=10; id compact after it.
+    // v through 8.2 right-justified at WIDTH=10; id at the default width 9.
     const want =
-        "g           v    id\n" ++
-        "\n" ++
-        "a        2.00     1\n" ++
-        "         3.00     3\n" ++
-        "b        1.00     2\n" ++
-        "         4.00     4\n";
+        "  g                  v         id\n" ++
+        "  a               2.00          1\n" ++
+        "                  3.00          3\n" ++
+        "  b               1.00          2\n" ++
+        "                  4.00          4\n";
     try t.expectEqualStrings(want, out.items);
     // the input dataset is NOT reordered by the report
     try t.expectEqual(@as(f64, 2), lib.find("d").?.rows.items[0][0].num);
@@ -18502,11 +18758,13 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
     inline for (.{
         "proc report data=d nowd; column a; break after a / summarize; run;",
         "proc report data=d nowd; column a; rbreak after / summarize; run;",
-        "proc report data=d nowd headline; column a; run;",
-        "proc report data=d nowd headskip nocenter; column a; run;",
+        "proc report data=d nowd center; column a; run;",
+        "proc report data=d nowd panels=2; column a; run;",
         // a data set option group on DATA= is accepted, the layout option after it is not
-        "proc report data=d(obs=1) nowd headline; column a; run;",
-        "proc report nowd headline data=d(where=(a=1)); column a; run;",
+        "proc report data=d(obs=1) nowd center; column a; run;",
+        "proc report nowd center data=d(where=(a=1)); column a; run;",
+        // a spanning header longer than its columns: SAS's rule is not known
+        "proc report data=d nowd; column ('A much longer spanning header' a); run;",
     }) |src| {
         g_test_last_unsup = "";
         var out: std.ArrayList(u8) = .empty;
@@ -18622,13 +18880,12 @@ test "proc report: BREAK AFTER / SUMMARIZE subtotals + RBREAK grand total (FEAT-
     try runReport(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
 
     const want =
-        "g      v\n" ++
-        "\n" ++
-        "a     30\n" ++
-        "a     30\n" ++ // subtotal for a (break var shows its value)
-        "b     70\n" ++
-        "b     70\n" ++ // subtotal for b
-        "     100\n"; // grand total, break var blank
+        "  g                 v\n" ++
+        "  a                30\n" ++
+        "  a                30\n" ++ // subtotal for a (break var shows its value)
+        "  b                70\n" ++
+        "  b                70\n" ++ // subtotal for b
+        "                  100\n"; // grand total, break var blank
     try t.expectEqualStrings(want, out.items);
 }
 
@@ -18684,10 +18941,9 @@ test "proc report: COMPUTE basic computed column — arithmetic over displayed c
 
     // tot = a + b per detail row; no fail-loud.
     const want =
-        "  a     b    tot\n" ++
-        "\n" ++
-        "  1    10     11\n" ++
-        "  2    20     22\n";
+        "          a          b        tot\n" ++
+        "          1         10         11\n" ++
+        "          2         20         22\n";
     try t.expectEqualStrings(want, out.items);
     try t.expectEqualStrings("", g_test_last_unsup);
 }
@@ -18749,11 +19005,10 @@ test "proc report: compute on a DISPLAY character column labels the RBREAK line"
         "compute label; if _break_ = '_RBREAK_' then label = 'A total that is too long'; endcomp;");
     try t.expectEqualStrings("", msg);
     // truncated to the $12 length of label; detail rows keep the data set value
-    try t.expectEqualStrings("grp  label           pts\n" ++
-        "\n" ++
-        "G1   Alpha            10\n" ++
-        "G2   Beta             25\n" ++
-        "     A total that     35\n", out.items);
+    try t.expectEqualStrings("  grp       label               pts\n" ++
+        "  G1        Alpha                10\n" ++
+        "  G2        Beta                 25\n" ++
+        "            A total that         35\n", out.items);
 }
 
 test "proc report: compute shapes that stay unsupported fail loud" {
