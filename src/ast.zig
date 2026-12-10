@@ -262,6 +262,8 @@ pub const File = struct {
     /// to the normal output (listing/log are one stdout stream here, main.zig),
     /// no external file is written. A QUOTED "print"/"log" stays external.
     print_log: bool = false,
+    /// `file print notitles;` — FILE PRINT pages carry no title lines.
+    notitles: bool = false,
     /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
     lrecl: ?usize = null,
 };

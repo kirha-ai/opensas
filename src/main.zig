@@ -37,6 +37,16 @@ pub fn main(init: std.process.Init) !void {
     var file: ?[]const u8 = null;
     var graphics_dir: ?[]const u8 = null;
     var sasautos: ?[]const u8 = init.environ_map.get("SASAUTOS");
+    // GAP-printlayout: OPENSAS_PRINT_LAYOUT=sas selects the SAS 9.4 PROC
+    // PRINT column layout (see `sas_print_layout`); any other value is an error.
+    if (init.environ_map.get("OPENSAS_PRINT_LAYOUT")) |v| {
+        if (std.ascii.eqlIgnoreCase(v, "sas")) {
+            sas_print_layout = true;
+        } else if (v.len > 0 and !std.ascii.eqlIgnoreCase(v, "opensas")) {
+            std.debug.print("opensas: OPENSAS_PRINT_LAYOUT must be sas or opensas, not {s}\n", .{v});
+            std.process.exit(1);
+        }
+    }
     var ai: usize = 1;
     while (ai < args.len) : (ai += 1) {
         if (std.mem.eql(u8, args[ai], "--sasautos") and ai + 1 < args.len) {
@@ -2736,7 +2746,7 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             failLoud("DATA step options are not supported", .{});
             return;
         }
-        const res = try runData(a, out, lib, diags, toks[pos + 1 ..], name, io, extras.items);
+        const res = try runData(a, out, lib, diags, toks[pos + 1 ..], name, io, extras.items, g);
         // A STOPPED step may have registered nothing over an existing member
         // (GAP-errgatereplaces), so `lib.find` here could hand back the SURVIVOR —
         // applying this step's keep=/drop=/rename= to it would mutate the very
@@ -2858,7 +2868,7 @@ const DataResult = struct {
     }
 };
 
-fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, body_in: []const Token, name: []const u8, io: ?Io, extras: []const DataOut) sas.diag.Error!DataResult {
+fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library, diags: *sas.diag.Diagnostics, body_in: []const Token, name: []const u8, io: ?Io, extras: []const DataOut, g: ?*const Globals) sas.diag.Error!DataResult {
     // GAP-liststmt: a statement-initial `list;` (echo the current input record
     // to the log) fell through to the assignment parse → the MISLEADING
     // "expected '=' in assignment". Fail LOUD with the real story instead.
@@ -2882,6 +2892,11 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     var ev: sas.eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &sas.functions.dispatch };
     var ex = sas.exec.Executor.init(a, &pdv, diags, &ev, lib);
     ex.io = io;
+    if (g) |gl| { // GAP-printlayout: FILE PRINT pages open with the titles
+        var tb: std.ArrayList(u8) = .empty;
+        try gl.emitTitles(a, &tb);
+        ex.print_titles = tb.items;
+    }
     // The `length` statement fixes SAS variable order; parse it from the tokens
     // (its AST node is inert) so the executor can pre-seed the PDV in that order.
     ex.declared = try lengthVars(a, body, diags);
@@ -4396,7 +4411,6 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
 const PrintOpts = struct {
     noobs: bool = false,
     label: bool = false, // `proc print label;` (or a LABEL statement, or SPLIT=) → header shows labels
-    nobyline: bool = false, // `proc print nobyline;` → suppress the BY-line header (system form: `options nobyline`, BUG-optionsstmtswallow)
     split: ?u8 = null, // `split='c'` → break header labels on c into multiple header lines
     vars: ?[]const []const u8 = null, // `var a b;` column select (in order)
     sums: ?[]const []const u8 = null, // `sum x;` totals
@@ -4432,6 +4446,14 @@ const PrintOpts = struct {
     // BUG-leadingblanks: per dataset column, the leading blanks every
     // nonblank character value of the listing shares; they are not printed.
     lead_strip: ?[]const usize = null,
+
+    // GAP-printlayout (sas_print_layout only): per dataset column, the width
+    // of the value block (widest value or total) and of the shortest value;
+    // the same two for the Obs column.
+    blk_w: ?[]usize = null,
+    min_w: ?[]const usize = null,
+    obs_blk: usize = 1,
+    obs_min: usize = 1,
 
     /// The rendered text of cell `v` in dataset column `cj`: the column's
     /// format, else its column-wide decimal format, else BEST12.
@@ -4509,6 +4531,25 @@ const Just = enum { left, right };
 // restores it); single-threaded interpreter.
 var gutter: usize = 3;
 
+/// GAP-printlayout: the SAS 9.4 LISTING layout of PROC PRINT (SAS 9.4 runs on
+/// invented data). Off by default: every PROC PRINT expected output in the
+/// corpus still uses the opensas layout below, and switching moves them all.
+///   - 4 blanks between columns (narrowed, as before, only to fit LINESIZE);
+///   - each BY group is laid out on its own (widths and decimals per group);
+///   - a column is as wide as its header or its widest value (totals
+///     included); the values form a block, numbers right-aligned and
+///     character values left-aligned in it, centered in the column (an odd
+///     blank goes left of numbers, right of characters);
+///   - a header narrower than the column is centered the same way, unless the
+///     values are ragged (the shortest is at most half the widest, `4` beside
+///     `123`) or the numeric column has a format: then it lines up with the
+///     values' edge (right for numbers, left for characters);
+///   - a BY subtotal label starts where the values of its column start.
+/// ponytail: label splitting at blanks (`Long X label` over `Long X`/`label`)
+/// and WIDTH= are not modelled; one probed character case (header `ce` over
+/// `ab`/`abcd`) centers where this rule puts it left.
+var sas_print_layout: bool = false;
+
 /// PROC PRINT: `proc print [data=NAME] [noobs]; [var a b;] [sum x;] run;`.
 /// ponytail: only these options/statements; anything else on the line is skipped.
 /// `g`: titles resolved per BY group (#BYVAL); `page_g`: the titles runProc
@@ -4558,10 +4599,13 @@ fn printProc(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Libra
             i += 3;
             continue;
         }
+        // NOBYLINE is a system option, not a PROC PRINT option: SAS 9.4
+        // rejects `proc print nobyline;` (ERROR 22-322 / 202-322) and does not
+        // run the step.
         if (toks[i].tag == .name and eqi(toks[i].text, "nobyline")) {
-            opts.nobyline = true;
-            i += 1;
-            continue;
+            userErr(diags, "Syntax error, expecting one of the following: ;, (, BLANKLINE, CONTENTS, DATA, DOUBLE, GRANDTOTAL_LABEL, GRANDTOT_LABEL, GRAND_LABEL, GTOTAL_LABEL, GTOT_LABEL, HEADING, LABEL, N, NOOBS, NOSUMLABEL, OBS, ROUND, ROWS, SPLIT, STYLE, SUMLABEL, UNIFORM, WIDTH.", .{});
+            userErr(diags, "The option or parameter is not recognized and will be ignored.", .{});
+            return;
         }
         // `sumlabel` / `sumlabel='t'` / `grandtotal_label='t'`: the texts of
         // the BY subtotal and grand total lines (see printTable's BY branch).
@@ -4932,6 +4976,9 @@ fn lastDataset(lib: *sas.exec.Library) ?*sas.dataset.Dataset {
 /// line under the header, and an `====`/total footer per summed column.
 fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Dataset, srcobs: ?[]const usize, opts_in: PrintOpts, diags: *sas.diag.Diagnostics, titles: ?*const Globals) !void {
     var opts = opts_in; // mutable: `id` suppresses the Obs column below
+    const saved_gutter = gutter;
+    defer gutter = saved_gutter;
+    if (sas_print_layout) gutter = 4;
     const cols = ds.columns.items;
     const nrows = ds.rowCount();
     std.debug.assert(srcobs == null or srcobs.?.len == nrows); // one source number per surviving row
@@ -5010,18 +5057,7 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     w_obs = @max(w_obs, w_obs_v);
     for (colw, vw) |*cw, v| cw.* = @max(cw.*, v);
 
-    // STAT-PRINT-001: an unformatted numeric name wider than its values breaks
-    // at its lower-to-upper case changes (printHeader) instead of widening.
-    const hp = try a.alloc(?[]const []const u8, cols.len);
-    @memset(hp, null);
-    for (sidx, 0..) |cj, k| if (autoSplitsHeader(cols[cj], opts)) {
-        const name = cols[cj].name;
-        if (colw[k] >= name.len) { colw[k] = @max(colw[k], headerWidth(cols[cj], opts)); continue; }
-        var list: std.ArrayList([]const u8) = .empty;
-        try appendSasNamePieces(a, &list, name, 0, name.len, colw[k]);
-        for (list.items) |p| colw[k] = @max(colw[k], p.len);
-        hp[cj] = list.items;
-    };
+    const hp = try printNameSplits(a, cols, sidx, colw, opts);
     opts.hdr_pieces = hp;
 
     // per-column totals for the `sum` list, widened to fit the rendered total.
@@ -5169,38 +5205,63 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
         while (start < nrows) : (gi += 1) {
             var end = start + 1;
             while (end < nrows and byRowsEqual(ds, start, end, bcols.items)) end += 1;
+            // PAGEBY b: a new page when level b or an earlier one changed;
+            // `options nobyline;`: every BY group starts a new page
+            // (procedures guide, PAGEBY Interaction). A page repeats the
+            // titles/footnotes.
+            const page_after = end < nrows and
+                ((page_lvl != null and group_brk.items[gi] <= page_lvl.?) or sas.io.global_nobyline);
+            const new_page = gi > 0 and
+                ((page_lvl != null and group_brk.items[gi - 1] <= page_lvl.?) or sas.io.global_nobyline);
             if (gi > 0) {
-                // PAGEBY b: a new page when level b or an earlier one changed;
-                // `options nobyline;`: every BY group starts a new page
-                // (procedures guide, PAGEBY Interaction). A page repeats the
-                // titles/footnotes.
-                const brk = group_brk.items[gi - 1];
-                const new_page = (page_lvl != null and brk <= page_lvl.?) or sas.io.global_nobyline;
                 if (new_page) if (opts.page_g) |pg| try pg.emitFootnotes(a, out);
                 try out.append(a, '\n'); // blank line between groups / before the new page
                 if (new_page) if (opts.page_g) |pg| try pg.emitTitles(a, out);
             }
-            if (byvars) |bvs| {
+            // #BYVAL/#BYVAR resolve in the titles of a page, with the values of
+            // the page's first BY group; BY groups share a page unless a new
+            // one starts (SAS 9.4: with BYLINE `Group: #byval(g)` prints once,
+            // as `Group: A`, above both groups).
+            if (byvars) |bvs| if (gi == 0 or new_page) {
                 for (bcols.items, 0..) |bj, k| bvs[k].value = try fmtCell(a, ds.row(start)[bj], opts.fmtFor(cols[bj]));
                 try titles.?.emitTitlesBy(a, out, bvs);
+            };
+            const lines = group_lines.items[gi];
+            const grand = end == nrows and has_sum;
+            // GAP-printlayout: SAS lays each BY group out on its own.
+            var gcolw = colw;
+            var gw_obs = w_obs;
+            if (sas_print_layout) {
+                var tl: std.ArrayList([]const ?f64) = .empty;
+                var lw: usize = 0;
+                for (lines) |ln| {
+                    try tl.append(a, ln.tot);
+                    lw = @max(lw, ln.label.len);
+                }
+                if (grand) {
+                    try tl.append(a, totals);
+                    if (opts.grand_label) |gl| lw = @max(lw, gl.len);
+                }
+                gcolw = try printSasSection(a, ds, srcobs, sidx, &opts, start, end, tl.items, if (has_label) lw else 0, label_k, &gw_obs);
             }
             try printByLine(a, out, ds, start, cols, bcols.items, opts);
-            try printHeader(a, out, cols, sidx, colw, w_obs, opts);
+            try printHeader(a, out, cols, sidx, gcolw, gw_obs, opts);
             // BUG-leadingblanks: the shared leading blanks are per BY group
             // (column widths stay those of the whole table).
             opts.lead_strip = try printLeadStrip(a, ds, sidx, opts, start, end);
             var rr = start;
-            while (rr < end) : (rr += 1) try printDataRow(a, out, ds, rr, srcobs, cols, sidx, colw, w_obs, opts);
-            const lines = group_lines.items[gi];
+            while (rr < end) : (rr += 1) try printDataRow(a, out, ds, rr, srcobs, cols, sidx, gcolw, gw_obs, opts);
             if (lines.len > 0) {
-                try printSumRule(a, out, '-', true, totals, sidx, colw, w_obs, opts, sum_place);
-                for (lines) |ln| try printSumLine(a, out, ln.label, ln.tot, cols, sidx, colw, w_obs, opts, sum_place);
+                try printSumRule(a, out, '-', true, totals, sidx, gcolw, gw_obs, opts, sum_place);
+                for (lines) |ln| try printSumLine(a, out, ln.label, ln.tot, cols, sidx, gcolw, gw_obs, opts, sum_place);
             }
-            if (end == nrows and has_sum) { // grand total across all groups
-                try printSumRule(a, out, '=', opts.grand_label != null, totals, sidx, colw, w_obs, opts, sum_place);
-                try printSumLine(a, out, opts.grand_label orelse "", totals, cols, sidx, colw, w_obs, opts, sum_place);
+            if (grand) { // grand total across all groups
+                try printSumRule(a, out, '=', opts.grand_label != null, totals, sidx, gcolw, gw_obs, opts, sum_place);
+                try printSumLine(a, out, opts.grand_label orelse "", totals, cols, sidx, gcolw, gw_obs, opts, sum_place);
             }
-            if (byvars) |bvs| try titles.?.emitFootnotesBy(a, out, bvs);
+            // Footnotes close each page; SAS 9.4 does not resolve #BYVAL/#BYVAR
+            // in them (`End of #byval(g)` prints as written).
+            if (byvars != null and (end == nrows or page_after)) try titles.?.emitFootnotes(a, out);
             start = end;
         }
         return;
@@ -5215,11 +5276,13 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     // `x1`.. over 8-wide values stay horizontal), and only then does
     // the listing split into panels. ponytail: BY, ID, LABEL and SPLIT=
     // listings keep the old 3-blank panel layout (unprobed).
-    const saved_gutter = gutter;
-    defer gutter = saved_gutter;
+    if (sas_print_layout) {
+        try printBlocks(a, ds, srcobs, sidx, &opts, 0, nrows);
+        try printWidenTotals(a, &opts, cols, sidx, totals, colw);
+    }
     const ls = sas.io.global_linesize;
     if (opts.id == null and !opts.label and opts.split == null and ls > 0 and sidx.len > 0) {
-        var g: usize = 3;
+        var g: usize = gutter;
         while (g >= 1) : (g -= 1) {
             var total: usize = if (opts.noobs) 0 else w_obs + g;
             for (colw) |cw| total += cw;
@@ -5266,6 +5329,165 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
     }
 }
 
+/// STAT-PRINT-001: an unformatted numeric name wider than its values breaks
+/// at its lower-to-upper case changes (printHeader) instead of widening.
+/// `colw` holds the value widths of auto-split columns and is widened to the
+/// pieces.
+fn printNameSplits(a: std.mem.Allocator, cols: []const Column, sidx: []const usize, colw: []usize, opts: PrintOpts) ![]?[]const []const u8 {
+    const hp = try a.alloc(?[]const []const u8, cols.len);
+    @memset(hp, null);
+    for (sidx, 0..) |cj, k| if (autoSplitsHeader(cols[cj], opts)) {
+        const name = cols[cj].name;
+        if (colw[k] >= name.len) {
+            colw[k] = @max(colw[k], headerWidth(cols[cj], opts));
+            continue;
+        }
+        var list: std.ArrayList([]const u8) = .empty;
+        try appendSasNamePieces(a, &list, name, 0, name.len, colw[k]);
+        for (list.items) |p| colw[k] = @max(colw[k], p.len);
+        hp[cj] = list.items;
+    };
+    return hp;
+}
+
+/// GAP-printlayout: the value blocks of rows start..end (see PrintOpts.blk_w).
+fn printBlocks(a: std.mem.Allocator, ds: *sas.dataset.Dataset, srcobs: ?[]const usize, sidx: []const usize, opts: *PrintOpts, start: usize, end: usize) !void {
+    const cols = ds.columns.items;
+    const none = std.math.maxInt(usize);
+    const blk = try a.alloc(usize, cols.len);
+    @memset(blk, 0);
+    const mn = try a.alloc(usize, cols.len);
+    @memset(mn, none);
+    var ob: usize = 1;
+    var om: usize = none;
+    for (start..end) |r| {
+        const on = (try std.fmt.allocPrint(a, "{d}", .{obsNum(srcobs, r)})).len;
+        ob = @max(ob, on);
+        om = @min(om, on);
+        const rv = ds.row(r);
+        for (sidx) |cj| {
+            const len = (try opts.cellFor(a, rv[cj], cols, cj)).len;
+            blk[cj] = @max(blk[cj], len);
+            if (len > 0) mn[cj] = @min(mn[cj], len); // a blank value is not a short one
+        }
+    }
+    for (mn, blk) |*m, b| if (m.* == none) {
+        m.* = b;
+    };
+    opts.blk_w = blk;
+    opts.min_w = mn;
+    opts.obs_blk = ob;
+    opts.obs_min = if (om == none) ob else om;
+}
+
+/// GAP-printlayout: widen the value blocks (and `colw`) by a total line.
+fn printWidenTotals(a: std.mem.Allocator, opts: *PrintOpts, cols: []const Column, sidx: []const usize, tot: []const ?f64, colw: []usize) !void {
+    for (sidx, 0..) |cj, k| if (tot[k]) |x| {
+        const len = (try opts.cellFor(a, .{ .num = x }, cols, cj)).len;
+        opts.blk_w.?[cj] = @max(opts.blk_w.?[cj], len);
+        colw[k] = @max(colw[k], len);
+    };
+}
+
+/// GAP-printlayout: lay out one BY group (rows start..end) on its own —
+/// decimals, leading blanks, widths and value blocks — widened by the total
+/// lines it prints and by the subtotal label `lw` wide (in the Obs column,
+/// else printed column `label_k`). Returns the column widths; `w_obs` gets
+/// the Obs width.
+fn printSasSection(a: std.mem.Allocator, ds: *sas.dataset.Dataset, srcobs: ?[]const usize, sidx: []const usize, opts: *PrintOpts, start: usize, end: usize, tots: []const []const ?f64, lw: usize, label_k: ?usize, w_obs: *usize) ![]usize {
+    const cols = ds.columns.items;
+    opts.auto_dec = try printAutoDecimalsIn(a, ds, sidx, opts.*, start, end);
+    opts.auto_w = try printAutoWidthsIn(a, ds, opts.auto_dec.?, start, end);
+    opts.lead_strip = try printLeadStrip(a, ds, sidx, opts.*, start, end);
+    try printBlocks(a, ds, srcobs, sidx, opts, start, end);
+    const colw = try a.alloc(usize, sidx.len);
+    for (sidx, 0..) |cj, k| colw[k] = @max(opts.blk_w.?[cj], if (autoSplitsHeader(cols[cj], opts.*)) 0 else headerWidth(cols[cj], opts.*));
+    for (tots) |t| try printWidenTotals(a, opts, cols, sidx, t, colw);
+    w_obs.* = @max("Obs".len, opts.obs_blk);
+    if (lw > 0) {
+        if (label_k) |lk| colw[lk] = @max(colw[lk], lw) else if (!opts.noobs) {
+            w_obs.* = @max(w_obs.*, lw);
+        }
+    }
+    opts.hdr_pieces = try printNameSplits(a, cols, sidx, colw, opts.*);
+    return colw;
+}
+
+/// GAP-printlayout: a column's kind for the SAS layout.
+const SasCol = struct {
+    num: bool,
+    edge: bool, // header lines up with the values' edge regardless of raggedness
+    blk: usize,
+    mn: usize,
+
+    fn of(opts: PrintOpts, c: Column, cj: usize) SasCol {
+        return .{
+            .num = c.type == .num,
+            .edge = c.type == .num and opts.fmtFor(c) != null,
+            .blk = opts.blk_w.?[cj],
+            .mn = opts.min_w.?[cj],
+        };
+    }
+    fn obs(opts: PrintOpts) SasCol {
+        return .{ .num = true, .edge = false, .blk = opts.obs_blk, .mn = opts.obs_min };
+    }
+    /// Blanks before the value block in a column `w` wide.
+    fn lead(sc: SasCol, w: usize) usize {
+        const d = w -| sc.blk;
+        return if (sc.num) (d + 1) / 2 else d / 2;
+    }
+    /// Blanks before a value `len` wide (right-aligned in the block when numeric).
+    fn valueLead(sc: SasCol, w: usize, len: usize) usize {
+        const l = sc.lead(w) + if (sc.num) sc.blk -| len else 0;
+        return @min(l, w -| len);
+    }
+    /// Blanks before a subtotal label: it starts where the block starts.
+    fn labelLead(sc: SasCol, w: usize, len: usize) usize {
+        return @min(sc.lead(w), w -| len);
+    }
+    /// Blanks before header text `h` wide.
+    fn headLead(sc: SasCol, w: usize, h: usize) usize {
+        if (h >= w) return 0;
+        if (!sc.edge and 2 * sc.mn > sc.blk) return if (sc.num) (w - h + 1) / 2 else (w - h) / 2;
+        if (sc.num) return @min(w - h, (sc.lead(w) + sc.blk) -| h);
+        return @min(sc.lead(w), w - h);
+    }
+};
+
+/// GAP-printlayout: `text` after `lead` blanks in a field `w` wide, after
+/// the gutter unless it is the line's first field.
+fn sasField(a: std.mem.Allocator, line: *std.ArrayList(u8), text: []const u8, w: usize, lead: usize, first: bool) !void {
+    if (!first) try pad(a, line, gutter);
+    try pad(a, line, lead);
+    try line.appendSlice(a, text);
+    try pad(a, line, w -| (lead + text.len));
+}
+
+test "GAP-printlayout SAS 9.4 header and value placement" {
+    // (values, header) -> header lead, from SAS 9.4 listings on invented data
+    const num4_123: SasCol = .{ .num = true, .edge = false, .blk = 3, .mn = 1 };
+    try std.testing.expectEqual(@as(usize, 2), num4_123.headLead(3, 1)); // `a` over 4/123
+    const num12_345: SasCol = .{ .num = true, .edge = false, .blk = 3, .mn = 2 };
+    try std.testing.expectEqual(@as(usize, 1), num12_345.headLead(3, 1));
+    const dec: SasCol = .{ .num = true, .edge = false, .blk = 6, .mn = 4 }; // 2.50 .. 100.00
+    try std.testing.expectEqual(@as(usize, 3), dec.headLead(6, 1));
+    const big: SasCol = .{ .num = true, .edge = false, .blk = 6, .mn = 2 }; // 12 / 123456
+    try std.testing.expectEqual(@as(usize, 2), big.headLead(6, 4));
+    const fmt: SasCol = .{ .num = true, .edge = true, .blk = 8, .mn = 8 }; // format 8.2
+    try std.testing.expectEqual(@as(usize, 7), fmt.headLead(8, 1));
+    const chr: SasCol = .{ .num = false, .edge = false, .blk = 5, .mn = 3 }; // abc / abcde
+    try std.testing.expectEqual(@as(usize, 2), chr.headLead(5, 1));
+    const ragged: SasCol = .{ .num = false, .edge = false, .blk = 7, .mn = 3 }; // abcdefg / abc
+    try std.testing.expectEqual(@as(usize, 0), ragged.headLead(7, 2));
+    // a block narrower than its header: numbers lean right, characters left
+    const one: SasCol = .{ .num = true, .edge = false, .blk = 1, .mn = 1 };
+    try std.testing.expectEqual(@as(usize, 1), one.valueLead(3, 1)); // Obs 1 under `Obs`
+    try std.testing.expectEqual(@as(usize, 3), one.valueLead(6, 1));
+    const two: SasCol = .{ .num = false, .edge = false, .blk = 1, .mn = 1 };
+    try std.testing.expectEqual(@as(usize, 0), two.valueLead(2, 1)); // `y` under `ff`
+    try std.testing.expectEqual(@as(usize, 1), two.valueLead(3, 1)); // `A` under `grp`
+}
+
 /// STAT-PRINT-001: SAS PROC PRINT gives an unformatted numeric column ONE
 /// fixed-decimal format so the decimals line up (`69.0`, `375.50`, `0.00000`).
 /// Derived from SAS 9.4 listings (STAT-SCORE-001/-DISTANCE-001/-PRINQUAL-001
@@ -5283,6 +5505,11 @@ fn printTable(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Da
 /// A column holding a large E-notation value (`1.2346E14`, `2.5E12`) or only ignored values
 /// keeps the old per-cell BEST12. path: SAS's overflow width is not modelled.
 fn printAutoDecimals(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []const usize, opts: PrintOpts) ![]const ?u8 {
+    return printAutoDecimalsIn(a, ds, sidx, opts, 0, ds.rowCount());
+}
+
+/// printAutoDecimals over rows start..end (GAP-printlayout: one BY group).
+fn printAutoDecimalsIn(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []const usize, opts: PrintOpts, start: usize, end: usize) ![]const ?u8 {
     const cols = ds.columns.items;
     const out = try a.alloc(?u8, cols.len);
     @memset(out, null);
@@ -5290,7 +5517,7 @@ fn printAutoDecimals(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []con
         if (cols[cj].type != .num or opts.fmtFor(cols[cj]) != null or out[cj] != null) continue;
         var int_w: usize = 1;
         var max_abs: f64 = 0;
-        for (0..ds.rowCount()) |r| switch (ds.row(r)[cj]) {
+        for (start..end) |r| switch (ds.row(r)[cj]) {
             .num => |x| if (!std.math.isNan(x)) {
                 max_abs = @max(max_abs, @abs(x));
                 if (@abs(x) < 1) continue;
@@ -5304,7 +5531,7 @@ fn printAutoDecimals(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []con
         const cap: usize = if (max_abs > 0 and max_abs < 0.01) 9 else if (max_abs > 0 and max_abs < 0.1) 6 else @max(6 -| int_w, 2);
         var dec: usize = 0;
         var counted = false;
-        for (0..ds.rowCount()) |r| switch (ds.row(r)[cj]) {
+        for (start..end) |r| switch (ds.row(r)[cj]) {
             .num => |x| if (!std.math.isNan(x)) {
                 if (printIgnoredValue(x, cap)) {
                     // ponytail: SAS 9.4 prints `1.0001E-12` (BEST10.) beside
@@ -5381,12 +5608,16 @@ fn printLeadStrip(a: std.mem.Allocator, ds: *sas.dataset.Dataset, sidx: []const 
 }
 
 fn printAutoWidths(a: std.mem.Allocator, ds: *sas.dataset.Dataset, auto_dec: []const ?u8) ![]const usize {
+    return printAutoWidthsIn(a, ds, auto_dec, 0, ds.rowCount());
+}
+
+fn printAutoWidthsIn(a: std.mem.Allocator, ds: *sas.dataset.Dataset, auto_dec: []const ?u8, start: usize, end: usize) ![]const usize {
     const out = try a.alloc(usize, auto_dec.len);
     @memset(out, 0);
     for (auto_dec, 0..) |ad, cj| if (ad) |d| {
         var max_abs: f64 = 0;
         var neg = false;
-        for (0..ds.rowCount()) |r| switch (ds.row(r)[cj]) {
+        for (start..end) |r| switch (ds.row(r)[cj]) {
             .num => |x| if (!std.math.isNan(x)) {
                 max_abs = @max(max_abs, @abs(x));
                 neg = neg or x < 0;
@@ -5729,13 +5960,19 @@ fn printHeader(a: std.mem.Allocator, out: *std.ArrayList(u8), cols: []const Colu
         const obs_txt: []const u8 = if (opts.obs_vertical)
             (if (r >= rows - 3) "Obs"[r - (rows - 3) ..][0..1] else "")
         else if (r == rows - 1) "Obs" else "";
-        if (!opts.noobs) try cell(a, &line, obs_txt, w_obs, .right, true);
+        if (!opts.noobs) {
+            if (sas_print_layout) {
+                try sasField(a, &line, obs_txt, w_obs, SasCol.obs(opts).headLead(w_obs, obs_txt.len), true);
+            } else try cell(a, &line, obs_txt, w_obs, .right, true);
+        }
         for (sidx, 0..) |cj, k| {
             const j: Just = if (cols[cj].type == .char) .left else .right;
             const pk = pieces[k];
             // this column's piece on row r (bottom-aligned), "" above it
             const txt = if (r >= rows - pk.len) pk[r - (rows - pk.len)] else "";
-            try cell(a, &line, txt, colw[k], j, opts.noobs and k == 0);
+            if (sas_print_layout) {
+                try sasField(a, &line, txt, colw[k], SasCol.of(opts, cols[cj], cj).headLead(colw[k], txt.len), opts.noobs and k == 0);
+            } else try cell(a, &line, txt, colw[k], j, opts.noobs and k == 0);
         }
         try flushLine(a, out, &line);
     }
@@ -5752,10 +5989,18 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 fn printDataRow(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Dataset, r: usize, srcobs: ?[]const usize, cols: []const Column, sidx: []const usize, colw: []const usize, w_obs: usize, opts: PrintOpts) !void {
     var line: std.ArrayList(u8) = .empty;
     const rv = ds.row(r);
-    if (!opts.noobs) try cell(a, &line, try std.fmt.allocPrint(a, "{d}", .{obsNum(srcobs, r)}), w_obs, .right, true);
+    if (!opts.noobs) {
+        const on = try std.fmt.allocPrint(a, "{d}", .{obsNum(srcobs, r)});
+        if (sas_print_layout) {
+            try sasField(a, &line, on, w_obs, SasCol.obs(opts).valueLead(w_obs, on.len), true);
+        } else try cell(a, &line, on, w_obs, .right, true);
+    }
     for (sidx, 0..) |cj, k| {
         const j: Just = if (cols[cj].type == .char) .left else .right;
-        try cell(a, &line, try opts.cellFor(a, rv[cj], cols, cj), colw[k], j, opts.noobs and k == 0);
+        const txt = try opts.cellFor(a, rv[cj], cols, cj);
+        if (sas_print_layout) {
+            try sasField(a, &line, txt, colw[k], SasCol.of(opts, cols[cj], cj).valueLead(colw[k], txt.len), opts.noobs and k == 0);
+        } else try cell(a, &line, txt, colw[k], j, opts.noobs and k == 0);
     }
     try flushLine(a, out, &line);
 }
@@ -5773,10 +6018,12 @@ fn printTotalsRow(a: std.mem.Allocator, out: *std.ArrayList(u8), totals: []const
     if (!opts.noobs) try pad(a, &line, w_obs);
     for (sidx, 0..) |cj, k| {
         if (!(opts.noobs and k == 0)) try pad(a, &line, gutter);
-        if (totals[k]) |tot|
-            try cellText(a, &line, try opts.cellFor(a, .{ .num = tot }, cols, cj), colw[k], .right)
-        else
-            try pad(a, &line, colw[k]);
+        if (totals[k]) |tot| {
+            const txt = try opts.cellFor(a, .{ .num = tot }, cols, cj);
+            if (sas_print_layout) {
+                try sasField(a, &line, txt, colw[k], SasCol.of(opts, cols[cj], cj).valueLead(colw[k], txt.len), true);
+            } else try cellText(a, &line, txt, colw[k], .right);
+        } else try pad(a, &line, colw[k]);
     }
     try flushLine(a, out, &line);
 }
@@ -5806,13 +6053,22 @@ fn printSumRule(a: std.mem.Allocator, out: *std.ArrayList(u8), ch: u8, mark_labe
 /// numeric columns right-justified, character columns left), then the totals.
 fn printSumLine(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8, tot: []const ?f64, cols: []const Column, sidx: []const usize, colw: []const usize, w_obs: usize, opts: PrintOpts, place: SumPlace) !void {
     var line: std.ArrayList(u8) = .empty;
-    if (!opts.noobs) try cellText(a, &line, label, w_obs, .right);
+    if (!opts.noobs) {
+        if (sas_print_layout) {
+            try sasField(a, &line, label, w_obs, SasCol.obs(opts).labelLead(w_obs, label.len), true);
+        } else try cellText(a, &line, label, w_obs, .right);
+    }
     for (sidx, 0..) |cj, k| {
         if (!(opts.noobs and k == 0)) try pad(a, &line, gutter);
         if (tot[k]) |v| {
-            try cellText(a, &line, try opts.cellFor(a, .{ .num = v }, cols, cj), colw[k], .right);
+            const txt = try opts.cellFor(a, .{ .num = v }, cols, cj);
+            if (sas_print_layout) {
+                try sasField(a, &line, txt, colw[k], SasCol.of(opts, cols[cj], cj).valueLead(colw[k], txt.len), true);
+            } else try cellText(a, &line, txt, colw[k], .right);
         } else if (if (place.label_k) |lk| lk == k else false) {
-            try cellText(a, &line, label, colw[k], if (cols[cj].type == .char) .left else .right);
+            if (sas_print_layout) {
+                try sasField(a, &line, label, colw[k], SasCol.of(opts, cols[cj], cj).labelLead(colw[k], label.len), true);
+            } else try cellText(a, &line, label, colw[k], if (cols[cj].type == .char) .left else .right);
         } else try pad(a, &line, colw[k]);
     }
     try flushLine(a, out, &line);
@@ -5820,7 +6076,7 @@ fn printSumLine(a: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8
 
 /// The BY-group section header: `var=value …` from `row`, then a blank line.
 fn printByLine(a: std.mem.Allocator, out: *std.ArrayList(u8), ds: *sas.dataset.Dataset, row: usize, cols: []const Column, bcols: []const usize, opts: PrintOpts) !void {
-    if (sas.io.global_nobyline or opts.nobyline) return; // `options nobyline;` (BUG-optionsstmtswallow) / `proc print nobyline;` (tick274)
+    if (sas.io.global_nobyline) return; // `options nobyline;` (BUG-optionsstmtswallow)
     var line: std.ArrayList(u8) = .empty;
     for (bcols, 0..) |bj, k| {
         if (k > 0) try line.append(a, ' ');
@@ -6422,6 +6678,75 @@ fn expectRun(src: []const u8, want: []const u8) !void {
     var out: std.ArrayList(u8) = .empty;
     try interpret(a, &out, &diags, src, null); // io-free: no LIBNAME/CSV in these
     try std.testing.expectEqualStrings(want, out.items);
+}
+
+test "GAP-printlayout: OPENSAS_PRINT_LAYOUT=sas reproduces SAS 9.4 PROC PRINT listings" {
+    // Every line below is the SAS 9.4 listing of the same program on these
+    // invented data (blank lines between steps follow the opensas listing).
+    sas_print_layout = true;
+    defer sas_print_layout = false;
+    try expectRun(
+        \\data a; input name $ grp $ x y; datalines;
+        \\Al A 1 2.5
+        \\Bo A 22 3
+        \\Cy B 333 4.25
+        \\Di B 4 100
+        \\;
+        \\proc print data=a; by grp; run;
+        \\data s5; input g $ abc val; datalines;
+        \\A 100 1
+        \\A 200 2
+        \\B 300 3
+        \\B 400 4
+        \\;
+        \\proc print data=s5 noobs; by g; var val abc; sum abc; run;
+        \\data c; length aa $8 b $8; input aa b x; datalines;
+        \\x yyy 4
+        \\abcde abc 123
+        \\;
+        \\proc print data=c; sum x; run;
+        \\
+    ,
+        \\grp=A
+        \\
+        \\Obs    name     x     y
+        \\
+        \\ 1      Al      1    2.5
+        \\ 2      Bo     22    3.0
+        \\
+        \\grp=B
+        \\
+        \\Obs    name      x       y
+        \\
+        \\ 3      Cy     333      4.25
+        \\ 4      Di       4    100.00
+        \\g=A
+        \\
+        \\val    abc
+        \\
+        \\ 1     100
+        \\ 2     200
+        \\---    ---
+        \\ g     300
+        \\
+        \\g=B
+        \\
+        \\val     abc
+        \\
+        \\ 3      300
+        \\ 4      400
+        \\---    ----
+        \\ g      700
+        \\       ====
+        \\       1000
+        \\Obs    aa        b       x
+        \\
+        \\ 1     x        yyy      4
+        \\ 2     abcde    abc    123
+        \\                       ===
+        \\                       127
+        \\
+    );
 }
 
 test "BUG-putfilemore: interpret() resets global OPTIONS between runs in one process" {
@@ -7028,13 +7353,13 @@ test "GAP-printby-low-tick274: ID∩VAR/dup VAR keep both columns; SPLIT= implie
     try std.testing.expect(std.mem.indexOf(u8, out.items, "Long\n") != null); // label header, split
     try std.testing.expect(std.mem.indexOf(u8, out.items, "Label") != null);
 
-    // NOBYLINE: BY groups still section, the `g=…` BY line is gone.
+    // NOBYLINE is not a PROC PRINT option: SAS 9.4 reports a syntax error and
+    // prints nothing (GAP-printlayout).
     out.clearRetainingCapacity();
     var d4 = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d4, mk ++ "proc print data=d noobs nobyline; by g; run;\n", null);
-    try std.testing.expect(!d4.hasErrors());
-    try std.testing.expect(std.mem.indexOf(u8, out.items, "g=") == null); // no BY line
-    try std.testing.expect(std.mem.indexOf(u8, out.items, "101") != null); // rows still printed
+    try std.testing.expect(d4.hasErrors());
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "101") == null);
 
     // N / DOUBLE / ROUND / WIDTH= stay D-002 loud, naming the option.
     inline for (.{ "n", "double", "round", "width=full" }) |opt| {

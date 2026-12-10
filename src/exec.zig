@@ -730,6 +730,10 @@ pub const Executor = struct {
     ev: *eval.Evaluator,
     lib: *Library,
     log: std.ArrayList(u8) = .empty, // `put` output, for the CLI to print
+    // GAP-printlayout: FILE PRINT writes listing pages — the TITLE lines
+    // (rendered by the caller) open each page.
+    print_titles: []const u8 = "",
+    print_page_open: bool = false, // a FILE PRINT page has been started
     // ISS-errordump: while set, putBuf/putSep route THERE instead of the FILE/log
     // stdout buffer — the `_ERROR_=1` observation dump reuses putAllVars verbatim
     // (same var order, same skip list, same value rendering) but must never land
@@ -1594,6 +1598,7 @@ pub const Executor = struct {
 
         self.noteTruncated();
         try self.releasePutHold(); // GAP-puttrailingat: the step ends a held line
+        try self.printPageEnd();
         // FILE: flush the buffered `put` output to the external file. A
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output already went to the log via putBuf.
@@ -8449,6 +8454,7 @@ pub const Executor = struct {
         // `file … dlm=x;` is in effect; with an explicit DLM the delimiter
         // separates items even when one carries its own format (the fmt
         // blank-suppression is the space-list rule only).
+        try self.printPageStart();
         const sep = self.putSep();
         const dlm_on = self.file != null and self.file.?.dlm != null;
         for (items) |item| {
@@ -8574,6 +8580,7 @@ pub const Executor = struct {
                     // `put _page_;` — page eject (form-feed), not a PDV lookup
                     // (BUG-putpage: fell through to missing → printed ".").
                     if (eqi(v.name, "_page_")) {
+                        try self.printPageEnd(); // the next FILE PRINT write opens a new page
                         try self.putRaw("\x0c"); // takes no column of the new page
                         need_space = false;
                         owe_blank = false;
@@ -8813,6 +8820,37 @@ pub const Executor = struct {
         return &self.log;
     }
 
+    /// The FILE PRINT destination (not NOTITLES-specific), when it is the PUT target.
+    fn filePrint(self: *Executor) ?ast.File {
+        if (self.put_redirect != null) return null;
+        const f = self.file orelse return null;
+        return if (f.print_log and eqi(f.path, "print")) f else null;
+    }
+
+    /// GAP-printlayout: the first PUT to FILE PRINT in a step, and the first
+    /// after `put _page_;`, opens a listing page: the current TITLE lines come
+    /// first unless FILE PRINT NOTITLES (SAS 9.4: each DATA step writing to
+    /// FILE PRINT starts a page). ponytail: a page opened in the middle of a
+    /// held output line (`put 'a' @;` to the log, then FILE PRINT) gets no
+    /// titles.
+    fn printPageStart(self: *Executor) Error!void {
+        const f = self.filePrint() orelse return;
+        if (self.print_page_open) return;
+        self.print_page_open = true;
+        if (f.notitles or self.print_titles.len == 0) return;
+        const buf = self.putBuf().items;
+        const start = self.curLineStart();
+        const line = buf[start..];
+        if (self.put_cursor != null or !(line.len == 0 or std.mem.eql(u8, line, "\x0c"))) return;
+        try self.putBuf().appendSlice(self.arena, self.print_titles);
+    }
+
+    /// GAP-printlayout: close the FILE PRINT page. It carries no footnotes
+    /// (SAS 9.4: the FILE statement's default is NOFOOTNOTES).
+    fn printPageEnd(self: *Executor) Error!void {
+        self.print_page_open = false;
+    }
+
     fn putWriteByte(self: *Executor, c: u8) Error!void {
         try self.putWriteSlice((&c)[0..1]);
     }
@@ -9000,7 +9038,7 @@ pub const Executor = struct {
         try self.putWriteSlice(q.items);
     }
 
-    const PutAlign = enum { none, left, right };
+    const PutAlign = enum { none, left, right, center };
 
     /// Peel a PUT alignment marker ('>' right / '<' left) that parsePut prepended to
     /// the explicit put format (GAP-putalign). Marker only ever rides an explicit put
@@ -9012,6 +9050,7 @@ pub const Executor = struct {
         const al: PutAlign = switch (f[0]) {
             '>' => .right,
             '<' => .left,
+            '^' => .center,
             else => return .{ .fmt = fmt, .al = .none },
         };
         const rest = f[1..];
@@ -9057,6 +9096,12 @@ pub const Executor = struct {
         if (al == .right) {
             @memset(out[0..pad], ' ');
             @memcpy(out[pad..], trimmed);
+        } else if (al == .center) {
+            // `-C`: an odd blank goes to the right (SAS 9.4: `put x 6.3 -c;`
+            // of 3.14159 writes `3.142 `).
+            const lp = pad / 2;
+            @memset(out, ' ');
+            @memcpy(out[lp..][0..trimmed.len], trimmed);
         } else {
             @memcpy(out[0..trimmed.len], trimmed);
             @memset(out[trimmed.len..], ' ');

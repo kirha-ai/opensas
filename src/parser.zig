@@ -905,10 +905,9 @@ pub const Parser = struct {
                 f.dsd = true;
             } else if (f.print_log and (self.atKw("notitles") or self.atKw("notitle")) and std.ascii.eqlIgnoreCase(f.path, "print")) {
                 // NOTITLES/NOTITLE (statements ref, FILE): no title lines on
-                // the pages of FILE PRINT. ponytail: FILE PRINT output never
-                // carries titles here, so this is the only behaviour; TITLES
-                // (the default, which prints them) stays loud below.
+                // the pages of FILE PRINT. TITLES (the default) stays loud below.
                 _ = self.p.advance();
+                f.notitles = true;
             } else if (self.atKw("lrecl") and !f.print_log) {
                 _ = self.p.advance();
                 _ = try self.p.expect(.eq, "'=' after FILE LRECL");
@@ -2028,8 +2027,11 @@ pub const Parser = struct {
         var items: std.ArrayList(ast.PutItem) = .empty;
         if (is_putlog) try items.append(self.p.arena, .to_log);
         var cur_line: usize = 1; // notional PUT line, for `#n` (GAP-putcolptr)
+        var after_column = false; // the previous item was column output
         while (!self.p.check(.semicolon) and !self.p.check(.eof)) {
             const t = self.p.peek();
+            const prev_column = after_column;
+            after_column = false;
             // OVERPRINT directive (overstrike the previous line) — a PUT keyword, not
             // a variable. Unsupported → fail loud like the sibling @(expr)/-C/@@
             // directives, rather than misreading it as an uninitialized var "overprint".
@@ -2079,16 +2081,20 @@ pub const Parser = struct {
                 while (cur_line < n) : (cur_line += 1) try items.append(self.p.arena, .newline);
                 continue;
             }
-            // `-R` / `-L` alignment modifier — right/left-justify the PRECEDING item's
-            // formatted field within its width (GAP-putalign). Carried into exec by a
-            // leading marker byte on the item's fmt ('>' right, '<' left); exec peels
-            // it. ponytail: `-C` (center) is not supported → fail loud, not dropped.
+            // `-R` / `-L` / `-C` alignment modifier — right/left-justify or center
+            // the PRECEDING item's formatted field within its width (GAP-putalign,
+            // GAP-printlayout). Carried into exec by a leading marker byte on the
+            // item's fmt ('>' right, '<' left, '^' center); exec peels it.
             if (t.tag == .minus and self.tokAt(1).tag == .name) {
                 const mod = self.tokAt(1).text;
-                const marker: ?u8 = if (eqi(mod, "r")) '>' else if (eqi(mod, "l")) '<' else null;
+                const marker: ?u8 = if (eqi(mod, "r")) '>' else if (eqi(mod, "l")) '<' else if (eqi(mod, "c")) '^' else null;
                 if (marker) |m| {
                     if (items.items.len == 0)
                         return self.p.diags.fail(error.ParseError, t.line, "put: -{s} alignment has no preceding value", .{mod});
+                    // SAS 9.4 rejects an alignment after column output
+                    // (`put x 3-8 .3 -l;`: "Expecting a name.").
+                    if (prev_column)
+                        return self.p.diags.fail(error.ParseError, t.line, "put: -{s} alignment cannot follow column output", .{mod});
                     _ = self.p.advance(); // '-'
                     _ = self.p.advance(); // R / L
                     if (!try attachAlign(self.p.arena, &items.items[items.items.len - 1], m))
@@ -2297,6 +2303,18 @@ pub const Parser = struct {
                             return self.p.diags.fail(error.ParseError, t.line, "The _INFILE_ and _FILE_ variables cannot be referenced when using named I/O.", .{});
                         break :blk .{ .named = .{ .name = t.text, .fmt = try self.tryFormatSpec() } };
                     }
+                    // Column output `var <$> start-end <.decimals>` (Statements
+                    // ref, PUT Statement: Column): the value fills columns
+                    // start..end — a number right-aligned with `.decimals`
+                    // decimals (none without), a character value left-aligned —
+                    // which is `@start var w.d` / `@start var $w.` (SAS 9.4:
+                    // x=3.14159 `put x 10-17 .2;` writes `3.14` ending in
+                    // column 17, `put x 1-8;` writes `       3`).
+                    if (try self.putColumnOutput(t)) |col| {
+                        try items.append(self.p.arena, .{ .col = col.start });
+                        after_column = true;
+                        break :blk .{ .variable = .{ .name = t.text, .fmt = col.fmt } };
+                    }
                     break :blk .{ .variable = .{ .name = t.text, .fmt = try self.tryModifiedList(t) } };
                 },
                 // A bare NUMERIC literal is a value operand — SAS formats/writes it
@@ -2435,6 +2453,38 @@ pub const Parser = struct {
     /// the source byte on .caret's `text`, so the parser names it as its own
     /// GAP arm (rc 2) instead of letting it fall into the typo catch-all. A
     /// `^` in the same slot IS a typo and keeps rc 1 (GAP-puttildemodifier).
+    /// PUT column output after variable `t`: `<$> start-end <.decimals>`, as
+    /// the start column and the equivalent format; null when the next tokens
+    /// are not a column range.
+    fn putColumnOutput(self: *Parser, t: Token) Error!?struct { start: usize, fmt: []const u8 } {
+        const char = self.tokAt(0).tag == .dollar;
+        const k: usize = @intFromBool(char);
+        const a0 = self.tokAt(k);
+        const a2 = self.tokAt(k + 2);
+        if (a0.tag != .number or self.tokAt(k + 1).tag != .minus or a2.tag != .number) return null;
+        const start = std.fmt.parseInt(usize, a0.text, 10) catch return null;
+        const end = std.fmt.parseInt(usize, a2.text, 10) catch return null;
+        if (start == 0 or end < start)
+            return self.p.diags.fail(error.ParseError, t.line, "put: column range {d}-{d} is invalid", .{ start, end });
+        if (end > max_put_ptr)
+            return self.p.diags.fail(error.ParseError, t.line, "put: column {d} exceeds the {d} line-size ceiling", .{ end, max_put_ptr });
+        self.p.pos += k + 3;
+        const w = end - start + 1;
+        var dec: ?[]const u8 = null;
+        if (self.p.check(.number) and startsWithDot(self.p.peek().text)) {
+            const d = self.p.advance().text;
+            if (char) return self.p.diags.fail(error.ParseError, t.line, "put: .decimals is not valid with character column output", .{});
+            _ = std.fmt.parseInt(usize, d[1..], 10) catch
+                return self.p.diags.fail(error.ParseError, t.line, "put: invalid column output decimals {s}", .{d});
+            dec = d[1..];
+        }
+        const fmt = if (char)
+            try std.fmt.allocPrint(self.p.arena, "${d}.", .{w})
+        else
+            try std.fmt.allocPrint(self.p.arena, "{d}.{s}", .{ w, dec orelse "" });
+        return .{ .start = start, .fmt = fmt };
+    }
+
     fn tryModifiedList(self: *Parser, t: Token) Error!?[]const u8 {
         if (self.p.check(.caret) and std.mem.eql(u8, self.p.peek().text, "~"))
             return failGap(self.p.diags, t.line, "put: the '~' modifier (DSD-quoted modified list output) is not supported", .{});
