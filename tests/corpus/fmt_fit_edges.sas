@@ -2,7 +2,7 @@
    PERCENT/NEGPAREN/E must fit the field: reduce decimals, else fill with `*`;
    in-width forms stay byte-identical. Pins the re-pinned denormal E outputs. */
 data _null_;
-  /* PERCENT: zero, negatives, reduce-to-fit, overflow-to-stars */
+  /* PERCENT: zero, negatives, reduce-to-fit, overflow to the E form */
   p0=0;       put "p0["   p0  percent6.1  "]";
   pn=-0.05;   put "pn["   pn  percent8.1  "]";
   pnr=-0.05;  put "pnr["  pnr percent5.1  "]";
