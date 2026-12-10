@@ -392,6 +392,15 @@ pub fn agglomerate(a: A, method: Method, d: []const f64, w: []const f64, labels:
                 if (best) |b| {
                     // The merged pair is the exact minimum; equal values go to
                     // the smaller identifications.
+                    // ponytail: METHOD=WARD treats heights within rounding
+                    // noise as equal. On large data with many geometric ties
+                    // (e.g. 201 grid points, R-Square near .998) SAS instead
+                    // separates some equal heights by last-bit differences of
+                    // its own Lance-Williams arithmetic, which no tested
+                    // ordering of the update terms reproduces across data
+                    // sets, so a few joins within a run of equal heights (and
+                    // the cluster numbers that follow) come in another order.
+                    // Heights and R-Square per level agree.
                     const same = if (method == .ward) @abs(v - best_v) <= tie_tol * @max(@abs(v), @abs(best_v)) else v == best_v;
                     if (v < best_v and !same) {
                         best = .{ k, l };
