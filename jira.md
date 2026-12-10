@@ -46,6 +46,12 @@ what it changes.
 
 ---
 
+## General backlog
+
+New findings from fixing tickets go here unless they give a result different from SAS without any error (those go to the section they came from, with priority). Not part of a manager run unless the human names this section.
+
+---
+
 ## Base SAS statistics completion — CORR / FREQ / UNIVARIATE
 
 Reference: Base SAS 9.4 Procedures Guide, Statistical Procedures, Sixth Edition;
