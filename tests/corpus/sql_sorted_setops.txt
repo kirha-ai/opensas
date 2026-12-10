@@ -84,22 +84,30 @@ Obs   g   h   _TYPE_   _FREQ_    s
   9       p        1        3   10
  10       q        1        2    5
  11                0        5   15
-remerge by non-selected key
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                                    remerge by non-selected key
 
-g       N
----------
-a       2
-b       2
-c       1
----------
+                                                        The MEANS Procedure
 
-                              Analysis Variable : x
+                                                       Analysis Variable : x
 
-h       N
----------
-p       3
-q       2
----------
+                                                                      N
+                                                        g           Obs    N
+                                                        --------------------
+                                                        a             2    2
+
+                                                        b             2    2
+
+                                                        c             1    1
+                                                        --------------------
+
+
+                                                       Analysis Variable : x
+
+                                                                      N
+                                                        h           Obs    N
+                                                        --------------------
+                                                        p             3    3
+
+                                                        q             2    2
+                                                        --------------------

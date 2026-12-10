@@ -1,8 +1,9 @@
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
-        Skewness        Kurtosis
-     ---------------------------
-       1.6970563       3.1520000
-     ---------------------------
+                                                       Analysis Variable : x
+
+                                                        Skewness        Kurtosis
+                                                    ----------------------------
+                                                       1.6970563       3.1520000
+                                                    ----------------------------
