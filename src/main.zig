@@ -301,7 +301,7 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
         while (mit.next()) |e| try session.seedVar(e.key_ptr.*, e.value_ptr.*);
 
         const remainder = try session.expandExec(chunk, &ctx, interleaveStep);
-        try runExpanded(&ctx, remainder, chunks.len == 1);
+        try runExpanded(&ctx, remainder);
         chunk_line += std.mem.count(u8, chunk, "\n");
     }
     // STAT-PLAN-004: a PROC PLAN left open at the end of the program.
@@ -369,9 +369,8 @@ fn pendingYearcutoff(toks: []const Token) ?i64 {
 
 /// Run one slice of already-expanded source: tokenize, split into steps, execute
 /// each (or apply a global statement), then feed any CALL SYMPUT vars it created
-/// back into the macro session. `allow_anon` runs an unframed token stream as a
-/// single `data _null_` step (only for a whole single-chunk open-code program).
-fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error!void {
+/// back into the macro session.
+fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     const a = ctx.a;
     var toks = try sas.lexer.tokenize(a, text, ctx.diags);
     // NOTE-chunkrelativelineno: `text` is one rawSegments chunk (or a step
@@ -447,11 +446,8 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
             return;
         }
     }
-    const segs = try segments(a, toks, !allow_anon, ctx.diags);
-    if (segs.len == 0) {
-        if (allow_anon and toks.len > 0 and !ctx.diags.hasStepErrors())
-            _ = try runData(a, ctx.out, ctx.lib, ctx.diags, toks, "_null_", ctx.io, &.{});
-    } else for (segs) |seg| {
+    const segs = try segments(a, toks, ctx.diags);
+    for (segs) |seg| {
         if (seg.global) {
             // NOTE-globalstmtunresolved: a top-level global statement never
             // passes bindStepVars (that is the step path), so discharge the
@@ -493,7 +489,7 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
                 sas.diag.markGap();
                 try ctx.diags.report(.err, bt.line, "the MISSING statement (special missing values) is not supported", .{});
             } else {
-                try ctx.diags.report(.err, bt.line, "statement {s} is not valid in open code (or it is used out of proper order)", .{bt.text});
+                try ctx.diags.report(.err, bt.line, "Statement is not valid or it is used out of proper order: {s} (open code)", .{bt.text});
             }
         } else if (seg.endsas) {
             // BUG-endsasexit: ENDSAS terminates the session NORMALLY (Language Reference: Concepts
@@ -566,7 +562,7 @@ fn runExpanded(ctx: *StepCtx, text: []const u8, allow_anon: bool) sas.diag.Error
     while (ctx.lib.execute_queue.items.len > 0) {
         if (ctx.ended) break; // ENDSAS ended the session: queued code never runs
         const qtext = ctx.lib.execute_queue.orderedRemove(0);
-        try runExpanded(ctx, qtext, false);
+        try runExpanded(ctx, qtext);
     }
     ctx.line_off = saved_off;
     var mit = ctx.lib.macro_vars.iterator();
@@ -581,7 +577,7 @@ fn interleaveStep(ctx_ptr: *anyopaque, text: []const u8) std.mem.Allocator.Error
     const ctx: *StepCtx = @ptrCast(@alignCast(ctx_ptr));
     if (ctx.ended) return; // ENDSAS ended the session (BUG-endsasexit)
     const owned = try ctx.a.dupe(u8, text);
-    runExpanded(ctx, owned, false) catch |e| switch (e) {
+    runExpanded(ctx, owned) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // BUG-sqlerrorswallow: swallowing here lets macro expansion continue to
         // the next run;/quit; boundary — safe ONLY because the error path is
@@ -1278,11 +1274,14 @@ const Seg = struct { start: usize, end: usize, global: bool, bad: bool = false, 
 ///       top-level statements a batch interpreter cannot observe, skipped to
 ///       their `;` (the D-014 lesson: erroring on THOSE kills every real
 ///       program);
-///   (c) anything else — recorded, and when the stream held at least one real
-///       segment it becomes a `bad` seg that runExpanded reports LOUD in source
-///       position (steps before it ran; the .err errhalt-skips the rest, like
-///       SAS batch). With NO real segments the stream keeps the anonymous
-///       `data _null_` fallback, which errors on its own terms.
+///   (c) anything else — every such statement becomes a `bad` seg that
+///       runExpanded reports LOUD in source position (steps before it ran; the
+///       .err errhalt-skips the rest, like SAS batch). BUG-opencodeinvalid: this
+///       holds for a program with no step at all too — a whole program of
+///       DATA-step statements (`put 'a';`, `x = 1;`) used to run as an
+///       anonymous `data _null_` step or vanish at exit 0, where SAS 9.4 logs
+///       "ERROR 180-322: Statement is not valid or it is used out of proper
+///       order." for each statement.
 fn isNameByte(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
@@ -1360,15 +1359,11 @@ fn rawSegments(a: std.mem.Allocator, src: []const u8) ![][]const u8 {
     return list.items;
 }
 
-/// `strict` is false only for the single-chunk whole-program slice that may
-/// fall back to the anonymous `data _null_` run — there an unrecognized
-/// statement keeps the fallback (which errors on its own terms). Everywhere
-/// else (flushed step boundaries, CALL EXECUTE fragments, later chunks) an
-/// unrecognized open-code statement becomes a loud `bad` seg even when the
-/// slice held no real segment.
-fn segments(a: std.mem.Allocator, toks: []const Token, strict: bool, diags: *sas.diag.Diagnostics) ![]Seg {
+/// Every unrecognized open-code statement becomes a loud `bad` seg, also in a
+/// slice that holds no real segment (BUG-opencodeinvalid).
+fn segments(a: std.mem.Allocator, toks: []const Token, diags: *sas.diag.Diagnostics) ![]Seg {
     var list: std.ArrayList(Seg) = .empty;
-    var unknown: ?usize = null; // first unrecognized open-code statement start
+    var unknown: std.ArrayList(usize) = .empty; // unrecognized open-code statement starts
     // D-022 (GH#83 part 2): inert-skipped statements whose form IS observable
     // in batch (DM's FILE/OUT log redirection) — spans collected during the
     // scan, noted at the end (see there).
@@ -1463,11 +1458,12 @@ fn segments(a: std.mem.Allocator, toks: []const Token, strict: bool, diags: *sas
             try list.append(a, .{ .start = i, .end = eend, .global = false, .endsas = true });
             break;
         } else {
-            if (unknown == null) unknown = i;
+            // SAS 9.4 reports each statement (ERROR 180-322 per statement).
+            try unknown.append(a, i);
             i += 1;
         }
     }
-    if (unknown) |u| if (strict or list.items.len > 0) {
+    for (unknown.items) |u| {
         var j = u;
         while (j < toks.len and toks[j].tag != .semicolon) j += 1;
         const uend = if (j < toks.len) j + 1 else j;
@@ -1479,19 +1475,14 @@ fn segments(a: std.mem.Allocator, toks: []const Token, strict: bool, diags: *sas
             }
         }
         try list.insert(a, at, .{ .start = u, .end = uend, .global = false, .bad = true });
-    };
+    }
     // D-022 (BUG-xstmtopencodesplit, GH#83 part 2): the inert skip stays silent
     // for everything a batch run cannot observe — but DM's FILE/OUT log
     // redirection IS observable (a downstream log check reads a file nobody
     // wrote), so it NOTEs, exactly like the mid-step parser arm; the SAME
     // emitter, and the SAME whole-word predicate (`dm 'log;clear;output;clear'`
-    // stays silent). Emitted HERE, at the end, and only when this slice produced
-    // real segments (or strict mode, where there is no fallback): a slice that
-    // is ONLY inert statements falls back to the anonymous `data _null_` run in
-    // runExpanded, whose parser arm notes the very same statement — emitting
-    // here too would double the NOTE.
-    if (strict or list.items.len > 0)
-        for (inert.items) |s| try sas.parser.noteUnexecuted(diags, toks[s.start..s.end]);
+    // stays silent). Emitted here, once per statement.
+    for (inert.items) |s| try sas.parser.noteUnexecuted(diags, toks[s.start..s.end]);
     return list.items;
 }
 
@@ -7218,7 +7209,7 @@ test "NOTE-chunkrelativelineno: diagnostics after the first top-level run; repor
     const log = try diags.render();
     try std.testing.expect(diags.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, log, "expanded") == null); // no macro, no marker
-    try std.testing.expect(std.mem.indexOf(u8, log, "ERROR(L8): statement zzzq") != null); // absolute, not L6/L1
+    try std.testing.expect(std.mem.indexOf(u8, log, "ERROR(L8): Statement is not valid or it is used out of proper order: zzzq") != null); // absolute, not L6/L1
     try std.testing.expect(std.mem.indexOf(u8, out.items, "1") != null); // the pre-error PRINT still ran
 }
 
@@ -7684,18 +7675,29 @@ test "BUG-opencodestmtswallow: unknown open-code statements fail LOUD naming the
             "options nodate;\ntitle 't';\ndata d; x=1; run;\nrun;\nquit;\nproc print data=d noobs; run;\n",
         "t\nx\n\n1\n",
     );
-    // ── the anonymous whole-program open-code fallback is unchanged.
-    try expectRun("x=5; put x=;\n", "x=5\n");
+    // ── BUG-opencodeinvalid: a program with no step is not run as an
+    //    anonymous `data _null_` step — each DATA-step statement is an ERROR
+    //    (SAS 9.4 ERROR 180-322), and nothing executes.
+    try expectRun("x=5; put x=;\n", "");
 
     const Case = struct { src: []const u8, msg: []const u8 };
     const cases = [_]Case{
         // a typo'd global that used to vanish — the listing was built on the
         // setting that never took effect, at exit 0
-        .{ .src = "titl 'Study 06';\ndata d; x=1; run;\n", .msg = "statement titl is not valid in open code" },
-        .{ .src = "data d; x=1; run;\nlibnam raw '/data';\n", .msg = "statement libnam is not valid in open code" },
-        .{ .src = "data d; x=1; run;\nzzzq 5;\n", .msg = "statement zzzq is not valid in open code" },
+        .{ .src = "titl 'Study 06';\ndata d; x=1; run;\n", .msg = "out of proper order: titl (open code)" },
+        .{ .src = "data d; x=1; run;\nlibnam raw '/data';\n", .msg = "out of proper order: libnam (open code)" },
+        .{ .src = "data d; x=1; run;\nzzzq 5;\n", .msg = "out of proper order: zzzq (open code)" },
         // an open-code assignment between steps is not a statement either
-        .{ .src = "data d; x=1; run;\ny = 2;\n", .msg = "statement y is not valid in open code" },
+        .{ .src = "data d; x=1; run;\ny = 2;\n", .msg = "out of proper order: y (open code)" },
+        // BUG-opencodeinvalid: no step at all, or only macro statements after
+        // it — used to run or vanish at exit 0
+        .{ .src = "cc=0;\n%put next;\n", .msg = "out of proper order: cc (open code)" },
+        .{ .src = "put 'a';\n", .msg = "out of proper order: put (open code)" },
+        .{ .src = "options nodate;\nretain z 1;\n", .msg = "out of proper order: retain (open code)" },
+        .{ .src = "%let v=1;\nlength a $5;\n", .msg = "out of proper order: length (open code)" },
+        .{ .src = "if x then y=1;\n", .msg = "out of proper order: if (open code)" },
+        // every statement is reported, not only the first
+        .{ .src = "x = 1;\nput 'a';\n", .msg = "out of proper order: put (open code)" },
     };
     // ── ENDSAS: an ordinary step boundary that ends the session NORMALLY
     //    (Language Reference: Concepts p.10, p.487; BUG-endsasexit). Everything before it ran and
@@ -7812,7 +7814,7 @@ test "BUG-missingstmtwrongclass: open-code MISSING is a NAMED rc-2 gap (was rc-1
         var out: std.ArrayList(u8) = .empty;
         try interpret(a, &out, &diags, "data d; x=1; run;\nmissing = 5;\n", null);
         try std.testing.expect(diags.hasErrors());
-        try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "statement missing is not valid in open code") != null);
+        try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "out of proper order: missing (open code)") != null);
         try std.testing.expectEqual(@as(u8, 1), testRc(&diags));
     }
 }
@@ -9842,4 +9844,19 @@ test "BUG-putfilemore: the _ERROR_=1 dump wraps at LINESIZE between items" {
             " longname_aaaaaaaa='aaaaaaaaaaaaaaaaaaaa'; longname_bbbbbbbb='bbbbbbbbbbbbbbbbbbbb'; longname_cccccccc='cccccccccccccccccccc';\n _error_=1;\nrun;\n", null);
     const log = try d.render();
     try std.testing.expect(std.mem.indexOf(u8, log, "longname_bbbbbbbb=bbbbbbbbbbbbbbbbbbbb\nlongname_cccccccc=cccccccccccccccccccc _ERROR_=1 _N_=1\n") != null);
+}
+
+test "BUG-opencodeinvalid: an invalid open-code statement is reported before a later %PUT writes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try interpret(a, &out, &diags, "cc=0;\n%put next;\n", null);
+    const r = try diags.render();
+    const err_at = std.mem.indexOf(u8, r, "out of proper order: cc (open code)") orelse return error.TestUnexpectedResult;
+    const put_at = std.mem.indexOf(u8, r, "next") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(err_at < put_at);
+    // A %PUT inside an open DATA step still waits for the step boundary.
+    try expectRun("title 'T';\n%put B;\ndata _null_; x=1; %put mid; put x=; run;\n", "x=1\n");
 }

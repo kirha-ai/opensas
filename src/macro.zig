@@ -1329,6 +1329,21 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             while (e < src.len and src[e] != ';') e += 1;
             i = if (e < src.len) e + 1 else e;
         } else if (c == '%' and i + 1 < src.len and isNameStart(src[i + 1])) {
+            // BUG-opencodeinvalid: SAS runs open-code statements as it reads
+            // them, so a statement before a %PUT is handled (a TITLE takes
+            // effect, an invalid statement logs ERROR 180-322) before the %PUT
+            // writes. Hand complete open-code statements over first; text that
+            // opens a DATA/PROC step waits for its boundary as before.
+            // ponytail: only a %PUT written here; one inside a called macro
+            // still writes before the statements that precede the call.
+            if (st.exec_fn != null and !in_dq and stmtKw(src, i + 1, "put") and
+                stmtBoundary(out.items) and openCodeOnly(out.items))
+            {
+                try traceGenerated(st, out);
+                try st.exec_fn.?(st.exec_ctx.?, try unmaskTriggers(st.a, out.items));
+                out.clearRetainingCapacity();
+                st.mprint_cursor = 0;
+            }
             const mark = out.items.len;
             const check = quoteCheckApplies(st, in_dq) and resultFnAt(src, i);
             const saved_dq = st.dq_outer;
@@ -1598,6 +1613,39 @@ fn stmtBoundary(emitted: []const u8) bool {
         }
     }
     return true; // start of the buffer
+}
+
+/// True when `text` holds at least one statement and none of its statements
+/// opens a DATA or PROC step (`data=` / `proc=` assignments do not).
+fn openCodeOnly(text: []const u8) bool {
+    var any = false;
+    var at_start = true;
+    var k: usize = 0;
+    while (k < text.len) {
+        const c = text[k];
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
+            k += 1;
+            continue;
+        }
+        if (c == '/' and k + 1 < text.len and text[k + 1] == '*') {
+            const close = std.mem.indexOfPos(u8, text, k + 2, "*/") orelse return false;
+            k = close + 2;
+            continue;
+        }
+        if (at_start and (stmtKw(text, k, "data") or stmtKw(text, k, "proc"))) {
+            const nx = skipWs(text, k + 4);
+            if (nx >= text.len or text[nx] != '=') return false;
+        }
+        any = true;
+        at_start = false;
+        if (c == '\'' or c == '"') {
+            k = (std.mem.indexOfScalarPos(u8, text, k + 1, c) orelse return false) + 1;
+            continue;
+        }
+        if (c == ';') at_start = true;
+        k += 1;
+    }
+    return any;
 }
 
 /// `src[i..]` begins with keyword `word` (case-insensitive) not followed by a
