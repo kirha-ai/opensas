@@ -1,32 +1,32 @@
 grp=A
 
-Obs   grp   x
+Obs   x
 
-  1   A     1
+  1   1
 
 grp=a
 
-Obs   grp   x
+Obs   x
 
-  2   a     5
+  2   5
 
 grp=b
 
-Obs   grp   x
+Obs   x
 
-  3   b     2
+  3   2
 
 grp=B
 
-Obs   grp   x
+Obs   x
 
-  4   B     3
+  4   3
 
 grp=c
 
-Obs   grp   x
+Obs   x
 
-  5   c     4
+  5   4
 
 -------------------------------------------------------------- grp=A ---------------------------------------------------------------
 

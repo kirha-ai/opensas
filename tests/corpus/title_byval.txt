@@ -1,18 +1,18 @@
 Group: A
 Var: Treatment Group | first=A
-g=A
+Treatment Group=A
 
-Obs   g   x
+Obs   x
 
-  1   A   1
-  2   A   2
+  1   1
+  2   2
 End of A
 
 Group: B
 Var: Treatment Group | first=B
-g=B
+Treatment Group=B
 
-Obs   g   x
+Obs   x
 
-  3   B   3
+  3   3
 End of B
