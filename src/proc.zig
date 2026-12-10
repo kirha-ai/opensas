@@ -12886,6 +12886,7 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
         const prefix = std.mem.trimEnd(u8, cellStr(row, i_prefix), " ");
         const mult = cellNum(row, i_mult) orelse 0;
         if (is_picture) {
+            try checkPictureSelectors(diags, line_no, e.label);
             e.prefix = try arena.dupe(u8, prefix);
             e.mult = mult; // 0 → the template's implicit multiplier
         } else if (prefix.len > 0 or mult != 0)
@@ -12929,6 +12930,16 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
         }
         try cats.append(arena, uf);
     }
+}
+
+/// SAS 9.4 rejects a PICTURE template with more than 16 digit selectors
+/// ("ERROR: Number of digit selectors (23) cannot exceed 16.").
+fn checkPictureSelectors(diags: *diag.Diagnostics, line_no: usize, tmpl: []const u8) diag.Error!void {
+    var n: usize = 0;
+    for (tmpl) |c| if (c >= '0' and c <= '9') {
+        n += 1;
+    };
+    if (n > 16) return diags.fail(error.ParseError, line_no, "PROC FORMAT: Number of digit selectors ({d}) cannot exceed 16", .{n});
 }
 
 /// A control-dataset numeric cell, null for a missing value or column (a
@@ -13056,6 +13067,7 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
             e.label = toks[i].text;
             i += 1;
         } else return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: PICTURE range requires ='template'", .{});
+        try checkPictureSelectors(diags, toks[i -| 1].line, e.label);
         if (std.mem.indexOfScalar(u8, e.label, '%')) |p| {
             if (p + 1 < e.label.len and std.ascii.isAlphabetic(e.label[p + 1]))
                 // A `%x` template is valid SAS either way (a DATATYPE= directive,

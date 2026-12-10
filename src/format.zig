@@ -90,7 +90,7 @@ pub fn userFmtLongest(uf: UserFmt) ?usize {
             const sp = parseSpec(e.label);
             if (sp.w != 0) break :blk sp.w;
             break :blk builtinDefaultWidth(sp, null, false) orelse return null;
-        } else e.label.len + if (uf.is_picture) e.prefix.len else 0;
+        } else if (uf.is_picture) pictureEntryWidth(e) else e.label.len;
         w = @max(w, n);
     }
     return w;
@@ -421,7 +421,7 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
         if (uf.default_w != 0) return uf.default_w; // CNTLIN= DEFAULT
         var w: usize = 1;
         for (uf.entries) |e| {
-            const n = if (e.nested) parseSpec(e.label).w else e.label.len + if (uf.is_picture) e.prefix.len else 0;
+            const n = if (e.nested) parseSpec(e.label).w else if (uf.is_picture) pictureEntryWidth(e) else e.label.len;
             if (e.nested and n == 0) return null;
             w = @max(w, n);
         }
@@ -551,16 +551,34 @@ fn dateDefaultWidth(name: []const u8) usize {
 /// If `spec` names an installed PICTURE format whose range matches `v`, return the
 /// matching entry (its `.label` is the digit template + PREFIX/MULT). Null otherwise
 /// — a named-but-unmatched picture falls through to a raw render (isUserFmtName).
-fn pictureEntryFor(v: Value, spec: Spec) ?UserFmtEntry {
+const PicHit = struct { e: UserFmtEntry, default_w: usize };
+fn pictureEntryFor(v: Value, spec: Spec) ?PicHit {
     if (user_catalog.len == 0 or spec.name.len == 0) return null;
     for (user_catalog, 0..) |uf, i| {
         if (!uf.is_picture or !eqi(uf.name, spec.name)) continue;
         if (std.math.isNan(valToNum(v))) return null;
-        if (numEntryFor(uf, i, v)) |e| return e; // same fuzzed lookup as VALUE
-        for (uf.entries) |e| if (e.is_other) return e;
+        const dw = pictureFmtWidth(uf);
+        if (numEntryFor(uf, i, v)) |e| return .{ .e = e, .default_w = dw }; // same fuzzed lookup as VALUE
+        for (uf.entries) |e| if (e.is_other) return .{ .e = e, .default_w = dw };
         return null;
     }
     return null;
+}
+
+/// The width one PICTURE range contributes to its format's DEFAULT: the
+/// template length, plus the PREFIX length only when the prefix is longer
+/// than 2 characters (SAS 9.4: '00009' with prefix '$' → 5, '0009' with
+/// prefix 'AB' → 4, '0009' with prefix 'ABC' → 7, '9' with prefix 'AB' → 1).
+pub fn pictureEntryWidth(e: UserFmtEntry) usize {
+    return e.label.len + if (e.prefix.len > 2) e.prefix.len else 0;
+}
+
+/// A PICTURE format's DEFAULT width: the widest of its ranges (at least 1).
+fn pictureFmtWidth(uf: UserFmt) usize {
+    if (uf.default_w != 0) return uf.default_w;
+    var w: usize = 1;
+    for (uf.entries) |e| w = @max(w, pictureEntryWidth(e));
+    return w;
 }
 
 /// A PICTURE template's implicit MULT= (no explicit one): 10^(digit selectors
@@ -574,19 +592,23 @@ pub fn pictureDefaultMult(tmpl: []const u8) f64 {
     return m;
 }
 
-/// Render a numeric PICTURE. Digit selectors ('0'–'9') consume the value's decimal
-/// digits right-to-left; a leading position with no digit prints a blank under a `0`
-/// selector (leading zeros SUPPRESSED) and '0' under a nonzero selector (zero-fill)
-/// — SAS 9.4 semantics: "nines print zeros, zeros suppress" (BUG-picturedigitsel).
-/// Non-selector chars are message/literal chars. In the leading SUPPRESSED
-/// region of a `0`-selector template (before the first significant digit),
-/// message chars print as blanks and PREFIX= hugs the first significant digit
-/// (BUG-picturesep); once significant digits start, message chars print verbatim.
+/// Render a numeric PICTURE into a field of width `w` (the format width, or
+/// the format's DEFAULT when the reference has none). Digit selectors
+/// ('0'–'9') take the value's decimal digits right-to-left; a selector left
+/// without a digit is a forced '0' under a nonzero selector and empty under
+/// '0' ("nines print zeros, zeros suppress", BUG-picturedigitsel). The
+/// significant part starts at the leftmost position holding a digit (real or
+/// forced); every template character left of it — message characters
+/// included — is dropped (BUG-picturesep). SAS 9.4 then builds PREFIX +
+/// significant part and right-aligns it in the field: shorter pads with
+/// blanks on the left, longer keeps its RIGHTMOST `w` characters (the prefix
+/// truncates first, then high digits) — BUG-pictureprefix: '009.9%' with
+/// prefix '-' at width 7 renders 500 as " -50.0%". No significant digit at
+/// all (0 under an all-'0' template) is an all-blank field, prefix included.
 /// MULT scales the value first.
 /// ponytail: magnitude only (SAS default drops the sign on plain pictures); a
-/// value wider than the template drops its high digits. Add sign/fill
-/// options when a program needs them.
-fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry) Error![]const u8 {
+/// value wider than the template drops its high digits, as SAS does.
+fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry, w: usize, name: []const u8) Error![]const u8 {
     // MULT= scales the value before picturing. SAS default: if the picture has a
     // decimal point and no explicit MULT=, the multiplier is 10^(digit selectors
     // after the '.') so the fractional part fills the trailing selectors
@@ -601,31 +623,34 @@ fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry) Error![]cons
     // magnitude is already non-negative — matches SAS half-up rounding.
     const scaled0 = @abs(x) * mult;
     const scaled = if (e.round) @round(scaled0) else scaled0;
-    // Guard the @intFromFloat: a scaled magnitude ≥ 2^64 (or inf) traps the
-    // cast (BUG-pictureoverflowpanic, QA fuzz tick158). Per SAS a value that
-    // cannot fit the picture fills the field with asterisks, like any numeric
-    // format that cannot represent the value. `!(scaled < 2^64)` also catches
-    // NaN. In-range values are unchanged.
-    if (!(scaled < 18446744073709551616.0)) {
-        const out = try arena.alloc(u8, e.prefix.len + e.label.len);
+    const out = try arena.alloc(u8, w);
+    // A scaled magnitude of 1E16 or more (17+ digits, past the 16-selector
+    // maximum) is written by SAS 9.4 in an E-notation form threaded through
+    // the selectors ('99999' → "01E16", "92E17"), not as digits. That form is
+    // not implemented: fail loud and fill the field with asterisks — never
+    // the digit-truncated zeros a plain render would give. Also guards the
+    // @intFromFloat below (≥ 2^64 traps, BUG-pictureoverflowpanic); `!(… <
+    // 1e16)` catches NaN too.
+    if (!(scaled < 1e16)) {
+        reportPictureLarge(name);
         @memset(out, '*');
         return out;
     }
-    const n: u64 = @intFromFloat(scaled);
-    var digbuf: [24]u8 = undefined;
-    const digs = std.fmt.bufPrint(&digbuf, "{d}", .{n}) catch unreachable;
     const tmpl = e.label;
-    // SAS requires one selector digit per picture; a NONZERO selector zero-FILLs
-    // (never suppressed) and keeps the old path: prefix at field start, message
-    // chars verbatim (`$000,042`). Only all-`0` templates take the suppression
-    // logic below (BUG-picturesep).
-    var zero_fill = false;
-    for (tmpl) |c| if (c >= '1' and c <= '9') {
-        zero_fill = true;
-        break;
+    // Digits beyond the selector count are dropped BEFORE picturing, so the
+    // kept low digits suppress like any value ('009.99' on 1E11 → " $0.00").
+    var nsel: usize = 0;
+    for (tmpl) |c| if (c >= '0' and c <= '9') {
+        nsel += 1;
     };
-    const out = try arena.alloc(u8, e.prefix.len + tmpl.len);
-    const body = out[e.prefix.len..];
+    var n: u64 = @intFromFloat(scaled);
+    if (nsel < 20) n %= std.math.pow(u64, 10, nsel);
+    var digbuf: [24]u8 = undefined;
+    // A zero value has NO significant digits: '0' selectors stay empty (an
+    // all-'0' template renders a blank field) and only nonzero selectors
+    // force zeros.
+    const digs = if (n == 0) "" else std.fmt.bufPrint(&digbuf, "{d}", .{n}) catch unreachable;
+    const body = try arena.alloc(u8, tmpl.len);
     var di = digs.len;
     var ti = tmpl.len;
     var sig_start: usize = tmpl.len;
@@ -637,19 +662,27 @@ fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry) Error![]cons
                 di -= 1;
                 body[ti] = digs[di];
                 sig_start = ti;
-            } else body[ti] = if (c == '0') ' ' else '0';
+            } else if (c != '0') {
+                body[ti] = '0'; // a nonzero selector forces a zero
+                sig_start = ti;
+            } else body[ti] = ' ';
         } else body[ti] = c;
     }
-    if (!zero_fill and sig_start < tmpl.len) {
-        // Leading suppressed region: blank the message chars too, and slide
-        // PREFIX= up against the first significant digit. The significant tail
-        // body[sig_start..] already sits at out[sig_start + prefix.len..], so
-        // only the blanks + prefix need writing.
-        @memset(out[0..sig_start], ' ');
-        @memcpy(out[sig_start .. sig_start + e.prefix.len], e.prefix);
-        return out;
+    @memset(out, ' ');
+    if (sig_start == tmpl.len) return out; // nothing significant: blank field
+    const sig = body[sig_start..];
+    // Right-align PREFIX + significant part, keeping its rightmost w chars.
+    var o = w;
+    var k = sig.len;
+    while (k > 0 and o > 0) : (k -= 1) {
+        o -= 1;
+        out[o] = sig[k - 1];
     }
-    @memcpy(out[0..e.prefix.len], e.prefix);
+    k = e.prefix.len;
+    while (k > 0 and o > 0) : (k -= 1) {
+        o -= 1;
+        out[o] = e.prefix[k - 1];
+    }
     return out;
 }
 
@@ -1767,6 +1800,19 @@ fn reportNumFmtOnChar(spec_text: []const u8) void {
     }
 }
 
+/// A PICTURE applied to a value whose scaled magnitude is 1E16 or more — SAS
+/// writes an E-notation form opensas does not implement (a gap, rc 2).
+fn reportPictureLarge(name: []const u8) void {
+    if (g_nofmterr) return;
+    g_fmt_error = true;
+    diag.markGap();
+    if (@import("builtin").is_test) {
+        g_test_last_err = std.fmt.bufPrint(&g_test_err_buf, "PICTURE format {s}: a value scaled to 1E16 or more is not supported.", .{name}) catch "picture-large";
+    } else {
+        std.debug.print("ERROR: PICTURE format {s}: a value scaled to 1E16 or more is not supported.\n", .{name});
+    }
+}
+
 /// A nested-format label chain (`=[fmtname]`) looped back on itself — SAS:
 /// "ERROR: Format reference is circular". Same loud-then-fallback pattern (and
 /// TEST-quietnoise capture) as reportUnknownFormat.
@@ -1942,7 +1988,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // A user-defined PICTURE format renders the value through its digit template
     // (PICTURE-format). Checked before VALUE lookup so a picture's template is
     // never mistaken for a literal label.
-    if (pictureEntryFor(v, spec)) |e| return renderPicture(arena, valToNum(v), e);
+    if (pictureEntryFor(v, spec)) |hit| return renderPicture(arena, valToNum(v), hit.e, if (spec.w == 0) hit.default_w else spec.w, spec.name);
     // A user-defined VALUE format wins over every built-in: `put(x, sexf.)` shows
     // the decoded label (BUG-userformat).
     if (lookupUserFmt(v, spec)) |e| {
@@ -6640,6 +6686,48 @@ test "PICTURE digit selectors: `0` suppresses leading zeros, nonzero zero-fills 
     try t.expectEqualStrings(" 700", try apply(a, .{ .num = 700 }, "pz."));
     try t.expectEqualStrings("0007", try apply(a, .{ .num = 7 }, "pn."));
     try t.expectEqualStrings("0700", try apply(a, .{ .num = 700 }, "pn."));
+}
+
+test "PICTURE prefix hugs the first significant digit and right-aligns in the width (BUG-pictureprefix)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // SAS 9.4 runs: '009.9%' prefix '-' mult=1000 with a width-7 sibling range
+    // → -0.5 renders " -50.0%" (was "- 50.0%"); '099,999' prefix '$' → 5 is
+    // "$00,005"; '0009' prefix 'USD ' at width 6 → "D 1234" (prefix cut);
+    // 0 under '000,000' is blank; '009.99' drops digits past its selectors
+    // before suppressing (1E9×100 → " $0.00").
+    const pct = [_]UserFmtEntry{
+        .{ .lo = -std.math.inf(f64), .hi = 0, .hi_excl = true, .label = "009.9%", .prefix = "-", .mult = 1000 },
+        .{ .lo = 0, .hi = std.math.inf(f64), .label = "009.99%" },
+    };
+    const cp = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "099,999", .prefix = "$" }};
+    const usd = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "0009", .prefix = "USD " }};
+    const z = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "000,000", .prefix = "$" }};
+    const dp = [_]UserFmtEntry{.{ .lo = -1e300, .hi = 1e300, .label = "009.99", .prefix = "$" }};
+    const cat = [_]UserFmt{
+        .{ .name = "pct", .is_char = false, .is_picture = true, .entries = &pct },
+        .{ .name = "cpic", .is_char = false, .is_picture = true, .entries = &cp },
+        .{ .name = "usd", .is_char = false, .is_picture = true, .entries = &usd },
+        .{ .name = "z", .is_char = false, .is_picture = true, .entries = &z },
+        .{ .name = "dpic", .is_char = false, .is_picture = true, .entries = &dp },
+    };
+    setUserFormats(&cat);
+    defer clearUserFormats();
+    try t.expectEqualStrings(" -50.0%", try apply(a, .{ .num = -0.5 }, "pct."));
+    try t.expectEqualStrings("   -50.0%", try apply(a, .{ .num = -0.5 }, "pct9."));
+    try t.expectEqualStrings("$00,005", try apply(a, .{ .num = 5 }, "cpic."));
+    try t.expectEqualStrings("   USD 5", try apply(a, .{ .num = 5 }, "usd.")); // DEFAULT 4+4: prefix > 2 chars
+    try t.expectEqualStrings("D 1234", try apply(a, .{ .num = 1234 }, "usd6."));
+    try t.expectEqualStrings("       ", try apply(a, .{ .num = 0 }, "z."));
+    try t.expectEqualStrings(" $0.00", try apply(a, .{ .num = 1e9 }, "dpic."));
+    // 1E16 or more after MULT: SAS's E-notation form is a loud gap, asterisks.
+    g_fmt_error = false;
+    try t.expectEqualStrings("******", try apply(a, .{ .num = 1e15 }, "dpic."));
+    try t.expect(formatErrored());
+    g_fmt_error = false;
+    diag.resetGap();
 }
 
 test "format/informat width beyond the SAS cap fails loud + clamps (BUG-fmtwidthunbounded)" {
