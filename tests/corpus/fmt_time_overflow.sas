@@ -1,6 +1,7 @@
 /* BUG-fmttimeoverflow: TIME shows cumulative hours, so >=100h times render
    3-digit hh wider than the pad width — must not panic. Negative is
-   SAS-defined (leading minus). */
+   SAS-defined (leading minus). SAS 9.4 M9 run (GAP-meansleft): hh:mm:ss
+   that does not fit the field drops to hh:mm (`  100:00` under TIME8.). */
 data _null_;
   t100 = '100:00:00't;
   t99  = 359999;

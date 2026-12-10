@@ -1,4 +1,8 @@
-/* NOTE-todnarrowwidth: TODw.d at NON-default widths (2..20, and .d). Filed as
+/* SAS 9.4 M9 runs (GAP-meansleft) override three rows of the doc reading
+   below: the leading zero is written only when the padded form fits (`3:15`
+   under TOD4., `3:15:00` under TOD7.), and the fraction takes the room left
+   after hh:mm:ss. (`17:45:23.0` under TOD10.2).
+   NOTE-todnarrowwidth: TODw.d at NON-default widths (2..20, and .d). Filed as
    "TOD4./TOD7./TOD10.2 drop a component" — probed against SAS 9.4 Formats and
    Informats: Reference (TODw.d, printed p.483-485, pdf 496-498 of
    the Formats and Informats reference). Result: NO divergence found, current
