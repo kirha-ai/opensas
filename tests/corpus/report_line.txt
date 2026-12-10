@@ -1,12 +1,11 @@
-reg  prod    units    revenue
-
-E    A           3         30
-     B           3         30
-E                6         60
+  reg       prod          units    revenue
+  E         A                 3         30
+            B                 3         30
+  E                           6         60
   region total units= revenue=
-W    A           4         40
-     B           5         50
-W                9         90
+  W         A                 4         40
+            B                 5         50
+  W                           9         90
   region total units= revenue=
-                15        150
+                             15        150
   GRAND revenue

@@ -1,4 +1,3 @@
-Dept    Average
-
-A           200
-B           600
+  Dept        Average
+  A               200
+  B               600

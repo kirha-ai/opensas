@@ -1,6 +1,5 @@
-site  kind           qty
-
-N1    Bolt             4
-N2    Nut              9
-N3    Pin              2
-      Grand total     15
+  site  kind                qty
+  N1    Bolt                  4
+  N2    Nut                   9
+  N3    Pin                   2
+        Grand total          15

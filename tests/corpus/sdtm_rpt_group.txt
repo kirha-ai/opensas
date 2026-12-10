@@ -1,4 +1,3 @@
-ARM        EXDOSE
-
-DRUG          150
-PLACEBO        25
+  ARM          EXDOSE
+  DRUG            150
+  PLACEBO          25

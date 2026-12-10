@@ -1,15 +1,12 @@
-g     v
-
-C    11
-B     9
-A     1
-g     v
-
-A     1
-C    11
-B     9
-g
-
-A
-B
-C
+  g                 v
+  C                11
+  B                 9
+  A                 1
+  g                 v
+  A                 1
+  C                11
+  B                 9
+  g
+  A
+  B
+  C

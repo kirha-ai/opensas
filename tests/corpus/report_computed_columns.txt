@@ -1,43 +1,32 @@
-grp    val    tot
-
-a        1      .
-a        2      .
-b        3      .
-  tot    val
-
-    7      6
-  val    tot
-
-    6      7
-  val    tot
-
-    6      7
-  val     w    tot
-
-    6    60      .
-  val     w    tot
-
-    2    60      .
-grp    val    tot
-
-a        1      .
-a        2      .
-b        3      .
-  val    tot2    tot
-
-    6       1      .
-grp    val    tot
-
-a        3      .
-a        3      5
-b        3      .
-b        3      5
-grp    val    tot
-
-a        3      .
-b        3      .
-         6      5
-grp    val
-
-a        3
-b        3
+  grp         val        tot
+  a             1          .
+  a             2          .
+  b             3          .
+        tot        val
+          7          6
+        val        tot
+          6          7
+        val        tot
+          6          7
+        val          w        tot
+          6         60          .
+        val          w        tot
+          2         60          .
+  grp         val        tot
+  a             1          .
+  a             2          .
+  b             3          .
+        val       tot2        tot
+          6          1          .
+  grp         val        tot
+  a             3          .
+  a             3          5
+  b             3          .
+  b             3          5
+  grp         val        tot
+  a             3          .
+  b             3          .
+                6          5
+  grp         val
+  a             3
+  b             3

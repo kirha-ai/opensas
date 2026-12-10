@@ -1,40 +1,32 @@
-grp    nosuch    val
-
-A           .      1
-A           .      2
-B           .      3
-grp    status    val
-
-A           .      1
-A           .      2
-B           .      3
-grp    val
-
-A        .
-A        .
-B        .
-  val    nosuch    status
-
-    6         .        60
-grp    Lab    val
-
-A        .      1
-A        .      2
-B        .      3
-grp    nosuch    val
-
-A           .      3
-B           .      3
-grp    val    nosuch
-
-A        1         .
-         2         .
-A        3         .
-B        3         .
-B        3         .
-         6         .
-grp    val
-
-A        1
-A        2
-B        3
+  grp      nosuch        val
+  A             .          1
+  A             .          2
+  B             .          3
+  grp      status        val
+  A             .          1
+  A             .          2
+  B             .          3
+  grp         val
+  A             .
+  A             .
+  B             .
+        val     nosuch     status
+          6          .         60
+  grp         Lab        val
+  A             .          1
+  A             .          2
+  B             .          3
+  grp      nosuch        val
+  A             .          3
+  B             .          3
+  grp         val     nosuch
+  A             1          .
+                2          .
+  A             3          .
+  B             3          .
+  B             3          .
+                6          .
+  grp         val
+  A             1
+  A             2
+  B             3

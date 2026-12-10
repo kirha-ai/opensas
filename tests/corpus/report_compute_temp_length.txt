@@ -1,6 +1,6 @@
-grp    pts  label
-
-a       10  He
-        30  Hi
-         5  He
-        40  Hi
+  gr
+  p         pts  label
+  a          10  He
+             30  Hi
+              5  He
+             40  Hi
