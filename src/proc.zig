@@ -1388,9 +1388,8 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         if (tkKw(toks[i], "run")) break;
         if (tkKw(toks[i], "var")) {
             i += 1;
-            // A repeated VAR statement REPLACES the prior list — SAS last-wins
-            // (BUG-meansstmtreplace); the old append kept both → extra analysis vars.
-            vars.clearRetainingCapacity();
+            // Repeated VAR statements add up (SAS 9.4 run: `var x; var y;`
+            // lists x and y).
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 // STAT-NAMERANGE-001: `var a--b;` — a `\x03first\x00last\x00kind`
                 // marker expandVarPrefixes resolves in data set order.
@@ -1402,11 +1401,12 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                 if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &vars); // GAP-varcolonprefix-procs: keep `pfx:`
             }
         } else if (tkKw(toks[i], "by")) {
-            bys.clearRetainingCapacity(); // repeated BY replaces (BUG-meansstmtreplace)
+            bys.clearRetainingCapacity(); // a repeated BY replaces (SAS run: `by g; by h;` checks only h)
             try parseProcBy(arena, diags, toks, &i, &bys);
         } else if (tkKw(toks[i], "class")) {
             i += 1;
-            classes.clearRetainingCapacity(); // repeated CLASS replaces (BUG-meansstmtreplace)
+            // Repeated CLASS statements add up (SAS run: `class g; class h;`
+            // crosses g and h).
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (toks[i].tag == .slash) {
                     // `class v / missing …` — the MISSING option re-includes the
