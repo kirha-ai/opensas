@@ -150,7 +150,12 @@ fn isMnemonic(w: []const u8) bool {
 /// `sq_open`: `&`/`%` inside a paired '…' are left unmasked (the %NRSTR rule:
 /// `%nrstr('&t')` masks the quotes' content no further than the quotes do, so
 /// the reference resolves once the value lands in a "…" string).
-fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool, comptime sq_open: bool) Error![]const u8 {
+/// `all_quotes`: every quotation mark is masked, paired or not — the %BQUOTE,
+/// %NRBQUOTE, %SUPERQ and Q-function rule (SAS 9.4: `x=%bquote('abc');` is
+/// ERROR 386-185/200-322, while `x=%str('abc');` and `x=%nrquote('abc');`
+/// assign abc). A masked quote is data: it is a character inside a "…" string
+/// of the program and an unrecognized symbol outside one (unmaskProgram).
+fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool, comptime sq_open: bool, comptime all_quotes: bool) Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var changed = false;
     var pair_end: ?usize = null; // the closing quote of the pair being read
@@ -159,7 +164,9 @@ fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool, comp
     while (i < s.len) {
         const c = s[i];
         var lone: ?u8 = null;
-        if (c == '\'' or c == '"') {
+        if (all_quotes and (c == '\'' or c == '"')) {
+            lone = if (c == '"') mask_dquote else mask_squote;
+        } else if (c == '\'' or c == '"') {
             if (pair_end) |e| {
                 if (i == e) {
                     pair_end = null;
@@ -219,22 +226,34 @@ fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool, comp
     return if (changed) out.items else s;
 }
 
-/// Replace every real '&'/'%' plus all of group A with sentinels (borrowed
-/// slice back if none) — the NR-fn / %superq / Q-form-result rule.
+/// Replace every real '&'/'%', every quotation mark and all of group A with
+/// sentinels (borrowed slice back if none) — the %NRBQUOTE / %SUPERQ /
+/// Q-form-result rule.
 fn maskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, true, false);
+    return maskQuoted(a, s, true, false, true);
 }
 
-/// The %NRSTR form of maskTriggers: triggers inside a paired '…' stay live.
+/// %NRQUOTE: triggers and group A masked, but paired quotes stay quotes.
+fn maskNrquote(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    return maskQuoted(a, s, true, false, false);
+}
+
+/// The %NRSTR form of maskTriggers: triggers inside a paired '…' stay live,
+/// paired quotes stay quotes.
 fn maskNrstr(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, true, true);
+    return maskQuoted(a, s, true, true, false);
+}
+
+/// %BQUOTE: group A and every quotation mark; `&`/`%` were resolved.
+fn maskBquote(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    return maskQuoted(a, s, false, false, true);
 }
 
 /// Group A only (BUG-macrogroupamasking): the .resolve quoting fns
 /// (%str/%quote/%bquote) leave `&`/`%` resolved/live but mask group A — the
 /// quoted comma/blank/operator/mnemonic is data, never syntax.
 fn maskGroupA(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, false, false);
+    return maskQuoted(a, s, false, false, false);
 }
 
 /// Render every quoting sentinel back to its literal character(s) for text
@@ -3907,10 +3926,11 @@ fn handleMask(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8),
     st.sq_inert = saved_inert;
     st.quoting_depth -= 1;
     const text = try text_r;
+    const bq = eqi(fname, "bquote") or eqi(fname, "nrbquote");
     try out.appendSlice(st.a, switch (mode) {
-        .resolve => try maskGroupA(st.a, text),
+        .resolve => if (bq) try maskBquote(st.a, text) else try maskGroupA(st.a, text),
         .mask_only => try maskNrstr(st.a, text),
-        .resolve_mask => try maskTriggers(st.a, text),
+        .resolve_mask => if (bq) try maskTriggers(st.a, text) else try maskNrquote(st.a, text),
     });
     return pa.end;
 }
