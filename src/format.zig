@@ -409,7 +409,8 @@ fn userFmtSetDefault(v: Value, spec: Spec) usize {
 /// GAP-charlenunknown: the length SAS 9.4 gives `put(x, fmt.)` with NO width,
 /// for the supported formats; null = not
 /// recorded. A user format: its longest label (a PICTURE: template plus
-/// PREFIX; a nested `[fmt w.]` label: w, unknown without w). `$`, `$CHAR`,
+/// PREFIX; a nested `[fmt w.]` label: w, 40 for a width-less built-in,
+/// unknown for another width-less one). `$`, `$CHAR`,
 /// `$UPCASE`: the source length `src_len` (`$.` is an ERROR in the DATA step);
 /// `$HEX` twice that; `$QUOTE` source + 2 in the DATA step, the source length
 /// in PROC SQL. ponytail: a format whose width-less rendering HERE can be
@@ -423,8 +424,15 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
         if (uf.default_w != 0) return uf.default_w; // CNTLIN= DEFAULT
         var w: usize = 1;
         for (uf.entries) |e| {
-            const n = if (e.nested) parseSpec(e.label).w else if (uf.is_picture) pictureEntryWidth(e) else e.label.len;
-            if (e.nested and n == 0) return null;
+            var n = if (e.nested) parseSpec(e.label).w else if (uf.is_picture) pictureEntryWidth(e) else e.label.len;
+            if (e.nested and n == 0) {
+                // A width-less nested built-in (`[best.]`, `[date.]`,
+                // `[comma.]`) makes the format 40 long (SAS 9.4 M9:
+                // lengthc(put(1, f.)) is 40, also beside a shorter label).
+                const sp = parseSpec(e.label);
+                if (builtinDefaultWidth(sp, null, false) == null and numFmtDefaultWD(sp.name) == null) return null;
+                n = 40;
+            }
             w = @max(w, n);
         }
         return w;
@@ -1949,8 +1957,7 @@ fn invalidNumeric(field: []const u8) Value {
 /// pattern (BUG-unknownfmtsilent). `options nofmterr` suppresses it, like the
 /// other format errors.
 fn checkWidth(spec_text: []const u8, spec: Spec) usize {
-    // WORDS is a text-producing numeric format: SAS renders it at any width.
-    const cap: usize = if (spec.is_char or eqi(spec.name, "words")) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else if (eqi(spec.name, "weekdate") or eqi(spec.name, "weekdatx") or eqi(spec.name, "dtwkdatx")) 37 else if (eqi(spec.name, "dateampm")) 40 else if (eqi(spec.name, "nldate")) 200 else 32;
+    const cap = widthCap(spec);
     if (spec.w <= cap) return spec.w;
     if (!g_nofmterr) {
         g_fmt_error = true;
@@ -1961,6 +1968,34 @@ fn checkWidth(spec_text: []const u8, spec: Spec) usize {
         }
     }
     return cap;
+}
+
+/// The largest width SAS accepts for a format.
+fn widthCap(spec: Spec) usize {
+    // WORDS is a text-producing numeric format: SAS renders it at any width.
+    return if (spec.is_char or eqi(spec.name, "words")) 32767 else if (eqi(spec.name, "e8601dz") or eqi(spec.name, "b8601dz")) 35 else if (eqi(spec.name, "weekdate") or eqi(spec.name, "weekdatx") or eqi(spec.name, "dtwkdatx")) 37 else if (eqi(spec.name, "dateampm")) 40 else if (eqi(spec.name, "nldate")) 200 else 32;
+}
+
+/// The compile-time half of checkWidth + numWidthRange: the ERROR text for a
+/// format spec whose explicit width SAS rejects when it compiles the step
+/// (`percent3.`, `hour1.`, `33.2`: ERROR 29-185, the step does not run), or
+/// null. No side effect. A user format of that name, a name the dictionary
+/// does not list, a width-less spec and `options nofmterr` pass. The per-renderer ranges stay run-time checks.
+pub fn staticWidthError(arena: std.mem.Allocator, spec_text: []const u8) Error!?[]const u8 {
+    if (g_nofmterr) return null;
+    const spec = parseSpec(spec_text);
+    if (spec.w == 0) return null;
+    for (user_catalog) |uf| if (eqi(uf.name, spec.name)) return null;
+    // an unknown name is reported where it is used, not here
+    if (spec.name.len > 0 and !isDocumentedFormat(spec.name, spec.is_char)) return null;
+    const cap = widthCap(spec);
+    if (spec.w > cap) return try std.fmt.allocPrint(arena, "Width specified for format {s} is invalid (maximum {d}).", .{ spec_text, cap });
+    if (spec.is_char) return null;
+    const r = numWidthRange(spec.name) orelse return null;
+    if (spec.w >= r[0] and spec.w <= r[1]) return null;
+    if (r[1] == std.math.maxInt(usize))
+        return try std.fmt.allocPrint(arena, "Width specified for format {s} is invalid (minimum {d}).", .{ spec_text, r[0] });
+    return try std.fmt.allocPrint(arena, "Width specified for format {s} is invalid (valid {d}-{d}).", .{ spec_text, r[0], r[1] });
 }
 
 /// GH#2 ISS-e8601dt-width: the PER-FORMAT width range — a documented `w Range`
@@ -4880,6 +4915,18 @@ fn wideE(arena: std.mem.Allocator, x: f64, w: usize, sign: usize, e_in: i32) Err
     const neg = if (sign == 1) "-" else "";
     if (frac.len == 0) return std.fmt.allocPrint(arena, "{s}{s}E{d}", .{ neg, digits[0..1], ee });
     return std.fmt.allocPrint(arena, "{s}{s}.{s}E{d}", .{ neg, digits[0..1], frac, ee });
+}
+
+test "staticWidthError: a width SAS rejects at compile time" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expect((try staticWidthError(a, "percent3.")) != null);
+    try std.testing.expect((try staticWidthError(a, "hour1.")) != null);
+    try std.testing.expect((try staticWidthError(a, "33.2")) != null);
+    try std.testing.expect((try staticWidthError(a, "percent4.")) == null);
+    try std.testing.expect((try staticWidthError(a, "percent.")) == null);
+    try std.testing.expect((try staticWidthError(a, "$200.")) == null);
 }
 
 test "STAT-BEST-001 wide BEST truncates to 16 characters besides the sign (SAS 9.4 BEST17.-BEST32.)" {

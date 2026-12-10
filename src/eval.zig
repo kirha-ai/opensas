@@ -510,7 +510,9 @@ pub const Evaluator = struct {
             // full declared width, trailing blanks included — `length c $10;
             // c='ab'; substr(c,1,3)` is valid in SAS ('ab '), and its position and
             // length checks run against 10, not the 2 stored bytes.
-            if (ai == 0 and (std.ascii.eqlIgnoreCase(c.name, "substr") or std.ascii.eqlIgnoreCase(c.name, "substrn"))) {
+            if (ai == 0 and (std.ascii.eqlIgnoreCase(c.name, "substr") or std.ascii.eqlIgnoreCase(c.name, "substrn") or
+                std.ascii.eqlIgnoreCase(c.name, "ksubstr") or std.ascii.eqlIgnoreCase(c.name, "ksubstrb")))
+            {
                 try argv.append(self.arena, try self.evalPadded(arg));
                 continue;
             }

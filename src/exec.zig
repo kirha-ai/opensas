@@ -1011,6 +1011,10 @@ pub const Executor = struct {
         // a SAS compile-time error — reported here, and the hasStepErrors() gate
         // below halts the step before a single observation is written (F3).
         try self.compileProgram(program);
+        // An explicit format width SAS rejects (`put x percent3.;`,
+        // `y = put(x, hour1.);`, `format x 33.;`) is a compile-time ERROR
+        // 29-185: the step does not run (SAS 9.4 M9).
+        for (program) |*s| try self.checkFmtWidthsStmt(s);
 
         try self.expandPrefixLists(); // ISS-setdslist: `set a:;` → all a-prefixed members
         try self.extractSetOptions(program); // pull end=/point= sentinels out of every source list
@@ -2627,7 +2631,7 @@ pub const Executor = struct {
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
                 inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
                     if (eqi(c.name, f)) return 200;
@@ -2639,7 +2643,7 @@ pub const Executor = struct {
                     const ps = format.parseSpec(c.args[1].str);
                     return if (ps.is_char and ps.w > 0) ps.w else null;
                 }
-                if (eqi(c.name, "put") and c.args.len == 2) switch (c.args[1]) {
+                if (eqi(c.name, "put") and c.args.len >= 2) switch (c.args[1]) {
                     .num => |x| return if (x >= 1 and x < 32768) @as(usize, @intFromFloat(@floor(x))) else null,
                     .str => |spec| {
                         const ps = format.parseSpec(spec);
@@ -5972,6 +5976,78 @@ pub const Executor = struct {
             c.patch(xf.op, target);
         }
         self.ops = c.ops.items;
+    }
+
+    fn checkFmtWidth(self: *Executor, fmt: ?[]const u8) Error!void {
+        var f = fmt orelse return;
+        // the PUT item's alignment / modified-list marker bytes
+        while (f.len > 0 and (f[0] == '<' or f[0] == '>' or f[0] == ':')) f = f[1..];
+        if (try format.staticWidthError(self.arena, f)) |msg|
+            self.diags.report(.err, 0, "{s}", .{msg}) catch {};
+    }
+
+    fn checkFmtWidthsStmt(self: *Executor, s: *const ast.Stmt) Error!void {
+        switch (s.*) {
+            .put => |items| for (items) |it| switch (it) {
+                .variable => |v| try self.checkFmtWidth(v.fmt),
+                .named => |n| try self.checkFmtWidth(n.fmt),
+                .array_elem => |ae| {
+                    try self.checkFmtWidth(ae.fmt);
+                    if (ae.index) |ix| try self.checkFmtWidthsExpr(ix);
+                },
+                .col_expr => |e| try self.checkFmtWidthsExpr(e),
+                else => {},
+            },
+            .format => |items| for (items) |it| try self.checkFmtWidth(it.fmt),
+            .assign => |a| try self.checkFmtWidthsExpr(a.value),
+            .array_assign => |a| {
+                try self.checkFmtWidthsExpr(a.array.index);
+                try self.checkFmtWidthsExpr(a.value);
+            },
+            .substr_assign => |a| {
+                try self.checkFmtWidthsExpr(a.pos);
+                if (a.len) |l| try self.checkFmtWidthsExpr(l);
+                try self.checkFmtWidthsExpr(a.value);
+            },
+            .if_ => |i| {
+                try self.checkFmtWidthsExpr(i.cond);
+                if (i.then_branch) |b| try self.checkFmtWidthsStmt(b);
+                if (i.else_branch) |b| try self.checkFmtWidthsStmt(b);
+            },
+            .do_ => |d| {
+                switch (d.header) {
+                    .iter => |it| {
+                        try self.checkFmtWidthsExpr(it.start);
+                        try self.checkFmtWidthsExpr(it.stop);
+                        if (it.by) |b| try self.checkFmtWidthsExpr(b);
+                    },
+                    .while_, .until_ => |e| try self.checkFmtWidthsExpr(e),
+                    else => {},
+                }
+                for (d.body) |*b| try self.checkFmtWidthsStmt(b);
+            },
+            .call_ => |c| for (c.args) |*arg| try self.checkFmtWidthsExpr(arg),
+            .where_ => |e| try self.checkFmtWidthsExpr(e),
+            else => {},
+        }
+    }
+
+    fn checkFmtWidthsExpr(self: *Executor, e: *const ast.Expr) Error!void {
+        switch (e.*) {
+            .call => |c| {
+                // PUT's format argument (the parser rebuilt it as a string)
+                if (eqi(c.name, "put") and c.args.len >= 2 and c.args[1] == .str)
+                    try self.checkFmtWidth(c.args[1].str);
+                for (c.args) |*arg| try self.checkFmtWidthsExpr(arg);
+            },
+            .unary => |u| try self.checkFmtWidthsExpr(u.operand),
+            .binary => |b| {
+                try self.checkFmtWidthsExpr(b.lhs);
+                try self.checkFmtWidthsExpr(b.rhs);
+            },
+            .array_ref => |r| try self.checkFmtWidthsExpr(r.index),
+            else => {},
+        }
     }
 
     fn runStmts(self: *Executor, stmts: []const ast.Stmt) Error!Flow {
@@ -10296,6 +10372,7 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 /// missing entry would mistype, as numeric missing instead of blank.
 const char_fns = [_][]const u8{
     "put",       "putc",      "substr",  "trim",     "trimn",     "left",
+    "ksubstr",   "ksubstrb",
     "right",     "strip",     "upcase",  "lowcase",  "propcase",  "compress",
     "compbl",    "cat",       "cats",    "catt",     "catx",      "catq",
     "scan",      "translate", "tranwrd", "transtrn", "repeat",    "reverse",

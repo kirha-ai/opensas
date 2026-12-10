@@ -1022,6 +1022,22 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             return .{ .str = try format.charInformat(ev.arena, informatName(spec), v.str) };
         return v;
     }
+    if (eqi(name, "put") and args.len == 3 and args[2] == .str and args[2].str.len == 2 and args[2].str[0] == '-') {
+        // PUT(source, format. -L|-C|-R) — the parser's third argument: the
+        // formatted field, its blanks moved left, centred or right.
+        const field = (try dispatch(ev, name, args[0..2])).str;
+        const body = std.mem.trim(u8, field, " ");
+        const out = try ev.arena.alloc(u8, field.len);
+        @memset(out, ' ');
+        const pad = field.len - body.len;
+        const at: usize = switch (args[2].str[1]) {
+            'L' => 0,
+            'C' => pad / 2,
+            else => pad,
+        };
+        @memcpy(out[at .. at + body.len], body);
+        return .{ .str = out };
+    }
     if (eqi(name, "put") or eqi(name, "putn") or eqi(name, "putc")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
         // BUG-putbarenumnote: a bare-numeric spec (`put(x, 8.2)`) is a format, not
@@ -1305,6 +1321,43 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
                 try ev.setError();
                 take = avail;
             } else take = @intFromFloat(lenf); // lenf < avail <= s.len, no overflow
+        }
+    }
+    return .{ .str = s[start .. start + take] };
+}
+
+/// KSUBSTR / KSUBSTRB (source, pos <, len>) — on single-byte text both pick
+/// the same bytes as SUBSTR, and the result keeps the source's length; the
+/// invalid-argument handling is their own (SAS 9.4 M9 runs): a position
+/// below 1 or past the end → NOTE, _ERROR_=1, blank; a length past the end →
+/// NOTE, the remainder; a length below 1 → ERROR, blank.
+pub fn ksubstr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
+    if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
+    const up = if (eqi(name, "ksubstrb")) "KSUBSTRB" else "KSUBSTR";
+    const s = try toStr(ev, args[0]);
+    const posf = toNum(args[1]);
+    if (isMiss(posf)) return .{ .str = "" };
+    if (posf < 1 or posf > @as(f64, @floatFromInt(s.len))) {
+        note(ev, "Argument 2 to function {s} is invalid.", .{up});
+        try ev.setError();
+        return .{ .str = "" };
+    }
+    const start: usize = @intFromFloat(posf - 1);
+    const avail = s.len - start;
+    var take = avail;
+    if (args.len == 3) {
+        const lenf = toNum(args[2]);
+        if (!isMiss(lenf)) {
+            if (lenf < 1) {
+                // SAS logs an ERROR here yet runs the step on
+                ev.diags.recoverableErr(0, "Argument three to {s} is invalid. The value must be greater than zero.", .{up}) catch {};
+                note(ev, "Argument 3 to function {s} is invalid.", .{up});
+                try ev.setError();
+                return .{ .str = "" };
+            }
+            if (lenf > @as(f64, @floatFromInt(avail))) {
+                note(ev, "Argument three to {s} exceeds the length of the input string, the function has recalculated the length of the string.", .{up});
+            } else take = @intFromFloat(lenf);
         }
     }
     return .{ .str = s[start .. start + take] };
