@@ -3709,6 +3709,12 @@ fn envScan(buf: []const u8, name: []const u8) ?[]const u8 {
 /// optional output format is ignored.
 fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), quote: bool) Error!usize {
     const pa = sysfuncParen(src, from) orelse return from;
+    // BUG-sysfuncescapedparen: a call without its closing `)` is an ERROR in
+    // SAS 9.4 and yields nothing; the macro goes on.
+    if (!pa.closed) {
+        try st.diags.macroErr(0, "Expected close parenthesis after macro function invocation not found.", .{});
+        return pa.end;
+    }
     const inner = try resolveText(st, pa.text); // nested %sysfunc already resolved
     const lp = std.mem.indexOfScalar(u8, inner, '(') orelse {
         try st.diags.note(0, "%sysfunc without a function call", .{});
@@ -3775,7 +3781,15 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         if (kind == .char) continue;
         const tr = std.mem.trim(u8, arg.*, " \t");
         if (plainNumber(tr)) continue;
-        if (sysfunc_args.evalNumeric(tr)) |x| {
+        const res = sysfunc_args.evaluate(tr);
+        // BUG-sysfuncescapedparen: a numeric or either-type argument with text
+        // left where an operator belongs (a `)` without its `(`, `a(b)`) is an
+        // ERROR in SAS 9.4 even when the argument then passes as text:
+        // `%sysfunc(catx(-,%str(%)),x))` logs it and still yields `)-x`.
+        // Character arguments (UPCASE, the CATX separator) never evaluate.
+        if (res.required_operator and kind != .unknown)
+            try st.diags.macroErr(0, "Required operator not found in expression: {s}", .{tr});
+        if (res.value) |x| {
             arg.* = if (std.math.isNan(x)) "." else try std.fmt.allocPrint(st.a, "{d}", .{x});
         } else if (kind == .num) {
             try st.diags.macroErr(0, "Argument {d} to function {s} referenced by the %SYSFUNC or %QSYSFUNC macro function is not a number.", .{ i + 1, try upperDup(st.a, fname) });
@@ -3930,13 +3944,38 @@ fn unbalancedResolution(st: *State, text: []const u8) Error!bool {
 }
 
 /// `parenArg` for %SYSFUNC source text, where quoted parentheses do not count.
-/// A call that does not close that way is read as `parenArg` reads it.
+/// A call without its closing `)` comes back with `closed` false and `end`
+/// where SAS 9.4 resumes: it reads the function call `fn(…)` and an optional
+/// `, format`, then takes the next token in place of the `)` it expected
+/// (`%put [%sysfunc(cats(a,b)] tail;` writes `[ tail`; a newline before the
+/// token is skipped). A `;` is left in place: it still ends the statement.
+/// When the function's own parenthesis does not close either, SAS reads on to
+/// the end of the program, and so does this.
 fn sysfuncParen(src: []const u8, from: usize) ?Paren {
     const k = skipWs(src, from);
     if (k >= src.len or src[k] != '(') return null;
     const end = matchParen(src, k);
-    if (end == src.len) return parenArg(src, from);
-    return .{ .text = src[k + 1 .. end], .end = end + 1, .closed = true };
+    if (end < src.len) return .{ .text = src[k + 1 .. end], .end = end + 1, .closed = true };
+    const rest: Paren = .{ .text = src[k + 1 ..], .end = src.len, .closed = false };
+    var r = skipWs(src, k + 1);
+    while (r < src.len and isNameChar(src[r])) r += 1;
+    r = skipWs(src, r);
+    if (r >= src.len or src[r] != '(') return rest;
+    const fe = matchParen(src, r);
+    if (fe == src.len) return rest;
+    r = skipWs(src, fe + 1);
+    if (r < src.len and src[r] == ',') {
+        r = skipWs(src, r + 1);
+        while (r < src.len and (isNameChar(src[r]) or src[r] == '$' or src[r] == '.')) r += 1;
+        r = skipWs(src, r);
+    }
+    const tok = r;
+    if (r < src.len and src[r] != ';') {
+        if (isNameChar(src[r])) {
+            while (r < src.len and isNameChar(src[r])) r += 1;
+        } else r += 1;
+    }
+    return .{ .text = src[k + 1 .. tok], .end = r, .closed = false };
 }
 
 /// The index just past a `%sysfunc(…)` / `%qsysfunc(…)` call starting at `at`,
@@ -8265,4 +8304,26 @@ test "BUG-macrounbalancedquote: a lone quote left by macro resolution is a loud 
     try S.run(a, "%macro m(v); [%superq(v)] %mend;%m(&q)", " [] ", true);
     // A macro called inside a "…" string: its resolved text is string data.
     try S.run(a, "%macro n; &q %mend;title \"%n\";", "title \" it's \";", false);
+}
+
+test "BUG-sysfuncescapedparen: required-operator ERROR and unclosed %SYSFUNC (captured reporter)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // SAS 9.4: an either-type argument `)` logs the ERROR and passes as text.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[)-x]", try expand(a, "[%sysfunc(catx(-,%str(%)),x))]", &d1));
+    try std.testing.expect(std.mem.indexOf(u8, try d1.render(), "ERROR: Required operator not found in expression: )") != null);
+    // Character arguments never evaluate: no ERROR.
+    var d2 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[a)b][)][1+(]", try expand(a, "[%sysfunc(catx(%str(%)),a,b))][%sysfunc(upcase(%str(%))))][%sysfunc(cats(1+,%str(%()))]", &d2));
+    try std.testing.expect(!d2.hasErrors());
+    // An unclosed call: ERROR, empty result, the next token stands in for `)`.
+    var d3 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[ y] tail", try expand(a, "[%sysfunc(cats(a,b) x y] tail", &d3));
+    try std.testing.expect(std.mem.indexOf(u8, try d3.render(), "ERROR: Expected close parenthesis after macro function invocation not found.") != null);
+    // A `;` is not taken: it still ends the %LET.
+    var d4 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("[]", try expand(a, "%let g=%sysfunc(cats(%bquote(a(b),c));[&g]", &d4));
+    try std.testing.expect(d4.hasErrors());
 }
