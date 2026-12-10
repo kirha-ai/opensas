@@ -4802,7 +4802,8 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             // an alias column takes the DEFINE of its alias; with none its
             // header is the variable's name
             meta[j] = defFor(defs.items, onames.items[j]);
-            headers[j] = meta[j].label orelse col.name;
+            // header: the DEFINE label, else the variable's label, else its name
+            headers[j] = meta[j].label orelse col.label orelse col.name;
             is_num[j] = col.type == .num;
         } else {
             // COMPUTED column: numeric-only in increment-1.
